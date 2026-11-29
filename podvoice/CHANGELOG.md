@@ -5,6 +5,14 @@
   - Forstyr ikke kan nu slås til og fra og have sit tidsrum flyttet i halve timer fra »Mere« → »Indstillinger«. Skærmen viser robottens egne værdier fra Home Assistant.
   - Basens egne målere og fejl vises nu også på Home Assistant 2026.11, hvor basen ikke længere er knyttet til robotten: Vedligehold har Dockbørste og Dockfilter, og overskriften tæller kun det, der skal skiftes.
   - »Seneste hændelser« viser robottens egen seneste start, også fra Roborock-appen. »Denne tur« viser antal gange. En fejl uden kendt årsag siger »Åbn Roborock-appen for at se fejlen og få hjælp.«
+## 2.1.69
+
+- PodView (integrationen PodVoice 0.1.56):
+  - Ro: man forlader nu Ro ved at stryge op, som når man låser en iPad op. Ro følger fingeren op, og Hjem kommer frem nedenunder. Slipper man efter mindre end en fjerdedel af skærmen (og uden at kaste), glider Ro tilbage. Et stryg, der begynder helt nederst (de nederste 40 punkter), er iPad'ens egen hjem-bevægelse og åbner ikke Hjem.
+  - Ro: et tryk lukker ikke længere Ro (det skete ved et uheld). Et tryk får kun »Stryg op for at åbne« og stregen nederst til at træde tydeligt frem i 3 sekunder. Kortene for timer, robot, bil og musik åbner stadig deres egen side.
+  - Ro: stryg til siden for at se næste eller forrige billede. Billedet følger fingeren, den slørede baggrund om et portrætbillede glider med over, og de 20 sekunder til næste billede starter forfra.
+  - Ro om natten: et tryk viser billederne i 30 sekunder som før; derefter gælder dagens regler. Stryg op åbner Hjem, også om natten.
+  - En skjult »Åbn«-knap åbner Hjem for skærmlæser og tastatur. Med reduceret bevægelse toner Ro ud i stedet for at glide. Reglerne står i docs/PODVIEW-RULES.md.
 
 ## 2.1.68
 

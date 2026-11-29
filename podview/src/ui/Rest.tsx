@@ -3,11 +3,15 @@
 // on the right; only music and radio have a play/pause/stop key, the rest keep the arrow), the tap ripple, and the
 // night screen (black, the clock and the weather in dim warm red, a running timer as a dim pill, no photo, no cards,
 // no animation). Presentational: the screen gives the words and the presses.
-import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {useEffect, useRef, useState} from 'react';
-import type {PointerEvent as ReactPointerEvent, ReactNode} from 'react';
+import {animate, motion, useReducedMotion} from 'motion/react';
+import type {AnimationPlaybackControls} from 'motion/react';
+import {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from 'react';
+import type {PointerEvent as ReactPointerEvent, ReactNode, Ref} from 'react';
+import {flushSync} from 'react-dom';
+import {TRANSITION} from '../lib/motion/tokens';
 import {Button as AriaButton} from 'react-aria-components';
 import {pressable} from './Button';
+import {pageStep} from './rest-gesture';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
 import {tapOnly} from './tap';
@@ -86,47 +90,75 @@ export function showNew(before: CarouselRound, merged: {order: RestPhoto[]; at: 
 export const CAROUSEL_MS = 20_000;
 export const CROSSFADE_S = 1.2;
 
-function Photo({photo, dim, onFail}: {photo: RestPhoto; dim: boolean; onFail: () => void}) {
-  const [portrait, setPortrait] = useState(photo.portrait ?? false);
-  const image = cx('pointer-events-none absolute inset-0 size-full max-w-none', dim && 'brightness-25 saturate-60');
-  return (
-    <>
-      {/* A portrait photo stands whole on a blurred, darkened copy of itself. */}
-      {portrait ? <img className={cx(image, 'scale-110 object-cover blur-2xl brightness-75')} src={photo.src} alt=""
-        aria-hidden="true" decoding="async" /> : null}
-      <img
-        className={cx(image, portrait ? 'object-contain' : 'object-cover')}
-        src={photo.src}
-        alt={photo.alt}
-        decoding="async"
-        onLoad={event => {
-          const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
-          setPortrait(height > width);
-        }}
-        onError={onFail}
-      />
-    </>
-  );
-}
-
 /**
  * The photo carousel: one photo every 20 s with a 1.2-s crossfade, in carouselOrder; the next photo is fetched while
  * this one shows. A photo that cannot be loaded (offline) is skipped and the last one shown stays, with no error;
  * without any photo the dark ink shows. A new album (mergeAlbum) keeps the order; a new photo in it shows at once
  * (showNew), and the round goes on after it.
+ *
+ * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
+ * beside it, and a portrait's blurred backdrop cross-fades along instead of sliding; let go past a quarter of the
+ * width or thrown, it pages on the navigation spring with the finger's velocity, else it springs back. The 20 s
+ * start again from the release. The photos either side are mounted (decoded and drawn at .001) so a page never
+ * paints a new picture mid-move. Reduced motion: the neighbour cross-fades in place of the slide.
  */
 export interface CarouselRound {
   order: readonly RestPhoto[];
   at: number;
 }
 
-export function PhotoCarousel({photos, dim = false, still = false, resume, onRound}: {photos: readonly RestPhoto[];
+/** A horizontal drag on the carousel (the screen owns the touch and decides its axis). */
+export interface CarouselPager {
+  /** A horizontal drag starts: the 20 s hold, a crossfade or a page in flight completes at once. */
+  begin: () => void;
+  /** The finger's offset (px; negative towards the next photo). */
+  move: (dx: number) => void;
+  /** Let go with the finger's velocity (px/ms): it pages (or springs back), and the 20 s start again. `page` false
+   *  (a cancelled touch) never pages. */
+  release: (vx: number, page?: boolean) => void;
+}
+
+// A photo out of sight is drawn at .001, never 0: WebKit keeps the pixels of a layer it still draws.
+const WAITING = 0.001;
+
+interface Layer {
+  photo: RestPhoto;
+  key: string;
+}
+
+function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void) {
+  const src = photo?.src;
+  const key = photo ? photoKey(photo) : '';
+  const fail = useRef(onFail);
+  useEffect(() => {
+    fail.current = onFail;
+  });
+  useEffect(() => {
+    if (!src || typeof Image === 'undefined') return;
+    const image = new Image();
+    image.decoding = 'async';
+    image.onerror = () => {
+      fail.current(key);
+    };
+    image.src = src;
+    // Decoded too, so its cross-fade (or its page) never waits for the picture.
+    if (typeof image.decode === 'function') void image.decode().catch(() => undefined);
+    return () => {
+      image.onerror = null;
+    };
+  }, [src, key]);
+}
+
+export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, pager}: {
+  photos: readonly RestPhoto[];
   dim?: boolean; still?: boolean;
   /** The round to resume (kept by the screen while the carousel is away): it opens on that round's photo, with its
    * 20 s from zero, and goes on in that order. An album read meanwhile is merged in (mergeAlbum). */
   resume?: CarouselRound | null;
   /** The round as it changes (each step, each new album), for a later `resume`. */
   onRound?: (round: CarouselRound) => void;
+  /** The screen's handle on a horizontal swipe. */
+  pager?: Ref<CarouselPager>;
 }) {
   const reduced = useReducedMotion() ?? false;
   const [round, setRound] = useState(() => (resume && resume.order.length > 0
@@ -139,6 +171,9 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     report.current?.(round);
   }, [round]);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const fail = (key: string) => {
+    setFailed(current => new Set(current).add(key));
+  };
   const key = photos.map(photo => `${photoKey(photo)} ${photo.src}`).join('\n');
   const last = useRef(key);
   useEffect(() => {
@@ -155,15 +190,21 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const current = order[round.at];
   const at = current && !failed.has(photoKey(current)) ? usable.indexOf(current) : Math.min(
     order.slice(0, round.at).filter(photo => !failed.has(photoKey(photo))).length, usable.length - 1);
-  const next = usable.length > 1 ? usable[(at + 1) % usable.length] : undefined;
+  const count = usable.length;
+  const index = Math.max(0, Math.min(at, count - 1));
+  const photo = usable[index] ?? null;
+  const next = count > 1 ? usable[(index + 1) % count] : undefined;
+  const previous = count > 1 ? usable[(index - 1 + count) % count] : undefined;
   const album = useRef(photos);
   useEffect(() => {
     album.current = photos;
   });
+  // A swipe holds the 20 s while the finger is down; its release starts them again.
+  const [holding, setHolding] = useState(false);
   const following = usable[at + 1];
   const followingKey = following ? photoKey(following) : '';
   useEffect(() => {
-    if (still || usable.length < 2) return;
+    if (still || holding || usable.length < 2) return;
     const timer = window.setTimeout(() => {
       // A round ends: a new random round (the newest first again).
       if (!followingKey) {
@@ -171,48 +212,218 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
         setFailed(new Set());
       } else {
         setRound(state => {
-          const index = state.order.findIndex(photo => photoKey(photo) === followingKey);
-          return index < 0 ? state : {...state, at: index};
+          const found = state.order.findIndex(item => photoKey(item) === followingKey);
+          return found < 0 ? state : {...state, at: found};
         });
       }
     }, CAROUSEL_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [at, followingKey, usable.length, still]);
-  // The next photo is fetched now, so it is decoded when its turn comes; one that cannot be fetched is skipped.
-  const nextSrc = next?.src;
-  const nextKey = next ? photoKey(next) : '';
-  useEffect(() => {
-    if (!nextSrc || typeof Image === 'undefined') return;
-    const image = new Image();
-    image.decoding = 'async';
-    image.onerror = () => {
-      setFailed(current => new Set(current).add(nextKey));
-    };
-    image.src = nextSrc;
-    // Decoded too, so its cross-fade never waits for the picture.
-    if (typeof image.decode === 'function') void image.decode().catch(() => undefined);
-    return () => {
-      image.onerror = null;
-    };
-  }, [nextSrc, nextKey]);
-  const photo = usable[Math.max(0, Math.min(at, usable.length - 1))] ?? null;
+  }, [at, followingKey, usable.length, still, holding]);
+  // The next photo is fetched now, so it is decoded when its turn comes; one that cannot be fetched is skipped. The
+  // previous one too (a swipe back).
+  useFetchAhead(previous, fail);
+  useFetchAhead(next, fail);
 
+  // The photo shown and the one it crossfades from (none after a page: the swipe already moved it away).
+  const shownKey = photo ? photoKey(photo) : null;
+  const [shown, setShown] = useState<RestPhoto | null>(photo);
+  const [leaving, setLeaving] = useState<RestPhoto | null>(null);
+  const [entering, setEntering] = useState<string | null>(null);
+  const [paged, setPaged] = useState<string | null>(null);
+  if ((shown ? photoKey(shown) : null) !== shownKey) {
+    const byPage = paged !== null && paged === shownKey;
+    setShown(photo);
+    setLeaving(byPage ? null : shown);
+    setEntering(byPage ? null : shownKey);
+    setPaged(null);
+  }
+  const leavingKey = leaving ? photoKey(leaving) : null;
+  const nextKey = next ? photoKey(next) : null;
+  const previousKey = previous ? photoKey(previous) : null;
+  // The album's own word on a photo's shape until its image has loaded, then the image's.
+  const [portraits, setPortraits] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const portrait = (item: RestPhoto) => portraits.get(photoKey(item)) ?? item.portrait ?? false;
+
+  const layers: Layer[] = [];
+  for (const item of [leaving, previous, next, photo]) {
+    if (item && !layers.some(layer => layer.key === photoKey(item))) layers.push({photo: item, key: photoKey(item)});
+  }
+
+  // Drawn straight to the DOM (no render per frame): the finger's offset and the crossfade's progress.
+  const root = useRef<HTMLDivElement>(null);
+  const nodes = useRef(new Map<string, {back: HTMLElement | null; fore: HTMLElement | null}>());
+  const drag = useRef(0);
+  const fade = useRef(1);
+  const fading = useRef<AnimationPlaybackControls | null>(null);
+  const settle = useRef<{controls: AnimationPlaybackControls; finish: () => void} | null>(null);
+  const roles = useRef({current: shownKey, leaving: leavingKey, next: nextKey, previous: previousKey, reduced});
+  const widthOf = useCallback(() => {
+    const width = root.current?.offsetWidth ?? 0;
+    return width > 0 ? width : window.innerWidth;
+  }, []);
+  const paint = useCallback(() => {
+    const {current: shownNow, leaving: leavingNow, next: nextNow, previous: previousNow, reduced: still} =
+      roles.current;
+    const width = widthOf();
+    const dx = drag.current;
+    const p = Math.min(1, Math.abs(dx) / width);
+    const toward = dx < 0 ? nextNow : dx > 0 ? previousNow : null;
+    const side = dx < 0 ? 1 : -1;
+    for (const [layerKey, {back, fore}] of nodes.current) {
+      let x = 0, foreOpacity = WAITING, backOpacity = WAITING, foreZ = 0, backZ = 0;
+      if (layerKey === shownNow) {
+        x = still ? 0 : dx;
+        foreOpacity = still ? fade.current * (1 - p) : fade.current;
+        backOpacity = still ? foreOpacity : fade.current;
+        foreZ = backZ = 2;
+      } else if (layerKey === toward && p > 0) {
+        // The neighbour slides in beside it; its backdrop cross-fades over the shown one's (it never slides).
+        x = still ? 0 : side * width + dx;
+        foreOpacity = 1;
+        backOpacity = still ? 1 : p;
+        foreZ = still ? 1 : 3;
+        backZ = still ? 1 : 3;
+      } else if (layerKey === leavingNow) {
+        foreOpacity = backOpacity = 1;
+        foreZ = backZ = 1;
+      }
+      if (fore) {
+        fore.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+        fore.style.opacity = String(foreOpacity);
+        fore.style.zIndex = String(foreZ);
+      }
+      if (back) {
+        back.style.opacity = String(backOpacity);
+        back.style.zIndex = String(backZ);
+      }
+    }
+  }, [widthOf]);
+  useLayoutEffect(() => {
+    roles.current = {current: shownKey, leaving: leavingKey, next: nextKey, previous: previousKey, reduced};
+    paint();
+  });
+  // A new photo crossfades in over the one it follows (1.2 s), or over the ink; a page has none.
+  useLayoutEffect(() => {
+    if (!entering) {
+      fade.current = 1;
+      return;
+    }
+    fade.current = 0;
+    paint();
+    const controls = animate(0, 1, {duration: reduced ? 0.15 : CROSSFADE_S, ease: 'easeInOut', onUpdate: value => {
+      fade.current = value;
+      paint();
+    }, onComplete: () => {
+      fade.current = 1;
+      setLeaving(null);
+      setEntering(null);
+    }});
+    fading.current = controls;
+    return () => {
+      controls.stop();
+      if (fading.current === controls) fading.current = null;
+    };
+  }, [entering, reduced, paint]);
+
+  const step = (to: string) => {
+    setPaged(to);
+    setRound(state => {
+      const found = state.order.findIndex(item => photoKey(item) === to);
+      return found < 0 ? state : {...state, at: found};
+    });
+  };
+  useImperativeHandle(pager, () => ({
+    begin: () => {
+      // A crossfade completes at once; a page in flight lands; a spring back is caught where it is.
+      if (fading.current) {
+        fading.current.stop();
+        fading.current = null;
+        fade.current = 1;
+        setLeaving(null);
+        setEntering(null);
+      }
+      settle.current?.finish();
+      setHolding(true);
+    },
+    move: dx => {
+      const width = widthOf();
+      // One photo has nowhere to go: it gives a little and comes back.
+      drag.current = roles.current.next ? dx : Math.sign(dx) * Math.min(width * 0.1, Math.abs(dx) * 0.2);
+      paint();
+    },
+    release: (vx, page = true) => {
+      setHolding(false);
+      const width = widthOf();
+      const {next: nextNow, previous: previousNow, reduced: still} = roles.current;
+      const direction = page && nextNow ? pageStep(drag.current, vx, width) : 0;
+      const to = direction === 1 ? nextNow : direction === -1 ? previousNow : null;
+      const target = to ? -direction * width : 0;
+      const done = () => {
+        settle.current = null;
+        drag.current = 0;
+        if (to) {
+          // The neighbour is the photo now, in the same frame (it is already drawn where it lands).
+          flushSync(() => {
+            step(to);
+          });
+        }
+        paint();
+      };
+      const controls = animate(drag.current, target, {
+        ...(still ? TRANSITION.reduced : {...TRANSITION.nav, velocity: vx * 1000}),
+        onUpdate: value => {
+          drag.current = value;
+          paint();
+        },
+        onComplete: done,
+      });
+      settle.current = {controls, finish: () => {
+        controls.stop();
+        if (to) done();
+        else settle.current = null;
+      }};
+    },
+  }));
+
+  const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
+    dim && 'brightness-25 saturate-60', more);
+  const bind = (layerKey: string, part: 'back' | 'fore') => (node: HTMLElement | null) => {
+    const entry = nodes.current.get(layerKey) ?? {back: null, fore: null};
+    entry[part] = node;
+    if (!entry.back && !entry.fore) nodes.current.delete(layerKey);
+    else nodes.current.set(layerKey, entry);
+  };
   return (
-    <div className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink" aria-hidden={!photo}
-      data-photo={photo ? photoKey(photo) : undefined}>
-      {/* A photo that cannot be loaded leaves at once (no fade of a broken picture); the next crossfades in. */}
-      {photo ? (
-        <AnimatePresence initial={false}>
-          <motion.div key={photoKey(photo)} className="absolute inset-0" initial={{opacity: 0}} animate={{opacity: 1}}
-            exit={{opacity: 0}} transition={{duration: reduced ? 0.15 : CROSSFADE_S, ease: 'easeInOut'}}>
-            <Photo photo={photo} dim={dim} onFail={() => {
-              setFailed(current => new Set(current).add(photoKey(photo)));
-            }} />
-          </motion.div>
-        </AnimatePresence>
-      ) : null}
+    <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink"
+      aria-hidden={!photo} data-photo={shownKey ?? undefined}>
+      {/* A portrait photo stands whole on a blurred, darkened copy of itself; the copies are a plane of their own
+          under every photo, so a page slides the photos and cross-fades the copies. */}
+      <div className="absolute inset-0">
+        {layers.map(layer => (portrait(layer.photo) ? (
+          <img key={layer.key} ref={bind(layer.key, 'back')} src={layer.photo.src} alt="" aria-hidden="true"
+            decoding="async" className={image('scale-110 object-cover blur-2xl brightness-75')} />
+        ) : null))}
+      </div>
+      <div className="absolute inset-0">
+        {layers.map(layer => (
+          <img key={layer.key} ref={bind(layer.key, 'fore')} src={layer.photo.src}
+            alt={layer.key === shownKey ? layer.photo.alt : ''}
+            {...(layer.key === shownKey ? {} : {'aria-hidden': true})}
+            decoding="async"
+            className={image(cx('will-change-transform', portrait(layer.photo) ? 'object-contain' : 'object-cover'))}
+            onLoad={event => {
+              const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
+              setPortraits(map => (map.get(layer.key) === height > width ? map
+                : new Map(map).set(layer.key, height > width)));
+            }}
+            onError={() => {
+              fail(layer.key);
+            }}
+          />
+        ))}
+      </div>
       {/* The canvas's scrims: darker at the top (the clock) and the bottom (the cards). */}
       <i className="absolute inset-x-0 top-0 block h-[280px] bg-linear-to-b from-black/42 to-transparent" />
       <i className="absolute inset-x-0 bottom-0 block h-[260px] bg-linear-to-t from-black/35 to-transparent" />
