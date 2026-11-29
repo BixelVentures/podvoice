@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
-import {FIND_WAITING_TEXT, resetFindChoices} from '../../lib/ha/find-music';
 import {
-  FAKE_PLAYLISTS, FAKE_TRACKS, fakeFindMusic, fakeRecentContexts, fakeSpeakerRooms,
+  dayPartOf, dayPartThemes, dayPartTitle, FIND_WAITING_TEXT, orderByDayPart, resetFindChoices,
+} from '../../lib/ha/find-music';
+import {
+  FAKE_MOODS, FAKE_OWN_PLAYLISTS, FAKE_PLAYLISTS, FAKE_TRACKS, fakeFindMusic, fakeRecentContexts, fakeSpeakerRooms,
 } from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
@@ -60,6 +62,7 @@ describe('Find musik B on the HA panel', () => {
     fakeFindMusic.rateLimited = false;
     fakeFindMusic.contexts = true;
     fakeFindMusic.stale = false;
+    fakeFindMusic.playlists = true;
   });
 
   it('shows the add-on’s AI picks as real playlists, each labelled AI-valgt with its reason', async () => {
@@ -117,9 +120,10 @@ describe('Find musik B on the HA panel', () => {
     const find = mount();
     const stemning = await find.findByRole('radiogroup', {name: 'Stemning'});
     const humor = find.getByRole('radiogroup', {name: 'Humør'});
-    expect(within(stemning).getAllByRole('radio').map(chip => chip.textContent)).toEqual([
-      'En rolig morgen', 'Rolig aften', 'Musik til madlavningen', 'En italiensk aften', 'Indie i baggrunden',
-      'En rolig stund']);
+    // Stemning follows the time of day (the old rule): the day part's three first, then the rest.
+    const themes = FAKE_MOODS[0]?.themes ?? [];
+    expect(within(stemning).getAllByRole('radio').map(chip => chip.textContent)).toEqual(
+      orderByDayPart(themes, dayPartOf(Date.now())).map(theme => theme.title));
     expect(within(humor).getAllByRole('radio')).toHaveLength(9);
     const evening = within(stemning).getByRole('radio', {name: 'Rolig aften'});
     await user.click(evening);
@@ -266,5 +270,93 @@ describe('Find musik B on the HA panel', () => {
     const shelf = await find.findByRole('region', {name: 'For dig'});
     expect(within(shelf).getAllByRole('button', {name: /^Afspil /}).length).toBeGreaterThan(0);
     expect(find.queryByText('Forslagene kunne ikke hentes.')).toBeNull();
+  });
+
+  it('»Jeres playlister« shows the account’s own playlists, read once and kept; a tap plays the playlist', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    const shelf = await find.findByRole('group', {name: 'Jeres playlister'});
+    const section = shelf.closest('section');
+    expect(section && within(section).getByText('Ejet eller fulgt på Spotify')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual(
+        FAKE_OWN_PLAYLISTS.map(row => `Afspil ${row.name} · Playliste`));
+    });
+    act(() => {
+      useNav.getState().back();
+      useNav.getState().push('find');
+    });
+    expect(called('music_playlists')).toHaveLength(1);
+    await user.click(within(shelf).getByRole('button', {name: /^Afspil Fredagsbar/}));
+    expect(called('play_media').at(-1)?.data).toMatchObject({media_content_id: FAKE_OWN_PLAYLISTS[0]?.uri});
+  });
+
+  it('an account without playlists has no »Jeres playlister« shelf', async () => {
+    fakeFindMusic.playlists = false;
+    const find = mount();
+    await waitFor(() => {
+      expect(called('music_playlists')).toHaveLength(1);
+    });
+    expect(await find.findByRole('group', {name: 'For dig'})).toBeTruthy();
+    expect(find.queryByRole('group', {name: 'Jeres playlister'})).toBeNull();
+  });
+
+  it('without AI the time of day still leads: the day part’s own theme under the old heading', async () => {
+    fakeFindMusic.addon = 'down';
+    const find = mount();
+    const part = dayPartOf(Date.now());
+    const anchor = FAKE_MOODS[0]?.themes.find(theme => theme.id === dayPartThemes(part)[0]);
+    const shelf = await find.findByRole('group', {name: dayPartTitle(Date.now(), part)});
+    const section = shelf.closest('section');
+    expect(section && within(section).getByText(anchor?.title ?? '?')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(shelf).getAllByRole('button')).toHaveLength(3);
+    });
+    expect(called('music_search').map(call => call.data)).toEqual([{theme: anchor?.id}]);
+  });
+
+  it('»Andre forslag« reads on request only, one theme per press, and keeps the shown ones when it fails', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    await find.findByRole('group', {name: 'Regnvejr og torsdag aften'});
+    // Opening the page reads no theme.
+    expect(called('music_search')).toHaveLength(0);
+    expect(find.queryByRole('group', {name: 'Andre forslag'})).toBeNull();
+    await user.click(find.getByRole('button', {name: 'Andre forslag'}));
+    const shelf = await find.findByRole('group', {name: 'Andre forslag'});
+    const order = orderByDayPart(FAKE_MOODS[0]?.themes ?? [], dayPartOf(Date.now()));
+    await waitFor(() => {
+      expect(within(shelf).getAllByRole('button')).toHaveLength(3);
+    });
+    expect(called('music_search').map(call => call.data)).toEqual([{theme: order[0]?.id}]);
+    const section = shelf.closest('section');
+    if (!section) throw new Error('no shelf');
+    expect(within(section).getByText(order[0]?.title ?? '?')).toBeTruthy();
+    const shown = within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'));
+    // The next press fails: the shown suggestions stay, and the page says so.
+    fake.handle('podvoice.music_search', () => ({response: {ok: false, error: 'podconnect_unavailable', items: []}}));
+    await user.click(within(section).getByRole('button', {name: 'Andre forslag'}));
+    expect(await within(section).findByText(
+      'Kunne ikke hente nye forslag. De viste forslag er bevaret.')).toBeTruthy();
+    expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual(shown);
+    expect(called('music_search').map(call => call.data)).toEqual([{theme: order[0]?.id}, {theme: order[1]?.id}]);
+  });
+});
+
+describe('the time of day without AI (the old Find musik’s rule)', () => {
+  const at = (iso: string) => Date.parse(iso);
+  it('the day part in Copenhagen and its three Stemning themes, its own first', () => {
+    expect(dayPartOf(at('2026-11-27T08:00:00+01:00'))).toBe('morning');
+    expect(dayPartOf(at('2026-11-27T12:00:00+01:00'))).toBe('afternoon');
+    expect(dayPartOf(at('2026-11-27T18:00:00+01:00'))).toBe('evening');
+    expect(dayPartOf(at('2026-11-27T04:59:00+01:00'))).toBe('night');
+    expect(dayPartThemes('morning')).toEqual(['morning_acoustic', 'cooking', 'italian']);
+    expect(dayPartThemes('afternoon')).toEqual(['indie', 'cooking', 'italian']);
+    expect(dayPartThemes('evening')).toEqual(['evening_jazz', 'cooking', 'italian']);
+    expect(dayPartThemes('night')).toEqual(['calm', 'cooking', 'italian']);
+    expect(orderByDayPart(FAKE_MOODS[0]?.themes ?? [], 'evening').map(theme => theme.id)).toEqual(
+      ['evening_jazz', 'cooking', 'italian', 'morning_acoustic', 'indie', 'calm']);
+    expect(dayPartTitle(at('2026-11-27T15:00:00+01:00'))).toBe('Til fredag eftermiddag');
+    expect(dayPartTitle(at('2026-11-27T02:00:00+01:00'))).toBe('Tid på dagen');
   });
 });

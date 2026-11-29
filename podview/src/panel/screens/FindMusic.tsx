@@ -13,16 +13,19 @@
 // speaker, through HA's media_player.play_media on that PodConnect room; the speaker playing it confirms the start.
 // Last tap wins, nothing is locked while a start runs, and an unknown outcome is said once and never resent.
 import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import type {ReactNode} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import type {AiShelf, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
+import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
 import {
-  ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText, KIND_LABEL, playedWhen, SHELVES, startItemOf,
-  useFindChoices, useFindWaiting, useLibraryShelf, useMoods, usePicks, useRecentContexts, useSearch, useTheme,
+  DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
+  KIND_LABEL, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices, useFindWaiting, useLibraryShelf,
+  useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
 } from '../../lib/ha/find-music';
+import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
-import {Chip, Choices} from '../../ui';
+import {Button, Chip, Choices} from '../../ui';
 import {QuickPick, SearchBox, Shelf, ShelfTile, ShelfTileSpace} from '../../ui/Shelf';
 import {ScreenHeading, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
@@ -83,12 +86,14 @@ interface ShelfProps {
   hold?: boolean;
   /** Opened under its chip: the chip is the title (no heading of its own). */
   bare?: boolean;
+  /** A key at the heading's right (»Andre forslag«). */
+  action?: ReactNode;
 }
 
 const STATUS = 'text-pv-body leading-[normal] text-pv-ink-2';
 
 function ShelfView({id, title, items, destination, why, ai = false, detail, busy, status, retry, hold = false,
-  bare = false}:
+  bare = false, action}:
   ShelfProps) {
   const starting = useStarting();
   const playing = usePlaying(destination);
@@ -97,7 +102,7 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   return (
     <>
     <Shelf id={id} title={title} ai={ai} why={why} bare={bare} {...(status ? {status} : {})} retry={retry}
-      {...(busy === undefined ? {} : {busy})}>
+      {...(busy === undefined ? {} : {busy})} action={action}>
       {described => (
         <>
           {cards.map(item => (
@@ -221,7 +226,8 @@ function scrollParent(node: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function Moods({groups, destination}: {groups: readonly MoodGroup[]; destination: string | null}) {
+function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part: DayPart;
+  destination: string | null}) {
   const chosen = useFindChoices(state => state.theme);
   const choose = useFindChoices(state => state.choose);
   // The chip answers in the tap's own frame; the shelf it opens follows in a deferred render, so mounting a shelf
@@ -245,6 +251,8 @@ function Moods({groups, destination}: {groups: readonly MoodGroup[]; destination
     if (shift && scroller) scroller.scrollTop += shift;
   }, [shown]);
   return groups.map(group => {
+    // Stemning follows the time of day (the old Find musik's rule), with or without AI; Humør keeps its order.
+    const themes = group.id === 'mood' ? orderByDayPart(group.themes, part) : group.themes;
     const picked = group.themes.find(theme => theme.id === chosen);
     const open = group.themes.find(theme => theme.id === shown);
     return (
@@ -267,7 +275,7 @@ function Moods({groups, destination}: {groups: readonly MoodGroup[]; destination
             if (picked) pick(group.id, picked.id);
           }}
         >
-          {group.themes.map(theme => (
+          {themes.map(theme => (
             <Chip key={theme.id} id={theme.id}>
               {theme.title}
             </Chip>
@@ -279,6 +287,70 @@ function Moods({groups, destination}: {groups: readonly MoodGroup[]; destination
   });
 }
 
+// ---- The time of day, »Andre forslag« and »Jeres playlister« -------------------------------------------------
+
+// Without AI the page still follows the time of day (the old Find musik's rule): the day part's own Stemning theme
+// stands where the AI's first shelf would, under the old heading (»Til fredag eftermiddag«).
+function DayPartShelf({part, now, title, destination, action}: {part: DayPart; now: number; title: string;
+  destination: string | null; action: ReactNode}) {
+  const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
+  const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
+  return (
+    <ShelfView id="daypart" title={dayPartTitle(now, part)} why={title} items={data} destination={destination}
+      busy={isFetching} status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
+      action={action} />
+  );
+}
+
+export const OTHER_FAILED = 'Kunne ikke hente nye forslag. De viste forslag er bevaret.';
+export const OTHER_FAILED_EMPTY = 'Kunne ikke hente forslag. Prøv igen.';
+export const OTHER_NONE = 'Ingen nye forslag i denne opdatering.';
+
+// »Andre forslag« (the old Find musik's key on its time-of-day list): asked for on the time of day's shelf, it opens
+// this shelf with the next Stemning theme in the day part's order; its own key brings the one after. On request only:
+// one theme (one cached search) per press, never on opening the page. A press that brings nothing keeps the shown
+// suggestions.
+function OtherShelf({themes, destination}: {themes: readonly {id: string; title: string}[];
+  destination: string | null}) {
+  const [step, setStep] = useState(0);
+  const [kept, setKept] = useState(0);
+  const wanted = themes[step % themes.length];
+  const shown = themes[kept % themes.length];
+  const read = useTheme(wanted?.id ?? null);
+  const before = useTheme(shown?.id ?? null);
+  if (!wanted || !shown) return null;
+  const fresh = !!read.data?.length;
+  const items = fresh ? read.data : before.data;
+  const failed = !read.isFetching && (read.isError || read.data?.length === 0);
+  const status = !failed ? '' : step === kept || !before.data?.length
+    ? (read.isError ? OTHER_FAILED_EMPTY : EMPTY) : read.isError ? OTHER_FAILED : OTHER_NONE;
+  return (
+    <ShelfView id="other" title="Andre forslag" why={(fresh ? wanted : shown).title} items={items}
+      destination={destination} busy={read.isFetching} status={status} hold
+      retry={read.isError && !before.data?.length ? () => void read.refetch() : undefined}
+      action={themes.length > 1 ? (
+        <Button variant="kant" size={44} busy={read.isFetching} onPress={() => {
+          setKept(fresh ? step : kept);
+          setStep(step + 1);
+        }}>{read.isFetching ? 'Henter forslag' : 'Andre forslag'}</Button>
+      ) : null} />
+  );
+}
+
+// »Jeres playlister«: the account's own or followed playlists (Hjem's Musik promises »Dine playlister«).
+function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylists>; destination: string | null}) {
+  const {data, error, isError, isPending, refetch} = read;
+  const failed = isError && !data?.items.length;
+  // Nothing to show: no playlists on the account, or Spotify asks us to wait (the page says so once).
+  if (!isPending && !data?.items.length && (!failed || (error instanceof FindFailure
+    && error.code === 'rate_limited'))) return null;
+  return (
+    <ShelfView id="playlists" title="Jeres playlister" why="Ejet eller fulgt på Spotify" items={data?.items}
+      destination={destination} busy={isPending} status={failed ? failureText(error) : ''}
+      retry={failed ? () => void refetch() : undefined} />
+  );
+}
+
 // ---- The page ----------------------------------------------------------------------------------------------------
 
 // The AI's quiet line when it has nothing to show: switched off, the add-on away, or a plan that failed. A Spotify
@@ -288,10 +360,12 @@ function AiStatus({error}: {error: unknown}) {
   return <p className={STATUS} role="status">{failureText(error)}</p>;
 }
 
-function AiShelfView({shelf, destination}: {shelf: AiShelf | undefined; destination: string | null}) {
+function AiShelfView({shelf, destination, action}: {shelf: AiShelf | undefined; destination: string | null;
+  action?: ReactNode}) {
   if (!shelf) return null;
   return (
-    <ShelfView id={shelf.id} title={shelf.title} why={shelf.why} ai items={shelf.items} destination={destination} />
+    <ShelfView id={shelf.id} title={shelf.title} why={shelf.why} ai items={shelf.items} destination={destination}
+      action={action} />
   );
 }
 
@@ -305,10 +379,27 @@ export function FindMusicScreen() {
   const top = useLibraryShelf(SHELVES[0]);
   const recent = useLibraryShelf(SHELVES[1]);
   const contexts = useRecentContexts();
+  const playlists = usePlaylists();
+  const now = useNow();
+  // The day part changes on a whole hour (Copenhagen is a whole number of hours from UTC).
+  useRefreshAt(Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000);
+  const part = dayPartOf(now);
+  const stemning = moods.data?.find(group => group.id === 'mood')?.themes ?? [];
+  const themeTitle = (id: string) => stemning.find(theme => theme.id === id)?.title ?? '';
+  // AI-valgt has nothing to show (off, away or failed): the time of day's own shelf stands in its place.
+  const noAi = !picks.isPending && !picks.data?.shelves.length;
+  const others = orderByDayPart(stemning, part).filter(theme => !(noAi && theme.id === DAY_PART_THEME[part]));
+  // »Andre forslag« is asked for on the time of day's shelf (the AI's first, else the day part's own).
+  const [asked, setAsked] = useState(false);
+  const askOther = asked || !others.length ? null : (
+    <Button variant="kant" size={44} onPress={() => {
+      setAsked(true);
+    }}>Andre forslag</Button>
+  );
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
   const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
-  const limited = !waiting && [picks, top, recent, contexts].some(read => read.error instanceof FindFailure
+  const limited = !waiting && [picks, top, recent, contexts, playlists].some(read => read.error instanceof FindFailure
     && read.error.code === 'rate_limited');
   return (
     // No page card (PARITY decision 2): the shelves stand on the page, 28 apart, as on Hylder.
@@ -326,13 +417,19 @@ export function FindMusicScreen() {
         {items: ai('ai_daypart')?.items, ai: 'AI-valgt'},
       ]} />
       {picks.isError && !picks.data ? <AiStatus error={picks.error} /> : null}
-      <AiShelfView shelf={ai('ai_moment')} destination={destination} />
+      <AiShelfView shelf={ai('ai_moment')} destination={destination} action={askOther} />
+      {noAi && stemning.length ? (
+        <DayPartShelf part={part} now={now} title={themeTitle(DAY_PART_THEME[part])} destination={destination}
+          action={askOther} />
+      ) : null}
+      {asked && others.length ? <OtherShelf key={part} themes={others} destination={destination} /> : null}
       <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
       <AiShelfView shelf={ai('ai_artist')} destination={destination} />
       <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
+      <PlaylistsShelf read={playlists} destination={destination} />
       <AiShelfView shelf={ai('ai_daypart')} destination={destination} />
       <AiShelfView shelf={ai('ai_season')} destination={destination} />
-      {moods.data ? <Moods groups={moods.data} destination={destination} /> : null}
+      {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
     </section>
   );
 }

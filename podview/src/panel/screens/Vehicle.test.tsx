@@ -157,13 +157,62 @@ describe('Bil on HA', () => {
     });
     await user.click(await within(view()).findByRole('button', {name: /^Døre: Låst/}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
-    // Not done: the surface says the car did not unlock, beside the state it still shows (never resent).
-    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bilen låste ikke op. Lås op.'}))
+    // Unknown is not »did not«: the surface says the outcome is unknown beside the state it still shows (never
+    // resent). The old Bil screen said »Bilen låste ikke op« only on a refusal or a contradicting observation.
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Udfald ukendt · kontrollér bilen. Lås op.'}))
       .toBeTruthy();
+    expect(within(view()).queryByText(/låste ikke/)).toBeNull();
     const hero = within(view()).getByRole('region', {name: 'Bilens status'});
     expect(within(hero).getByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
     expect(hero.textContent).toContain('Bilen kunne ikke vækkes.');
     expect(commandCalls()).toHaveLength(2);
+  });
+
+  it('a refusal says what the car did not do', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'refused'};
+    });
+    await user.click(await within(view()).findByRole('button', {name: /^Døre: Låst/}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bilen låste ikke op. Lås op.'}))
+      .toBeTruthy();
+    expect(commandCalls()).toHaveLength(2);
+  });
+
+  it('Klima: a refusal says »Bilen tændte ikke klimaet«', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'refused'};
+    });
+    await user.click(await within(view()).findByRole('switch', {name: 'Klima'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
+    expect(await within(view()).findByText(/^Bilen tændte ikke klimaet/)).toBeTruthy();
+    expect(commandCalls().map(call => call.data.action)).toEqual(['climateOn', 'climateOn']);
+  });
+
+  it('Klima: an unknown outcome is said as unknown, never as »tændte ikke«', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'unknown'};
+    });
+    await user.click(await within(view()).findByRole('switch', {name: 'Klima'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
+    const climate = within(view()).getByRole('region', {name: 'Klima'});
+    expect(await within(climate).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(within(view()).queryByText(/tændte ikke/)).toBeNull();
+  });
+
+  it('Klima: the car’s confirmation shows ✓ »Klimaet er tændt.« for 3 s', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await within(view()).findByRole('switch', {name: 'Klima'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
+    const climate = within(view()).getByRole('region', {name: 'Klima'});
+    expect(await within(climate).findByText('Klimaet er tændt.')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(climate).queryByText('Klimaet er tændt.')).toBeNull();
+    }, {timeout: 4000});
   });
 
   it('»Opdater« wakes a sleeping car only on the user’s tap: once, a spinner, then the car’s own answer', async () => {

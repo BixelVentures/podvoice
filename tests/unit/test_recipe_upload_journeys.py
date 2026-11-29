@@ -29,7 +29,7 @@ from gatekeeper.recipe_import import import_link
 from gatekeeper.recipe_submissions import RecipeSubmissions, recipe_match_key
 
 CODE = "u" * 40
-WRONG_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj genvej"
+WRONG_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
 RECEIVED = "Modtaget \u2013 vises i PodView om lidt"
 
 

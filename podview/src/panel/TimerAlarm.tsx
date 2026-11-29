@@ -6,9 +6,14 @@
 // owns focus (into Stop, back where it was) and the page under it is never made inert. Motion: in from .94 on the
 // snappy spring with a quick fade, out as a quick fade (docs/MOTION.md P2); reduced: the fade only. A new alarm's
 // dotted material pulses (opacity) for its first minute. Transform and opacity only.
+// The wall rings its own bell in the kitchen (the old wall's timer-notice.js, the lead's ruling): when a timer this
+// page saw running ends, timer-bell.wav plays at a modest gain every 4 s for at most 5 minutes, as the old wall did.
+// »Stop alarm« (and +1 min or »Luk visning«) silences it at once. A finished timer found on opening the page (a
+// reload, the 04 o'clock maintenance) never rings here.
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {FocusScope} from 'react-aria';
+import {installBellUnlock, ringBell} from '../lib/audio/bell';
 import type {Wish} from '../lib/ha/commands';
 import {useTimerCommands} from '../lib/ha/timers';
 import {useNow} from '../lib/hooks/clock';
@@ -25,6 +30,64 @@ export const PULSE_MS = 60_000;
 const BUSY_TEXT = 'Afventer timerens svar';
 const BLOCKED_NATIVE = 'Alarmen kan ikke stoppes herfra lige nu. Luk visning stopper ikke alarmen.';
 const BLOCKED = 'Timeren kan ikke afsluttes herfra lige nu.';
+// The old wall's bell: again every 4 s, for at most 5 minutes from the first ring (timer-notice.js).
+export const BELL_EVERY_MS = 4000;
+export const BELL_MAX_MS = 5 * 60_000;
+export const SOUND_FAILED = 'Lyd kunne ikke afspilles. Timeren er stadig færdig.';
+
+// The timers this page saw running (only their end rings the bell), and when each one's bell first rang.
+const seenRunning = new Set<string>();
+const bellStarted = new Map<string, number>();
+
+/** Tests only. */
+export function resetTimerBell() {
+  seenRunning.clear();
+  bellStarted.clear();
+}
+
+// The bell for one finished timer while `ring` holds: 'ringing', 'failed' (it could not play) or 'quiet'.
+function useBell(id: string, ring: boolean): 'ringing' | 'failed' | 'quiet' {
+  const [state, setState] = useState<'ringing' | 'failed' | 'quiet'>(ring ? 'ringing' : 'quiet');
+  const playing = useRef<AudioBufferSourceNode | null>(null);
+  useEffect(() => {
+    if (!ring) return;
+    const started = bellStarted.get(id) ?? Date.now();
+    bellStarted.set(id, started);
+    let stopped = false;
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const remaining = BELL_MAX_MS - (Date.now() - started);
+      if (remaining <= 0) {
+        setState('quiet');
+        return;
+      }
+      const source = await ringBell();
+      if (stopped) {
+        source?.stop();
+        return;
+      }
+      if (!source) {
+        setState('failed');
+        return;
+      }
+      playing.current = source;
+      setState('ringing');
+      handle = setTimeout(() => void tick(), Math.min(BELL_EVERY_MS, remaining));
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(handle);
+      try {
+        playing.current?.stop();
+      } catch {
+        // Already ended.
+      }
+      playing.current = null;
+    };
+  }, [id, ring]);
+  return ring ? state : 'quiet';
+}
 
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
@@ -53,6 +116,7 @@ function AlarmView({
   onClose,
   onAdd,
   rangAt,
+  bell,
 }: {
   timer: Timer;
   allowed: boolean;
@@ -62,6 +126,8 @@ function AlarmView({
   onClose: () => void;
   onAdd: () => void;
   rangAt: number;
+  /** The wall rings its own bell for this timer (it saw it running). */
+  bell: boolean;
 }) {
   const reduced = useReducedMotion() ?? false;
   // A new alarm (this view is keyed per timer) pulses for its first minute, never with reduced motion.
@@ -74,9 +140,18 @@ function AlarmView({
       clearTimeout(handle);
     };
   }, []);
-  const ringing = alarmRinging(timer);
-  const label = ringing ? 'Stop' : 'Færdig';
-  const message = notice || (busy ? BUSY_TEXT : !allowed ? (ringing ? BLOCKED_NATIVE : BLOCKED) : '');
+  // A press on Stop alarm, +1 min or »Luk visning« silences the wall's bell at once.
+  const [silenced, setSilenced] = useState(false);
+  const sound = useBell(timer.id, bell && !silenced);
+  const ringing = alarmRinging(timer) || sound === 'ringing';
+  // »Stop alarm« while something rings (the old wall's word), »Færdig« once nothing does.
+  const label = ringing ? 'Stop alarm' : 'Færdig';
+  const message = notice || (busy ? BUSY_TEXT : !allowed ? (alarmRinging(timer) ? BLOCKED_NATIVE : BLOCKED)
+    : sound === 'failed' ? SOUND_FAILED : '');
+  const silence = (then: () => void) => () => {
+    setSilenced(true);
+    then();
+  };
   return (
     <motion.div
       role="alertdialog"
@@ -133,7 +208,7 @@ function AlarmView({
           className="h-[88px] min-w-[280px] gap-3.5 px-10 text-[26px] leading-none font-[800]"
           busy={busy && allowed}
           isDisabled={!allowed}
-          onPress={onStop}
+          onPress={silence(onStop)}
         >
           {ringing ? <Glyph name="stop" size={28} /> : null}
           {label}
@@ -146,7 +221,7 @@ function AlarmView({
           className="h-[88px] min-w-[200px] px-8 text-[24px] leading-none font-bold"
           aria-label="1 minut mere"
           isDisabled={!allowed}
-          onPress={onAdd}
+          onPress={silence(onAdd)}
         >
           +1 min
         </Button>
@@ -156,7 +231,7 @@ function AlarmView({
         variant="quiet"
         className="absolute bottom-12 left-1/2 h-11 min-h-11 -translate-x-1/2 px-5 text-[16px] leading-none
           text-[#BDBBB5]"
-        onPress={onClose}
+        onPress={silence(onClose)}
       >
         Luk visning
       </Button>
@@ -171,6 +246,11 @@ export function TimerAlarm() {
   const now = useNow();
   // »Luk visning« per finished timer; a timer id is never reused, so the set only ever covers this page's alarms.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  // The first touch lets the wall's bell play later (WebKit); the timers seen running may ring when they end.
+  useEffect(() => installBellUnlock(), []);
+  useEffect(() => {
+    for (const row of timers) if (row.status === 'running' || row.status === 'paused') seenRunning.add(row.id);
+  }, [timers]);
   const status = read.data?.status;
   const epoch = status?.ok ? status.epoch : null;
   const finished = timers.filter(timer => timer.status === 'done');
@@ -207,6 +287,7 @@ export function TimerAlarm() {
             onClose={close}
             onAdd={add}
             rangAt={doneAt(timer, now)}
+            bell={seenRunning.has(timer.id)}
           />
         </FocusScope>
       ) : null}

@@ -39,9 +39,15 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
 // `contexts`: whether Spotify's recently played has contexts (podvoice.music_recent); `stale`: the integration
 // answers its last good shelves after a failed read (a rate limit).
 export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable'; rateLimited: boolean; contexts: boolean;
-  stale: boolean} = {
-  addon: 'up', rateLimited: false, contexts: true, stale: false,
+  stale: boolean; playlists: boolean} = {
+  addon: 'up', rateLimited: false, contexts: true, stale: false, playlists: true,
 };
+
+// The account's own or followed playlists (»Jeres playlister«), as podvoice.music_playlists answers them.
+export const FAKE_OWN_PLAYLISTS = ['Fredagsbar', 'Søndagsmorgen i køkkenet', 'Julehygge'].map((name, index) => ({
+  kind: 'playlist', uri: `spotify:playlist:${String(index + 1).padStart(22, 'O')}`, name, byline: null,
+  artwork: `https://i.scdn.co/image/own${String(index + 1)}`,
+}));
 
 // What was listened to as contexts, newest first (»Fortsæt med at lytte«), as podvoice.music_recent answers it.
 export function fakeRecentContexts(now = Date.now()) {
@@ -106,6 +112,9 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
   fake.handle('podvoice.music_recent', () => answer({ok: true,
     ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.contexts ? fakeRecentContexts() : []}));
+  fake.handle('podvoice.music_playlists', () => answer({ok: true,
+    ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
+    items: fakeFindMusic.playlists ? FAKE_OWN_PLAYLISTS : []}));
   fake.handle('podvoice.music_picks', () => {
     if (fakeFindMusic.addon === 'down') return answer({ok: false, error: 'addon_unavailable', shelves: []});
     if (fakeFindMusic.addon === 'ai_unavailable') return answer({ok: false, error: 'ai_unavailable', shelves: []});

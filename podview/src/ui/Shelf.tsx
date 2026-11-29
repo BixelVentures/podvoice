@@ -126,11 +126,14 @@ export interface ShelfProps {
   /** Opened under a chip (Stemning/Humør): the chip is its title, so the heading is for assistive technology only,
    *  and the row slides in under the chips. */
   bare?: boolean;
+  /** A key at the heading's right (»Andre forslag«). */
+  action?: ReactNode;
   /** The row's tiles; a function gets the ids that describe an AI tile (the badge and why). */
   children: ReactNode | ((describedBy: string | undefined) => ReactNode);
 }
 
-export function Shelf({id, title, ai = false, why, status, retry, busy, bare = false, children}: ShelfProps) {
+export function Shelf({id, title, ai = false, why, status, retry, busy, bare = false, action, children}:
+  ShelfProps) {
   const reduced = useReducedMotion();
   const uid = useId();
   const described = ai && why ? `${uid}-badge ${uid}-why` : undefined;
@@ -151,6 +154,7 @@ export function Shelf({id, title, ai = false, why, status, retry, busy, bare = f
               AI-valgt
             </span>
           ) : null}
+          {action ? <span className="ml-auto flex-none self-center">{action}</span> : null}
         </div>
         {why ? <p id={`${uid}-why`} className="text-[15px] leading-[1.35] text-pv-ink-2">{why}</p> : null}
       </div>

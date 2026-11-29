@@ -363,3 +363,81 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((earlier["stale"], earlier["shelves"]), ("rate_limited", picks["shelves"]))
         self.assertEqual(len(self.addon_requests), asked)
         self.assertEqual((await owner.search({"query": "aldrig set"}))["items"], [])
+
+    def register_playlists(self, playlists):
+        async def get_user_playlists(call):
+            self.calls.append(("get_user_playlists", dict(call.data)))
+            if self.limited:
+                raise HomeAssistantError("Spotify rate limited playlists; try again later")
+            return {
+                "ok": True,
+                "schema": "podconnect.user_playlists.v1",
+                "config_entry_id": call.data["config_entry_id"],
+                "owner_epoch": "epoch",
+                "source": "spotify_web_api",
+                "coverage": "first_page",
+                "limit": call.data["limit"],
+                "returned_count": len(playlists),
+                "source_has_more": False,
+                "playlists": playlists,
+            }
+
+        self.hass.services.async_register(
+            "podconnect",
+            "get_user_playlists",
+            get_user_playlists,
+            supports_response=SupportsResponse.ONLY,
+        )
+
+    async def test_your_playlists_are_read_once_per_quarter_and_kept_while_spotify_waits(self):
+        self.register_playlists(
+            [
+                {"uri": playlist(1), "name": "Fredagsbar", "artwork": COVER},
+                {"uri": playlist(2), "name": "Søndagsmorgen"},
+            ]
+        )
+        self.assertIn("music_playlists", self.hass.data["podvoice_panel_services"])
+        with self.assertRaises(Unauthorized):
+            await self.call("music_playlists", {}, Context())
+        clock = [1000.0]
+        owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+        fresh = await owner.playlists()
+        self.assertEqual(
+            fresh,
+            {
+                "ok": True,
+                "items": [
+                    {
+                        "kind": "playlist",
+                        "uri": playlist(1),
+                        "name": "Fredagsbar",
+                        "byline": None,
+                        "artwork": "https://i.scdn.co/image/abc",
+                    },
+                    {
+                        "kind": "playlist",
+                        "uri": playlist(2),
+                        "name": "Søndagsmorgen",
+                        "byline": None,
+                        "artwork": None,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(
+            self.calls, [("get_user_playlists", {"config_entry_id": ACCOUNT, "limit": 20})]
+        )
+        # Within 15 minutes a reopened page reads nothing from Spotify.
+        clock[0] += 14 * 60
+        await owner.playlists()
+        self.assertEqual(len(self.calls), 1)
+        clock[0] += 2 * 60
+        self.limited = True
+        later = await owner.playlists()
+        self.assertEqual(
+            (later["ok"], later["stale"], later["items"]), (True, "rate_limited", fresh["items"])
+        )
+
+    async def test_without_podconnects_playlists_the_shelf_says_so(self):
+        result = await self.call("music_playlists", {})
+        self.assertEqual(result, {"ok": False, "error": "podconnect_unavailable", "items": []})

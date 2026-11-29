@@ -35,6 +35,7 @@ import {
   ViewSwitch, Widget,
 } from '../../ui';
 import type {CoverItem, StepState} from '../../ui';
+import {RecipeUploads} from './RecipeUploads';
 import {useBridgeTimers} from './Timers';
 
 export const LOADING_TEXT = 'Henter opskrifter …';
@@ -282,6 +283,7 @@ export function RecipesScreen() {
           </motion.div>
         </AnimatePresence>
       ) : null}
+      {exploring ? null : <RecipeUploads />}
     </section>
   );
 }

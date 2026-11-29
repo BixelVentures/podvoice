@@ -24,6 +24,22 @@ CATALOG = {
 }
 
 
+CODE = "u" * 40
+UPLOAD = {
+    "id": "a" * 64,
+    "url": "https://example.org/boller",
+    "title": "Boller",
+    "status": "saved",
+    "message": "Gemt",
+    "receivedAt": 1700000000000,
+    "updatedAt": 1700000001000,
+}
+UPLOADS = {
+    "uploads": [{**UPLOAD, "private": "x"}, {"id": "b" * 64, "status": 3, "receivedAt": True}, 7],
+    "shortcut": {"version": 2, "uploadCode": CODE, "outdated": {"seenAt": 1, "version": 1}},
+}
+
+
 class Unauthorized(Exception):
     def __init__(self, context=None):
         super().__init__("unauthorized")
@@ -53,6 +69,17 @@ def load(monkeypatch):
     add("homeassistant.exceptions", Unauthorized=Unauthorized)
     add("homeassistant.helpers")
     add("homeassistant.helpers.aiohttp_client", async_get_clientsession=None)
+
+    class NoURLAvailableError(Exception):
+        pass
+
+    def get_url(hass, **options):
+        assert options == {"prefer_external": True, "allow_cloud": True}
+        if not hass.url:
+            raise NoURLAvailableError
+        return hass.url
+
+    add("homeassistant.helpers.network", NoURLAvailableError=NoURLAvailableError, get_url=get_url)
     spec = importlib.util.spec_from_file_location("podvoice_recipes_bridge_under_test", SOURCE)
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)
@@ -86,21 +113,42 @@ async def rig(monkeypatch):
 
     app = web.Application()
     app.router.add_get("/view/api/recipes", recipes)
+    uploads = {"status": 200, "body": UPLOADS}
+
+    async def recipe_uploads(request):
+        seen.append((request.path, dict(request.query), dict(request.headers)))
+        return web.json_response(uploads["body"], status=uploads["status"])
+
+    app.router.add_get("/view/api/recipe-uploads", recipe_uploads)
     async with TestServer(app, host="127.0.0.1") as server, ClientSession() as session:
         monkeypatch.setattr(bridge, "ADDON_RECIPES", str(server.make_url("/view/api/recipes")))
+        monkeypatch.setattr(
+            bridge, "ADDON_UPLOADS", str(server.make_url("/view/api/recipe-uploads"))
+        )
         monkeypatch.setattr(bridge, "async_get_clientsession", lambda hass: session)
         users = {
-            "viewer": SimpleNamespace(is_active=True),
-            "gone": SimpleNamespace(is_active=False),
+            "viewer": SimpleNamespace(is_active=True, is_admin=False),
+            "admin": SimpleNamespace(is_active=True, is_admin=True),
+            "gone": SimpleNamespace(is_active=False, is_admin=True),
         }
 
         async def get_user(user_id):
             return users.get(user_id)
 
-        hass = SimpleNamespace(services=Services(), auth=SimpleNamespace(async_get_user=get_user))
+        hass = SimpleNamespace(
+            services=Services(),
+            auth=SimpleNamespace(async_get_user=get_user),
+            url="https://hjem.example.org/",
+        )
         names = await bridge.async_setup_services(hass, SimpleNamespace())
         yield SimpleNamespace(
-            bridge=bridge, hass=hass, seen=seen, answer=answer, names=names, server=server
+            bridge=bridge,
+            hass=hass,
+            seen=seen,
+            answer=answer,
+            uploads=uploads,
+            names=names,
+            server=server,
         )
 
 
@@ -109,8 +157,8 @@ def call(user_id):
 
 
 async def test_registers_one_response_only_service(rig):
-    assert rig.names == ["recipes_snapshot"]
-    assert set(rig.hass.services.registered) == {"recipes_snapshot"}
+    assert rig.names == ["recipes_snapshot", "recipe_uploads"]
+    assert set(rig.hass.services.registered) == {"recipes_snapshot", "recipe_uploads"}
 
 
 async def test_reads_the_catalog_through_the_addon_once_without_credentials(rig):
@@ -171,3 +219,64 @@ async def test_a_stopped_addon_is_unavailable_and_no_recipe_is_logged(rig, monke
     with caplog.at_level(logging.DEBUG):
         assert await handler(call("viewer")) == {"ok": False, "error": "addon_unavailable"}
     assert "Burgerboller" not in caplog.text
+
+
+async def test_uploads_the_history_for_a_viewer_and_the_upload_code_for_an_administrator(rig):
+    handler, _ = rig.hass.services.registered["recipe_uploads"]
+    viewer = await handler(call("viewer"))
+    assert viewer == {
+        "ok": True,
+        "uploads": [UPLOAD, {"id": "b" * 64}],
+        "shortcut": {
+            "version": 2,
+            "outdated": True,
+            "address": "https://hjem.example.org/api/podvoice/recipe-submissions",
+            "uploadCodeSet": True,
+            "uploadCode": None,
+        },
+    }
+    assert (await handler(call("admin")))["shortcut"]["uploadCode"] == CODE
+    path, query, headers = rig.seen[0]
+    assert (path, query) == ("/view/api/recipe-uploads", {})
+    assert not {name.lower() for name in headers} & {"authorization", "x-remote-user-id", "cookie"}
+
+
+@pytest.mark.parametrize("user_id", [None, "unknown", "gone"])
+async def test_only_an_active_signed_in_user_reads_the_uploads(rig, user_id):
+    handler, _ = rig.hass.services.registered["recipe_uploads"]
+    with pytest.raises(Unauthorized):
+        await handler(call(user_id))
+
+
+async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
+    rig.hass.url = None
+    rig.uploads["body"] = {
+        "uploads": None,
+        "shortcut": {"version": 2, "uploadCode": None, "outdated": None},
+    }
+    result = await rig.bridge.read_uploads(rig.hass, admin=True)
+    assert result == {
+        "ok": True,
+        "uploads": None,
+        "shortcut": {
+            "version": 2,
+            "outdated": False,
+            "address": None,
+            "uploadCodeSet": False,
+            "uploadCode": None,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (503, {"ok": False}, "addon_unavailable"),
+        (403, {"ok": False, "error": "recipes_denied"}, "addon_refused"),
+        (200, {"uploads": []}, "unreadable"),
+        (200, [1], "unreadable"),
+    ],
+)
+async def test_uploads_refusals_are_closed_codes(rig, status, body, error):
+    rig.uploads.update(status=status, body=body)
+    assert await rig.bridge.read_uploads(rig.hass, admin=False) == {"ok": False, "error": error}
