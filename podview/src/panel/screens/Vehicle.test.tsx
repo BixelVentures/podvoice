@@ -168,6 +168,41 @@ describe('Bil on HA', () => {
     expect(commandCalls()).toHaveLength(2);
   });
 
+  it('Bagagerum: a known trunk opens and closes with a confirmation, pending → ✓ from the cover', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await within(view()).findByRole('button', {name: 'Bagagerum: Lukket. Åbn.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Åbn/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
+    expect(await within(view()).findByRole('button', {name: 'Bagagerum: Åbent. Bekræftet af bilen.'})).toBeTruthy();
+    expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('open');
+    await waitFor(() => {
+      expect(within(view()).getByRole('button', {name: 'Bagagerum: Åbent. Luk.'})).toBeTruthy();
+    }, {timeout: 4000});
+    await user.click(within(view()).getByRole('button', {name: 'Bagagerum: Åbent. Luk.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Luk/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'close'}});
+    await waitFor(() => {
+      expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('closed');
+    });
+  }, 15_000);
+
+  it('Bagagerum: an unknown trunk offers »Åbn« only while the car is online (never a blind close)', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('cover.model_y_trunk', 'unknown');
+    });
+    // Asleep: nothing to offer (nothing wakes the car to find out).
+    expect(await within(view()).findByRole('button', {name: 'Bagagerum: Ukendt.'})).toBeTruthy();
+    act(() => {
+      fake.patch('sensor.model_y_fleet_status', 'online');
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Bagagerum: Ukendt. Åbn.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Åbn/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
+    expect(await within(view()).findByRole('button', {name: 'Bagagerum: Åbent. Bekræftet af bilen.'})).toBeTruthy();
+  });
+
   it('a refusal says what the car did not do', async () => {
     const user = userEvent.setup();
     mount(hass => {
@@ -215,57 +250,22 @@ describe('Bil on HA', () => {
     }, {timeout: 4000});
   });
 
-  it('»Opdater« wakes a sleeping car only on the user’s tap: once, a spinner, then the car’s own answer', async () => {
-    const user = userEvent.setup();
+  it('nothing on the screen wakes the car: no »Opdater«; an offline car is dimmed in Adgang with its age', async () => {
+    // The owner's ruling (29 Nov): PodView reflects Tesla Fleet's own polling with the honest age.
     mount();
     const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
-    const key = within(hero).getByRole('button', {name: 'Opdater: væk bilen og hent dens status'});
-    // Opening the screen never wakes the car.
-    expect(commandCalls()).toHaveLength(0);
-    expect(robotVehicleFake(fake).wakes).toBe(0);
-    fake.mode = 'silent';
-    await user.click(key);
-    expect(commandCalls()).toHaveLength(1);
-    expect(commandCalls()[0]?.data).toMatchObject({action: 'wake'});
-    expect(commandCalls()[0]?.data.confirmation).toBeUndefined();
-    expect(await within(hero).findByRole('button', {name: 'Vækker bilen'})).toBeTruthy();
-    // The car reports online in the integration's read: the key goes, and the hero says so once.
-    act(() => {
-      fake.patch('sensor.model_y_fleet_status', 'online');
-    });
-    expect(await within(hero).findByText('Bilen er vågen · værdierne er opdateret')).toBeTruthy();
-    await waitFor(() => {
-      expect(within(hero).queryByRole('button', {name: /^(Opdater|Vækker)/})).toBeNull();
-    });
-    expect(robotVehicleFake(fake).wakes).toBe(1);
-  });
-
-  it('»Opdater« that cannot wake the car says so honestly and is never resent', async () => {
-    const user = userEvent.setup();
-    mount(hass => {
-      robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'wake_failed'};
-    });
-    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
-    await user.click(within(hero).getByRole('button', {name: /^Opdater/}));
-    expect(await within(hero).findByText('Bilen kunne ikke vækkes.')).toBeTruthy();
-    // Still asleep: the key stays for the user's next explicit tap; nothing was resent.
-    expect(within(hero).getByRole('button', {name: /^Opdater/})).toBeTruthy();
-    expect(robotVehicleFake(fake).wakes).toBe(1);
-  });
-
-  it('an awake car has no »Opdater«; an offline car is dimmed in Adgang with its age, »Opdater« first', async () => {
-    mount(hass => {
-      hass.patch('sensor.model_y_fleet_status', 'online');
-    });
-    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
     await within(view()).findByRole('button', {name: /^Døre: Låst/});
-    expect(within(hero).queryByRole('button', {name: /^Opdater/})).toBeNull();
+    // Asleep: no wake key, and opening the screen sends nothing.
+    expect(within(hero).queryByRole('button', {name: /Opdater|Vækker/})).toBeNull();
+    expect(commandCalls()).toHaveLength(0);
     act(() => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
     });
     const door = await within(view()).findByRole('button', {name: /^Døre: Låst\. Opdateret /});
     expect(door.hasAttribute('disabled')).toBe(true);
-    expect(within(hero).getByRole('button', {name: /^Opdater/})).toBeTruthy();
+    expect(within(hero).queryByRole('button', {name: /Opdater|Vækker/})).toBeNull();
+    expect(within(hero).getByText(/^Opdateret /)).toBeTruthy();
+    expect(commandCalls()).toHaveLength(0);
   });
 
   it('»Seneste hændelser« shows 5, »Vis flere« reads 5 more from the integration, and hides at the end', async () => {

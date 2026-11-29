@@ -234,7 +234,7 @@ vehicle_panel_state:
   description: The household's Tesla Fleet cars from HA's registries, what each last reported with per-field timestamps, and its unresolved command risk. For any signed-in user.
 vehicle_command:
   name: PodView bilbetjening
-  description: One car action under PodVoice's risk model. Lock, wake (»Opdater«, only on an explicit tap) and the climate controls once it is on are sent at once; unlock, the trunk and climate on return a confirmation token that must be confirmed within 15 seconds.
+  description: One car action under PodVoice's risk model. Lock and the climate controls once it is on are sent at once; unlock, the trunk and climate on return a confirmation token that must be confirmed within 15 seconds. Nothing wakes the car by itself.
   fields:
     device_id:
       required: true
@@ -245,7 +245,7 @@ vehicle_command:
       required: true
       selector:
         select:
-          options: [lock, unlock, climateOn, climateOff, temperature, defrostOn, defrostOff, driverSeatHeat, passengerSeatHeat, rearTrunkToggle, wake]
+          options: [lock, unlock, climateOn, climateOff, temperature, defrostOn, defrostOff, driverSeatHeat, passengerSeatHeat, rearTrunkToggle]
     args:
       selector:
         object:

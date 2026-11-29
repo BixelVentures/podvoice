@@ -30,9 +30,7 @@ export type VehicleAction =
   | 'defrostOff'
   | 'driverSeatHeat'
   | 'passengerSeatHeat'
-  | 'rearTrunkToggle'
-  // »Opdater«: Tesla Fleet's wake button, pressed only on the user's tap (never by itself), then a fresh read.
-  | 'wake';
+  | 'rearTrunkToggle';
 export interface VehicleArgs {
   temperature?: number;
   option?: string;
@@ -195,6 +193,8 @@ export const ERROR_TEXTS: Record<string, string> = {
   no_response: 'Bilen svarede ikke.',
   rate_limited: 'Tesla afviser flere kommandoer lige nu · prøv igen senere.',
   refused: 'Bilen afviste kommandoen.',
+  // The integration's own: the fresh read still did not say whether the trunk is open; nothing reached it.
+  trunk_unknown: 'Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.',
 };
 export const UNKNOWN_OUTCOME = 'Udfald ukendt · kontrollér bilen.';
 export const PENDING_TEXT = 'Svar mangler · Kontrollér bilen før en ny kommando.';
@@ -211,13 +211,11 @@ const ROLE: Record<VehicleAction, string> = {
   driverSeatHeat: 'driverSeat',
   passengerSeatHeat: 'passengerSeat',
   rearTrunkToggle: 'trunk',
-  // The wake's proof is the car reporting online in the integration's pushed read (the screen settles it).
-  wake: 'wake',
 };
 // The car's own entity that shows an action's effect (its role in VehicleRow.entities).
 export const vehicleRole = (action: VehicleAction) => ROLE[action];
 export const actionFamily = (action: VehicleAction) =>
-  action === 'wake' ? 'wake' : action === 'rearTrunkToggle' ? 'trunk'
+  action === 'rearTrunkToggle' ? 'trunk'
     : action === 'lock' || action === 'unlock' ? 'lock' : 'climate';
 export const vehicleWishKey = (deviceId: string, action: VehicleAction) =>
   `vehicle:${deviceId}:${actionFamily(action)}`;
@@ -247,8 +245,6 @@ export function vehicleConfirms(action: VehicleAction, args: VehicleArgs) {
         return state === args.option;
       case 'rearTrunkToggle':
         return state === (args.direction === 'open' ? 'open' : 'closed');
-      case 'wake':
-        return false;
     }
   };
 }
@@ -273,7 +269,7 @@ export interface VehicleSend {
 export function vehicleCommands(store: CommandStore = appCommands, client?: QueryClient) {
   return ({car, action, args = {}, confirmation}: VehicleSend) => {
     const key = vehicleWishKey(car.deviceId, action);
-    const entityId = action === 'wake' ? null : (car.entities[ROLE[action]] ?? null);
+    const entityId = car.entities[ROLE[action]] ?? null;
     const data: Record<string, string | number | boolean | Record<string, string | number>> = {
       device_id: car.deviceId,
       action,
