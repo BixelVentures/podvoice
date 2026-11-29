@@ -45,6 +45,9 @@ ROLES = {
     "passengerSeat": ("select", "climate_state_seat_heater_right"),
     "trunk": ("cover", "vehicle_state_rt"),
 }
+# The panel's read roles: vehicle_snapshot's, plus the gear (Tesla Fleet registers it disabled; optional: without it
+# the panel never says »Kører«).
+PANEL_ROLES = {**snapshot.ROLES, "shiftState": ("sensor", "drive_state_shift_state")}
 # Control role -> the read role vehicle_snapshot uses for the same entity.
 READ_ROLE = {"lock": "locked"}
 ACTIONS = {
@@ -207,7 +210,7 @@ def discover(hass, registries=None) -> list[Vehicle]:
             if len(cars) != 1:
                 continue
             roles = {}
-            for role, (domain, key) in snapshot.ROLES.items():
+            for role, (domain, key) in PANEL_ROLES.items():
                 matches = [
                     row.entity_id
                     for row in rows
@@ -235,10 +238,75 @@ def discover(hass, registries=None) -> list[Vehicle]:
 # ---- Display read --------------------------------------------------------------------------------
 
 
+# The car's sensors HA reports as plain states (Tesla Fleet's enum values) -> the read's field and value.
+_SENSOR_FIELDS = (
+    (
+        "charging",
+        "charging.status",
+        {
+            "starting": "starting",
+            "charging": "charging",
+            "stopped": "stopped",
+            "no_power": "stopped",
+            "complete": "complete",
+            "disconnected": "disconnected",
+        },
+    ),
+    ("shiftState", "shiftState", {"p": "p", "d": "d", "r": "r", "n": "n"}),
+)
+_NOT_REPORTED = frozenset({"unknown", "unavailable", ""})
+
+
+def _changed(state, now: float) -> float | None:
+    try:
+        stamp = state.last_changed.timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    return stamp if snapshot._number(stamp, 1, now) else None
+
+
+def _sensor_fields(states, entities, coordinator_fields, now: float) -> dict:
+    """The battery, the charge cable and the gear as HA's sensors show them now, for a field the coordinator
+    has no value for (after a restart or reload while the car is away its sensors restore their last value)."""
+    fields = {}
+    eid = entities.get("batteryPercent")
+    state = states.get(eid) if eid else None
+    stamp = _changed(state, now) if state is not None else None
+    try:
+        value = float(state.state)
+    except (AttributeError, TypeError, ValueError):
+        value = math.nan
+    if (
+        stamp is not None
+        and "batteryPercent" not in coordinator_fields
+        and snapshot._number(value, 0, 100)
+    ):
+        fields["batteryPercent"] = {"value": value, "observedAt": stamp}
+    for role, path, values in _SENSOR_FIELDS:
+        eid = entities.get(role)
+        state = states.get(eid) if eid else None
+        stamp = _changed(state, now) if state is not None else None
+        value = values.get(getattr(state, "state", None))
+        if stamp is not None and value is not None and path not in coordinator_fields:
+            fields[path] = {"value": value, "observedAt": stamp}
+    return fields
+
+
+def _live_reports(states, entities, path: str) -> bool:
+    """HA's entity for the field shows a value now (not unknown/unavailable): then HA's live state is the truth,
+    and a recorded value never stands in for it (Tesla Fleet's rear cover shows a missing rt as »open«, which the
+    read does not take as a fact: such a trunk is unknown, not the recorder's last row)."""
+    role = LAST_KNOWN_ROLES.get(path)
+    eid = entities.get(role) if role else None
+    state = states.get(eid) if eid else None
+    return state is not None and getattr(state, "state", None) not in _NOT_REPORTED
+
+
 def _ha_fields(states, entities, coordinator_fields) -> dict:
-    """HA-side observations: lock/trunk/climate changes, defrost and the cabin sensor."""
+    """HA-side observations: lock/trunk/climate changes, the battery/charge/gear sensors, defrost and the cabin."""
     fields = snapshot._ha_discrete_fields(states, entities, coordinator_fields)
     now = time.time()
+    fields.update(_sensor_fields(states, entities, coordinator_fields, now))
     eid = entities.get("defrost")
     state = states.get(eid) if eid else None
     try:
@@ -263,19 +331,33 @@ def _ha_fields(states, entities, coordinator_fields) -> dict:
     return fields
 
 
-def read(hass, car: Vehicle, risk: dict | None, recorded: dict | None = None) -> dict:
+def read(
+    hass, car: Vehicle, risk: dict | None, recorded: dict | None = None, since: float | None = None
+) -> dict:
     """What the car last reported, each field with its own timestamp; no cloud read, no wake.
 
     `recorded` is HA's recorder's last known value per field (last_known): it fills only a field the car has no
-    value for now (after an HA restart while the car sleeps, its entities are unknown until it reports again),
-    with the time it was recorded, so the row reads as stale (the canvas's »sidstkendt«), never as current."""
+    value for and HA's entity does not report now (after an HA restart while the car sleeps, its entities are
+    unknown until it reports again), with the time it was recorded, so the row reads as stale (the canvas's
+    »sidstkendt«), never as current. `since` is when HA's recorder saw the car's status turn to what it is now
+    (status_since): an asleep or offline car is dated by it, and none of its values is stamped later than that,
+    since the car reported nothing after it (HA's own restored or re-rendered states are newer, not the car's)."""
     coordinator = getattr(car.vehicle, "coordinator", None)
     data, stamps = snapshot._project_coordinator(coordinator, car.entities)
     fields = snapshot._flatten_vehicle(data, stamps)
     states = hass.states
     snapshot._merge_fields(fields, _ha_fields(states, car.entities, fields))
     for path, row in (recorded or {}).items():
-        fields.setdefault(path, row)
+        if path not in fields and not _live_reports(states, car.entities, path):
+            fields[path] = row
+    connection = snapshot._connection(hass, coordinator, car.entities) if coordinator else None
+    if connection is not None and connection["state"] != "online":
+        dated = [at for at in (connection["since"], since) if snapshot._number(at, 1, time.time())]
+        connection["since"] = min(dated) if dated else None
+        if connection["since"] is not None:
+            for path, row in fields.items():
+                if row["observedAt"] > connection["since"]:
+                    fields[path] = {**row, "observedAt": connection["since"]}
     eta = snapshot._charging_eta(coordinator, car.entities, fields, [], time.time())
     if eta is not None:
         fields["charging.endsAt"] = eta
@@ -290,7 +372,6 @@ def read(hass, car: Vehicle, risk: dict | None, recorded: dict | None = None) ->
         "data": None,
         "risk": risk,
     }
-    connection = snapshot._connection(hass, coordinator, car.entities) if coordinator else None
     if connection is not None:
         result["connection"] = connection
     assembled, block_stamps = snapshot._assemble_vehicle(fields)
@@ -441,9 +522,32 @@ def last_known_fields(changes: dict, entities: dict, now: float) -> dict:
                 and snapshot._valid_history_field(path, value)
                 and snapshot._number(stamp, now - LAST_KNOWN_SECONDS, now)
             ):
-                fields[path] = {"value": value, "observedAt": stamp}
+                # Tesla Fleet's rear cover records a missing rt as »open« (after every restart or reload while
+                # the car is away): a recorded »open« is no fact, and an older »closed« is not the last one.
+                if path != "trunk" or value != "open":
+                    fields[path] = {"value": value, "observedAt": stamp}
                 break
     return fields
+
+
+def status_since(rows, value: str) -> float | None:
+    """When HA's status sensor last turned to `value` (»on« online, »off« asleep/offline) and stayed there:
+    the start of its newest run in the recorder. unknown/unavailable (an HA restart or Tesla Fleet reload) do
+    not end a run, so the car's offline age survives them."""
+    since = None
+    for row in rows if isinstance(rows, list) else []:
+        state = getattr(row, "state", None)
+        if state not in ("on", "off"):
+            continue
+        if state != value:
+            since = None
+            continue
+        if since is None:
+            try:
+                since = row.last_changed.timestamp()
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
+    return since
 
 
 def needs_last_known(row: dict) -> bool:
@@ -484,6 +588,35 @@ async def last_known(hass, car: Vehicle) -> dict:
     except Exception:  # The recorder's own failure leaves the fields unknown, never a guess.
         return {}
     return last_known_fields(changes, car.entities, now)
+
+
+async def connection_since(hass, car: Vehicle, value: str) -> float | None:
+    """status_since over HA's recorder (the last week); None without it or without the status sensor."""
+    eid = car.entities.get("status")
+    if "recorder" not in hass.config.components or not eid:
+        return None
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder import history as recorded
+
+    start = datetime.now(UTC) - timedelta(seconds=LAST_KNOWN_SECONDS)
+    try:
+        changes = await get_instance(hass).async_add_executor_job(
+            lambda: recorded.get_significant_states(
+                hass,
+                start,
+                entity_ids=[eid],
+                include_start_time_state=True,
+                significant_changes_only=False,
+                no_attributes=True,
+            )
+        )
+    except (
+        Exception
+    ):  # The recorder's own failure leaves the age to the live sensor, never a guess.
+        return None
+    return status_since(changes.get(eid), value)
 
 
 # ---- The add-on's admission read (VehicleControl._read) -------------------------------------------

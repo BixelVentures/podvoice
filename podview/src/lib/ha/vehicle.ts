@@ -44,6 +44,8 @@ const vehicleData = z.looseObject({
   rangeKm: finiteNumber.optional(),
   locked: z.boolean().optional(),
   trunk: z.enum(['open', 'closed']).optional(),
+  // Tesla Fleet's gear (p/d/r/n), optional: it is disabled in HA by default.
+  shiftState: z.enum(['p', 'd', 'r', 'n']).optional(),
   charging: z
     .looseObject({
       status: z.enum(['starting', 'charging', 'stopped', 'complete', 'disconnected']).optional(),

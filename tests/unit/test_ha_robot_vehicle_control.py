@@ -754,3 +754,134 @@ def test_a_current_value_is_never_replaced_by_a_recorded_one(car):
     old = {"batteryPercent": {"value": 12.0, "observedAt": (now() - timedelta(days=2)).timestamp()}}
     row = vehicle.read(car.hass, found, None, old)
     assert row["status"] == "observed" and row["data"]["batteryPercent"] == 71
+
+
+# ---- What HA factually knows: an offline car after Tesla Fleet reloaded (Green, 29 Nov) -------------------------
+
+
+def offline_after_reload(monkeypatch):
+    """The car went offline 11 h ago; then Tesla Fleet's entry reloaded (an entity was enabled): its coordinator
+    holds only the top-level state, the rear cover renders the missing rt as open, the sensors restored their last
+    values, the lock is unknown and the status sensor came back »off« just now."""
+    hass, registries = vehicle_hass(climate="heat_cool", lock="unknown", trunk="open")
+    extra = {
+        "binary_sensor.model_y_status": "state",
+        "sensor.model_y_charging": "charge_state_charging_state",
+        "sensor.model_y_shift": "drive_state_shift_state",
+    }
+    for eid, key in extra.items():
+        registries[1].entities[eid] = entry_row(eid, key)
+    monkeypatch.setattr(vehicle, "_registries", lambda _hass: registries)
+    [found] = vehicle.discover(hass)
+    found.vehicle.coordinator.data = {"state": "offline"}
+    hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk", "open", {"supported_features": 3}, age=60
+    )
+    hass.states["climate.model_y_climate"] = state(
+        "climate.model_y_climate", "heat_cool", age=754 * 60
+    )
+    hass.states["sensor.model_y_battery"] = state(
+        "sensor.model_y_battery", "72", {"unit_of_measurement": "%"}, 60
+    )
+    hass.states["sensor.model_y_charging"] = state(
+        "sensor.model_y_charging", "disconnected", age=60
+    )
+    hass.states["sensor.model_y_shift"] = state("sensor.model_y_shift", "unknown", age=60)
+    hass.states["binary_sensor.model_y_status"] = state(
+        "binary_sensor.model_y_status", "off", age=60
+    )
+    changes = {
+        "cover.model_y_trunk": [
+            recorded_row("closed", 17 * 3600),
+            recorded_row("unavailable", 61),
+            recorded_row("open", 60),
+        ],
+        "sensor.model_y_battery": [
+            recorded_row("72", 12 * 3600),
+            recorded_row("unavailable", 61),
+            recorded_row("72", 60),
+        ],
+        "sensor.model_y_charging": [
+            recorded_row("disconnected", 12 * 3600),
+            recorded_row("disconnected", 60),
+        ],
+        "lock.model_y_lock": [
+            recorded_row("locked", 954 * 60),
+            recorded_row("unavailable", 61),
+            recorded_row("unknown", 60),
+        ],
+        "climate.model_y_climate": [recorded_row("heat_cool", 754 * 60)],
+        "binary_sensor.model_y_status": [
+            recorded_row("on", 12 * 3600),
+            recorded_row("off", 11 * 3600),
+            recorded_row("unavailable", 61),
+            recorded_row("off", 60),
+        ],
+    }
+    return hass, found, changes
+
+
+def test_an_offline_car_never_reads_the_covers_null_render_as_an_open_trunk(monkeypatch):
+    hass, found, changes = offline_after_reload(monkeypatch)
+    known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
+    # The recorder's newest trunk row is the same null-render: no fact, so no trunk value at all.
+    assert "trunk" not in known
+    row = vehicle.read(hass, found, None, known)
+    assert "trunk" not in (row["data"] or {})
+    assert "trunk" not in row["fieldObservedAt"]
+
+
+def test_a_trunk_ha_reports_now_is_never_replaced_by_a_recorded_one(monkeypatch):
+    hass, found, _ = offline_after_reload(monkeypatch)
+    hass.states["cover.model_y_trunk"] = state("cover.model_y_trunk", "closed", age=17 * 3600)
+    known = {"trunk": {"value": "open", "observedAt": (now() - timedelta(seconds=60)).timestamp()}}
+    row = vehicle.read(hass, found, None, known)
+    assert row["data"]["trunk"] == "closed"
+
+
+def test_the_offline_age_comes_from_the_recorded_status_run(monkeypatch):
+    hass, found, changes = offline_after_reload(monkeypatch)
+    went_offline = (now() - timedelta(hours=11)).timestamp()
+    since = vehicle.status_since(changes["binary_sensor.model_y_status"], "off")
+    assert since == pytest.approx(went_offline, abs=2)
+    # Without the recorder the live sensor still dates it (it came back »off« at the reload).
+    bare = vehicle.read(hass, found, None)
+    assert bare["connection"]["state"] == "offline" and bare["connection"]["since"] is not None
+    row = vehicle.read(
+        hass,
+        found,
+        None,
+        vehicle.last_known_fields(changes, found.entities, now().timestamp()),
+        since=since,
+    )
+    assert row["connection"] == {"state": "offline", "since": pytest.approx(went_offline, abs=2)}
+
+
+def test_no_value_of_an_offline_car_is_stamped_after_it_went_offline(monkeypatch):
+    hass, found, changes = offline_after_reload(monkeypatch)
+    since = vehicle.status_since(changes["binary_sensor.model_y_status"], "off")
+    known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
+    row = vehicle.read(hass, found, None, known, since=since)
+    assert (
+        row["data"]["batteryPercent"] == 72 and row["data"]["charging"]["status"] == "disconnected"
+    )
+    assert row["data"]["locked"] is True and row["data"]["climate"]["status"] == "heat_cool"
+    assert row["status"] == "stale"
+    assert all(at <= since + 1e-6 for at in row["fieldObservedAt"].values()), row["fieldObservedAt"]
+    # The climate keeps its own, older observation.
+    assert row["fieldObservedAt"]["climate.status"] < since
+
+
+def test_the_shift_state_is_an_optional_role(monkeypatch):
+    hass, found, _ = offline_after_reload(monkeypatch)
+    assert found.entities["shiftState"] == "sensor.model_y_shift"
+    found.vehicle.coordinator.data = {"state": "online"}
+    hass.states["binary_sensor.model_y_status"] = state(
+        "binary_sensor.model_y_status", "on", age=30
+    )
+    hass.states["sensor.model_y_shift"] = state("sensor.model_y_shift", "d", age=20)
+    row = vehicle.read(hass, found, None)
+    assert row["data"]["shiftState"] == "d"
+    # Without the role everything else still reads.
+    del found.entities["shiftState"]
+    assert "shiftState" not in vehicle.read(hass, found, None)["data"]
