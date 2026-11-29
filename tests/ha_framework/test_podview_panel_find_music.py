@@ -197,6 +197,29 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("music_search", {"query": "b"}))["error"], "rate_limited")
         self.assertEqual(len(self.calls), 1)
 
+    async def test_while_spotify_asks_us_to_wait_the_last_answers_stay_marked(self):
+        # Every answer is already past its cache time when it is read again.
+        for name in ("SEARCH_TTL_S", "PICKS_TTL_S"):
+            patcher = patch.object(find_music, name, -1.0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        first = await self.call("music_search", {"query": "jazz"})
+        self.assertTrue(first["ok"])
+        picks = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertTrue(picks["ok"])
+        self.limited = True
+        again = await self.call("music_search", {"query": "jazz"})
+        self.assertEqual(
+            (again["ok"], again["stale"], again["items"]), (True, "rate_limited", first["items"])
+        )
+        # A query that never got through says so, as before.
+        other = await self.call("music_search", {"query": "never-read"})
+        self.assertEqual(other["error"], "rate_limited")
+        # The AI picks: the last shelves, marked (their searches are rate limited now).
+        later = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertEqual((later["ok"], later["stale"]), (True, "rate_limited"))
+        self.assertEqual(later["shelves"], picks["shelves"])
+
     async def test_ai_picks_are_real_playlists_with_the_addons_reasons(self):
         result = await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertTrue(result["ok"])

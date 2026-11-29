@@ -69,6 +69,19 @@ export const ERROR_TEXT: Record<FindError, string> = {
   unreadable: 'Svaret kunne ikke læses. Prøv igen.',
 };
 
+// While Spotify asks PodConnect to wait (rate limit), the integration answers with the last rows that got through,
+// marked `stale: 'rate_limited'`: the page keeps them and says so quietly, never a blank.
+export const FIND_WAITING_TEXT = 'Spotify beder os vente lidt · forslagene er fra sidst.';
+export const useFindWaiting = create<{reads: Record<string, true>}>(() => ({reads: {}}));
+function noteWaiting(read: string, value: unknown) {
+  const waiting = typeof value === 'object' && value !== null && (value as {stale?: unknown}).stale === 'rate_limited';
+  const {reads} = useFindWaiting.getState();
+  if (!!reads[read] === waiting) return;
+  const next: Record<string, true> = waiting ? {...reads, [read]: true}
+    : Object.fromEntries(Object.entries(reads).filter(([key]) => key !== read));
+  useFindWaiting.setState({reads: next});
+}
+
 export class FindFailure extends Error {
   readonly code: FindError;
   constructor(code: FindError) {
@@ -103,6 +116,7 @@ export function useMoods(enabled: boolean) {
 
 async function search(data: Record<string, string>) {
   const value = await read('music_search', data, searchSchema);
+  noteWaiting(`search:${JSON.stringify(data)}`, value);
   if (!value.ok) throw new FindFailure(value.error);
   return value.items;
 }
@@ -137,6 +151,7 @@ export function usePicks(enabled: boolean, weatherEntity: string | null) {
     enabled,
     queryFn: async () => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
+      noteWaiting('picks', value);
       if (!value.ok) throw new FindFailure(value.error);
       return value.shelves;
     },
@@ -191,6 +206,7 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
         tracksSchema,
       );
       if (!result.ok) throw new Error(result.reason || result.outcome);
+      noteWaiting(`shelf:${shelf.kind}`, result.value);
       // The same track twice on a shelf is one card.
       return result.value.tracks
         .filter((track, index, all) => all.findIndex(row => row.uri === track.uri) === index)
@@ -233,6 +249,7 @@ export const useFindChoices = create<FindChoices>(set => ({
 
 export function resetFindChoices() {
   useFindChoices.setState({query: null, theme: null});
+  useFindWaiting.setState({reads: {}});
 }
 
 // What the player shows for a tapped item while its start is on its way.
