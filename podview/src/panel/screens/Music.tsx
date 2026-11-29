@@ -14,7 +14,7 @@ import {useEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
-import {isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
+import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
   skipKey, volumeKey} from '../../lib/ha/media';
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
@@ -24,6 +24,7 @@ import {accountOf, isActive, MOVE_KEY, music, ownMusicOf, handoverCover, START_K
   from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
+import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {wishNotice} from '../ui';
@@ -116,37 +117,58 @@ function RoomSheet({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) {
 const clock = (seconds: number) =>
   `${String(Math.floor(seconds / 60))}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-// Where the track is, from HA's media_position (advancing from media_position_updated_at while it plays). The bar
-// never steps back by itself: a new HA report that lands a little behind the clock's own estimate (a late
-// media_position) holds the shown place until the track catches up. A real jump back (a seek, a new track) is shown.
+// Where the track is: the clock counts on from one anchor (a reported position and when it was true, HA's
+// media_position_updated_at), every second on the second of the track, re-synced by each new report. A report that
+// only differs from the running clock by report jitter (PodConnect reads the room every 2 s, a little late) keeps the
+// anchor: the clock never stalls or steps back by itself. A real jump (a seek, a new track, a pause) is a new anchor.
 export const JITTER_S = 3;
-export function heldPosition(held: {key: string; at: number} | null, key: string, at: number) {
-  return held?.key === key && at < held.at && held.at - at < JITTER_S ? held.at : at;
+export interface Anchor {
+  key: string;
+  position: number;
+  since: number;
+  playing: boolean;
 }
+export function nextAnchor(previous: Anchor | null, report: Anchor, now: number): Anchor {
+  if (!previous?.playing || previous.key !== report.key || !report.playing) return report;
+  const counted = previous.position + Math.max(0, now - previous.since) / 1000;
+  const reported = report.position + Math.max(0, now - report.since) / 1000;
+  return Math.abs(reported - counted) < JITTER_S ? previous : report;
+}
+export const positionAt = (anchor: Anchor, now: number) =>
+  anchor.position + (anchor.playing ? Math.max(0, now - anchor.since) / 1000 : 0);
+// The wait until the shown second changes (a few ms after it, so the floor lands on the new second).
+export const nextSecondIn = (position: number) => 1000 - Math.floor((position * 1000) % 1000) + 8;
 
 function useProgress(entity: HassEntityState | null, playing: boolean) {
   const [now, setNow] = useState(() => Date.now());
-  const [held, setHeld] = useState<{key: string; at: number} | null>(null);
-  useEffect(() => {
-    if (!playing) return;
-    const handle = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(handle);
-    };
-  }, [playing]);
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
   const a = entity?.attributes;
   const duration = typeof a?.media_duration === 'number' && a.media_duration > 0 ? a.media_duration : null;
   const position = typeof a?.media_position === 'number' ? a.media_position : null;
-  const since = typeof a?.media_position_updated_at === 'string' ? Date.parse(a.media_position_updated_at) : NaN;
-  const raw = duration === null || position === null ? null : Math.max(0, Math.min(duration,
-    position + (playing && Number.isFinite(since) ? Math.max(0, now - since) / 1000 : 0)));
+  const parsed = typeof a?.media_position_updated_at === 'string' ? Date.parse(a.media_position_updated_at) : NaN;
   const text = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
   const key = `${entity?.entity_id ?? ''}|${text(a?.media_content_id)}|${text(a?.media_title)}`;
-  const at = raw === null ? null : heldPosition(held, key, raw);
-  // The held place is state derived while rendering (React's »storing information from previous renders«).
-  if (at !== null && (held?.key !== key || held.at !== at)) setHeld({key, at});
+  const report = position === null ? null
+    : {key, position, since: Number.isFinite(parsed) ? parsed : now, playing};
+  const reportKey = report ? `${report.key}|${String(report.position)}|${String(report.since)}|${String(playing)}`
+    : '';
+  const [seen, setSeen] = useState('');
+  // The anchor is state derived while rendering (React's »storing information from previous renders«).
+  if (report && seen !== reportKey) {
+    setSeen(reportKey);
+    setAnchor(nextAnchor(anchor, report, now));
+  }
+  const shown = anchor?.key === key ? anchor : report;
+  const at = shown && duration !== null ? Math.max(0, Math.min(duration, positionAt(shown, now))) : null;
+  useEffect(() => {
+    if (!playing || at === null) return;
+    const handle = setTimeout(() => {
+      setNow(Date.now());
+    }, nextSecondIn(at));
+    return () => {
+      clearTimeout(handle);
+    };
+  }, [playing, at]);
   if (duration === null || at === null) return null;
   return {position: clock(at), duration: clock(duration), fraction: at / duration, at, total: duration};
 }
@@ -217,7 +239,8 @@ function useControls(entityId: string | null) {
   const remembered = useStore(mutedLevels, state => (entityId ? state.levels[entityId] : undefined));
   const pending = (wish: typeof play) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
   const wished = pending(play) ? (play?.value as string) : null;
-  const playing = (wished ?? model?.state) === 'playing';
+  // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
+  const playing = enginePlaying(wished ?? model?.state);
   const progress = useProgress(lastKnown ? null : entity, playing);
   const shownVolume = pending(volume) ? (volume?.value as number) : model?.volume ?? null;
   const muted = pending(mute) ? mute?.value === true
@@ -314,6 +337,7 @@ function radioPlaysHere(now: RadioNow, entityId: string): boolean {
 // - idle and offline.
 export function RoomPlayer() {
   const {room, current} = useRoomPlayer();
+  const roomsKnown = useSpeakerRoomsKnown();
   const [open, setOpen] = useState(false);
   const push = useNav(state => state.push);
   const here = useControls(current);
@@ -358,6 +382,17 @@ export function RoomPlayer() {
   const findMusic = () => {
     push('find');
   };
+  // Right after an HA restart PodConnect's speakers are not placed yet: the player says it is connecting (and resolves
+  // by itself), never that the room has no speaker.
+  if ((!room || !current) && !roomsKnown) {
+    return (
+      <>
+        <Player mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
+          aria-busy="true" data-player-state="connecting" status="Forbinder til højttalerne…" />
+        {sheet}
+      </>
+    );
+  }
   if (!room || !current) {
     return (
       <>

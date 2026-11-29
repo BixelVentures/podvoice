@@ -1,11 +1,12 @@
 // Kø (Afspiller, design canvas Musik-Koe): what comes next in the room, as PodConnect's native queue has it
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import {media, playKey} from '../../lib/ha/media';
-import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, useQueue} from '../../lib/ha/podconnect';
+import {enginePlaying, media, playKey} from '../../lib/ha/media';
+import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANSIENT_QUEUE, useQueue}
+  from '../../lib/ha/podconnect';
 import type {QueueRead} from '../../lib/ha/podconnect';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {TRANSITION} from '../../lib/motion/tokens';
@@ -19,14 +20,32 @@ const chosenRow = new Map<string, {id: string; uri: string}>();
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
-// Why a room shows no rows, in the old player's words.
+// Why a room shows no rows, in the old player's words. A read that has not got through yet (TRANSIENT_QUEUE) is never
+// a fact about the playback: the room's engine says what plays; the queue is read again within seconds.
 const STATUS_TEXT: Partial<Record<QueueRead['status'], string>> = {
   other_account: OTHER_ACCOUNT,
-  elsewhere: 'Afspilning ikke bekræftet',
-  unobserved: 'Afspilning ikke bekræftet',
-  unavailable: 'Køen kunne ikke hentes',
   not_podconnect: 'Køen kunne ikke hentes',
 };
+// How long a read that has not got through shows as loading before the line says so (and it keeps reading).
+export const QUEUE_GRACE_MS = 20_000;
+export const QUEUE_FAILED_TEXT = 'Køen kunne ikke hentes · prøver igen';
+export const QUEUE_PENDING_TEXT = 'Spotify finder de næste sange…';
+// The grace for a read that does not get through: true once it has not got through for QUEUE_GRACE_MS (a read that
+// does get through ends it).
+function useGaveUp(failing: string | null): boolean {
+  const [gaveUp, setGaveUp] = useState<string | null>(null);
+  useEffect(() => {
+    if (!failing) return;
+    const handle = setTimeout(() => {
+      setGaveUp(failing);
+    }, QUEUE_GRACE_MS);
+    return () => {
+      clearTimeout(handle);
+    };
+  }, [failing]);
+  if (!failing && gaveUp !== null) setGaveUp(null);
+  return !!failing && gaveUp === failing;
+}
 
 // The queue of what a room plays, while it can be read: something plays or pauses there, it is not radio and not
 // another Spotify login. A new track (or a resync) is a new read (the query key carries both).
@@ -68,8 +87,11 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const radio = sourceOf(entity) === 'radio';
   const other = accountOf(entity) === 'other';
   const wished = play && (play.phase === 'sending' || play.phase === 'awaiting') ? (play.value as string) : null;
-  const playing = (wished ?? entity?.state) === 'playing';
+  const playing = enginePlaying(wished ?? entity?.state);
   const rows = readable && data?.status === 'ready' ? data.items : [];
+  // A read that has not got through yet: loading within the grace, then said once (and still read again).
+  const transient = readable && (isError || (!!data && TRANSIENT_QUEUE.has(data.status)));
+  const gaveUp = useGaveUp(transient ? entityId : null);
   const keys = rowKeys(rows);
   // The speaker confirmed a row (it plays that track): the rows up to it leave now.
   const playingUri = text(entity?.attributes.media_content_id);
@@ -81,10 +103,15 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const starting = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as string) : null;
   const count = items.length + 1;
   const reason = !entity ? '' : other ? OTHER_ACCOUNT : !active ? 'Intet spiller lige nu'
-    : radio ? 'Radio har ingen kø' : isError ? 'Køen kunne ikke hentes' : data ? STATUS_TEXT[data.status] ?? '' : '';
-  const choice = wish?.phase === 'rejected' ? 'Køvalget blev afvist' : wish?.phase === 'unknown' ? UNKNOWN_TEXT : '';
-  const meta = choice || reason || (data ? `${String(count)} ${count === 1 ? 'nummer' : 'numre'} · ${room}` : room);
-  const loading = active && !radio && readable && !data && !isError;
+    : radio ? 'Radio har ingen kø' : gaveUp && !rows.length ? QUEUE_FAILED_TEXT
+      : data && !transient ? STATUS_TEXT[data.status] ?? '' : '';
+  // The row a tap did not play says so itself (and the music goes on as it was).
+  const failedRow = wish && (wish.phase === 'rejected' || wish.phase === 'unknown' || wish.phase === 'not_sent')
+    ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT : 'Kunne ikke afspilles'} : null;
+  const loading = active && !radio && readable && !rows.length && (!data || transient) && !gaveUp;
+  const waiting = loading && data?.status === 'pending' ? QUEUE_PENDING_TEXT : loading ? 'Henter køen…' : '';
+  const meta = reason || waiting ||
+    (data && !transient ? `${String(count)} ${count === 1 ? 'nummer' : 'numre'} · ${room}` : room);
   const title = text(entity?.attributes.media_title), artist = text(entity?.attributes.media_artist);
   const cover = text(entity?.attributes.entity_picture);
   const showCurrent = !!entity && active && !radio && !!title;
@@ -112,7 +139,7 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
     <motion.div className="flex min-h-0 flex-1 flex-col" initial={reduced ? {opacity: 0} : {opacity: 0, y: 16}}
       animate={{opacity: 1, y: 0}} transition={reduced ? TRANSITION.reduced : {duration: 0.32,
         ease: [0.2, 0.9, 0.3, 1]}}>
-      <QueueCard className="flex-1" heading="Kø" meta={meta} busy={loading || isFetching}
+      <QueueCard className="flex-1" heading="Kø" meta={meta} busy={loading || (isFetching && !data)}
         status={loading ? 'loading' : reason ? 'error' : 'ready'}
         // Afspiller's way to Find musik (G7 ruling): also when nothing plays here.
         action={<Button variant="sekundaer" size={44} icon="disc" data-opens="find" onPress={() => {
@@ -141,16 +168,20 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
           {items.map((item, index) => {
             const key = itemKeys[index] ?? item.id;
             const busy = starting === item.id;
+            const failed = !busy && failedRow?.id === item.id ? failedRow.text : null;
             const number = numberOf(key);
             const copy = [String(number), item.title, item.artist].filter(Boolean).join(' · ');
-            const selectable = data?.selectable === true;
+            // Every row can be chosen (another login's queue is never shown): the bridge reads the queue again at the
+            // tap and jumps only when PodConnect offers it then, so a read made a moment too early never locks it.
+            const selectable = !other;
             return (
               <motion.div key={key} layoutId={`queue:${key}`} layout="position" exit={{opacity: 0}}
                 transition={move}>
                 <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}
-                  label={`${busy ? 'Starter:' : selectable ? 'Afspil' : 'Kun visning:'} ${copy}`}
+                  data-failed={failed ? 'true' : undefined} {...(failed ? {note: failed} : {})}
+                  label={`${busy ? 'Starter:' : failed ? `${failed}:` : 'Afspil'} ${copy}`}
                   isDisabled={!selectable}
                   onPress={() => {
                     // Never locked: a tap on another row while one starts is the newer choice (last tap wins).

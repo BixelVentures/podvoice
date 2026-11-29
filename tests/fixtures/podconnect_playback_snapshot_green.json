@@ -1,0 +1,28 @@
+{
+  "_captured": "HA Green 2026-11-29 08:10 CET, podconnect.get_playback_snapshot include_output (radio playing in K\u00f8kkenalrum); ids replaced",
+  "get_playback_snapshot": {
+    "config_entry_id": "account-alpha",
+    "observation": {
+      "age_ms": "int",
+      "max_age_ms": 15000,
+      "observed_at": "str",
+      "source": "spotify_web_api",
+      "status": "fresh"
+    },
+    "ok": true,
+    "output": {
+      "binding": null,
+      "reason": "route_unavailable",
+      "status": "unavailable"
+    },
+    "owner_epoch": "str",
+    "physical_result_verified": false,
+    "playback": {
+      "item": null,
+      "state": "no_active_playback",
+      "target": null
+    },
+    "poll_sequence": 34,
+    "schema": "podconnect.playback.v2"
+  }
+}

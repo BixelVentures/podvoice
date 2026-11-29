@@ -50,13 +50,19 @@ export function placeSpeakers(catalog: Catalog, placed: SpeakerRooms): Catalog {
 
 export const speakerRoomsKey = (generation: number) => [...haKeys.read, 'speaker-rooms', generation] as const;
 
-export function useSpeakerRooms(): SpeakerRooms {
+// Right after an HA restart PodConnect is not set up yet: its answer then says so (ok false, nothing placed). That
+// answer is never kept for five minutes; it is read again every few seconds until PodConnect answers.
+export const SPEAKER_ROOMS_RETRY_MS = 3000;
+
+function useSpeakerRoomsRead() {
   const {generation} = useLink();
-  const {data} = useQuery({
+  return useQuery({
     queryKey: speakerRoomsKey(generation),
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: query => (query.state.data === undefined || query.state.status === 'error'
+      ? SPEAKER_ROOMS_RETRY_MS : 5 * 60_000),
+    retry: false,
     placeholderData: previous => previous,
     queryFn: async () => {
       const result = await serviceResponse(
@@ -64,10 +70,19 @@ export function useSpeakerRooms(): SpeakerRooms {
         speakerRoomsSchema,
       );
       if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.value.ok) throw new Error('podconnect_not_ready');
       return result.value.speakers;
     },
   });
-  return data ?? EMPTY;
+}
+
+export function useSpeakerRooms(): SpeakerRooms {
+  return useSpeakerRoomsRead().data ?? EMPTY;
+}
+
+/** Whether PodConnect's speaker rooms have answered (since the page or HA started). */
+export function useSpeakerRoomsKnown(): boolean {
+  return useSpeakerRoomsRead().data !== undefined;
 }
 
 const EMPTY: SpeakerRooms = [];

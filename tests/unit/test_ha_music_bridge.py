@@ -220,7 +220,17 @@ async def test_queue_reads_the_rooms_native_queue(setup):
         "target_id": "engine",
         "room_id": "kitchen",
         "homepod_id": "hp1",
+        # A single song's start: Spotify's autoplay is what comes next (Speakers refuses the read without it).
+        "autoplay_preview": True,
     }
+
+
+async def test_queue_while_spotify_picks_the_autoplay_songs_is_pending(setup):
+    pending = {**queue_value(items=[], actions=()), "autoplay": {"kind": "pending"}}
+    hass = setup(handlers={"get_room_queue_controls": pending})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result == {"ok": True, "status": "pending", "items": [], "selectable": False}
+    assert "pending" in module.TRANSIENT
 
 
 async def test_queue_is_honest_about_why_there_is_none(setup):
@@ -262,6 +272,74 @@ async def test_queue_play_reads_again_then_prepares_and_commits_once(setup):
         and commit["homepod_id"] == "hp1"
         and commit["target_id"] == "engine"
     )
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(module, "_CHOICE_RETRY", 0.01)
+    monkeypatch.setattr(module, "_CHOICE_BUDGET", 0.2)
+
+
+QUEUE_SERVICES = {
+    "get_playback_snapshot",
+    "get_room_queue_controls",
+    "prepare_room_queue",
+    "control_room_queue",
+}
+
+
+async def test_queue_play_reads_and_prepares_again_until_podconnect_offers_the_jump(setup, quick):
+    # Green 29 Nov: a tap right after a poll found PodConnect's offer not ready (no action yet). Nothing was sent,
+    # so the choice is read and prepared again; it is committed exactly once.
+    reads = []
+
+    def controls(data):
+        reads.append(data)
+        return queue_value(actions=() if len(reads) < 3 else ("play_queue_occurrence",))
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
+    assert result == {"ok": True, "outcome": "accepted"}
+    services = [service for service, _ in hass.calls]
+    assert services.count("get_room_queue_controls") == 3
+    assert services.count("prepare_room_queue") == 1
+    assert services.count("control_room_queue") == 1
+
+
+async def test_queue_play_gives_up_honestly_and_never_starts_anything_else(setup, quick):
+    hass = setup(handlers={"get_room_queue_controls": queue_value(actions=())})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": "read_only"}
+    # Only the room's own queue is ever asked: never a new start with the queue's songs (no play_media, no
+    # Web API list start, which makes a spotify:webapi: context Speakers cannot follow).
+    assert {service for service, _ in hass.calls} <= QUEUE_SERVICES
+    assert "control_room_queue" not in [service for service, _ in hass.calls]
+
+
+async def test_queue_play_failed_preparation_is_prepared_again_never_committed_twice(setup, quick):
+    prepared = []
+
+    def prepare(data):
+        prepared.append(data)
+        if len(prepared) == 1:
+            return {"ok": False, "error_kind": "room_queue_unavailable"}
+        return {"ok": True, "prepare_id": "d" * 32, "request_id": data["request_id"]}
+
+    hass = setup(handlers={"prepare_room_queue": prepare})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == {"ok": True, "outcome": "accepted"}
+    assert len(prepared) == 2
+    assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+async def test_queue_play_finds_the_same_song_when_its_occurrence_was_renumbered(setup):
+    # Autoplay's preview rows get new occurrence ids per read: the song shown once is still the choice.
+    fresh = queue_value()
+    fresh["items"][1] = {**fresh["items"][1], "option_id": "e" * 24}
+    hass = setup(handlers={"get_room_queue_controls": fresh})
+    result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
+    assert result == {"ok": True, "outcome": "accepted"}
+    assert hass.calls[-1][1]["args"]["occurrence_id"] == "e" * 24
 
 
 async def test_queue_play_chooses_nothing_when_the_row_changed(setup):

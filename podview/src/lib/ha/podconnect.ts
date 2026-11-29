@@ -62,7 +62,15 @@ const queueItem = z.object({
 export type QueueItem = z.infer<typeof queueItem>;
 
 export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account', 'elsewhere', 'unobserved',
-  'unavailable', 'not_podconnect'] as const;
+  'unavailable', 'pending', 'not_podconnect'] as const;
+// Reads that pass by themselves while the room plays (custom_components/podvoice/music_bridge.py TRANSIENT):
+// PodConnect's account observation has not caught up with the room's engine yet, or Spotify still picks the autoplay
+// songs. They are read again soon, and never shown as a fact about the playback.
+export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
+// How often a room's queue is read while it can be: soon while the read has not got through, else to follow the
+// queue as it changes (a song added from the Spotify app, autoplay filling in).
+export const QUEUE_RETRY_MS = 2000;
+export const QUEUE_REFRESH_MS = 10_000;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
@@ -84,10 +92,19 @@ export function useQueue(entityId: string | null, track: string, generation: num
   return useQuery({
     queryKey: queueKey(entityId ?? '', track, generation),
     enabled: !!entityId && enabled,
-    staleTime: 15_000,
+    staleTime: 5_000,
     gcTime: 60_000,
     // The rows already shown stay while the next read runs: no empty intermediate state.
     placeholderData: keepPreviousData,
+    // Never one read per song: a read made the moment a song starts (before PodConnect's account observation has
+    // caught up) is read again within seconds, and a ready queue keeps following the room.
+    refetchInterval: query => {
+      const value = query.state.data;
+      return query.state.status === 'error' || !value || TRANSIENT_QUEUE.has(value.status) ? QUEUE_RETRY_MS
+        : QUEUE_REFRESH_MS;
+    },
+    refetchIntervalInBackground: false,
+    retry: false,
     queryFn: async (): Promise<QueueRead> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
@@ -147,15 +164,17 @@ export function startedSince(entity: HassEntityState | null, before: unknown, at
 export function musicCommands(store: CommandStore = appCommands) {
   watchStarts(store);
   return {
-    // Play one queue row; the speaker playing that track confirms it.
+    // Play one queue row: the room's queue jumps to that occurrence (music_queue_play: prepare + commit, never a new
+    // start with the queue's songs). The speaker playing that track confirms it, within a start's wait.
     playQueueItem(entityId: string, item: QueueItem): number {
       return store.send({
         key: queueKeyOf(entityId),
         entityId,
         value: item.id,
-        confirm: entity => contentOf(entity) === item.uri,
+        confirm: entity => isActive(entity) && contentOf(entity) === item.uri,
         call: () => bridgeCall({domain: 'podvoice', service: 'music_queue_play', returnResponse: true,
           data: {entity_id: entityId, option_id: item.id, uri: item.uri}}, store.source),
+        timeoutMs: START_WAIT_MS,
       });
     },
     // Move the music from one room to another; the destination playing it confirms it.
@@ -259,6 +278,12 @@ function watchStarts(store: CommandStore) {
     if (!pending) return;
     const wish = state.wishes[pending.key];
     if (wish?.seq === pending.seq && (wish.phase === 'sending' || wish.phase === 'awaiting')) return;
+    if (wish?.seq === pending.seq && NOTICE_PHASES.has(wish.phase) && pending.source === 'queue') {
+      // A queue row that did not play: the room's music goes on as it was, the player shows it again, and the row
+      // itself says so (music-queue.tsx). The speaker is not marked as failed: nothing new was started there.
+      useSpeakers.setState({pending: null});
+      return;
+    }
     if (wish?.seq === pending.seq && NOTICE_PHASES.has(wish.phase)) {
       const sent = wish.phase !== 'not_sent';
       const entity = store.source.read(pending.to);
