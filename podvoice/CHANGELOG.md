@@ -1,3 +1,14 @@
+## 2.1.73
+
+- PodView (integrationen PodVoice 0.1.60):
+  - Tesla: når bilen ikke svarer, står der »Udfald ukendt · kontrollér bilen« på Døre og Bagagerum. »Bilen låste ikke« (og de andre »… ikke«) står kun, når bilen eller Home Assistant afviste kommandoen, eller når bilen bagefter meldte noget andet end det ønskede. Før stod der »Bilen låste ikke«, selv når udfaldet var ukendt.
+  - Tesla, Klima: klimaet siger nu, hvad bilen ikke gjorde (»Bilen tændte ikke klimaet«, »Bilen ændrede ikke temperaturen«, »Bilen tændte ikke afrimningen« osv., med »· batteri 12 %« ved lavt batteri), og bilens bekræftelse står med ✓ i 3 sekunder (»Klimaet er tændt.«, »Måltemperaturen er 21,5 °C.«), som på Døre og Bagagerum.
+  - Opskrifter: nederst i kataloget er der igen »Uploadhistorik« med de seneste uploads og deres status (Gemt, Findes allerede, Modtaget, Henter, Afvist, Mislykkedes), og »Tilføj opskrift-genvej til iPhone« med PodView-adressen, uploadkoden (skjult til »Vis«, kun for en Home Assistant-administrator) og »Hent genvejen«. Har en iPhone brugt en ældre genvej, tilbydes den nye. Fejlteksten for en forkert uploadkode peger nu på det rigtige sted.
+  - Find musik: ny hylde »Jeres playlister« med kontoens egne og fulgte playlister. Den hentes højst hvert 15. minut, og mens Spotify beder os vente, bliver de sidste stående.
+  - Find musik: »Andre forslag« på den første hylde åbner en hylde med næste stemning, og et nyt tryk henter den næste. Der hentes kun noget, når man trykker. Kan der ikke hentes nye forslag, bliver de viste stående med »Kunne ikke hente nye forslag. De viste forslag er bevaret.«
+  - Find musik uden AI følger tiden på dagen som den gamle side: dagens egen stemning står øverst under »Til fredag eftermiddag« (morgen: »En rolig morgen«, eftermiddag: »Indie i baggrunden«, aften: »Rolig aften«, nat: »En rolig stund«), og Stemning-rækken starter med dagens tre.
+  - Timer: når en timer, som væggen så køre, er færdig, ringer væggen selv med den gamle klokke i køkkenet. Den ringer ved lav styrke hvert 4. sekund i højst 5 minutter. »Stop alarm«, »+1 min« og »Luk visning« standser den med det samme. En færdig timer, der allerede stod der, da siden blev åbnet (fx efter genindlæsningen kl. 4), ringer ikke på væggen. Alarmknappen hedder igen »Stop alarm«, mens alarmen ringer.
+
 ## 2.1.71
 
 - PodView (integrationen PodVoice 0.1.58):
