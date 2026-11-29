@@ -424,7 +424,8 @@ export function RoomPlayer() {
           cover={awayCover}
           tone={tone}
           {...transportProps(elsewhereId, away, awayLive)}
-          away={{device: elsewhereRoom, moveLabel: moving ? 'Flytter …' : `Flyt til ${room.name}`, onMove: moveHere}}
+          away={{device: elsewhereRoom, moveLabel: moving ? 'Flytter …' : `Flyt til ${room.name}`, onMove: moveHere,
+            moving}}
           {...failed}
           {...(wishNotice(move) ? {notice: wishNotice(move)} : {})}
         />
