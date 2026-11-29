@@ -211,6 +211,8 @@ async function compare(page, actual, expected) {
     await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
     const find = panel.locator('[data-screen=find]');
     await find.getByRole('group', {name: 'Regnvejr og torsdag aften'}).getByRole('button').first().waitFor();
+    // The quick picks in their settled state: what was listened to as contexts has arrived (no race).
+    await find.getByRole('group', {name: 'Hurtige valg'}).getByRole('button', {name: /^Afspil Kind of Blue/}).waitFor();
     await shoot('find-musik');
     await back();
     await home();
