@@ -12,7 +12,7 @@ import type {Source, TypedContent, VisualContent} from '../../lib/answers/conten
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
 import {Notice, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarImage,
-  SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
+  ScrollArea, SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
 import {svarClock, svarGlyph, svarKind, svarTitle, svarTone} from './svar-model';
 
 type Admitted = {typed: false; content: VisualContent} | {typed: true; content: TypedContent} | null;
@@ -178,7 +178,7 @@ function TypedBody({family, content, step, checked, onCheck}: {family: string; c
 
 function SourceList({sources}: {sources: readonly Source[]}) {
   return (
-    <ul className="mt-4 grid max-h-40 flex-none gap-2 overflow-auto" aria-label="Kilder og grundlag">
+    <ScrollArea as="ul" className="mt-4 grid max-h-40 flex-none gap-2" aria-label="Kilder og grundlag">
       {sources.map(source => (
         <li key={source.id} className="text-[15px] leading-5 text-pv-ink-2">
           {'url' in source ? (
@@ -191,7 +191,7 @@ function SourceList({sources}: {sources: readonly Source[]}) {
           </span>
         </li>
       ))}
-    </ul>
+    </ScrollArea>
   );
 }
 

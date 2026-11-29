@@ -10,6 +10,7 @@ import {useShown} from '../lib/motion/shown';
 import {SectionTitle} from './Controls';
 import {Fresh} from './Fresh';
 import {Notice} from './Notice';
+import {ScrollArea} from './ScrollArea';
 import {cx} from './tv';
 
 export type WeatherArtTone = 'neutral' | 'clear' | 'partlycloudy' | 'cloudy' | 'rain' | 'snow' | 'fog' | 'wind' |
@@ -201,21 +202,22 @@ export function WeatherHero(props: WeatherHeroProps) {
         </span>
       ) : null}
       {hours.length ? (
-        <div
+        <ScrollArea
+          axis="x"
+          snap
+          bare
           role="list"
           tabIndex={0}
           aria-label={hoursLabel}
           className={cx(
-            // It runs on to the hero's right edge, under the fade, and snaps hour by hour.
-            'relative -mr-8 mt-auto grid auto-cols-[156px] grid-flow-col overflow-x-auto overflow-y-hidden',
-            'snap-x snap-mandatory overscroll-x-contain border-t border-pv-ink/10 pt-5 pr-8 pb-7',
-            '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-            '[mask-image:linear-gradient(90deg,#000_78%,transparent)]',
+            // It runs on to the hero's right edge, under the kit's edge fade, and snaps hour by hour.
+            'relative -mr-8 mt-auto grid auto-cols-[156px] grid-flow-col',
+            'border-t border-pv-ink/10 pt-5 pr-8 pb-7',
             unknown && 'opacity-30',
           )}
         >
           {hours.map(hour => <HourCell key={hour.id} hour={hour} />)}
-        </div>
+        </ScrollArea>
       ) : null}
     </div>
   );

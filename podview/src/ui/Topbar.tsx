@@ -191,6 +191,8 @@ export interface TopbarProps {
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
+  /** The shown screen is scrolled from its top: a hairline divides the bar from the content (the old wall page's). */
+  scrolled?: boolean;
   /** The weather is the way to Vejr (left out on Vejr itself). */
   onWeather?: (() => void) | undefined;
   /** The voice's phase in the Svar key's grille. */
@@ -210,7 +212,7 @@ export interface TopbarProps {
   className?: string;
 }
 
-export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
+export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, scrolled = false, voice, svarState, timer, alert,
   onClock, page, direction = 1, className}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
@@ -225,7 +227,10 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
     transition: sideTransition} as const;
   return (
     <nav aria-label="Visning" className={cx('grid h-[72px] grid-cols-[1fr_auto_1fr] items-center bg-pv-bg px-6',
-      'font-pv text-pv-ink', className)}>
+      'font-pv text-pv-ink', className)} data-scrolled={scrolled || undefined}>
+      {/* The divider while the screen under the bar is scrolled: it fades in on the tap token, never moves. */}
+      <i aria-hidden="true" className={cx('pointer-events-none absolute inset-x-0 -bottom-4 block h-px bg-pv-ink/10',
+        'transition-opacity duration-(--duration-pv-tap)', scrolled ? 'opacity-100' : 'opacity-0')} />
       <div className="relative flex min-w-0 items-center">
         <AnimatePresence initial={false} custom={custom}>
           {back ? (

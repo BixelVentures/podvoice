@@ -114,7 +114,8 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
   const locked = stale || model.state === 'ukendt';
   return (
     <Card tone="kit" inset="md" id="light-panel" aria-labelledby="light-room-title"
-      className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto">
+      // It grows with its lamps and the screen scrolls (one scroller per screen, the kit's ScrollArea).
+      className="flex flex-[1_0_auto] flex-col gap-6">
       <div className="relative flex shrink-0 items-baseline justify-between gap-4">
         <SectionTitle id="light-room-title">{model.name}</SectionTitle>
         <span className="text-[15px] leading-5 text-pv-ink-3" hidden={!!notice}>{status}</span>

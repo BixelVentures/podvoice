@@ -8,14 +8,14 @@ import {create} from 'zustand';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
 import {useLink, usePanelConfig} from '../lib/ha/transport';
-import {cx, Topbar} from '../ui';
+import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {installIdleHome} from './health';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, PhotosPrefetch, Rest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack} from './stack';
+import {ScreenStack, useScreenScroll} from './stack';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -107,6 +107,7 @@ function TopBar() {
   const robot = useRobotWidget();
   // The Svar key shows the voice's phase (the add-on's sensor) and an unread answer (Kit-SvarKnap).
   const pill = useSvarPill();
+  const scrolled = useScreenScroll(state => !!state.scrolled[screen]);
   return (
     <>
     <Topbar
@@ -114,6 +115,7 @@ function TopBar() {
       className="relative z-[3] -mx-6 mt-4 shrink-0 shadow-[0_-40px_0_0_var(--color-pv-topbar)]"
       heading={title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}`}
+      scrolled={scrolled}
       direction={direction}
       onClock={() => {
         setSettings(true);
@@ -279,6 +281,10 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   useIdleHome();
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
+  // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
+  useEffect(() => {
+    installScrollGuard();
+  }, []);
   return (
     // data-link is the link to Home Assistant: offline, the screens' cards dim themselves (group/host).
     <div
