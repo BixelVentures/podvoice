@@ -1,3 +1,12 @@
+## 2.1.61
+
+- PodView (integrationen PodVoice 0.1.48):
+  - Find musik: »Fortsæt med at lytte« viser det, I har lyttet til, som playlister, album, kunstnere og podcasts (fx »Album · i går«), nyeste først og hver kun én gang. Enkelte sange vises kun, når Spotify ikke kender en kilde. Et tryk spiller hele kilden i rummet.
+  - Find musik: når Spotify beder os vente, står de seneste hylder og AI-valg stadig på siden med én stille linje om, at forslagene er fra tidligere, i stedet for en fejl.
+  - Find musik: hylderne toner ud i kanten, hvor der er mere at se, og kunstnere har runde billeder som i designet.
+  - AI-valg: PodVoice-add-on'et får 12 sekunder til at lægge planen (før 6), og integrationen venter på svaret, så AI-valgene ikke falder bort på et langsomt svar. Planen og dens playlister gemmes i tre timer (Spotifys fælles kvote). Budgetterne er uændrede.
+  - Radio: når man skifter station mange gange i træk, ender det på den sidste station eller en ærlig fejl, aldrig »Udfald ukendt«. Stationsskift sendes ét ad gangen til Speakers, og et skift, der er overhalet af et nyere, sendes ikke.
+
 ## 2.1.60
 
 - PodView (integrationen PodVoice 0.1.47):
