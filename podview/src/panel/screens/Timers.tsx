@@ -21,7 +21,7 @@ import {
   useTimerStatus,
 } from '../../lib/ha/timers';
 import type {TimerAction, TimerEndpoint, TimerRead} from '../../lib/ha/timers';
-import {useCatalog, useLink, usePanelConfig} from '../../lib/ha/transport';
+import {useLink, usePanelConfig} from '../../lib/ha/transport';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useProgress} from '../../lib/motion/value';
 import {TRANSITION} from '../../lib/motion/tokens';
@@ -29,9 +29,8 @@ import type {Timer, TimerAccess, TimerEvent} from '../../screens/timer/model';
 import {adjustAllowed, cancelAllowed, cardActions, cardContent, clockTime, pageModel, recentChoices,
   timerPresentation} from '../../screens/timer/presentation';
 import {adjustTimerDuration, timerDurationLabel, timerTime} from '../../screens/timer/timer-model';
-import {Button, RecentTimers, Segment, TimerDraft, TimerFace} from '../../ui';
+import {Button, RecentTimers, SectionLabel, TimerDraft, TimerFace} from '../../ui';
 import type {WidgetState} from '../../ui';
-import {useRoom} from '../room';
 import {LastKnown, Notice, wishNotice} from '../ui';
 
 const PRESETS = [3, 5, 10, 15];
@@ -61,18 +60,20 @@ export function timerAccess(read: TimerRead | undefined, wish: Wish | undefined)
   };
 }
 
-// The endpoint in the room (its HA device's area), else the first one.
-function useEndpoint(endpoints: TimerEndpoint[]): [TimerEndpoint | null, (endpoint: string) => void] {
-  const {room} = useRoom();
-  const [chosen, setChosen] = useState<string | null>(null);
-  const {deviceAreas} = useCatalog();
-  const inRoom = endpoints.find(item => room && deviceAreas[item.device_id] === room.id);
-  return [endpoints.find(item => item.endpoint === chosen) ?? inRoom ?? endpoints[0] ?? null, setChosen];
+// ONE timer (the owner, 29 Nov: »there should be just 1 timer«): the wall iPad's own endpoint, Talk, is THE timer of
+// the panel, its screen, its Hjem widget, the topbar's chip, Ro and the alarm. A Voice PE is never offered as a second
+// choice; its timers show on the Timer screen only while it is connected and one runs there (VoicePeTimers).
+export function theTimer(endpoints: readonly TimerEndpoint[]): TimerEndpoint | null {
+  return endpoints.find(item => item.kind === 'talk') ?? endpoints[0] ?? null;
 }
 
 export function useBridgeTimers() {
   const endpoints = panelEndpoints(usePanelConfig());
-  const [endpoint, choose] = useEndpoint(endpoints);
+  return {endpoints, ...useEndpointTimers(theTimer(endpoints))};
+}
+
+// One endpoint's timers from the bridge, its wishes and what a card may do.
+function useEndpointTimers(endpoint: TimerEndpoint | null) {
   const link = useLink();
   const read = useTimerStatus(endpoint?.endpoint ?? null, link.generation);
   const prefix = endpoint ? timerWishPrefix(endpoint.endpoint) : null;
@@ -95,7 +96,7 @@ export function useBridgeTimers() {
   useRefreshAt(nextTimerTick(read.data, now));
   const timers = bridgeTimers(read.data, now);
   const accessFor = (target: string) => timerAccess(read.data, wishOf(target));
-  return {endpoints, endpoint, choose, read, timers, accessFor, wishFor: wishOf, startWish: wishOf('start')};
+  return {endpoint, read, timers, accessFor, wishFor: wishOf, startWish: wishOf('start')};
 }
 
 // When this page first saw each finished timer (the bridge's finished rows carry no time): »Timeren ringede 14.30«
@@ -199,13 +200,9 @@ function TimerNote({feedback, busy}: {feedback: string; busy: boolean}) {
 
 const MotionPanel = motion.create(TimerPanel);
 
-export function TimersScreen() {
-  const {endpoints, endpoint, choose, read, timers, accessFor, startWish} = useBridgeTimers();
+// A card's press as the bridge's command.
+function useTimerActs(endpoint: TimerEndpoint | null, epoch: string | null) {
   const send = useTimerCommands();
-  const now = useNow();
-  const [draft, setDraft] = useState(DRAFT_SECONDS);
-  const status = read.data?.status;
-  const epoch = status?.ok ? status.epoch : null;
   const act = (request: TimerAction) => {
     if (endpoint && epoch) send(endpoint.endpoint, epoch, request);
   };
@@ -221,6 +218,35 @@ export function TimersScreen() {
     else if (event.action === 'adjust' && timer.sourceRevision)
       act({action: 'adjust', timerId: timer.id, deltaSeconds: event.deltaSeconds, expectedRevision: timer.sourceRevision});
   };
+  return {act, onCommand};
+}
+
+// A Voice PE's own timers (set by voice on it), shown under the wall's timer only while that Voice PE is connected
+// (its bridge read is ok) and a timer runs or rings there. Never a choice, never a second empty timer.
+function VoicePeTimers({endpoint, now}: {endpoint: TimerEndpoint; now: number}) {
+  const {read, timers, accessFor} = useEndpointTimers(endpoint);
+  const status = read.data?.status;
+  const {onCommand} = useTimerActs(endpoint, status?.ok ? status.epoch : null);
+  if (!status?.ok || !timers.length) return null;
+  return (
+    <section className="flex flex-col gap-3" aria-label={`Timere på ${endpoint.name}`} data-timer-endpoint="voice_pe">
+      <SectionLabel>{`På ${endpoint.name}`}</SectionLabel>
+      {timers.map(timer => (
+        <TimerPanel key={timer.id} timer={timer} access={accessFor(`id:${timer.id}`)} onCommand={onCommand(timer)}
+          now={now} />
+      ))}
+    </section>
+  );
+}
+
+export function TimersScreen() {
+  const {endpoints, endpoint, read, timers, accessFor, startWish} = useBridgeTimers();
+  const now = useNow();
+  const [draft, setDraft] = useState(DRAFT_SECONDS);
+  const status = read.data?.status;
+  const epoch = status?.ok ? status.epoch : null;
+  const {act, onCommand} = useTimerActs(endpoint, epoch);
+  const voicePe = endpoints.filter(item => item.kind === 'voice_pe' && item.endpoint !== endpoint?.endpoint);
   const shown = timerPresentation(timers);
   const current = shown.current;
   // The current timer first (an unfinished alarm, then the one ending first); the others under it.
@@ -250,11 +276,6 @@ export function TimersScreen() {
         <h1 id="timers-title">Timer</h1>
         <p>{endpoint ? endpoint.name : 'Ingen timer-endepunkt'}</p>
       </header>
-      {endpoints.length > 1 ? (
-        // Which endpoint's timers (Kit-Kontroller's segment).
-        <Segment aria-label="Endepunkt" value={endpoint?.endpoint ?? null} onChange={choose}
-          options={endpoints.map(item => ({id: item.endpoint, label: item.name}))} />
-      ) : null}
       {unavailable ? <p className="max-w-[36ch] text-pv-body leading-normal text-pv-ink-3">{unavailable}</p> : null}
       {/* A new timer's face arrives, a finished one leaves out of the flow, and what is below glides into place. */}
       <AnimatePresence initial={false} mode="popLayout">
@@ -290,6 +311,7 @@ export function TimersScreen() {
           note={<Notice text={wishNotice(startWish)} />}
         />
       ) : null}
+      {voicePe.map(item => <VoicePeTimers key={item.endpoint} endpoint={item} now={now} />)}
       {epoch && !page.recentHidden ? (
         <RecentTimers choices={page.recent} isDisabled={page.recentWaiting} onChoose={seconds => {
           fill(seconds);

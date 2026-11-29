@@ -7,7 +7,7 @@
 // first answers with a confirmation, which the user confirms in the dialog within 15 s, and is then sent once. Locking
 // needs no confirmation of the page's own (the owner's rule, DECISIONS §12): it is the safe direction.
 // The car's own HA entity (lock, climate, cover, switch, select) is the proof; nothing is resent.
-import {useQuery, useQueryClient} from '@tanstack/react-query';
+import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
@@ -30,7 +30,9 @@ export type VehicleAction =
   | 'defrostOff'
   | 'driverSeatHeat'
   | 'passengerSeatHeat'
-  | 'rearTrunkToggle';
+  | 'rearTrunkToggle'
+  // »Opdater«: Tesla Fleet's wake button, pressed only on the user's tap (never by itself), then a fresh read.
+  | 'wake';
 export interface VehicleArgs {
   temperature?: number;
   option?: string;
@@ -112,8 +114,11 @@ export function useVehicleState(generation: number) {
 
 // ---- Seneste hændelser: the car's recorded lock, trunk, climate and charging changes (podvoice.vehicle_history) ----
 
+// Read in pages: the screen asks for the newest HISTORY_PAGE, and HISTORY_PAGE more per »Vis flere«.
+export const HISTORY_PAGE = 5;
 const historySchema = z.looseObject({
   status: z.enum(['observed', 'unavailable', 'unknown']),
+  more: z.boolean().default(false),
   items: z
     .array(
       z.looseObject({
@@ -122,21 +127,24 @@ const historySchema = z.looseObject({
         value: z.string().max(32),
       }),
     )
-    .max(20)
+    .max(50)
     .default([]),
 });
 export type VehicleHistory = z.infer<typeof historySchema>;
 
-export function useVehicleHistory(deviceId: string | null, generation: number) {
+export function useVehicleHistory(deviceId: string | null, generation: number, limit = HISTORY_PAGE) {
   return useQuery({
-    queryKey: [...haKeys.read, 'vehicle-history', deviceId ?? '', generation],
+    queryKey: [...haKeys.read, 'vehicle-history', deviceId ?? '', generation, limit],
     enabled: !!deviceId,
+    // A longer page keeps the rows already shown until it arrives (no empty moment, no blink).
+    placeholderData: keepPreviousData,
     staleTime: 2000,
     gcTime: 60_000,
     refetchInterval: 60_000,
     queryFn: async (): Promise<VehicleHistory> => {
       const result = await serviceResponse(
-        {domain: 'podvoice', service: 'vehicle_history', data: {device_id: deviceId ?? ''}, returnResponse: true},
+        {domain: 'podvoice', service: 'vehicle_history', data: {device_id: deviceId ?? '', limit},
+          returnResponse: true},
         historySchema,
       );
       if (!result.ok) throw new Error(result.reason || result.outcome);
@@ -203,9 +211,12 @@ const ROLE: Record<VehicleAction, string> = {
   driverSeatHeat: 'driverSeat',
   passengerSeatHeat: 'passengerSeat',
   rearTrunkToggle: 'trunk',
+  // The wake's proof is the car reporting online in the integration's pushed read (the screen settles it).
+  wake: 'wake',
 };
 export const actionFamily = (action: VehicleAction) =>
-  action === 'rearTrunkToggle' ? 'trunk' : action === 'lock' || action === 'unlock' ? 'lock' : 'climate';
+  action === 'wake' ? 'wake' : action === 'rearTrunkToggle' ? 'trunk'
+    : action === 'lock' || action === 'unlock' ? 'lock' : 'climate';
 export const vehicleWishKey = (deviceId: string, action: VehicleAction) =>
   `vehicle:${deviceId}:${actionFamily(action)}`;
 
@@ -234,6 +245,8 @@ export function vehicleConfirms(action: VehicleAction, args: VehicleArgs) {
         return state === args.option;
       case 'rearTrunkToggle':
         return state === (args.direction === 'open' ? 'open' : 'closed');
+      case 'wake':
+        return false;
     }
   };
 }
@@ -258,7 +271,7 @@ export interface VehicleSend {
 export function vehicleCommands(store: CommandStore = appCommands, client?: QueryClient) {
   return ({car, action, args = {}, confirmation}: VehicleSend) => {
     const key = vehicleWishKey(car.deviceId, action);
-    const entityId = car.entities[ROLE[action]] ?? null;
+    const entityId = action === 'wake' ? null : (car.entities[ROLE[action]] ?? null);
     const data: Record<string, string | number | boolean | Record<string, string | number>> = {
       device_id: car.deviceId,
       action,

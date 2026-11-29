@@ -114,7 +114,7 @@ async function vehicleSteps(page, {sleep, assert}) {
     await ask.getByRole('button', {name: 'Lås bilen'}).tap();
   }
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
-  await car.getByRole('button', {name: 'Døre: Låst. Bekræftet'}).waitFor();
+  await car.getByRole('button', {name: 'Døre: Låst. Bekræftet af bilen.'}).waitFor();
 
   // Klima (the owner's rulings): off, −/+ is disabled; turning it on asks first (the kit dialog).
   const climate = car.getByRole('switch', {name: 'Klima'});

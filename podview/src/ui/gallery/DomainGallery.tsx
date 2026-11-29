@@ -2,7 +2,7 @@
 // hero (Robot S with its arcs, Tesla L with the car), »Mere ▾« with its fold and its menu, the sticky line, the room
 // chips, the options card, the −/+ stepper, the maintenance meters, an event row and Tesla's Adgang surfaces.
 import {useState} from 'react';
-import {ActionTile} from '../ActionTile';
+import {AccessGlyph, ActionRow} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
@@ -100,12 +100,25 @@ export function DomainGallery() {
           footer={<HeroMetrics items={[{value: '14 °C', label: 'inde nu'}, {value: '21 °C', label: 'mål'},
             {value: 'Høj', label: 'førersæde'}]} />} />
       </div>
-      <div className="grid grid-cols-[repeat(4,170px)] gap-3" data-gallery="access-tiles">
-        <ActionTile label="Døre" value="Ulåst" hint="Tryk for at låse" icon="unlock" tone="attention" height={196} />
-        <ActionTile label="Døre" value="Låser op…" hint="Anmodning modtaget." icon="unlock" tone="busy" height={196} />
-        <ActionTile label="Døre" value="Låst" hint="Bekræftet" icon="lock" tone="done" height={196} />
-        <ActionTile label="Bagagerum" value="Åbent" hint="Tryk for at lukke" icon="trunkOpen" tone="attention"
-          height={196} />
+      {/* A-Tesla »Adgang«: the stacked surfaces at the card's width (312), in every state. */}
+      <div className="grid grid-cols-[repeat(3,312px)] gap-3" data-gallery="access-tiles">
+        <ActionRow label="Døre" value="Låst" action="Lås op" tone="calm"
+          glyph={<AccessGlyph kind="lock" open={false} />} />
+        <ActionRow label="Døre" value="Ulåst" action="Lås" tone="attention" glyph={<AccessGlyph kind="lock" open />} />
+        <ActionRow label="Døre" value="Låser…" detail="Venter på bilen" tone="busy"
+          glyph={<AccessGlyph kind="lock" open={false} />} />
+        <ActionRow label="Døre" value="Låst" detail="Bekræftet af bilen" tone="done"
+          glyph={<AccessGlyph kind="lock" open={false} />} />
+        <ActionRow label="Døre" value="Ulåst" detail="Bilen låste ikke" action="Lås" tone="error"
+          glyph={<AccessGlyph kind="lock" open />} />
+        <ActionRow label="Døre" value="Låst" detail="Opdateret i går 18.40" tone="calm" isDisabled
+          glyph={<AccessGlyph kind="lock" open={false} />} />
+        <ActionRow label="Bagagerum" value="Lukket" action="Åbn" tone="calm"
+          glyph={<AccessGlyph kind="trunk" open={false} />} />
+        <ActionRow label="Bagagerum" value="Åbent" action="Luk" tone="attention"
+          glyph={<AccessGlyph kind="trunk" open />} />
+        <ActionRow label="Bagagerum" value="Lukket" detail="Bagagerummet åbnede ikke" action="Åbn" tone="error"
+          glyph={<AccessGlyph kind="trunk" open={false} />} />
       </div>
       <div className="flex items-center gap-6" data-gallery="stepper">
         <Stepper value={temp} format={degrees} decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
