@@ -487,3 +487,7 @@ wall:
           min: 0
           max: 100
           mode: box
+
+integration_health:
+  name: Integrationernes helbred
+  description: Hvilke integrationer PodView viser (Hue, Tesla, robot, PodConnect, vejr), som PodVoice lige nu genindlæser automatisk, fordi de er faldet ud, og hvor mange genindlæsninger der er sket.
