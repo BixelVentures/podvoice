@@ -1,6 +1,6 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
@@ -8,7 +8,8 @@ import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {resetNav} from './nav';
 import {Shell} from './Shell';
-import {alarmKicker, alarmRinging} from './TimerAlarm';
+import {resetBell} from '../lib/audio/bell';
+import {alarmKicker, alarmRinging, BELL_EVERY_MS, BELL_MAX_MS, resetTimerBell, SOUND_FAILED} from './TimerAlarm';
 
 const EPOCH = 'e'.repeat(32);
 let fake: FakeHass;
@@ -16,6 +17,7 @@ let finished: Record<string, unknown>[];
 let acknowledged: Record<string, unknown>[];
 let refuse = false;
 let started: Record<string, unknown>[];
+let running: Record<string, unknown>[];
 
 function mount() {
   // Only this test's fake feeds the transport (an earlier test's fake may still publish late effects).
@@ -28,7 +30,7 @@ function mount() {
   }});
   fake = own;
   fake.handle('podvoice.timer_status', () => ({
-    response: {ok: true, epoch: EPOCH, endpoint: 'kokken', timers: [], finished, recent: []},
+    response: {ok: true, epoch: EPOCH, endpoint: 'kokken', timers: running, finished, recent: []},
   }));
   fake.handle('podvoice.timer_command_v2', data => {
     if (data.action === 'start') {
@@ -60,7 +62,10 @@ describe('Timer alarm on the panel', () => {
     ];
     acknowledged = [];
     started = [];
+    running = [];
     refuse = false;
+    resetTimerBell();
+    resetBell();
   });
 
   it('covers the panel when the bridge reports a finished timer, without the add-on', async () => {
@@ -69,8 +74,8 @@ describe('Timer alarm on the panel', () => {
     expect(alarm.id).toBe('timer-alert');
     expect(alarm.querySelector('#timer-alert-kicker')?.textContent).toBe('Timer');
     expect(within(alarm).getByText('0:00')).toBeTruthy();
-    // Focus goes to Stop; the page under the alarm is never made inert.
-    const stop = screen.getByRole('button', {name: /^Stop$/});
+    // Focus goes to »Stop alarm« (the old wall's word while it rings); the page under the alarm is never made inert.
+    const stop = screen.getByRole('button', {name: /^Stop alarm$/});
     await waitFor(() => {
       expect(document.activeElement).toBe(stop);
     });
@@ -85,7 +90,7 @@ describe('Timer alarm on the panel', () => {
   it('one Stop sends one acknowledge_finished and the next read removes the alarm', async () => {
     const user = userEvent.setup();
     mount();
-    await user.click(await screen.findByRole('button', {name: /^Stop$/}));
+    await user.click(await screen.findByRole('button', {name: /^Stop alarm$/}));
     expect(acknowledged).toHaveLength(1);
     expect(acknowledged[0]).toMatchObject({endpoint: 'kokken', epoch: EPOCH, action: 'acknowledge_finished',
       timer_id: 'done-1'});
@@ -144,7 +149,7 @@ describe('Timer alarm on the panel', () => {
     const user = userEvent.setup();
     refuse = true;
     mount();
-    await user.click(await screen.findByRole('button', {name: /^Stop$/}));
+    await user.click(await screen.findByRole('button', {name: /^Stop alarm$/}));
     const alarm = screen.getByRole('alertdialog');
     expect(await within(alarm).findByText(/Home Assistant afviste handlingen/)).toBeTruthy();
     expect(acknowledged).toHaveLength(1);
@@ -186,4 +191,125 @@ describe('Timer alarm on the panel', () => {
     expect(alarmKicker({...base, duration: 600, alerted: true}, new Date(2026, 10, 9, 14, 39).getTime()))
       .toBe('Timer · 10 min · ringede 14.39');
   });
+});
+
+// A fake Web Audio: every bell start is recorded with its gain; `state` is what WebKit lets the page do.
+class FakeAudioContext {
+  static rings: {gain: number; stopped: boolean}[] = [];
+  static allowed = true;
+  state: AudioContextState = FakeAudioContext.allowed ? 'running' : 'suspended';
+  destination = {};
+  resume() {
+    if (FakeAudioContext.allowed) this.state = 'running';
+    return Promise.resolve();
+  }
+  decodeAudioData() {
+    return Promise.resolve({duration: 0.85});
+  }
+  createGain() {
+    const node = {gain: {value: 1}, connect: (next: unknown) => next};
+    return node;
+  }
+  createBufferSource() {
+    const ring = {gain: 0, stopped: false};
+    return {
+      buffer: null,
+      connect: (gain: {gain: {value: number}}) => {
+        ring.gain = gain.gain.value;
+        return gain;
+      },
+      start: () => {
+        FakeAudioContext.rings.push(ring);
+      },
+      stop: () => {
+        ring.stopped = true;
+      },
+    };
+  }
+}
+
+describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => {
+  beforeEach(() => {
+    resetNav();
+    commands.store.setState({wishes: {}});
+    acknowledged = [];
+    started = [];
+    refuse = false;
+    resetTimerBell();
+    resetBell();
+    FakeAudioContext.rings = [];
+    FakeAudioContext.allowed = true;
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(new ArrayBuffer(8)))));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  // A timer the wall sees running, then ending: the bridge's next read has it finished.
+  async function end() {
+    running = [{id: 'pasta', name: 'Pasta', seconds_left: 3, state: 'active', duration_seconds: 300}];
+    finished = [];
+    mount();
+    await waitFor(() => {
+      expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    running = [];
+    finished = [{id: 'pasta', name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];
+    act(() => {
+      fake.pushAll('podvoice/timer_subscribe');
+    });
+    transport.resync();
+    return screen.findByRole('alertdialog', {name: 'Timeren er færdig'});
+  }
+
+  it('rings at a modest gain when a timer it saw running ends; »Stop alarm« silences it at once', async () => {
+    const user = userEvent.setup();
+    await end();
+    await waitFor(() => {
+      expect(FakeAudioContext.rings).toHaveLength(1);
+    });
+    expect(FakeAudioContext.rings[0]?.gain).toBeLessThanOrEqual(0.5);
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('assets/audio/timer-bell.wav');
+    await user.click(screen.getByRole('button', {name: 'Stop alarm'}));
+    expect(FakeAudioContext.rings[0]?.stopped).toBe(true);
+    expect(acknowledged).toHaveLength(1);
+    await new Promise(resolve => setTimeout(resolve, BELL_EVERY_MS + 200));
+    expect(FakeAudioContext.rings).toHaveLength(1);
+  }, 10_000);
+
+  it('a finished timer found on opening the page never rings here', async () => {
+    finished = [{id: 'old', name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];
+    running = [];
+    mount();
+    expect(await screen.findByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(FakeAudioContext.rings).toHaveLength(0);
+  });
+
+  it('a bell that cannot play says so; the alarm stays', async () => {
+    FakeAudioContext.allowed = false;
+    await end();
+    expect(await screen.findByText(SOUND_FAILED, {}, {timeout: 2000})).toBeTruthy();
+    expect(FakeAudioContext.rings).toHaveLength(0);
+  });
+
+  it('rings again every 4 s, and never longer than 5 minutes from its first ring', async () => {
+    expect(BELL_EVERY_MS).toBe(4000);
+    expect(BELL_MAX_MS).toBe(300_000);
+    await end();
+    await waitFor(() => {
+      expect(FakeAudioContext.rings).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(FakeAudioContext.rings).toHaveLength(2);
+    }, {timeout: BELL_EVERY_MS + 1000});
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + BELL_MAX_MS);
+    await new Promise(resolve => setTimeout(resolve, BELL_EVERY_MS + 300));
+    expect(FakeAudioContext.rings).toHaveLength(2);
+    vi.restoreAllMocks();
+  }, 15_000);
 });
