@@ -252,6 +252,20 @@ async def test_the_day_level_is_the_last_one_set_with_the_slider():
     assert hass.services.sent[-1][1]["data"]["level"] == 45
 
 
+async def test_a_level_set_while_dimmed_is_for_the_night_only():
+    hass, clock, _, screen = await _screen(20)
+    screen.remember_day_level(55)
+    clock.set(21)
+    await screen.async_reconcile()
+    screen.remember_day_level(40)  # Someone brightens the dimmed wall at 23:00.
+    assert screen.day_brightness == 55
+    clock.set(7, day=27)
+    await screen.async_reconcile()
+    assert hass.services.sent[-1][1]["data"]["level"] == 55
+    screen.remember_day_level(60)
+    assert screen.day_brightness == 60
+
+
 async def test_off_never_dims_and_turning_it_off_at_night_restores():
     hass, _clock, _, screen = await _screen(22)
     screen.auto_dim = False

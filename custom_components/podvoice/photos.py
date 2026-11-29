@@ -1,7 +1,11 @@
 """Ro's photos from the household's iCloud shared album: ``podvoice.photos`` and ``/api/podvoice/photos/{id}``.
 
 The album link is the integration option »Delt iCloud-album (link)« (config_flow.py). Without it nothing polls and
-Ro keeps the panel's own photo. With it, every 15 minutes:
+Ro keeps the panel's own photo. With it, the album is polled every 30 minutes between 07:00 and 22:00 (Home
+Assistant's time zone; the first tick after 07:00 catches up the night), never at night, and once when Ro opens if
+the last poll is at least 5 minutes old (``podvoice.photos`` with ``opened``). The last poll's time, the failures
+and the backoff are kept in their own small store, so a restart neither polls again at once nor forgets a backoff.
+»Hent nu« (``podvoice.photos_refresh``) and a new album link poll at once, at any hour. A poll:
 
 1. ``records/resolve`` gives an anonymous token (TTL 20 min; photos_cloud.py resolves again only when it is out),
 2. ``changes/zone`` from the stored ``syncToken`` gives only what changed (adds and deletes); the full list is read
@@ -13,7 +17,9 @@ Ro keeps the panel's own photo. With it, every 15 minutes:
    (the Green's eMMC is slow).
 
 A failure never raises: it is kept as the last error (the diagnostic sensor ``sensor.podview_fotoalbum``) and the
-next poll waits longer (15 min doubling to 4 h, or Apple's Retry-After). The panel never sees an Apple URL: it asks
+next poll waits longer (30 min doubling to 2 h, or Apple's Retry-After). The sensor's ``revision`` attribute changes
+whenever the photos do, so the panel reads the list again at once and Ro shows a new photo straight away.
+The panel never sees an Apple URL: it asks
 ``podvoice.photos`` for the list, with URLs to the authenticated view signed for the asking user
 (``async_sign_path``, 24 h), and the view answers with an ETag, an immutable cache header and 304 for a known copy.
 The link and the tokens are never logged.
@@ -40,8 +46,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .photos_cloud import Asset, CloudAlbum, PhotoSourceError, album_guid, redact
 
@@ -50,10 +61,15 @@ OPTION = "photo_album_url"
 DATA_KEY = "podvoice_photos"
 _VIEW_KEY = "podvoice_photos_view"
 STORE_KEY = "podvoice.photos"
+POLL_STORE_KEY = "podvoice.photos_poll"
 STORE_VERSION = 1
-POLL = timedelta(minutes=15)
+POLL = timedelta(minutes=30)
+# The album is polled only by day: from 07:00 until 22:00 (Home Assistant's time zone).
+DAY_FROM, DAY_UNTIL = 7, 22
+TICK = timedelta(minutes=5)
+OPENED_EVERY_S = 300.0
 FIRST_POLL_S = 20.0
-BACKOFF_MAX_S = 4 * 3600.0
+BACKOFF_MAX_S = 2 * 3600.0
 MAX_PHOTOS = 400
 MAX_BYTES = 600 * 1024 * 1024
 SIGN_FOR = timedelta(hours=24)
@@ -70,6 +86,17 @@ def file_stem(asset_id: str) -> str:
 
 def _iso(ms: int | None) -> str | None:
     return datetime.fromtimestamp(ms / 1000, UTC).isoformat() if ms else None
+
+
+def is_day(now: datetime) -> bool:
+    """Polling hours: 07:00 to 22:00."""
+    return DAY_FROM <= now.hour < DAY_UNTIL
+
+
+def _revision(manifest: dict[str, dict]) -> str:
+    """Changes whenever a photo is added, removed or edited (the panel reads the list again on it)."""
+    items = sorted(f"{key}:{entry.get('checksum', '')}" for key, entry in manifest.items())
+    return hashlib.sha256("\n".join(items).encode()).hexdigest()[:12] if items else ""
 
 
 def select_cached(
@@ -107,11 +134,15 @@ class PhotoAlbum:
         store: Store,
         cloud_factory: Callable[[str], CloudAlbum] | None = None,
         clock: Callable[[], float] = time.time,
+        poll_store: Store | None = None,
+        local: Callable[[float], datetime] | None = None,
     ) -> None:
         self.hass = hass
         self.directory = directory
         self._store = store
+        self._poll_store = poll_store
         self._clock = clock
+        self._local = local or (lambda ts: dt_util.as_local(datetime.fromtimestamp(ts, UTC)))
         self._cloud_factory = cloud_factory or (
             lambda guid: CloudAlbum(async_get_clientsession(hass), guid)
         )
@@ -125,10 +156,12 @@ class PhotoAlbum:
         self.manifest: dict[str, dict] = {}
         self.needs_full = True
         self.last_sync: float | None = None
+        self.last_poll: float | None = None
         self.last_error: str | None = None
         self.failures = 0
         self.next_at = 0.0
         self._saved: dict | None = None
+        self._poll_saved: dict | None = None
         self._album_key: str | None = None
 
     # The manifest on disk.
@@ -169,6 +202,49 @@ class PhotoAlbum:
             self._album_key = data.get("album_key")
         else:
             self._album_key = None
+        await self._async_load_poll()
+
+    async def _async_load_poll(self) -> None:
+        """The last poll, the last sync and the backoff, kept apart from the manifest (written every poll)."""
+        if self._poll_store is None:
+            return
+        try:
+            data = await self._poll_store.async_load()
+        except Exception:
+            data = None
+        if not isinstance(data, dict) or data.get("album_key") != self._album_key:
+            return
+        self._poll_saved = data
+
+        def number(key: str) -> float | None:
+            value = data.get(key)
+            return float(value) if isinstance(value, int | float) and value > 0 else None
+
+        self.last_poll = number("last_poll")
+        synced = number("last_sync")
+        if synced and (self.last_sync is None or synced > self.last_sync):
+            self.last_sync = synced
+        failures = data.get("failures")
+        self.failures = failures if isinstance(failures, int) and failures > 0 else 0
+        self.next_at = number("next_at") or 0.0
+
+    async def _async_save_poll(self) -> None:
+        if self._poll_store is None:
+            return
+        data = {
+            "album_key": self._album_key,
+            "last_poll": self.last_poll,
+            "last_sync": self.last_sync,
+            "failures": self.failures,
+            "next_at": self.next_at,
+        }
+        if data == self._poll_saved:
+            return
+        try:
+            await self._poll_store.async_save(data)
+            self._poll_saved = data
+        except Exception:
+            _LOGGER.warning("PodView photo poll time could not be saved")
 
     async def _async_save(self) -> None:
         data = self._data()
@@ -202,7 +278,7 @@ class PhotoAlbum:
             self._album_key = key
             self.manifest, self.sync_token, self.album = {}, None, ""
             self.needs_full, self.last_sync, self.last_error = True, None, None
-        self.failures, self.next_at = 0, 0.0
+            self.last_poll, self.failures, self.next_at = None, 0, 0.0
         self._notify()
         return True
 
@@ -239,6 +315,7 @@ class PhotoAlbum:
         if self._lock.locked() and not force:
             return
         async with self._lock:
+            self.last_poll = self._clock()
             try:
                 await self._async_sync()
                 self.last_error, self.failures, self.next_at = None, 0, 0.0
@@ -249,12 +326,36 @@ class PhotoAlbum:
                 _LOGGER.exception("PodView photo album poll failed")
                 self._failed("internal", None)
             await self._async_save()
+            await self._async_save_poll()
             self._notify()
+
+    def _day(self) -> bool:
+        return is_day(self._local(self._clock()))
+
+    async def async_scheduled(self, _now: Any = None) -> None:
+        """The day schedule's tick: a poll when it is day and the last poll is 30 minutes old (or never ran)."""
+        if not self.configured or not self._day():
+            return
+        # A tick a minute early is in time (the 5-minute timer drifts).
+        if (
+            self.last_poll is not None
+            and self._clock() - self.last_poll < POLL.total_seconds() - 60
+        ):
+            return
+        await self.async_poll()
+
+    async def async_opened(self) -> None:
+        """Ro opened: one poll by day when the last one is at least 5 minutes old; never at night."""
+        if not self.configured or not self._day():
+            return
+        if self.last_poll is not None and self._clock() - self.last_poll < OPENED_EVERY_S:
+            return
+        await self.async_poll()
 
     def _failed(self, code: str, retry_after: float | None) -> None:
         self.failures += 1
         self.last_error = code
-        wait = min(BACKOFF_MAX_S, POLL.total_seconds() * 2 ** (self.failures - 1))
+        wait = min(BACKOFF_MAX_S, POLL.total_seconds() * 2 ** min(self.failures - 1, 8))
         if retry_after:
             wait = max(wait, retry_after)
         self.next_at = self._clock() + wait
@@ -340,6 +441,7 @@ class PhotoAlbum:
             if self.last_sync
             else None,
             "last_error": self.last_error,
+            "revision": _revision(self.manifest),
         }
 
 
@@ -388,7 +490,14 @@ def photo_list(hass: HomeAssistant, album: PhotoAlbum | None) -> dict:
     status = (
         album.status()
         if album
-        else {"configured": False, "album": "", "count": 0, "last_sync": None, "last_error": None}
+        else {
+            "configured": False,
+            "album": "",
+            "count": 0,
+            "last_sync": None,
+            "last_error": None,
+            "revision": "",
+        }
     )
     photos = []
     for entry in album.photos() if album else []:
@@ -425,17 +534,25 @@ async def _signed_in(hass: HomeAssistant, call: ServiceCall) -> None:
 async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[str]:
     """Start the album (when a link is set), the view, ``podvoice.photos`` and ``podvoice.photos_refresh``."""
     directory = Path(hass.config.path("podvoice", "photos"))
-    album = PhotoAlbum(hass, directory, Store(hass, STORE_VERSION, STORE_KEY, private=True))
+    album = PhotoAlbum(
+        hass,
+        directory,
+        Store(hass, STORE_VERSION, STORE_KEY, private=True),
+        poll_store=Store(hass, STORE_VERSION, POLL_STORE_KEY, private=True),
+    )
     await album.async_load()
     album.set_link(entry.options.get(OPTION))
     hass.data[DATA_KEY] = album
     unsubscribe: list[Callable[[], None]] = []
 
-    async def poll(_now: Any = None) -> None:
-        await album.async_poll()
+    async def tick(_now: Any = None) -> None:
+        await album.async_scheduled()
 
-    unsubscribe.append(async_track_time_interval(hass, poll, POLL, name="PodView photo album"))
-    unsubscribe.append(async_call_later(hass, FIRST_POLL_S, poll))
+    # The schedule's tick every 5 minutes (it polls only when a poll is due), the catch-up at 07:00, and one tick
+    # after a start (which polls only when the last poll, kept over the restart, is due).
+    unsubscribe.append(async_track_time_interval(hass, tick, TICK, name="PodView photo album"))
+    unsubscribe.append(async_track_time_change(hass, tick, hour=DAY_FROM, minute=0, second=5))
+    unsubscribe.append(async_call_later(hass, FIRST_POLL_S, tick))
 
     async def options_updated(hass: HomeAssistant, updated: ConfigEntry) -> None:
         if not album.set_link(updated.options.get(OPTION)):
@@ -454,7 +571,11 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
 
     async def read(call: ServiceCall) -> dict:
         await _signed_in(hass, call)
-        return photo_list(hass, album_of(hass))
+        current = album_of(hass)
+        if call.data.get("opened") and current is not None:
+            # Ro opened: a poll in the background when one is allowed; a new photo reaches Ro through the sensor.
+            hass.async_create_task(current.async_opened(), "PodView photo album")
+        return photo_list(hass, current)
 
     async def refresh(call: ServiceCall) -> dict:
         await _signed_in(hass, call)
@@ -467,9 +588,13 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
                 pass
         return photo_list(hass, current)
 
+    schemas = {
+        "photos": vol.Schema({vol.Optional("opened"): bool}),
+        "photos_refresh": vol.Schema({}),
+    }
     for name, handler in (("photos", read), ("photos_refresh", refresh)):
         hass.services.async_register(
-            DOMAIN, name, handler, schema=vol.Schema({}), supports_response=SupportsResponse.ONLY
+            DOMAIN, name, handler, schema=schemas[name], supports_response=SupportsResponse.ONLY
         )
     return ["photos", "photos_refresh"]
 

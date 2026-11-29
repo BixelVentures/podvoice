@@ -1,7 +1,8 @@
 """``sensor.podview_fotoalbum``: Ro's shared album at a glance (diagnostic).
 
 The state is the number of cached photos; the attributes are the album's name, the last sync, the last error and the
-link with its album id left out. A state is written only when one of them changed (the recorder is on slow eMMC).
+link with its album id left out, and ``revision``, which changes whenever the photos do (the panel reads the list
+again on it, so Ro shows a new photo at once). A state is written only when one of them changed (the recorder is on slow eMMC).
 """
 
 from __future__ import annotations
@@ -41,13 +42,18 @@ class PodViewPhotoAlbum(SensorEntity):
 
     def _compute(self) -> tuple:
         album = photos.album_of(self.hass)
-        status = album.status() if album else {"configured": False, "album": "", "count": 0}
+        status = (
+            album.status()
+            if album
+            else {"configured": False, "album": "", "count": 0, "revision": ""}
+        )
         self._attr_native_value = status["count"] if status["configured"] else None
         self._attr_extra_state_attributes = {
             "album": status.get("album") or None,
             "last_sync": status.get("last_sync"),
             "last_error": status.get("last_error"),
             "link": photos.link_for_diagnostics(album) or None,
+            "revision": status.get("revision") or None,
         }
         # The sync time alone rewrites the state at most hourly (the recorder is on slow eMMC).
         hour = (status.get("last_sync") or "")[:13]
@@ -57,6 +63,7 @@ class PodViewPhotoAlbum(SensorEntity):
             attributes["album"],
             attributes["last_error"],
             attributes["link"],
+            attributes["revision"],
             hour,
         )
 

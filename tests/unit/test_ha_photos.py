@@ -11,6 +11,7 @@ import importlib
 import json
 import sys
 import types
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +26,7 @@ PACKAGE = "podvoice_photos_under_test"
 
 def _load():
     stubs = {
-        "voluptuous": {"Schema": lambda *args, **kwargs: None},
+        "voluptuous": {"Schema": lambda *args, **kwargs: None, "Optional": lambda key: key},
         "homeassistant": {},
         "homeassistant.components": {},
         "homeassistant.components.http": {"HomeAssistantView": object},
@@ -41,9 +42,11 @@ def _load():
         "homeassistant.helpers.aiohttp_client": {"async_get_clientsession": lambda hass: None},
         "homeassistant.helpers.event": {
             "async_call_later": lambda *args, **kwargs: lambda: None,
+            "async_track_time_change": lambda *args, **kwargs: lambda: None,
             "async_track_time_interval": lambda *args, **kwargs: lambda: None,
         },
         "homeassistant.helpers.storage": {"Store": object},
+        "homeassistant.util": {"dt": SimpleNamespace(as_local=lambda moment: moment)},
     }
     saved = {name: sys.modules.get(name) for name in stubs}
     for name, values in stubs.items():
@@ -156,8 +159,13 @@ async def _executor(func, *args):
 
 @pytest.fixture
 def setup(tmp_path):
-    session, store, clock = Session(), Store(), Clock()
+    session, store, poll_store, clock = Session(), Store(), Store(), Clock()
     hass = SimpleNamespace(async_add_executor_job=_executor, data={})
+    # The wall's local time: the clock's seconds from a day's midnight (the clock starts at 12:00).
+    midnight = clock.now - 12 * 3600
+
+    def local(ts: float) -> datetime:
+        return datetime(2026, 11, 29) + timedelta(seconds=ts - midnight)
 
     def make(data=None):
         store.data = data if data is not None else store.data
@@ -167,11 +175,22 @@ def setup(tmp_path):
             store,
             cloud_factory=lambda guid: cloud.CloudAlbum(session, guid, clock),
             clock=clock,
+            poll_store=poll_store,
+            local=local,
         )
         return album
 
+    def at(hour: float) -> None:
+        clock.now = midnight + hour * 3600
+
     return SimpleNamespace(
-        session=session, store=store, clock=clock, make=make, dir=tmp_path / "photos"
+        session=session,
+        store=store,
+        poll_store=poll_store,
+        clock=clock,
+        make=make,
+        at=at,
+        dir=tmp_path / "photos",
     )
 
 
@@ -304,16 +323,22 @@ async def test_an_apple_error_backs_off_and_never_raises(setup):
     setup.clock.now += 900
     await album.async_poll()
     assert album.last_error == "http_503" and album.failures == 1
-    assert album.next_at == setup.clock.now + 900
+    assert album.next_at == setup.clock.now + 1800
     assert [item["id"] for item in album.photos()] == ["A-2", "A-1"]  # The last photos stay.
     calls = len(setup.session.calls)
-    setup.clock.now += 300
+    setup.clock.now += 900
     await album.async_poll()  # Inside the backoff: nothing is asked.
     assert len(setup.session.calls) == calls
     setup.session.queue("", status=503)
     setup.clock.now += 900
     await album.async_poll()
-    assert album.failures == 2 and album.next_at == setup.clock.now + 1800
+    assert album.failures == 2 and album.next_at == setup.clock.now + 3600
+    # The backoff stops at 2 h.
+    for _ in range(3):
+        setup.session.queue("", status=503)
+        setup.clock.now = album.next_at
+        await album.async_poll()
+    assert album.next_at == setup.clock.now + 7200
     # »Hent nu« ignores the backoff; success clears the error.
     setup.session.queue("changes_empty.json")
     await album.async_poll(force=True)
@@ -377,6 +402,94 @@ async def test_no_link_is_no_poll_and_another_album_starts_over(setup):
     setup.session.queue("changes_add.json")  # A full list of the other album.
     await album.async_poll()
     assert sorted(path.name for path in setup.dir.iterdir()) == ["A-4.jpg"]
+
+
+async def test_the_schedule_polls_every_30_minutes_by_day_and_never_at_night(setup):
+    album = await _first_sync(setup)  # 12:00
+    changes = lambda: sum(1 for kind, _, _ in setup.session.calls if kind == "changes")  # noqa: E731
+    asked = changes()
+    setup.clock.now += 600
+    await album.async_scheduled()  # Ten minutes later: not due.
+    assert changes() == asked
+    setup.session.queue("changes_empty.json")
+    setup.clock.now += 20 * 60
+    await album.async_scheduled()  # 30 minutes after the last poll.
+    assert changes() == asked + 1
+    # 22:00 to 07:00: no poll at all, however long ago the last one was.
+    for hour in (22, 23.5, 2, 6.9):
+        setup.at(hour if hour >= 12 else hour + 24)
+        await album.async_scheduled()
+        await album.async_opened()
+    assert changes() == asked + 1
+    # 07:00: the catch-up poll.
+    setup.session.queue("changes_empty.json")
+    setup.at(31)
+    await album.async_scheduled()
+    assert changes() == asked + 2
+
+
+async def test_ro_opening_polls_at_most_every_5_minutes_and_never_at_night(setup):
+    album = await _first_sync(setup)  # 12:00
+    changes = lambda: sum(1 for kind, _, _ in setup.session.calls if kind == "changes")  # noqa: E731
+    asked = changes()
+    setup.clock.now += 120
+    await album.async_opened()  # Two minutes after the last poll: not again.
+    assert changes() == asked
+    setup.session.queue("changes_add.json")
+    setup.clock.now += 200
+    await album.async_opened()
+    assert changes() == asked + 1 and "A-4" in album.manifest
+    # The new photo is a new revision (the sensor pushes it to the panel).
+    assert album.status()["revision"] != ""
+    setup.at(21.99)
+    setup.session.queue("changes_empty.json")
+    await album.async_opened()
+    assert changes() == asked + 2
+    setup.at(22.2)
+    await album.async_opened()
+    assert changes() == asked + 2
+
+
+async def test_the_last_poll_and_the_backoff_survive_a_restart(setup):
+    album = await _first_sync(setup)  # 12:00
+    assert setup.poll_store.data["last_poll"] == setup.clock.now
+    setup.session.queue("", status=503)
+    setup.clock.now += 1800
+    await album.async_poll()
+    assert album.failures == 1
+    # A restart ten minutes later: no poll at once, and the backoff is kept.
+    setup.clock.now += 600
+    again = setup.make(setup.store.data)
+    await again.async_load()
+    again.set_link(LINK)
+    assert again.failures == 1 and again.next_at == album.next_at
+    calls = len(setup.session.calls)
+    await again.async_scheduled()
+    assert len(setup.session.calls) == calls
+    setup.session.queue("changes_empty.json")
+    setup.clock.now = again.next_at
+    await again.async_scheduled()
+    assert again.failures == 0
+    # A quiet poll writes only the small poll store, never the manifest (the eMMC is slow).
+    saves = setup.store.saves
+    setup.session.queue("changes_empty.json")
+    setup.clock.now += 1800
+    await again.async_scheduled()
+    assert setup.store.saves == saves
+    assert setup.poll_store.data["last_poll"] == setup.clock.now
+
+
+async def test_the_revision_follows_the_photos(setup):
+    album = await _first_sync(setup)
+    first = album.status()["revision"]
+    setup.session.queue("changes_empty.json")
+    setup.clock.now += 1800
+    await album.async_poll()
+    assert album.status()["revision"] == first
+    setup.session.queue("changes_add.json")
+    setup.clock.now += 1800
+    await album.async_poll()
+    assert album.status()["revision"] not in ("", first)
 
 
 def test_parse_prefers_the_edited_rendering():
