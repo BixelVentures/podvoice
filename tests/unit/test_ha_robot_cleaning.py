@@ -434,3 +434,80 @@ def test_vehicle_history_is_read_in_pages_with_a_more_flag():
     assert vehicle.history_page(events, 10)["more"] is True
     last = vehicle.history_page(events, 15)
     assert len(last["items"]) == 12 and last["more"] is False
+
+
+def test_vehicle_events_skip_what_tesla_fleet_writes_at_a_restart_while_the_car_is_away():
+    """Green, 29 Nov (the recorder's own rows): HA restarted at 10.48 and 11.26 while the car was offline; Tesla
+    Fleet's rear cover rendered the missing rt as »open« each time, the status sensor said unknown."""
+
+    def at(clock):
+        return datetime.fromisoformat(f"2026-11-29T{clock}+00:00")
+
+    def rows(*pairs):
+        return [NS(state=value, last_changed=at(clock)) for clock, value in pairs]
+
+    changes = {
+        "cover.trunk": rows(
+            ("00:00:00", "closed"),
+            ("06:14:10.445484", "unavailable"),
+            ("06:14:11.261308", "open"),
+            ("08:32:26.233242", "closed"),
+            ("09:19:53.734450", "open"),
+            ("09:39:42.867267", "closed"),
+            ("09:48:03.336985", "open"),
+            ("10:18:04.713142", "closed"),
+            ("10:26:38.607301", "open"),
+        ),
+        "binary_sensor.status": rows(
+            ("00:00:00", "off"),
+            ("06:14:10.433980", "unavailable"),
+            ("06:14:11.206983", "unknown"),
+            ("08:32:26.220684", "on"),
+            ("09:01:01.378390", "off"),
+            ("09:11:01.867964", "on"),
+            ("09:19:53.691917", "unknown"),
+            ("09:39:42.855525", "on"),
+            ("09:48:03.303295", "unknown"),
+            ("10:18:04.701116", "on"),
+            ("10:26:38.569566", "unknown"),
+        ),
+        "lock.car": rows(
+            ("00:00:00", "locked"),
+            ("08:32:26.234954", "locked"),
+            ("08:51:01.113682", "unlocked"),
+            ("09:11:01.873066", "locked"),
+            ("09:19:53.743024", "unknown"),
+        ),
+    }
+    entities = {"trunk": "cover.trunk", "status": "binary_sensor.status", "locked": "lock.car"}
+    events = vehicle.history_events(changes, entities, at("11:30:00").timestamp())
+    # Only the lock's two real changes while the car reported; no trunk »open« and no »closed« after one.
+    assert [(e["field"], e["value"]) for e in events] == [
+        ("locked", "locked"),
+        ("locked", "unlocked"),
+    ]
+
+
+def test_a_restart_with_the_car_asleep_is_dated_by_the_recorder_run():
+    """The status sensor stays off over the restart (no unknown row): HA's start (the recorder's run) dates it."""
+    now = datetime.now(UTC).timestamp()
+
+    def recorded(value, ago):
+        return NS(state=value, last_changed=datetime.fromtimestamp(now - ago, UTC))
+
+    changes = {
+        "cover.trunk": [recorded("closed", 7200), recorded("open", 595)],
+        "climate.car": [recorded("off", 7200), recorded("heat_cool", 590)],
+        "binary_sensor.status": [recorded("off", 7200)],
+    }
+    entities = {"trunk": "cover.trunk", "climate": "climate.car", "status": "binary_sensor.status"}
+    assert [e["value"] for e in vehicle.history_events(changes, entities, now)] == [
+        "heat_cool",
+        "open",
+    ]
+    assert vehicle.history_events(changes, entities, now, starts=[now - 600]) == []
+    # A change a minute and more after the start, or while the car reports, stays an event.
+    awake = {**changes, "binary_sensor.status": [recorded("off", 7200), recorded("on", 597)]}
+    assert [
+        e["value"] for e in vehicle.history_events(awake, entities, now, starts=[now - 600])
+    ] == ["heat_cool", "open"]

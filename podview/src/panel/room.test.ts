@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import type {Room} from '../lib/ha/catalog';
-import {mainRoom, pickRoom} from './room';
+import {mainRoom, pickRoom, resolveRoom} from './room';
 
 const room = (id: string, name: string, lights: number, players: number): Room => ({
   id,
@@ -38,5 +38,27 @@ describe('the room the wall opens in', () => {
     expect(pickRoom(GREEN, null, 'svends', 'stue')?.id).toBe('svends');
     expect(pickRoom(GREEN, 'fridas', 'svends', 'stue')?.id).toBe('fridas');
     expect(pickRoom(GREEN, null, 'gone', 'also-gone')?.id).toBe('kokkenalrum');
+  });
+});
+
+// Green right after an HA restart: PodConnect has placed no speaker yet, so HA's areas alone make Stue (six lamps)
+// the biggest room. The main room waits for PodConnect; the wall's last room shows meanwhile.
+const BEFORE_PODCONNECT = [room('kokkenalrum', 'Køkkenalrum', 3, 0), room('stue', 'Stue', 6, 0)];
+const WALL = {id: 'kokkenalrum', name: 'Køkkenalrum'};
+
+describe('the room before PodConnect has answered', () => {
+  it('is the wall\'s last room, never the biggest one by HA\'s areas alone', () => {
+    expect(resolveRoom(BEFORE_PODCONNECT, false, WALL, null, null, null)?.id).toBe('kokkenalrum');
+    expect(resolveRoom(BEFORE_PODCONNECT, false, null, null, null, null)).toBeNull();
+    expect(resolveRoom(BEFORE_PODCONNECT, true, null, null, null, null)?.id).toBe('stue');
+  });
+
+  it('a wish HA\'s areas have still wins; the wall\'s room is shown by name before HA has it', () => {
+    expect(resolveRoom(BEFORE_PODCONNECT, false, WALL, null, 'stue', null)?.id).toBe('stue');
+    expect(resolveRoom([], false, WALL, null, null, null)).toEqual({...WALL, lights: [], players: []});
+  });
+
+  it('once PodConnect answers, the wishes and the main room decide as always', () => {
+    expect(resolveRoom(GREEN, true, {id: 'stue', name: 'Stue'}, null, null, null)?.id).toBe('kokkenalrum');
   });
 });

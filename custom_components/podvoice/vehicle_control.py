@@ -435,9 +435,58 @@ HISTORY_ITEMS = 20
 HISTORY_MAX = 50
 
 
-def history_events(changes: dict, entities: dict, now: float) -> list[dict]:
-    """Recorded state changes -> one event per real change, newest first; nothing guessed."""
+# Tesla Fleet writes the car's entities anew at an HA start and at its entry's (re)load. While the car is away its
+# coordinator then has no vehicle data, so the lock/trunk/climate rows of that moment are no observation (the rear
+# cover renders a null rt as »open«, 29 Nov 10.48 and 11.26). Such a row counts as unknown, never as an event.
+RELOAD_SECONDS = 60
+# The car's rows of one (re)load are written within milliseconds of each other, in no fixed order.
+SAME_MOMENT_SECONDS = 2
+RELOAD_ROLES = ("locked", "trunk", "climate")
+
+
+def _row_at(row) -> float | None:
+    try:
+        return row.last_changed.timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def load_moments(changes: dict, entities: dict, starts=()) -> list[float]:
+    """When HA started (the recorder's runs) or the car's entities were made anew (a row unknown/unavailable)."""
+    moments = [at for at in starts if isinstance(at, int | float)]
+    for role, eid in entities.items():
+        rows = changes.get(eid) if role in HISTORY_ROLES or role == "status" else None
+        for row in rows if isinstance(rows, list) else []:
+            at = _row_at(row)
+            if at is not None and getattr(row, "state", None) in ("unknown", "unavailable"):
+                moments.append(at)
+    return sorted(moments)
+
+
+def _status_at(rows, at: float):
+    status = None
+    for row in rows if isinstance(rows, list) else []:
+        stamp = _row_at(row)
+        if stamp is not None and stamp <= at + SAME_MOMENT_SECONDS:
+            status = getattr(row, "state", None)
+    return status
+
+
+def reload_artefact(at: float, status_rows, moments: list[float]) -> bool:
+    """A row written within a minute of a (re)load while HA's status sensor did not say online."""
+    if _status_at(status_rows, at) == "on":
+        return False
+    return any(-SAME_MOMENT_SECONDS <= at - moment <= RELOAD_SECONDS for moment in moments)
+
+
+def history_events(changes: dict, entities: dict, now: float, starts=()) -> list[dict]:
+    """Recorded state changes -> one event per real change, newest first; nothing guessed.
+
+    `starts`: when HA started (the recorder's runs). A lock/trunk/climate row from a (re)load while the car was
+    away (reload_artefact) is no value: it is skipped like unknown, so neither it nor the next row is an event."""
     roles = {eid: role for role, eid in entities.items() if role in HISTORY_ROLES}
+    status_rows = changes.get(entities.get("status", ""))
+    moments = load_moments(changes, entities, starts)
     events = []
     for eid, rows in changes.items():
         role = roles.get(eid)
@@ -446,12 +495,12 @@ def history_events(changes: dict, entities: dict, now: float) -> list[dict]:
         previous = None
         for row in rows:
             value = getattr(row, "state", None)
-            changed = getattr(row, "last_changed", None)
-            try:
-                at = changed.timestamp()
-            except (AttributeError, TypeError, ValueError, OverflowError):
+            at = _row_at(row)
+            if at is None:
                 continue
-            if value not in HISTORY_ROLES[role]:
+            if value not in HISTORY_ROLES[role] or (
+                role in RELOAD_ROLES and reload_artefact(at, status_rows, moments)
+            ):
                 previous = None
                 continue
             if value != previous and previous is not None and now - HISTORY_SECONDS <= at <= now:
@@ -459,6 +508,24 @@ def history_events(changes: dict, entities: dict, now: float) -> list[dict]:
             previous = value
     events.sort(key=lambda event: event["at"], reverse=True)
     return events[:HISTORY_MAX]
+
+
+def recorder_starts(hass, start) -> list[float]:
+    """When HA (its recorder) started since `start`; [] when the recorder cannot say. Runs in the executor."""
+    from datetime import UTC
+
+    from homeassistant.components.recorder.db_schema import RecorderRuns
+    from homeassistant.helpers.recorder import session_scope
+
+    try:
+        with session_scope(hass=hass, read_only=True) as session:
+            rows = session.query(RecorderRuns.start).filter(RecorderRuns.start >= start).all()
+        return [
+            (row.start if row.start.tzinfo else row.start.replace(tzinfo=UTC)).timestamp()
+            for row in rows
+        ]
+    except Exception:  # Without the runs only the car's own rows date a (re)load.
+        return []
 
 
 def history_page(events: list[dict], limit: int) -> dict:
@@ -478,6 +545,9 @@ async def history(hass, car: Vehicle, limit: int = HISTORY_ITEMS) -> dict:
     ids = [eid for role, eid in car.entities.items() if role in HISTORY_ROLES]
     if not ids:
         return {"status": "observed", "items": [], "more": False}
+    # HA's status sensor says whether the car reported at a (re)load (reload_artefact).
+    if car.entities.get("status"):
+        ids.append(car.entities["status"])
     now = time.time()
     start = datetime.now(UTC) - timedelta(seconds=HISTORY_SECONDS)
     try:
@@ -493,7 +563,8 @@ async def history(hass, car: Vehicle, limit: int = HISTORY_ITEMS) -> dict:
         )
     except Exception:  # The recorder's own failure is an unavailable history, never a guess.
         return {"status": "unavailable", "items": []}
-    return history_page(history_events(changes, car.entities, now), limit)
+    starts = await get_instance(hass).async_add_executor_job(recorder_starts, hass, start)
+    return history_page(history_events(changes, car.entities, now, starts), limit)
 
 
 # ---- Last known values: HA's recorder over the last week ---------------------------------------
