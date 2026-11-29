@@ -222,9 +222,11 @@ export interface AnswerCardProps {
   note?: ReactNode;
   /** It replaces another card on the shown screen: it enters (SvarCard `enter`). */
   enter?: boolean;
+  /** Its place in a session's stack (SVAR_STACKED). */
+  className?: string;
 }
 
-export function AnswerCard({answer, followUps = [], connected, failed = false, onOpen, note, enter = false}:
+export function AnswerCard({answer, followUps = [], connected, failed = false, onOpen, note, enter = false, className}:
   AnswerCardProps) {
   const admitted = admit(answer);
   const historical = answer.historical === true;
@@ -264,7 +266,8 @@ export function AnswerCard({answer, followUps = [], connected, failed = false, o
     <SvarCard tone={tone} icon={svarGlyph(answer)} kind={svarKind(answer)} time={svarClock(answer.observedAt)}
       title={title} question={question} long={answer.kind === 'concise'} followUps={follow}
       notice={note ?? stateNotice(state, failed)} data-answer-id={answer.id} data-answer-family={answer.kind}
-      data-answer-state={state} actions={actions.length ? actions : undefined} enter={enter}>
+      data-answer-state={state} actions={actions.length ? actions : undefined} enter={enter}
+      {...(className ? {className} : {})}>
       {!admitted ? (
         <p className="text-[17px] leading-6 text-pv-ink-2" role="status">Visningen kunne ikke læses.</p>
       ) : admitted.typed ? (

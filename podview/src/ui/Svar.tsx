@@ -13,7 +13,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
-import {assignRef, ScrollArea, scrollClasses, useScrollEdges} from './ScrollArea';
+import {assignRef, ScrollArea} from './ScrollArea';
 import {cx} from './tv';
 
 // The answer's tone: the domain's surface (as the widgets) and its material's dots; answers without a domain are ink,
@@ -101,17 +101,15 @@ export interface SvarCardProps {
   'data-answer-state'?: string;
 }
 
-const CARD_EASE = [0.2, 0.9, 0.3, 1] as const;
-
 export function SvarCard({tone = 'svar', icon, kind, time, title, question, long = false, followUps = [],
   building = false, notice, children, actions, enter = false, className, ...data}: SvarCardProps) {
   const reduced = useReducedMotion() ?? false;
-  // Svar-Ny's `in`, `in2` and `in3`: 420 ms on cubic-bezier(.2,.9,.3,1), 18 px up, at 0, 80 and 160 ms. Reduced
-  // motion: the opacity only, short.
+  // Svar-Ny's `in`, `in2` and `in3` on the kit's motion tokens: 18 px up on the smooth spring with the short fade, the
+  // title and the media 80 and 160 ms after the card. Reduced motion: the opacity only, short.
   const rise = (delay: number) => (enter ? {
     initial: reduced ? {opacity: 0} : {opacity: 0, y: 18},
     animate: {opacity: 1, y: 0},
-    transition: reduced ? TRANSITION.reduced : {type: 'tween' as const, duration: 0.42, ease: CARD_EASE, delay},
+    transition: reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: {...TRANSITION.fade, delay}, delay},
   } : {});
   const follow = followUps.length > 0;
   const titleSize = follow ? 'text-[32px] leading-9 font-extrabold tracking-[-0.03em]'
@@ -450,7 +448,6 @@ export function SvarAction({label, variant = 'sekundaer', icon, expanded, onPres
 
 export interface SvarMiniProps {
   id: string;
-  tone?: SvarTone;
   icon: GlyphName;
   kind: string;
   time: string;
@@ -458,6 +455,8 @@ export interface SvarMiniProps {
   question?: string;
   current: boolean;
   live?: boolean;
+  /** How many answers the row's voice session holds (»3 svar«), when more than one. */
+  count?: number;
   /** How the row names itself (the answer's own title), when it differs from the drawn title. */
   name?: string;
   onPress: () => void;
@@ -465,33 +464,43 @@ export interface SvarMiniProps {
 
 const RowButton = motion.create(AriaButton);
 
-/** One answer in »I dag«: the card's anatomy in small (header 24 · title 17/22 in two lines · the question 15). */
-export function SvarMini({id, tone = 'svar', icon, kind, time, title, question, current, live, name, onPress}:
+/**
+ * One answer in »I dag«, condensed (owner, 27 Nov): white like every row, no domain tint, so the list scans at a
+ * glance; the header 20 (glyph · type · time), the title 17/22 in at most two lines, the question 15 in one. The row
+ * being read has the card's 3 px ink ring. A row that arrives glides in on the kit's springs.
+ */
+export function SvarMini({id, icon, kind, time, title, question, current, live, count = 1, name, onPress}:
   SvarMiniProps) {
+  const reduced = useReducedMotion() ?? false;
+  const more = count > 1 ? ` · ${String(count)} svar` : '';
   return (
-    <RowButton layout="position"
-      className={cx(pressable, 'relative flex h-[150px] w-full shrink-0 flex-col items-stretch overflow-hidden rounded-[20px]',
-        'p-4 text-left font-pv text-pv-ink',
-        current ? 'bg-pv-entry shadow-[inset_0_0_0_3px_#17171A]'
-          : cx(SVAR_TONE[tone].bg, 'shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]'))}
-      data-answer-id={id} data-live={live ? 'true' : undefined}
+    <RowButton layout="position" initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
+      transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
+      className={cx(pressable, 'relative flex w-full shrink-0 flex-col items-stretch rounded-[16px] px-4 py-3',
+        'text-left font-pv text-pv-ink',
+        // A hairline between rows, none at the ring.
+        'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)] last:after:hidden',
+        current ? 'z-1 bg-pv-entry shadow-[inset_0_0_0_3px_#17171A] after:hidden' : 'bg-pv-entry')}
+      data-answer-id={id} data-live={live ? 'true' : undefined} data-answer-row=""
       {...(current ? {'aria-current': 'true' as const} : {})}
-      aria-label={`${kind} · ${name ?? title} · ${time}`} onPress={onPress}>
-      <span className="flex h-6 items-center gap-2">
-        <Glyph name={icon} size={18} />
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-pv-ink-2">{kind}</span>
+      aria-label={`${kind}${more} · ${name ?? title} · ${time}`} onPress={onPress}>
+      <span className="flex h-5 items-center gap-2">
+        <Glyph name={icon} size={16} />
+        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-pv-ink-2">{`${kind}${more}`}</span>
         <time className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</time>
       </span>
-      <span className="mt-2 line-clamp-2 text-[17px] leading-[22px] font-bold">{title}</span>
-      {question ? <span className="mt-auto truncate text-[15px] leading-5 text-pv-ink-3">{`»${question}«`}</span>
+      <span className="mt-1 line-clamp-2 text-[17px] leading-[22px] font-bold">{title}</span>
+      {question ? <span className="mt-1 truncate text-[15px] leading-5 text-pv-ink-3">{`»${question}«`}</span>
         : null}
     </RowButton>
   );
 }
 
 /**
- * »I dag«: the player column's list (372 wide, header 32, rows of 150, 16 apart, newest on top). »↑ N nye svar«
- * floats 8 under the list's top, centred; it never pushes the list and enters over 360 ms.
+ * »I dag«: the player column's list (372 wide, header 32, newest on top) on one white card that is as tall as its
+ * rows and scrolls inside itself (the kit ScrollArea: momentum, edge fades, the indicator at its own edge) once they
+ * outgrow the column. »↑ N nye svar« floats 8 under the card's top, centred; it never pushes the list and enters on
+ * the snappy spring.
  */
 export function SvarToday({title, children, newer, onNewer, listRef}: {
   title: string;
@@ -503,12 +512,9 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
 }) {
   const reduced = useReducedMotion() ?? false;
   const id = useId();
-  // The kit's vertical ScrollArea on a motion list (layoutScroll): its edges fade where there is more.
-  const edges = useScrollEdges('y');
-  const list = useCallback((element: HTMLDivElement | null) => {
-    edges(element);
-    assignRef(listRef, element);
-  }, [edges, listRef]);
+  const list = useCallback((element: HTMLElement | null) => {
+    assignRef(listRef, element as HTMLDivElement | null);
+  }, [listRef]);
   return (
     <aside className="flex h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4 font-pv text-pv-ink"
       aria-labelledby={id}>
@@ -516,7 +522,7 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
         <span className="text-[15px] font-semibold text-pv-ink-3">Nyeste øverst</span>
       </header>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <AnimatePresence initial={false}>
           {newer ? (
             <motion.div key="newer" className="absolute top-2 left-1/2 z-3 -translate-x-1/2 rounded-pv-pill
@@ -529,11 +535,33 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
             </motion.div>
           ) : null}
         </AnimatePresence>
-        <motion.div ref={list} role="group" aria-labelledby={id} layoutScroll data-pv-scroll="y"
-          className={cx('flex h-full flex-col gap-4', scrollClasses('y'))}>
-          {children}
-        </motion.div>
+        <div className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-[24px] bg-pv-entry
+          shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]" data-answer-list="">
+          <ScrollArea ref={list} role="group" aria-labelledby={id} layoutScroll
+            className="flex min-h-0 flex-col p-2">
+            {children}
+          </ScrollArea>
+        </div>
       </div>
     </aside>
+  );
+}
+
+/** A card's place in a SvarStack: 56 short of the stack (16 apart, 40 of the next one shows), snapping to its top. */
+export const SVAR_STACKED = 'h-[calc(100%-56px)] max-h-none flex-none snap-start';
+
+/**
+ * The answers of one voice session (owner, 27 Nov: several visual answers in the same session): each a whole card of
+ * its own, the newest on top, stacked in a column that scrolls inside the card's place and snaps card by card. The
+ * card under the top one peeks 40 px at the foot, so there is visibly more. One answer is simply its card.
+ */
+export function SvarStack({children, count, label, stackRef}: {children: ReactNode; count: number; label: string;
+  stackRef?: React.Ref<HTMLElement>}) {
+  return (
+    <ScrollArea {...(stackRef ? {ref: stackRef} : {})} snap fade={false} aria-label={label}
+      data-answer-session={String(count)}
+      className="flex h-full max-h-[696px] w-[744px] shrink-0 flex-col gap-4 rounded-[24px]">
+      {children}
+    </ScrollArea>
   );
 }

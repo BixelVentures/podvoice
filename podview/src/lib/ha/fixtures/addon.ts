@@ -111,6 +111,24 @@ const FOLLOW_UP = {family: 'fact-card', title: 'Hvor lang tid tager lyset?', con
     sourceId: 'example'}],
   sources: example('Gemt forklaring til forhåndsvisning.')}};
 
+// A voice session with three visual answers (`addonAnswers.session`): the text answer and the weather fact from the
+// product's own examples (FORM_EXAMPLES' jacket, the live answer's »Temperatur 12 °C · Aktuel måling«) and an album
+// cover (Spotify's artwork, as AnswerCard.test.tsx), a minute apart; the newest is the music.
+const SPOTIFY_COVER = 'https://i.scdn.co/image/ab67616d0000b273' + '0'.repeat(24);
+export const SESSION_ANSWERS = [
+  {family: 'concise', title: 'Skal jeg tage en jakke med?', provenance: {kind: 'owner_sources'}, content: {
+    summary: 'En let jakke er en god idé. Det er 15° nu og bliver køligere i aften.', sources: local}},
+  {family: 'fact-card', title: 'Hvor varmt er det ude?', provenance: {kind: 'ha_weather'}, content: {
+    summary: 'Det er 12 °C udenfor lige nu.',
+    facts: [{id: 'fact', label: 'Temperatur', value: '12 °C', detail: 'Aktuel måling', sourceId: 'example'}],
+    sources: example('Home Assistant / Met.no')}},
+  {family: 'sourced-image', title: 'Hvad spiller der?', provenance: {kind: 'owner_sources'}, content: {
+    summary: 'Blue spiller i køkkenet.',
+    image: {url: SPOTIFY_COVER, alt: 'Albumomslag til Blue', caption: 'Blue', credit: 'Spotify', kind: 'album_cover',
+      sourceId: 'example'},
+    sources: example('Spotify')}},
+];
+
 export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
   const seconds = Math.floor(now / 1000);
   const base = EXAMPLES.map((item, index) => ({
@@ -133,7 +151,16 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
     content: structuredClone(item.content),
     provenance: {kind: 'owner_sources'},
   })) : [];
-  const items = state === 'empty' ? [] : [...follow, ...base, ...forms];
+  const session = addonAnswers.session ? SESSION_ANSWERS.map((item, index) => ({
+    receiptId: (index + 10).toString(16).padStart(2, '0').repeat(16),
+    family: item.family,
+    title: item.title,
+    observedAt: seconds - 60 * (3 - index),
+    content: structuredClone(item.content),
+    provenance: item.provenance,
+    sessionId: 'session-aften',
+  })).reverse() : [];
+  const items = state === 'empty' ? [] : [...session, ...follow, ...base, ...forms];
   return {
     schema: 'podview.answer-history.v1' as const,
     roomId: 'kokken',
@@ -148,7 +175,7 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
 // `live`: GPT-Live is giving an answer right now (not saved yet). Its row is the wall page's own live-answer test
 // shape (screens/answers/history-hydration.test.js: a tool result's »Temperatur 12 °C · Aktuel måling«).
 export const addonAnswers = {state: 'ready' as AddonState, live: false, followUp: false, forms: false,
-  pending: false};
+  pending: false, session: false};
 const LIVE_RECEIPT = 'e'.repeat(32);
 
 export function liveAnswerPush(now = Date.now()) {

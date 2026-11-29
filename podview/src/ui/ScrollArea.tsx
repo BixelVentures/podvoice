@@ -10,6 +10,8 @@
 // The edges are written straight to the DOM when they change (one attribute), so a scroll never re-renders React.
 // A horizontal list fades with a mask (a short strip; the mask only changes at an edge); a screen fades with
 // ScrollFades, two sticky gradients in the page's colour that cost no frame.
+import {motion} from 'motion/react';
+import type {HTMLMotionProps} from 'motion/react';
 import type {HTMLAttributes, ReactNode, Ref} from 'react';
 import {useCallback, useEffect, useRef} from 'react';
 import {cx} from './tv';
@@ -106,6 +108,10 @@ export interface ScrollAreaProps extends HTMLAttributes<HTMLElement> {
   /** The scroll indicator is hidden (a short row that snaps, as the canvas draws it). */
   bare?: boolean;
   onEdge?: (edge: string) => void;
+  /** Its rows move with motion's layout animations (a list that grows at the top): the area is a motion element that
+   *  measures its own scroll offset (layoutScroll), so a row glides from where it stood even while scrolled. Always a
+   *  div. */
+  layoutScroll?: boolean;
   ref?: Ref<HTMLElement>;
   children?: ReactNode;
 }
@@ -117,12 +123,21 @@ export function assignRef<T>(ref: Ref<T> | undefined, element: T | null) {
 }
 
 export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade = true, bare = false, onEdge,
-  className, ref, children, ...props}: ScrollAreaProps) {
+  layoutScroll = false, className, ref, children, ...props}: ScrollAreaProps) {
   const edges = useScrollEdges(axis, onEdge);
   const both = useCallback((element: HTMLElement | null) => {
     edges(element);
     assignRef(ref, element);
   }, [edges, ref]);
+  if (layoutScroll) {
+    // A motion div (React's and motion's event props differ in type only).
+    return (
+      <motion.div {...(props as unknown as HTMLMotionProps<'div'>)} ref={both} layoutScroll data-pv-scroll={axis}
+        className={cx(scrollClasses(axis, {snap, fade, bare}), className)}>
+        {children}
+      </motion.div>
+    );
+  }
   return (
     <Element {...props} ref={both} data-pv-scroll={axis}
       className={cx(scrollClasses(axis, {snap, fade, bare}), className)}>

@@ -40,7 +40,8 @@ export {cx, tv} from './tv';
 export {WIDGET_KINDS, WIDGET_STATES, Widget, widgetLabel, widgetLook} from './Widget';
 export type {WidgetHour, WidgetKind, WidgetProps, WidgetSize, WidgetState} from './Widget';
 export {SVAR_TONE, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome,
-  SvarImage, SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from './Svar';
+  SvarImage, SvarMedia, SvarMini, SvarNodes, SvarScore, SVAR_STACKED, SvarStack, SvarSteps, SvarTimeline, SvarToday}
+  from './Svar';
 export type {SvarCardProps, SvarChoice, SvarEvent, SvarFact, SvarFollowUp, SvarMiniProps, SvarNode,
   SvarTone} from './Svar';
 export {QueueBars, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from './Queue';

@@ -42,12 +42,15 @@ const POOL: Mini[] = [
 ];
 const TIMES = ['09.10', '08.30', '07.45', '07.20', '06.55'];
 
+// A row is white whatever the answer's domain (owner, 27 Nov): the tone stays the card's.
+const row = ({id, icon, kind, title, question}: Mini) => ({id, icon, kind, title, question});
+
 function Today({current, newer = false}: {current: Mini; newer?: boolean}) {
   const rest = POOL.filter(item => item.id !== current.id).slice(0, 3);
   return (
     <SvarToday title="I dag" newer={newer ? '1 nyt svar' : null} onNewer={noop}>
-      <SvarMini {...current} time="11.32" current onPress={noop} />
-      {rest.map(item => <SvarMini key={item.id} {...item}
+      <SvarMini {...row(current)} time="11.32" current onPress={noop} />
+      {rest.map(item => <SvarMini key={item.id} {...row(item)}
         time={TIMES[POOL.indexOf(item)] ?? ''} current={false} onPress={noop} />)}
     </SvarToday>
   );
