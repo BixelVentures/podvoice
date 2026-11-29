@@ -268,12 +268,13 @@ describe('Musik on the HA panel', () => {
     const find = within(mounted('#find-view'));
     expect(await find.findByRole('group', {name: 'For dig'})).toBeTruthy();
     expect(find.getByRole('group', {name: 'Fortsæt med at lytte'})).toBeTruthy();
-    // Each library shelf shows its own tracks (the quick picks at the top reuse them; no extra read).
+    // »For dig« shows its own tracks, »Fortsæt med at lytte« what was listened to as contexts (the quick picks at the
+    // top reuse them; no extra read).
     await waitFor(() => {
       expect(within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button', {name: /Afspil Holocene/}))
         .toHaveLength(1);
       expect(within(find.getByRole('group', {name: 'Fortsæt med at lytte'}))
-        .getAllByRole('button', {name: /Afspil Holocene/})).toHaveLength(1);
+        .getAllByRole('button', {name: /Afspil Kind of Blue/})).toHaveLength(1);
     });
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     act(() => {
@@ -282,6 +283,7 @@ describe('Musik on the HA panel', () => {
     const shelves = called('music_shelf').map(call => call.data.shelf);
     expect(shelves.filter(shelf => shelf === 'top_tracks')).toHaveLength(1);
     expect(shelves.filter(shelf => shelf === 'recently_played')).toHaveLength(1);
+    expect(called('music_recent')).toHaveLength(1);
     expect(fake.calls.some(call => call.domain === 'podconnect')).toBe(false);
     // »AI-valgt« is read once too (find-music.test.tsx covers its shelves).
     expect(called('music_picks')).toHaveLength(1);

@@ -300,7 +300,8 @@ function useIdleRows(destination: string | null): {label: string; rows: IdleRow[
   const picks = usePicks(true, weather[0] ?? null);
   const start = useStore(commands.store, state => state.wishes[START_KEY]);
   const starting = start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
-  const shelf = picks.data?.find(item => item.id === 'ai_daypart') ?? picks.data?.find(item => item.id === 'ai_moment');
+  const shelf = picks.data?.shelves.find(item => item.id === 'ai_daypart')
+    ?? picks.data?.shelves.find(item => item.id === 'ai_moment');
   const row = (item: FindItem, sub: string): IdleRow => ({
     title: item.name, sub, cover: item.artwork, label: `Afspil ${item.name}`, busy: starting === item.uri,
     onPress: () => {
@@ -308,9 +309,9 @@ function useIdleRows(destination: string | null): {label: string; rows: IdleRow[
     },
   });
   return [
-    {label: discoveryPeriodLabel(now), rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'playlist'
-      ? 'Spotify-playliste' : item.byline ?? '')) ?? []},
-    {label: 'Hør igen', rows: (recent.data ?? []).slice(0, 2).map(item => row(item, item.byline ?? ''))},
+    {label: discoveryPeriodLabel(now), rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
+      ? item.byline ?? '' : 'Spotify-playliste')) ?? []},
+    {label: 'Hør igen', rows: (recent.data?.items ?? []).slice(0, 2).map(item => row(item, item.byline ?? ''))},
   ];
 }
 

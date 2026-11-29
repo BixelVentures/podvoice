@@ -4,7 +4,8 @@
 // played, the AI's first picks and the top tracks), then the shelves in Hylder's order: the »AI-valgt« shelves (podvoice.music_picks: the
 // PodVoice add-on chooses search ideas from the time of day, the weekday, the season, the weather and the top artists,
 // and says why; the playlists are real ones found by Spotify search), PodConnect's own library reads (»For dig«: the
-// top tracks, »Senest«: recently played, podvoice.music_shelf) and the old Find musik's Stemning and Humør themes as
+// top tracks, podvoice.music_shelf; »Fortsæt med at lytte«: what was listened to as contexts, podvoice.music_recent,
+// the recently played tracks only when there is no context) and the old Find musik's Stemning and Humør themes as
 // chip rows (podvoice.music_moods), each opening a shelf of real playlists for that theme. Every shelf is read once,
 // on request, and kept in the query cache (Spotify's shared quota): nothing is read again before it is ten minutes
 // old. Without the add-on only »AI-valgt« is missing, and the page says so.
@@ -16,7 +17,8 @@ import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {AiShelf, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
 import {
-  failureText, SHELVES, startItemOf, useFindChoices, useLibraryShelf, useMoods, usePicks, useSearch, useTheme,
+  EARLIER_TEXT, ERROR_TEXT, FindFailure, failureText, KIND_LABEL, playedWhen, SHELVES, startItemOf, useFindChoices,
+  useLibraryShelf, useMoods, usePicks, useRecentContexts, useSearch, useTheme,
 } from '../../lib/ha/find-music';
 import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
@@ -61,8 +63,10 @@ function usePlaying(destination: string | null): (item: FindItem) => boolean {
   return item => live && (item.uri === content || item.uri === started);
 }
 
+// A track's artist; a context's kind and, on »Fortsæt med at lytte«, when it was played (»Album · i går«).
 const bylineOf = (item: FindItem, detail?: string) =>
-  item.kind === 'playlist' ? 'Playliste' : (item.byline ?? detail ?? '');
+  item.kind === 'track' ? (item.byline ?? detail ?? '')
+    : [KIND_LABEL[item.kind], playedWhen(item.played_at)].filter(Boolean).join(' · ');
 
 interface ShelfProps {
   id: string;
@@ -98,7 +102,7 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
         <>
           {cards.map(item => (
             // An AI card is described by the shelf's badge and reason (»AI-valgt · Fordi …«).
-            <ShelfTile key={item.uri} kind={item.kind} title={item.name} ai={ai}
+            <ShelfTile key={item.uri} kind={item.kind} round={item.kind === 'artist'} title={item.name} ai={ai}
               line={ai ? 'AI-valgt' : bylineOf(item, detail)} cover={item.artwork}
               label={`Afspil ${[item.name, bylineOf(item, detail)].filter(Boolean).join(' · ')}`}
               describedBy={described} busy={starting === item.uri} playing={playing(item)}
@@ -152,11 +156,28 @@ function QuickPicks({sources, destination}: {sources: {items: readonly FindItem[
 function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read: ReturnType<typeof useLibraryShelf>;
   destination: string | null}) {
   const {data, isError, isPending, refetch} = read;
+  // A failed refresh keeps the shelf it had (the page says once that it is from earlier).
+  const failed = isError && !data?.items.length;
   return (
-    <ShelfView id={shelf.kind} title={shelf.label} why={shelf.why} items={data} destination={destination}
-      detail={shelf.detail} busy={isPending} status={isError ? 'Forslagene kunne ikke hentes.' : ''}
-      retry={isError ? () => void refetch() : undefined} />
+    <ShelfView id={shelf.kind} title={shelf.label} why={shelf.why} items={data?.items} destination={destination}
+      detail={shelf.detail} busy={isPending} status={failed ? 'Forslagene kunne ikke hentes.' : ''}
+      retry={failed ? () => void refetch() : undefined} />
   );
+}
+
+// »Fortsæt med at lytte« (Hylder): what was listened to as contexts (playlists, albums, artists, podcasts), newest
+// first and each once. Only when Spotify has no context to give (single tracks played on their own) does it show the
+// recently played tracks instead; while the contexts are read the shelf keeps its place.
+function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<typeof useRecentContexts>;
+  tracks: ReturnType<typeof useLibraryShelf>; destination: string | null}) {
+  const items = contexts.data?.items;
+  if (items?.length || contexts.isPending) {
+    return (
+      <ShelfView id="recent-contexts" title={SHELVES[1].label} items={items} destination={destination}
+        busy={contexts.isPending} />
+    );
+  }
+  return <LibraryShelf shelf={SHELVES[1]} read={tracks} destination={destination} />;
 }
 
 // ---- Search ------------------------------------------------------------------------------------------------------
@@ -260,6 +281,13 @@ function Moods({groups, destination}: {groups: readonly MoodGroup[]; destination
 
 // ---- The page ----------------------------------------------------------------------------------------------------
 
+// The AI's quiet line when it has nothing to show: switched off, the add-on away, or a plan that failed. A Spotify
+// rate limit is the page's own note (EARLIER_TEXT), not the AI's.
+function AiStatus({error}: {error: unknown}) {
+  if (error instanceof FindFailure && error.code === 'rate_limited') return null;
+  return <p className={STATUS} role="status">{failureText(error)}</p>;
+}
+
 function AiShelfView({shelf, destination}: {shelf: AiShelf | undefined; destination: string | null}) {
   if (!shelf) return null;
   return (
@@ -273,30 +301,35 @@ export function FindMusicScreen() {
   const {weather} = useCatalog();
   const picks = usePicks(true, weather[0] ?? null);
   const moods = useMoods(true);
-  const ai = (id: AiShelf['id']) => picks.data?.find(shelf => shelf.id === id);
+  const ai = (id: AiShelf['id']) => picks.data?.shelves.find(shelf => shelf.id === id);
   const top = useLibraryShelf(SHELVES[0]);
   const recent = useLibraryShelf(SHELVES[1]);
+  const contexts = useRecentContexts();
+  const reads = [picks, top, recent, contexts];
+  const limited = reads.some(read => read.error instanceof FindFailure
+    && read.error.code === 'rate_limited');
+  // Shelves from an earlier read (the integration's last good answer, or this page's own after a failed refresh).
+  const earlier = reads.some(read => read.data?.stale === true || (read.isError && read.data !== undefined));
   return (
     // No page card (PARITY decision 2): the shelves stand on the page, 28 apart, as on Hylder.
     <section id="find-view" className="flex flex-col gap-7 pb-6" aria-labelledby="find-title">
       <ScreenHeading id="find-title" title="Find musik"
         line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : 'Ingen højttaler i rummet'} />
       <Search destination={destination} />
+      {earlier || limited ? (
+        <p className={STATUS} role="status">{earlier ? EARLIER_TEXT : ERROR_TEXT.rate_limited}</p>
+      ) : null}
       <QuickPicks destination={destination} sources={[
-        {items: recent.data},
+        {items: contexts.data?.items.length ? contexts.data.items : recent.data?.items},
         {items: ai('ai_moment')?.items, ai: 'AI-valgt'},
-        {items: top.data},
+        {items: top.data?.items},
         {items: ai('ai_daypart')?.items, ai: 'AI-valgt'},
       ]} />
-      {picks.isError ? (
-        <p className={STATUS} role="status">
-          {failureText(picks.error)}
-        </p>
-      ) : null}
+      {picks.isError && !picks.data ? <AiStatus error={picks.error} /> : null}
       <AiShelfView shelf={ai('ai_moment')} destination={destination} />
       <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
       <AiShelfView shelf={ai('ai_artist')} destination={destination} />
-      <LibraryShelf shelf={SHELVES[1]} read={recent} destination={destination} />
+      <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
       <AiShelfView shelf={ai('ai_daypart')} destination={destination} />
       <AiShelfView shelf={ai('ai_season')} destination={destination} />
       {moods.data ? <Moods groups={moods.data} destination={destination} /> : null}

@@ -103,7 +103,7 @@ function MusicWidget({players}: {players: string[]}) {
   const own = ownMusic(roomPlayer(useEntities(players)));
   const {weather} = useCatalog();
   const picks = usePicks(own, weather[0] ?? null);
-  const pick = own ? picks.data?.find(shelf => shelf.id === 'ai_moment') ?? null : null;
+  const pick = own ? picks.data?.shelves.find(shelf => shelf.id === 'ai_moment') ?? null : null;
   const cover = pick?.items.find(item => item.artwork)?.artwork ?? null;
   const open = () => {
     push('find');

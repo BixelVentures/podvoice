@@ -1,10 +1,12 @@
-import {act, render, waitFor, within} from '@testing-library/react';
+import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {resetFindChoices} from '../../lib/ha/find-music';
-import {FAKE_PLAYLISTS, FAKE_TRACKS, fakeFindMusic, fakeSpeakerRooms} from '../../lib/ha/fixtures/music';
+import {
+  FAKE_PLAYLISTS, FAKE_TRACKS, fakeFindMusic, fakeRecentContexts, fakeSpeakerRooms,
+} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers} from '../../lib/ha/media';
@@ -55,6 +57,8 @@ describe('Find musik B on the HA panel', () => {
     fakeSpeakerRooms.speakers = [];
     fakeFindMusic.addon = 'up';
     fakeFindMusic.rateLimited = false;
+    fakeFindMusic.contexts = true;
+    fakeFindMusic.stale = false;
   });
 
   it('shows the add-on’s AI picks as real playlists, each labelled AI-valgt with its reason', async () => {
@@ -205,5 +209,47 @@ describe('Find musik B on the HA panel', () => {
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     });
     expect(called('play_media')).toHaveLength(2);
+  });
+
+  it('Fortsæt med at lytte shows what was listened to as contexts, newest first; a tap plays the context', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    const shelf = await find.findByRole('group', {name: 'Fortsæt med at lytte'});
+    const cards = await within(shelf).findAllByRole('button');
+    expect(cards.map(card => card.getAttribute('aria-label'))).toEqual([
+      'Afspil Kind of Blue · Album · i går', 'Afspil Søndagsmorgen · Playliste · i dag',
+      'Afspil Radiofortællinger · Podcast']);
+    // No single tracks while there are contexts.
+    expect(within(shelf).queryByRole('button', {name: /Holocene/})).toBeNull();
+    expect(called('music_recent')).toHaveLength(1);
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
+    });
+    const [album] = cards;
+    if (album) await user.click(album);
+    const [kindOfBlue] = fakeRecentContexts();
+    expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
+      ['media_player.kokkenalrum', {media_content_id: kindOfBlue?.uri, media_content_type: 'playlist'}]]);
+    // The player shows the album at once while its start is on its way (the pending player).
+    const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    expect(await player.findByRole('article', {name: 'Kind of Blue: Starter afspilning'})).toBeTruthy();
+  });
+
+  it('without any context Fortsæt med at lytte falls back to the recently played tracks', async () => {
+    fakeFindMusic.contexts = false;
+    const find = mount();
+    await waitFor(() => {
+      const shelf = find.getByRole('group', {name: 'Fortsæt med at lytte'});
+      expect(within(shelf).getAllByRole('button', {name: /^Afspil Holocene/})).toHaveLength(1);
+    });
+  });
+
+  it('shelves from an earlier read stay, with one quiet note instead of an error', async () => {
+    fakeFindMusic.stale = true;
+    const find = mount();
+    expect(await find.findByText('Spotify beder os vente lidt, så forslagene er fra tidligere.')).toBeTruthy();
+    expect(await find.findByRole('group', {name: 'Regnvejr og torsdag aften'})).toBeTruthy();
+    expect(await find.findByRole('group', {name: 'Fortsæt med at lytte'})).toBeTruthy();
+    expect(find.queryByText(/kunne ikke/)).toBeNull();
   });
 });

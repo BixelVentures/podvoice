@@ -36,9 +36,25 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
 
 // Find musik B (podvoice.music_search, music_moods, music_picks). `addon` is what the PodVoice add-on answers for
 // »AI-valgt«; tests set it before mounting. Every read is recorded in fake.calls like any service.
-export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable'; rateLimited: boolean} = {
-  addon: 'up', rateLimited: false,
+// `contexts`: whether Spotify's recently played has contexts (podvoice.music_recent); `stale`: the integration
+// answers its last good shelves after a failed read (a rate limit).
+export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable'; rateLimited: boolean; contexts: boolean;
+  stale: boolean} = {
+  addon: 'up', rateLimited: false, contexts: true, stale: false,
 };
+
+// What was listened to as contexts, newest first (»Fortsæt med at lytte«), as podvoice.music_recent answers it.
+export function fakeRecentContexts(now = Date.now()) {
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  return [
+    {kind: 'album', uri: `spotify:album:${'K'.padStart(22, 'B')}`, name: 'Kind of Blue', byline: null,
+      artwork: 'https://i.scdn.co/image/kindofblue', played_at: ago(1)},
+    {kind: 'playlist', uri: `spotify:playlist:${'S'.padStart(22, 'M')}`, name: 'Søndagsmorgen', byline: null,
+      artwork: null, played_at: ago(0)},
+    {kind: 'show', uri: `spotify:show:${'R'.padStart(22, 'F')}`, name: 'Radiofortællinger', byline: null,
+      artwork: null, played_at: null},
+  ];
+}
 
 const playlistUri = (index: number) => `spotify:playlist:${String(index).padStart(22, 'P')}`;
 const cover = (index: number) => `https://i.scdn.co/image/fake${String(index)}`;
@@ -87,10 +103,13 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
       .map((row, index) => ({kind: 'track', uri: row.uri, name: row.title, byline: row.artist, artwork: cover(index)}));
     return answer({ok: true, ...base, items});
   });
+  fake.handle('podvoice.music_recent', () => answer({ok: true,
+    ...(fakeFindMusic.stale ? {stale: true, error: 'rate_limited'} : {}),
+    items: fakeFindMusic.contexts ? fakeRecentContexts() : []}));
   fake.handle('podvoice.music_picks', () => {
     if (fakeFindMusic.addon === 'down') return answer({ok: false, error: 'addon_unavailable', shelves: []});
     if (fakeFindMusic.addon === 'ai_unavailable') return answer({ok: false, error: 'ai_unavailable', shelves: []});
-    return answer({ok: true, shelves: [
+    return answer({ok: true, ...(fakeFindMusic.stale ? {stale: true, error: 'rate_limited'} : {}), shelves: [
       {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
         items: FAKE_PLAYLISTS.slice(0, 3).map(playlist)},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',
