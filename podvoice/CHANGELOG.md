@@ -1,3 +1,14 @@
+## 2.1.59
+
+- PodView (integrationen PodVoice 0.1.46):
+  - Køen viser igen de næste sange, mens musikken spiller. Køen blev læst én gang pr. sang, lige når sangen startede, før PodConnect havde set afspilningen, og blev så stående tom. Nu læses den igen hvert 2. sekund, til den kommer igennem (og hvert 10. sekund derefter), og efter en enkelt sang vises Spotifys automatiske næste sange.
+  - »Afspilning ikke bekræftet« vises aldrig mere ved køen, mens musikken spiller. Mens køen hentes, står der »Henter køen…«.
+  - Et tryk på en sang i køen virker altid: rækken viser »Starter…«, og afspilleren viser sangen med det samme, til den spiller. Rummets egen kø springer til sangen; der startes aldrig noget nyt i stedet. Lykkes det ikke, står det på rækken, og musikken fortsætter som før.
+  - Afspil/pause-knappen følger rummets Spotify-motor ligesom Spotify-appen: mens HomePod'en indhenter lyden, viser den pause.
+  - Tidslinjen tæller hvert sekund i stedet for at stå stille hvert andet.
+  - Lige efter en genstart af Home Assistant står der »Forbinder til højttalerne«, til rummets højttaler er fundet, i stedet for »Ingen højttaler i rummet«.
+  - Kræver PodConnect Control 0.10.51 for at køen kommer straks efter en start.
+
 ## 2.1.58
 
 - PodView (integrationen PodVoice 0.1.45):
