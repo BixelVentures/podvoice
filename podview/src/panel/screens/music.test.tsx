@@ -771,6 +771,26 @@ describe('the queue follows the room’s engine', () => {
       expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
     }, 12_000);
 
+  it('a later read that does not get through never empties the rows the song already showed', async () => {
+    let reads = 0;
+    mount(own => {
+      const real = own.handlerOf('podvoice.music_queue');
+      own.handle('podvoice.music_queue', (data, entityId, returned) => {
+        reads += 1;
+        return reads === 1 ? real?.(data, entityId, returned)
+          : {response: {ok: true, status: 'unavailable', items: [], selectable: false}};
+      });
+    });
+    const user = userEvent.setup();
+    const view = await openMusic(user);
+    expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
+    await waitFor(() => {
+      expect(reads).toBeGreaterThan(1);
+    }, {timeout: 12_000});
+    expect(view.getByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
+    expect(view.queryByText('Henter køen…')).toBeNull();
+  }, 15_000);
+
   it('a read that never gets through says so after the grace, and keeps reading', async () => {
     vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
       'clearInterval', 'Date']});

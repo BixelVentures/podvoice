@@ -8,7 +8,7 @@
 // - Errors never lock or stick: an unknown outcome is shown once, never resent, and the next tap goes through.
 // The speaker picker's own lifecycle (2.1.33): the next start's destination, a choice made while the player shows
 // the room's last report (warm-up) and a choice made while a start is on its way are each made once, later.
-import {keepPreviousData, useQuery} from '@tanstack/react-query';
+import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import type {CommandStore} from './commands';
@@ -89,8 +89,10 @@ export const queueKey = (entityId: string, track: string, generation: number) =>
   [...haKeys.read, 'queue', entityId, track, generation] as const;
 
 export function useQueue(entityId: string | null, track: string, generation: number, enabled: boolean) {
+  const client = useQueryClient();
+  const key = queueKey(entityId ?? '', track, generation);
   return useQuery({
-    queryKey: queueKey(entityId ?? '', track, generation),
+    queryKey: key,
     enabled: !!entityId && enabled,
     staleTime: 5_000,
     gcTime: 60_000,
@@ -111,6 +113,9 @@ export function useQueue(entityId: string | null, track: string, generation: num
         queueSchema,
       );
       if (!result.ok) throw new Error(result.reason || result.outcome);
+      // A read that has not got through never empties the rows this song's queue already showed.
+      const shown = client.getQueryData<QueueRead>(key);
+      if (TRANSIENT_QUEUE.has(result.value.status) && shown?.status === 'ready') return shown;
       return result.value;
     },
   });
