@@ -19,8 +19,8 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
   playlists come from PodConnect search here. A stopped add-on is ``addon_unavailable`` within seconds, and search
   and moods keep working without it.
 
-A read that fails (a rate limit above all) answers with the last good answer of the same read, marked ``stale``, when
-there is one: the panel keeps its shelves and says quietly that they are from earlier.
+While Spotify asks us to wait (a rate limit), a read answers with the last answer of the same read that got through,
+marked ``stale: "rate_limited"``: the panel keeps its shelves and says so quietly.
 
 Only an active, signed-in Home Assistant user (the panel's kiosk user need not be an admin) may call them.
 """
@@ -280,8 +280,9 @@ class FindMusic:
         self._inflight: dict[tuple, asyncio.Future] = {}
         self._paused_until = 0.0
         self._picks: dict[tuple, tuple[float, dict]] = {}
-        # The last good answer of each read, for a failed read to fall back on (marked stale).
+        # The last answers that got through, kept while HA runs: shown (marked) while Spotify asks us to wait.
         self._last: dict[tuple, Any] = {}
+        self._last_picks: dict[str, dict] = {}
 
     # ---- PodConnect ---------------------------------------------------------------------------------------------
 
@@ -381,12 +382,13 @@ class FindMusic:
             return {"ok": False, "error": "account_unavailable", **base, "items": []}
         try:
             items = await self.search_items(account, kind, query)
-        except (_RateLimited, _Unavailable) as error:
-            code = error.error if isinstance(error, _Unavailable) else "rate_limited"
+        except _RateLimited:
             last = self._last.get(("search", account, kind, query.casefold()))
             if last is not None:
-                return {"ok": True, "stale": True, "error": code, **base, "items": last}
-            return {"ok": False, "error": code, **base, "items": []}
+                return {"ok": True, **base, "items": last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", **base, "items": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, **base, "items": []}
         return {"ok": True, **base, "items": items}
 
     async def recent(self) -> dict:
@@ -407,12 +409,13 @@ class FindMusic:
 
         try:
             return {"ok": True, "items": await self._cached(key, RECENT_TTL_S, read)}
-        except (_RateLimited, _Unavailable) as error:
-            code = error.error if isinstance(error, _Unavailable) else "rate_limited"
+        except _RateLimited:
             last = self._last.get(key)
             if last is not None:
-                return {"ok": True, "stale": True, "error": code, "items": last}
-            return {"ok": False, "error": code, "items": []}
+                return {"ok": True, "items": last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "items": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, "items": []}
 
     @staticmethod
     def moods() -> dict:
@@ -500,13 +503,6 @@ class FindMusic:
                 plan.append({"slot": shelf["slot"], "title": title, "why": why, "queries": clean})
         return plan
 
-    def _earlier_picks(self, key: tuple, error: str) -> dict:
-        """Today's last good picks for the same account (the newest first), marked stale; else the failure."""
-        for cached_key, (_until, value) in reversed(self._picks.items()):
-            if cached_key[:2] == key[:2] and value.get("ok") is True:
-                return {**value, "stale": True, "error": error}
-        return {"ok": False, "error": error, "shelves": []}
-
     async def picks(self, weather_entity: str | None) -> dict:
         account = podconnect_account(self.hass)
         if account is None:
@@ -518,8 +514,10 @@ class FindMusic:
         if cached is not None and cached[0] > self.monotonic():
             return cached[1]
         if self.monotonic() < self._paused_until:
-            # Spotify asked us to wait: no plan is asked for that could not be filled.
-            return self._earlier_picks(key, "rate_limited")
+            # Spotify asked us to wait: no plan is asked for (it could not be filled); the last shelves stay.
+            if account in self._last_picks:
+                return {**self._last_picks[account], "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "shelves": []}
         facts = {
             "date": today,
             "hour": now.hour,
@@ -528,19 +526,14 @@ class FindMusic:
         }
         answer = await self._ask_addon(facts)
         if answer.get("ok") is not True:
-            # AI that is switched off is said as such; any other failure keeps today's earlier picks, if any.
-            failed = (
-                {"ok": False, "error": answer["error"], "shelves": []}
-                if answer["error"] == "ai_unavailable"
-                else self._earlier_picks(key, answer["error"])
-            )
+            failed = {"ok": False, "error": answer["error"], "shelves": []}
             if answer["error"] in ADDON_ERRORS:
                 # The add-on does not ask its model again for half an hour; a reopened panel does not ask either.
                 self._picks[key] = (self.monotonic() + PICKS_FAILED_TTL_S, failed)
             return failed
         plan = self._plan(answer)
         if plan is None:
-            return self._earlier_picks(key, "unreadable")
+            return {"ok": False, "error": "unreadable", "shelves": []}
         shelves = []
         used: set[str] = set()
         try:
@@ -562,11 +555,15 @@ class FindMusic:
                             "items": items,
                         }
                     )
-        except (_RateLimited, _Unavailable) as error:
-            return self._earlier_picks(
-                key, error.error if isinstance(error, _Unavailable) else "rate_limited"
-            )
+        except _RateLimited:
+            if account in self._last_picks:
+                return {**self._last_picks[account], "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "shelves": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, "shelves": []}
         result = {"ok": True, "shelves": shelves}
+        if shelves:
+            self._last_picks[account] = result
         self._picks = {k: v for k, v in self._picks.items() if k[1] == today}
         self._picks[key] = (self.monotonic() + PICKS_TTL_S, result)
         return result

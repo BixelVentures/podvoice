@@ -49,11 +49,7 @@ _OPTION = re.compile(r"^[a-f0-9]{24}$")
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _ENTITY = vol.All(str, vol.Match(r"^media_player\.[a-z0-9_]{1,200}$"))
 _READ_BUDGET = 10
-# Speakers runs one action at a time and a start may take its 12-s effect plus the 3-s Spotify hand-over: the send
-# waits longer than that, so a slow start is answered by Speakers (accepted or rejected), never guessed as unknown.
-_SEND_BUDGET = 20
-# How long a radio action waits here for the one before it (one read and one send) before it is refused as busy.
-_QUEUE_BUDGET = _READ_BUDGET + _SEND_BUDGET
+_SEND_BUDGET = 15
 _MAX_RADIO_BYTES = 32768
 
 
@@ -136,17 +132,7 @@ def _artwork(value: object) -> str | None:
 # ---- Queue ---------------------------------------------------------------------------------------------------
 
 
-async def _observed_binding(hass: HomeAssistant, room: Room) -> dict | str:
-    """Where PodConnect observes the account's session: the binding, or why there is none."""
-    snapshot = await podconnect(
-        hass,
-        "get_playback_snapshot",
-        {"config_entry_id": room.config_entry_id, "include_output": True},
-    )
-    output = snapshot.get("output") if isinstance(snapshot, dict) else None
-    if not isinstance(output, dict) or output.get("status") != "observed":
-        return "unobserved"
-    binding = output.get("binding")
+def _bound(binding: object, room: Room) -> dict | str:
     if not isinstance(binding, dict) or not all(
         isinstance(binding.get(key), str) and binding[key]
         for key in ("target_id", "native_room_id", "homepod_id")
@@ -157,7 +143,40 @@ async def _observed_binding(hass: HomeAssistant, room: Room) -> dict | str:
     return binding
 
 
-async def _queue_controls(hass: HomeAssistant, room: Room) -> tuple[dict, dict] | str:
+async def _speakers_binding(hass: HomeAssistant, room: Room) -> dict | str:
+    """Where the music plays according to PodConnect Speakers alone (no Spotify Web API call).
+
+    The room's queue is Speakers' own (go-librespot): it does not wait for the account observation, which Spotify's
+    rate limit can hold back for hours. An older PodConnect without this read stays »unobserved«.
+    """
+    if not hass.services.has_service(PODCONNECT, "get_room_queue_binding"):
+        return "unobserved"
+    value = await podconnect(
+        hass, "get_room_queue_binding", {"config_entry_id": room.config_entry_id}
+    )
+    if not isinstance(value, dict) or value.get("ok") is not True:
+        return "unobserved"
+    return _bound(value, room)
+
+
+async def _observed_binding(hass: HomeAssistant, room: Room) -> tuple[dict | str, bool]:
+    """Where the account's session plays: the binding (or why there is none), and whether Spotify rate limits."""
+    snapshot = await podconnect(
+        hass,
+        "get_playback_snapshot",
+        {"config_entry_id": room.config_entry_id, "include_output": True},
+    )
+    limited = isinstance(snapshot, dict) and snapshot.get("error_kind") == "rate_limited"
+    output = snapshot.get("output") if isinstance(snapshot, dict) else None
+    if isinstance(output, dict) and output.get("status") == "observed":
+        return _bound(output.get("binding"), room), limited
+    # The account observation has nothing for the room (rate limited, or not caught up with a start yet).
+    return await _speakers_binding(hass, room), limited
+
+
+async def _queue_controls(
+    hass: HomeAssistant, room: Room, waits: set[str] | None = None
+) -> tuple[dict, dict] | str:
     """The room's native queue offer (PodConnect's get_room_queue_controls), or why it has none."""
     if not room.active:
         return "idle"
@@ -165,7 +184,9 @@ async def _queue_controls(hass: HomeAssistant, room: Room) -> tuple[dict, dict] 
         return "other_account"
     if room.source == "radio":
         return "radio"
-    binding = await _observed_binding(hass, room)
+    binding, limited = await _observed_binding(hass, room)
+    if limited and waits is not None:
+        waits.add("rate_limited")
     if isinstance(binding, str):
         return binding
     value = await podconnect(
@@ -234,12 +255,17 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
     room = room_of(hass, entity_id)
     if room is None:
         return {"ok": True, "status": "not_podconnect", "items": [], "selectable": False}
+    waits: set[str] = set()
     try:
-        read = await _queue_controls(hass, room)
+        read = await _queue_controls(hass, room, waits)
     except (LookupError, HomeAssistantError, TimeoutError, vol.Invalid):
-        return {"ok": True, "status": "unavailable", "items": [], "selectable": False}
+        read = "unavailable"
     if isinstance(read, str):
-        return {"ok": True, "status": read, "items": [], "selectable": False}
+        answer = {"ok": True, "status": read, "items": [], "selectable": False}
+        # Spotify asked PodConnect to wait: the panel says the queue comes in a moment (never a failure wall).
+        if read in TRANSIENT and waits:
+            answer["wait"] = "rate_limited"
+        return answer
     value, _ = read
     items = _rows(value)
     return {
@@ -438,11 +464,6 @@ class Radio:
         self.hass = hass
         self.endpoint = endpoint
         self.session = session
-        # Speakers offers no action while one runs: actions go one at a time from here, and one that waited is
-        # dropped unsent when a newer one of its kind came after it (last tap wins).
-        self._turn = asyncio.Lock()
-        self._latest: dict[str, int] = {}
-        self._ticket = 0
 
     def _session(self):
         if self.session is None:
@@ -582,25 +603,6 @@ class Radio:
     async def act(
         self, action: str, station: str | None, target: str | None, volume: int | None
     ) -> dict:
-        """One radio action at a time; a waiting one is dropped when a newer one of its kind replaced it."""
-        lane = "volume" if action == "volume" else "play"
-        self._ticket += 1
-        ticket = self._latest[lane] = self._ticket
-        try:
-            async with asyncio.timeout(_QUEUE_BUDGET):
-                await self._turn.acquire()
-        except TimeoutError:
-            return {"ok": False, "outcome": "rejected", "reason": "busy"}
-        try:
-            if self._latest[lane] != ticket:
-                return {"ok": False, "outcome": "rejected", "reason": "superseded"}
-            return await self._send(action, station, target, volume)
-        finally:
-            self._turn.release()
-
-    async def _send(
-        self, action: str, station: str | None, target: str | None, volume: int | None
-    ) -> dict:
         """One radio action, sent once. Anything after the send that does not settle is unknown."""
         try:
             raw = await self.read()
@@ -658,21 +660,21 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
     """One of PodConnect's library reads for Find musik (the only account, as PodConnect resolves it)."""
     if shelf not in SHELVES:
         raise HomeAssistantError("Unknown shelf")
-    # The last good answer per shelf: a failed read (a Spotify rate limit above all) keeps it, marked stale.
-    last: dict = hass.data.setdefault(f"{DOMAIN}_shelf_last", {})
-
-    def failed(error: str) -> dict:
-        if shelf in last:
-            return {"ok": True, "stale": True, "error": error, "tracks": last[shelf]}
-        return {"ok": False, "error": error, "tracks": []}
-
+    last = _last_shelves(hass)
     try:
         response = await podconnect(hass, shelf, {})
-    except (LookupError, TimeoutError, HomeAssistantError):
-        return failed("podconnect_unavailable")
+    except HomeAssistantError as error:
+        # PodConnect says »rate limited« in its own words (the text is never shown): the last rows stay, marked.
+        if "rate limit" in str(error).lower():
+            if shelf in last:
+                return {"ok": True, "tracks": last[shelf], "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "tracks": []}
+        return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+    except (LookupError, TimeoutError):
+        return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     tracks = response.get("tracks") if isinstance(response, dict) else None
     if not isinstance(tracks, list):
-        return failed("unreadable")
+        return {"ok": False, "error": "unreadable", "tracks": []}
     rows = []
     for track in tracks[:50]:
         if not isinstance(track, dict) or not _TRACK.match(str(track.get("uri", ""))):
@@ -689,6 +691,14 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
         )
     last[shelf] = rows
     return {"ok": True, "tracks": rows}
+
+
+def _last_shelves(hass: HomeAssistant) -> dict:
+    """The last rows each library shelf read, kept while HA runs (shown while Spotify asks us to wait)."""
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return {}
+    return data.setdefault("podvoice_last_music_shelves", {})
 
 
 async def speaker_rooms(hass: HomeAssistant) -> dict:

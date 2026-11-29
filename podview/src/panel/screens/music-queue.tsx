@@ -29,6 +29,8 @@ const STATUS_TEXT: Partial<Record<QueueRead['status'], string>> = {
 // How long a read that has not got through shows as loading before the line says so (and it keeps reading).
 export const QUEUE_GRACE_MS = 20_000;
 export const QUEUE_FAILED_TEXT = 'Køen kunne ikke hentes · prøver igen';
+// While Spotify asks PodConnect to wait (rate limit) and Speakers has no queue for the room either: calm, not failed.
+export const QUEUE_LATER_TEXT = 'Køen kommer om lidt';
 export const QUEUE_PENDING_TEXT = 'Spotify finder de næste sange…';
 // The grace for a read that does not get through: true once it has not got through for QUEUE_GRACE_MS (a read that
 // does get through ends it).
@@ -102,15 +104,16 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const itemKeys = at >= 0 ? keys.slice(at + 1) : keys;
   const starting = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as string) : null;
   const count = items.length + 1;
+  const later = gaveUp && !rows.length && data?.wait === 'rate_limited';
   const reason = !entity ? '' : other ? OTHER_ACCOUNT : !active ? 'Intet spiller lige nu'
-    : radio ? 'Radio har ingen kø' : gaveUp && !rows.length ? QUEUE_FAILED_TEXT
+    : radio ? 'Radio har ingen kø' : later ? '' : gaveUp && !rows.length ? QUEUE_FAILED_TEXT
       : data && !transient ? STATUS_TEXT[data.status] ?? '' : '';
   // The row a tap did not play says so itself (and the music goes on as it was).
   const failedRow = wish && (wish.phase === 'rejected' || wish.phase === 'unknown' || wish.phase === 'not_sent')
     ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT : 'Kunne ikke afspilles'} : null;
   const loading = active && !radio && readable && !rows.length && (!data || transient) && !gaveUp;
   const waiting = loading && data?.status === 'pending' ? QUEUE_PENDING_TEXT : loading ? 'Henter køen…' : '';
-  const meta = reason || waiting ||
+  const meta = reason || waiting || (later ? QUEUE_LATER_TEXT : '') ||
     (data && !transient ? `${String(count)} ${count === 1 ? 'nummer' : 'numre'} · ${room}` : room);
   const title = text(entity?.attributes.media_title), artist = text(entity?.attributes.media_artist);
   const cover = text(entity?.attributes.entity_picture);

@@ -76,7 +76,7 @@ const shelfSchema = z.object({
 });
 export type AiShelf = z.infer<typeof shelfSchema>;
 const picksSchema = z.union([
-  z.looseObject({ok: z.literal(true), stale: z.boolean().optional(), shelves: z.array(shelfSchema).max(4)}),
+  z.looseObject({ok: z.literal(true), shelves: z.array(shelfSchema).max(4)}),
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
@@ -93,6 +93,19 @@ export const ERROR_TEXT: Record<FindError, string> = {
   unreadable: 'Svaret kunne ikke læses. Prøv igen.',
 };
 
+// While Spotify asks PodConnect to wait (rate limit), the integration answers with the last rows that got through,
+// marked `stale: 'rate_limited'`: the page keeps them and says so quietly, never a blank.
+export const FIND_WAITING_TEXT = 'Spotify beder os vente lidt · forslagene er fra sidst.';
+export const useFindWaiting = create<{reads: Record<string, true>}>(() => ({reads: {}}));
+function noteWaiting(read: string, value: unknown) {
+  const waiting = typeof value === 'object' && value !== null && (value as {stale?: unknown}).stale === 'rate_limited';
+  const {reads} = useFindWaiting.getState();
+  if (!!reads[read] === waiting) return;
+  const next: Record<string, true> = waiting ? {...reads, [read]: true}
+    : Object.fromEntries(Object.entries(reads).filter(([key]) => key !== read));
+  useFindWaiting.setState({reads: next});
+}
+
 export class FindFailure extends Error {
   readonly code: FindError;
   constructor(code: FindError) {
@@ -100,10 +113,6 @@ export class FindFailure extends Error {
     this.code = code;
   }
 }
-
-// What the page says, once and quietly, while it shows shelves from an earlier read (the integration keeps the last
-// good answer when a read fails, a Spotify rate limit above all).
-export const EARLIER_TEXT = 'Spotify beder os vente lidt, så forslagene er fra tidligere.';
 
 export const STALE_MS = 10 * 60_000;
 export const findKey = (...parts: string[]) => [...haKeys.read, 'find', ...parts] as const;
@@ -131,6 +140,7 @@ export function useMoods(enabled: boolean) {
 
 async function search(data: Record<string, string>) {
   const value = await read('music_search', data, searchSchema);
+  noteWaiting(`search:${JSON.stringify(data)}`, value);
   if (!value.ok) throw new FindFailure(value.error);
   return value.items;
 }
@@ -165,14 +175,15 @@ export function usePicks(enabled: boolean, weatherEntity: string | null) {
     enabled,
     queryFn: async () => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
+      noteWaiting('picks', value);
       if (!value.ok) throw new FindFailure(value.error);
-      return {shelves: value.shelves, stale: value.stale === true};
+      return {shelves: value.shelves};
     },
   });
 }
 
 const recentSchema = z.union([
-  z.looseObject({ok: z.literal(true), stale: z.boolean().optional(), items: z.array(itemSchema).max(12)}),
+  z.looseObject({ok: z.literal(true), items: z.array(itemSchema).max(12)}),
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
@@ -185,8 +196,9 @@ export function useRecentContexts(enabled = true) {
     enabled,
     queryFn: async () => {
       const value = await read('music_recent', {}, recentSchema);
+      noteWaiting('recent', value);
       if (!value.ok) throw new FindFailure(value.error);
-      return {items: value.items.filter(item => item.kind !== 'track'), stale: value.stale === true};
+      return {items: value.items.filter(item => item.kind !== 'track')};
     },
   });
 }
@@ -196,7 +208,6 @@ export function useRecentContexts(enabled = true) {
 const shelfArtwork = z.union([z.string(), z.looseObject({url: z.string()}), z.null()]).optional();
 const tracksSchema = z.looseObject({
   ok: z.literal(true),
-  stale: z.boolean().optional(),
   tracks: z
     .array(
       z.looseObject({
@@ -234,18 +245,19 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
     staleTime: SHELF_STALE_MS,
     gcTime: Math.max(SHELF_STALE_MS, FIND_GC_MS),
     enabled,
-    queryFn: async (): Promise<{items: FindItem[]; stale: boolean}> => {
+    queryFn: async (): Promise<{items: FindItem[]}> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_shelf', data: {shelf: shelf.service}, returnResponse: true},
         tracksSchema,
       );
       if (!result.ok) throw new Error(result.reason || result.outcome);
+      noteWaiting(`shelf:${shelf.kind}`, result.value);
       // The same track twice on a shelf is one card.
       const items = result.value.tracks
         .filter((track, index, all) => all.findIndex(row => row.uri === track.uri) === index)
         .map((track): FindItem => ({kind: 'track', uri: track.uri, name: track.name ?? '',
           byline: track.artist ?? null, artwork: coverOf(track)}));
-      return {items, stale: result.value.stale === true};
+      return {items};
     },
   });
 }
@@ -283,6 +295,7 @@ export const useFindChoices = create<FindChoices>(set => ({
 
 export function resetFindChoices() {
   useFindChoices.setState({query: null, theme: null});
+  useFindWaiting.setState({reads: {}});
 }
 
 // What the player shows for a tapped item while its start is on its way.

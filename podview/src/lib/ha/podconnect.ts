@@ -67,16 +67,21 @@ export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account
 // PodConnect's account observation has not caught up with the room's engine yet, or Spotify still picks the autoplay
 // songs. They are read again soon, and never shown as a fact about the playback.
 export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
-// How often a room's queue is read while it can be: soon while the read has not got through, else to follow the
-// queue as it changes (a song added from the Spotify app, autoplay filling in).
+// How often a room's queue is read while it can be: soon while Spotify picks the autoplay songs (Speakers' own
+// state), to follow the queue as it changes once it is there (a song added from the Spotify app, autoplay filling
+// in), and ever more calmly while a read does not get through: 2 s, 5 s, 15 s, then every 30 s (Spotify's rate limit
+// is shared; a read is never retried in a hot loop).
 export const QUEUE_RETRY_MS = 2000;
 export const QUEUE_REFRESH_MS = 10_000;
+export const QUEUE_BACKOFF_MS = [2000, 5000, 15_000, 30_000] as const;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
   items: z.array(queueItem).max(20),
   selectable: z.boolean(),
   truncated: z.boolean().optional(),
+  // Spotify asked PodConnect to wait (rate limit): the queue comes in a moment, it has not failed.
+  wait: z.literal('rate_limited').optional().catch(undefined),
 });
 export type QueueRead = z.infer<typeof queueSchema>;
 
@@ -88,9 +93,18 @@ export const trackKey = (entity: HassEntityState | null) =>
 export const queueKey = (entityId: string, track: string, generation: number) =>
   [...haKeys.read, 'queue', entityId, track, generation] as const;
 
+// Reads in a row per room that did not get through (the backoff's step); a read that gets through resets it.
+const queueMisses = new Map<string, number>();
+export const queueRetryMs = (entityId: string) =>
+  QUEUE_BACKOFF_MS[Math.min(Math.max((queueMisses.get(entityId) ?? 1) - 1, 0), QUEUE_BACKOFF_MS.length - 1)];
+export function resetQueueBackoff() {
+  queueMisses.clear();
+}
+
 export function useQueue(entityId: string | null, track: string, generation: number, enabled: boolean) {
   const client = useQueryClient();
   const key = queueKey(entityId ?? '', track, generation);
+  const room = entityId ?? '';
   return useQuery({
     queryKey: key,
     enabled: !!entityId && enabled,
@@ -102,8 +116,9 @@ export function useQueue(entityId: string | null, track: string, generation: num
     // caught up) is read again within seconds, and a ready queue keeps following the room.
     refetchInterval: query => {
       const value = query.state.data;
-      return query.state.status === 'error' || !value || TRANSIENT_QUEUE.has(value.status) ? QUEUE_RETRY_MS
-        : QUEUE_REFRESH_MS;
+      if (query.state.status !== 'error' && value?.status === 'pending') return QUEUE_RETRY_MS;
+      return query.state.status === 'error' || !value || TRANSIENT_QUEUE.has(value.status) ||
+        (queueMisses.get(room) ?? 0) > 0 ? queueRetryMs(room) : QUEUE_REFRESH_MS;
     },
     refetchIntervalInBackground: false,
     retry: false,
@@ -112,6 +127,9 @@ export function useQueue(entityId: string | null, track: string, generation: num
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
         queueSchema,
       );
+      const missed = !result.ok || (TRANSIENT_QUEUE.has(result.value.status) && result.value.status !== 'pending');
+      if (missed) queueMisses.set(room, (queueMisses.get(room) ?? 0) + 1);
+      else queueMisses.delete(room);
       if (!result.ok) throw new Error(result.reason || result.outcome);
       // A read that has not got through never empties the rows this song's queue already showed.
       const shown = client.getQueryData<QueueRead>(key);
@@ -419,4 +437,5 @@ export function handoverCover(handover: Speakers['handover'], entity: HassEntity
 export function resetSpeakers() {
   useSpeakers.setState({nextDestination: null, queued: null, pending: null, failed: null, failedSpeakers: [],
     handover: null});
+  resetQueueBackoff();
 }

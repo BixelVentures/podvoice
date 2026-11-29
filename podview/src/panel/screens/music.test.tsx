@@ -15,7 +15,7 @@ import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
 import {nextAnchor, nextSecondIn, positionAt} from './Music';
-import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS} from './music-queue';
+import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS, QUEUE_LATER_TEXT} from './music-queue';
 
 let fake: FakeHass;
 
@@ -768,10 +768,10 @@ describe('the queue follows the room’s engine', () => {
       expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
       expect(view.getByText('Henter køen…')).toBeTruthy();
       expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
-      // Read again within seconds: the rows come.
-      expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/}, {timeout: 7000})).toBeTruthy();
+      // Read again within seconds (2 s, then 5 s): the rows come.
+      expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/}, {timeout: 9000})).toBeTruthy();
       expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
-    }, 12_000);
+    }, 14_000);
 
   it('a later read that does not get through never empties the rows the song already showed', async () => {
     let reads = 0;
@@ -814,15 +814,46 @@ describe('the queue follows the room’s engine', () => {
       }
       expect(document.querySelector("#queue-meta")?.textContent, String(reads)).toBe(QUEUE_FAILED_TEXT);
       expect(QUEUE_GRACE_MS).toBeLessThan(24_000);
+      // Ever more calmly (2 s, 5 s, 15 s, then 30 s), never given up.
       const before = reads;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(4500);
+        await vi.advanceTimersByTimeAsync(31_000);
       });
       expect(reads).toBeGreaterThan(before);
     } finally {
       vi.useRealTimers();
     }
   });
+
+  it('while Spotify rate limits and no queue comes, reads back off (2, 5, 15, 30 s) and the line stays calm',
+    async () => {
+      vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+        'clearInterval', 'Date']});
+      try {
+        const at: number[] = [];
+        mount(own => {
+          own.handle('podvoice.music_queue', () => {
+            at.push(Date.now());
+            return {response: {ok: true, status: 'unobserved', items: [], selectable: false, wait: 'rate_limited'}};
+          });
+        });
+        act(() => {
+          useNav.getState().push('music');
+        });
+        for (let step = 0; step < 70; step += 1) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+          });
+        }
+        const gaps = at.slice(1).map((time, index) => Math.round((time - (at[index] ?? 0)) / 1000));
+        expect(gaps.slice(0, 4)).toEqual([2, 5, 15, 30]);
+        // »Køen kommer om lidt«, never the failure line or the red error state.
+        expect(document.querySelector('#queue-meta')?.textContent).toBe(QUEUE_LATER_TEXT);
+        expect(document.querySelector('#queue')?.getAttribute('data-status')).not.toBe('error');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
   it('a row is never locked by a read without PodConnect’s offer: the tap goes to the bridge, which reads again',
     async () => {

@@ -104,12 +104,12 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     return answer({ok: true, ...base, items});
   });
   fake.handle('podvoice.music_recent', () => answer({ok: true,
-    ...(fakeFindMusic.stale ? {stale: true, error: 'rate_limited'} : {}),
+    ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.contexts ? fakeRecentContexts() : []}));
   fake.handle('podvoice.music_picks', () => {
     if (fakeFindMusic.addon === 'down') return answer({ok: false, error: 'addon_unavailable', shelves: []});
     if (fakeFindMusic.addon === 'ai_unavailable') return answer({ok: false, error: 'ai_unavailable', shelves: []});
-    return answer({ok: true, ...(fakeFindMusic.stale ? {stale: true, error: 'rate_limited'} : {}), shelves: [
+    return answer({ok: true, ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}), shelves: [
       {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
         items: FAKE_PLAYLISTS.slice(0, 3).map(playlist)},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',

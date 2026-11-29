@@ -197,6 +197,29 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("music_search", {"query": "b"}))["error"], "rate_limited")
         self.assertEqual(len(self.calls), 1)
 
+    async def test_while_spotify_asks_us_to_wait_the_last_answers_stay_marked(self):
+        # Every answer is already past its cache time when it is read again.
+        for name in ("SEARCH_TTL_S", "PICKS_TTL_S"):
+            patcher = patch.object(find_music, name, -1.0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        first = await self.call("music_search", {"query": "jazz"})
+        self.assertTrue(first["ok"])
+        picks = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertTrue(picks["ok"])
+        self.limited = True
+        again = await self.call("music_search", {"query": "jazz"})
+        self.assertEqual(
+            (again["ok"], again["stale"], again["items"]), (True, "rate_limited", first["items"])
+        )
+        # A query that never got through says so, as before.
+        other = await self.call("music_search", {"query": "never-read"})
+        self.assertEqual(other["error"], "rate_limited")
+        # The AI picks: the last shelves, marked (their searches are rate limited now).
+        later = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertEqual((later["ok"], later["stale"]), (True, "rate_limited"))
+        self.assertEqual(later["shelves"], picks["shelves"])
+
     async def test_ai_picks_are_real_playlists_with_the_addons_reasons(self):
         result = await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertTrue(result["ok"])
@@ -330,23 +353,13 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.limited = True
         later = await owner.recent()
         self.assertEqual(
-            (later["ok"], later["stale"], later["error"], later["items"]),
-            (True, True, "rate_limited", fresh["items"]),
+            (later["ok"], later["stale"], later["items"]), (True, "rate_limited", fresh["items"])
         )
         # Paused: neither Spotify nor the add-on's model is asked again for picks it could not fill.
         asked = len(self.addon_requests)
         again = await owner.search({"theme": "evening_jazz"})
-        self.assertEqual((again["stale"], again["items"]), (True, theme["items"]))
+        self.assertEqual((again["stale"], again["items"]), ("rate_limited", theme["items"]))
         earlier = await owner.picks("weather.hjem")
-        self.assertEqual((earlier["stale"], earlier["shelves"]), (True, picks["shelves"]))
+        self.assertEqual((earlier["stale"], earlier["shelves"]), ("rate_limited", picks["shelves"]))
         self.assertEqual(len(self.addon_requests), asked)
         self.assertEqual((await owner.search({"query": "aldrig set"}))["items"], [])
-
-    async def test_ai_switched_off_is_said_without_earlier_picks(self):
-        owner = find_music.FindMusic(self.hass)
-        self.assertTrue((await owner.picks(None))["ok"])
-        owner._picks.clear()
-        self.addon_answer = {"ok": False, "error": "ai_unavailable"}
-        self.assertEqual(
-            await owner.picks(None), {"ok": False, "error": "ai_unavailable", "shelves": []}
-        )

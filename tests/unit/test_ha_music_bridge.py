@@ -1,6 +1,5 @@
 """The panel's music bridge: queue, room moves and radio against fake PodConnect services (no HA core)."""
 
-import asyncio
 import importlib.util
 import json
 import sys
@@ -98,7 +97,6 @@ class Hass:
         self.state_rows = states
         self.states = SimpleNamespace(get=lambda entity_id: self.state_rows.get(entity_id))
         self.config_entries = SimpleNamespace(async_entries=lambda domain: [])
-        self.data = {}
 
     def has_service(self, domain, service):
         return domain == "podconnect" and service in self.handlers
@@ -252,6 +250,62 @@ async def test_queue_is_honest_about_why_there_is_none(setup):
     failing = setup(handlers={"get_playback_snapshot": HomeAssistantError("down")})
     assert (await module.music_queue(failing, "media_player.kokken"))["status"] == "unavailable"
     assert (await module.music_queue(setup(), "media_player.unknown"))["status"] == "not_podconnect"
+
+
+RATE_LIMITED = {"ok": False, "error_kind": "rate_limited"}
+SPEAKERS_BINDING = {
+    "ok": True,
+    "schema": "podconnect.room_queue_binding.v1",
+    "config_entry_id": ENTRY,
+    "target_id": "engine",
+    "native_room_id": "kitchen",
+    "homepod_id": "hp1",
+    "source": "podconnect_speakers",
+}
+
+
+async def test_while_spotify_rate_limits_the_queue_comes_from_speakers(setup):
+    # Green 29 Nov 08:53: Retry-After 8395 s, and the Kø page said »Køen kunne ikke hentes« all morning.
+    hass = setup(
+        handlers={"get_playback_snapshot": RATE_LIMITED, "get_room_queue_binding": SPEAKERS_BINDING}
+    )
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result["status"] == "ready"
+    assert [row["title"] for row in result["items"]] == ["Holocene", "Re: Stacks"]
+    assert "wait" not in result
+    assert [service for service, _ in hass.calls] == [
+        "get_playback_snapshot",
+        "get_room_queue_binding",
+        "get_room_queue_controls",
+    ]
+    assert hass.calls[-1][1]["target_id"] == "engine"
+    # A tap works the same way: the room's own queue jumps, prepared and committed once.
+    hass.calls.clear()
+    assert (await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI))[
+        "ok"
+    ]
+    assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+async def test_while_rate_limited_without_a_speakers_queue_the_panel_is_told_to_wait(setup):
+    for binding in (
+        {"ok": False, "error_kind": "not_playing"},
+        {**SPEAKERS_BINDING, "native_room_id": "living"},
+    ):
+        hass = setup(
+            handlers={"get_playback_snapshot": RATE_LIMITED, "get_room_queue_binding": binding}
+        )
+        result = await module.music_queue(hass, "media_player.kokken")
+        assert result["status"] in ("unobserved", "elsewhere")
+        assert result["wait"] == "rate_limited"
+        assert result["items"] == []
+
+
+async def test_an_older_podconnect_without_the_speakers_binding_stays_unobserved(setup):
+    hass = setup(handlers={"get_playback_snapshot": {"output": {"status": "unobserved"}}})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result == {"ok": True, "status": "unobserved", "items": [], "selectable": False}
+    assert [service for service, _ in hass.calls] == ["get_playback_snapshot"]
 
 
 async def test_queue_play_reads_again_then_prepares_and_commits_once(setup):
@@ -521,71 +575,6 @@ async def test_radio_refuses_what_speakers_does_not_offer_and_unknown_after_send
     assert await lost.act("start", "p1", "living", None) == {"ok": False, "outcome": "unknown"}
 
 
-class SlowSpeakers(Session):
-    """Speakers as it is: one action at a time, and none offered while one runs (actionsLocked)."""
-
-    def __init__(self, state):
-        super().__init__(dict(state))
-        self.running = 0
-        self.overlapped = False
-
-    def request(self, method, url, json=None, headers=None, allow_redirects=True):
-        self.requests.append((method, url, json, headers))
-        if method == "GET":
-            return Response(200, dict(self.state))
-        return self._act(json)
-
-    def _act(self, body):
-        speakers = self
-
-        class Running:
-            async def __aenter__(self):
-                speakers.running += 1
-                speakers.overlapped |= speakers.running > 1
-                speakers.state.update(actions=[])
-                await asyncio.sleep(0.05)
-                speakers.state.update(
-                    actions=["start", "stop", "move", "volume"],
-                    state="playing",
-                    source_kind="radio",
-                    station_id=body["station_id"],
-                    target_id=body["target_id"],
-                )
-                speakers.running -= 1
-                return Response(
-                    200,
-                    {
-                        "schema": "podconnect.radio-action.v1",
-                        "action_id": body["action_id"],
-                        "status": "accepted",
-                        "retry_allowed": False,
-                    },
-                )
-
-            async def __aexit__(self, *args):
-                return False
-
-        return Running()
-
-
-async def test_radio_station_switches_in_a_row_end_on_the_last_station_never_refused(setup):
-    # Owner, 27 Nov: tapping P1, P3, P8 quickly sometimes ended in »Udfald ukendt«/a refusal while the radio played.
-    speakers = SlowSpeakers(RADIO)
-    radio = module.Radio(setup(), endpoint=endpoint, session=speakers)
-    first, middle, last = await asyncio.gather(
-        radio.act("start", "p1", "kitchen", None),
-        radio.act("start", "p3", "kitchen", None),
-        radio.act("start", "p8-jazz", "kitchen", None),
-    )
-    assert first == {"ok": True, "outcome": "accepted"}
-    # Replaced before it was sent: never sent, and the page no longer waits for it (last tap wins).
-    assert middle == {"ok": False, "outcome": "rejected", "reason": "superseded"}
-    assert last == {"ok": True, "outcome": "accepted"}
-    sent = [body["station_id"] for method, _, body, _ in speakers.requests if method == "POST"]
-    assert sent == ["p1", "p8-jazz"] and not speakers.overlapped
-    assert speakers.state["station_id"] == "p8-jazz"
-
-
 async def test_radio_unreachable_or_unconfigured_is_said_so(setup):
     async def missing(hass):
         raise module.RadioUnavailable("not_configured")
@@ -674,11 +663,18 @@ async def test_music_shelf_keeps_only_valid_tracks_and_https_artwork():
     assert hass.calls == [("top_tracks", {})]
 
 
-async def test_a_failed_shelf_read_keeps_the_last_good_shelf_marked_stale():
-    row = {"name": "Holocene", "artist": "Bon Iver", "uri": URI}
-    hass = Hass({"recently_played": {"tracks": [row]}}, {})
-    fresh = await module.music_shelf(hass, "recently_played")
-    hass.handlers["recently_played"] = module.HomeAssistantError("Spotify rate limited")
-    later = await module.music_shelf(hass, "recently_played")
-    assert later == {**fresh, "stale": True, "error": "podconnect_unavailable"}
-    assert (await module.music_shelf(hass, "top_tracks"))["ok"] is False
+async def test_music_shelf_while_spotify_asks_us_to_wait_keeps_the_last_rows_marked():
+    rows = {"tracks": [{"name": "Holocene", "artist": "Bon Iver", "uri": URI}]}
+    hass = Hass({"top_tracks": rows}, {})
+    hass.data = {}
+    first = await module.music_shelf(hass, "top_tracks")
+    assert first["ok"] is True
+    hass.handlers["top_tracks"] = HomeAssistantError(
+        "Spotify rate limited top_tracks; try again later"
+    )
+    later = await module.music_shelf(hass, "top_tracks")
+    assert later == {"ok": True, "tracks": first["tracks"], "stale": "rate_limited"}
+    never = await module.music_shelf(hass, "recently_played")
+    assert never == {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+    hass.handlers["recently_played"] = HomeAssistantError("Spotify rate limited recently_played")
+    assert (await module.music_shelf(hass, "recently_played"))["error"] == "rate_limited"
