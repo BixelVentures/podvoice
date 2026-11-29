@@ -200,6 +200,8 @@ export interface WeatherAdviceRead {
   summary: string | null;
   /** Epoch seconds the advice holds until (ready only). */
   validUntil: number | null;
+  /** Epoch ms of the visit's first »pending« (pending only): the bars wait ADVICE_WAIT_MS from it, never longer. */
+  pendingSince?: number;
 }
 const adviceSchema = z.object({
   ok: z.literal(true),
@@ -209,6 +211,9 @@ const adviceSchema = z.object({
 });
 export const adviceKey = [...haKeys.read, 'weather_advice'] as const;
 export const ADVICE_POLL_MS = 1500;
+// The add-on answers within 12 s of its start (its own deadline) after at most 8 s of weather read; past this the
+// slot gives up: the rule sentence returns and nothing is asked again this visit.
+export const ADVICE_WAIT_MS = 25_000;
 
 export function useWeatherAdvice(shown: boolean, current: boolean) {
   const client = useQueryClient();
@@ -225,10 +230,17 @@ export function useWeatherAdvice(shown: boolean, current: boolean) {
     refetchInterval: query => (query.state.data?.status === 'pending' ? ADVICE_POLL_MS : false),
     queryFn: async (): Promise<WeatherAdviceRead> => {
       // The visit's first read starts the advice; the reads after it only ask.
-      const start = client.getQueryData(key) === undefined;
+      const before = client.getQueryData<WeatherAdviceRead>(key);
+      const start = before === undefined;
       const result = await serviceResponse({domain: 'podvoice', service: 'weather_advice', data: {start},
         returnResponse: true}, adviceSchema);
       if (!result.ok) return {status: 'unavailable', summary: null, validUntil: null};
+      if (result.value.status === 'pending') {
+        const pendingSince = before?.pendingSince ?? Date.now();
+        // Still on its way after the wait: an unknown outcome, never a skeleton that stays.
+        if (Date.now() - pendingSince >= ADVICE_WAIT_MS) return {status: 'unavailable', summary: null, validUntil: null};
+        return {status: 'pending', summary: null, validUntil: null, pendingSince};
+      }
       return {status: result.value.status, summary: result.value.summary, validUntil: result.value.validUntil};
     },
   });

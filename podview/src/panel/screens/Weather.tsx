@@ -5,7 +5,7 @@ import {create, useStore} from 'zustand';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {UNAVAILABLE} from '../../lib/ha/hass';
 import {touchClock, useNow, useRefreshAt} from '../../lib/hooks/clock';
-import {useForecast, useWeatherAdvice, useWeatherPlace, weatherDto} from '../../lib/ha/weather';
+import {ADVICE_WAIT_MS, useForecast, useWeatherAdvice, useWeatherPlace, weatherDto} from '../../lib/ha/weather';
 import type {WeatherAdviceRead} from '../../lib/ha/weather';
 import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/transport';
 import type {WeatherDetailModel} from '../../screens/weather/model';
@@ -104,7 +104,10 @@ export const ADVICE_UNAVAILABLE = 'Vejrrådet er ikke tilgængeligt lige nu.';
 export function withAdvice(model: WeatherDetailModel, advice: WeatherAdviceRead | null | undefined,
   now: number): WeatherDetailModel {
   if (!advice || !model.current || model.sourceStale) return model;
-  if (advice.status === 'pending')
+  // The bars wait a bounded time (ADVICE_WAIT_MS), also when no read follows (the link dropped): then the rule
+  // sentence is back.
+  const waited = advice.pendingSince !== undefined && now - advice.pendingSince >= ADVICE_WAIT_MS;
+  if (advice.status === 'pending' && !waited)
     return {...model, summary: '', summaryKind: '', summaryState: 'pending', summaryLabel: 'Et vejrråd er på vej',
       conditionAdvice: ''};
   if (advice.status === 'ready' && advice.summary && advice.validUntil !== null && now < advice.validUntil * 1000)
@@ -124,6 +127,8 @@ export function WeatherScreen() {
   const advice = useWeatherAdvice(visible, connected && !!read.current && !read.sourceStale);
   const model = withAdvice(read, advice.data, now);
   useRefreshAt(model.adviceUntil ?? null);
+  const since = advice.data?.status === 'pending' ? advice.data.pendingSince : undefined;
+  useRefreshAt(since === undefined ? null : since + ADVICE_WAIT_MS);
   // »Højst 5° · Lavest 4°«: today's daily range, else today's hours (the widget's own rule).
   const today = model.current ? todayRange(model, now) : '';
   const range = today.startsWith('Højst ') ? today.replace(' · lavest ', ' · Lavest ') : '';

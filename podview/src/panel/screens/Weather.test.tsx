@@ -10,7 +10,9 @@ import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
 import {NO_WEATHER_TEXT, Shell} from '../Shell';
-import {resetLastWeather} from './Weather';
+import {ADVICE_WAIT_MS} from '../../lib/ha/weather';
+import type {WeatherDetailModel} from '../../screens/weather/model';
+import {resetLastWeather, withAdvice} from './Weather';
 
 function mount(open = true) {
   const fake = createFakeHass({confirmMs: 20});
@@ -197,5 +199,16 @@ describe('Vejr when HA cannot read the weather', () => {
       expect(hero()?.getAttribute('data-weather-state')).toBe('empty');
     });
     expect(screen.getAllByText('Vejret kunne ikke hentes').length).toBeGreaterThan(0);
+  });
+
+  it('the bars never stay: past the bounded wait the rule sentence is back, also without another read', () => {
+    const model = {current: {temperature: '1°', condition: 'Skyet', icon: 'cloudy', range: ''}, sourceStale: false,
+      summary: '', summaryState: null, conditionAdvice: 'Overvej en varm jakke.'} as unknown as WeatherDetailModel;
+    const at = 1_000_000;
+    const pending = {status: 'pending', summary: null, validUntil: null, pendingSince: at} as const;
+    expect(withAdvice(model, pending, at + 1000).summaryState).toBe('pending');
+    const later = withAdvice(model, pending, at + ADVICE_WAIT_MS);
+    expect(later.summaryState).toBeNull();
+    expect(later.conditionAdvice).toBe('Overvej en varm jakke.');
   });
 });

@@ -387,6 +387,25 @@ def compose(facts: dict, rows: list[dict]) -> list[dict]:
     return sorted(shelves, key=lambda shelf: order[shelf["slot"]])
 
 
+def unavailable_error(shared: Any) -> str:
+    """Why the configured selector cannot plan now, so the panel can say it honestly.
+
+    ``ai_failed``: paused after a provider refusal (back within half an hour). ``ai_spent_today`` /
+    ``ai_spent_month``: the shared daily or monthly allowance is used up. ``ai_unavailable``: not set up.
+    """
+    if getattr(shared, "_disabled", False):
+        return "ai_failed"
+    allowance = getattr(shared, "allowance", None)
+    if allowance is not None and getattr(allowance, "remaining", 1) <= 0:
+        spent = getattr(allowance, "spent", None)
+        if spent == "day":
+            return "ai_spent_today"
+        if spent == "month":
+            return "ai_spent_month"
+    # Not set up, or a finite pilot bundle that is used up (it never refills): not on for ongoing use.
+    return "ai_unavailable"
+
+
 class FindMusicPlanner:
     """AI plans on the mood selector's provider and allowance; one call per context, never retried."""
 
@@ -413,7 +432,7 @@ class FindMusicPlanner:
         if self.retry.get(key, -math.inf) > now:
             return {"ok": False, "error": "ai_failed"}
         if not self.available:
-            return {"ok": False, "error": "ai_unavailable"}
+            return {"ok": False, "error": unavailable_error(self.shared)}
         task = self.inflight.get(key)
         if task is None:
             task = asyncio.get_running_loop().create_task(self._ask(facts))

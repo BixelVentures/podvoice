@@ -1,6 +1,6 @@
 // Philips Hue as Home Assistant's hue platform shows it (installed by createFakeHass), shaped after the owner's HA
 // Green: each Hue room is a group light (`is_hue_group`, `hue_type: room`, an `entity_id` member list) beside its
-// lamps, the room's scenes are `scene.*` entities with Hue's attributes (`name`, `brightness` when the scene has one),
+// lamps, the room's scenes are `scene.*` entities with Hue's attributes (`name`, `brightness` 0–255 when the scene has one),
 // and the active scene is a `select.<room>_scene` whose state is the scene's name. Two lamps in Stue are unavailable
 // (unplugged) and one lamp has no area. A scene run sets its room's lamps and the select; any other lamp change
 // leaves the scene (the select goes back to unknown), as the bridge does; a group follows its members.
@@ -37,15 +37,15 @@ export const HUE_ROOMS: HueRoom[] = [
   {area: 'kokken', group: HUE.kokkenGroup, select: HUE.kokkenSelect,
     members: ['light.kokken_loft', 'light.kokken_o'],
     scenes: [
-      {id: 'scene.kokkenalrum_kokkenalrum_natlys', name: 'Natlys', brightness: 50.2},
-      {id: 'scene.kokkenalrum_kokkenalrum_laes', name: 'Læs', brightness: 100},
-      {id: 'scene.kokkenalrum_kokkenalrum_slap_af', name: 'Slap af'},
+      {id: 'scene.kokkenalrum_kokkenalrum_natlys', name: 'Natlys', brightness: 128},
+      {id: 'scene.kokkenalrum_kokkenalrum_laes', name: 'Læs', brightness: 255},
+      {id: 'scene.kokkenalrum_kokkenalrum_slap_af', name: 'Slap af', brightness: 0},
     ]},
   {area: 'stue', group: HUE.stueGroup, select: HUE.stueSelect,
     members: ['light.stue_lampe', HUE.mushroom, HUE.panton],
     scenes: [
-      {id: 'scene.stue_stue_alt_lys', name: 'Alt lys', brightness: 100},
-      {id: 'scene.stue_stue_nat_for_frida', name: 'Nat for Frida', brightness: 12},
+      {id: 'scene.stue_stue_alt_lys', name: 'Alt lys', brightness: 255},
+      {id: 'scene.stue_stue_nat_for_frida', name: 'Nat for Frida', brightness: 31},
       {id: 'scene.stue_stue_stue', name: 'Stue'},
     ]},
 ];

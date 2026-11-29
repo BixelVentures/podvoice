@@ -599,7 +599,7 @@ describe('Musik on the HA panel', () => {
     });
     await user.click(where);
     const sheet = await screen.findByRole('dialog', {name: 'Afspil på'});
-    const stue = within(sheet).getByRole<HTMLButtonElement>('button', {name: 'Stue'});
+    const stue = within(sheet).getByRole<HTMLButtonElement>('button', {name: 'Stue HomePod'});
     expect(stue.disabled).toBe(false);
     await user.click(stue);
     await waitFor(() => {

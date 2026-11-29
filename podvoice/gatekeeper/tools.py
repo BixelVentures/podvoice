@@ -564,6 +564,72 @@ class ToolRouter:
                 await asyncio.sleep((1, 2, 5, 10, 30)[min(attempt, 4)])
                 attempt += 1
 
+    async def watch_timer_changes(self, endpoint, wake, live, current) -> None:
+        """Push for the timer poll: HA's ``podvoice/timer_subscribe`` wakes it on every timer change.
+
+        Only a wake-up: the poll's own ``timer_status`` read stays the one validated source. ``live(True)`` while
+        the subscription stands; any loss says ``live(False)`` first, so the poll falls back to its fast cadence.
+        """
+        connect = self.home_event_connect
+        if connect is None:
+            return
+        attempt = 0
+        while current():
+            live(False)
+            if not self._token or self._client is None or self._client.is_closed:
+                await asyncio.sleep(1)
+                continue
+            token, stage, socket = self._token, "connect", None
+            try:
+                async with connect() as socket:
+                    async with asyncio.timeout(8):
+                        stage = "auth"
+                        if (await socket.receive_json()).get("type") != "auth_required":
+                            raise ValueError("auth_protocol")
+                        await socket.send_json({"type": "auth", "access_token": token})
+                        if (await socket.receive_json()).get("type") != "auth_ok":
+                            raise ValueError("auth_denied")
+                        stage = "subscribe"
+                        await socket.send_json(
+                            {"id": 1, "type": "podvoice/timer_subscribe", "endpoint": endpoint}
+                        )
+                        while True:
+                            message = await socket.receive_json()
+                            if message.get("type") == "result" and message.get("id") == 1:
+                                if message.get("success") is not True:
+                                    raise ValueError("subscribe_denied")
+                                break
+                    live(True)
+                    wake()  # Anything missed while connecting is read now.
+                    attempt = 0
+                    stage = "event_read"
+                    while current() and self._token == token:
+                        try:
+                            message = await asyncio.wait_for(socket.receive_json(), timeout=5)
+                        except TimeoutError:
+                            continue
+                        if isinstance(message, dict) and message.get("type") == "event":
+                            wake()
+                            event = message.get("event")
+                            if not isinstance(event, dict) or event.get("ok") is not True:
+                                # A closed bridge (an integration reload) sends one unavailable snapshot.
+                                raise ValueError("bridge_closed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                code = getattr(socket, "close_code", None)
+                log.warning(
+                    "timer_watch stage=%s outcome=unavailable error_class=%s close_code=%s",
+                    stage,
+                    type(error).__name__,
+                    code if type(code) is int else None,
+                )
+            live(False)
+            wake()
+            if current():
+                await asyncio.sleep((1, 2, 5, 10, 30)[min(attempt, 4)])
+                attempt += 1
+
     @staticmethod
     def _podview_home_event(message, event_types, interests, changed):
         if not isinstance(message, dict) or message.get("type") != "event":

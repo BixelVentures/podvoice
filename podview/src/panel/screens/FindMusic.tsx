@@ -18,7 +18,7 @@ import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
 import {
-  DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
+  continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
   KIND_LABEL, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices, useFindWaiting, useLibraryShelf,
   useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
 } from '../../lib/ha/find-music';
@@ -171,14 +171,15 @@ function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read
 }
 
 // »Fortsæt med at lytte« (Hylder): what was listened to as contexts (playlists, albums, artists, podcasts), newest
-// first and each once. Only when Spotify has no context to give (single tracks played on their own) does it show the
-// recently played tracks instead; while the contexts are read the shelf keeps its place.
+// first and each once, then the tracks played on their own (Spotify often names one context only), each album once.
+// Without contexts it is the recently played tracks; while the contexts are read the shelf keeps its place.
 function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<typeof useRecentContexts>;
   tracks: ReturnType<typeof useLibraryShelf>; destination: string | null}) {
   const items = contexts.data?.items;
   if (items?.length || contexts.isPending) {
+    const rows = items ? continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS) : items;
     return (
-      <ShelfView id="recent-contexts" title={SHELVES[1].label} items={items} destination={destination}
+      <ShelfView id="recent-contexts" title={SHELVES[1].label} items={rows} destination={destination}
         busy={contexts.isPending} />
     );
   }

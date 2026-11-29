@@ -377,7 +377,8 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
     <>
       <i aria-hidden="true" className={cx('block size-2.5 flex-none rounded-full transition-colors duration-300',
         isSelected ? 'bg-pv-robot-dot' : 'bg-pv-ink/20')} />
-      <span className="min-w-0 truncate">{label}</span>
+      {/* A long name (»Svend's Værelse«) wraps to two lines in the 64 chip, never cut. */}
+      <span className="line-clamp-2 min-w-0 leading-5 break-words">{label}</span>
     </>
   );
   if (isStatic) return <span {...data} className={look}>{content}</span>;

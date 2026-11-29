@@ -229,6 +229,24 @@ class OngoingAllowance(RequestAllowance):
     def remaining(self, _value):
         raise ValueError("ongoing capacity is ledger-owned")
 
+    @property
+    def spent(self) -> str | None:
+        """Which limit is used up, from the same snapshot as ``remaining``: "day", "month" or None."""
+        try:
+            now = _now_ms(self.clock)
+            if now < self.snapshot["last_reserved_at_ms"]:
+                return None
+            day, month = _periods(now)
+            daily = self.snapshot["day_used"] if day == self.snapshot["day"] else 0
+            monthly = self.snapshot["month_used"] if month == self.snapshot["month"] else 0
+        except (ValueError, OverflowError, OSError):
+            return None
+        if monthly >= self.policy.monthly_limit:
+            return "month"
+        if daily >= self.policy.daily_limit:
+            return "day"
+        return None
+
     @classmethod
     def prepare(cls, path: Path, maximum: int, *, purpose: str = "visual") -> None:
         """The finite startup-bundle constructor cannot create this mode."""

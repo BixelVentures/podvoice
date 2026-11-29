@@ -49,8 +49,8 @@ export function playedWhen(at: string | null | undefined, now: Date = new Date()
 }
 
 // Closed failure codes from the integration; anything else is »unreadable«.
-export const FIND_ERRORS = ['addon_unavailable', 'addon_refused', 'ai_unavailable', 'ai_failed', 'rate_limited',
-  'podconnect_unavailable', 'account_unavailable', 'unreadable'] as const;
+export const FIND_ERRORS = ['addon_unavailable', 'addon_refused', 'ai_unavailable', 'ai_failed', 'ai_spent_today',
+  'ai_spent_month', 'rate_limited', 'podconnect_unavailable', 'account_unavailable', 'unreadable'] as const;
 export type FindError = (typeof FIND_ERRORS)[number];
 const errorSchema = z.enum(FIND_ERRORS).catch('unreadable');
 
@@ -87,6 +87,9 @@ export const ERROR_TEXT: Record<FindError, string> = {
   addon_refused: 'PodVoice-add-on’et afviste at lave AI-valgte forslag. Resten af siden virker.',
   ai_unavailable: 'AI-valgte forslag er ikke slået til i PodVoice-add-on’et. Resten af siden virker.',
   ai_failed: 'AI-valgte forslag kunne ikke laves lige nu. Prøv igen om en halv time.',
+  // The add-on's shared AI allowance (20 a day, 200 a month): used up is a calm fact with when it comes back.
+  ai_spent_today: 'Dagens AI-valgte forslag er brugt op · nye i morgen. Resten af siden virker.',
+  ai_spent_month: 'Månedens AI-valgte forslag er brugt op · nye fra den 1. i næste måned. Resten af siden virker.',
   rate_limited: 'Spotify beder os vente lidt. Prøv igen om et par minutter.',
   podconnect_unavailable: 'PodConnect svarer ikke. Prøv igen om lidt.',
   account_unavailable: 'PodConnect har ikke én Spotify-konto at søge med.',
@@ -325,9 +328,45 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
         .filter((track, index, all) => all.findIndex(row => row.uri === track.uri) === index)
         .map((track): FindItem => ({kind: 'track', uri: track.uri, name: track.name ?? '',
           byline: track.artist ?? null, artwork: coverOf(track)}));
-      return {items};
+      return {items: shelf.kind === 'top' ? distinctTracks(items, items.length) : items};
     },
   });
+}
+
+// A track's album, as far as the shelf knows it: its cover (PodConnect's rows carry no album id).
+const albumOf = (item: FindItem) => item.artwork ?? item.uri;
+// Its lead artist (»Ramasjang, DR Big Band, Hr. Skæg« is Ramasjang).
+const artistOf = (item: FindItem) => (item.byline ?? '').split(',')[0]?.trim().toLowerCase() ?? '';
+
+/** »For dig«: one card per album and per artist first (no wall of one cover), then other albums to fill the row. */
+export function distinctTracks(items: readonly FindItem[], limit: number): FindItem[] {
+  const albums = new Set<string>();
+  const artists = new Set<string>();
+  const first: FindItem[] = [];
+  for (const item of items) {
+    const artist = artistOf(item);
+    if (albums.has(albumOf(item)) || (artist && artists.has(artist))) continue;
+    albums.add(albumOf(item));
+    if (artist) artists.add(artist);
+    first.push(item);
+  }
+  const rest: FindItem[] = [];
+  for (const item of items) {
+    if (first.includes(item) || albums.has(albumOf(item))) continue;
+    albums.add(albumOf(item));
+    rest.push(item);
+  }
+  return [...first, ...rest].slice(0, limit);
+}
+
+/** »Fortsæt med at lytte«: the contexts first, then what was played on its own, each album once. */
+export function continueItems(contexts: readonly FindItem[], tracks: readonly FindItem[], limit: number): FindItem[] {
+  const rows: FindItem[] = [];
+  for (const item of [...contexts, ...tracks]) {
+    if (rows.some(row => row.uri === item.uri || (item.kind === 'track' && albumOf(row) === albumOf(item)))) continue;
+    rows.push(item);
+  }
+  return rows.slice(0, limit);
 }
 
 export const failureText = (error: unknown) =>

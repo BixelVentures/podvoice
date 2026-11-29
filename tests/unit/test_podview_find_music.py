@@ -301,3 +301,49 @@ def test_the_integration_searches_at_most_ten_rows_and_never_a_removed_endpoint(
     addon = (ROOT / "podvoice/gatekeeper/podview_find_music.py").read_text()
     for removed in SPOTIFY_REMOVED:
         assert removed not in addon
+
+
+async def test_an_unavailable_plan_says_which_limit_is_spent_or_that_the_provider_paused(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from gatekeeper.podview_mood_budget import OngoingAllowance, OngoingPolicy
+
+    zone = ZoneInfo("Europe/Copenhagen")
+    clock = SimpleNamespace(now=datetime(2026, 11, 10, 9, tzinfo=zone).timestamp())
+    path, policy = tmp_path / "podview-mood-budget.json", OngoingPolicy(2, 3, "TEST-ONLY")
+    assert OngoingAllowance.provision(path, policy, clock=lambda: clock.now)
+    allowance = OngoingAllowance.open(path, policy, clock=lambda: clock.now)
+    hits = []
+
+    def refuse(request):
+        hits.append(request)
+        return httpx.Response(429)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+        shared = MoodSelector(
+            client, "inert-key", MODEL, allowance=allowance, budget=ProviderBudgetCoordinator()
+        )
+        planner = FindMusicPlanner(shared)
+        assert allowance.reserve() and allowance.reserve()
+        # Two of today's two are used: today's are spent, new ones come tomorrow.
+        assert await planner.plan(parse_request(REQUEST)) == {
+            "ok": False,
+            "error": "ai_spent_today",
+        }
+        clock.now = datetime(2026, 11, 11, 9, tzinfo=zone).timestamp()
+        assert allowance.reserve()
+        # Three of the month's three are used: the month's are spent although today has room.
+        assert await planner.plan(parse_request(REQUEST)) == {
+            "ok": False,
+            "error": "ai_spent_month",
+        }
+        clock.now = datetime(2026, 12, 1, 9, tzinfo=zone).timestamp()
+        # A new month: the provider refuses (429), so the selector pauses for half an hour, never for good.
+        assert await planner.plan(parse_request(REQUEST)) == {"ok": False, "error": "ai_failed"}
+        assert len(hits) == 1 and shared._disabled
+        planner.retry.clear()
+        assert await planner.plan(parse_request(REQUEST)) == {"ok": False, "error": "ai_failed"}
+        assert len(hits) == 1
+        shared._paused_until = 0.0
+        assert not shared._disabled and shared.available

@@ -252,6 +252,16 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"ok": False, "error": "ai_unavailable", "shelves": []})
         self.assertFalse(any(name == "search_playlists" for name, _ in self.calls))
 
+    async def test_todays_spent_ai_allowance_in_the_addon_is_passed_on(self):
+        self.addon_answer = {"ok": False, "error": "ai_spent_today"}
+        result = await self.call("music_picks", {})
+        self.assertEqual(result, {"ok": False, "error": "ai_spent_today", "shelves": []})
+
+    async def test_the_months_spent_ai_allowance_in_the_addon_is_passed_on(self):
+        self.addon_answer = {"ok": False, "error": "ai_spent_month"}
+        result = await self.call("music_picks", {})
+        self.assertEqual(result, {"ok": False, "error": "ai_spent_month", "shelves": []})
+
     def recent_reply(self, call, contexts):
         return {
             "ok": True,

@@ -204,7 +204,8 @@ export function QuickPick({title, badge, cover, label, busy = false, playing = f
         {playing ? <PlayingMark size={64} /> : null}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-[16px] leading-5 font-bold">{title}</span>
+        {/* Up to two lines (»Børnejul - De Bedste Julesange For Børn«), never cut mid-title on one. */}
+        <span className="line-clamp-2 text-[16px] leading-5 font-bold break-words">{title}</span>
         {playing ? <span className="truncate text-[12px] leading-4 font-bold">Spiller</span>
           : badge ? <span className="truncate text-[12px] leading-4 font-bold text-pv-ai-ink">{badge}</span> : null}
       </span>
