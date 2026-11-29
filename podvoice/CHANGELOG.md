@@ -1,3 +1,9 @@
+## 2.1.74
+
+- PodView (integrationen PodVoice 0.1.61):
+  - Musik: efter et tryk på Pause viser knappen Afspil og bliver ved med det. En gammel melding om »spiller« (eller »forbinder«) fra før trykket får ikke længere knappen til at blinke tilbage til Pause. Knappen viser det, man trykkede, til højttaleren selv melder det efter trykket; melder den noget andet i mere end 3 sekunder (fx fordi nogen trykkede på Afspil i Spotify), vises det. Det samme gælder Afspil.
+- PodVoice: »home-control probe: RECOVERED« ved en almindelig opstart af Home Assistant logges nu som INFO, ikke som advarsel. Fejlen selv logges stadig som advarsel.
+
 ## 2.1.73
 
 - PodView (integrationen PodVoice 0.1.60):

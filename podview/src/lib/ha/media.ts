@@ -2,7 +2,7 @@
 // is the speaker's own: what HA reports for the entity, nothing derived from the page.
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import type {CommandStore} from './commands';
+import type {CommandStore, Wish} from './commands';
 import {commands as appCommands} from './commands';
 import {create} from 'zustand';
 import {callService, transport as appTransport} from './transport';
@@ -79,6 +79,20 @@ export function roomPlayer(players: (HassEntityState | null)[]): HassEntityState
 export const ENGINE_PLAYING: ReadonlySet<string> = new Set(['playing', 'buffering']);
 export const enginePlaying = (state: string | null | undefined) => ENGINE_PLAYING.has(state ?? '');
 
+// When the engine observed the play state: PodConnect's media_position_updated_at is the time it read the playback
+// (its fetch), so a read from before a tap stays old even when HA writes it later; else HA's last_updated.
+export function observedAt(entity: HassEntityState | null): number | null {
+  const at = entity?.attributes.media_position_updated_at;
+  const parsed = Date.parse(typeof at === 'string' ? at : entity?.last_updated ?? '');
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+// The play state a tap wished, while it stands (sent, awaiting the engine, or held against older reports).
+export function wishedPlay(wish: Wish | undefined): string | null {
+  const standing = wish?.phase === 'sending' || wish?.phase === 'awaiting' || wish?.phase === 'held';
+  return standing ? (wish.value as string) : null;
+}
+
 export const playKey = (entityId: string) => `${entityId}:play`;
 export const skipKey = (entityId: string) => `${entityId}:skip`;
 export const volumeKey = (entityId: string) => `${entityId}:volume`;
@@ -121,6 +135,8 @@ export function mediaCommands(store: CommandStore = appCommands) {
         value: wish,
         confirm: entity => (wantPlaying ? enginePlaying(entity?.state) : entity?.state === wish),
         observed: () => store.source.read(entityId),
+        // The latest explicit wish wins: a playing (or buffering) read before a pause never flips the key back.
+        observedAt,
         call: () => callService({domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId}, store.source),
       });
     },

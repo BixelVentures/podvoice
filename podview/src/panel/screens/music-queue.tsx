@@ -4,7 +4,7 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import {enginePlaying, media, playKey} from '../../lib/ha/media';
+import {enginePlaying, media, playKey, wishedPlay} from '../../lib/ha/media';
 import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANSIENT_QUEUE, useQueue}
   from '../../lib/ha/podconnect';
 import type {QueueRead} from '../../lib/ha/podconnect';
@@ -88,7 +88,7 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const active = isActive(entity);
   const radio = sourceOf(entity) === 'radio';
   const other = accountOf(entity) === 'other';
-  const wished = play && (play.phase === 'sending' || play.phase === 'awaiting') ? (play.value as string) : null;
+  const wished = wishedPlay(play);
   const playing = enginePlaying(wished ?? entity?.state);
   const rows = readable && data?.status === 'ready' ? data.items : [];
   // A read that has not got through yet: loading within the grace, then said once (and still read again).

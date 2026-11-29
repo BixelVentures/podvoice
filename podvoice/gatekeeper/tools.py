@@ -1134,7 +1134,10 @@ class ToolRouter:
                 if self._services_retry is None:
                     self._recovery_wakeup.clear()
         if ok != self.healthy:
-            log.warning("home-control probe: %s", "RECOVERED" if ok else "FAILED (no live context)")
+            if ok:
+                log.info("home-control probe: RECOVERED")
+            else:
+                log.warning("home-control probe: FAILED (no live context)")
         self.healthy = ok
         if self._hub is not None and self._mcp is not None:
             self._hub.set_service("mcp", "up" if ok else "degraded")

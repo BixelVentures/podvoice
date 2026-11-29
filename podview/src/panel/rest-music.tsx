@@ -7,7 +7,7 @@
 import {useStore} from 'zustand';
 import {commands} from '../lib/ha/commands';
 import {discoveryPeriodLabel} from '../lib/format/discovery';
-import {media, playKey} from '../lib/ha/media';
+import {media, playKey, wishedPlay} from '../lib/ha/media';
 import {accountOf, isActive} from '../lib/ha/podconnect';
 import {radio} from '../lib/ha/radio';
 import {useEntity} from '../lib/ha/transport';
@@ -56,7 +56,7 @@ function Playing({entityId}: {entityId: string}) {
   if (!model?.title) return <Empty />;
   const other = accountOf(entity) === 'other' && isActive(entity);
   const live = !lastKnown && model.available && !other;
-  const wished = play && (play.phase === 'sending' || play.phase === 'awaiting') ? (play.value as string) : null;
+  const wished = wishedPlay(play);
   const playing = (wished ?? model.state) === 'playing';
   const can = playing ? model.can.pause : model.can.play;
   return (
