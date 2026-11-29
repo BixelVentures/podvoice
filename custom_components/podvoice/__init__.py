@@ -23,6 +23,7 @@ from . import (
     addon_bridge,
     answers_live,
     find_music,
+    integration_watchdog,
     music_bridge,
     panel_live,
     photos,
@@ -168,6 +169,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, service)
     photos.async_unload(hass)
     wall_screen.async_unload(hass)
+    integration_watchdog.async_unload(hass)
     bridge.close()
     hass.data.pop(DOMAIN)
     return True
@@ -330,6 +332,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         weather_advice,
         photos,
         wall_screen,
+        integration_watchdog,
     ):
         panel_services.extend(await module.async_setup_services(hass, entry))
     hass.data[_PANEL_SERVICES_KEY] = panel_services
