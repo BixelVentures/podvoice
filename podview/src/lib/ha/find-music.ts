@@ -8,21 +8,45 @@
 import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
+import {formatDate} from '../format/date-format';
 import type {StartItem} from './podconnect';
 import {haKeys, serviceResponse} from './transport';
 
 const IMAGE = new RegExp(String.raw`^https://(i\.scdn\.co|image-cdn-fa\.spotifycdn\.com|image-cdn-ak\.spotifycdn\.com)`
   + String.raw`/image/[\w-]{1,128}$`);
-const URI = /^spotify:(track|playlist):[A-Za-z0-9]{22}$/;
+const URI = /^spotify:(track|playlist|album|artist|show):[A-Za-z0-9]{22}$/;
+const PLAYED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
 
+// A track, or a context Spotify plays as a whole (a playlist, an album, an artist, a podcast).
 export const itemSchema = z.object({
-  kind: z.enum(['track', 'playlist']),
+  kind: z.enum(['track', 'playlist', 'album', 'artist', 'show']),
   uri: z.string().regex(URI),
   name: z.string().min(1).max(256),
   byline: z.string().max(512).nullable(),
   artwork: z.string().regex(IMAGE).nullable(),
-});
+  // When it was last played (»Fortsæt med at lytte«), else absent.
+  played_at: z.string().regex(PLAYED_AT).nullable().optional(),
+}).refine(item => item.uri.split(':')[1] === item.kind);
 export type FindItem = z.infer<typeof itemSchema>;
+
+// What a context is called on its tile (Hylder: »Album · i går«); a track has its artist instead.
+export const KIND_LABEL: Record<Exclude<FindItem['kind'], 'track'>, string> = {
+  playlist: 'Playliste', album: 'Album', artist: 'Kunstner', show: 'Podcast',
+};
+
+const dayOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+/** When a context was last played, in the page's words: »i dag«, »i går«, »i søndags«, »9. nov.«; '' if unknown. */
+export function playedWhen(at: string | null | undefined, now: Date = new Date()): string {
+  const ms = at ? Date.parse(at) : Number.NaN;
+  if (!Number.isFinite(ms) || ms > now.getTime() + 60_000) return '';
+  const date = new Date(ms);
+  const age = Math.round((dayOf(now) - dayOf(date)) / 86_400_000);
+  if (age <= 0) return 'i dag';
+  if (age === 1) return 'i går';
+  if (age < 7) return `i ${formatDate(date, {weekday: 'long'})}s`;
+  return formatDate(date, {day: 'numeric', month: 'short'});
+}
 
 // Closed failure codes from the integration; anything else is »unreadable«.
 export const FIND_ERRORS = ['addon_unavailable', 'addon_refused', 'ai_unavailable', 'ai_failed', 'rate_limited',
@@ -153,7 +177,28 @@ export function usePicks(enabled: boolean, weatherEntity: string | null) {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
       noteWaiting('picks', value);
       if (!value.ok) throw new FindFailure(value.error);
-      return value.shelves;
+      return {shelves: value.shelves};
+    },
+  });
+}
+
+const recentSchema = z.union([
+  z.looseObject({ok: z.literal(true), items: z.array(itemSchema).max(12)}),
+  z.looseObject({ok: z.literal(false), error: errorSchema}),
+]);
+
+// »Fortsæt med at lytte«: what was listened to as contexts (podvoice.music_recent: PodConnect's recently played
+// contexts, newest first, each once). Read with the other shelves, kept as long (Spotify's shared quota).
+export function useRecentContexts(enabled = true) {
+  return useQuery({
+    ...options,
+    queryKey: findKey('recent'),
+    enabled,
+    queryFn: async () => {
+      const value = await read('music_recent', {}, recentSchema);
+      noteWaiting('recent', value);
+      if (!value.ok) throw new FindFailure(value.error);
+      return {items: value.items.filter(item => item.kind !== 'track')};
     },
   });
 }
@@ -200,7 +245,7 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
     staleTime: SHELF_STALE_MS,
     gcTime: Math.max(SHELF_STALE_MS, FIND_GC_MS),
     enabled,
-    queryFn: async (): Promise<FindItem[]> => {
+    queryFn: async (): Promise<{items: FindItem[]}> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_shelf', data: {shelf: shelf.service}, returnResponse: true},
         tracksSchema,
@@ -208,10 +253,11 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
       if (!result.ok) throw new Error(result.reason || result.outcome);
       noteWaiting(`shelf:${shelf.kind}`, result.value);
       // The same track twice on a shelf is one card.
-      return result.value.tracks
+      const items = result.value.tracks
         .filter((track, index, all) => all.findIndex(row => row.uri === track.uri) === index)
-        .map(track => ({kind: 'track', uri: track.uri, name: track.name ?? '', byline: track.artist ?? null,
-          artwork: coverOf(track)}));
+        .map((track): FindItem => ({kind: 'track', uri: track.uri, name: track.name ?? '',
+          byline: track.artist ?? null, artwork: coverOf(track)}));
+      return {items};
     },
   });
 }
@@ -253,10 +299,11 @@ export function resetFindChoices() {
 }
 
 // What the player shows for a tapped item while its start is on its way.
+// A context starts as a context (PodConnect's play_context) and is confirmed by a track that started after the tap.
 export const startItemOf = (item: FindItem): StartItem => ({
   uri: item.uri,
-  kind: item.kind === 'playlist' ? 'playlist' : 'music',
+  kind: item.kind === 'track' ? 'music' : 'playlist',
   title: item.name,
-  artist: item.kind === 'playlist' ? 'Playliste' : item.byline ?? '',
+  artist: item.kind === 'track' ? item.byline ?? '' : KIND_LABEL[item.kind],
   artwork: item.artwork,
 });

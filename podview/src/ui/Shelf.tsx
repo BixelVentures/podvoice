@@ -10,6 +10,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import {QueueBars} from './Queue';
+import {ScrollArea} from './ScrollArea';
 import {tapOnly} from './tap';
 import {cx} from './tv';
 
@@ -59,6 +60,8 @@ export interface ShelfTileProps {
   playing?: boolean;
   disabled?: boolean;
   kind?: string;
+  /** A round cover (an artist, as Hylder draws »Jeres kunstnere«). */
+  round?: boolean;
   onPress: () => void;
 }
 
@@ -75,7 +78,7 @@ function PlayingMark({size}: {size: 64 | 136}) {
 
 /** One 136-px cover with its title and one line; a start on its way dims the cover. */
 export function ShelfTile({title, line, ai = false, cover, label, describedBy, busy = false, playing = false,
-  disabled = false, kind, onPress}: ShelfTileProps) {
+  disabled = false, kind, round = false, onPress}: ShelfTileProps) {
   return (
     <AriaButton
       className={cx(pressable, 'group/tile flex w-[136px] flex-none snap-start flex-col gap-2 text-left text-pv-ink')}
@@ -88,7 +91,7 @@ export function ShelfTile({title, line, ai = false, cover, label, describedBy, b
       onPress={tapOnly(onPress)}
     >
       <span className="relative">
-        <ShelfCover src={cover} className="group-data-[busy]/tile:opacity-60" />
+        <ShelfCover src={cover} round={round} className="group-data-[busy]/tile:opacity-60" />
         {playing ? <PlayingMark size={136} /> : null}
       </span>
       <strong className="truncate text-[16px] leading-[1.2] font-bold">{title}</strong>
@@ -157,11 +160,11 @@ export function Shelf({id, title, ai = false, why, status, retry, busy, bare = f
           {retry ? <Button variant="sekundaer" size={44} onPress={retry}>Prøv igen</Button> : null}
         </p>
       ) : null}
-      <div className="flex gap-pv-s2 overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-mandatory
-        [scrollbar-width:none] empty:hidden [&::-webkit-scrollbar]:hidden" role="group" aria-label={title}
+      {/* The kit's row scroller: snaps tile by tile and fades at an edge with more to see (owner, 27 Nov). */}
+      <ScrollArea axis="x" snap bare className="flex gap-pv-s2 empty:hidden" role="group" aria-label={title}
         aria-busy={busy}>
         {typeof children === 'function' ? children(described) : children}
-      </div>
+      </ScrollArea>
     </motion.section>
   );
 }

@@ -251,3 +251,115 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call("music_picks", {})
         self.assertEqual(result, {"ok": False, "error": "ai_unavailable", "shelves": []})
         self.assertFalse(any(name == "search_playlists" for name, _ in self.calls))
+
+    def recent_reply(self, call, contexts):
+        return {
+            "ok": True,
+            "schema": "podconnect.recent_contexts.v1",
+            "config_entry_id": call.data["config_entry_id"],
+            "owner_epoch": "epoch",
+            "source": "spotify_web_api",
+            "coverage": "recently_played_window",
+            "limit": call.data["limit"],
+            "contexts": contexts,
+        }
+
+    def register_recent(self, contexts):
+        async def recent_contexts(call):
+            self.calls.append(("recent_contexts", dict(call.data)))
+            if self.limited:
+                raise HomeAssistantError("Spotify rate limited recent contexts; try again later")
+            return self.recent_reply(call, contexts)
+
+        self.hass.services.async_register(
+            "podconnect",
+            "recent_contexts",
+            recent_contexts,
+            supports_response=SupportsResponse.ONLY,
+        )
+
+    async def test_continue_listening_is_the_recent_contexts_newest_first_each_once(self):
+        album = "spotify:album:" + "B" * 22
+        show = "spotify:show:" + "C" * 22
+        self.register_recent(
+            [
+                {
+                    "type": "album",
+                    "uri": album,
+                    "name": "Kind of Blue",
+                    "artwork": COVER,
+                    "last_played_at": "2026-11-28T19:02:11.123Z",
+                },
+                {"type": "playlist", "uri": playlist(1), "name": "Søndagsmorgen"},
+                {"type": "show", "uri": show, "name": "Radiofortællinger"},
+            ]
+        )
+        self.assertIn("music_recent", self.hass.data["podvoice_panel_services"])
+        with self.assertRaises(Unauthorized):
+            await self.call("music_recent", {}, Context())
+        result = await self.call("music_recent", {})
+        self.assertEqual(
+            result["items"],
+            [
+                {
+                    "kind": "album",
+                    "uri": album,
+                    "name": "Kind of Blue",
+                    "byline": None,
+                    "artwork": "https://i.scdn.co/image/abc",
+                    "played_at": "2026-11-28T19:02:11.123Z",
+                },
+                {
+                    "kind": "playlist",
+                    "uri": playlist(1),
+                    "name": "Søndagsmorgen",
+                    "byline": None,
+                    "artwork": None,
+                    "played_at": None,
+                },
+                {
+                    "kind": "show",
+                    "uri": show,
+                    "name": "Radiofortællinger",
+                    "byline": None,
+                    "artwork": None,
+                    "played_at": None,
+                },
+            ],
+        )
+        self.assertTrue(result["ok"])
+        self.assertNotIn("stale", result)
+        self.assertEqual(
+            self.calls, [("recent_contexts", {"config_entry_id": ACCOUNT, "limit": 10})]
+        )
+        # Cached: a reopened page does not read Spotify again.
+        await self.call("music_recent", {})
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_a_context_outside_the_closed_shape_makes_the_read_unreadable(self):
+        self.register_recent([{"type": "album", "uri": playlist(1), "name": "Forkert"}])
+        result = await self.call("music_recent", {})
+        self.assertEqual(result, {"ok": False, "error": "unreadable", "items": []})
+
+    async def test_a_rate_limit_keeps_the_last_shelves_marked_stale(self):
+        self.register_recent([{"type": "playlist", "uri": playlist(1), "name": "Søndagsmorgen"}])
+        clock = [1000.0]
+        owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+        fresh = await owner.recent()
+        theme = await owner.search({"theme": "evening_jazz"})
+        picks = await owner.picks("weather.hjem")
+        self.assertTrue(fresh["ok"] and theme["ok"] and picks["ok"])
+        clock[0] += 4 * 3600
+        self.limited = True
+        later = await owner.recent()
+        self.assertEqual(
+            (later["ok"], later["stale"], later["items"]), (True, "rate_limited", fresh["items"])
+        )
+        # Paused: neither Spotify nor the add-on's model is asked again for picks it could not fill.
+        asked = len(self.addon_requests)
+        again = await owner.search({"theme": "evening_jazz"})
+        self.assertEqual((again["stale"], again["items"]), ("rate_limited", theme["items"]))
+        earlier = await owner.picks("weather.hjem")
+        self.assertEqual((earlier["stale"], earlier["shelves"]), ("rate_limited", picks["shelves"]))
+        self.assertEqual(len(self.addon_requests), asked)
+        self.assertEqual((await owner.search({"query": "aldrig set"}))["items"], [])

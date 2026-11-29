@@ -104,6 +104,10 @@ export function useRadio(generation: number) {
 export const radioPlaying = (radio: LiveRadio) => radio.state === 'playing' && radio.source_kind === 'radio';
 
 export const RADIO_KEY = 'radio:command';
+// How long a radio command may take before its outcome is unknown. The integration answers within its own bounds
+// (music_bridge.Radio: up to 30 s waiting for the action before it, 10 s to read, 20 s to send, since Speakers runs one
+// action at a time), so the page waits longer: a slow switch is decided by its answer, never guessed as unknown.
+export const RADIO_WAIT_MS = 65_000;
 
 // The stations' own look and words (the design canvas's A-Radio and the product's catalogue, radio-model): the
 // station colour (the hero's tint, the tile's ring, the needle's place), the scale's mark and the description. The
@@ -146,7 +150,7 @@ export function radioCommands(store: CommandStore = appCommands) {
         // The integration reads the radio again after the command and pushes the change (radio_live.poke).
         return bridgeCall({domain: 'podvoice', service: 'radio_command', data, returnResponse: true}, store.source);
       },
-      timeoutMs: 15_000,
+      timeoutMs: RADIO_WAIT_MS,
     });
   };
   return {

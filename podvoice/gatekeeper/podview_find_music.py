@@ -38,6 +38,7 @@ MAX_REQUEST_BYTES = 4096
 MAX_RESPONSE_BYTES = 16384
 MAX_PLANS = 8
 MAX_ARTISTS = 5
+MODEL_BUDGET_S = 12
 
 SLOTS = ("moment", "daypart", "artist", "season")
 BASIS = ("weather", "weekday", "day_part", "season", "top_artists")
@@ -446,7 +447,8 @@ class FindMusicPlanner:
         """One budgeted, bounded Responses call on the shared provider; the parsed JSON or None."""
         shared, lease = self.shared, None
         try:
-            async with asyncio.timeout(6):
+            # Four shelves of JSON take the model several seconds; the integration waits 15 s for this answer.
+            async with asyncio.timeout(MODEL_BUDGET_S):
                 if not shared.available:
                     return None
                 lease = shared.budget.production_started(shared._key, MODEL, tokens=RESERVED_TOKENS)
@@ -469,7 +471,7 @@ class FindMusicPlanner:
                         "Authorization": f"Bearer {shared._key}",
                         "Content-Type": "application/json",
                     },
-                    timeout=5,
+                    timeout=MODEL_BUDGET_S - 1,
                     follow_redirects=False,
                 ) as response:
                     if response.status_code == 429:
