@@ -256,7 +256,7 @@ export function TimersScreen() {
   const page = pageModel({current, seconds: draft, access: startAccess, recent});
   const form = useRef<HTMLFormElement>(null);
   const unavailable = !endpoints.length
-    ? 'PodVoice-integrationen har ingen timer-endepunkter. Timere kræver et PodVoice-endepunkt (Voice PE eller Talk).'
+    ? 'Timere kræver en PodVoice-højttaler (Voice PE eller Talk).'
     : status && !status.ok
       ? `Timerne kan ikke læses: ${status.error}`
       : read.isError

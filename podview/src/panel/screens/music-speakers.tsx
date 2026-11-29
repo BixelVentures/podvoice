@@ -150,8 +150,7 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string; onDone?: 
     };
   }, [done, onDone]);
   const note = other ? OTHER_ACCOUNT : queued ? 'Afventer bekræftelse af afspilningen.'
-    : ownMusic(context.entity) ? 'Vælg en højttaler til den aktuelle afspilning.'
-      : 'Vælg, hvor musikken skal spille, næste gang den startes.';
+    : ownMusic(context.entity) ? '' : 'Gælder næste afspilning.';
   return (
     <div className="flex flex-col gap-pv-s2">
       <div id="room-options" className="grid gap-pv-s2" role="group" aria-label="Højttalere">

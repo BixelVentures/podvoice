@@ -72,9 +72,7 @@ export function answersState({
   if (failure === 'rejected' || error === 'unknown_room' || error === 'service_unavailable')
     return {title: 'Tidligere svar er ikke tilgængelige', detail: 'Adgangen til historikken mangler.'};
   if (failure || error) {
-    const known = retained
-      ? 'De kendte svar er bevaret. Historikken opdateres, når forbindelsen tillader det.'
-      : 'Historikken opdateres, når forbindelsen tillader det.';
+    const known = 'Historikken opdateres, når forbindelsen er tilbage.';
     return {
       title: 'Tidligere svar kunne ikke hentes',
       detail: error === 'addon_unavailable' ? `${UNAVAILABLE}. ${known}` : known,

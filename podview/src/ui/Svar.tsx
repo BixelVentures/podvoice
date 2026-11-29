@@ -162,7 +162,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
 export function SvarMedia({children, className, dark = false}: {children: ReactNode; className?: string;
   dark?: boolean}) {
   return (
-    <ScrollArea className={cx('min-h-0 flex-1 rounded-[20px] p-8', dark ? 'bg-pv-dark text-pv-on-dark'
+    <ScrollArea gutter={false} className={cx('min-h-0 flex-1 rounded-[20px] p-8', dark ? 'bg-pv-dark text-pv-on-dark'
       : 'bg-pv-entry shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', className)}>
       {children}
     </ScrollArea>
@@ -537,7 +537,7 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
         </AnimatePresence>
         <div className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-[24px] bg-pv-entry
           shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]" data-answer-list="">
-          <ScrollArea ref={list} role="group" aria-labelledby={id} layoutScroll
+          <ScrollArea ref={list} role="group" aria-labelledby={id} layoutScroll gutter={false}
             className="flex min-h-0 flex-col p-2">
             {children}
           </ScrollArea>
@@ -560,7 +560,8 @@ export function SvarStack({children, count, label, stackRef}: {children: ReactNo
   return (
     <ScrollArea {...(stackRef ? {ref: stackRef} : {})} snap fade={false} aria-label={label}
       data-answer-session={String(count)}
-      className="flex h-full max-h-[696px] w-[744px] shrink-0 flex-col gap-4 rounded-[24px]">
+      // 744 of cards and the indicator's 12 px lane beside them (the lane's negative margin keeps the row's layout).
+      className="flex h-full max-h-[696px] w-[756px] shrink-0 flex-col gap-4 rounded-[24px]">
       {children}
     </ScrollArea>
   );

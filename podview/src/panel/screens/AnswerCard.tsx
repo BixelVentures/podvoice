@@ -51,8 +51,7 @@ function Picture({picture, historical}: {picture: NonNullable<VisualContent['ima
           }} />
       )}
       <p className="flex size-full items-center p-6 text-[17px] leading-6 text-pv-ink-2" hidden={shown && !failed}>
-        {shown ? 'Billedet kunne ikke indlæses. Forklaring og kilde er bevaret.'
-          : 'Billedet hentes ikke igen i historikken. Forklaring og kilde er bevaret.'}
+        {shown ? 'Billedet kunne ikke indlæses.' : 'Billedet hentes ikke igen i historikken.'}
       </p>
     </>
   );
@@ -199,12 +198,12 @@ function SourceList({sources}: {sources: readonly Source[]}) {
 // card's own facts: cut off, offline, failed).
 function stateNotice(state: string, failed: boolean): ReactNode {
   if (failed) return <Notice compact level="fejl" title="Svaret kom ikke frem" text="Prøv igen." />;
-  if (state === 'offline') return <Notice compact level="info" title="Offline" text="seneste svar er bevaret." />;
+  if (state === 'offline') return <Notice compact level="info" title="Offline" />;
   if (state === 'interrupted') {
-    return <Notice compact level="handling" title="Svaret blev afbrudt" text="Indholdet er bevaret." />;
+    return <Notice compact level="handling" title="Svaret blev afbrudt" />;
   }
   if (state === 'error') {
-    return <Notice compact level="fejl" title="Grundlaget kunne ikke opdateres" text="Tidligere indhold er bevaret." />;
+    return <Notice compact level="fejl" title="Grundlaget kunne ikke opdateres" />;
   }
   return null;
 }

@@ -701,7 +701,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await albumRow.getByText(/^4 billeder · opdateret \d\d\.\d\d$/).waitFor();
  await albumRow.getByText('Ingen nye billeder').waitFor();
  // Automatisk dæmpning dims the wall's screen from Home Assistant (the wall is in kiosk mode).
- await cold.getByText(/^Kl\. 21–7 dæmpes skærmen til 10 %/).waitFor();
+ await cold.getByText('Kl. 21–7 · 10 % og natskærm').waitFor();
  await page.keyboard.press('Escape');
  await cold.getByRole('dialog',{name:'Skærm og enhed'}).waitFor({state:'detached'});
 

@@ -133,8 +133,7 @@ export function DndSheet({row, view, isOpen, onClose, connected}: {
   const on = pending(power) ? (power?.value as {enabled: boolean}).enabled : view.enabled;
   const failed = wishNotice(power) || wishNotice(span);
   return (
-    <Sheet isOpen={isOpen} title="Forstyr ikke" onClose={close}
-      description="Robottens eget tidsrum, som det står i Home Assistant.">
+    <Sheet isOpen={isOpen} title="Forstyr ikke" onClose={close}>
       <div className="flex flex-col gap-4">
         <ListRow tone="line" className="justify-between">
           <span className="flex flex-col">
