@@ -373,7 +373,7 @@ async function compare(page, actual, expected) {
     await panel.getByRole('button', {name: 'Se tidligere svar'}).tap();
     await panel.locator('[data-screen=answers]').getByRole('button', {name: /En rolig morgen/}).waitFor();
     await shoot('svar');
-    // Svar's states (A-SvarKort, Kit-SvarKnap): a follow-up in the same card, the card being built, the voice
+    // Svar's states (A-SvarKort, Kit-SvarKnap): a follow-up as a card of its own in the session's stack, the card being built, the voice
     // listening and a failed answer in the key, every answer form, and the empty history beside the player.
     const answers = panel.locator('[data-screen=answers]');
     const addon = async (change, check, arg = null) => {
@@ -384,8 +384,19 @@ async function compare(page, actual, expected) {
     await addon(() => {
       window.addonAnswers.followUp = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.locator('[data-follow-up]').waitFor());
+    }, () => answers.locator('[data-answer-session="2"]').waitFor());
     await shoot('svar-opfoelg');
+    // A session of three visual answers (text, weather, music): three whole cards, the newest on top.
+    await addon(() => {
+      window.addonAnswers.session = true;
+      window.fakeHass.pushAll('podvoice/answers_subscribe');
+    }, () => answers.locator('[data-answer-session="3"]').waitFor());
+    await sleep(300);
+    await shoot('svar-samtale');
+    await addon(() => {
+      window.addonAnswers.session = false;
+      window.fakeHass.pushAll('podvoice/answers_subscribe');
+    }, () => answers.locator('[data-answer-session="3"]').waitFor({state: 'detached'}));
     await addon(phase, () => panel.locator('[data-svar-state=lytter]').waitFor(), 'listening');
     await shoot('svar-lytter');
     await addon(() => {

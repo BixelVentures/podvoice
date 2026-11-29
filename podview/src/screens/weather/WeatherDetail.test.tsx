@@ -42,6 +42,25 @@ describe('Vejr', () => {
     expect(hero()?.getAttribute('data-weather-state')).toBe('current');
   });
 
+  // Owner, 27 Nov: the advice never wraps into »Højst · Lavest«; it is its own block under it, and »AI« follows its
+  // last word (kept with it), not first.
+  it('the advice is a block of its own under Højst · Lavest, with »AI« after its last word', () => {
+    render(<WeatherDetail model={MODEL} />);
+    const order = [...(hero()?.querySelectorAll('[data-weather]') ?? [])]
+      .map(node => node.getAttribute('data-weather'));
+    expect(order.slice(0, 5)).toEqual(['temperature', 'condition', 'range', 'advice', 'ai']);
+    const advice = hero()?.querySelector<HTMLElement>('[data-weather=advice]');
+    // Its height is its text's: no fixed slot that clips or overlaps.
+    expect(advice?.className).not.toMatch(/\bh-\d|overflow-hidden/);
+    const sentence = advice?.querySelector('p');
+    expect(sentence?.firstChild?.textContent).toBe(MODEL.summary);
+    const tag = advice?.querySelector('[data-weather=ai]');
+    expect(tag?.textContent).toBe('AI');
+    expect(tag?.parentElement?.className).toContain('whitespace-nowrap');
+    expect(tag?.parentElement?.textContent).toBe('\u2060AI');
+    expect(tag?.className).toContain('ml-2.5');
+  });
+
   it('the hours: rain »10 %« and the wind with an arrow turned to its direction; an empty rain keeps its place', () => {
     render(<WeatherDetail model={MODEL} />);
     const hours = screen.getByRole('list', {name: 'Timeprognose'});

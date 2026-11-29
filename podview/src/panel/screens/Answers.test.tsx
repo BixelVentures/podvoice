@@ -200,7 +200,8 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     useSvarSeen.setState({seen: null});
   });
   afterEach(() => {
-    Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false});
+    Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false,
+      session: false});
   });
   const player = () => document.querySelector('aside[aria-label="Rummets musik"]');
   const key = () => screen.getByRole('button', {name: /^Se tidligere svar/});
@@ -236,18 +237,54 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(player()?.getAttribute('aria-hidden')).toBeNull();
   });
 
-  it('a follow-up stands in the same card as its question, newest on top, and is one row in »I dag«', async () => {
+  it('a follow-up is a card of its own in the session’s stack, newest on top, and one row in »I dag«', async () => {
     mount();
     addonAnswers.followUp = true;
     rereadOnWake();
     openSvar();
     const view = within(svar());
     await waitFor(() => {
-      expect(svar().querySelector('[data-follow-up]')?.textContent).toContain('»Hvor lang tid tager lyset?«');
+      expect(svar().querySelector('[data-answer-session]')?.getAttribute('data-answer-session')).toBe('2');
     });
-    expect(svar().querySelector('[data-answer-card] h2')?.textContent)
-      .toBe('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+    const titles = [...svar().querySelectorAll('[data-answer-card] h2')].map(node => node.textContent);
+    expect(titles).toEqual(['Lyset fra Månen er lidt over et sekund om at nå Jorden.',
+      'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.']);
     expect(view.getAllByRole('button', {name: / · .* · /})).toHaveLength(2);
+    expect(view.getByRole('button', {name: /^Fakta · 2 svar · Hvor lang tid tager lyset\? · /})).toBeTruthy();
+  });
+
+  // The owner's check (27 Nov): several visual answers in one session each keep their own visual.
+  it('a session of three answers (text, weather, music) stacks three whole cards, newest on top', async () => {
+    mount();
+    addonAnswers.session = true;
+    rereadOnWake();
+    openSvar();
+    const view = within(svar());
+    const row = await view.findByRole('button', {name: /^Musik · 3 svar · Hvad spiller der\? · /});
+    expect(row.getAttribute('aria-current')).toBe('true');
+    const stack = svar().querySelector('[data-answer-session]');
+    expect(stack?.getAttribute('data-answer-session')).toBe('3');
+    expect(stack?.getAttribute('data-pv-scroll')).toBe('y');
+    const cards = [...(stack?.querySelectorAll('[data-answer-card]') ?? [])];
+    expect(cards.map(card => card.getAttribute('data-answer-family')))
+      .toEqual(['sourced-image', 'fact-card', 'concise']);
+    // Each card draws its own answer: the cover's caption and »Åbn afspiller«, the measurement and »Se vejret«, the
+    // text answer as its title; none of them is folded into another card's text.
+    const [music, weather, text] = cards.map(card => within(card as HTMLElement));
+    expect(music?.getByText('Omslag · Spotify')).toBeTruthy();
+    expect(music?.getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
+    expect(weather?.getByText('Temperatur')).toBeTruthy();
+    expect(weather?.getByRole('button', {name: 'Se vejret'})).toBeTruthy();
+    expect(text?.getByRole('heading', {level: 2}).textContent)
+      .toBe('En let jakke er en god idé. Det er 15° nu og bliver køligere i aften.');
+    expect(svar().querySelector('[data-follow-up]')).toBeNull();
+    // A row opens its own answer: the moon answer replaces the stack, and the session's row is no longer current.
+    await userEvent.click(view.getByRole('button', {name: /Hvor langt er der til Månen/}));
+    await waitFor(() => {
+      expect(svar().querySelector('[data-answer-session]')).toBeNull();
+    });
+    expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe('fact-card');
+    expect(row.getAttribute('aria-current')).toBeNull();
   });
 
   it('while the add-on builds a visual answer the card waits as »bygges«, then the answer fills it', async () => {

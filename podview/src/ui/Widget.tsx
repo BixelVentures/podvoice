@@ -257,7 +257,9 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
         <span className={cx('relative z-2 mt-[22px] text-[120px] leading-[.85] font-medium tracking-[-0.06em]',
           look.big ?? 'text-pv-ink')}>{big}</span>
       ) : null}
-      <span className={cx('flex flex-col', kind === 'vejr' ? 'mt-5' : 'mt-auto')}>
+      {/* The fixed anatomy (K-Widget): the primary line and its context sit at the foot, over Vejr's hours, so the free
+          height stands by the big number and its material, never as a hole under »Højst · lavest« (owner, 29 Nov). */}
+      <span className="mt-auto flex flex-col">
         {steps ? (
           <span className="relative z-2 mb-3 grid gap-1" role="img"
             style={{gridTemplateColumns: `repeat(${String(steps.total)}, minmax(0, 1fr))`}}
@@ -287,7 +289,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
         </span>
       </span>
       {hours?.length ? (
-        <span className="relative z-2 mt-auto grid grid-cols-5 border-t border-pv-ink/8 pt-[18px]">
+        <span className="relative z-2 mt-5 grid grid-cols-5 border-t border-pv-ink/8 pt-[18px]">
           {hours.slice(0, 5).map(hour => (
             <span key={hour.time} className="flex flex-col items-center gap-2">
               <span className="text-[15px] text-pv-weather-line">{hour.time}</span>

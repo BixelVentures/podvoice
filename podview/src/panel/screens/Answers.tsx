@@ -8,6 +8,7 @@
 // Svar key (useSvarPill, from the add-on's sensor.podvoice_voice_phase). The add-on being stopped or busy is said in
 // PodView's own words, keeps the answers already read, and touches nothing else on the panel.
 import {useEffect, useMemo, useRef, useState} from 'react';
+import {useReducedMotion} from 'motion/react';
 import {create} from 'zustand';
 import {useAnswers} from '../../lib/ha/answers';
 import {panelEndpoints} from '../../lib/ha/timers';
@@ -15,15 +16,16 @@ import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/trans
 import {useShown} from '../../lib/motion/shown';
 import {svarNewLabel, svarTime, svarUnseenCount} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
-import {Notice, SvarCard, SvarMini, SvarToday} from '../../ui';
+import {Notice, SVAR_STACKED, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
 import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useWithoutPlayer} from '../Shell';
 import {AnswerCard} from './AnswerCard';
-import {svarClock, svarGlyph, svarKind, svarPill, svarThreads, svarTitle, svarTone, threadOf,
+import {svarClock, svarGlyph, svarKind, svarPill, svarThreads, svarTitle, threadOf,
   voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
+import type {AnswerCardProps} from './AnswerCard';
 
 export const VOICE_PHASE_ENTITY = 'sensor.podvoice_voice_phase';
 
@@ -129,7 +131,7 @@ export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase} {
 // The »↑ N nye svar« key (svar-today's): threads that were not on the list when the user last saw its top, or the
 // thread being read, are counted; the ones seen stay seen.
 function useNewer(ids: readonly string[], current: string | null) {
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set(ids));
   const [scrolled, setScrolled] = useState(false);
   const reading = ids[0] === current && !scrolled;
@@ -170,11 +172,13 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
         if (newest && newest.id !== current) onOpen(newest.id);
       }}>
       {threads.map(thread => {
-        const {title, question} = svarTitle(thread.main);
+        // A session's row is its newest answer: the one on top of its card.
+        const top = thread.followUps[0] ?? thread.main;
+        const {title, question} = svarTitle(top);
         return (
-          <SvarMini key={thread.id} id={thread.id} tone={svarTone(thread.main)} icon={svarGlyph(thread.main)}
-            kind={svarKind(thread.main)} time={svarTime(thread.observedAt, now)} title={title} question={question}
-            current={thread.id === current} name={thread.main.title ?? title}
+          <SvarMini key={thread.id} id={thread.id} icon={svarGlyph(top)} kind={svarKind(top)}
+            time={svarTime(thread.observedAt, now)} title={title} question={question}
+            current={thread.id === current} name={top.title ?? title} count={thread.followUps.length + 1}
             live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
             onPress={() => {
               onOpen(thread.id);
@@ -189,6 +193,32 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
 function BuildingCard({enter}: {enter: boolean}) {
   const [since] = useState(() => svarClock(Date.now() / 1000));
   return <SvarCard icon="answer" kind="Svarer…" time={since} title="" building enter={enter} />;
+}
+
+// One voice session (owner, 27 Nov: several visual answers in the same session): a single answer is its card; more are
+// a stack of whole cards, the newest on top, so a weather card or a music card after a text answer keeps its own
+// visual. An answer that joins the session while it is open glides the stack back to its top, where it enters.
+function Session({thread, enter, connected, failed, note, onOpen}: {thread: SvarThread; enter: boolean;
+  connected: boolean; failed: boolean; note: AnswerCardProps['note']; onOpen: AnswerCardProps['onOpen']}) {
+  const reduced = useReducedMotion() ?? false;
+  const stack = useRef<HTMLElement | null>(null);
+  const answers = [...thread.followUps, thread.main];
+  const top = answers[0]?.id;
+  useEffect(() => {
+    stack.current?.scrollTo({top: 0, behavior: reduced ? 'auto' : 'smooth'});
+  }, [top, reduced]);
+  const own = {connected, ...(onOpen ? {onOpen} : {})};
+  if (answers.length === 1) {
+    return <AnswerCard {...own} enter={enter} answer={thread.main} failed={failed} note={note} />;
+  }
+  return (
+    <SvarStack count={answers.length} label={`${String(answers.length)} svar i samme samtale`} stackRef={stack}>
+      {answers.map((answer, index) => (
+        <AnswerCard key={answer.id} {...own} className={SVAR_STACKED} answer={answer}
+          enter={index === 0 && enter} failed={index === 0 && failed} note={index === 0 ? note : null} />
+      ))}
+    </SvarStack>
+  );
 }
 
 export function AnswersScreen() {
@@ -214,7 +244,7 @@ export function AnswersScreen() {
   useWithoutPlayer('answers', listed);
   // The card on the screen's first paint is simply there; a card that replaces it (a new answer, another one
   // chosen, the building card giving way) enters (Svar-Ny). Derived while rendering, from the previous card.
-  const card = !listed ? 'empty' : waiting ? 'building' : thread?.id ?? 'none';
+  const card = !listed ? 'empty' : waiting ? 'building' : thread ? (thread.followUps[0] ?? thread.main).id : 'none';
   const [lastCard, setLastCard] = useState(card);
   const [changed, setChanged] = useState(false);
   if (card !== lastCard) {
@@ -245,7 +275,7 @@ export function AnswersScreen() {
       ) : waiting ? (
         <BuildingCard enter={changed} />
       ) : thread ? (
-        <AnswerCard key={thread.id} enter={changed} answer={thread.main} followUps={thread.followUps} connected={link.connected}
+        <Session key={thread.id} thread={thread} enter={changed} connected={link.connected}
           failed={phase === 'error' && thread.id === threads[0]?.id}
           note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           onOpen={screen => {
