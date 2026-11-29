@@ -20,6 +20,11 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
   never by itself; it goes at once (no confirmation), still one send at a time under the same
   reservation, and leaves nothing unresolved (waking changes nothing on the car). An accepted
   wake asks Tesla Fleet's coordinator for a fresh read, so the panel shows what the car says now.
+- The rear trunk whose state is unknown (Tesla Fleet has no ``rt`` from the car: asleep, offline, or after a
+  reload, when its cover renders open) admits only »Åbn«: never a blind actuation, which toggles. On the
+  confirmed send the car is woken (only when it is not online) and Tesla Fleet's coordinator reads it once; a
+  trunk the fresh read shows closed is opened, one it shows open is left as it is (nothing sent), and one still
+  unknown is refused before anything reaches the trunk.
 - Each send is reserved durably (HA Store) before it leaves, and settled after: an
   accepted or unknown send leaves its effects unresolved; a send that never left leaves
   nothing. A reservation found at startup is settled as unknown.
@@ -814,13 +819,21 @@ def admit(hass, car: Vehicle, action: str, registry=None) -> tuple[tuple, Operat
         features = attrs.get("supported_features")
         if state not in {"open", "closed"} or type(features) is not int:
             raise ValueError("trunk capability unavailable")
-        direction = "open" if state == "closed" else "close"
-        if not features & (1 if direction == "open" else 2):
-            raise ValueError("trunk capability unavailable")
-        if _trunk_evidence(hass, car, eid) != state:
-            raise ValueError("trunk direction lacks current native evidence")
-        capability = (state, direction)
-        service = f"{direction}_cover"
+        evidence = _trunk_evidence(hass, car, eid)
+        if evidence is None:
+            # Unknown: only »Åbn«, decided after a fresh read (_open_unknown_trunk). Tesla Fleet's open_cover
+            # skips a cover it renders open and close_cover toggles, so neither is sent blind.
+            if not features & 1:
+                raise ValueError("trunk capability unavailable")
+            capability, service = ("unknown", "open"), "open_cover"
+        else:
+            direction = "open" if state == "closed" else "close"
+            if not features & (1 if direction == "open" else 2):
+                raise ValueError("trunk capability unavailable")
+            if evidence != state:
+                raise ValueError("trunk direction lacks current native evidence")
+            capability = (state, direction)
+            service = f"{direction}_cover"
     if _identity(registry, car) != identity:
         raise ValueError("vehicle registry changed")
     return identity, Operation(action, eid, domain, service, capability)
@@ -1120,14 +1133,21 @@ class VehicleCommands:
             settlement, outcome = "unknown", "unknown"
             try:
                 async with asyncio.timeout(SEND_SECONDS):
-                    await self.hass.services.async_call(
-                        op.domain,
-                        op.service,
-                        {"entity_id": op.entity_id, **offer.proposal["data"]},
-                        blocking=True,
-                        context=context,
-                    )
-                settlement, outcome = "accepted", "accepted"
+                    if op.capability[:1] == ("unknown",):
+                        sent = await _open_unknown_trunk(self.hass, car, op, context)
+                    else:
+                        await self.hass.services.async_call(
+                            op.domain,
+                            op.service,
+                            {"entity_id": op.entity_id, **offer.proposal["data"]},
+                            blocking=True,
+                            context=context,
+                        )
+                        sent = True
+                # A trunk the fresh read showed open already: nothing reached it, nothing stays unresolved.
+                settlement, outcome = ("accepted" if sent else "no_effect"), "accepted"
+            except TrunkUnknownError:
+                vehicle_error, settlement, outcome = "trunk_unknown", "no_effect", "rejected"
             except Unauthorized:
                 vehicle_error, settlement, outcome = "access_denied", "no_effect", "rejected"
             except ServiceValidationError as error:
@@ -1156,6 +1176,34 @@ class VehicleCommands:
             "outcome": outcome,
             **({"vehicleError": vehicle_error} if vehicle_error else {}),
         }
+
+
+class TrunkUnknownError(Exception):
+    """The fresh read still does not say whether the trunk is open: nothing was sent to it."""
+
+
+async def _open_unknown_trunk(hass, car: Vehicle, op: Operation, context) -> bool:
+    """»Åbn« for a trunk whose state is unknown: wake the car if it is not online, read it once, then open only a
+    trunk the car reports closed. True when the open was sent, False when the car reports it open already."""
+    coordinator = getattr(car.vehicle, "coordinator", None)
+    connection = snapshot._connection(hass, coordinator, car.entities) if coordinator else None
+    wake = car.controls.get("wake")
+    if wake and (connection is None or connection["state"] != "online"):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": wake}, blocking=True, context=context
+        )
+    refresh = getattr(coordinator, "async_refresh", None)
+    if refresh is not None:
+        await refresh()
+    evidence = _trunk_evidence(hass, car, op.entity_id)
+    if evidence == "open":
+        return False
+    if evidence != "closed":
+        raise TrunkUnknownError
+    await hass.services.async_call(
+        "cover", "open_cover", {"entity_id": op.entity_id}, blocking=True, context=context
+    )
+    return True
 
 
 async def _refresh(car: Vehicle) -> None:

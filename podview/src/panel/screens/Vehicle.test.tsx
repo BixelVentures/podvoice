@@ -168,6 +168,36 @@ describe('Bil on HA', () => {
     expect(commandCalls()).toHaveLength(2);
   });
 
+  it('Bagagerum: a known trunk opens and closes with a confirmation, pending → ✓ from the cover', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await within(view()).findByRole('button', {name: 'Bagagerum: Lukket. Åbn.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Åbn/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
+    expect(await within(view()).findByRole('button', {name: 'Bagagerum: Åbent. Bekræftet af bilen.'})).toBeTruthy();
+    expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('open');
+    await waitFor(() => {
+      expect(within(view()).getByRole('button', {name: 'Bagagerum: Åbent. Luk.'})).toBeTruthy();
+    }, {timeout: 4000});
+    await user.click(within(view()).getByRole('button', {name: 'Bagagerum: Åbent. Luk.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Luk/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'close'}});
+    await waitFor(() => {
+      expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('closed');
+    });
+  }, 15_000);
+
+  it('Bagagerum: an unknown trunk offers »Åbn« only (never a blind close)', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('cover.model_y_trunk', 'unknown');
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Bagagerum: Ukendt. Åbn.'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: /^Åbn/}));
+    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
+    expect(await within(view()).findByRole('button', {name: 'Bagagerum: Åbent. Bekræftet af bilen.'})).toBeTruthy();
+  });
+
   it('a refusal says what the car did not do', async () => {
     const user = userEvent.setup();
     mount(hass => {

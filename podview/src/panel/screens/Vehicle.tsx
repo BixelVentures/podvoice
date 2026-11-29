@@ -535,18 +535,21 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   const {wish, done} = useFeedback(car, 'rearTrunkToggle', live);
   const now = useNow();
   const trunk = car.data?.trunk;
-  const can = car.controls.includes('rearTrunkToggle') && !!trunk;
+  // An unknown trunk (Tesla Fleet has no reading: the car is asleep or away, or HA was reloaded) offers »Åbn« only:
+  // the integration wakes the car, reads it and opens only a trunk the car reports closed; it never closes blind.
+  const can = car.controls.includes('rearTrunkToggle');
   const enabled = can && reachable(car, connected);
+  const direction = trunk === 'open' ? 'close' : 'open';
   const shown = accessShown({observed: trunk === undefined ? null : trunk === 'open', wish, done: !!done,
     outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
-    offer: enabled ? (trunk === 'open' ? 'Luk' : 'Åbn') : null,
+    offer: enabled ? (direction === 'close' ? 'Luk' : 'Åbn') : null,
     age: accessAge(car, 'trunk', connected, now), words: TRUNK_WORDS});
   return (
     <ActionRow label="Bagagerum" value={shown.value} detail={shown.detail} action={shown.action} tone={shown.tone}
       glyph={<AccessGlyph kind="trunk" open={shown.open} />} data-vehicle-action={can ? 'rearTrunkToggle' : undefined}
       isDisabled={!enabled}
       onPress={() => {
-        send({car, action: 'rearTrunkToggle', args: {direction: trunk === 'closed' ? 'open' : 'close'}});
+        send({car, action: 'rearTrunkToggle', args: {direction}});
       }} />
   );
 }

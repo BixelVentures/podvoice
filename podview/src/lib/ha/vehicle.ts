@@ -195,6 +195,8 @@ export const ERROR_TEXTS: Record<string, string> = {
   no_response: 'Bilen svarede ikke.',
   rate_limited: 'Tesla afviser flere kommandoer lige nu · prøv igen senere.',
   refused: 'Bilen afviste kommandoen.',
+  // The integration's own: the fresh read still did not say whether the trunk is open; nothing reached it.
+  trunk_unknown: 'Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.',
 };
 export const UNKNOWN_OUTCOME = 'Udfald ukendt · kontrollér bilen.';
 export const PENDING_TEXT = 'Svar mangler · Kontrollér bilen før en ny kommando.';
