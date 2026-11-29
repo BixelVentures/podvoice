@@ -57,6 +57,16 @@ SHOWN = (
     "sensor_time_left",
     "last_clean_start",
 )
+# The robot's own controls the panel sets: the dock's actions (HA 2026.11's Roborock dock switches, made only when
+# the dock supports the action) and Forstyr ikke (the robot's switch and its two times).
+CONTROLS = {
+    "dust_emptying": "switch",
+    "mop_washing": "switch",
+    "mop_drying": "switch",
+    "dnd_switch": "switch",
+    "dnd_start_time": "time",
+    "dnd_end_time": "time",
+}
 
 
 def transport_actions(state, features) -> list[str]:
@@ -76,6 +86,37 @@ def _registries(hass):
     return device_registry.async_get(hass), entity_registry.async_get(hass)
 
 
+def _family(devices, device) -> set:
+    """The robot's device and its dock: connected via the robot, or (HA 2026.11, no via link) the Roborock dock
+    device HA names after the robot's own identifier (``<duid>_dock``)."""
+    family = {device.id}
+    docks = {
+        (domain, f"{value}_dock")
+        for domain, value in (getattr(device, "identifiers", None) or ())
+        if isinstance(value, str)
+    }
+    for other in device_entries(devices):
+        if other.via_device_id == device.id or docks & set(
+            getattr(other, "identifiers", None) or ()
+        ):
+            family.add(other.id)
+    return family
+
+
+def _match(rows, row, family, key, domain) -> str | None:
+    """The one enabled entity of the robot's platform, on its device or dock, with this translation key."""
+    matches = [
+        item.entity_id
+        for item in rows
+        if item.device_id in family
+        and item.disabled_by is None
+        and item.platform == row.platform
+        and item.translation_key == key
+        and item.entity_id.startswith(domain + ".")
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def discover(hass, registries=None) -> list[dict]:
     """Each enabled vacuum entity HA has registered, with its device and dock entities."""
     devices, entities = registries or _registries(hass)
@@ -87,29 +128,23 @@ def discover(hass, registries=None) -> list[dict]:
         device = devices.async_get(row.device_id) if row.device_id else None
         family = {row.device_id} if row.device_id else set()
         if device is not None:
-            # The Roborock dock is its own device, connected via the robot.
-            family |= {
-                other.id for other in device_entries(devices) if other.via_device_id == device.id
-            }
+            family |= _family(devices, device)
         fields = {}
         for key in SHOWN:
-            domain, _ = observation.FIELDS[key]
-            matches = [
-                item.entity_id
-                for item in rows
-                if item.device_id in family
-                and item.disabled_by is None
-                and item.platform == row.platform
-                and item.translation_key == key
-                and item.entity_id.startswith(domain + ".")
-            ]
-            if len(matches) == 1:
-                fields[key] = matches[0]
+            found = _match(rows, row, family, key, observation.FIELDS[key][0])
+            if found:
+                fields[key] = found
+        controls = {}
+        for key, domain in CONTROLS.items():
+            found = _match(rows, row, family, key, domain)
+            if found:
+                controls[key] = found
         robots.append(
             {
                 "entity": row,
                 "device": device,
                 "fields": fields,
+                "controls": controls,
             }
         )
     return robots
@@ -181,6 +216,10 @@ def read(hass, robot) -> dict:
         "actions": transport_actions(state.state if state else None, features),
         "telemetry": telemetry,
     }
+    from . import robot_base  # robot_base reads robots through this module.
+
+    result.update(robot_base.dock_read(hass, robot))
+    result.update(robot_base.dnd_read(hass, robot))
     job = _job(hass, robot)
     if job is not None:
         result["job"] = job

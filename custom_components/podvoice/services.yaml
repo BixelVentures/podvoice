@@ -323,6 +323,52 @@ robot_start:
     recipe_id:
       selector:
         text:
+robot_dock:
+  name: PodView robotbase
+  description: One dock action (empty the dust bin, wash or dry the mop; start or stop) through HA's Roborock dock switch, sent once only if the robot is still in the state the user saw and the dock admits it.
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: vacuum
+    operation:
+      required: true
+      selector:
+        select:
+          options: [empty_start, empty_stop, wash_start, wash_stop, dry_start, dry_stop]
+    expected_state:
+      required: true
+      selector:
+        select:
+          options: [cleaning, paused, returning, idle, docked]
+robot_dnd:
+  name: PodView forstyr ikke
+  description: The robot's Forstyr ikke on or off, and its window (start and end together), each sent once only if HA still shows the value the user saw.
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: vacuum
+    enabled:
+      selector:
+        boolean:
+    expected_enabled:
+      selector:
+        boolean:
+    start:
+      selector:
+        text:
+    expected_start:
+      selector:
+        text:
+    end:
+      selector:
+        text:
+    expected_end:
+      selector:
+        text:
 vehicle_history:
   name: PodView bilens hændelser
   description: The car's lock, trunk, climate and charging changes over the last day from HA's recorder. For any signed-in user.

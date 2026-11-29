@@ -10,6 +10,8 @@
 - podvoice.robot_cleaning_state / robot_setting / robot_start: rooms (HA's area mapping),
   cleaning settings, recipes and the cleaning journal, with the start rules enforced here
   (robot_cleaning.py).
+- podvoice.robot_dock / robot_dnd: the dock's actions (HA's Roborock dock switches) and the robot's
+  Forstyr ikke, from the state the user saw, sent once (robot_base.py).
 - podvoice.vehicle_history: the car's recent lock, trunk, climate and charging changes from
   HA's recorder.
 
@@ -23,7 +25,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from . import robot_cleaning, robot_control, vehicle_control
+from . import robot_base, robot_cleaning, robot_control, vehicle_control
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -65,7 +67,11 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         return {
             entity_id
             for robot in robot_control.discover(hass)
-            for entity_id in (robot["entity"].entity_id, *robot["fields"].values())
+            for entity_id in (
+                robot["entity"].entity_id,
+                *robot["fields"].values(),
+                *robot["controls"].values(),
+            )
         }
 
     async def robot_panel_state(call):
@@ -148,6 +154,16 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         if await _actor(hass, call) is None:
             raise Unauthorized()
         return await robot_cleaning.start(hass, journal, dict(call.data), call.context)
+
+    async def robot_dock(call):
+        if await _actor(hass, call) is None:
+            raise Unauthorized()
+        return await robot_base.dock_command(hass, dict(call.data), call.context)
+
+    async def robot_dnd(call):
+        if await _actor(hass, call) is None:
+            raise Unauthorized()
+        return await robot_base.dnd_command(hass, dict(call.data), call.context)
 
     async def vehicle_history(call):
         if await _actor(hass, call) is None:
@@ -276,6 +292,37 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     )
     hass.services.async_register(
         DOMAIN,
+        "robot_dock",
+        robot_dock,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): robot_entity,
+                vol.Required("operation"): vol.In(robot_base.OPERATIONS),
+                vol.Required("expected_state"): vol.In(tuple(robot_control.OBSERVABLE)),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    clock = vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    hass.services.async_register(
+        DOMAIN,
+        "robot_dnd",
+        robot_dnd,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): robot_entity,
+                vol.Optional("enabled"): bool,
+                vol.Optional("expected_enabled"): vol.Any(None, bool),
+                vol.Inclusive("start", "window"): clock,
+                vol.Inclusive("expected_start", "window"): vol.Any(None, clock),
+                vol.Inclusive("end", "window"): clock,
+                vol.Inclusive("expected_end", "window"): vol.Any(None, clock),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
         "vehicle_history",
         vehicle_history,
         schema=vol.Schema(
@@ -297,5 +344,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         "robot_cleaning_state",
         "robot_setting",
         "robot_start",
+        "robot_dock",
+        "robot_dnd",
         "vehicle_history",
     ]
