@@ -374,6 +374,10 @@ export function createFakeHass({
     handle(name: string, handler: FakeHandler) {
       handlers.set(name, handler);
     },
+    // The fake service registered now (a test wraps it to change one answer).
+    handlerOf(name: string): FakeHandler | undefined {
+      return handlers.get(name);
+    },
     // What a registered fake service answers now (its `response`), without recording a call.
     answer(name: string, data: Record<string, unknown> = {}): unknown {
       const answered = handlers.get(name)?.(data, undefined, true) as {response?: unknown} | undefined;

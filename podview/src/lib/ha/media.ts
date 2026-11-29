@@ -74,6 +74,11 @@ export function roomPlayer(players: (HassEntityState | null)[]): HassEntityState
   );
 }
 
+// Playing as the room's engine has it, the same as the Spotify app shows it: PodConnect's buffering is the engine
+// playing while the HomePod's output catches up (Speakers' »connecting«), so the key shows pause, not play.
+export const ENGINE_PLAYING: ReadonlySet<string> = new Set(['playing', 'buffering']);
+export const enginePlaying = (state: string | null | undefined) => ENGINE_PLAYING.has(state ?? '');
+
 export const playKey = (entityId: string) => `${entityId}:play`;
 export const skipKey = (entityId: string) => `${entityId}:skip`;
 export const volumeKey = (entityId: string) => `${entityId}:volume`;
@@ -114,7 +119,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
         key: playKey(entityId),
         entityId,
         value: wish,
-        confirm: entity => entity?.state === wish,
+        confirm: entity => (wantPlaying ? enginePlaying(entity?.state) : entity?.state === wish),
         observed: () => store.source.read(entityId),
         call: () => callService({domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId}, store.source),
       });

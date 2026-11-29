@@ -173,6 +173,9 @@ async def _queue_controls(hass: HomeAssistant, room: Room) -> tuple[dict, dict] 
             "target_id": binding["target_id"],
             "room_id": room.room_id,
             "homepod_id": binding["homepod_id"],
+            # A single song's start has no queue of its own: Spotify's autoplay supplies what comes next. Without
+            # this opt-in Speakers refuses the whole read while autoplay is pending or previewed (an empty queue).
+            "autoplay_preview": True,
         },
     )
     if (
@@ -182,6 +185,8 @@ async def _queue_controls(hass: HomeAssistant, room: Room) -> tuple[dict, dict] 
         or not isinstance(value.get("items"), list)
     ):
         return "unavailable"
+    if value.get("autoplay") == {"kind": "pending"}:
+        return "pending"
     return value, binding
 
 
@@ -209,6 +214,17 @@ def _rows(value: dict) -> list[dict]:
     return rows
 
 
+# Reasons a queue read or a choice did not get through that pass by themselves while the room plays: PodConnect's
+# account observation (Spotify Web API) has not caught up with the room's own engine yet, Spotify is still choosing
+# the autoplay songs, or another read or command held Speakers for a moment. The panel reads again; a choice is
+# read again and prepared again (preparing has no effect), never sent twice.
+TRANSIENT = frozenset(
+    {"unobserved", "elsewhere", "unavailable", "pending", "read_only", "not_prepared"}
+)
+_CHOICE_BUDGET = 6.0
+_CHOICE_RETRY = 0.6
+
+
 async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
     """What comes next in a room: PodConnect's native queue rows, or an honest reason there are none."""
     room = room_of(hass, entity_id)
@@ -231,67 +247,95 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
     }
 
 
+def _chosen_row(value: dict, option_id: str, uri: str) -> dict | None:
+    """The tapped occurrence in a fresh read: the same occurrence, else the same song when it is there only once."""
+    rows = [r for r in value["items"] if isinstance(r, dict)]
+    row = next((r for r in rows if r.get("option_id") == option_id), None)
+    if row is not None:
+        return row if row.get("uri") == uri else None
+    same = [r for r in rows if r.get("uri") == uri]
+    return same[0] if len(same) == 1 else None
+
+
+async def _choose_once(
+    hass: HomeAssistant, room: Room, option_id: str, uri: str
+) -> tuple[str, dict]:
+    """One read, prepare and (when prepared) commit. ("rejected", reason) means nothing was sent."""
+    read = await _queue_controls(hass, room)
+    if isinstance(read, str):
+        return "rejected", {"reason": read}
+    value, binding = read
+    row = _chosen_row(value, option_id, uri)
+    if row is None:
+        return "rejected", {"reason": "queue_changed"}
+    queue = value.get("queue")
+    if QUEUE_ACTION not in (value.get("actions") or []) or not isinstance(queue, dict):
+        return "rejected", {"reason": "read_only"}
+    sequence, epoch = value["next_command_sequence"], value["owner_epoch"]
+    request = {
+        "config_entry_id": room.config_entry_id,
+        "kind": "spotify_device",
+        "target_id": binding["target_id"],
+        "owner_epoch": epoch,
+        "expected_poll_sequence": value["poll_sequence"],
+        "request_id": f"{epoch}:{sequence}",
+        "command_sequence": sequence,
+        "action": QUEUE_ACTION,
+        "args": {
+            "observation_id": queue.get("observation_id"),
+            "session_id": queue.get("session_id"),
+            "queue_revision": queue.get("queue_revision"),
+            "occurrence_id": row["option_id"],
+        },
+        "purpose": QUEUE_PURPOSE,
+        "room_id": room.room_id,
+        "homepod_id": binding["homepod_id"],
+        "native": value.get("native"),
+        "route": value.get("route"),
+    }
+    prepared = await podconnect(hass, "prepare_room_queue", request)
+    if (
+        not isinstance(prepared, dict)
+        or prepared.get("ok") is not True
+        or not isinstance(prepared.get("prepare_id"), str)
+        or prepared.get("request_id") != request["request_id"]
+    ):
+        return "rejected", {"reason": "not_prepared"}
+    return "sent", {**request, "prepare_id": prepared["prepare_id"]}
+
+
 async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, uri: str) -> dict:
-    """Play one queue row: read the queue again, then prepare and commit exactly that occurrence once."""
+    """Play one queue row: the room's own queue jumps to that occurrence (prepare + commit), exactly once.
+
+    There is no other way to play a row: never a new start with the queue's songs (a Web API list start makes a
+    queue context Speakers cannot follow). While the room plays, a choice that could not be prepared yet (see
+    TRANSIENT) is read and prepared again for a few seconds; after the commit is sent it is never sent again.
+    """
     rejected = {"ok": False, "outcome": "rejected"}
     room = room_of(hass, entity_id)
     if room is None:
         return {**rejected, "reason": "not_podconnect"}
     if room.account == "other":
         return {**rejected, "reason": "other_account"}
-    sent = False
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _CHOICE_BUDGET
+    reason = "unavailable"
+    while True:
+        try:
+            kind, detail = await _choose_once(hass, room, option_id, uri)
+        except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
+            kind, detail = "rejected", {"reason": "unavailable"}
+        if kind == "sent":
+            break
+        reason = detail["reason"]
+        room = room_of(hass, entity_id) or room
+        if reason not in TRANSIENT or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
+            return {**rejected, "reason": reason}
+        await asyncio.sleep(_CHOICE_RETRY)
     try:
-        read = await _queue_controls(hass, room)
-        if isinstance(read, str):
-            return {**rejected, "reason": read}
-        value, binding = read
-        row = next(
-            (r for r in value["items"] if isinstance(r, dict) and r.get("option_id") == option_id),
-            None,
-        )
-        if row is None or row.get("uri") != uri:
-            return {**rejected, "reason": "queue_changed"}
-        queue = value.get("queue")
-        if QUEUE_ACTION not in (value.get("actions") or []) or not isinstance(queue, dict):
-            return {**rejected, "reason": "read_only"}
-        sequence, epoch = value["next_command_sequence"], value["owner_epoch"]
-        request = {
-            "config_entry_id": room.config_entry_id,
-            "kind": "spotify_device",
-            "target_id": binding["target_id"],
-            "owner_epoch": epoch,
-            "expected_poll_sequence": value["poll_sequence"],
-            "request_id": f"{epoch}:{sequence}",
-            "command_sequence": sequence,
-            "action": QUEUE_ACTION,
-            "args": {
-                "observation_id": queue.get("observation_id"),
-                "session_id": queue.get("session_id"),
-                "queue_revision": queue.get("queue_revision"),
-                "occurrence_id": option_id,
-            },
-            "purpose": QUEUE_PURPOSE,
-            "room_id": room.room_id,
-            "homepod_id": binding["homepod_id"],
-            "native": value.get("native"),
-            "route": value.get("route"),
-        }
-        prepared = await podconnect(hass, "prepare_room_queue", request)
-        if (
-            not isinstance(prepared, dict)
-            or prepared.get("ok") is not True
-            or not isinstance(prepared.get("prepare_id"), str)
-            or prepared.get("request_id") != request["request_id"]
-        ):
-            return {**rejected, "reason": "not_prepared"}
-        sent = True
-        receipt = await podconnect(
-            hass, "control_room_queue", {**request, "prepare_id": prepared["prepare_id"]}
-        )
+        receipt = await podconnect(hass, "control_room_queue", detail)
     except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
-        return (
-            {"ok": False, "outcome": "unknown"} if sent else {**rejected, "reason": "unavailable"}
-        )
+        return {"ok": False, "outcome": "unknown"}
     outcome = receipt.get("outcome") if isinstance(receipt, dict) else None
     if outcome not in ("accepted", "rejected", "unknown"):
         outcome = "unknown"

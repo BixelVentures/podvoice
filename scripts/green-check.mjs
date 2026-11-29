@@ -536,11 +536,29 @@ async function findRoute(check) {
   return null;
 }
 
+// How long the queue may take to show what comes next while something plays (the panel reads again every 2 s).
+const QUEUE_WAIT_MS = 15000;
+const UPCOMING = '#queue button[data-current="false"]';
+
+// While the room plays its own music (row 1 is the current song), the queue must show what comes next: K1/K3. An empty
+// queue, a queue that cannot be read or »ikke bekræftet« next to a playing song is red (owner, 29 Nov).
+async function upcomingProblems(check) {
+  const {frame} = check;
+  if (!(await check.count('#queue button[data-current="true"]'))) return [];
+  const shown = await frame.locator(UPCOMING).first().waitFor({state: 'visible', timeout: QUEUE_WAIT_MS})
+    .then(() => true, () => false);
+  const meta = await text(frame.locator('#queue-meta'));
+  const problems = [];
+  if (!shown) problems.push(`køen viser ingen kommende sange, mens musikken spiller (${meta || 'ingen linje'})`);
+  if (/ikke bekræftet|kunne ikke hentes/i.test(meta)) problems.push(`køens linje siger »${meta}« under afspilning`);
+  return problems;
+}
+
 // The queue under the full player: shown while the room's speaker plays or pauses (not for radio).
 async function queueProblems(check) {
   const {frame} = check;
   if (!(await check.count('#music-view #queue'))) return [];
-  const problems = [];
+  const problems = [...(await upcomingProblems(check))];
   const rows = await check.count('#queue button:not([data-placeholder])');
   const empty = await check.count('#queue [data-empty]');
   const meta = await text(frame.locator('#queue-meta'));
@@ -913,6 +931,12 @@ async function soundChecks(check, ha, area) {
       check.frameErrors.push(...(await check.readFrameErrors()));
       check.frame = await openPodView(check.page, {room: area});
       await check.home();
+      // Right after an HA restart the player may say »Forbinder til højttalerne« while PodConnect starts; it must
+      // find the room's speaker by itself (H4), never say the room has none.
+      await f().waitForFunction(() => {
+        const label = document.querySelector('aside[aria-label="Rummets musik"] article')?.getAttribute('aria-label');
+        return !!label && !/^Forbinder/.test(label);
+      }, null, {timeout: 20000}).catch(() => {});
       const room = await text(f().locator('#home-view #now-title'));
       const aside = (await f().locator('aside[aria-label="Rummets musik"] article').first()
         .getAttribute('aria-label')) || '';
@@ -931,11 +955,12 @@ async function soundChecks(check, ha, area) {
         const first = await waitState(ha, kitchen, s => s.state === 'playing', 8000);
         await guard();
         if (!first.ok) return ['kold start fra Find musik spillede ikke på Køkkenalrum inden 8 s'];
-        await sleep(3000);
         await openQueue();
-        await f().locator(upcoming).first().waitFor({state: 'visible', timeout: 6000}).catch(() => {});
+        await f().locator(upcoming).first().waitFor({state: 'visible', timeout: QUEUE_WAIT_MS}).catch(() => {});
         if (!(await check.count(upcoming))) return ['køen viser ingen kommende sange efter start'];
       }
+      const before = await upcomingProblems(check);
+      if (before.length) return before;
       await quiet();
       const {result, flash} = await tapWatched(f().locator(upcoming), playing);
       await guard();

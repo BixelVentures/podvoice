@@ -1,6 +1,6 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {FAKE_PLAYLISTS, fakeFindMusic, fakeSpeakerRooms, fakeSpeakers} from '../../lib/ha/fixtures/music';
@@ -14,11 +14,12 @@ import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
-import {heldPosition} from './Music';
+import {nextAnchor, nextSecondIn, positionAt} from './Music';
+import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS} from './music-queue';
 
 let fake: FakeHass;
 
-function mount() {
+function mount(before?: (fake: FakeHass) => void) {
   // Only this test's fake feeds the transport: an earlier test's fake still has delayed effects in flight, and its
   // late `hass` must not replace this one (the calls would land on the old fake).
   let own: FakeHass | null = null;
@@ -30,6 +31,7 @@ function mount() {
     });
   }});
   fake = own;
+  before?.(own);
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   transport.resync();
@@ -668,14 +670,257 @@ describe('G7: music entries and routes', () => {
   });
 });
 
-describe('the timeline never steps back by itself', () => {
-  it('holds a late HA position under 3 s behind, shows a real jump back and a new track', () => {
-    expect(heldPosition(null, 'a', 40)).toBe(40);
-    expect(heldPosition({key: 'a', at: 42}, 'a', 40.5)).toBe(42);
-    expect(heldPosition({key: 'a', at: 42}, 'a', 43)).toBe(43);
-    expect(heldPosition({key: 'a', at: 42}, 'a', 10)).toBe(10);
-    expect(heldPosition({key: 'a', at: 42}, 'b', 1)).toBe(1);
+// Owner, 29 Nov: »the progress line moves only every other second; it must be every second«. PodConnect reads the
+// room every 2 s and each report lands a little behind the running clock; the old rule held the shown place until
+// the track caught up, so the clock stood still for a second after every report.
+describe('the timeline counts every second and never steps back by itself', () => {
+  const at = (position: number, since: number, playing = true) => ({key: 'a', position, since, playing});
+  beforeEach(() => {
+    resetNav();
+    resetSpeakers();
+    commands.store.setState({wishes: {}});
+    lastKnownPlayers.setState({models: {}});
+    fakeSpeakerRooms.speakers = [];
   });
+  it('keeps the running clock through report jitter, takes a seek, a new track and a pause', () => {
+    const first = at(40, 0);
+    expect(nextAnchor(null, first, 0)).toBe(first);
+    // Two seconds later a report says 41.4 s (read 0.6 s late): the clock keeps counting from its own anchor.
+    expect(nextAnchor(first, at(41.4, 2000), 2000)).toBe(first);
+    expect(positionAt(nextAnchor(first, at(41.4, 2000), 2000), 3000)).toBe(43);
+    // A seek (far from the clock), a new track and a pause are new anchors.
+    expect(nextAnchor(first, at(10, 2000), 2000).position).toBe(10);
+    expect(nextAnchor(first, {...at(1, 2000), key: 'b'}, 2000).key).toBe('b');
+    expect(nextAnchor(first, at(42, 2000, false), 2000).playing).toBe(false);
+  });
+  it('ticks on the track’s own seconds', () => {
+    expect(nextSecondIn(41.25)).toBe(758);
+    expect(nextSecondIn(41)).toBe(1008);
+  });
+  it('the shown time advances by one every second while it plays, with reports every 2 s that land late',
+    async () => {
+      vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+        'clearInterval', 'Date']});
+      try {
+        mount();
+        const start = Date.now();
+        act(() => {
+          fake.patch('media_player.kokkenalrum', 'playing', {supported_features: 1 | 4 | 16 | 32 | 16384,
+            media_duration: 200, media_position: 50, media_position_updated_at: new Date(start).toISOString()});
+        });
+        const aside = () => screen.getByRole('complementary', {name: 'Rummets musik'});
+        const shown = () => aside().querySelector('.tabular-nums span')?.textContent ?? '';
+        expect(shown()).toBe('0:50');
+        const seen: string[] = [];
+        for (let second = 1; second <= 6; second += 1) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+          });
+          // Every 2 s PodConnect reports again, 0.7 s behind the clock.
+          if (second % 2 === 0) {
+            act(() => {
+              fake.patch('media_player.kokkenalrum', 'playing', {media_position: 50 + second - 0.7,
+                media_position_updated_at: new Date(start + second * 1000).toISOString()});
+            });
+          }
+          seen.push(shown());
+        }
+        expect(seen).toEqual(['0:51', '0:52', '0:53', '0:54', '0:55', '0:56']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+});
+
+// Owner, 29 Nov: »the queue is empty AGAIN while music plays«, »when I tap a song in the queue nothing happens«,
+// »›Afspilning ikke bekræftet‹ shows while music evidently plays«, »the play button isn't the same as in the Spotify
+// app«. Green 08:08: the queue read made the moment the song started said `unobserved` (PodConnect's account
+// observation had not caught up), it was never read again, and the rows of a read without PodConnect's offer were
+// locked as »Kun visning«.
+describe('the queue follows the room’s engine', () => {
+  beforeEach(() => {
+    resetNav();
+    resetSpeakers();
+    commands.store.setState({wishes: {}});
+    lastKnownPlayers.setState({models: {}});
+    fakeSpeakerRooms.speakers = [];
+    queryClient.clear();
+  });
+
+  it('a read that has not got through while the song plays is loading, read again, and never »ikke bekræftet«',
+    async () => {
+      const user = userEvent.setup();
+      let reads = 0;
+      mount(own => {
+        const real = own.handlerOf('podvoice.music_queue');
+        own.handle('podvoice.music_queue', (data, entityId, returned) => {
+          reads += 1;
+          return reads <= 2 ? {response: {ok: true, status: 'unobserved', items: [], selectable: false}}
+            : real?.(data, entityId, returned);
+        });
+      });
+      const view = await openMusic(user);
+      await waitFor(() => {
+        expect(reads).toBeGreaterThan(0);
+      });
+      expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
+      expect(view.getByText('Henter køen…')).toBeTruthy();
+      expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
+      // Read again within seconds: the rows come.
+      expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/}, {timeout: 7000})).toBeTruthy();
+      expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
+    }, 12_000);
+
+  it('a later read that does not get through never empties the rows the song already showed', async () => {
+    let reads = 0;
+    mount(own => {
+      const real = own.handlerOf('podvoice.music_queue');
+      own.handle('podvoice.music_queue', (data, entityId, returned) => {
+        reads += 1;
+        return reads === 1 ? real?.(data, entityId, returned)
+          : {response: {ok: true, status: 'unavailable', items: [], selectable: false}};
+      });
+    });
+    const user = userEvent.setup();
+    const view = await openMusic(user);
+    expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
+    await waitFor(() => {
+      expect(reads).toBeGreaterThan(1);
+    }, {timeout: 12_000});
+    expect(view.getByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
+    expect(view.queryByText('Henter køen…')).toBeNull();
+  }, 15_000);
+
+  it('a read that never gets through says so after the grace, and keeps reading', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+      'clearInterval', 'Date']});
+    try {
+      let reads = 0;
+      mount(own => {
+        own.handle('podvoice.music_queue', () => {
+          reads += 1;
+          return {response: {ok: true, status: 'unavailable', items: [], selectable: false}};
+        });
+      });
+      act(() => {
+        useNav.getState().push('music');
+      });
+      for (let step = 0; step < 12; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+      }
+      expect(document.querySelector("#queue-meta")?.textContent, String(reads)).toBe(QUEUE_FAILED_TEXT);
+      expect(QUEUE_GRACE_MS).toBeLessThan(24_000);
+      const before = reads;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(reads).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a row is never locked by a read without PodConnect’s offer: the tap goes to the bridge, which reads again',
+    async () => {
+      const user = userEvent.setup();
+      mount(own => {
+        const real = own.handlerOf('podvoice.music_queue');
+        own.handle('podvoice.music_queue', (data, entityId, returned) => {
+          const answer = real?.(data, entityId, returned) as {response: Record<string, unknown>};
+          return {response: {...answer.response, selectable: false}};
+        });
+      });
+      const view = await openMusic(user);
+      const row = await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/});
+      expect(row.hasAttribute('disabled')).toBe(false);
+      await user.click(row);
+      expect(called('music_queue_play')).toHaveLength(1);
+    });
+
+  it('a tap shows the song in the player at once with loading and the row starting, until the speaker plays it',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const view = await openMusic(user);
+      const row = await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/});
+      fake.mode = 'silent';
+      await user.click(row);
+      // At once: the row starts, the player shows the chosen song with its loading mark.
+      expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
+      const player = screen.getByRole('article', {name: 'Skinny Love: Starter afspilning'});
+      expect(player.getAttribute('aria-busy')).toBe('true');
+      expect(within(player).getByText('Starter afspilning…')).toBeTruthy();
+      fake.mode = 'confirm';
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Skinny Love',
+          media_content_id: `spotify:track:${'2'.padStart(22, '0')}`});
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+      });
+      expect(view.getByRole('button', {name: /Spiller nu: Skinny Love/})).toBeTruthy();
+    });
+
+  it('a jump that fails says so on the row and the music goes on as it was; nothing else is ever started',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      fake.handle('podvoice.music_queue_play', () =>
+        ({response: {ok: false, outcome: 'rejected', reason: 'unavailable'}}));
+      const view = await openMusic(user);
+      await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+      const row = await view.findByRole('button', {name: /^Kunne ikke afspilles: 3 · Skinny Love/});
+      expect(row.textContent).toContain('Kunne ikke afspilles');
+      expect(row.getAttribute('data-failed')).toBe('true');
+      // The current song stays, in the player and as row 1; no start notice for the speaker.
+      expect(view.getByRole('button', {name: /Spiller nu: Holocene/})).toBeTruthy();
+      expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+      expect(useSpeakers.getState().failed).toBeNull();
+      // The queue tap never falls back to another start.
+      expect(called('play_media')).toHaveLength(0);
+      expect(called('music_queue_play')).toHaveLength(1);
+    });
+
+  it('the play key follows the engine: buffering (the HomePod catching up) shows Pause, as the Spotify app does',
+    () => {
+      mount();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'buffering', {});
+      });
+      const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+      expect(aside.getByRole('button', {name: 'Pause'})).toBeTruthy();
+      expect(aside.queryByRole('button', {name: 'Afspil'})).toBeNull();
+    });
+
+  it('right after an HA restart the player is connecting, never »Ingen højttaler«, and finds its room by itself',
+    async () => {
+      let answers = 0;
+      mount(own => {
+        own.handle('podvoice.speaker_rooms', () => {
+          answers += 1;
+          return {response: answers === 1 ? {ok: false, speakers: [], errors: ['podconnect_unavailable']}
+            : {ok: true, speakers: [{entity_id: 'media_player.kokkenalrum_homepod', area_id: 'kontor',
+              area_name: 'Kontor'}], errors: []}};
+        });
+        // The speaker has no HA area: only PodConnect's room rules place it (as Køkkenalrum's on Green). The room
+        // itself has a lamp, so HA's areas make it a room without a speaker until PodConnect answers.
+        own.addEntities([
+          entity('media_player.kokkenalrum_homepod', 'playing', {friendly_name: 'Køkkenalrum HomePod',
+            supported_features: 1 | 4 | 16384, media_title: 'Holocene', podconnect_source: 'spotify'}, Date.now()),
+          entity('light.kontor', 'off', {friendly_name: 'Kontor'}, Date.now()),
+        ], {
+          'media_player.kokkenalrum_homepod': {entity_id: 'media_player.kokkenalrum_homepod', platform: 'podconnect'},
+          'light.kontor': {entity_id: 'light.kontor', area_id: 'kontor', platform: 'hue'},
+        });
+        useNav.getState().setRouteRoom('kontor');
+      });
+      expect(await screen.findByRole('article', {name: 'Forbinder til højttalerne'})).toBeTruthy();
+      expect(screen.queryByRole('article', {name: 'Ingen højttaler i rummet'})).toBeNull();
+      expect(await screen.findByRole('article', {name: /^Køkkenalrum HomePod: /}, {timeout: 7000})).toBeTruthy();
+      expect(answers).toBeGreaterThan(1);
+    }, 12_000);
 });
 
 // Owner, 27 Nov (Green: every start on Frida's HomePod failed, silently): a speaker that cannot play says so, a failed
