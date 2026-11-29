@@ -116,7 +116,8 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
   }
   const notice = useRoomNotice(model);
   const status = stale || model.state === 'ukendt' ? 'Status ukendt'
-    : model.lampsKnown ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper tændt` : STATUS[model.state];
+    : model.lampsKnown && model.resolved ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper tændt`
+      : STATUS[model.state];
   // Canvas Lys-Ukendt: without a current state the scenes and the level wait (dimmed, »—«); the switches stay
   // pressable so a tap can say it was not sent (a lamp HA itself does not know is locked).
   const locked = stale || model.state === 'ukendt';

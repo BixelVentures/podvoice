@@ -1,3 +1,10 @@
+## 2.1.68
+
+- PodView (integrationen PodVoice 0.1.55):
+  - Kold start: lige efter en genstart af Home Assistant viser vægskærmen sit eget rum (Køkkenalrum) fra første billede, med et stille »Forbinder…« i afspilleren, indtil højttaleren er fundet. Før stod der »Stue« i nogle sekunder, fordi rummet med flest lamper blev valgt, mens PodConnect endnu ikke havde placeret højttalerne. Skærmen husker nu sit rum og vælger aldrig et andet, mens den starter.
+  - Hjem, Lys: viser ikke længere et antal lamper ud fra et rum eller en Hue-gruppe, der ikke er kendt endnu (»5 af 5 tændt« og derefter »2 af 2 tændt«). Indtil Hue-gruppen er kendt, står der intet antal.
+  - Tesla, »Seneste hændelser«: viser ikke længere »Bagagerum · Åbent« (eller lås- og klimaskift) fra de øjeblikke, hvor Home Assistant genstartede eller Tesla Fleet genindlæste, mens bilen var offline. Tesla Fleet melder bagagerummet åbent, når bilen ikke har sendt en værdi; det er ingen hændelse.
+
 ## 2.1.67
 
 - PodView (integrationen PodVoice 0.1.54):

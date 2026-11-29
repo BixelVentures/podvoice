@@ -389,7 +389,7 @@ export function RoomPlayer() {
     return (
       <>
         <Player mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
-          aria-busy="true" data-player-state="connecting" status="Forbinder til højttalerne…" />
+          aria-busy="true" data-player-state="connecting" status="Forbinder…" />
         {sheet}
       </>
     );

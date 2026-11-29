@@ -64,6 +64,10 @@ export interface RoomLights {
   lampsOn: number;
   /** Lamps whose on/off HA knows. */
   lampsKnown: number;
+  /** Every light of the room is known as a group or a lamp. Right after an HA restart HA holds a restored
+   *  placeholder (`restored`) for a light whose integration has not loaded: it may be the room's Hue group, so no
+   *  count is made from it. */
+  resolved: boolean;
   state: RoomState;
   on: boolean;
   /** The room's level: the group's while it is on, else the brightest lit lamp's; null with nothing lit. */
@@ -145,6 +149,8 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
     groupWish, detail));
   const lampsKnown = lamps.filter(lamp => lamp.known).length;
   const lampsOn = lamps.filter(lamp => lamp.on).length;
+  const resolved = entities.length === room.lights.length
+    && entities.every(entity => isGroupLight(entity) || entity.attributes.restored !== true);
   // The room's own state is its group's when HA knows it (Hue's room group is on while its bulbs are unpowered):
   // the lamps then only add a lamp switched on that the group has not shown yet. Without a known group the lamps
   // HA reaches decide.
@@ -181,6 +187,7 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
     lamps,
     lampsOn,
     lampsKnown,
+    resolved,
     state,
     on: state === 'taendt',
     level,
@@ -209,12 +216,15 @@ export const FACT_CHARS = 16;
 
 /** Hjem's Lys widget: ONE fact about this screen's room, never its name (the wall is that room's): the active scene,
  *  else how many of its lamps are on, else the room's level; off, whether the rest of the home is (»Stue tændt«,
- *  »2 rum tændt«, »Alt slukket«). Empty when the room's state is unknown. */
+ *  »2 rum tændt«, »Alt slukket«). Empty when the room's state is unknown, and lit while its lights are not
+ *  resolved yet. */
 export function roomFact(own: RoomLights, others: readonly RoomLights[]): string {
   if (own.state === 'ukendt' || own.state === 'tom') return '';
   if (own.on) {
     const scene = own.scenes.find(item => item.entityId === own.activeScene)?.name ?? '';
     if (scene && scene.length <= FACT_CHARS) return scene;
+    // A count waits for the room's group to be known (an HA restart's placeholders): nothing rather than a guess.
+    if (!own.resolved) return '';
     if (own.lampsKnown > 0) return `${String(own.lampsOn)} af ${String(own.lamps.length)} tændt`;
     return own.level === null ? 'Tændt' : `Lysstyrke ${String(own.level)} %`;
   }
