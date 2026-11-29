@@ -118,7 +118,7 @@ describe('PodView HA panel', () => {
   it('Vejr: the weather entity and its pushed forecasts through the existing weather screen', async () => {
     const user = userEvent.setup();
     mount();
-    await user.click(await screen.findByRole('button', {name: /Let skyet/}));
+    await user.click(await screen.findByRole('button', {name: /^Vejr, Let skyet/}));
     expect(await screen.findByText('De næste dage')).toBeTruthy();
     expect(screen.getByRole('heading', {level: 1, name: 'Vejr'})).toBeTruthy();
     // One subscription per forecast type (Hjem's tile and Vejr share it); no service call is ever made for them.
@@ -242,7 +242,7 @@ describe('PodView HA panel', () => {
   it('uses the weather entity the integration\'s options name', () => {
     mount({weather_entity: 'weather.not_in_ha'});
     // Unknown to HA: the first weather entity HA has.
-    expect(screen.getByRole('button', {name: /Let skyet/})).toBeTruthy();
+    expect(screen.getByRole('button', {name: /^Vejr, Let skyet/})).toBeTruthy();
   });
 
   it('without a link: the topbar says so, no row is added, and a tap says it was not sent', async () => {
@@ -252,7 +252,7 @@ describe('PodView HA panel', () => {
     act(() => {
       fake.setConnected(false);
     });
-    // G7 #1: offline never adds a row above the grid; the topbar's status is the signal.
+    // G7 #1: offline never adds a row above the grid; the topbar's Svar key is the signal.
     expect(screen.getAllByText(OFFLINE_TEXT)).toHaveLength(1);
     expect(screen.queryByText(/Sidst kendt/)).toBeNull();
     expect(document.querySelector('[data-link]')?.getAttribute('data-link')).toBe('offline');
@@ -263,7 +263,9 @@ describe('PodView HA panel', () => {
     act(() => {
       fake.setConnected(true);
     });
-    expect(screen.queryByText(OFFLINE_TEXT)).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByText(OFFLINE_TEXT)).toBeNull();
+    });
   });
 
   it('Timer: pushed by the bridge, never polled; a tap on one timer never shows on another', async () => {

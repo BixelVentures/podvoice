@@ -1,7 +1,7 @@
 // The kit's stories: each component of the design canvas's kit with the canvas's own sample content (gallery/
 // samples.ts), checked for what it shows and how it answers. The pictures are the gallery's (/podview/_kit), laid
 // next to the canvas boards.
-import {render, screen, within} from '@testing-library/react';
+import {render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -116,18 +116,41 @@ describe('the kit', () => {
     vi.useRealTimers();
   });
 
-  it('A-Topbar: the timer chip and the alert badge each take their own press; the grille shows the voice', async () => {
+  it('A-Topbar: one chip in the first third (a fault before the timer), each with its own press', async () => {
     const timer = vi.fn();
     const alert = vi.fn();
-    render(<Topbar heading="Tesla" back={{onPress: () => undefined}} onRest={() => undefined}
-      svar={{onPress: () => undefined, current: false}} voice="ripple" clock="14.30" date="Man. 9. nov."
-      timer={{count: '3:42', name: 'Pasta', left: 0.5, onPress: timer}}
-      alert={{text: 'Robotfejl', domain: 'Robot', onPress: alert}} />);
+    const props = {heading: 'Tesla', back: {onPress: () => undefined}, onRest: () => undefined,
+      svar: {onPress: () => undefined, current: false}, voice: 'ripple' as const, clock: '14.30', date: 'Man. 9. nov.',
+      timer: {count: '3:42', name: 'Pasta', left: 0.5, onPress: timer}};
+    const {rerender} = render(<Topbar {...props} />);
     await userEvent.click(screen.getByRole('button', {name: 'Timer 3:42, Pasta'}));
+    rerender(<Topbar {...props} alert={{text: 'Robotfejl', domain: 'Robot', onPress: alert}} />);
     await userEvent.click(screen.getByRole('button', {name: 'Robotfejl. Gå til Robot'}));
     expect([timer.mock.calls.length, alert.mock.calls.length]).toEqual([1, 1]);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', {name: 'Timer 3:42, Pasta'})).toBeNull();
+    });
     expect(screen.getByText('Lytter…')).toBeTruthy();
   });
+
+  it('A-Topbar: the whole left side is the back key, the weather is the way to Vejr, the right side is 3 thirds',
+    async () => {
+      const back = vi.fn();
+      const weather = vi.fn();
+      render(<Topbar heading="Robotstøvsuger" back={{onPress: back}} onRest={() => undefined}
+        svar={{onPress: () => undefined, current: false}} clock="14.30" date="Man. 9. nov."
+        weather={{temperature: '7°', condition: 'Let skyet', glyph: 'cloud'}} onWeather={weather} />);
+      const key = screen.getByRole('button', {name: 'Tilbage'});
+      // The title is inside the key (and the page's heading for assistive tech).
+      expect(key.textContent).toContain('Robotstøvsuger');
+      expect(screen.getByRole('heading', {level: 1, name: 'Robotstøvsuger'})).toBeTruthy();
+      await userEvent.click(key);
+      await userEvent.click(screen.getByRole('button', {name: 'Vejr: 7°, Let skyet'}));
+      expect([back.mock.calls.length, weather.mock.calls.length]).toEqual([1, 1]);
+      const right = document.querySelector('[data-topbar="right"]');
+      expect(right?.children).toHaveLength(3);
+      expect(right?.className).toContain('w-[372px]');
+    });
 
   it('K-ActionTile: busy marks itself and never locks', async () => {
     const press = vi.fn();
@@ -141,7 +164,8 @@ describe('the kit', () => {
   it('Kit-SvarKnap: the Svar key\'s seven states, each with its own label; unread adds the red dot', async () => {
     const svar = vi.fn();
     const labels: Record<string, string> = {hvile: 'Svar', lytter: 'Lytter…', taenker: 'Tænker…', svarer: 'Svarer…',
-      ulaest: 'Svar', fejl: 'Svar kom ikke', offline: 'Offline'};
+      ulaest: 'Svar', fejl: 'Svar kom ikke',
+      offline: 'Forbinder til Home Assistant …'};
     for (const [state, label] of Object.entries(labels)) {
       const {unmount} = render(<Topbar heading="Hjem" onRest={() => undefined} svar={{onPress: svar, current: false}}
         svarState={state as keyof typeof SVAR_PILL} clock="14.30" date="Man. 9. nov." />);

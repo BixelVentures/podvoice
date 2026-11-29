@@ -99,7 +99,6 @@ function TopBar() {
   const back = useNav(state => state.back);
   const direction = useNav(state => state.direction);
   const push = useNav(state => state.push);
-  const {connected} = useLink();
   const {model} = useHaWeather();
   const {time, date} = useClock();
   const current = model.current;
@@ -126,6 +125,9 @@ function TopBar() {
       }}}
       svarState={pill.state}
       {...(pill.voice ? {voice: pill.voice} : {})}
+      {...(screen === 'weather' ? {} : {onWeather: () => {
+        push('weather');
+      }})}
       weather={current ? {temperature: degrees(current.temperature), condition: current.condition,
         glyph: weatherGlyph(current.icon)} : null}
       clock={time}
@@ -138,12 +140,6 @@ function TopBar() {
         onPress: () => {
           push('robot');
         }} : null}
-      status={connected ? null : (
-        <span className="flex items-center gap-2 text-[15px] text-pv-ink-2" role="status">
-          <span className="size-2 rounded-full bg-pv-ink-3" aria-hidden="true" />
-          {OFFLINE_TEXT}
-        </span>
-      )}
     />
     <ScreenSettings isOpen={settings} onClose={() => {
       setSettings(false);
@@ -269,8 +265,8 @@ function useIdleHome() {
 }
 
 export const DEFAULT_IDLE_HOME_SECONDS = 120;
-// Offline never adds a row (G7 ruling): the topbar's »Forbinder til Home Assistant …« is the signal, the cards dim
-// (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
+// Offline never adds a row (G7 ruling): the Svar key in the topbar's centre says »Forbinder til Home Assistant …«
+// (svar-model.ts), the cards dim (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
 export const OFFLINE_TEXT = 'Forbinder til Home Assistant …';
 
 export function Shell({onReport}: {onReport?: (report: Report) => void}) {

@@ -227,13 +227,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player').length===2);
 
  // The other screens: the first visit is a cold mount, the next one finds the screen warm (the previous screen).
- for(const [name,tile] of [['Musik',/^Vis kø/],['Vejr',/Let skyet/],['Timer',/^Timer/]]){
+ for(const [name,tile] of [['Musik',/^Vis kø/],['Vejr',/^Vejr, Let skyet/],['Timer',/^Timer/]]){
   await transition(`${name} (cold)`,panel.getByRole('button',{name:tile}),true,{hold:true});
   await transition(`${name} (warm)`,panel.getByRole('button',{name:tile}));
  }
  // The worst case: Vejr let go (Lys is now previous) and opened by an instant tap, no prewarm.
  await transition('Lys (cold again)',panel.getByRole('button',{name:/^Lys/}),true,{hold:true});
- await transition('Vejr (instant)',panel.getByRole('button',{name:/Let skyet/}));
+ await transition('Vejr (instant)',panel.getByRole('button',{name:/^Vejr, Let skyet/}));
  // 5. Bounded: Hjem and the previous screen (Vejr) only.
  assert.deepEqual(await mounted(),['home','weather']);
 
@@ -609,13 +609,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.goto(base+'/ha_panel/host.html?connected=0&area=stue',{waitUntil:'load'});
  const cold=page.frameLocator('iframe');
  await cold.getByRole('heading',{level:1,name:'Stue'}).waitFor();
- // G7 #1: offline never adds a row; the topbar says it, and the grid keeps its place (the bottom row is whole).
+ // G7 #1: offline never adds a row; the Svar key says it, and the grid keeps its place (the bottom row is whole).
  await cold.getByText('Forbinder til Home Assistant …').waitFor();
  assert.equal(await cold.getByText(/Sidst kendt/).count(),0,'never »Sidst kendt«');
  assert(await cold.locator('#home-timers').evaluate(node=>node.getBoundingClientRect().bottom
   <=node.closest('main').getBoundingClientRect().bottom),'the bottom row is not clipped offline');
  assert.equal(await cold.locator('[data-svar-state]').getAttribute('data-svar-state'),'offline',
-  'the Svar key says Offline without the link (G7 #5)');
+  'the Svar key says »Forbinder til Home Assistant …« without the link (G7 #5)');
  await cold.getByRole('button',{name:/^Lys/}).tap();
  // Stue has three lamps (two of them unplugged): its fold starts closed.
  await cold.getByRole('button',{name:/^Lamper/}).tap();

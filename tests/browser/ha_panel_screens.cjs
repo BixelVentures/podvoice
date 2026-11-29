@@ -232,7 +232,7 @@ async function compare(page, actual, expected) {
     await back();
     await home();
     // Vejr.
-    await panel.getByRole('button', {name: /Let skyet/}).tap();
+    await panel.getByRole('button', {name: /^Vejr, Let skyet/}).tap();
     await panel.locator('[data-screen=weather]').getByRole('heading').first().waitFor();
     // G7 #13: the add-on's AI advice (podvoice.weather_advice), started once on the visit, in A-Vejr's slot.
     await panel.locator('[data-screen=weather]').getByLabel(/^AI-råd baseret på vejrudsigten: /).waitFor();
