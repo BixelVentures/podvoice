@@ -23,6 +23,8 @@ const GROUPS: MenuGroup[] = [
 ];
 const ROOMS = ['Køkkenalrum', "Frida's Værelse", 'Entré', 'Gang'];
 
+const degrees = (value: number) => `${String(value)}°`;
+
 export function DomainGallery() {
   const [open, setOpen] = useState(true);
   const [rooms, setRooms] = useState<Record<string, boolean>>({Køkkenalrum: true, Entré: true});
@@ -106,13 +108,13 @@ export function DomainGallery() {
           height={196} />
       </div>
       <div className="flex items-center gap-6" data-gallery="stepper">
-        <Stepper value={`${String(temp)}°`} decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
+        <Stepper value={temp} format={degrees} decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
           onDecrement={() => {
             setTemp(value => value - 1);
           }} onIncrement={() => {
             setTemp(value => value + 1);
           }} />
-        <Stepper value="21°" muted canDecrement={false} canIncrement={false} decrementLabel="Sænk temperatur"
+        <Stepper value={21} format={degrees} muted canDecrement={false} canIncrement={false} decrementLabel="Sænk temperatur"
           incrementLabel="Hæv temperatur" onDecrement={noop} onIncrement={noop} />
       </div>
     </div>

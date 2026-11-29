@@ -559,7 +559,8 @@ function Climate({car, connected}: {car: VehicleRow; connected: boolean}) {
       {can('temperature') && range ? (
         <div className="flex items-center justify-between border-t border-pv-ink/7 py-2">
           <span className="text-[15px] font-semibold text-pv-ink-2">Temperatur</span>
-          <Stepper value={typeof shownTarget === 'number' ? `${da(shownTarget)}°` : '—'} muted={!on}
+          <Stepper value={typeof shownTarget === 'number' ? shownTarget : null} format={value => `${da(value)}°`}
+            muted={!on}
             isPending={draft !== null || pendingAction === 'temperature'}
             decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
             canDecrement={dependent && typeof shownTarget === 'number' && shownTarget - 0.5 >= range.min}

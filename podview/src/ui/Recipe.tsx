@@ -5,11 +5,11 @@
 // recipe domain's tokens. Texts come from the screen; nothing here invents a state.
 import {animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform} from 'motion/react';
 import type {MotionValue, PanInfo} from 'motion/react';
-import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
 import {Button as AriaButton, ToggleButton as AriaToggleButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {Button, pressable} from './Button';
 import {Stepper} from './Domain';
 import {Glyph} from './glyphs';
 import {tapOnly} from './tap';
@@ -18,17 +18,19 @@ import {cx} from './tv';
 // ---- Photo -------------------------------------------------------------------------------------------------------
 
 /** A recipe's photo from its source: it fades in once decoded (`decode()` after the load, so the fade and anything
- *  that moves it never wait on a decode), over the recipe's ground; none is the ground alone. */
+ *  that moves it never wait on a decode), over the light surface tone; none is that ground alone. The image carries
+ *  the box's radius itself (`rounded-[inherit]`), so a corner is round also where a 3D move or a fade puts it on its
+ *  own layer (WebKit clips such a layer square), and nothing dark ever stands behind it. */
 export function RecipePhoto({src, className, eager = false}: {src: string | undefined; className?: string;
   eager?: boolean}) {
   const [loaded, setLoaded] = useState(false);
   const reduced = useReducedMotion() ?? false;
-  if (!src) return <span className={cx('block bg-pv-recipe-photo', className)} aria-hidden="true" />;
+  if (!src) return <span className={cx('block bg-pv-surface-2', className)} aria-hidden="true" />;
   // The ground stands under the photo, so a photo still on its way (or one that never comes) is the ground.
   return (
-    <span className={cx('block overflow-hidden bg-pv-recipe-photo', className)} aria-hidden="true">
+    <span className={cx('block overflow-hidden bg-pv-surface-2', className)} aria-hidden="true">
       <motion.img
-        className="block size-full object-cover"
+        className="block size-full rounded-[inherit] object-cover"
         src={src}
         alt=""
         loading={eager ? 'eager' : 'lazy'}
@@ -52,31 +54,50 @@ export function RecipePhoto({src, className, eager = false}: {src: string | unde
 // ---- »I gang« band -------------------------------------------------------------------------------------------------
 
 export interface ResumeBandProps {
-  /** The recipe in progress (its title, step and phase: »Burgerboller · trin 2 af 5 · hvile og hævning«). */
-  title: string;
+  /** The recipe in progress. */
+  recipe: string;
+  /** Where it stands (»trin 2/5«, »alle trin er gjort«). */
+  progress: string;
+  /** The phase the step belongs to (»Hvile og hævning«), when the recipe names one. */
+  phase?: string | null;
   image?: string | undefined;
-  /** The key's words (»Fortsæt madlavning«). */
-  action: string;
   onPress: () => void;
   'aria-label': string;
+  /** `line`: the 44 pill Udforsk's header carries; `band` (default): the 96 band pinned over the catalogue. */
+  size?: 'band' | 'line';
   id?: string;
   [data: `data-${string}`]: string | undefined;
 }
 
-/** A-Opskrifter's band over the catalogue: 96 high on the recipe tint, the photo, »I gang« and the recipe, a dark
- *  key at the end. The whole band is the one press. */
-export function ResumeBand({title, image, action, onPress, ...props}: ResumeBandProps) {
+/** The recipe in progress, pinned over the catalogue: »Fortsæt: Burgerboller · trin 2/5« on the recipe tint, 96
+ *  high with the photo, »I gang« and the phase over it and a dark round key at the end; in Udforsk the same words as a
+ *  44 pill. The whole band is the one press. */
+export function ResumeBand({recipe, progress, phase, image, onPress, size = 'band', ...props}: ResumeBandProps) {
+  const words = `Fortsæt: ${recipe} · ${progress}`;
+  if (size === 'line') {
+    return (
+      <AriaButton {...props} onPress={tapOnly(onPress)}
+        className={cx(pressable, 'flex h-11 max-w-full min-w-0 items-center gap-2 rounded-pv-pill bg-pv-recipe pr-3',
+          'pl-1.5 text-left font-pv text-pv-ink shadow-pv-edge')}>
+        <RecipePhoto src={image} eager className="pointer-events-none size-8 shrink-0 rounded-full" />
+        <span className="min-w-0 truncate text-base leading-5 font-semibold">{words}</span>
+        <Glyph name="chevron" size={18} stroke={2.2} className="shrink-0 text-pv-recipe-ink" />
+      </AriaButton>
+    );
+  }
   return (
     <AriaButton {...props} onPress={tapOnly(onPress)}
       className={cx(pressable, 'flex h-24 w-full shrink-0 items-center gap-[18px] rounded-pv-widget bg-pv-recipe px-6',
         'text-left font-pv text-pv-ink shadow-pv-edge')}>
       <RecipePhoto src={image} eager className="pointer-events-none size-14 shrink-0 rounded-2xl" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[15px] leading-5 font-semibold text-pv-recipe-ink">I gang</span>
-        <span className="truncate text-[22px] leading-7 font-extrabold">{title}</span>
+        <span className="truncate text-[15px] leading-5 font-semibold text-pv-recipe-ink">
+          {['I gang', phase].filter(Boolean).join(' · ')}</span>
+        <span className="truncate text-[22px] leading-7 font-extrabold">{words}</span>
       </span>
-      <span className="flex h-14 shrink-0 items-center rounded-pv-pill bg-pv-ink px-6 text-[17px] font-semibold
-        text-pv-on-dark">{action}</span>
+      <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-pv-ink text-pv-on-dark">
+        <Glyph name="chevron" size={22} stroke={2.4} />
+      </span>
     </AriaButton>
   );
 }
@@ -96,11 +117,39 @@ export function ResumeLine({text, action, onPress, 'aria-label': label}: {text: 
   );
 }
 
+// ---- Katalog | Udforsk ---------------------------------------------------------------------------------------------
+
+/** The catalogue's view key, anchored at the right: in Katalog it is »Udforsk« alone; in Udforsk that key turns dark
+ *  where it stands and »Katalog« slides in to its left (nav spring), so the right edge never moves. */
+export function ViewSwitch({value, onChange}: {value: 'katalog' | 'udforsk';
+  onChange: (value: 'katalog' | 'udforsk') => void}) {
+  const reduced = useReducedMotion() ?? false;
+  const exploring = value === 'udforsk';
+  return (
+    <div className="flex shrink-0 items-center gap-2" role="group" aria-label="Visning">
+      <AnimatePresence initial={false}>
+        {exploring ? (
+          <motion.div key="katalog" initial={{x: 32, opacity: 0}} animate={{x: 0, opacity: 1}}
+            exit={{x: 32, opacity: 0, transition: {duration: 0}}}
+            transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+            <Button variant="lys" size={44} onPress={() => {
+              onChange('katalog');
+            }}>Katalog</Button>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+      <Button variant={exploring ? 'moerk' : 'lys'} size={44} aria-pressed={exploring} onPress={() => {
+        if (!exploring) onChange('udforsk');
+      }}>Udforsk</Button>
+    </div>
+  );
+}
+
 // ---- Photo card -----------------------------------------------------------------------------------------------------
 
 export interface RecipeCardProps {
   title: string;
-  /** One line under the title (»15 stk. · 2–3 timer hævning«). */
+  /** The facts under the title (»15 stk. · 2–3 t hævning«); they wrap rather than being cut short. */
   meta: string;
   image?: string | undefined;
   /** The source, as a badge on the photo; none hides it. */
@@ -112,15 +161,16 @@ export interface RecipeCardProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-/** A-Opskrifter's card on fixed lines: the photo 150 high, the title always two lines (44), the meta one (20). */
+/** A-Opskrifter's card: the photo 150 high with the source on it, the title at most two lines (44 always kept), the
+ *  facts pinned to the card's foot, so every card in a row stands as high as the row and its facts line up. */
 export function RecipeCard({title, meta, image, publisher, active = false, onPress, eager = false, ...data}:
   RecipeCardProps) {
   return (
     <AriaButton {...data} onPress={tapOnly(onPress)} aria-label={[title, active ? 'i gang' : '', meta, publisher]
       .filter(Boolean).join(', ')}
-      className={cx(pressable, 'flex w-full min-w-0 flex-col gap-3 overflow-hidden rounded-pv-widget bg-pv-surface p-3',
-        'text-left font-pv text-pv-ink shadow-pv-edge')}>
-      <span className="relative block h-[150px] shrink-0 overflow-hidden rounded-2xl bg-pv-recipe-photo">
+      className={cx(pressable, 'flex h-full w-full min-w-0 flex-col gap-3 overflow-hidden rounded-pv-widget',
+        'bg-pv-surface p-3 text-left font-pv text-pv-ink shadow-pv-edge')}>
+      <span className="relative block h-[150px] shrink-0 overflow-hidden rounded-2xl bg-pv-surface-2">
         <RecipePhoto src={image} eager={eager} className="pointer-events-none absolute inset-0 size-full" />
         {publisher ? (
           <small className="absolute bottom-2 left-2 h-7 max-w-[calc(100%-16px)] truncate rounded-pv-pill
@@ -132,7 +182,17 @@ export function RecipeCard({title, meta, image, publisher, active = false, onPre
         ) : null}
       </span>
       <span className="line-clamp-2 h-11 shrink-0 text-lg leading-[22px] font-extrabold">{title}</span>
-      <span className="h-5 shrink-0 truncate text-[15px] leading-5 text-pv-ink-3">{meta}</span>
+      {meta ? (
+        // A fact is never broken inside itself: a line too short for both breaks between them.
+        <span className="mt-auto text-[15px] leading-5 text-pv-ink-3">
+          {meta.split(' · ').map((fact, index) => (
+            <Fragment key={fact}>
+              {index ? ' · ' : null}
+              <span className="whitespace-nowrap">{fact}</span>
+            </Fragment>
+          ))}
+        </span>
+      ) : null}
     </AriaButton>
   );
 }
@@ -206,10 +266,14 @@ const Cover = memo(function Cover({item, k, position, reduced, chosen, ready, wi
         onPick(k);
       })} aria-label={chosen ? `Åbn ${item.title}` : `Vælg ${item.title}`}
         aria-hidden={chosen ? undefined : true} excludeFromTabOrder={!chosen}
-        className={cx('relative block size-full overflow-hidden rounded-[22px] bg-pv-recipe-photo outline-none',
+        className={cx('relative block size-full rounded-[22px] outline-none',
           'data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-4 data-[focus-visible]:outline-pv-ink')}>
-        <RecipePhoto src={item.image} eager={ready} className="pointer-events-none absolute inset-0 size-full" />
-        <motion.span className="pointer-events-none absolute inset-0 block bg-black" style={{opacity: veil}} />
+        {/* Each layer carries the radius itself (no clipping parent, no ground behind): no square corner and no
+            dark ground can show around a photo, also on a turned cover's own layer. */}
+        <RecipePhoto src={item.image} eager={ready}
+          className="pointer-events-none absolute inset-0 size-full rounded-[22px]" />
+        <motion.span className="pointer-events-none absolute inset-0 block rounded-[22px] bg-pv-ink"
+          style={{opacity: veil}} />
         {item.badge ? (
           <span className="absolute top-4 left-4 flex h-8 items-center rounded-pv-pill bg-pv-surface px-3.5
             text-[15px] font-bold text-pv-ink">{item.badge}</span>
@@ -219,15 +283,16 @@ const Cover = memo(function Cover({item, k, position, reduced, chosen, ready, wi
   );
 });
 
-// The canvas's shadows (the chosen cover's deep one, its neighbours' short one) as layers of their own: each stands
-// where a cover rests, at that cover's pose, right under it, and only fades: there at rest, gone while the flow moves,
-// so no moving cover ever carries a shadow.
+// The canvas's shadows (the chosen cover's, its neighbours' shorter one) as layers of their own: each stands where a
+// cover rests, at that cover's pose, right under it, and only fades: there at rest, gone while the flow moves, so no
+// moving cover ever carries a shadow. They end within 16 px under a cover, above the kicker and title (which also
+// stand on their own layer over the flow), so a shadow never lies over the words.
 function CoverShadows({at, count, fade}: {at: number; count: number; fade: MotionValue<number>}) {
   const slots = [-3, -2, -1, 0, 1, 2, 3].filter(d => at + d >= 0 && at + d < count);
   return slots.map(d => (
     <motion.span key={d} aria-hidden="true" className={cx(COVER_BOX, 'pointer-events-none block rounded-[22px]',
-      d === 0 ? 'shadow-[0_40px_70px_-30px_rgba(23,23,26,.6)]'
-        : 'shadow-[0_20px_40px_-24px_rgba(23,23,26,.5)]')}
+      d === 0 ? 'shadow-[0_10px_20px_-10px_rgba(23,23,26,.45)]'
+        : 'shadow-[0_8px_16px_-8px_rgba(23,23,26,.35)]')}
       style={{transform: poseTransform(coverPose(d)), zIndex: 2 * coverPose(d).zIndex - 1,
         opacity: fade}} />
   ));
@@ -344,7 +409,7 @@ export function CoverFlow({items, index, onIndexChange, onOpen, 'aria-label': la
     <div className="relative h-[584px] w-full shrink-0 overflow-clip font-pv" role="group"
       aria-roledescription="karrusel"
       aria-label={label} onKeyDown={onKeyDown}>
-      <motion.div className="absolute inset-x-0 top-0 h-[470px] touch-pan-y [perspective:1600px]"
+      <motion.div className="absolute inset-x-0 top-0 z-0 h-[470px] touch-pan-y [perspective:1600px]"
         onPointerDownCapture={onPointerDown} onPointerUp={onPointerUp}
         onPanStart={onPanStart} onPan={onPan} onPanEnd={onPanEnd}>
         <CoverShadows at={at} count={count} fade={shadows} />
@@ -353,7 +418,8 @@ export function CoverFlow({items, index, onIndexChange, onOpen, 'aria-label': la
             ready={ready(k)} willChange={willChange} onPick={onPick} />
         ))}
       </motion.div>
-      <div className="absolute inset-x-0 top-[468px] flex flex-col items-center gap-1.5 text-center" aria-live="polite">
+      <div className="absolute inset-x-0 top-[476px] z-10 isolate flex flex-col items-center gap-1.5 text-center"
+        aria-live="polite">
         <AnimatePresence initial={false}>
           {current ? (
             <motion.div key={current.id} className="absolute inset-x-0 top-0 flex flex-col items-center gap-1.5"
@@ -386,7 +452,7 @@ export function CoverFlow({items, index, onIndexChange, onOpen, 'aria-label': la
 
 export interface PortionStepperProps {
   value: number;
-  /** The word under the number (»stk.«, »personer«). */
+  /** The recipe's word for what it yields (»stk.«, »personer«, »bagels«). */
   unit: string;
   min: number;
   max: number;
@@ -394,65 +460,79 @@ export interface PortionStepperProps {
   onChange: (value: number) => void;
 }
 
-/** A-Opskrift's portions: the kit Stepper in the recipe's tone, the unit under it. */
+/** A-Opskrift's portions as a row: »Antal stk.« at the left, the kit Stepper at the right (as A-Tesla's
+ *  »Temperatur«: one stepper, one size). */
 export function PortionStepper({value, unit, min, max, step, onChange}: PortionStepperProps) {
   return (
-    <div className="flex flex-col items-center gap-1 font-pv" role="group" aria-label={`Portioner, ${unit}`}>
-      <Stepper tone="recipe" value={String(value)} decrementLabel={`Færre ${unit}`} incrementLabel={`Flere ${unit}`}
+    <div className="flex items-center justify-between gap-3 font-pv" role="group" aria-label={`Antal ${unit}`}>
+      <span className="text-[15px] leading-5 font-semibold text-pv-recipe-ink">{`Antal ${unit}`}</span>
+      <Stepper value={value} decrementLabel={`Færre ${unit}`} incrementLabel={`Flere ${unit}`}
         canDecrement={value - step >= min} canIncrement={value + step <= max}
         onDecrement={() => {
           onChange(Math.max(min, value - step));
         }} onIncrement={() => {
           onChange(Math.min(max, value + step));
         }} />
-      <span className="text-[15px] leading-5 text-pv-recipe-meta">{unit}</span>
     </div>
   );
 }
 
-/** The recipe's quiet text key (»Nulstil opskrift«): 56 high, no surface, the recipe's ink. */
+/** The recipe's quiet text key (»Nulstil opskrift«): 44 high, no surface, the recipe's ink. */
 export function RecipeTextKey({children, onPress, id}: {children: ReactNode; onPress: () => void; id?: string}) {
   return (
     <AriaButton {...(id ? {id} : {})} onPress={tapOnly(onPress)}
-      className={cx(pressable, 'h-14 shrink-0 rounded-pv-pill px-[18px] font-pv text-[15px] font-semibold',
-        'text-pv-recipe-ink data-[pressed]:bg-pv-recipe-key')}>{children}</AriaButton>
+      className={cx(pressable, 'h-11 shrink-0 rounded-pv-pill px-4 font-pv text-[15px] font-semibold',
+        'text-pv-recipe-ink not-data-[pv-moved]:data-[pressed]:bg-pv-recipe-key')}>{children}</AriaButton>
   );
 }
 
 export interface RecipeHeroProps {
   title: string;
-  /** Over the title (»Trin 2 af 5 · af Meyers«). */
+  /** Over the title (»5 trin«, »Trin 2 af 5«). */
   label: string;
-  /** Under the title (»12–15 min. bagetid · 2–3 timer hævning · bløde sesamboller«). */
+  /** The source (»Meyers«), on the photo as on the catalogue's cards. */
+  publisher?: string | undefined;
+  /** Under the title: the source's own description, quiet. */
+  description?: string | undefined;
+  /** The facts at the top of the right column (»15 stk. · 2–3 t hævning«); only the ones that exist. */
   facts?: string;
   image?: string | undefined;
-  /** The stepper and the recipe's keys, at the right. */
+  /** The portions under the facts (the PortionStepper, or the locked count as quiet text). */
   children?: ReactNode;
-  /** The recipe's keys in a box of their own, as wide as its widest key (»Start denne i stedet«), so the stepper
-   *  beside it stands still when »Start opskrift« becomes »Nulstil opskrift«. */
-  keys?: ReactNode;
+  /** The column's foot: the one primary action at the column's full width (»Start opskrift«). */
+  action?: ReactNode;
   id?: string;
 }
 
-/** A-Opskrift's hero: 221 high on the recipe tint, the photo 160, the label, the title 40/800 and the facts. */
-export function RecipeHero({title, label, facts, image, children, keys, id}: RecipeHeroProps) {
+/** A-Opskrift's hero, 221 high on the recipe tint: the photo 160 with its source, the label, the title 40/800 and the
+ *  description; at the right one ordered column, 320 wide, standing on the photo's foot: the facts, the portions,
+ *  and the primary action at its full width. */
+export function RecipeHero({title, label, publisher, description, facts, image, children, action, id}:
+  RecipeHeroProps) {
   return (
     <section id={id} aria-labelledby={id ? `${id}-title` : undefined}
-      className="grid h-[221px] shrink-0 grid-cols-[160px_minmax(0,1fr)_auto] items-center gap-[22px] rounded-pv-widget
+      className="grid h-[221px] shrink-0 grid-cols-[160px_minmax(0,1fr)_320px] items-center gap-[22px] rounded-pv-widget
         bg-pv-recipe p-6 font-pv text-pv-ink shadow-pv-edge">
-      <RecipePhoto src={image} eager className="size-40 rounded-2xl" />
+      <span className="relative block size-40 overflow-hidden rounded-2xl">
+        <RecipePhoto src={image} eager className="absolute inset-0 size-full rounded-2xl" />
+        {publisher ? (
+          <small className="absolute bottom-2 left-2 h-7 max-w-[calc(100%-16px)] truncate rounded-pv-pill
+            bg-pv-surface px-2.5 py-1 text-[15px] leading-5 font-semibold text-pv-ink-2">{publisher}</small>
+        ) : null}
+      </span>
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-[15px] leading-5 font-semibold text-pv-recipe-ink" role="status">{label}</span>
         <h2 id={id ? `${id}-title` : undefined}
           className="m-0 line-clamp-2 text-[40px] leading-[1.05] font-extrabold tracking-[-0.025em]">{title}</h2>
-        {facts ? <span className="line-clamp-2 text-base leading-[22px] text-pv-recipe-meta">{facts}</span> : null}
+        {description ? (
+          <span className="line-clamp-2 text-base leading-[22px] text-pv-recipe-meta">{description}</span>
+        ) : null}
       </div>
-      {children || keys ? (
-        <div className="flex items-center gap-3.5">
-          {children}
-          {keys ? <div className="flex min-w-[218px] items-center justify-end gap-3.5">{keys}</div> : null}
-        </div>
-      ) : null}
+      <div className="flex h-40 flex-col justify-end gap-3" data-hero="column">
+        {facts ? <span className="text-[17px] leading-[22px] font-semibold text-pv-recipe-meta">{facts}</span> : null}
+        {children}
+        {action}
+      </div>
     </section>
   );
 }
@@ -479,7 +559,7 @@ export function CheckRow({amount, text, isSelected, onChange, scaled = false, is
       aria-label={amount ? `${amount} ${text}` : text}
       className={cx(pressable, 'grid h-12 w-full shrink-0 grid-cols-[26px_84px_minmax(0,1fr)] items-center gap-2',
         'rounded-pv-pill px-1.5 text-left font-pv text-[17px] font-medium data-[disabled]:opacity-100',
-        'data-[pressed]:bg-pv-surface-2', isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
+        'not-data-[pv-moved]:data-[pressed]:bg-pv-surface-2', isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
       <i className={cx('block size-5 rounded-md transition-colors duration-(--duration-pv-tap)',
         isSelected ? 'bg-pv-recipe-ink shadow-[inset_0_0_0_1.8px_var(--color-pv-recipe-ink)]'
           : 'shadow-[inset_0_0_0_1.8px_rgba(23,23,26,.35)]')} aria-hidden="true" />
