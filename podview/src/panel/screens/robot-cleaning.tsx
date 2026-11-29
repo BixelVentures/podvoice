@@ -19,7 +19,8 @@ import {dateLabel, robotValue} from '../../lib/robot/observation';
 import type {TelemetryRow} from '../../lib/robot/observation';
 import {useEntities} from '../../lib/ha/transport';
 import {
-  Button, ChoiceTile, DotChip, EventRow, MeterRow, Notice, OptionsCard, SectionTitle, Segment, SettingRow, Sheet,
+  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, SettingRow, Sheet,
+  useEventPages,
 } from '../../ui';
 import {wishNotice} from '../ui';
 
@@ -438,7 +439,7 @@ export function robotEvents(cleaning: RobotCleaning, telemetry: readonly Telemet
         detail: 'Robotten bekræftede start'});
     }
   }
-  return events.sort((a, b) => b.at - a.at).slice(0, 4);
+  return events.sort((a, b) => b.at - a.at);
 }
 
 // Roborock's own replacement intervals (hours), the base of each counter's bar.
@@ -471,6 +472,8 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
   const eventsId = useId();
   const careId = useId();
   const events = robotEvents(cleaning, telemetry);
+  // At most 5 at first, »Vis flere« 5 more (the journal is one bounded read: at most 12 starts).
+  const [limit, more] = useEventPages();
   const care = careRows(telemetry);
   if (!events.length && !care.length && cleaning.journal.addon !== 'addon_unavailable') return null;
   const choose = (recipe: JournalItem) => {
@@ -481,11 +484,11 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
       <section className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
         aria-labelledby={eventsId}>
         <SectionTitle id={eventsId}>Seneste hændelser</SectionTitle>
-        {events.map(event => {
-          const recipe = event.recipe;
-          return (
-            <EventRow key={event.key} time={clock(event.at)} title={event.title} detail={event.detail}
-              {...(recipe && rest && cleaning.startable ? {action: (
+        {events.length ? (
+          <EventList more={events.length > limit} onMore={more} rows={events.slice(0, limit).map(event => {
+            const recipe = event.recipe;
+            return {key: event.key, time: clock(event.at), title: event.title, detail: event.detail,
+              ...(recipe && rest && cleaning.startable ? {action: (
                 <Button variant="sekundaer" size={44} className="text-[15px]"
                   isDisabled={!connected || cleaning.blocked} data-recipe={recipe.id}
                   onPress={() => {
@@ -493,9 +496,9 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
                   }}>
                   {draft.recipeId === recipe.id ? 'Valgt' : 'Vælg igen'}
                 </Button>
-              )} : {})} />
-          );
-        })}
+              )} : {})};
+          })} />
+        ) : null}
         {!events.length ? <p className="m-0 text-[15px] text-pv-ink-3">Ingen hændelser at vise endnu.</p> : null}
         {cleaning.journal.addon === 'addon_unavailable' ? (
           <p className="m-0 text-[15px] text-pv-ink-3" data-robot-journal="addon_unavailable">

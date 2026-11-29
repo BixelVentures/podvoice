@@ -334,6 +334,12 @@ async function compare(page, actual, expected) {
     const cutSeats = await car.getByRole('radio').evaluateAll(radios => radios.map(radio => radio.querySelector('span'))
       .filter(span => span && span.scrollWidth > span.clientWidth + 0.5).map(span => span.textContent));
     assert.deepEqual(cutSeats, [], 'seat levels are not ellipsised');
+    // Adgang's stacked surfaces (the owner's 27 Nov ruling): every word stands whole at 1180×820.
+    const cutAccess = await car.locator('[data-tone]').evaluateAll(tiles => tiles.flatMap(tile =>
+      [...tile.querySelectorAll('span')].filter(span => !span.children.length
+        && (span.scrollWidth > span.clientWidth + 0.5 || span.getBoundingClientRect().right
+          > tile.getBoundingClientRect().right + 0.5)).map(span => span.textContent)));
+    assert.deepEqual(cutAccess, [], 'Adgang\'s words are not cut');
     const heroBox = car.getByRole('region', {name: 'Bilens status'});
     const [metrics, art] = await Promise.all([heroBox.locator('dl').boundingBox(),
       heroBox.locator('svg[viewBox="0 0 540 168"]').boundingBox()]);

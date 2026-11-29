@@ -11,29 +11,29 @@
 // shown but disabled. The car's own HA entity is the proof; an answer that never came is »Udfald ukendt · kontrollér bilen.«,
 // never resent. A field the car has not reported is »Ukendt«, never guessed.
 import {useEffect, useId, useRef, useState} from 'react';
+import {commands as appCommands} from '../../lib/ha/commands';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {motion} from 'motion/react';
 import {useShown} from '../../lib/motion/shown';
 import {create, useStore} from 'zustand';
-import {useNow} from '../../lib/hooks/clock';
+import {touchClock, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {updatedLabel, updatedWhen} from '../../lib/format/updated-label';
-import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useEntities, useLink} from '../../lib/ha/transport';
 import {
-  CONFIRM_WINDOW_MS, UNKNOWN_OUTCOME, useVehicleCommands, useVehicleConfirm, useVehicleHistory, useVehicleState,
-  vehicleConfirms, vehicleWishKey,
+  CONFIRM_WINDOW_MS, HISTORY_PAGE, UNKNOWN_OUTCOME, useVehicleCommands, useVehicleConfirm, useVehicleHistory,
+  useVehicleState, vehicleConfirms, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {
-  PendingConfirmation, VehicleAction, VehicleArgs, VehicleData, VehicleHistory, VehicleRow,
+  PendingConfirmation, VehicleAction, VehicleArgs, VehicleData, VehicleRow,
 } from '../../lib/ha/vehicle';
 import {
-  ActionTile, Button, Dialog, EventRow, Fresh, freshText, freshWhen, Hero, HeroBig, HeroCar, HeroMetrics, Notice,
-  SectionTitle, Segment, StatusHero, Stepper, StickyLine, SwitchKey, Widget,
+  AccessGlyph, ActionRow, Button, Dialog, EventList, Fresh, freshText, freshWhen, Hero, HeroBig, HeroCar, HeroMetrics,
+  Notice, SectionTitle, Segment, Spinner, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages, Widget,
 } from '../../ui';
-import type {ActionTone, CarTone, GlyphName, ShownNotice, WidgetState} from '../../ui';
+import type {ActionTone, CarTone, ShownNotice, WidgetState} from '../../ui';
 import {useNav} from '../nav';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {REJECTED_TEXT} from '../ui';
@@ -49,7 +49,6 @@ const PRIOR_NAMES: Record<string, string> = {
 };
 const UNLOCK_TITLE = 'Lås bilen op?';
 const UNLOCK_CONSEQUENCE = 'Bilen låses op. Den låses ikke automatisk igen herfra.';
-const REQUESTED = 'Anmodning modtaget.';
 const LOW_BATTERY_PERCENT = 15;
 const DONE_MS = 3000;
 // How long −/+ waits after the last tap before the temperature is sent (one command for a run of taps).
@@ -334,7 +333,7 @@ export function confirmContent(pending: PendingConfirmation, connected: boolean,
 }
 
 function useFamilyWish(car: VehicleRow, action: VehicleAction) {
-  return useStore(commands.store, state => state.wishes[vehicleWishKey(car.deviceId, action)]);
+  return useStore(appCommands.store, state => state.wishes[vehicleWishKey(car.deviceId, action)]);
 }
 
 function familyNotice(wish: Wish | undefined): ShownNotice | null {
@@ -382,38 +381,87 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
 }
 
 // ---- Adgang ------------------------------------------------------------------------------------------------------
+// Two stacked K-ActionTiles at the card's full width (the owner's 27 Nov ruling): the icon (the lock's shackle and
+// the trunk's hatch move with the state), the name, the observed state and its action. Calm when closed, amber when
+// open, a spinner and »Låser…« while the command is on its way, ✓ when the car shows it, red »Bilen låste ikke« when
+// it did not (never resent), dimmed while the car is offline (»Opdater« in the hero first). A value the car is not
+// reporting now carries its age.
+
+// »Opdateret i går 18.40«: the age of a field while the car is away (offline, a stale read or no link to HA). An
+// asleep car's values cannot change while it sleeps: they carry no age.
+export function accessAge(car: VehicleRow, field: string, connected: boolean, now: number): string {
+  const away = car.connection?.state === 'offline' || car.status === 'stale' || !connected;
+  if (!away) return '';
+  const at = car.fieldObservedAt[field] ?? awayAt(car, now);
+  return typeof at === 'number' ? `Opdateret ${freshWhen(at * 1000, now).join(' ')}` : '';
+}
+
+export interface AccessShown {
+  tone: ActionTone;
+  value: string;
+  detail: string;
+  action: string | null;
+  open: boolean;
+}
+
+export interface AccessWords {
+  open: string;
+  closed: string;
+  opening: string;
+  closing: string;
+  notOpened: string;
+  notClosed: string;
+}
+
+// One tile's words from the observed state and the family's wish.
+export function accessShown({observed, wish, done, offer, age, words}: {
+  // The observed state: true is open (unlocked / trunk open), false closed, null unknown.
+  observed: boolean | null;
+  wish: Wish | undefined;
+  done: boolean;
+  // The action a press offers now (null: none, or the car cannot be reached).
+  offer: string | null;
+  age: string;
+  words: AccessWords;
+}): AccessShown {
+  const word = observed === null ? 'Ukendt' : observed ? words.open : words.closed;
+  const wished = (wish?.value as {action?: VehicleAction; args?: VehicleArgs} | undefined) ?? {};
+  const opening = wished.action === 'unlock' || wished.args?.direction === 'open';
+  if (waiting(wish)) {
+    return {tone: 'busy', value: opening ? words.opening : words.closing, action: null, open: opening,
+      detail: wish?.phase === 'sending' ? 'Sender til bilen' : 'Venter på bilen'};
+  }
+  if (wish?.phase === 'unknown' || wish?.phase === 'rejected') {
+    return {tone: 'error', value: word, detail: opening ? words.notOpened : words.notClosed, action: offer,
+      open: observed === true};
+  }
+  if (done) return {tone: 'done', value: word, detail: 'Bekræftet af bilen', action: null, open: observed === true};
+  return {tone: observed === true ? 'attention' : 'calm', value: word, detail: age, action: offer,
+    open: observed === true};
+}
+
+export const DOOR_WORDS: AccessWords = {open: 'Ulåst', closed: 'Låst', opening: 'Låser op…', closing: 'Låser…',
+  notOpened: 'Bilen låste ikke op', notClosed: 'Bilen låste ikke'};
+export const TRUNK_WORDS: AccessWords = {open: 'Åbent', closed: 'Lukket', opening: 'Åbner…', closing: 'Lukker…',
+  notOpened: 'Bagagerummet åbnede ikke', notClosed: 'Bagagerummet lukkede ikke'};
 
 function DoorTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
-  const {wish, sending, done} = useFeedback(car, 'lock', live, 'locked');
+  const {wish, done} = useFeedback(car, 'lock', live, 'locked');
+  const now = useNow();
   const locked = car.data?.locked;
   const can = (action: VehicleAction) => car.controls.includes(action);
-  let tone: ActionTone = locked === false ? 'attention' : 'calm';
-  let value = locked === true ? 'Låst' : locked === false ? 'Ulåst' : 'Ukendt';
-  let hint = locked === true ? (can('unlock') ? 'Tryk for at låse op' : '')
-    : locked === false ? (can('lock') ? 'Tryk for at låse' : '') : 'Status ukendt';
-  let icon: GlyphName = locked === false ? 'unlock' : 'lock';
-  if (sending) {
-    tone = 'busy';
-    value = sending === 'unlock' ? 'Låser op…' : 'Låser…';
-    hint = REQUESTED;
-    icon = sending === 'unlock' ? 'unlock' : 'lock';
-  } else if (wish?.phase === 'unknown') {
-    tone = 'error';
-    value = 'Ukendt';
-    hint = 'Kontrollér bilen.';
-  } else if (done) {
-    tone = 'done';
-    value = done === 'unlock' ? 'Ulåst' : 'Låst';
-    hint = 'Bekræftet';
-  }
   const action: VehicleAction | null = locked === true && can('unlock') ? 'unlock'
     : locked === false && can('lock') ? 'lock' : null;
+  const enabled = !!action && reachable(car, connected);
+  const shown = accessShown({observed: locked === undefined ? null : !locked, wish, done: !!done,
+    offer: enabled ? (action === 'unlock' ? 'Lås op' : 'Lås') : null,
+    age: accessAge(car, 'locked', connected, now), words: DOOR_WORDS});
   return (
-    <ActionTile label="Døre" value={value} hint={hint} icon={icon} tone={tone} height={196}
-      data-vehicle-action={action ?? undefined}
-      isDisabled={!action || !reachable(car, connected)}
+    <ActionRow label="Døre" value={shown.value} detail={shown.detail} action={shown.action} tone={shown.tone}
+      glyph={<AccessGlyph kind="lock" open={shown.open} />} data-vehicle-action={action ?? undefined}
+      isDisabled={!enabled}
       onPress={() => {
         // Locking is safe and goes at once; unlocking comes back as the integration's confirmation (the dialog).
         if (action) send({car, action});
@@ -424,29 +472,18 @@ function DoorTile({car, connected, live}: {car: VehicleRow; connected: boolean;
 function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
-  const {wish, sending, done} = useFeedback(car, 'rearTrunkToggle', live, 'trunk');
+  const {wish, done} = useFeedback(car, 'rearTrunkToggle', live, 'trunk');
+  const now = useNow();
   const trunk = car.data?.trunk;
   const can = car.controls.includes('rearTrunkToggle') && !!trunk;
-  let tone: ActionTone = trunk === 'open' ? 'attention' : 'calm';
-  let value = trunk === 'open' ? 'Åbent' : trunk === 'closed' ? 'Lukket' : 'Ukendt';
-  let hint = !can ? (trunk ? '' : 'Status ukendt') : trunk === 'open' ? 'Tryk for at lukke' : 'Tryk for at åbne';
-  if (sending) {
-    tone = 'busy';
-    value = 'Bagagerum…';
-    hint = REQUESTED;
-  } else if (wish?.phase === 'unknown') {
-    tone = 'error';
-    value = 'Ukendt';
-    hint = 'Kontrollér bilen.';
-  } else if (done) {
-    tone = 'done';
-    value = trunk === 'open' ? 'Åbent' : 'Lukket';
-    hint = 'Bekræftet';
-  }
+  const enabled = can && reachable(car, connected);
+  const shown = accessShown({observed: trunk === undefined ? null : trunk === 'open', wish, done: !!done,
+    offer: enabled ? (trunk === 'open' ? 'Luk' : 'Åbn') : null,
+    age: accessAge(car, 'trunk', connected, now), words: TRUNK_WORDS});
   return (
-    <ActionTile label="Bagagerum" value={value} hint={hint} icon={trunk === 'open' ? 'trunkOpen' : 'trunk'} tone={tone}
-      height={196} data-vehicle-action={can ? 'rearTrunkToggle' : undefined}
-      isDisabled={!can || !reachable(car, connected)}
+    <ActionRow label="Bagagerum" value={shown.value} detail={shown.detail} action={shown.action} tone={shown.tone}
+      glyph={<AccessGlyph kind="trunk" open={shown.open} />} data-vehicle-action={can ? 'rearTrunkToggle' : undefined}
+      isDisabled={!enabled}
       onPress={() => {
         send({car, action: 'rearTrunkToggle', args: {direction: trunk === 'closed' ? 'open' : 'close'}});
       }} />
@@ -461,11 +498,64 @@ function Access({car, connected, live}: {car: VehicleRow; connected: boolean;
       <div className="flex h-11 items-center">
         <SectionTitle id="vehicle-access-title">Adgang</SectionTitle>
       </div>
-      <div className="grid flex-1 grid-cols-2 items-stretch gap-3">
+      <div className="flex flex-1 flex-col gap-3">
         <DoorTile car={car} connected={connected} live={live} />
         {car.entities.trunk ? <TrunkTile car={car} connected={connected} live={live} /> : null}
       </div>
     </section>
+  );
+}
+
+// ---- »Opdater«: wake the car on the user's tap only ----------------------------------------------------------------
+// A car that sleeps or is away shows what it last reported. »Opdater« presses Tesla Fleet's wake button through the
+// integration (podvoice.vehicle_command »wake«), once per tap; nothing wakes the car by itself. The proof is the car
+// reporting online in the integration's pushed read; then a short »Bilen er vågen«. An explicit refusal or a car that
+// stays away says so honestly; nothing is resent.
+
+export const WAKE_STAYED_AWAY = 'Bilen vågnede ikke';
+const WAKE_STAYED_AWAY_TEXT = 'Viser de sidst kendte værdier · prøv igen om lidt.';
+export const WOKE = 'Bilen er vågen · værdierne er opdateret';
+
+// When each car last woke on »Opdater« (ms epoch): the ok notice stands for WOKE_MS.
+const WOKE_MS = 4000;
+const useWoke = create<Record<string, number>>(() => ({}));
+
+function useWake(car: VehicleRow) {
+  const wish = useFamilyWish(car, 'wake');
+  const online = car.connection?.state === 'online';
+  const woke = useWoke(state => state[car.deviceId] ?? 0);
+  const now = useNow();
+  useRefreshAt(woke ? woke + WOKE_MS : null);
+  useEffect(() => {
+    if (!online || !wish || !waiting(wish)) return;
+    // The integration's read shows the car online: the wake is proven.
+    appCommands.settle(wish.key, true);
+    const at = Date.now();
+    touchClock(at);
+    useWoke.setState({[car.deviceId]: at});
+  }, [online, wish, car.deviceId]);
+  const notice: ShownNotice | null = wish?.phase === 'unknown' && (!wish.reason || wish.reason === 'timeout')
+    ? {id: `${wish.key}:${String(wish.seq)}`, level: 'fejl', title: WAKE_STAYED_AWAY, text: WAKE_STAYED_AWAY_TEXT}
+    : familyNotice(wish) ?? (woke && now < woke + WOKE_MS ? {id: `woke:${String(woke)}`, level: 'ok', title: WOKE}
+      : null);
+  return {wish, notice};
+}
+
+function WakeKey({car, connected, wish}: {car: VehicleRow; connected: boolean; wish: Wish | undefined}) {
+  const send = useVehicleCommands();
+  const pending = waiting(wish);
+  const away = car.connection?.state === 'asleep' || car.connection?.state === 'offline';
+  if (!car.controls.includes('wake') || (!away && !pending)) return null;
+  return (
+    <Button variant="kant" size={44} busy={pending} isDisabled={!connected} data-vehicle-action="wake"
+      aria-label={pending ? 'Vækker bilen' : 'Opdater: væk bilen og hent dens status'}
+      {...(pending ? {} : {icon: 'restart' as const})}
+      onPress={() => {
+        // One explicit tap is one wake; a tap while one is on its way is the user's own new wish.
+        send({car, action: 'wake'});
+      }}>
+      {pending ? <><Spinner size={18} /><span>Vækker bilen…</span></> : 'Opdater'}
+    </Button>
   );
 }
 
@@ -659,18 +749,25 @@ const EVENT_TEXT: Record<string, Record<string, string>> = {
 };
 export const eventText = (field: string, value: string) => EVENT_TEXT[field]?.[value] ?? '';
 
-function History({history}: {history: VehicleHistory | undefined}) {
+function History({car}: {car: VehicleRow}) {
+  const link = useLink();
+  // At most 5 at first; »Vis flere« reads 5 more from the integration. A new visit starts at 5 again.
+  const [limit, more] = useEventPages(HISTORY_PAGE);
+  const read = useVehicleHistory(car.deviceId, link.generation, limit);
+  const history = read.data;
   if (history?.status !== 'observed') return null;
   const rows = history.items
     .map(item => ({...item, text: eventText(item.field, item.value)}))
-    .filter(item => item.text);
+    .filter(item => item.text)
+    .map(item => ({key: `${item.field}-${String(item.at)}`, time: updatedWhen(item.at * 1000), title: item.text}));
   return (
     <section className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
       aria-labelledby="vehicle-history-title">
       <SectionTitle id="vehicle-history-title">Seneste hændelser</SectionTitle>
-      {rows.length ? rows.map(item => (
-        <EventRow key={`${item.field}-${String(item.at)}`} time={updatedWhen(item.at * 1000)} title={item.text} />
-      )) : <p className="m-0 text-[15px] text-pv-ink-3">Ingen hændelser at vise endnu.</p>}
+      {rows.length ? (
+        <EventList rows={rows} more={history.more} loading={read.isPlaceholderData}
+          onMore={more} />
+      ) : <p className="m-0 text-[15px] text-pv-ink-3">Ingen hændelser at vise endnu.</p>}
     </section>
   );
 }
@@ -691,8 +788,8 @@ const TONE: Record<Look, CarTone> = {lader: 'charging', klima: 'climate', parker
 
 // The hero (A-Tesla): the eyebrow is the charge cable, the title what the car is doing, the line under it the range
 // (and the cabin); the battery in mono at the top right; the metrics at its foot only what is relevant to the state.
-function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected: boolean;
-  notice: ShownNotice | null; heroRef: (node: HTMLElement | null) => void}) {
+function Hero458({car, connected, notice, action, heroRef}: {car: VehicleRow; connected: boolean;
+  notice: ShownNotice | null; action: ReactNode; heroRef: (node: HTMLElement | null) => void}) {
   const now = useNow();
   const data = car.data ?? {};
   const look = carLook(car, connected);
@@ -746,7 +843,7 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
       corner={fresh ? <Fresh text={fresh} /> : eyebrow === car.modelName || !car.modelName ? null
         : <span className="text-[15px] font-semibold text-pv-ink-3">{car.modelName}</span>}
       // Black text everywhere (G7 ruling): the live states are carried by the surface and the car, not green ink.
-      title={title} titleTone={look === 'ukendt' ? 'muted' : 'ink'} sub={sub}
+      title={title} titleTone={look === 'ukendt' ? 'muted' : 'ink'} sub={sub} action={action}
       notice={shownNotice}
       big={battery === null ? null : <HeroBig value={String(Math.round(battery))}
         tone={look === 'ukendt' ? 'muted' : 'ink'} />}
@@ -756,8 +853,6 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
 
 function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRow[]; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
-  const link = useLink();
-  const history = useVehicleHistory(car.deviceId, link.generation);
   const lockWish = useFamilyWish(car, 'lock');
   const trunkWish = useFamilyWish(car, 'rearTrunkToggle');
   const send = useVehicleCommands();
@@ -765,7 +860,8 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   const shown = useShown();
   const {heroRef, past, main} = useStickyHero();
   const now = useNow();
-  const notice = familyNotice(lockWish) ?? familyNotice(trunkWish);
+  const wake = useWake(car);
+  const notice = wake.notice ?? familyNotice(lockWish) ?? familyNotice(trunkWish);
   const look = carLook(car, connected);
   const locked = car.data?.locked;
   const door: VehicleAction | null = locked === true && car.controls.includes('unlock') ? 'unlock'
@@ -773,12 +869,13 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   return (
     <>
       <VehicleChoice cars={cars} shown={car.deviceId} />
-      <Hero458 car={car} connected={connected} notice={notice} heroRef={heroRef} />
+      <Hero458 car={car} connected={connected} notice={notice} heroRef={heroRef}
+        action={<WakeKey car={car} connected={connected} wish={wake.wish} />} />
       <div className="grid min-h-[308px] grid-cols-2 gap-4" aria-label="Adgang og klima" role="group">
         <Access car={car} connected={connected} live={live} />
         {car.entities.climate ? <Climate car={car} connected={connected} /> : null}
       </div>
-      <History history={history.data} />
+      <History key={car.deviceId} car={car} />
       <Confirmation car={car} connected={connected} />
       {main ? createPortal(
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-[736px]">

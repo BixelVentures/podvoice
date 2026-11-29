@@ -424,3 +424,13 @@ def test_vehicle_events_are_real_changes_within_a_day_newest_first():
         ("locked", "locked"),
         ("locked", "unlocked"),
     ]
+
+
+def test_vehicle_history_is_read_in_pages_with_a_more_flag():
+    events = [{"at": float(100 - i), "field": "locked", "value": "locked"} for i in range(12)]
+    first = vehicle.history_page(events, 5)
+    assert [e["at"] for e in first["items"]] == [100.0, 99.0, 98.0, 97.0, 96.0]
+    assert first["more"] is True
+    assert vehicle.history_page(events, 10)["more"] is True
+    last = vehicle.history_page(events, 15)
+    assert len(last["items"]) == 12 and last["more"] is False

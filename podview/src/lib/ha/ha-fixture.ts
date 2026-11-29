@@ -128,13 +128,17 @@ export function createFakeHass({
   let subscriptionId = 0;
   const pushTimers = () => {
     for (const {message, push} of fake.subscriptions.values())
-      if (message.type === 'podvoice/timer_subscribe') push(bridgeStatus());
+      if (message.type === 'podvoice/timer_subscribe') push(bridgeStatus(message.endpoint));
   };
-  // The bridge's snapshot: a test's own podvoice.timer_status handler (its rows), else the fake's timers.
-  const bridgeStatus = (): unknown => {
-    const own = handlers.get('podvoice.timer_status')?.({endpoint: 'kokken'}, undefined, true) as
+  // The bridge's snapshot of one endpoint: a test's own podvoice.timer_status handler (its rows), else the fake's
+  // timers (the kitchen's; any other endpoint has none).
+  const bridgeStatus = (endpoint: unknown = 'kokken'): unknown => {
+    const name = typeof endpoint === 'string' ? endpoint : 'kokken';
+    const own = handlers.get('podvoice.timer_status')?.({endpoint: name}, undefined, true) as
       {response?: unknown} | undefined;
-    return own?.response ?? timerStatus();
+    if (own?.response) return own.response;
+    return name === 'kokken' ? timerStatus()
+      : {...timerStatus(), endpoint: name, binding: {}, timers: [], finished: [], recent: []};
   };
   const handlers = new Map<string, FakeHandler>();
   let registries = REGISTRIES;
@@ -318,7 +322,7 @@ export function createFakeHass({
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- the library throws the bare code
     if (!fake.connected) throw 3;
     fake.ws.push(message);
-    if (message.type === 'podvoice/timer_read') return answer(bridgeStatus());
+    if (message.type === 'podvoice/timer_read') return answer(bridgeStatus(message.endpoint));
     if (message.type === 'podvoice/panel_report') return answer({logged: true});
     if (message.type === 'podvoice/panel_heartbeat') return answer({expected_bundle: null, stale: false});
     throw Object.assign(new Error('Unknown command.'), {code: 'unknown_command'});
@@ -331,7 +335,7 @@ export function createFakeHass({
     const id = ++subscriptionId;
     fake.subscriptions.set(id, {message, push});
     if (message.type === 'podvoice/timer_subscribe') setTimeout(() => {
-      push(bridgeStatus());
+      push(bridgeStatus(message.endpoint));
     }, 2);
     else if (typeof message.type === 'string' && fake.subscribers.has(message.type)) {
       const first = fake.subscribers.get(message.type);

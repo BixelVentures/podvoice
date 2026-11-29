@@ -1,3 +1,11 @@
+## 2.1.66
+
+- PodView (integrationen PodVoice 0.1.53):
+  - Tesla, Adgang: Døre og Bagagerum står nu under hinanden i fuld bredde, så ordene har plads. Hver flade viser ikonet, navnet, den målte tilstand (Låst/Ulåst, Åbent/Lukket, Ukendt) og handlingen til højre (»Lås op«, »Lås«, »Åbn«, »Luk«). Mens kommandoen er på vej, drejer en spinner og der står »Låser…«; bilens bekræftelse giver ✓, og gjorde bilen det ikke, står der fx »Bilen låste ikke«. Er bilen offline, er fladerne dæmpede og viser, hvornår værdien sidst blev opdateret. Låsens bøjle og bagklappen bevæger sig med tilstanden.
+  - Tesla, »Opdater«: sover bilen eller er den offline, står en »Opdater«-knap i toppen. Kun et tryk vækker bilen (Tesla Fleets egen væk-knap) og henter dens status; skærmen vækker den aldrig selv. Knappen viser »Vækker bilen…«, derefter »Bilen er vågen« eller ærligt, at den ikke vågnede.
+  - »Seneste hændelser« (Tesla og Robot) viser højst 5 ad gangen; »Vis flere« henter 5 mere og forsvinder, når der ikke er flere. Listen starter forfra, når skærmen åbnes igen.
+  - Timer: der er kun én timer, vægskærmens egen (Talk). Voice PE tilbydes ikke længere som et valg; dens timere vises kun, mens der faktisk kører en timer på den.
+
 ## 2.1.65
 
 - PodView (integrationen PodVoice 0.1.52):

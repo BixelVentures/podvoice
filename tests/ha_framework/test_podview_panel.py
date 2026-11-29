@@ -103,6 +103,7 @@ class PodViewPanelTests(unittest.IsolatedAsyncioTestCase):
                     {
                         "endpoint": item["endpoint"],
                         "name": item["name"],
+                        "kind": item["kind"],
                         "device_id": devices[item["endpoint"]],
                     }
                     for item in self.entry.data["endpoints"]

@@ -16,6 +16,10 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
   The integration issues a single-use confirmation token that
   expires after 15 s and is bound to the user, the car, the action, its arguments, the
   risk revision and the registry identity.
+- »Opdater« (``wake``) presses Tesla Fleet's own wake button, only on the user's explicit tap,
+  never by itself; it goes at once (no confirmation), still one send at a time under the same
+  reservation, and leaves nothing unresolved (waking changes nothing on the car). An accepted
+  wake asks Tesla Fleet's coordinator for a fresh read, so the panel shows what the car says now.
 - Each send is reserved durably (HA Store) before it leaves, and settled after: an
   accepted or unknown send leaves its effects unresolved; a send that never left leaves
   nothing. A reservation found at startup is settled as unknown.
@@ -44,10 +48,15 @@ ROLES = {
     "driverSeat": ("select", "climate_state_seat_heater_left"),
     "passengerSeat": ("select", "climate_state_seat_heater_right"),
     "trunk": ("cover", "vehicle_state_rt"),
+    "wake": ("button", "wake"),
 }
 # The panel's read roles: vehicle_snapshot's, plus the gear (Tesla Fleet registers it disabled; optional: without it
 # the panel never says »Kører«).
-PANEL_ROLES = {**snapshot.ROLES, "shiftState": ("sensor", "drive_state_shift_state")}
+PANEL_ROLES = {
+    **snapshot.ROLES,
+    "shiftState": ("sensor", "drive_state_shift_state"),
+    "wake": ROLES["wake"],
+}
 # Control role -> the read role vehicle_snapshot uses for the same entity.
 READ_ROLE = {"lock": "locked"}
 ACTIONS = {
@@ -61,6 +70,7 @@ ACTIONS = {
     "driverSeatHeat": ("driverSeat", "select", "select_option", "driverSeat", "value"),
     "passengerSeatHeat": ("passengerSeat", "select", "select_option", "passengerSeat", "value"),
     "rearTrunkToggle": ("trunk", "cover", "toggle", "trunk", "actuate"),
+    "wake": ("wake", "button", "press", "wake", "awake"),
 }
 CONFIRM = frozenset({"unlock", "rearTrunkToggle", "climateOn"})
 # The effect families whose earlier unresolved request in another direction asks for an override.
@@ -81,6 +91,7 @@ LABELS = {
     "defrostOff": "Sluk afrimning",
     "driverSeatHeat": "Indstil førersæde",
     "passengerSeatHeat": "Indstil passagersæde",
+    "wake": "Opdater",
 }
 OFFER_SECONDS = 15
 SEND_SECONDS = 50  # Room for HA to wake a sleeping car (the add-on's 45 s plus margin).
@@ -93,6 +104,7 @@ EFFECTS = {
     "passengerSeat": {"off", "low", "medium", "high"},
     "temperature": {str(i / 2) for i in range(101)},
     "trunk": {"actuate"},
+    "wake": {"awake"},
 }
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 
@@ -419,6 +431,8 @@ HISTORY_ROLES = {
 }
 HISTORY_SECONDS = 24 * 3600
 HISTORY_ITEMS = 20
+# The most a page of »Seneste hændelser« may ask for (the panel reads 5 more at a time).
+HISTORY_MAX = 50
 
 
 def history_events(changes: dict, entities: dict, now: float) -> list[dict]:
@@ -444,10 +458,15 @@ def history_events(changes: dict, entities: dict, now: float) -> list[dict]:
                 events.append({"at": at, "field": role, "value": value})
             previous = value
     events.sort(key=lambda event: event["at"], reverse=True)
-    return events[:HISTORY_ITEMS]
+    return events[:HISTORY_MAX]
 
 
-async def history(hass, car: Vehicle) -> dict:
+def history_page(events: list[dict], limit: int) -> dict:
+    """The newest `limit` events and whether there are more (the panel's »Vis flere«)."""
+    return {"status": "observed", "items": events[:limit], "more": len(events) > limit}
+
+
+async def history(hass, car: Vehicle, limit: int = HISTORY_ITEMS) -> dict:
     """The car's recent events from HA's recorder; unavailable without it, never a car read."""
     if "recorder" not in hass.config.components:
         return {"status": "unavailable", "items": []}
@@ -458,7 +477,7 @@ async def history(hass, car: Vehicle) -> dict:
 
     ids = [eid for role, eid in car.entities.items() if role in HISTORY_ROLES]
     if not ids:
-        return {"status": "observed", "items": []}
+        return {"status": "observed", "items": [], "more": False}
     now = time.time()
     start = datetime.now(UTC) - timedelta(seconds=HISTORY_SECONDS)
     try:
@@ -474,7 +493,7 @@ async def history(hass, car: Vehicle) -> dict:
         )
     except Exception:  # The recorder's own failure is an unavailable history, never a guess.
         return {"status": "unavailable", "items": []}
-    return {"status": "observed", "items": history_events(changes, car.entities, now)}
+    return history_page(history_events(changes, car.entities, now), limit)
 
 
 # ---- Last known values: HA's recorder over the last week ---------------------------------------
@@ -1051,13 +1070,29 @@ class VehicleCommands:
             except Exception:
                 settlement, outcome = "unknown", "unknown"
             finally:
+                if op.action == "wake":
+                    # Waking leaves nothing for a later command to meet.
+                    settlement = "no_effect"
                 try:
                     await self.risk.settle(reservation, settlement)
                 except Exception:
                     # Never apparent success when completion persistence failed.
                     outcome = "unknown"
+        if offer.action == "wake" and outcome == "accepted":
+            await _refresh(car)
         return {
             **result,
             "outcome": outcome,
             **({"vehicleError": vehicle_error} if vehicle_error else {}),
         }
+
+
+async def _refresh(car: Vehicle) -> None:
+    """Ask Tesla Fleet's coordinator for a read now that the car is awake; its own failure changes nothing."""
+    request = getattr(getattr(car.vehicle, "coordinator", None), "async_request_refresh", None)
+    if request is None:
+        return
+    try:
+        await request()
+    except Exception:  # The wake itself was accepted; the next poll reads the car anyway.
+        return

@@ -64,8 +64,8 @@ describe('Bil on HA', () => {
     // Parked: the metrics are the access and the climate, never a 0 kW charge.
     expect(within(hero).getByText('adgang')).toBeTruthy();
     expect(hero.textContent).not.toContain('kW');
-    expect(within(view()).getByRole('button', {name: 'Døre: Låst. Tryk for at låse op'})).toBeTruthy();
-    expect(within(view()).getByRole('button', {name: 'Bagagerum: Lukket. Tryk for at åbne'})).toBeTruthy();
+    expect(within(view()).getByRole('button', {name: 'Døre: Låst. Lås op.'})).toBeTruthy();
+    expect(within(view()).getByRole('button', {name: 'Bagagerum: Lukket. Åbn.'})).toBeTruthy();
     expect(within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'}).checked).toBe(false);
   });
 
@@ -86,8 +86,9 @@ describe('Bil on HA', () => {
     expect(commandCalls()).toHaveLength(2);
     expect(commandCalls()[1]?.data).toMatchObject({action: 'unlock', confirmation: '1'.padStart(32, '0'),
       acknowledge_prior_unresolved: false});
-    // The feedback is in the surface itself: busy while it waits, then ✓ »Ulåst · Bekræftet«.
-    expect(within(view()).getByRole('button', {name: 'Døre: Låser op…. Anmodning modtaget.'})).toBeTruthy();
+    // The feedback is in the surface itself: a spinner while it waits, then ✓ »Ulåst · Bekræftet af bilen«.
+    const busy = within(view()).getByRole('button', {name: /^Døre: Låser op…\. (Sender til|Venter på) bilen\.$/});
+    expect(busy.querySelector('[data-spinner]')).toBeTruthy();
     act(() => {
       fake.patch('lock.model_y_lock', 'unlocked');
     });
@@ -100,7 +101,7 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('unlocked');
     });
-    expect(await within(view()).findByRole('button', {name: 'Døre: Ulåst. Bekræftet'})).toBeTruthy();
+    expect(await within(view()).findByRole('button', {name: 'Døre: Ulåst. Bekræftet af bilen.'})).toBeTruthy();
     expect(commandCalls()).toHaveLength(2);
   });
 
@@ -122,7 +123,7 @@ describe('Bil on HA', () => {
     mount(hass => {
       hass.patch('lock.model_y_lock', 'unlocked');
     });
-    await user.click(await within(view()).findByRole('button', {name: 'Døre: Ulåst. Tryk for at låse'}));
+    await user.click(await within(view()).findByRole('button', {name: 'Døre: Ulåst. Lås.'}));
     // Sent at once, once: no dialog.
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(commandCalls()).toHaveLength(1);
@@ -131,7 +132,7 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
     });
-    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bekræftet'})).toBeTruthy();
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bekræftet af bilen.'})).toBeTruthy();
     // Now unlock (confirmed) and lock again: the earlier unlock is unresolved, so lock needs the override.
     await user.click(await within(view()).findByRole('button', {name: /^Døre: Låst/}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
@@ -156,11 +157,92 @@ describe('Bil on HA', () => {
     });
     await user.click(await within(view()).findByRole('button', {name: /^Døre: Låst/}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
-    expect(await within(view()).findByRole('button', {name: 'Døre: Ukendt. Kontrollér bilen.'})).toBeTruthy();
+    // Not done: the surface says the car did not unlock, beside the state it still shows (never resent).
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bilen låste ikke op. Lås op.'}))
+      .toBeTruthy();
     const hero = within(view()).getByRole('region', {name: 'Bilens status'});
     expect(within(hero).getByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
     expect(hero.textContent).toContain('Bilen kunne ikke vækkes.');
     expect(commandCalls()).toHaveLength(2);
+  });
+
+  it('»Opdater« wakes a sleeping car only on the user’s tap: once, a spinner, then the car’s own answer', async () => {
+    const user = userEvent.setup();
+    mount();
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    const key = within(hero).getByRole('button', {name: 'Opdater: væk bilen og hent dens status'});
+    // Opening the screen never wakes the car.
+    expect(commandCalls()).toHaveLength(0);
+    expect(robotVehicleFake(fake).wakes).toBe(0);
+    fake.mode = 'silent';
+    await user.click(key);
+    expect(commandCalls()).toHaveLength(1);
+    expect(commandCalls()[0]?.data).toMatchObject({action: 'wake'});
+    expect(commandCalls()[0]?.data.confirmation).toBeUndefined();
+    expect(await within(hero).findByRole('button', {name: 'Vækker bilen'})).toBeTruthy();
+    // The car reports online in the integration's read: the key goes, and the hero says so once.
+    act(() => {
+      fake.patch('sensor.model_y_fleet_status', 'online');
+    });
+    expect(await within(hero).findByText('Bilen er vågen · værdierne er opdateret')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(hero).queryByRole('button', {name: /^(Opdater|Vækker)/})).toBeNull();
+    });
+    expect(robotVehicleFake(fake).wakes).toBe(1);
+  });
+
+  it('»Opdater« that cannot wake the car says so honestly and is never resent', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'wake_failed'};
+    });
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    await user.click(within(hero).getByRole('button', {name: /^Opdater/}));
+    expect(await within(hero).findByText('Bilen kunne ikke vækkes.')).toBeTruthy();
+    // Still asleep: the key stays for the user's next explicit tap; nothing was resent.
+    expect(within(hero).getByRole('button', {name: /^Opdater/})).toBeTruthy();
+    expect(robotVehicleFake(fake).wakes).toBe(1);
+  });
+
+  it('an awake car has no »Opdater«; an offline car is dimmed in Adgang with its age, »Opdater« first', async () => {
+    mount(hass => {
+      hass.patch('sensor.model_y_fleet_status', 'online');
+    });
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    await within(view()).findByRole('button', {name: /^Døre: Låst/});
+    expect(within(hero).queryByRole('button', {name: /^Opdater/})).toBeNull();
+    act(() => {
+      fake.patch('sensor.model_y_fleet_status', 'offline');
+    });
+    const door = await within(view()).findByRole('button', {name: /^Døre: Låst\. Opdateret /});
+    expect(door.hasAttribute('disabled')).toBe(true);
+    expect(within(hero).getByRole('button', {name: /^Opdater/})).toBeTruthy();
+  });
+
+  it('»Seneste hændelser« shows 5, »Vis flere« reads 5 more from the integration, and hides at the end', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      const at = Date.now() / 1000;
+      robotVehicleFake(hass).history = Array.from({length: 12}, (_, index) => ({
+        at: at - 600 * (index + 1), field: 'locked', value: index % 2 ? 'unlocked' : 'locked'}));
+    });
+    const list = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
+    const rows = () => list.querySelectorAll('[data-event-list] > div').length;
+    await waitFor(() => {
+      expect(rows()).toBe(5);
+    });
+    const limits = () => fake.calls.filter(call => call.service === 'vehicle_history').map(call => call.data.limit);
+    expect(limits()).toEqual([5]);
+    await user.click(within(list).getByRole('button', {name: 'Vis flere'}));
+    await waitFor(() => {
+      expect(rows()).toBe(10);
+    });
+    await user.click(within(list).getByRole('button', {name: 'Vis flere'}));
+    await waitFor(() => {
+      expect(rows()).toBe(12);
+    });
+    expect(within(list).queryByRole('button', {name: 'Vis flere'})).toBeNull();
+    expect(limits()).toEqual([5, 10, 15]);
   });
 
   it('Klima: on is confirmed; then −/+ (one command per run), seats, defrost and off go without a dialog',

@@ -8,6 +8,7 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import type {ReactNode, Ref} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
+import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
@@ -78,6 +79,8 @@ export interface StatusHeroProps {
   titleTone?: HeroTitleTone;
   /** The line under the title (battery, area, time; range and cabin). */
   sub?: string;
+  /** Tesla: a key under the sub line (»Opdater« for a car that sleeps or is away). */
+  action?: ReactNode;
   /** A compact K-Notice in the sub line's place (Robot) or under it (Tesla). */
   notice?: ShownNotice | null;
   /** Tesla's big number at the top right. */
@@ -92,7 +95,7 @@ export interface StatusHeroProps {
 
 /** A domain page's hero (A-Robot, A-Tesla): tinted, its dot art at the right, the state as a big title. */
 export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, title, titleTone = 'ink', sub,
-  notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
+  action, notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
   const slots = hero({variant, size});
   const height = size === 'S' ? 221 : 458;
   const subLine = sub ? <p className={slots.sub()}>{sub}</p> : null;
@@ -118,6 +121,7 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
           <div className="relative z-1 mt-2 flex max-w-[470px] flex-col">
             <h2 className={slots.title({class: TITLE[titleTone]})} aria-live="polite">{title}</h2>
             {subLine}
+            {action ? <div className="mt-4 flex">{action}</div> : null}
           </div>
           {noticeLine}
         </>
@@ -518,5 +522,66 @@ export function EventRow({time, title, detail, action}: {time: string; title: st
       </div>
       {action}
     </div>
+  );
+}
+
+// ---- »Seneste hændelser« (the owner's 27 Nov ruling for every event log) ------------------------------------------
+// At most 5 at first; the kit's »Vis flere« adds 5 at a time and hides when there is nothing more. The list lives in
+// the screen's own ScrollArea (no scroller of its own) and grows in place: the new rows open from height 0 on the
+// smooth spring while they fade in (no popLayout; what was there stays put). Leaving the screen starts it at 5 again.
+
+export const EVENT_PAGE = 5;
+
+/** How many rows a list shows, `step` more per »Vis flere«; back to `step` once its screen is out of sight. */
+export function useEventPages(step = EVENT_PAGE): [number, () => void] {
+  const shown = useShown();
+  const [limit, setLimit] = useState(step);
+  // Out of sight it starts over (decided in render from this render's facts, not in an effect).
+  if (!shown && limit !== step) setLimit(step);
+  return [limit, () => {
+    setLimit(count => count + step);
+  }];
+}
+
+export interface EventItem {
+  key: string;
+  time: string;
+  title: string;
+  detail?: string;
+  action?: ReactNode;
+}
+
+export function EventList({rows, more, onMore, loading = false}: {
+  rows: readonly EventItem[];
+  /** The source has more than these rows. */
+  more: boolean;
+  onMore: () => void;
+  /** The next page is being read (the key shows it; the rows already shown stay). */
+  loading?: boolean;
+}) {
+  const reduced = useReducedMotion() ?? false;
+  return (
+    <>
+      <div className="flex flex-col gap-3.5" data-event-list="">
+        <AnimatePresence initial={false}>
+          {rows.map(row => (
+            <motion.div key={row.key} className="overflow-hidden"
+              initial={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
+              animate={reduced ? {opacity: 1} : {opacity: 1, height: 'auto'}}
+              exit={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
+              transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
+              <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
+                {...(row.action ? {action: row.action} : {})} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+      {more ? (
+        <Button variant="kant" size={44} className="self-start" busy={loading} onPress={onMore}
+          data-event-more="">
+          Vis flere
+        </Button>
+      ) : null}
+    </>
   );
 }

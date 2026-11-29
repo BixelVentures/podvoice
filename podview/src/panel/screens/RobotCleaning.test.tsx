@@ -217,6 +217,32 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     expect(within(await rooms()).getAllByRole('button').map(button => button.textContent)).toEqual(['Kontor']);
   });
 
+  it('Seneste hændelser shows 5 at first; »Vis flere« adds 5 and hides when there is no more', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      const fake = robotVehicleFake(hass);
+      for (let index = 2; index <= 6; index++) {
+        fake.journal.push({id: String(index).repeat(32), source: 'panel',
+          recordedAt: Date.now() / 1000 - 3600 * index, outcome: 'accepted', mapName: 'Stueplan',
+          areaIds: ['stue'], repeat: 1, settings: {}});
+      }
+    });
+    const journal = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
+    const rows = () => journal.querySelectorAll('[data-event-list] > div').length;
+    await waitFor(() => {
+      expect(rows()).toBe(5);
+    });
+    await user.click(within(journal).getByRole('button', {name: 'Vis flere'}));
+    await waitFor(() => {
+      expect(rows()).toBe(10);
+    });
+    await user.click(within(journal).getByRole('button', {name: 'Vis flere'}));
+    await waitFor(() => {
+      expect(rows()).toBeGreaterThan(10);
+    });
+    expect(within(journal).queryByRole('button', {name: 'Vis flere'})).toBeNull();
+  });
+
   it('a refusal from the integration is shown honestly and never resent', async () => {
     const user = userEvent.setup();
     mount(hass => {

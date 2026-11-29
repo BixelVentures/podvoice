@@ -17,6 +17,8 @@ import type {HaTransport} from './transport';
 export const endpointSchema = z.object({
   endpoint: z.string().min(1).max(80),
   name: z.string().max(120),
+  // talk: the wall iPad's own endpoint (THE timer); voice_pe: a Voice PE (custom_components/podvoice/panel.py).
+  kind: z.string().max(16).optional(),
   device_id: z.string().max(128),
 });
 export type TimerEndpoint = z.infer<typeof endpointSchema>;

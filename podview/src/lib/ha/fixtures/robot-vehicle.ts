@@ -79,6 +79,8 @@ export interface RobotVehicleFake {
   vehicleOutcome: null | {outcome: 'rejected' | 'unknown'; reason?: string; vehicleError?: string};
   unresolved: Record<string, string[]>;
   offers: Map<string, Offer>;
+  // How many »Opdater« (wake) commands reached the integration.
+  wakes: number;
 }
 
 export interface FakeJournal {
@@ -134,6 +136,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     vehicleOutcome: null,
     unresolved: {access: [], climate: []},
     offers: new Map(),
+    wakes: 0,
     secondRobot: false,
     secondCar: false,
     journal: [
@@ -458,8 +461,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
             status: ['stale', 'offline'].includes(current(FLEET)?.state ?? '') ? 'stale' : 'observed',
             observedAt: current(FLEET)?.state === 'stale' ? now() - 7200
               : current(FLEET)?.state === 'offline' ? now() - 12.5 * 3600 : now() - 60,
-            entities: {...CAR, batteryPercent: 'sensor.model_y_battery_level'},
-            controls: Object.keys(ACTIONS).sort(),
+            entities: {...CAR, batteryPercent: 'sensor.model_y_battery_level', wake: 'button.model_y_wake'},
+            controls: [...Object.keys(ACTIONS), 'wake'].sort(),
             data: carData(),
             fieldObservedAt: current(FLEET)?.state === 'offline'
               ? {'climate.status': now() - 12.5 * 3600, locked: now() - 11 * 3600, batteryPercent: now() - 11 * 3600}
@@ -480,7 +483,10 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     if (!state.vehicle || !['device-car', 'device-car-2'].includes(String(data.device_id)))
       return {response: {status: 'unknown', items: []}};
     if (state.history === null) return {response: {status: 'unavailable', items: []}};
-    return {response: {status: 'observed', items: [...state.history].sort((a, b) => b.at - a.at)}};
+    // A page: the newest `limit` (the integration's default 20) and whether there are more.
+    const limit = typeof data.limit === 'number' ? data.limit : 20;
+    const items = [...state.history].sort((a, b) => b.at - a.at);
+    return {response: {status: 'observed', items: items.slice(0, limit), more: items.length > limit}};
   });
 
   const remember = (family: string, desired: string) => {
@@ -519,6 +525,14 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     const rejected = (reason: string) => ({
       response: {outcome: 'rejected', reason, retryAllowed: false, physicalResultVerified: false},
     });
+    if (state.vehicle && action === 'wake') {
+      // »Opdater«: Tesla Fleet's wake button, sent at once; the car then reports online (the fleet knob).
+      state.wakes += 1;
+      if (state.vehicleOutcome) return {response: {retryAllowed: false, physicalResultVerified: false,
+        ...state.vehicleOutcome}};
+      effect(FLEET, 'online');
+      return {response: {retryAllowed: false, physicalResultVerified: false, outcome: 'accepted'}};
+    }
     const rule = ACTIONS[action];
     if (!state.vehicle || !rule) return rejected('vehicle_unavailable');
     if (token) {

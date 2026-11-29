@@ -9,7 +9,7 @@ import {bridgeTimers, nextTimerTick} from '../../lib/ha/timers';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
-import {RECENT_MS} from './Timers';
+import {RECENT_MS, theTimer} from './Timers';
 
 const EPOCH = 'e'.repeat(32);
 const status = (secondsLeft: number) => ({
@@ -201,3 +201,67 @@ describe('Timer on the kit', () => {
     });
   });
 });
+
+describe('one timer (the owner: »there should be just 1 timer«)', () => {
+  beforeEach(() => {
+    resetNav();
+    commands.store.setState({wishes: {}});
+  });
+
+  const PE = {endpoint: 'stue', name: 'Voice PE', kind: 'voice_pe', device_id: 'device-stue'};
+  const TALK = {endpoint: 'kokken', name: 'Køkken', kind: 'talk', device_id: 'device-kokken'};
+
+  it('the wall’s Talk endpoint is THE timer, whatever the order; without kinds the first', () => {
+    expect(theTimer([PE, TALK])?.endpoint).toBe('kokken');
+    expect(theTimer([TALK, PE])?.endpoint).toBe('kokken');
+    expect(theTimer([{endpoint: 'a', name: 'A', device_id: ''}])?.endpoint).toBe('a');
+    expect(theTimer([])).toBeNull();
+  });
+
+  function mountTwo(voicePeTimers: boolean) {
+    let own: FakeHass | null = null;
+    own = createFakeHass({confirmMs: 20, onChange: hass => {
+      if (!own || fake !== own) return;
+      act(() => {
+        transport.setHass(hass);
+      });
+    }});
+    fake = own;
+    fake.handle('podvoice.timer_status', data => ({response: data.endpoint === 'stue'
+      ? {...status(240), endpoint: 'stue', timers: voicePeTimers
+        ? [{id: 'te', name: 'Te', seconds_left: 240, state: 'active' as const, duration_seconds: 300}] : []}
+      : {...status(0), timers: []}}));
+    transport.setPanel({...FAKE_PANEL, config: {...FAKE_PANEL.config, endpoints: [PE, TALK]}});
+    transport.setHass(fake.hass);
+    transport.resync();
+    render(
+      <Providers>
+        <Shell />
+      </Providers>,
+    );
+    act(() => {
+      useNav.getState().push('timers');
+    });
+    return within(document.querySelector<HTMLElement>('#timers-view') ?? document.body);
+  }
+
+  it('no endpoint choice; a timer starts on the wall (Talk); an idle Voice PE is not shown', async () => {
+    const user = userEvent.setup();
+    const view = mountTwo(false);
+    await view.findByRole('button', {name: 'Start timer'});
+    expect(view.queryByRole('radiogroup', {name: 'Endepunkt'})).toBeNull();
+    expect(view.queryByRole('region', {name: /Voice PE/})).toBeNull();
+    await user.click(view.getByRole('button', {name: 'Start timer'}));
+    await waitFor(() => {
+      expect(fake.calls.find(call => call.service === 'timer_command_v2')?.data.endpoint).toBe('kokken');
+    });
+  });
+
+  it('a Voice PE shows only while a timer runs on it, under its own name', async () => {
+    const view = mountTwo(true);
+    const pe = await view.findByRole('region', {name: 'Timere på Voice PE'});
+    expect(within(pe).getByRole('article', {name: /^Timer · 4:00/})).toBeTruthy();
+    expect(view.queryByRole('radiogroup', {name: 'Endepunkt'})).toBeNull();
+  });
+});
+
