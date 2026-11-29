@@ -124,8 +124,8 @@ describe('Robot on HA', () => {
     expect(more.getAttribute('aria-expanded')).toBe('true');
     await user.click(await within(view()).findByRole('button', {name: 'Kør til basen'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Kør til basen?'});
-    expect(within(dialog).getByText('Robotten sendes til basen.')).toBeTruthy();
-    expect(dialog.getAttribute('aria-describedby')).toBe(within(dialog).getByText('Robotten sendes til basen.').id);
+    // The question is the whole dialog (owner, 29 Nov: no line that repeats the title).
+    expect(dialog.getAttribute('aria-describedby')).toBeNull();
     await user.click(within(dialog).getByRole('button', {name: 'Behold turen'}));
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -152,7 +152,7 @@ describe('Robot on HA', () => {
     await user.click(await within(view()).findByRole('button', {name: 'Mere'}));
     await user.click(await within(view()).findByRole('button', {name: 'Afslut rengøring'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Afslut rengøringen?'});
-    expect(within(dialog).getByText(/Robotten sendes ikke til basen/)).toBeTruthy();
+    expect(within(dialog).getByText('Robotten bliver, hvor den er.')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', {name: 'Behold turen'}));
     expect(robotCalls()).toHaveLength(0);
   });

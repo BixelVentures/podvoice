@@ -250,10 +250,9 @@ function commandNotice(wish: Wish | undefined): ShownNotice | null {
 }
 
 const CONFIRM = {
-  return: {title: 'Kør til basen?', description: 'Robotten sendes til basen.', cancel: 'Behold turen',
+  return: {title: 'Kør til basen?', description: '', cancel: 'Behold turen',
     confirm: 'Kør til basen', variant: 'primaer'},
-  stop: {title: 'Afslut rengøringen?', description: 'Rengøringen afsluttes. Robotten sendes ikke til basen. Brug ' +
-    'Pause, hvis du vil fortsætte senere.', cancel: 'Behold turen', confirm: 'Afslut rengøring', variant: 'fare'},
+  stop: {title: 'Afslut rengøringen?', description: 'Robotten bliver, hvor den er.', cancel: 'Behold turen', confirm: 'Afslut rengøring', variant: 'fare'},
 } as const;
 
 function RobotView({row, vacuum, robots, link}: {

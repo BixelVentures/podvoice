@@ -255,6 +255,23 @@ async function compare(page, actual, expected) {
       }
     });
     await shoot('vejr-dage');
+    // D and E (owner, 29 Nov): while scrolled, the hairline lies exactly on the topbar's foot and spans the content
+    // column; the screen's scroll indicator runs in its own lane right of the content, never over a card.
+    const lines = await frame.evaluate(() => {
+      const bar = document.querySelector('nav[aria-label="Visning"]').getBoundingClientRect();
+      const screen = document.querySelector('[data-screen=weather]');
+      const divider = screen.querySelector('[data-scroll-divider]');
+      const line = divider.getBoundingClientRect();
+      const content = document.querySelector('#weather-view').getBoundingClientRect();
+      return {barFoot: bar.bottom, top: line.top, left: line.left, right: line.right, shown: getComputedStyle(divider)
+        .opacity, contentLeft: content.left, contentRight: content.right,
+      lane: screen.getBoundingClientRect().right - content.right};
+    });
+    assert.equal(Math.round(lines.top), Math.round(lines.barFoot), 'the hairline lies on the topbar\'s foot');
+    assert.equal(lines.shown, '1', 'the hairline shows while the screen is scrolled');
+    assert.deepEqual([Math.round(lines.left), Math.round(lines.right)],
+      [Math.round(lines.contentLeft), Math.round(lines.contentRight)], 'the hairline spans the content column');
+    assert(lines.lane >= 12, `the scroll indicator has its own lane beside the content (${lines.lane} px)`);
     await back();
     // Timer: the draft, the full-screen alarm, the page's own done state, and running again (»Start igen«; the
     // running timer's chip stays in the topbar for the screens after it).

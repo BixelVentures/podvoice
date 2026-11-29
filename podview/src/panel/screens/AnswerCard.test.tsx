@@ -35,7 +35,7 @@ test('an album cover shows the picture, the caption and Omslag · Spotify, and k
   expect(screen.getByText('Omslag · Spotify')).toBeTruthy();
   fireEvent.error(img);
   expect(img.hidden).toBe(true);
-  expect(screen.getByText('Billedet kunne ikke indlæses. Forklaring og kilde er bevaret.').hidden).toBe(false);
+  expect(screen.getByText('Billedet kunne ikke indlæses.').hidden).toBe(false);
   expect(screen.getByText('Blue')).toBeTruthy();
 });
 

@@ -103,8 +103,7 @@ export function useStartDestination(): string | null {
 function RoomSheet({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) {
   const {room, players, current} = useRoomPlayer();
   return (
-    <Sheet id="room-picker" isOpen={isOpen} onClose={onClose} title="Afspil på"
-      description="Vælg, hvilken højttaler musikken spiller på.">
+    <Sheet id="room-picker" isOpen={isOpen} onClose={onClose} title="Afspil på">
       <SheetBody>
         {current ? <SpeakerChoice from={current} onDone={onClose} onChoose={id => {
           if (room && players.includes(id)) usePlayerChoice.setState(state => ({byRoom: {...state.byRoom, [room.id]: id}}));
@@ -398,7 +397,7 @@ export function RoomPlayer() {
     return (
       <>
         <Player mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Ingen højttaler i rummet" {...failed}
-          status="Home Assistant har ingen PodConnect-højttaler i dette område." />
+          status="Ingen højttaler i rummet." />
         {sheet}
       </>
     );
@@ -424,7 +423,7 @@ export function RoomPlayer() {
     return (
       <>
         <Player mode="offline" picker={picker} aria-label={`${current}: Ikke tilgængelig`}
-          offline={{note: `Home Assistant har ingen tilstand for ${current} lige nu.`, retryLabel: 'Prøv igen',
+          offline={{note: 'Højttaleren svarer ikke lige nu.', retryLabel: 'Prøv igen',
             onRetry: () => {
               transport.resync();
             }}} />
@@ -546,7 +545,7 @@ export function MusicScreen() {
   return (
     <section id="music-view" className="flex h-full min-h-0 flex-1 flex-col" aria-labelledby="music-title">
       <ScreenHeading id="music-title" title="Afspiller"
-        line={current ? `Kø · ${room?.name ?? ''}` : 'Ingen PodConnect-højttalere i Home Assistant'} />
+        line={current ? `Kø · ${room?.name ?? ''}` : 'Ingen højttaler i rummet'} />
       {current ? <Queue entityId={current} room={room?.name ?? ''} /> : null}
     </section>
   );

@@ -1,6 +1,7 @@
 // The panel's one overlay: React Aria Components' ModalOverlay, Modal and Dialog in their single portal, so focus
 // stays in the dialog, the page behind is hidden from assistive technology, and Escape or a tap outside closes it.
-// It fades and scales in and out with motion/react (transform on the quick spring, opacity as a fade). While it
+// Every dialog and sheet is a centred form sheet (iPad, owner 29 Nov): centred both ways over a dimmed stage, it scales
+// and fades in and out on the navigation spring (opacity as a fade; reduced motion: a fade only). While it
 // leaves it is already closed: it takes no taps, holds no focus and leaves the page behind usable. A description
 // under the title describes the dialog (aria-describedby), as an alertdialog's question needs.
 // A dismissable dialog can be pulled down to close, as an iPad sheet: a finger on its surface (not on a control)
@@ -46,7 +47,7 @@ export interface ModalProps {
   /** The dialog's id (a hook for tests and the wall's regression check). */
   id?: string;
   /** `dialog` (Kit-Kontroller: 480 wide, radius 26, a 24/800 title) or `sheet` (A-Skaerm, »Afspil på«: 560 wide,
-   * a 28/800 title and a quieter line under it). */
+   * a 28/800 title and a quieter line under it). Both are centred in the stage. */
   variant?: 'dialog' | 'sheet';
 }
 
@@ -66,12 +67,8 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
   const present = useIsPresent();
   const descriptionId = useId();
   const reduced = useReducedMotion() ?? false;
-  const transition = reduced ? TRANSITION.reduced : {...TRANSITION.quick, opacity: TRANSITION.fade};
+  const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade};
   const pullable = isDismissable && role === 'dialog';
-  // A sheet is an iPad sheet: anchored to the bottom edge, it rises from below on the navigation spring and goes
-  // back down the same way (thrown, with the finger's velocity); it never floats in the middle or drifts as its
-  // content changes height. A dialog appears in place.
-  const sheet = variant === 'sheet';
   const drag = useDragControls();
   // Thrown down by a finger: it leaves downwards with the finger's velocity instead of shrinking in place.
   const [thrown, setThrown] = useState(false);
@@ -90,8 +87,7 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
         if (!open && present) onClose();
       }}
       isDismissable={isDismissable && role === 'dialog'}
-      className={cx('fixed inset-0 z-20 grid bg-pv-scrim',
-        sheet ? 'items-end justify-items-center' : 'place-items-center')}
+      className="fixed inset-0 z-20 grid place-items-center bg-pv-scrim p-6"
       style={{pointerEvents: present ? 'auto' : 'none'}}
       initial={{opacity: 0}}
       animate={{opacity: 1}}
@@ -99,7 +95,8 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
       transition={transition}
     >
       <MotionModal
-        className={cx('max-w-[calc(100vw-48px)] rounded-pv-dialog bg-pv-surface font-pv text-pv-ink outline-none',
+        className={cx('max-h-full max-w-full overflow-y-auto overscroll-contain rounded-pv-dialog bg-pv-surface',
+          'font-pv text-pv-ink outline-none',
           'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55)]', SURFACE[variant],
           pullable && 'touch-none', className)}
         initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}}
@@ -189,8 +186,8 @@ export interface SheetProps extends Omit<ModalProps, 'variant' | 'action' | 'rol
   closeLabel?: string;
 }
 
-/** A sheet over the page (A-Skaerm, »Afspil på«, the sticky line's »Mere ▾«): 560 wide, a 28/800 title with a quiet
- * line under it, a round 44 close key, and pull down to close. */
+/** A sheet over the page (A-Skaerm, »Afspil på«, the sticky line's »Mere ▾«): a centred form sheet 560 wide, a 28/800
+ * title (a quiet line under it only for a state), a round 44 close key; a tap outside or a pull down closes it. */
 export function Sheet({closeLabel = 'Luk', onClose, ...props}: SheetProps) {
   return (
     <Modal {...props} onClose={onClose} variant="sheet"

@@ -19,7 +19,7 @@ import type {Key} from 'react-aria-components';
  *  own surface still pulls it down). */
 export function SheetBody({children}: {children: ReactNode}) {
   return (
-    <ScrollArea className="-mx-1 flex max-h-[min(600px,calc(100vh-200px))] touch-pan-y flex-col gap-pv-s3 px-1"
+    <ScrollArea className="-ml-1 flex max-h-[min(600px,calc(100vh-200px))] touch-pan-y flex-col gap-pv-s3 pl-1"
       data-no-drag="">
       {children}
     </ScrollArea>

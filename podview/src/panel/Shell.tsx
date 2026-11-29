@@ -17,7 +17,7 @@ import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack, useScreenScroll} from './stack';
+import {ScreenStack} from './stack';
 import {SvarPresenter} from './svar-present';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
@@ -115,7 +115,6 @@ function TopBar() {
   // The Svar key shows the voice's phase (the add-on's sensor) and an unread answer (Kit-SvarKnap).
   const pill = useSvarPill();
   const link = useLinkState();
-  const scrolled = useScreenScroll(state => !!state.scrolled[screen]);
   return (
     <>
     <Topbar
@@ -123,7 +122,6 @@ function TopBar() {
       className="relative z-[3] -mx-6 mt-4 shrink-0 shadow-[0_-40px_0_0_var(--color-pv-topbar)]"
       heading={title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}`}
-      scrolled={scrolled}
       direction={direction}
       onClock={() => {
         setSettings(true);
@@ -321,17 +319,18 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       <motion.div className="flex min-h-0 flex-1 flex-col"
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
         <TopBar />
-        {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar and 24 above the bottom.
-            The screens' stack spans the whole width; a screen with the player keeps to the 736 column, one without
-            it (FULL_WIDTH) takes all 1132, and the player steps aside while it is shown. */}
-        <main className="relative flex min-h-0 flex-1 flex-col pt-4 pb-6" aria-label="PodView">
+        {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar (the screen's own first
+            spacer, stack.tsx) and 24 above the bottom. The screens' stack spans the whole width; a screen with the
+            player keeps to the 736 column, one without it (FULL_WIDTH) takes all 1132, and the player steps aside
+            while it is shown. */}
+        <main className="relative flex min-h-0 flex-1 flex-col pb-6" aria-label="PodView">
           <ScreenStack
             mounted={mounted}
             wide={id => !withPlayer(id)}
             render={id => {
               const Screen = SCREENS[id];
               return (
-                <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-full')}>
+                <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
                   <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
                     <Screen />
                   </ScreenBoundary>

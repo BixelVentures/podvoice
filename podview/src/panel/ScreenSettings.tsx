@@ -24,13 +24,11 @@ import {useRoom} from './room';
 import {useScreenSettings} from './screen-settings';
 import {Notice, wishNotice} from './ui';
 
-export const KIOSK_TEXT = 'iPad · styres via Home Assistant-appens kiosktilstand.';
-export const NO_KIOSK_TEXT = 'Lysstyrken styres af Home Assistant-appens kiosktilstand, som ikke er slået til på ' +
-  'nogen skærm.';
+export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
 export const KIOSK_OFF_NOTE = 'Slå kiosktilstand til i Home Assistant-appen på væggen for at styre lysstyrken herfra.';
 export const DIM_KIOSK_TEXT = (night: number) =>
-  `Kl. 21–7 dæmpes skærmen til ${String(night)} % fra Home Assistant, og Ro bliver natskærm.`;
-export const DIM_NO_KIOSK_TEXT = 'Uden kiosktilstand dæmpes skærmen ikke; kun Ro bliver natskærm kl. 21–7.';
+  `Kl. 21–7 · ${String(night)} % og natskærm`;
+export const DIM_NO_KIOSK_TEXT = 'Kl. 21–7 · natskærm';
 export const NO_ALBUM_TEXT = 'Intet delt album. Sæt linket under PodVoice › Konfigurer i Home Assistant.';
 
 // Fotoalbum: the shared album's name, »N billeder · opdateret hh.mm« and »Hent nu«. While a fetch runs the key waits
@@ -195,7 +193,7 @@ export function ScreenSettings({isOpen, onClose}: {isOpen: boolean; onClose: () 
   const kiosk = !!device && !!hass?.states[device.brightness];
   return (
     <Sheet id="screen-settings" isOpen={isOpen} onClose={onClose} title="Skærm og enhed"
-      description={kiosk ? KIOSK_TEXT : NO_KIOSK_TEXT}>
+      {...(kiosk ? {} : {description: NO_KIOSK_TEXT})}>
       <Content />
     </Sheet>
   );
