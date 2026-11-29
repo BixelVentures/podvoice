@@ -1,3 +1,10 @@
+## 2.1.64
+
+- PodView (integrationen PodVoice 0.1.51):
+  - Vejr: AI-rådet står nu som sin egen blok under »Højst · Lavest« med luft over og under, og det skubber timerne ned i stedet for at lægge sig over linjen. Det gælder både én og to linjer og fejlteksten. »AI«-mærket står til sidst efter det sidste ord og følger altid med det ord.
+  - Hjem: Vejr-kortet har ikke længere et tomt hul under »Højst · lavest«. Vejret og dagens højeste og laveste står nederst over timerne, ligesom på de andre kort.
+  - Svar: listen med tidligere svar er ét hvidt kort med tættere, hvide rækker, og den ruller for sig selv. En samtale med flere svar vises som en stak af hele kort med det nyeste øverst, så et vejrkort eller et musikkort beholder sit eget billede. Rækken viser fx »Musik · 3 svar«, og et tryk åbner det svar.
+
 ## 2.1.63
 
 - PodView (integrationen PodVoice 0.1.50):
