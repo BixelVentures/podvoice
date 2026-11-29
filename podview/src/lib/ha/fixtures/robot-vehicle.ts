@@ -409,7 +409,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
       batteryPercent: 71,
       rangeKm: 320.4,
       ...(lock === 'locked' || lock === 'unlocked' ? {locked: lock === 'locked'} : {}),
-      ...(trunk === 'open' || trunk === 'closed' ? {trunk} : {}),
+      // Offline after a Tesla Fleet reload the cover renders the missing rt as open: the integration has no trunk.
+      ...((trunk === 'open' || trunk === 'closed') && current(FLEET)?.state !== 'offline' ? {trunk} : {}),
       charging: current(CHARGE)?.state === 'charging'
         ? {status: 'charging', powerKw: 11, endsAt: now() + 2 * 3600}
         : {status: current(CHARGE)?.state ?? 'disconnected'},
@@ -452,13 +453,21 @@ export function installRobotVehicleFake(fake: FakeHass): void {
             deviceId: 'device-car',
             name: 'Model Y',
             modelName: 'Model Y',
-            status: current(FLEET)?.state === 'stale' ? 'stale' : 'observed',
-            observedAt: current(FLEET)?.state === 'stale' ? now() - 7200 : now() - 60,
+            // The fleet knob: 'stale' (an old read), 'offline' (away for 11 h, the climate seen 1,5 h before that),
+            // 'online', else asleep.
+            status: ['stale', 'offline'].includes(current(FLEET)?.state ?? '') ? 'stale' : 'observed',
+            observedAt: current(FLEET)?.state === 'stale' ? now() - 7200
+              : current(FLEET)?.state === 'offline' ? now() - 12.5 * 3600 : now() - 60,
             entities: {...CAR, batteryPercent: 'sensor.model_y_battery_level'},
             controls: Object.keys(ACTIONS).sort(),
             data: carData(),
-            fieldObservedAt: {},
-            connection: {state: 'asleep', since: null},
+            fieldObservedAt: current(FLEET)?.state === 'offline'
+              ? {'climate.status': now() - 12.5 * 3600, locked: now() - 11 * 3600, batteryPercent: now() - 11 * 3600}
+              : {},
+            connection: current(FLEET)?.state === 'offline' ? {state: 'offline', since: now() - 11 * 3600}
+              // A car whose climate runs or that charges is awake (Tesla sleeps only when neither does).
+              : {state: current(FLEET)?.state === 'online' || current(CAR.climate)?.state === 'heat_cool'
+                || current(CHARGE)?.state === 'charging' ? 'online' : 'asleep', since: null},
             temperatureRange: {min: 15, max: 28, step: 0.5},
             risk: {revision: 0, unresolved: state.unresolved, pending: false},
           },
