@@ -5,7 +5,7 @@
 // recipe domain's tokens. Texts come from the screen; nothing here invents a state.
 import {animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform} from 'motion/react';
 import type {MotionValue, PanInfo} from 'motion/react';
-import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
 import {Button as AriaButton, ToggleButton as AriaToggleButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
@@ -182,7 +182,17 @@ export function RecipeCard({title, meta, image, publisher, active = false, onPre
         ) : null}
       </span>
       <span className="line-clamp-2 h-11 shrink-0 text-lg leading-[22px] font-extrabold">{title}</span>
-      {meta ? <span className="mt-auto text-[15px] leading-5 text-pv-ink-3">{meta}</span> : null}
+      {meta ? (
+        // A fact is never broken inside itself: a line too short for both breaks between them.
+        <span className="mt-auto text-[15px] leading-5 text-pv-ink-3">
+          {meta.split(' · ').map((fact, index) => (
+            <Fragment key={fact}>
+              {index ? ' · ' : null}
+              <span className="whitespace-nowrap">{fact}</span>
+            </Fragment>
+          ))}
+        </span>
+      ) : null}
     </AriaButton>
   );
 }

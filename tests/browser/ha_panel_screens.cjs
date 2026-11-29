@@ -447,7 +447,7 @@ async function compare(page, actual, expected) {
     await recipes.getByRole('button', {name: 'Udforsk'}).tap();
     await recipes.getByRole('group', {name: 'Udforsk opskrifter'}).waitFor();
     await shoot('opskrifter-udforsk');
-    await recipes.getByRole('radio', {name: 'Katalog'}).tap();
+    await recipes.getByRole('button', {name: 'Katalog'}).tap();
     await recipes.getByRole('list', {name: 'Alle opskrifter'}).waitFor();
     await back();
     await home();

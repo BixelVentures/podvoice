@@ -13,17 +13,17 @@ import {Card} from '../surfaces';
 const noop = () => undefined;
 
 const COVERS = [
-  ['Burgerboller', 'Brød og bagværk', '15 stk. · 2–3 timer hævning'],
-  ['Chokoladegranola', 'Morgenmad', '1 stort glas · 20–30 min. bagetid'],
-  ['Hjemmelavede müslibarer', 'Madpakker', 'Ca. 15 stk. · 1 time i alt'],
+  ['Burgerboller', 'Brød og bagværk', '15 stk. · 2–3 t hævning'],
+  ['Chokoladegranola', 'Morgenmad', '1 stort glas · 20–30 min bagetid'],
+  ['Hjemmelavede müslibarer', 'Madpakker', 'Ca. 15 stk. · 1 t i alt'],
   ['Koldhævede hytteostboller', 'Brød og bagværk', '15 stk. · hæver natten over'],
-  ['Kylling i karry', 'Aftensmad', '4 personer · 45 min. i alt'],
-  ['Pizzaboller med hytteost', 'Madpakker', '8–10 stk. · 35 min. i alt'],
-  ['Protein bagels med hytteost', 'Brød og bagværk', '4 bagels · ingen hævetid'],
-  ['Scones med hytteost og blåbær', 'Brød og bagværk', '9 stk. · 30 min. i alt'],
-  ['Nem chokoladekage i bradepande', 'Desserter', '1 kage · 120 min.'],
+  ['Kylling i karry', 'Aftensmad', '4 pers. · 45 min i alt'],
+  ['Pizzaboller med hytteost', 'Madpakker', '8–10 stk. · 35 min i alt'],
+  ['Protein bagels med hytteost', 'Brød og bagværk', '4 bagels · 25–30 min bagetid'],
+  ['Scones med hytteost og blåbær', 'Brød og bagværk', '9 stk. · 30 min i alt'],
+  ['Nem chokoladekage i bradepande', 'Desserter', '1 kage · 2 t i alt'],
 ].map(([title = '', kicker = '', meta = ''], index) => ({id: title, title, kicker, meta,
-  badge: index === 0 ? 'I gang · trin 2 af 5' : null}));
+  badge: index === 0 ? 'I gang · trin 2/5' : null}));
 
 export function RecipeGallery() {
   const [cover, setCover] = useState(0);

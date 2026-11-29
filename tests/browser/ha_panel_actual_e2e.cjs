@@ -397,13 +397,29 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const recipes=panel.locator('#recipes-view');
  assert.equal(await recipes.getByRole('list',{name:'Alle opskrifter'}).getByRole('button').count(),8,
   'the catalogue in the first frame');
+ // Udforsk: the view key stays anchored at the right; »Katalog« slides in to its left, never moving it.
+ const udforsk=recipes.getByRole('button',{name:'Udforsk'});
+ const rightEdge=async()=>{const box=await udforsk.boundingBox();return Math.round(box.x+box.width);};
+ const anchored=await rightEdge();
+ await udforsk.tap();
+ const katalogKey=recipes.getByRole('button',{name:'Katalog'});
+ await katalogKey.waitFor();
+ await page.waitForTimeout(700);
+ assert.equal(await rightEdge(),anchored,'Udforsk keeps its right edge');
+ const katalogBox=await katalogKey.boundingBox();
+ assert.ok(katalogBox.x+katalogBox.width<anchored-80,'Katalog stands to the left of Udforsk');
+ await katalogKey.tap();
+ await recipes.getByRole('list',{name:'Alle opskrifter'}).waitFor();
+ // The catalogue is in the screen's ScrollArea: its press look waits 100 ms and a scroll never presses (tap.ts).
+ assert.ok(await recipes.getByRole('button',{name:/^Burgerboller/}).evaluate(node=>!!node.closest('[data-pv-scroll]')),
+  'the recipe cards sit in a ScrollArea');
  await transition('Opskrift (cold)',recipes.getByRole('button',{name:/^Burgerboller/}),false,{hold:true});
  const recipe=panel.locator('#recipe-view');
  await recipe.getByRole('button',{name:'Start opskrift'}).tap();
- await recipe.getByText('Trin 1 af 5 · af Meyers').waitFor({timeout:300});
+ await recipe.getByText('Trin 1 af 5',{exact:true}).waitFor({timeout:300});
  // A step is marked done by a tap on its circle (A-Opskrift).
  await recipe.getByRole('button',{name:'Markér trin 1 færdigt'}).tap();
- await recipe.getByText('Trin 2 af 5 · af Meyers').waitFor({timeout:300});
+ await recipe.getByText('Trin 2 af 5',{exact:true}).waitFor({timeout:300});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await recipes.getByRole('button',{name:/^Fortsæt Burgerboller, Trin 2 af 5/}).tap();
  // Every step done, »Afslut opskrift« ends it.
