@@ -430,13 +430,12 @@ function RollingValue({value, text}: {value: number | null; text: string}) {
   const from = reduced ? 0 : shown.up ? 18 : -18;
   return (
     <AnimatePresence initial={false} custom={from}>
-      <motion.span key={text} className="absolute inset-0 block" custom={from}
+      <motion.span key={text} data-value={text} className="absolute inset-0 block before:content-[attr(data-value)]"
+        custom={from}
         variants={{enter: (y: number) => ({y, opacity: 0}), shown: {y: 0, opacity: 1},
           leave: (y: number) => ({y: -y, opacity: 0})}}
         initial="enter" animate="shown" exit="leave"
-        transition={reduced ? TRANSITION.reduced : {...TRANSITION.quick, opacity: TRANSITION.fade}}>
-        {text}
-      </motion.span>
+        transition={reduced ? TRANSITION.reduced : {...TRANSITION.quick, opacity: TRANSITION.fade}} />
     </AnimatePresence>
   );
 }
@@ -471,7 +470,10 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
     <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
       <AriaButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
         onPress={tapOnly(onDecrement)}>−</AriaButton>
-      <span aria-live="polite" className={cx('relative block h-9 overflow-hidden text-center',
+      {/* The value as text, announced; the rolling numbers draw it (their own text is a pseudo-element, so while
+          one leaves and the next comes the value still reads once). */}
+      <span aria-live="polite" className="sr-only">{text}</span>
+      <span aria-hidden="true" className={cx('relative block h-9 overflow-hidden text-center',
         'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]', muted ? 'text-pv-ink-3' : 'text-pv-ink',
         isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
