@@ -176,8 +176,8 @@ function Advice({advice}: {advice: WeatherAdvice}) {
             // never wraps alone onto a line of its own: it travels with that word.
             <span className="whitespace-nowrap">
               {'\u2060'}
-              <span aria-hidden="true" data-weather="ai" className={'ml-2.5 inline-flex h-5 -translate-y-px ' +
-                'rounded-pv-pill bg-pv-surface px-2 align-middle text-[15px] leading-5 font-semibold ' +
+              <span aria-hidden="true" data-weather="ai" className={'mt-0.5 ml-2.5 inline-flex h-5 ' +
+                'rounded-pv-pill bg-pv-surface px-2 align-top text-[15px] leading-5 font-semibold ' +
                 'text-pv-weather-ink'}>AI</span>
             </span>
           ) : null}
@@ -198,11 +198,12 @@ export function WeatherHero(props: WeatherHeroProps) {
       data-weather-tone={tone}
     >
       <WeatherArt tone={tone} faded={unknown} />
-      <div className="relative flex items-center justify-between">
+      <div className="relative flex h-[22px] items-center justify-between">
         <h1 id={placeId} className="m-0 text-[17px] leading-[normal] font-semibold text-pv-weather-line">{place}</h1>
         {fresh ? <Fresh text={fresh} solid /> : null}
       </div>
-      <span className={cx('relative mt-2 text-[150px] leading-[.85] font-medium tracking-[-0.065em]',
+      {/* 128 high (150 × .85, rounded): the hero grows with its advice, and on whole pixels. */}
+      <span className={cx('relative mt-2 h-32 text-[150px] leading-[.85] font-medium tracking-[-0.065em]',
         unknown ? 'text-pv-ink-3' : 'text-pv-weather-deep')} data-weather="temperature">{big}</span>
       <span className="relative mt-6 text-[26px] leading-8 font-extrabold" data-weather="condition">{line}</span>
       <span className="relative mt-2 text-[17px] leading-6 text-pv-weather-line" data-weather="range">{sub}</span>
