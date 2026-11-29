@@ -11,7 +11,8 @@ device is in kiosk mode, it also remembers that device as the wall the schedule 
 
 With Automatisk dæmpning on, a time listener dims the wall at 21:00 (Home Assistant's time zone) to
 ``NIGHT_BRIGHTNESS`` with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` and restores the day level at
-07:00. It is idempotent: the applied phase is stored, so a restart, the 5-minute check or a second listener never
+07:00. A level set with the slider while the wall is dimmed lasts until 07:00 and is not the day level. It is
+idempotent: the applied phase is stored, so a restart, the 5-minute check or a second listener never
 sends it twice, and a failed send is tried again at the next check. Without kiosk mode nothing is sent; only Ro's
 night screen changes (Rest.tsx).
 """
@@ -226,6 +227,12 @@ class WallScreen:
                 self.applied = "day"
             await self._async_save()
 
+    def remember_day_level(self, level: int) -> None:
+        """The slider's level is the day level 07:00 restores; one set while dimmed is for the night only."""
+        if self.auto_dim and self.applied == "night":
+            return
+        self.day_brightness = level
+
     def answer(self, device: dict | None) -> dict:
         kiosk = device is not None and _kiosk_on(self.hass, device)
         return {
@@ -266,7 +273,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         if "auto_dim" in call.data:
             screen.auto_dim = call.data["auto_dim"]
         if "day_brightness" in call.data:
-            screen.day_brightness = call.data["day_brightness"]
+            screen.remember_day_level(call.data["day_brightness"])
         await screen._async_save()
         if "auto_dim" in call.data:
             hass.async_create_task(screen.async_reconcile(), "PodView wall dimming")

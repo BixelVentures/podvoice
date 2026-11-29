@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
-import {photoAlbum} from '../lib/ha/fixtures/photos';
+import {albumAnswer, photoAlbum} from '../lib/ha/fixtures/photos';
 import {WALL, wallSettings} from '../lib/ha/fixtures/wall';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
@@ -37,6 +37,14 @@ const openSheet = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', {name: /Skærm og enhed$/}));
   return screen.findByRole('dialog', {name: 'Skærm og enhed'});
 };
+// »Om skærmen« is a fold, closed when the sheet opens (owner, 27 Nov).
+const openAbout = async (user: ReturnType<typeof userEvent.setup>, sheet: HTMLElement) => {
+  const fold = within(sheet).getByRole('button', {name: 'Om skærmen'});
+  expect(fold.getAttribute('aria-expanded')).toBe('false');
+  expect(within(sheet).queryByText('Version')).toBeNull();
+  await user.click(fold);
+  return within(sheet).findByRole('group', {name: 'Om skærmen'});
+};
 
 describe('Skærm og enhed (A-Skaerm)', () => {
   beforeEach(() => {
@@ -55,6 +63,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     const slider = within(sheet).getByRole('slider', {name: 'Lysstyrke'});
     expect((slider as HTMLInputElement).value).toBe('70');
     expect(within(sheet).getByText('70 %')).toBeTruthy();
+    await openAbout(user, sheet);
     // The canvas's rows: Wi-Fi, the device and the room; no »Denne skærm« section.
     expect(within(sheet).getByText('Hjemme')).toBeTruthy();
     expect(within(sheet).getByText('iPad Air · Køkken-iPad')).toBeTruthy();
@@ -85,17 +94,16 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     });
   });
 
-  it('without kiosk mode the brightness is shown as unavailable, never faked', async () => {
+  it('without kiosk mode there is no brightness slider, only how to get one; nothing is faked', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
       fake.patch(WALL.kiosk, 'off');
     });
     const sheet = await openSheet(user);
-    const slider = within(sheet).getByRole('slider', {name: 'Lysstyrke'});
-    expect(slider.hasAttribute('disabled')).toBe(true);
+    // Only what the panel can really control is shown (owner, 27 Nov).
+    expect(within(sheet).queryByRole('slider', {name: 'Lysstyrke'})).toBeNull();
     expect(within(sheet).getByText(KIOSK_OFF_NOTE)).toBeTruthy();
-    await user.keyboard('{ArrowRight}');
     expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
   });
 
@@ -108,11 +116,14 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(findWallDevices(fake.hass)).toEqual([]);
     const sheet = await openSheet(user);
     expect(within(sheet).getByText(NO_KIOSK_TEXT)).toBeTruthy();
-    // Wi-Fi and the device are not known (once the integration has answered again); the room still is.
+    expect(within(sheet).queryByRole('slider', {name: 'Lysstyrke'})).toBeNull();
+    await openAbout(user, sheet);
+    // The device is not known (once the integration has answered again); the room still is. A Wi-Fi the Companion
+    // app does not report has no row at all (owner, 27 Nov: real or hidden).
     await waitFor(() => {
-      expect(within(sheet).getAllByText('Ikke oplyst')).toHaveLength(2);
+      expect(within(sheet).getAllByText('Ikke oplyst')).toHaveLength(1);
     });
-    expect(within(sheet).getByText('—')).toBeTruthy();
+    expect(within(sheet).queryByText('Wi-Fi')).toBeNull();
   });
 
   it('automatic dimming is on by default; off, Ro keeps its day look at night', async () => {
@@ -133,6 +144,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
+    await openAbout(user, sheet);
     expect(within(sheet).getByText('Forbundet')).toBeTruthy();
     act(() => {
       fake.setConnected(false);
@@ -163,6 +175,61 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       expect(row.textContent).toContain('5 billeder · opdateret');
     });
     expect(fake.calls.filter(call => call.service === 'photos_refresh')).toHaveLength(1);
+    expect(within(row).getByText('1 nyt billede')).toBeTruthy();
+  });
+
+  it('»Hent nu« is honest: »Henter …« with the key waiting, then »N nye«, »Ingen nye« or the error', async () => {
+    const user = userEvent.setup();
+    mount();
+    // The integration's answer is held until the test lets it go.
+    const handler = fake.handlerOf('podvoice.photos_refresh');
+    let release: () => void = () => undefined;
+    fake.handle('podvoice.photos_refresh', (...args) => new Promise(resolve => {
+      release = () => {
+        resolve(handler?.(...args));
+      };
+    }));
+    const sheet = await openSheet(user);
+    const row = await waitFor(() => {
+      const found = sheet.querySelector<HTMLElement>('[data-photo-album]');
+      if (!found?.textContent.includes('4 billeder')) throw new Error('no album yet');
+      return found;
+    });
+    const key = () => within(row).getByRole('button', {name: 'Hent nu'});
+    photoAlbum.add('A-5');
+    photoAlbum.add('A-6');
+    await user.click(key());
+    expect(await within(row).findByText('Henter …')).toBeTruthy();
+    expect(key().hasAttribute('data-disabled')).toBe(true);
+    act(() => {
+      release();
+    });
+    expect(await within(row).findByText('2 nye billeder')).toBeTruthy();
+    // The key is ready again at once (a photo added a moment later is fetched by the next tap).
+    expect(fake.calls.filter(call => call.service === 'photos_refresh')).toHaveLength(1);
+    expect(key().hasAttribute('data-disabled')).toBe(false);
+    await user.click(key());
+    await waitFor(() => {
+      expect(fake.calls.filter(call => call.service === 'photos_refresh')).toHaveLength(2);
+    });
+    act(() => {
+      release();
+    });
+    expect(await within(row).findByText('Ingen nye billeder')).toBeTruthy();
+    // iCloud refuses: its own words, not »Ingen nye«.
+    fake.handle('podvoice.photos_refresh', () => {
+      photoAlbum.error = 'offline';
+      return {response: albumAnswer()};
+    });
+    await user.click(key());
+    expect(await within(row).findByText(/Ingen forbindelse til iCloud/)).toBeTruthy();
+    expect(within(row).queryByText('Ingen nye billeder')).toBeNull();
+    // Home Assistant does not answer at all.
+    fake.handle('podvoice.photos_refresh', () => {
+      throw new Error('refused');
+    });
+    await user.click(key());
+    expect(await within(row).findByText('Kunne ikke hente billeder. Prøv igen.')).toBeTruthy();
   });
 
   it('Fotoalbum without a link says where to set it, and has no »Hent nu«', async () => {
@@ -217,6 +284,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     });
     expect(findWallDevices(fake.hass)[0]?.slug).toBe('anna_iphone');
     const sheet = await openSheet(user);
+    await openAbout(user, sheet);
     await waitFor(() => {
       expect(within(sheet).getByText('iPad Air · Køkken-iPad')).toBeTruthy();
     });

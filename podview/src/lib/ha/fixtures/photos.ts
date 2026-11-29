@@ -1,8 +1,13 @@
 // Ro's shared album as the PodVoice integration answers it (installed by createFakeHass): `podvoice.photos` lists
 // the cached photos newest first with signed URLs to /api/podvoice/photos/<id>, and `podvoice.photos_refresh` reads
 // the album at once (»Hent nu«). `photoAlbum` is the lever: `configured: false` is no link set, `add()` is a photo
-// added to the album, `error` the last poll's error code.
+// added to the album (in iCloud: the integration has it after its next poll), `poll()` is the integration's own poll
+// finding it (sensor.podview_fotoalbum's `revision` changes: the push), `error` the last poll's error code.
 import type {FakeHass} from '../ha-fixture';
+
+const ALBUM_SENSOR_ID = 'sensor.podview_fotoalbum';
+let current: FakeHass | null = null;
+const revisionOf = () => photoAlbum.photos.map(photo => photo.id).sort().join(',');
 
 export interface FakePhoto {
   id: string;
@@ -30,6 +35,10 @@ export const photoAlbum = {
       height: index === 1 ? 2048 : 1536,
       added: START + index * 3_600_000,
     }));
+  },
+  poll() {
+    this.syncedAt = Date.now();
+    current?.patch(ALBUM_SENSOR_ID, String(this.photos.length), {revision: revisionOf()});
   },
   add(id: string, portrait = false) {
     const newest = Math.max(START, ...this.photos.map(photo => photo.added));
@@ -59,10 +68,13 @@ export function albumAnswer() {
 }
 
 export function installPhotosFake(fake: FakeHass): void {
+  current = fake;
+  fake.addEntities([{entity_id: ALBUM_SENSOR_ID, state: String(photoAlbum.photos.length),
+    attributes: {album: photoAlbum.album, revision: revisionOf()}, last_changed: '', last_updated: ''}]);
   fake.handle('podvoice.photos', () => ({response: albumAnswer()}));
   fake.handle('podvoice.photos_refresh', () => {
-    photoAlbum.syncedAt = Date.now();
     photoAlbum.error = null;
+    photoAlbum.poll();
     return {response: albumAnswer()};
   });
 }

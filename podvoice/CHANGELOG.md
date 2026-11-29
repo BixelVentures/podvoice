@@ -1,3 +1,10 @@
+## 2.1.67
+
+- PodView (integrationen PodVoice 0.1.54):
+  - Fotoalbum: albummet hentes nu kun om dagen, hvert 30. minut fra kl. 7 til 22, og aldrig om natten. Når Ro åbner om dagen, hentes der også, hvis det er mindst 5 minutter siden sidst. Tidspunktet for sidste hent huskes over en genstart. Et nyt billede kommer frem på Ro med det samme, også mens Ro står fremme.
+  - Skærm og enhed: »Hent nu« siger »Henter …«, mens den henter, og derefter »2 nye billeder«, »Ingen nye billeder« eller hvad der gik galt. Lysstyrke vises kun, når skærmen kan styres (kiosktilstand i Home Assistant-appen). »Om skærmen« er foldet sammen, og Wi-Fi vises kun, når appen melder netværket.
+  - Tider: en åben opskrift, Svar og Find musik går ikke længere selv tilbage til Hjem efter to minutter. På en åben opskrift venter Ro 30 minutter. Om natten viser et tryk billederne i 30 sekunder, før natskærmen kommer igen, ligesom på den gamle væg. En lysstyrke valgt om natten bliver ikke dagens lysstyrke kl. 7. Alle reglerne står i docs/PODVIEW-RULES.md.
+
 ## 2.1.66
 
 - PodView (integrationen PodVoice 0.1.53):

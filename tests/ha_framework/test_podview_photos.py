@@ -62,11 +62,11 @@ class PodViewPhotoTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
-    async def call(self, service, user=None):
+    async def call(self, service, user=None, data=None):
         return await self.hass.services.async_call(
             "podvoice",
             service,
-            {},
+            data or {},
             blocking=True,
             return_response=True,
             context=Context(user_id=(user or self.viewer).id),
@@ -105,6 +105,13 @@ class PodViewPhotoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.attributes["link"], "https://photos.icloud.com/shared/album/…")
         self.assertIsNone(state.attributes["last_error"])
         self.assertNotIn("0TestGuid", json.dumps(dict(state.attributes)))
+        # The push: the revision the panel watches is the one the list answers with.
+        self.assertTrue(state.attributes["revision"])
+        self.assertEqual(state.attributes["revision"], answer["revision"])
+        # Ro opening asks with `opened`; the answer is the same list (the poll, if allowed, runs on its own).
+        opened = await self.call("photos", data={"opened": True})
+        self.assertEqual([photo["id"] for photo in opened["photos"]], ["A-2", "A-1"])
+        await self.hass.async_block_till_done()
 
         # The signed URL needs no header; the ETag answers 304 and the copy is immutable.
         async with self.client.get(first["url"]) as response:

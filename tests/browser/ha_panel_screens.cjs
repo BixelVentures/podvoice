@@ -470,11 +470,17 @@ async function compare(page, actual, expected) {
     await home();
     // Skærm og enhed (A-Skaerm) from the clock: the wall's brightness through the Companion app's kiosk mode.
     await panel.getByRole('button', {name: /Skærm og enhed$/}).tap();
-    await panel.getByRole('dialog', {name: 'Skærm og enhed'}).waitFor();
-    // G7 #23: the room row says »Rum«; the build is the labelled »Version« row.
-    await panel.getByRole('dialog', {name: 'Skærm og enhed'}).getByText('Rum', {exact: true}).waitFor();
-    await panel.getByRole('dialog', {name: 'Skærm og enhed'}).getByText('Version', {exact: true}).waitFor();
+    const sheet = panel.getByRole('dialog', {name: 'Skærm og enhed'});
+    await sheet.waitFor();
+    await sheet.locator('[data-photo-album]').getByText(/billeder · opdateret/).waitFor();
+    // »Om skærmen« is closed when the sheet opens.
     await shoot('skaerm');
+    await sheet.getByRole('button', {name: 'Om skærmen'}).tap();
+    // G7 #23: the room row says »Rum«; the build is the labelled »Version« row.
+    await sheet.getByText('Rum', {exact: true}).waitFor();
+    await sheet.getByText('Version', {exact: true}).waitFor();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await shoot('skaerm-om');
     await page.keyboard.press('Escape');
     await panel.getByRole('dialog', {name: 'Skærm og enhed'}).waitFor({state: 'detached'});
     // Ro.
