@@ -96,11 +96,12 @@ function summary(entity: HassEntityState): LightModel {
     available: !UNAVAILABLE.has(entity.state), on, dimmable: level !== null, brightness: level};
 }
 
-function lampView(entity: HassEntityState, wish: ReadWish, stale: boolean, groupWish: Wish | undefined,
+function lampView(entity: HassEntityState, wish: ReadWish, groupWish: Wish | undefined,
   detail: boolean): LampView {
   const model = detail ? lightModel(entity) : summary(entity);
   const unavailable = entity.state === 'unavailable';
-  // Without a link to HA the last known state stays (a tap then says it was not sent); only its words say unknown.
+  // Without a link to HA the last known state stays, in its own words (a tap then says it was not sent); the
+  // screen dims its controls and K-Fresh says its age (Lights.tsx). Only a lamp HA itself does not know is unknown.
   const known = entity.state === 'on' || entity.state === 'off';
   const power = wish(powerKey(entity.entity_id));
   const level = wish(brightnessKey(entity.entity_id));
@@ -116,8 +117,8 @@ function lampView(entity: HassEntityState, wish: ReadWish, stale: boolean, group
     on,
     dimmable: model.dimmable,
     level: brightness,
-    status: unavailable ? 'Ikke forbundet' : !known || stale ? 'Status ukendt' : on ? 'Tændt' : 'Slukket',
-    dot: !known || stale ? 'unknown' : on ? 'on' : 'off',
+    status: unavailable ? 'Ikke forbundet' : !known ? 'Status ukendt' : on ? 'Tændt' : 'Slukket',
+    dot: !known ? 'unknown' : on ? 'on' : 'off',
   };
 }
 
@@ -137,16 +138,17 @@ function sceneLevel(entity: HassEntityState): number | null {
 
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('da-DK') === b.trim().toLocaleLowerCase('da-DK');
 
-/** `stale`: no link to HA. The last known state stays and stays controllable; the words say »Status ukendt«. */
-export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false, stale = false, detail = true}:
-  {own?: boolean; stale?: boolean; detail?: boolean} = {}): RoomLights {
+/** Without a link to HA the rooms are read from the last known states (they stay controllable: a tap says it was
+ *  not sent). */
+export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false, detail = true}:
+  {own?: boolean; detail?: boolean} = {}): RoomLights {
   const entities = room.lights.map(read).filter((entity): entity is HassEntityState => !!entity);
   const groupEntities = entities.filter(isGroupLight);
   // The room's group: Hue's room group first, else a group whose members are this room's lamps.
   const group = groupEntities.find(entity => entity.attributes.hue_type === 'room') ?? groupEntities[0] ?? null;
   const groupWish = group ? wish(powerKey(group.entity_id)) : undefined;
-  const lamps = entities.filter(entity => !isGroupLight(entity)).map(entity => lampView(entity, wish, stale,
-    groupWish, detail));
+  const lamps = entities.filter(entity => !isGroupLight(entity)).map(entity => lampView(entity, wish, groupWish,
+    detail));
   const lampsKnown = lamps.filter(lamp => lamp.known).length;
   const lampsOn = lamps.filter(lamp => lamp.on).length;
   const resolved = entities.length === room.lights.length

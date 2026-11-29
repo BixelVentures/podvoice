@@ -2,9 +2,11 @@
 // player's radio mode and Ro's music card): PodConnect Speakers' own pushed state (lib/ha/radio.ts), the radio
 // command in flight (shown at once, never resent) and the room speakers that confirm it. One model, read the same way
 // everywhere: vaelg (nothing chosen), starter (a start on its way, or Speakers preparing), spiller (it plays),
-// ikketilg (Speakers or Home Assistant cannot be reached, with the product's reason).
+// stoppet (the station that played until a stop, kept for 10 minutes like a paused song: Speakers forgets it at the
+// stop, so the page remembers it, and Play starts it again at the live point), ikketilg (Speakers or Home Assistant
+// cannot be reached, with the product's reason).
 import {useEffect} from 'react';
-import {useStore} from 'zustand';
+import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import {sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {catalogueOrder, RADIO_KEY, radioPlaying, STATION_LOOK, STATION_ORDER, stationLogo, useRadio}
@@ -48,6 +50,8 @@ export interface RadioNow {
   destination: RadioTarget | null;
   /** A stop on its way. */
   stopping: boolean;
+  /** Stoppet: the speaker the kept station played on (its media_player), else null. */
+  stoppedOn: string | null;
   /** Why it is not available (the hero's sub line), or ''. */
   reason: string;
   /** A read that failed with nothing known: »Prøv igen« reads once. */
@@ -60,12 +64,51 @@ export function stationShown(id: string, name: string): RadioStationShown {
     description: look?.description ?? ''};
 }
 
-// Where a start goes: the chosen next destination, else where radio plays, else Speakers' default room.
-function destinationOf(live: LiveRadio, next: string | null): RadioTarget | null {
+// How long the station that played stays after a stop (the old wall page's STOPPED_KEEP_MS).
+export const STOPPED_KEEP_MS = 10 * 60_000;
+
+// The station that played last and where: remembered while it plays, kept STOPPED_KEEP_MS after it stopped. Only in
+// this page's memory (a reload forgets it, as the daily reload runs when nothing has played for a long time).
+interface LastStation {
+  id: string;
+  target: string;
+  stoppedAt: number | null;
+}
+export const lastStation = create<{last: LastStation | null}>(() => ({last: null}));
+let forget: ReturnType<typeof setTimeout> | null = null;
+
+function rememberPlaying(id: string, target: string) {
+  if (forget !== null) clearTimeout(forget);
+  forget = null;
+  const last = lastStation.getState().last;
+  if (last?.id === id && last.target === target && last.stoppedAt === null) return;
+  lastStation.setState({last: {id, target, stoppedAt: null}});
+}
+
+function rememberStopped() {
+  const last = lastStation.getState().last;
+  if (last?.stoppedAt !== null) return;
+  lastStation.setState({last: {...last, stoppedAt: Date.now()}});
+  forget = setTimeout(() => {
+    forget = null;
+    lastStation.setState({last: null});
+  }, STOPPED_KEEP_MS);
+}
+
+export function resetLastStation() {
+  if (forget !== null) clearTimeout(forget);
+  forget = null;
+  lastStation.setState({last: null});
+}
+
+// Where a start goes: the chosen next destination, else where radio plays, else where the kept station played, else
+// Speakers' default room.
+function destinationOf(live: LiveRadio, next: string | null, kept: string | null): RadioTarget | null {
   const selectable = live.targets.filter(row => row.selectable);
   return (
     selectable.find(row => next !== null && row.entity_id === next) ??
     selectable.find(row => row.id === live.target_id) ??
+    selectable.find(row => kept !== null && row.id === kept) ??
     selectable.find(row => row.default) ??
     selectable[0] ??
     null
@@ -92,6 +135,17 @@ export function useRadioNow(): RadioNow {
   const shown = wish && pending(wish.phase) ? wish.value : null;
   const wishedStation = typeof shown === 'object' && shown ? (shown as {station?: string}).station ?? null : null;
   const stopping = shown === 'stop';
+  const preparing = live?.state === 'preparing';
+  const playingId = playing ? live?.station_id ?? null : null;
+  const playingTarget = playing ? live?.target_id ?? null : null;
+  // The station that plays is remembered; once Speakers says it no longer plays, it is kept for STOPPED_KEEP_MS (shown
+  // from the same render, so the hero never passes through »Vælg station«).
+  useEffect(() => {
+    if (playingId && playingTarget) rememberPlaying(playingId, playingTarget);
+    else if (live && !preparing) rememberStopped();
+  }, [playingId, playingTarget, live, preparing]);
+  const last = useStore(lastStation, state => state.last);
+  const kept = live && !playing && !preparing && !wishedStation ? last : null;
   // A wish whose proof is not an entity ends with the next read that shows it.
   useEffect(() => {
     if (!wish || !pending(wish.phase) || wish.entityId) return;
@@ -100,21 +154,22 @@ export function useRadioNow(): RadioNow {
   // Before Speakers answers, or when it cannot, the catalogue's own stations stand in their places (disabled).
   const stations = live ? catalogueOrder(live.stations).map(row => stationShown(row.id, row.name))
     : STATION_ORDER.map(id => stationShown(id, STATION_LOOK[id]?.name ?? id));
-  const stationId = wishedStation ?? (playing || live?.state === 'preparing' ? live?.station_id ?? null : null);
+  const stationId = wishedStation ?? (playing || preparing ? live?.station_id ?? null : kept?.id ?? null);
   const station = stations.find(row => row.id === stationId) ?? null;
   const reason = !connected ? HA_AWAY : data && !data.available
     ? (UNAVAILABLE_TEXT[data.reason] ?? 'Radioen kan ikke nås lige nu.')
     : live && !live.enabled ? NOT_ENABLED : isError && !data ? READ_FAILED : '';
   const phase: RadioPhase = reason ? 'ikketilg' : !station ? 'vaelg'
-    : wishedStation || (live?.state === 'preparing' && !playing) ? 'starter' : 'spiller';
+    : wishedStation || (preparing && !playing) ? 'starter' : playing ? 'spiller' : 'stoppet';
   return {
     phase,
     station: phase === 'ikketilg' ? null : station,
     stations,
     live,
     current: live?.targets.find(row => row.id === live.target_id) ?? null,
-    destination: live ? destinationOf(live, next) : null,
+    destination: live ? destinationOf(live, next, kept?.target ?? null) : null,
     stopping,
+    stoppedOn: phase === 'stoppet' ? live?.targets.find(row => row.id === kept?.target)?.entity_id ?? null : null,
     reason,
     retry: isError && !data ? () => void refetch() : null,
   };

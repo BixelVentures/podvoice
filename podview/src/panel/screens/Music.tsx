@@ -438,9 +438,11 @@ export function RoomPlayer() {
   const status = lastKnown ? 'Ikke tilgængelig lige nu' : other ? OTHER_ACCOUNT
     : STATE_LABEL[model.state];
   // Radio plays here (the speaker says so), or a start is on its way to this speaker.
-  const radio = entity?.attributes.podconnect_source === 'radio' ||
-    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current);
   const idleHere = !isActive(entity) && !lastKnown;
+  // After a stop the station that played here stays in the player (Stoppet) while nothing else plays here.
+  const radio = entity?.attributes.podconnect_source === 'radio' ||
+    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
+    (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
   const moving = move?.phase === 'sending' || move?.phase === 'awaiting';
   const moveHere = () => {
     if (elsewhereId) music.move(elsewhereId, current);
@@ -491,7 +493,7 @@ export function RoomPlayer() {
     title: model.title,
     artist: other ? `${model.artist}${model.artist ? ' · ' : ''}en anden konto` : model.artist,
     cover, tone,
-    ...(lastKnown || (!quiet && !(mode === 'idle' && model.state === 'idle'))
+    ...(lastKnown || (!quiet && !((mode === 'idle' || mode === 'radio') && model.state === 'idle'))
       ? {status: mode === 'idle' && model.state === 'off' ? 'Slukket' : status} : {}),
     ...transportProps(current, here, live),
     ...(mode === 'radio' ? {

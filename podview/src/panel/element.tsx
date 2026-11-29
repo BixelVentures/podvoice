@@ -11,13 +11,15 @@ import {createRoot} from 'react-dom/client';
 import type {Root} from 'react-dom/client';
 import {Providers} from '../app/Providers';
 import {installFrameMeter} from '../lib/diagnostics/frame-meter';
+import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
 import {installResync} from '../lib/ha/resync';
 import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
 import {RootBoundary} from './boundary';
 import {runningBundleId, setRunningBundle} from './build';
-import {installFrameReports, installHeartbeat, reloadForStaleBundle} from './health';
+import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBundle} from './health';
+import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
 import {KitGallery} from '../ui/gallery/KitGallery';
 import {useRest} from './Rest';
@@ -29,6 +31,14 @@ import type {Watchdog} from './watchdog';
 
 // Hjem untouched this long counts as idle for a stale-bundle reload.
 const STALE_RELOAD_IDLE_MS = 30_000;
+// Ro untouched this long counts as idle for the daily reload (the old wall page's 90 s).
+const DAILY_RELOAD_IDLE_MS = 90_000;
+
+// The upkeep reloaded the page from Ro: it opens on Ro again.
+const UPKEEP_REST_KEY = 'podview.upkeep-rest';
+
+const onTheirWay = () => Object.values(commands.store.getState().wishes)
+  .some(wish => wish?.phase === 'sending' || wish?.phase === 'awaiting');
 
 const sessionStore = (win: Window): Storage | null => {
   try {
@@ -54,6 +64,9 @@ export class PodViewPanel extends HTMLElement {
   #connected = false;
   // When a finger or key last touched the wall (performance.now()): a stale bundle reloads only when it is idle.
   #touchedAt = 0;
+  // The same in wall-clock time (Date.now()), for the upkeep's reloads.
+  #touchedWall = 0;
+  #upkeep: Upkeep | null = null;
   #route: unknown = null;
 
   // HA sets this too; the wall layout does not depend on it.
@@ -146,12 +159,35 @@ export class PodViewPanel extends HTMLElement {
     this.#watchdog = createWatchdog({
       onStale: () => {
         this.rebuild();
+        // Silent again soon after a rebuild: the upkeep reloads the page (when nobody touches it).
+        this.#upkeep?.rebuilt();
       },
       visible: () => doc.visibilityState === 'visible',
     });
+    const upkeep = installUpkeep({
+      safe: () => useRest.getState().active && Date.now() - this.#touchedWall >= DAILY_RELOAD_IDLE_MS &&
+        transport.connected() && !onTheirWay() && !doc.querySelector('[role="dialog"], [role="alertdialog"]'),
+      touchedAt: () => this.#touchedWall,
+      // The shell's own box has no layout (or React left nothing): nothing is drawn on the wall.
+      blank: () => !this.firstElementChild?.getClientRects().length,
+      reload: () => {
+        this.#reporter?.report({kind: 'remount', message: 'Page reloaded (upkeep)'});
+        // A reload from Ro (the night's) comes back on Ro, never on a lit Hjem.
+        try {
+          if (useRest.getState().active) sessionStore(win)?.setItem(UPKEEP_REST_KEY, '1');
+        } catch {
+          // Without storage it comes back on Hjem, and Ro follows by itself.
+        }
+        win.location.reload();
+      },
+      storage: sessionStore(win),
+      visible: () => doc.visibilityState === 'visible',
+    });
+    this.#upkeep = upkeep;
     const meter = installFrameMeter(win);
     const touched = () => {
       this.#touchedAt = win.performance.now();
+      this.#touchedWall = Date.now();
     };
     const capture = {capture: true, passive: true};
     win.addEventListener('pointerdown', touched, capture);
@@ -162,6 +198,10 @@ export class PodViewPanel extends HTMLElement {
         win.removeEventListener('keydown', touched, capture);
       },
       meter.dispose,
+      upkeep.dispose,
+      () => {
+        this.#upkeep = null;
+      },
       installResync(),
       installLastKnown(),
       installErrorReporting(reporter, win),
@@ -191,6 +231,15 @@ export class PodViewPanel extends HTMLElement {
     );
     this.#render();
     this.#watchdog.start();
+    try {
+      const store = sessionStore(win);
+      if (store?.getItem(UPKEEP_REST_KEY) === '1') {
+        store.removeItem(UPKEEP_REST_KEY);
+        useRest.getState().enter();
+      }
+    } catch {
+      // Nothing to come back to.
+    }
   }
 
   disconnectedCallback() {

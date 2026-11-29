@@ -14,10 +14,11 @@ import {brightnessKey, lights, powerKey, rooms as roomCommands} from '../../lib/
 import {transport, useEntities, useLink} from '../../lib/ha/transport';
 import {useShown} from '../../lib/motion/shown';
 import {
-  Button, Card, ChoiceTile, DeviceNote, DeviceRow, FoldRow, Hero, Notice, NoticeSlot, SectionLabel, SectionTitle,
+  Button, Card, ChoiceTile, DeviceNote, DeviceRow, FoldRow, Fresh, Hero, NoticeSlot, SectionLabel, SectionTitle,
   Slider, ToggleCard,
 } from '../../ui';
 import type {ShownNotice} from '../../ui';
+import {useLinkState} from '../link';
 import {useRoom} from '../room';
 import {NOT_SENT_TEXT, REJECTED_TEXT, UNKNOWN_TEXT} from '../ui';
 
@@ -41,19 +42,20 @@ const percent = (value: number) => `${String(value)} %`;
 
 /** Every room with lights, as the page and Hjem's widget read them (this screen's room first). Hjem asks for the
  * summary (`detail` false): power and levels, without the colour modes only the page's controls need. */
-export function useLightRooms(detail = true): {models: RoomLights[]; own: RoomLights | null; stale: boolean} {
+export function useLightRooms(detail = true): {models: RoomLights[]; own: RoomLights | null; stale: boolean;
+  fresh: string | null} {
   const {room, rooms} = useRoom();
   const list = lightRooms(rooms, room?.id ?? null);
   const ids = list.flatMap(roomEntities);
   const states = useEntities(ids);
   const wishes = useStore(commands.store, state => state.wishes);
   const {connected} = useLink();
+  const {fresh} = useLinkState();
   const known = new Map(ids.map((id, index) => [id, states[index] ?? null]));
   const read = (id: string) => known.get(id) ?? null;
   const stale = !connected;
-  const models = list.map(item => roomLights(item, read, key => wishes[key],
-    {own: item.id === room?.id, stale, detail}));
-  return {models, own: models.find(model => model.own) ?? null, stale};
+  const models = list.map(item => roomLights(item, read, key => wishes[key], {own: item.id === room?.id, detail}));
+  return {models, own: models.find(model => model.own) ?? null, stale, fresh};
 }
 
 // A wish HA did not confirm, as the kit's compact line.
@@ -93,7 +95,7 @@ function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
       {lamp.dimmable ? (
         // An off or unknown lamp's slider is dimmed and locked: turn it on with the switch first (A-Lys).
         <Slider variant="kit" tone="lys" compact label={`Lysstyrke for ${lamp.name}`} min={1}
-          value={locked || stale ? null : lamp.on ? lamp.level : 0} isDisabled={locked || stale || !lamp.on}
+          value={locked ? null : lamp.on ? lamp.level : 0} isDisabled={locked || stale || !lamp.on}
           format={percent}
           onCommit={value => {
             lights.brightness(lamp.entityId, value);
@@ -105,7 +107,7 @@ function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
   );
 }
 
-function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
+function RoomPanel({model, stale, fresh}: {model: RoomLights; stale: boolean; fresh: string | null}) {
   const [open, setOpen] = useState(false);
   // Shown again (Lys opened anew while it stayed mounted): the fold starts closed.
   const shown = useShown();
@@ -115,19 +117,24 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
     if (shown) setOpen(false);
   }
   const notice = useRoomNotice(model);
-  const status = stale || model.state === 'ukendt' ? 'Status ukendt'
+  const status = model.state === 'ukendt' ? 'Status ukendt'
     : model.lampsKnown && model.resolved ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper tændt`
       : STATUS[model.state];
-  // Canvas Lys-Ukendt: without a current state the scenes and the level wait (dimmed, »—«); the switches stay
-  // pressable so a tap can say it was not sent (a lamp HA itself does not know is locked).
-  const locked = stale || model.state === 'ukendt';
+  // Canvas Lys-Ukendt: without a state HA knows the scenes and the level wait (dimmed, »—«). Without a link the last
+  // known state stays shown, dimmed, with its age (K-Fresh, over 30 min); the switches stay pressable so a tap can
+  // say it was not sent (a lamp HA itself does not know is locked).
+  const unknown = model.state === 'ukendt';
+  const locked = stale || unknown;
   return (
     <Card tone="kit" inset="md" id="light-panel" aria-labelledby="light-room-title"
       // It grows with its lamps and the screen scrolls (one scroller per screen, the kit's ScrollArea).
       className="flex flex-[1_0_auto] flex-col gap-6">
       <div className="relative flex shrink-0 items-baseline justify-between gap-4">
         <SectionTitle id="light-room-title">{model.name}</SectionTitle>
-        <span className="text-[15px] leading-5 text-pv-ink-3" hidden={!!notice}>{status}</span>
+        <span className="flex items-center gap-3 text-[15px] leading-5 text-pv-ink-3" hidden={!!notice}>
+          {fresh ? <Fresh text={fresh} /> : null}
+          {status}
+        </span>
         <NoticeSlot compact notice={notice} className="absolute top-1/2 right-0 -translate-y-1/2" />
       </div>
       <div className="flex shrink-0 flex-col gap-3">
@@ -137,7 +144,7 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
             {model.scenes.map(scene => (
               <ChoiceTile key={scene.entityId} tone="lys" title={scene.name}
                 meta={scene.level === null ? null : percent(scene.level)}
-                isSelected={!locked && model.activeScene === scene.entityId}
+                isSelected={!unknown && model.activeScene === scene.entityId}
                 isPending={model.scenePending && model.activeScene === scene.entityId}
                 isDisabled={locked} data-scene-id={scene.entityId}
                 onPress={() => {
@@ -152,7 +159,7 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
         )}
       </div>
       <Slider variant="kit" tone="lys" showLabel label="Lysstyrke" min={1} className="shrink-0"
-        value={locked ? null : model.on ? model.level : 0} isDisabled={locked || !model.dimmable} format={percent}
+        value={unknown ? null : model.on ? model.level : 0} isDisabled={locked || !model.dimmable} format={percent}
         onCommit={value => {
           roomCommands.brightness(model, value);
         }} />
@@ -193,7 +200,7 @@ function HomeKey({models, stale}: {models: RoomLights[]; stale: boolean}) {
 }
 
 export function LightsScreen() {
-  const {models, stale} = useLightRooms();
+  const {models, stale, fresh} = useLightRooms();
   const {room} = useRoom();
   const chosen = useLightSession(state => state.selected);
   const selected = models.find(model => model.id === chosen) ?? models[0] ?? null;
@@ -221,7 +228,7 @@ export function LightsScreen() {
           {models.map(model => (
             <ToggleCard key={model.id} tone="lys" data-room-id={model.id}
               tag={model.own ? 'Denne skærms rum' : 'Rum'} name={model.name}
-              status={stale ? 'Status ukendt' : STATUS[model.state]} on={!stale && model.on}
+              status={STATUS[model.state]} on={model.on}
               isSelected={model.id === selected.id}
               onSelect={() => {
                 useLightSession.setState({selected: model.id});
@@ -237,11 +244,8 @@ export function LightsScreen() {
               }} />
           ))}
         </div>
-        {stale ? (
-          <Notice compact level="info" title="Lysoplysninger kunne ikke hentes. Prøv igen." className="-mt-2 self-start" />
-        ) : null}
       </section>
-      <RoomPanel key={selected.id} model={selected} stale={stale} />
+      <RoomPanel key={selected.id} model={selected} stale={stale} fresh={fresh} />
     </section>
   );
 }

@@ -11,6 +11,7 @@ import {useLink, usePanelConfig} from '../lib/ha/transport';
 import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {installIdleHome} from './health';
+import {CONNECTING_TEXT, useLinkState} from './link';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
@@ -111,6 +112,7 @@ function TopBar() {
   const robot = useRobotWidget();
   // The Svar key shows the voice's phase (the add-on's sensor) and an unread answer (Kit-SvarKnap).
   const pill = useSvarPill();
+  const link = useLinkState();
   const scrolled = useScreenScroll(state => !!state.scrolled[screen]);
   return (
     <>
@@ -130,12 +132,14 @@ function TopBar() {
         push('answers');
       }}}
       svarState={pill.state}
+      {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
       {...(pill.voice ? {voice: pill.voice} : {})}
       {...(screen === 'weather' ? {} : {onWeather: () => {
         push('weather');
       }})}
+      // Without a current reading the weather keeps its place and stays the way to Vejr (the old wall page's »—«).
       weather={current ? {temperature: degrees(current.temperature), condition: current.condition,
-        glyph: weatherGlyph(current.icon)} : null}
+        glyph: weatherGlyph(current.icon)} : {temperature: '—', condition: NO_WEATHER_TEXT, glyph: 'cloud'}}
       clock={time}
       date={date}
       timer={screen !== 'timers' && (timer.state === 'koerer' || timer.state === 'pause') ? {count: timer.prim,
@@ -275,9 +279,11 @@ function useIdleHome() {
 
 export const DEFAULT_IDLE_HOME_SECONDS = 120;
 export const IDLE_HOME_STAYS: ReadonlySet<ScreenId> = new Set<ScreenId>(['answers', 'recipe', 'find']);
-// Offline never adds a row (G7 ruling): the Svar key in the topbar's centre says »Forbinder til Home Assistant …«
-// (svar-model.ts), the cards dim (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
-export const OFFLINE_TEXT = 'Forbinder til Home Assistant …';
+// Offline never adds a row (G7 ruling): the Svar key in the topbar's centre says what is true (link.ts: »Forbinder til
+// Home Assistant …« while HA reconnects, »Ingen forbindelse til Home Assistant« once it has not come back), the cards
+// dim (data-link, after the transport's 2 s grace) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
+export const OFFLINE_TEXT = CONNECTING_TEXT;
+export const NO_WEATHER_TEXT = 'Se vejret';
 
 export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const mounted = useNav(useShallow(state => mountedScreens(state, ORDER)));

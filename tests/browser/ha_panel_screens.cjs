@@ -186,12 +186,13 @@ async function compare(page, actual, expected) {
     await page.evaluate(() => {
       window.fakeHass.setConnected(false);
     });
-    await lys.getByText('Lysoplysninger kunne ikke hentes. Prøv igen.').waitFor();
+    // Without the link (after the 2 s grace) the rooms keep what HA last said, dimmed; the Svar key says it.
+    await panel.locator('[data-svar-state=offline]').waitFor();
     await shoot('lys-ukendt');
     await page.evaluate(() => {
       window.fakeHass.setConnected(true);
     });
-    await lys.getByText('Lysoplysninger kunne ikke hentes. Prøv igen.').waitFor({state: 'detached'});
+    await panel.locator('[data-svar-state=offline]').waitFor({state: 'detached'});
     await back();
     // Afspiller with its queue, the room sheet with »Afspil på«; Find musik and Radio from Hjem's tiles.
     await panel.getByRole('button', {name: /^Vis kø/}).first().tap();
@@ -222,7 +223,8 @@ async function compare(page, actual, expected) {
     await radio.locator('[data-radio-phase=spiller] [data-needle]').waitFor();
     await shoot('radio-spiller');
     await panel.getByRole('complementary', {name: 'Rummets musik'}).getByRole('button', {name: 'Stop'}).tap();
-    await radio.locator('[data-radio-phase=vaelg]').waitFor();
+    // Stopped, the station stays for 10 minutes (»Stoppet«).
+    await radio.locator('[data-radio-phase=stoppet]').waitFor();
     // The room's speaker plays its track again, as before the radio (the other screens are drawn with it).
     await page.evaluate(() => {
       window.fakeHass.patch('media_player.kokkenalrum', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',

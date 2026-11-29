@@ -69,7 +69,7 @@ function WeatherWidget() {
 // every room).
 function LightWidget() {
   const push = useNav(state => state.push);
-  const {models, own} = useLightRooms(false);
+  const {models, own, fresh} = useLightRooms(false);
   const others = models.filter(model => !model.own);
   const state = !own ? 'ikkeforbundet' : own.state === 'tom' ? 'ikkeforbundet' : own.state;
   const prim = !models.length ? 'Ikke forbundet' : !own ? 'Ingen lamper i rummet' : STATUS_PRIM[own.state];
@@ -84,6 +84,7 @@ function LightWidget() {
       more={others.length}
       ctx={fact}
       description={fact}
+      fresh={fresh}
       onPress={() => {
         push('lights');
       }}
@@ -139,7 +140,8 @@ function RadioWidget() {
   const lines = phase === 'ikketilg' ? {prim: 'Ikke tilgængelig', ctx: reason === HA_AWAY ? 'Home Assistant svarer ikke' : reason}
     : !station ? {prim: 'Vælg station', ctx: stations.map(row => row.mark).join(' · ')}
       : phase === 'starter' ? {prim: station.name, ctx: `Starter ${station.name}…`}
-        : {prim: station.name, ctx: where};
+        : phase === 'stoppet' ? {prim: station.name, ctx: where ? `Stoppet · ${where}` : 'Stoppet'}
+          : {prim: station.name, ctx: where};
   return (
     <Widget
       id="home-radio"

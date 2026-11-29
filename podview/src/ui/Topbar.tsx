@@ -199,6 +199,8 @@ export interface TopbarProps {
   voice?: VoicePhase;
   /** The Svar key's state (Kit-SvarKnap): its look and label; its grille follows `voice`, else the state's phase. */
   svarState?: SvarPillState;
+  /** The Svar key's words in place of its state's own (the offline key says what is true about the link). */
+  svarLabel?: string;
   /** A running timer as a chip (every page but Timer): its count, its name and how much is left (0–1). */
   timer?: {count: string; name: string; left: number; onPress: () => void} | null;
   /** An event from another domain (a robot fault while on Tesla): a red badge; a tap goes to that domain. */
@@ -213,10 +215,10 @@ export interface TopbarProps {
 }
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, scrolled = false, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
-  const label = pill ? pill.label : VOICE_LABEL[phase];
+  const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
   const reduced = useReducedMotion() ?? false;
   const chip = reduced ? {initial: {opacity: 0}, animate: {opacity: 1}, exit: {opacity: 0}} : CHIP_IN;
   const chipTransition = reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade};

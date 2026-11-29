@@ -1,6 +1,9 @@
 // Vejr on HA: the weather entity (the integration's option, else the first HA has) and its pushed forecasts, drawn
 // by WeatherDetail (composed of the kit's A-Vejr pieces) through the observation and view model in screens/weather.
 import {useEffect} from 'react';
+import {create, useStore} from 'zustand';
+import type {HassEntityState} from '../../lib/ha/hass';
+import {UNAVAILABLE} from '../../lib/ha/hass';
 import {touchClock, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useForecast, useWeatherAdvice, useWeatherPlace, weatherDto} from '../../lib/ha/weather';
 import type {WeatherAdviceRead} from '../../lib/ha/weather';
@@ -29,15 +32,35 @@ export function todayRange(model: WeatherDetailModel, now: number): string {
   return `Højst ${format(Math.max(...temperatures))} · lavest ${format(Math.min(...temperatures))}`;
 }
 
+// The last reading of each weather entity this page saw (while HA could read it), kept for the page's life.
+const lastWeather = create<{entities: Record<string, HassEntityState>}>(() => ({entities: {}}));
+
+function useLastWeather(entityId: string | null, readable: HassEntityState | null): HassEntityState | null {
+  useEffect(() => {
+    if (readable) lastWeather.setState(state => ({entities: {...state.entities, [readable.entity_id]: readable}}));
+  }, [readable]);
+  return useStore(lastWeather, state => (entityId ? state.entities[entityId] ?? null : null));
+}
+
+export function resetLastWeather() {
+  lastWeather.setState({entities: {}});
+}
+
 export function useHaWeather(): {model: WeatherDetailModel; entityId: string | null} {
   const {weather} = useCatalog();
   const chosen = usePanelConfig()?.weather_entity;
   // The option names an entity HA has; one that is gone (removed, renamed) falls back to the first one.
   const entityId = (typeof chosen === 'string' && weather.includes(chosen) ? chosen : weather[0]) ?? null;
-  const entity = useEntity(entityId);
+  const live = useEntity(entityId);
   const link = useLink();
-  const daily = useForecast(entity, 'daily', link.generation);
-  const hourly = useForecast(entity, 'hourly', link.generation);
+  // HA's weather entity that cannot be read now (unavailable, unknown: its integration is down or HA restarts) is a
+  // read that failed: the last reading this page saw stays, as stale with its age (K-Fresh), and without one Vejr
+  // says the weather could not be read (Vejr-Ukendt), never »no data yet«.
+  const failed = !!live && UNAVAILABLE.has(live.state);
+  const last = useLastWeather(entityId, failed ? null : live);
+  const entity = failed ? last : live;
+  const daily = useForecast(live, 'daily', link.generation);
+  const hourly = useForecast(live, 'hourly', link.generation);
   // New data is judged by the time it arrived, never by an older clock.
   useEffect(() => {
     touchClock();
@@ -53,7 +76,7 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
   }
   const model = liveWeatherModel(observation, {
     connected: link.connected,
-    readStatus: null,
+    readStatus: failed ? 'error' : null,
     now,
   });
   useRefreshAt(model.refreshAt ?? null);
