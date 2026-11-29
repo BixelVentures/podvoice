@@ -1172,7 +1172,7 @@ async def _recipe_uploads(request: web.Request) -> web.Response:
     custom_components/podvoice/recipes_bridge.py relays it as podvoice.recipe_uploads; the upload code goes on to
     Home Assistant administrators only, as the old wall's »Tilføj opskrift-genvej til iPhone« showed it.
     """
-    if not _loopback(request.remote) or request.headers.getall("X-Remote-User-Id", []):
+    if not _loopback(request.remote) or "X-Remote-User-Id" in request.headers:
         return _error("recipes_denied", 403)
     bridge = request.app[BRIDGE]
     store = bridge.recipe_submissions
