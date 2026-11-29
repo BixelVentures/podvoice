@@ -320,7 +320,7 @@ describe('what the car did not do (the old Bil screen’s vehicleNotDone)', () =
     controls: [], fieldObservedAt: {}, connection: {state: 'online'}, data: {locked: true}};
   const answeredAt = Date.parse('2026-11-29T12:00:00Z');
   const wish = (phase: Wish['phase']): Wish => ({key: 'vehicle:car:lock', entityId: 'lock.y', phase, seq: 1,
-    reason: 'timeout', answeredAt, value: {action: 'lock', args: {}}});
+    reason: 'timeout', answeredAt, sentAt: answeredAt, value: {action: 'lock', args: {}}});
   const lock = (state: string, at: number): HassEntityState => ({entity_id: 'lock.y', state, attributes: {},
     last_changed: new Date(at).toISOString(), last_updated: new Date(at).toISOString()});
 

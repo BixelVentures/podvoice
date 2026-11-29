@@ -1055,6 +1055,57 @@ describe('the queue follows the room’s engine', () => {
       expect(aside.queryByRole('button', {name: 'Afspil'})).toBeNull();
     });
 
+  it('pause holds against history: a playing or buffering read from before the tap never shows Pause again (A1)',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const before = new Date(Date.now() - 2000).toISOString();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'playing', {media_position: 40, media_position_updated_at: before});
+      });
+      // Only this replay changes the entity: HA's own effect of the call is left out.
+      fake.mode = 'silent';
+      const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+      const shown: string[] = [];
+      const record = () => {
+        const key = aside.queryByRole('button', {name: /^(Pause|Afspil)$/});
+        const label = key?.getAttribute('aria-label') ?? key?.textContent ?? '';
+        if (label && shown.at(-1) !== label) shown.push(label);
+      };
+      // Each report is read as soon as it is drawn (a MutationObserver alone reads the DOM only after the last).
+      const step = (report: () => void) => {
+        act(report);
+        record();
+      };
+      record();
+      const observer = new MutationObserver(record);
+      observer.observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+      await user.click(aside.getByRole('button', {name: 'Pause'}));
+      record();
+      // HA's optimistic write (the engine's read is still the one from before the tap) …
+      step(() => {
+        fake.patch('media_player.kokkenalrum', 'paused', {});
+      });
+      // … then the engine's stale reads from before the tap: playing, and buffering (the engine playing) …
+      step(() => {
+        fake.patch('media_player.kokkenalrum', 'playing', {media_position: 41, media_position_updated_at: before});
+      });
+      step(() => {
+        fake.patch('media_player.kokkenalrum', 'buffering', {media_position_updated_at: before});
+      });
+      // … and the first read after the tap: paused.
+      step(() => {
+        fake.patch('media_player.kokkenalrum', 'paused', {media_position: 42,
+          media_position_updated_at: new Date().toISOString()});
+      });
+      record();
+      observer.disconnect();
+      // Pause before the tap, Afspil from the tap on: never Pause again.
+      expect(shown).toEqual(['Pause', 'Afspil']);
+      expect(commands.store.getState().wishes['media_player.kokkenalrum:play']).toBeUndefined();
+      expect(called('media_pause')).toHaveLength(1);
+    });
+
   it('right after an HA restart the player is connecting, never »Ingen højttaler«, and finds its room by itself',
     async () => {
       let answers = 0;

@@ -15,7 +15,7 @@ import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
-  skipKey, volumeKey} from '../../lib/ha/media';
+  skipKey, volumeKey, wishedPlay} from '../../lib/ha/media';
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
@@ -238,7 +238,7 @@ function useControls(entityId: string | null) {
   const seek = useStore(commands.store, state => (entityId ? state.wishes[seekKey(entityId)] : undefined));
   const remembered = useStore(mutedLevels, state => (entityId ? state.levels[entityId] : undefined));
   const pending = (wish: typeof play) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
-  const wished = pending(play) ? (play?.value as string) : null;
+  const wished = wishedPlay(play);
   // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
   const playing = enginePlaying(wished ?? model?.state);
   const progress = useProgress(lastKnown ? null : entity, playing);
