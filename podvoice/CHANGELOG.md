@@ -6,6 +6,17 @@
   - Ro viser nu alt, der er i gang, med op til tre kort: timerne (også en timer nummer to), robotten i gang, på pause eller i gang i basen (tømmer støvbeholder, vasker eller tørrer moppe), lyset tændt i rummet og Teslaen, der lader.
   - Turen tilbage til Hjem efter et stykke tid uden berøring venter nu, mens en dialog eller et ark er åbent (fx »Lås op?«), mens en kommando er undervejs, og når man har scrollet. Ro kommer stadig efter sine 3 minutter. Reglerne står i docs/PODVIEW-RULES.md.
 
+## 2.1.71
+
+- PodView (integrationen PodVoice 0.1.58):
+  - Radio: efter Stop bliver stationen stående i 10 minutter som »Stoppet« på Radio, på Hjem og i afspilleren, og afspillerens Afspil starter den igen på samme højttaler. Før forsvandt stationen, og Afspil gjorde ingenting.
+  - Radio: »Afspil på« kan bruges, før radioen spiller. Man vælger højttaleren først, og næste station starter dér. Mens radioen spiller, viser rækken »Flytter…« og derefter ✓, og der står »Spiller nu« i stedet for »Aktuelt output«.
+  - Radio: et tryk på den station, der allerede spiller eller er ved at starte, gør ingenting. Før startede det stationen forfra. Speakers udfører én handling ad gangen, så den ekstra start kunne skubbe det næste stationsskift ud over ventetiden og give »ukendt handling«.
+  - Lys uden forbindelse til Home Assistant: rum og lamper viser det, Home Assistant sidst meldte (fx »Tændt« og lysstyrken), med dæmpede knapper og »Opdateret hh.mm«, når det er over 30 minutter gammelt. Før stod der »Status ukendt«, og lamperne så slukkede ud. Den ekstra linje »Lysoplysninger kunne ikke hentes« er væk; topbaren siger det.
+  - Forbindelsen: et blink på under 2 sekunder dæmper ikke længere kortene. Svar-knappen siger »Forbinder til Home Assistant …« de første 30 sekunder og derefter »Ingen forbindelse til Home Assistant« (med det samme, hvis iPad'en selv er uden net). Ro viser det samme med en stille linje over »Stryg op for at åbne«.
+  - Vedligehold: væggen genindlæser sig selv én gang om dagen efter kl. 4, kun når den står på Ro (eller natskærmen), ingen har rørt den i 90 sekunder, forbindelsen er der, og intet er undervejs. Den kommer tilbage på Ro. En skærm, der har været tom i 5 sekunder, eller som går i stå igen lige efter at være genopbygget, genindlæses også, men aldrig mens nogen rører den, og højst hvert 10. minut.
+  - Vejr: kan Home Assistant ikke læse vejret, står den seneste måling fremme som forældet med »Opdateret hh.mm«. Uden nogen måling står der »Vejret kunne ikke hentes«. Topbarens vejr er stadig en genvej til Vejr uden en aktuel måling (»—« og »Se vejret«).
+
 ## 2.1.70
 
 - PodView (integrationen PodVoice 0.1.57), robotstøvsugeren:
@@ -13,6 +24,7 @@
   - Forstyr ikke kan nu slås til og fra og have sit tidsrum flyttet i halve timer fra »Mere« → »Indstillinger«. Skærmen viser robottens egne værdier fra Home Assistant.
   - Basens egne målere og fejl vises nu også på Home Assistant 2026.11, hvor basen ikke længere er knyttet til robotten: Vedligehold har Dockbørste og Dockfilter, og overskriften tæller kun det, der skal skiftes.
   - »Seneste hændelser« viser robottens egen seneste start, også fra Roborock-appen. »Denne tur« viser antal gange. En fejl uden kendt årsag siger »Åbn Roborock-appen for at se fejlen og få hjælp.«
+
 ## 2.1.69
 
 - PodView (integrationen PodVoice 0.1.56):

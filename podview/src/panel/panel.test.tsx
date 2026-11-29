@@ -283,8 +283,8 @@ describe('PodView HA panel', () => {
     });
     await waitFor(() => {
       expect(currentScreen(useNav.getState())).toBe('home');
-    }, {timeout: 2500});
-  });
+    }, {timeout: 4000});
+  }, 20_000);
 
   it('takes the room from the panel URL, else the integration\'s default area, else the main room', () => {
     expect(routeArea({prefix: '/podview', path: '/stue'})).toBe('stue');

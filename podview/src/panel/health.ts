@@ -194,3 +194,116 @@ export function installIdleHome({
 export function modalOpen(doc: Document = globalThis.document): boolean {
   return doc.querySelector('[role=dialog], [role=alertdialog]') !== null;
 }
+
+// The wall's own upkeep (the old wall page's screen-lifecycle.js): once a day after 04:00 Copenhagen time the page
+// reloads itself (a page that hangs for weeks gathers memory and timers), and a screen that has been blank for 5 s
+// (the stage lost its layout) or whose React root went silent again right after the watchdog rebuilt it reloads too.
+// Never while someone uses the wall: the daily reload waits for `safe()` (Ro or its night face, nobody touched it for
+// 90 s, the link is there, nothing is on its way, no dialog open); a blank or silent screen waits until no finger has
+// touched it for 5 s. The daily reload runs once per day, and a recovery reload at most once per 10 minutes (both
+// kept in sessionStorage, so a reload that does not help can never loop).
+export const DAILY_RELOAD_KEY = 'podview.daily-reload';
+export const RECOVERY_RELOAD_KEY = 'podview.recovery-reload';
+export const MAINTENANCE_HOUR = 4;
+export const BLANK_MS = 5000;
+export const RECOVERY_EVERY_MS = 10 * 60_000;
+export const UPKEEP_CHECK_MS = 5000;
+export const UNTOUCHED_MS = 5000;
+
+const copenhagen = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Copenhagen', year: 'numeric',
+  month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'});
+
+/** The Copenhagen day (»2026-11-29«) and hour of `at` (ms). */
+export function copenhagenClock(at: number): {day: string; hour: number} {
+  const parts = copenhagen.formatToParts(new Date(at));
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return {day: `${part('year')}-${part('month')}-${part('day')}`, hour: Number(part('hour')) % 24};
+}
+
+export interface Upkeep {
+  /** The React root went silent and was rebuilt (watchdog.ts): silent again soon after, the page reloads. */
+  rebuilt: () => void;
+  check: () => void;
+  dispose: () => void;
+}
+
+export function installUpkeep({
+  safe,
+  touchedAt,
+  blank,
+  reload,
+  storage,
+  now = () => Date.now(),
+  visible = () => globalThis.document.visibilityState === 'visible',
+  checkMs = UPKEEP_CHECK_MS,
+}: {
+  /** The wall is idle enough for the daily reload (Ro, untouched 90 s, linked, nothing on its way, no dialog). */
+  safe: () => boolean;
+  /** When a finger or key last touched the wall (Date.now()). */
+  touchedAt: () => number;
+  /** The stage has no layout (nothing drawn). */
+  blank: () => boolean;
+  reload: () => void;
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null;
+  now?: () => number;
+  visible?: () => boolean;
+  checkMs?: number;
+}): Upkeep {
+  const started = copenhagenClock(now());
+  let blankSince: number | null = null;
+  let rebuiltAt: number | null = null;
+  const read = (key: string) => {
+    try {
+      return storage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  // Writes the guard first: without storage there is no loop guard, and the page stays as it is.
+  const mark = (key: string, value: string) => {
+    try {
+      if (!storage) return false;
+      storage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const recover = (at: number) => {
+    if (at - touchedAt() < UNTOUCHED_MS) return;
+    const last = Number(read(RECOVERY_RELOAD_KEY));
+    if (Number.isFinite(last) && at - last < RECOVERY_EVERY_MS) return;
+    if (mark(RECOVERY_RELOAD_KEY, String(at))) reload();
+  };
+  const check = () => {
+    if (!visible()) {
+      blankSince = null;
+      return;
+    }
+    const at = now();
+    if (blank()) {
+      blankSince ??= at;
+      if (at - blankSince >= BLANK_MS) {
+        recover(at);
+        return;
+      }
+    } else blankSince = null;
+    const {day, hour} = copenhagenClock(at);
+    // Due when 04:00 has passed since the page started (a page loaded at 10.00 waits for tomorrow).
+    const due = hour >= MAINTENANCE_HOUR && (day !== started.day || started.hour < MAINTENANCE_HOUR);
+    if (!due || read(DAILY_RELOAD_KEY) === day || !safe()) return;
+    if (mark(DAILY_RELOAD_KEY, day)) reload();
+  };
+  const handle = setInterval(check, checkMs);
+  return {
+    rebuilt() {
+      const at = now();
+      if (rebuiltAt !== null && at - rebuiltAt < RECOVERY_EVERY_MS) recover(at);
+      rebuiltAt = at;
+    },
+    check,
+    dispose() {
+      clearInterval(handle);
+    },
+  };
+}

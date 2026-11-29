@@ -16,6 +16,7 @@ import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
 import {nextAnchor, nextSecondIn, positionAt} from './Music';
 import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS, QUEUE_LATER_TEXT} from './music-queue';
+import {resetLastStation} from './radio-now';
 
 let fake: FakeHass;
 
@@ -69,6 +70,7 @@ describe('Musik on the HA panel', () => {
   beforeEach(() => {
     resetNav();
     resetSpeakers();
+    resetLastStation();
     commands.store.setState({wishes: {}});
     lastKnownPlayers.setState({models: {}});
     fakeSpeakerRooms.speakers = [];
@@ -531,6 +533,86 @@ describe('Musik on the HA panel', () => {
       expect(fake.hass.states['media_player.kokkenalrum']?.state).toBe('idle');
     });
     expect(called('radio_command').map(call => call.data.action)).toEqual(['start', 'stop']);
+    // Speakers forgets the station at the stop; the page keeps it (Stoppet), in the hero and in the player, and the
+    // player's Afspil starts it again on the same speaker.
+    await waitFor(() => {
+      expect(mounted('#radio-view').querySelector('[data-radio-phase]')?.getAttribute('data-radio-phase'))
+        .toBe('stoppet');
+    });
+    expect(radio.getByRole('img', {name: 'Stationsskala, valgt P3'})).toBeTruthy();
+    const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    expect(player.getByText('Stoppet')).toBeTruthy();
+    await user.click(player.getByRole('button', {name: 'Afspil'}));
+    await waitFor(() => {
+      expect(called('radio_command').map(call => call.data)).toEqual([
+        {action: 'start', station_id: 'p3', target_id: 'kitchen'}, {action: 'stop'},
+        {action: 'start', station_id: 'p3', target_id: 'kitchen'}]);
+    });
+    await waitFor(() => {
+      expect(mounted('#radio-view').querySelector('[data-radio-phase]')?.getAttribute('data-radio-phase'))
+        .toBe('spiller');
+    });
+  });
+
+  it('Radio: a tap on the station that plays is nothing (no restart)', async () => {
+    mount();
+    act(() => {
+      useNav.getState().push('radio');
+    });
+    const radio = within(mounted('#radio-view'));
+    await waitFor(() => {
+      const button = radio.getByRole<HTMLButtonElement>('button', {name: 'P1 · Afspil på Køkkenalrum'});
+      expect(button.disabled).toBe(false);
+    });
+    act(() => {
+      radio.getByRole('button', {name: 'P1 · Afspil på Køkkenalrum'}).click();
+    });
+    await waitFor(() => {
+      expect(mounted('#radio-view').querySelector('[data-radio-phase]')?.getAttribute('data-radio-phase'))
+        .toBe('spiller');
+    });
+    act(() => {
+      radio.getByRole('button', {name: 'P1 · Afspil på Køkkenalrum'}).click();
+    });
+    // While it starts, too: the start already on its way is the answer.
+    act(() => {
+      radio.getByRole('button', {name: 'P3 · Afspil på Køkkenalrum'}).click();
+    });
+    act(() => {
+      radio.getByRole('button', {name: 'P3 · Afspil på Køkkenalrum'}).click();
+    });
+    await waitFor(() => {
+      expect(called('radio_command').map(call => call.data.station_id)).toEqual(['p1', 'p3']);
+    });
+  });
+
+  it('Radio: »Afspil på« picks the speaker before a start, and the start goes there', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      useNav.getState().push('radio');
+    });
+    const radio = within(mounted('#radio-view'));
+    const where = await radio.findByRole('button', {name: 'Afspil på Køkkenalrum'});
+    await waitFor(() => {
+      expect(getComputedStyle(where.closest<HTMLElement>('[data-screen]') ?? where).pointerEvents).not.toBe('none');
+    });
+    await user.click(where);
+    const sheet = await screen.findByRole('dialog', {name: 'Afspil på'});
+    const stue = within(sheet).getByRole<HTMLButtonElement>('button', {name: 'Stue'});
+    expect(stue.disabled).toBe(false);
+    await user.click(stue);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', {name: 'Afspil på'})).toBeNull();
+    });
+    expect(called('radio_command')).toHaveLength(0);
+    act(() => {
+      radio.getByRole('button', {name: 'P8 Jazz · Afspil på Stue'}).click();
+    });
+    await waitFor(() => {
+      expect(called('radio_command').map(call => call.data)).toEqual([{action: 'start', station_id: 'p8-jazz',
+        target_id: 'living'}]);
+    });
   });
 
   it('Radio that cannot be reached is said so', async () => {

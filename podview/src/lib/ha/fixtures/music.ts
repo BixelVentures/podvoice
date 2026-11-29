@@ -237,7 +237,8 @@ export function installMusicFake(fake: FakeHass): void {
     if (data.action === 'stop') {
       if (radio.state !== 'playing') return answer({ok: false, outcome: 'rejected', reason: 'not_playing'});
       later(() => {
-        radio.state = 'stopped';
+        // Speakers forgets the station and the speaker at a stop (podconnect radio.go setStoppedLocked).
+        Object.assign(radio, {state: 'stopped', station: null, target: null});
         if (current) fake.patch(current.entity_id, 'idle', cleared);
         fake.pushAll('podvoice/radio_subscribe');
       });

@@ -354,8 +354,11 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await aside.getByText('DIREKTE',{exact:false}).first().waitFor();
  await aside.getByRole('button',{name:'Stop'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='radio_command'&&c.data.action==='stop'));
- await frame.waitForSelector('#radio-view [data-radio-phase=vaelg]');
+ // After Stop the station stays (»Stoppet«, as a paused song), without the needle; the player's Afspil restarts it.
+ await frame.waitForSelector('#radio-view [data-radio-phase=stoppet]');
  assert.equal(await frame.locator('#radio-view [data-needle]').count(),0,'no needle once the radio stops');
+ await radioView.getByRole('img',{name:'Stationsskala, valgt P3'}).waitFor();
+ await aside.getByRole('button',{name:'Afspil'}).waitFor({timeout:300});
  // Ro's radio card: P1 plays; on Foto-Ro the music card has »Stop radio«, and Ro stays.
  await radioView.getByRole('button',{name:/^P1 /}).tap();
  await frame.waitForSelector('#radio-view [data-radio-phase=spiller]');

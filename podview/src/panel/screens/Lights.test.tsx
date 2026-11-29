@@ -9,7 +9,9 @@ import {commands} from '../../lib/ha/commands';
 import {HUE} from '../../lib/ha/fixtures/lights';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
-import {transport} from '../../lib/ha/transport';
+import {haKeys, transport} from '../../lib/ha/transport';
+import type {Link} from '../../lib/ha/transport';
+import {queryClient} from '../../lib/query/client';
 import {resetTapGuard} from '../../ui';
 import {resetNav} from '../nav';
 import {Shell} from '../Shell';
@@ -234,18 +236,42 @@ describe('Lys with Philips Hue', () => {
     expect(lightCalls()).toEqual([expect.objectContaining({service: 'turn_on', entityId: 'light.kokken_o'})]);
   });
 
-  it('without a link: »Status ukendt« and the info line; a tap still answers, as not sent', async () => {
+  it('without a link: the last known lamps stay (never »Status ukendt« or off); a tap answers, as not sent', async () => {
+    const user = userEvent.setup();
+    mount();
+    const panel = await openLights(user);
+    const before = within(panel).getByText(/lamper tændt$/).textContent;
+    act(() => {
+      fake.setConnected(false);
+    });
+    // Offline never adds a row (G7): the topbar says it; the room keeps what HA last said, and the ceiling light that
+    // was on is still shown on.
+    expect(screen.queryByText('Lysoplysninger kunne ikke hentes. Prøv igen.')).toBeNull();
+    expect(within(panel).queryAllByText('Status ukendt')).toHaveLength(0);
+    expect(within(panel).getByText(/lamper tændt$/).textContent).toBe(before);
+    expect(screen.getByRole<HTMLInputElement>('switch', {name: 'Sluk Køkken loft'}).checked).toBe(true);
+    // Under 30 minutes old: no age is said.
+    expect(within(panel).queryByText(/^Opdateret/)).toBeNull();
+    await user.click(screen.getByRole('switch', {name: 'Tænd Køkkenø'}));
+    expect(await screen.findByText('Ikke sendt – ingen forbindelse')).toBeTruthy();
+    expect(lightCalls()).toEqual([]);
+  });
+
+  it('without a link for over 30 minutes: K-Fresh says how old the shown lamps are, on Lys and on Hjem', async () => {
     const user = userEvent.setup();
     mount();
     const panel = await openLights(user);
     act(() => {
       fake.setConnected(false);
     });
-    expect(screen.getByText('Lysoplysninger kunne ikke hentes. Prøv igen.')).toBeTruthy();
-    expect(within(panel).getAllByText('Status ukendt').length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('switch', {name: 'Tænd Køkkenø'}));
-    expect(await screen.findByText('Ikke sendt – ingen forbindelse')).toBeTruthy();
-    expect(lightCalls()).toEqual([]);
+    const lostAt = Date.now() - 45 * 60_000;
+    act(() => {
+      queryClient.setQueryData<Link>(haKeys.link, old => ({connected: false, generation: old?.generation ?? 0, lostAt}));
+    });
+    const when = new Date(lostAt).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit',
+      timeZone: 'Europe/Copenhagen'});
+    expect(await within(panel).findByText(`Opdateret ${when}`)).toBeTruthy();
+    expect(within(panel).queryAllByText('Status ukendt')).toHaveLength(0);
   });
 
   it('no lights in HA: »Ikke forbundet« with »Opdater lys«; Hjem says the same', async () => {

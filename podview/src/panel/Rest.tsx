@@ -43,6 +43,7 @@ import {useRobotWidget} from './screens/Robot';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/Vehicle';
 import {useHaWeather} from './screens/Weather';
+import {RestOffline} from './rest-offline';
 
 export const IDLE_MS = 180_000;
 // On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
@@ -377,6 +378,7 @@ function Day({onOpen, hint, pager}: {onOpen: (screen: ScreenId) => void; hint: b
       <div className="absolute right-10 bottom-10">
         <RestMusic />
       </div>
+      <RestOffline />
       <Ripples ripples={ripples} />
     </div>
   );

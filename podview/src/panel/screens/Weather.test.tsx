@@ -5,10 +5,12 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {fakeWeatherAdvice, fakeWeatherPlace, resetFakeWeatherAdvice} from '../../lib/ha/fixtures/addon';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
+import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
-import {Shell} from '../Shell';
+import {NO_WEATHER_TEXT, Shell} from '../Shell';
+import {resetLastWeather} from './Weather';
 
 function mount(open = true) {
   const fake = createFakeHass({confirmMs: 20});
@@ -132,5 +134,68 @@ describe('Vejr’s AI advice', () => {
     });
     expect(screen.queryByText('AI')).toBeNull();
     expect(screen.queryByText('Vejrrådet er ikke tilgængeligt lige nu.')).toBeNull();
+  });
+});
+
+// Vejr-Ukendt: a weather entity HA cannot read is a failed read, never »no data yet»; the last reading stays as stale.
+describe('Vejr when HA cannot read the weather', () => {
+  beforeEach(() => {
+    resetNav();
+    queryClient.clear();
+    resetLastWeather();
+  });
+
+  function mountLive(before?: (fake: FakeHass) => void) {
+    let own: FakeHass | null = null;
+    own = createFakeHass({confirmMs: 20, onChange: hass => {
+      if (!own) return;
+      act(() => {
+        transport.setHass(hass);
+      });
+    }});
+    before?.(own);
+    transport.setPanel(FAKE_PANEL);
+    transport.setHass(own.hass);
+    transport.resync();
+    render(
+      <Providers>
+        <Shell />
+      </Providers>,
+    );
+    return own;
+  }
+  const hero = () => document.querySelector<HTMLElement>('[data-weather-state]');
+
+  it('the last reading stays, marked stale, when the entity becomes unavailable', async () => {
+    const fake = mountLive();
+    act(() => {
+      useNav.getState().push('weather');
+    });
+    await waitFor(() => {
+      expect(hero()?.getAttribute('data-weather-state')).toBe('current');
+    });
+    const temperature = hero()?.querySelector('[data-weather="temperature"]')?.textContent;
+    expect(temperature).not.toBe('—');
+    act(() => {
+      fake.patch('weather.forecast_hjem', 'unavailable');
+    });
+    await waitFor(() => {
+      expect(hero()?.getAttribute('data-weather-state')).toBe('stale');
+    });
+    expect(hero()?.querySelector('[data-weather="temperature"]')?.textContent).toBe(temperature);
+  });
+
+  it('without any reading it says it could not be read, and the topbar weather still opens Vejr', async () => {
+    mountLive(fake => {
+      fake.patch('weather.forecast_hjem', 'unavailable');
+    });
+    const key = await screen.findByRole('button', {name: `Vejr: —, ${NO_WEATHER_TEXT}`});
+    act(() => {
+      key.click();
+    });
+    await waitFor(() => {
+      expect(hero()?.getAttribute('data-weather-state')).toBe('empty');
+    });
+    expect(screen.getAllByText('Vejret kunne ikke hentes').length).toBeGreaterThan(0);
   });
 });
