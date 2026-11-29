@@ -381,4 +381,33 @@ describe('idle return to Hjem', () => {
     off();
     vi.useRealTimers();
   });
+
+  it('a scroll or the wheel starts it again too; it waits while busy (a dialog, a command) or a finger is down',
+    () => {
+      vi.useFakeTimers();
+      const idle = vi.fn();
+      let busy = false;
+      const stop = installIdleHome({seconds: () => 120, onIdle: idle, busy: () => busy});
+      vi.advanceTimersByTime(100_000);
+      document.body.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(100_000);
+      window.dispatchEvent(new Event('wheel'));
+      vi.advanceTimersByTime(100_000);
+      expect(idle).not.toHaveBeenCalled();
+      // A »Lås op?« is open: it waits another window, and goes once it is closed.
+      busy = true;
+      vi.advanceTimersByTime(20_000 + 120_000);
+      expect(idle).not.toHaveBeenCalled();
+      busy = false;
+      vi.advanceTimersByTime(120_000);
+      expect(idle).toHaveBeenCalledTimes(1);
+      // A finger held down: one more window (a lift the page never heard ends with it).
+      window.dispatchEvent(Object.assign(new Event('pointerdown'), {pointerId: 7}));
+      vi.advanceTimersByTime(120_000);
+      expect(idle).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(120_000);
+      expect(idle).toHaveBeenCalledTimes(2);
+      stop();
+      vi.useRealTimers();
+    });
 });

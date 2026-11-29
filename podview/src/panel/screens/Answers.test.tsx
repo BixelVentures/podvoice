@@ -361,24 +361,35 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     });
   });
 
-  it('a new answer away from Svar puts the red dot on the key until its card is seen', async () => {
-    mount();
-    await screen.findByRole('button', {name: /Timer/});
-    await waitFor(() => {
-      expect(subscriptions()).toHaveLength(1);
-    });
-    expect(key().getAttribute('data-svar-state')).toBe('hvile');
-    addonAnswers.live = true;
-    pushAnswers();
-    await waitFor(() => {
-      expect(key().getAttribute('data-svar-state')).toBe('ulaest');
-    });
-    expect(key().getAttribute('aria-label')).toBe('Se tidligere svar · nyt svar');
-    openSvar();
-    await waitFor(() => {
+  it('a new answer behind an open sheet does not open Svar: it puts the red dot on the key until its card is seen',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      await screen.findByRole('button', {name: /Timer/});
+      await waitFor(() => {
+        expect(subscriptions()).toHaveLength(1);
+      });
       expect(key().getAttribute('data-svar-state')).toBe('hvile');
+      // Skærm og enhed is open: a voice answer never pulls a sheet away (svar-present.tsx).
+      await user.click(screen.getByRole('button', {name: /Skærm og enhed$/}));
+      await screen.findByRole('dialog', {name: 'Skærm og enhed'});
+      addonAnswers.live = true;
+      pushAnswers();
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull();
+      });
+      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
+      await waitFor(() => {
+        expect(key().getAttribute('data-svar-state')).toBe('ulaest');
+      });
+      expect(key().getAttribute('aria-label')).toBe('Se tidligere svar · nyt svar');
+      openSvar();
+      await waitFor(() => {
+        expect(key().getAttribute('data-svar-state')).toBe('hvile');
+      });
     });
-  });
 
   it('every answer form opens on its own card with its own media', async () => {
     const user = userEvent.setup();

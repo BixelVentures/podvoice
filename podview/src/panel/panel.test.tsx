@@ -234,6 +234,7 @@ describe('PodView HA panel', () => {
           useNav.getState().push(kept);
         });
         fireEvent.pointerDown(document.body);
+        fireEvent.pointerUp(document.body);
         act(() => {
           vi.advanceTimersByTime(31_000);
         });
@@ -245,6 +246,7 @@ describe('PodView HA panel', () => {
         useNav.getState().push('weather');
       });
       fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
       act(() => {
         vi.advanceTimersByTime(31_000);
       });
@@ -253,6 +255,36 @@ describe('PodView HA panel', () => {
       vi.useRealTimers();
     }
   });
+
+  it('the idle time never closes an open sheet or a command on its way; Hjem comes once they are done', async () => {
+    const user = userEvent.setup();
+    const wait = (ms: number) => act(() => new Promise(resolve => setTimeout(resolve, ms)));
+    mount({idle_home_seconds: 1});
+    act(() => {
+      useNav.getState().push('weather');
+    });
+    await user.click(screen.getByRole('button', {name: /Skærm og enhed$/}));
+    const sheet = await screen.findByRole('dialog', {name: 'Skærm og enhed'});
+    await wait(1500);
+    expect(currentScreen(useNav.getState())).toBe('weather');
+    await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull();
+    });
+    // A command on its way (sent, HA has not shown its effect yet): it waits for it too.
+    act(() => {
+      commands.store.setState({wishes: {'light.kokken_loft:power': {key: 'light.kokken_loft:power',
+        entityId: 'light.kokken_loft', value: true, phase: 'awaiting', seq: 1, reason: '', answeredAt: 1}}});
+    });
+    await wait(1500);
+    expect(currentScreen(useNav.getState())).toBe('weather');
+    act(() => {
+      commands.store.setState({wishes: {}});
+    });
+    await waitFor(() => {
+      expect(currentScreen(useNav.getState())).toBe('home');
+    }, {timeout: 4000});
+  }, 20_000);
 
   it('takes the room from the panel URL, else the integration\'s default area, else the main room', () => {
     expect(routeArea({prefix: '/podview', path: '/stue'})).toBe('stue');
