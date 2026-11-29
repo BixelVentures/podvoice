@@ -4,7 +4,9 @@
 //   stage itself never moves (scroll-guard.ts: no rubber band and no pull-to-refresh outside a list);
 // - its edges fade where there is more to see (data-edge: »start«, »end«), never where the content ends; a list
 //   that does not overflow has no fade at all;
-// - the indicator is the platform's own, at the area's own edge (never hidden, never under the player);
+// - the indicator is the platform's own, in its own lane (owner, 29 Nov: it never runs into the content): a vertical
+//   area reaches SCROLL_GUTTER past its content's right edge (a negative margin and the same padding, so the content
+//   keeps its width) and the indicator runs there, never over text, a card or a control;
 // - a press inside it waits ~100 ms before it shows, and a move past the tap slop or a scroll cancels it (tap.ts);
 // - `snap` where the design snaps (hours, shelves).
 // The edges are written straight to the DOM when they change (one attribute), so a scroll never re-renders React.
@@ -17,6 +19,9 @@ import {useCallback, useEffect, useRef} from 'react';
 import {cx} from './tv';
 
 export type ScrollAxis = 'x' | 'y';
+
+/** The scroll indicator's lane (px) right of a vertical list's content (`gutter`; a screen's scroller, stack.tsx). */
+export const SCROLL_GUTTER = 12;
 
 /** Which ends have more content past them: »start«, »end«, both (»start end«) or none (''). */
 export function scrollEdge(position: number, viewport: number, content: number): string {
@@ -86,13 +91,17 @@ const MASK: Record<ScrollAxis, string> = {
 
 /** The kit scroller's classes, for a scroller that must be another element (a motion.div with layoutScroll): it
  *  also needs `data-pv-scroll` and `useScrollEdges`. */
-export function scrollClasses(axis: ScrollAxis, {snap = false, fade = true, bare = false} = {}) {
+export function scrollClasses(axis: ScrollAxis, {snap = false, fade = true, bare = false, gutter}: {snap?: boolean;
+  fade?: boolean; bare?: boolean; gutter?: boolean} = {}) {
+  const lane = gutter ?? (axis === 'y' && !bare);
   return cx(
     // No touch-action here: it would be ANDed into every list inside (a screen's hours, its Cover Flow).
     axis === 'y' ? 'overflow-x-hidden overflow-y-auto overscroll-contain'
       : 'overflow-x-auto overflow-y-hidden overscroll-x-contain',
     snap && (axis === 'y' ? 'snap-y snap-mandatory' : 'snap-x snap-mandatory'),
     bare && '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+    // The indicator's lane: the area reaches 12 px (SCROLL_GUTTER) past its slot and pads its content back in.
+    lane && '-mr-3 pr-3',
     fade && MASK[axis],
   );
 }
@@ -107,6 +116,9 @@ export interface ScrollAreaProps extends HTMLAttributes<HTMLElement> {
   fade?: boolean;
   /** The scroll indicator is hidden (a short row that snaps, as the canvas draws it). */
   bare?: boolean;
+  /** A vertical area's indicator runs in its own 12 px lane right of the content (default); false where the area's
+   *  own padding already keeps it clear (a padded card that scrolls inside itself). */
+  gutter?: boolean;
   onEdge?: (edge: string) => void;
   /** Its rows move with motion's layout animations (a list that grows at the top): the area is a motion element that
    *  measures its own scroll offset (layoutScroll), so a row glides from where it stood even while scrolled. Always a
@@ -122,8 +134,8 @@ export function assignRef<T>(ref: Ref<T> | undefined, element: T | null) {
   else if (ref) ref.current = element;
 }
 
-export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade = true, bare = false, onEdge,
-  layoutScroll = false, className, ref, children, ...props}: ScrollAreaProps) {
+export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade = true, bare = false,
+  gutter = axis === 'y' && !bare, onEdge, layoutScroll = false, className, ref, children, ...props}: ScrollAreaProps) {
   const edges = useScrollEdges(axis, onEdge);
   const both = useCallback((element: HTMLElement | null) => {
     edges(element);
@@ -133,25 +145,32 @@ export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade 
     // A motion div (React's and motion's event props differ in type only).
     return (
       <motion.div {...(props as unknown as HTMLMotionProps<'div'>)} ref={both} layoutScroll data-pv-scroll={axis}
-        className={cx(scrollClasses(axis, {snap, fade, bare}), className)}>
+        className={cx(scrollClasses(axis, {snap, fade, bare, gutter}), className)}>
         {children}
       </motion.div>
     );
   }
   return (
     <Element {...props} ref={both} data-pv-scroll={axis}
-      className={cx(scrollClasses(axis, {snap, fade, bare}), className)}>
+      className={cx(scrollClasses(axis, {snap, fade, bare, gutter}), className)}>
       {children}
     </Element>
   );
 }
 
 /** A screen's fades (stack.tsx): sticky strips in the page's colour at the top and bottom of its scroller, shown
- *  where there is more to see. They go first and last in the scroller; they take no space and no tap. */
-export function ScrollFades({at}: {at: 'start' | 'end'}) {
+ *  where there is more to see. They go first and last in the scroller; they take no space and no tap. They span the
+ *  content, not the indicator's lane. `divider` is the hairline at the very top while the screen is scrolled: the
+ *  scroller starts at the topbar's foot, so it divides the bar from the content exactly there, as wide as the column
+ *  (owner, 29 Nov); it fades in on the tap token and never moves. */
+export function ScrollFades({at, divider = false}: {at: 'start' | 'end'; divider?: boolean}) {
   return (
-    <div aria-hidden="true" className={cx('pointer-events-none sticky z-[5] h-0 shrink-0',
+    <div aria-hidden="true" className={cx('pointer-events-none sticky z-[5] mr-3 h-0 shrink-0',
       at === 'start' ? 'top-0' : 'bottom-0')}>
+      {divider ? (
+        <i className="absolute inset-x-0 top-0 z-[1] block h-px bg-pv-ink/10 opacity-0 transition-opacity
+          duration-(--duration-pv-tap) group-data-[edge~=start]/scroll:opacity-100" data-scroll-divider="" />
+      ) : null}
       <i className={cx('absolute inset-x-0 block h-6 opacity-0 transition-opacity duration-(--duration-pv-tap)',
         at === 'start'
           ? 'top-0 bg-linear-to-b from-pv-bg group-data-[edge~=start]/scroll:opacity-100'

@@ -205,7 +205,7 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   )},
   {name: 'afbrudt', mini: byKey('fact'), card: (
     <SvarCard icon="check" kind="Trin for trin" time="11.32" title="Fold papir" question="Fold et papirfly"
-      notice={<Notice compact level="handling" title="Svaret blev afbrudt" text="Indholdet er bevaret." />}>
+      notice={<Notice compact level="handling" title="Svaret blev afbrudt" />}>
       <SvarMedia><SvarSteps steps={PAPER} index={1} /></SvarMedia>
     </SvarCard>
   )},
@@ -217,7 +217,7 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   )},
   {name: 'offline', mini: SPORT, card: (
     <SvarCard {...head(SPORT)} time="11.32"
-      notice={<Notice compact level="info" title="Offline" text="seneste svar er bevaret." />}>{score(true)}</SvarCard>
+      notice={<Notice compact level="info" title="Offline" />}>{score(true)}</SvarCard>
   )},
 ];
 

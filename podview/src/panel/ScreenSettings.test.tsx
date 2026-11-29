@@ -11,7 +11,7 @@ import {transport} from '../lib/ha/transport';
 import {findWallDevices} from '../lib/ha/wall';
 import {resetNav} from './nav';
 import {restClock} from './Rest';
-import {DIM_KIOSK_TEXT, DIM_NO_KIOSK_TEXT, KIOSK_OFF_NOTE, KIOSK_TEXT, NO_ALBUM_TEXT, NO_KIOSK_TEXT}
+import {DIM_KIOSK_TEXT, DIM_NO_KIOSK_TEXT, KIOSK_OFF_NOTE, NO_ALBUM_TEXT, NO_KIOSK_TEXT}
   from './ScreenSettings';
 import {useScreenSettings} from './screen-settings';
 import {Shell} from './Shell';
@@ -59,7 +59,8 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
-    expect(within(sheet).getByText(KIOSK_TEXT)).toBeTruthy();
+    // With kiosk mode the sheet has no line under its title (owner, 29 Nov: no technical words at a glance).
+    expect(within(sheet).queryByText(NO_KIOSK_TEXT)).toBeNull();
     const slider = within(sheet).getByRole('slider', {name: 'Lysstyrke'});
     expect((slider as HTMLInputElement).value).toBe('70');
     expect(within(sheet).getByText('70 %')).toBeTruthy();

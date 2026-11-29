@@ -85,10 +85,10 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
       entityId,
       model: {
         ...model,
-        subtitle: 'Ingen vejr-entitet',
-        emptyTitle: 'Ingen vejr-entitet i Home Assistant',
-        emptyDetail: 'Tilføj en vejrintegration i Home Assistant (fx Met.no) for at se vejret her.',
-        overviewStatus: 'Ingen vejr-entitet',
+        subtitle: 'Intet vejr',
+        emptyTitle: 'Vejret er ikke sat op',
+        emptyDetail: 'Tilføj vejret i Home Assistant (fx Met.no).',
+        overviewStatus: 'Intet vejr',
       },
     };
   }

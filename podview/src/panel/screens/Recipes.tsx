@@ -41,8 +41,7 @@ import {useBridgeTimers} from './Timers';
 export const LOADING_TEXT = 'Henter opskrifter …';
 export const ERROR_TEXT = 'Opskrifterne kunne ikke hentes lige nu. PodVoice svarer ikke; prøv igen om lidt.';
 export const EMPTY_TEXT = 'Ingen opskrifter endnu. Del en opskrift fra iPhone med genvejen »Opskrifter til PodView«.';
-export const RESET_TEXT = 'Alle ingrediens- og trinafkrydsninger ryddes, og antallet går tilbage til opskriftens. ' +
-  'Opskriften bliver liggende i kataloget.';
+export const RESET_TEXT = 'Afkrydsninger og antal nulstilles.';
 export const ALL_DONE = 'Alle trin er gjort';
 // The categories that stand in the segment beside »Alle«; any others are under »Flere«.
 const SEGMENT_CATEGORIES = 5;

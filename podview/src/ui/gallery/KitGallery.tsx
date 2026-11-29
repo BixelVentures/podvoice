@@ -162,8 +162,7 @@ function OverlayDemo() {
       <Dialog isOpen={open === 'dialog'} title="Kør til basen?" id="kit-dialog"
         description="Rengøringen stopper, og robotten kører tilbage." cancelLabel="Annullér"
         confirmLabel="Kør til basen" onCancel={close} onConfirm={close} />
-      <Sheet isOpen={open === 'sheet'} onClose={close} title="Skærm og enhed" id="kit-sheet"
-        description="iPad · styres via Home Assistant-appens kiosktilstand.">
+      <Sheet isOpen={open === 'sheet'} onClose={close} title="Skærm og enhed" id="kit-sheet">
         <div className="flex flex-col">
           <SectionLabel>Om skærmen</SectionLabel>
           <ListRow tone="line"><span className="flex-1 font-semibold">Wi-Fi</span><ListValue>Ikke oplyst</ListValue>

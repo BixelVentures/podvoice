@@ -373,7 +373,6 @@ export function confirmContent(pending: PendingConfirmation, connected: boolean,
       : '',
     effect('off') && c.action === 'defrostOff' ? 'Handlingen kan slukke klimaet.' : '',
     prior.length ? `Tidligere anmodninger om at ${priorText ?? ''} kan stadig blive udført senere.` : '',
-    c.requiresOverride ? 'Bekræft, at du vil fortsætte.' : '',
   ]
     .filter(Boolean)
     .join(' ');
