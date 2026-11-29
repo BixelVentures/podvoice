@@ -64,6 +64,8 @@ async function robotSteps(page, {sleep, assert}) {
   await robot.getByRole('button', {name: 'Valgt'}).waitFor();
   await robot.getByRole('button', {name: 'Start i Køkkenalrum'}).tap();
   await page.waitForFunction(() => window.fakeHass.calls.filter(c => c.service === 'robot_start').length === 2);
+  // HA shows the start (the vacuum cleaning) before the next step docks it; else the start's effect lands after.
+  await page.waitForFunction(() => window.fakeHass.hass.states['vacuum.qrevo'].state === 'cleaning');
   const second = (await calls(page, 'robot_start'))[1];
   assert.match(second.recipe_id, /^[0-9a-f]{32}$/);
   assert.deepEqual([second.area_ids, second.repeat], [['kokken'], 2]);
