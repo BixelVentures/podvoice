@@ -303,7 +303,13 @@ export function ThisTrip({cleaning, row, room}: {cleaning: RobotCleaning; row: R
     <section className="flex flex-col gap-4" aria-labelledby={titleId}>
       <div className="flex flex-col gap-0.5 px-1">
         <SectionTitle id={titleId}>Denne tur</SectionTitle>
-        {cleaning.mapName ? <span className="text-base text-pv-ink-3">{cleaning.mapName}</span> : null}
+        {/* The trip's own repeat, as the robot's job reports it (the old screen's »Antal gange · 2 gange«). */}
+        {cleaning.mapName || row.job ? (
+          <span className="text-base text-pv-ink-3">
+            {[cleaning.mapName ?? '', row.job ? `Antal gange · ${times(row.job.repeat)}` : ''].filter(Boolean)
+              .join(' · ')}
+          </span>
+        ) : null}
       </div>
       {names?.length ? (
         <ul className="m-0 grid list-none grid-cols-4 gap-2.5 p-0" aria-label="Rum på denne tur">
@@ -428,6 +434,14 @@ export function robotEvents(cleaning: RobotCleaning, telemetry: readonly Telemet
       detail: [cleaning.mapName ?? '', area ? robotValue(area) : '', time ? robotValue(time) : '']
         .filter(Boolean).join(' · ')});
   }
+  // The robot's own last start (HA's last_clean_start): every start, also from the Roborock app or its schedule. A
+  // panel start the robot confirmed within five minutes of it is the same start and is said once.
+  const begin = telemetry.find(row => row.key === 'last_clean_start');
+  const startedAt = begin?.value;
+  if (typeof startedAt === 'number' && startedAt > 0 && !cleaning.journal.items.some(item =>
+    typeof item.acceptedAt === 'number' && Math.abs(item.acceptedAt - startedAt) < 300)) {
+    events.push({key: 'begin', at: startedAt, title: 'Senest startet', detail: cleaning.mapName ?? ''});
+  }
   for (const item of cleaning.journal.items) {
     const detail = [item.mapName ?? '', roomsText(item), times(item.repeat)].filter(Boolean).join(' · ');
     events.push({key: `${item.id}:asked`, at: item.recordedAt, title: 'Start anmodet', detail,
@@ -448,6 +462,9 @@ const CARE: readonly [string, string, number][] = [
   ['side_brush_time_left', 'Sidebørste', 200],
   ['filter_time_left', 'Filter', 150],
   ['sensor_time_left', 'Sensorer', 30],
+  // The dock's own (python-roborock's CLEANING_BRUSH_REPLACE_TIME and STRAINER_REPLACE_TIME).
+  ['cleaning_brush_time_left', 'Dockbørste', 300],
+  ['strainer_time_left', 'Dockfilter', 150],
 ];
 
 export function careRows(telemetry: readonly TelemetryRow[]) {
@@ -475,6 +492,7 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
   // At most 5 at first, »Vis flere« 5 more (the journal is one bounded read: at most 12 starts).
   const [limit, more] = useEventPages();
   const care = careRows(telemetry);
+  const due = care.filter(row => row.due).length;
   if (!events.length && !care.length && cleaning.journal.addon !== 'addon_unavailable') return null;
   const choose = (recipe: JournalItem) => {
     chooseRecipe(cleaning.entityId, recipe);
@@ -511,7 +529,11 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
           aria-labelledby={careId}>
           <div className="flex items-baseline justify-between">
             <SectionTitle id={careId}>Vedligehold</SectionTitle>
-            <span className="text-[15px] text-pv-ink-3">{`${String(care.length)} påmindelser`}</span>
+            {due ? (
+              <span className="text-[15px] text-pv-ink-3">
+                {`${String(due)} ${due === 1 ? 'påmindelse' : 'påmindelser'}`}
+              </span>
+            ) : null}
           </div>
           {care.map(row => <MeterRow key={row.key} label={row.label} value={row.value} percent={row.percent}
             due={row.due} />)}

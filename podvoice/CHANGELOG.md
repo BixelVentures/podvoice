@@ -1,3 +1,10 @@
+## 2.1.70
+
+- PodView (integrationen PodVoice 0.1.57), robotstøvsugeren:
+  - Basen: under »Mere« kan basen nu tømme støvbeholderen, vaske moppen og tørre moppen, når robotten står i basen, og basen melder ingen fejl. Knapperne vises kun for det, Home Assistant har en Roborock-baseknap til. Mens basen arbejder, står der fx »Basen · vasker moppen«, og kun »Stop moppevask« tilbydes. Et tryk sendes én gang; basens egen kontakt i Home Assistant bekræfter det, og ellers siges det ærligt.
+  - Forstyr ikke kan nu slås til og fra og have sit tidsrum flyttet i halve timer fra »Mere« → »Indstillinger«. Skærmen viser robottens egne værdier fra Home Assistant.
+  - Basens egne målere og fejl vises nu også på Home Assistant 2026.11, hvor basen ikke længere er knyttet til robotten: Vedligehold har Dockbørste og Dockfilter, og overskriften tæller kun det, der skal skiftes.
+  - »Seneste hændelser« viser robottens egen seneste start, også fra Roborock-appen. »Denne tur« viser antal gange. En fejl uden kendt årsag siger »Åbn Roborock-appen for at se fejlen og få hjælp.«
 ## 2.1.69
 
 - PodView (integrationen PodVoice 0.1.56):

@@ -5,7 +5,8 @@
 // admits) and »Mere ▾«, whose fold holds what else is possible right now (Kør til basen, Afslut rengøring). When the
 // hero scrolls away, a sticky line under the topbar repeats the state and both keys. The transport is what HA's state
 // and feature bits admit, as the add-on's direct transport offered it: Pause/Fortsæt at once, Kør til basen and
-// Afslut rengøring after the kit's confirmation. A tap is shown at once, sent once, and the vacuum's next state is its
+// Afslut rengøring after the kit's confirmation. »Mere« also holds the dock's own actions and Forstyr ikke
+// (robot-base.tsx). A tap is shown at once, sent once, and the vacuum's next state is its
 // proof; nothing is locked or resent. Rooms, settings, events and care are robot-cleaning.tsx.
 import {useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
@@ -14,12 +15,14 @@ import {motion} from 'motion/react';
 import {useShown} from '../../lib/motion/shown';
 import {create, useStore} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
-import {robotExperience, robotLabel, robotRoom, robotDetailMetadata, robotValue} from '../../lib/robot/observation';
+import {
+  robotExperience, robotLabel, robotRoom, robotDetailMetadata, robotValue, UNKNOWN_FAULT_HELP,
+} from '../../lib/robot/observation';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {
-  cleaningQuery, robotWishKey, startWishKey, transportActions, useRobotCleaningCommands, useRobotCommands,
+  cleaningQuery, dockWishKey, robotWishKey, startWishKey, transportActions, useRobotCleaningCommands, useRobotCommands,
   useRobotState,
 } from '../../lib/ha/robot';
 import type {RobotAction, RobotRow} from '../../lib/ha/robot';
@@ -37,6 +40,7 @@ import {
   UNKNOWN_START, useCleaning, useDraft,
 } from './robot-cleaning';
 import type {CleaningView} from './robot-cleaning';
+import {DndSheet, dndLabel, useDnd, useDockGroup} from './robot-base';
 
 // HA's vacuum states as the old screen's device statuses.
 const STATUS: Record<string, string> = {
@@ -227,8 +231,8 @@ function heroModel(row: RobotRow, vacuum: HassEntityState | null, connected: boo
         issue: shown, progress: null, fresh};
     case 'fejl':
       return {look, eyebrow: 'Robotfejl', title: issue?.title ?? 'Robotten melder en fejl', titleTone: 'danger',
-        sub: issue ? 'Robotten melder en fejl' : meta, issue: issue ? {id: issue.key, level: 'fejl', title: issue.help}
-          : null,
+        sub: issue ? 'Robotten melder en fejl' : meta,
+        issue: {id: issue?.key ?? 'fejl', level: 'fejl', title: issue?.help ?? UNKNOWN_FAULT_HELP},
         progress: null, fresh};
     case 'ukendt':
       return {look, eyebrow: 'Robotstøvsuger', title: 'Status ukendt', titleTone: 'muted', sub: meta,
@@ -267,9 +271,17 @@ function RobotView({row, vacuum, robots, link}: {
   const {start} = useRobotCleaningCommands();
   const transportWish = useStore(commands.store, state => state.wishes[robotWishKey(row.entityId)]);
   const startWish = useStore(commands.store, state => state.wishes[startWishKey(row.entityId)]);
+  const dockWish = useStore(commands.store, state => state.wishes[dockWishKey(row.entityId)]);
   const [asking, setAsking] = useState<'return' | 'stop' | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dndOpen, setDndOpen] = useState(false);
+  const closeMenus = () => {
+    setMoreOpen(false);
+    setMenuOpen(false);
+  };
+  const dockGroup = useDockGroup(row, vacuum, connected, closeMenus);
+  const dnd = useDnd(row);
   const follow = useStickyFollow();
   const shown = useShown();
   const {heroRef, past, main} = useStickyHero(() => {
@@ -322,8 +334,22 @@ function RobotView({row, vacuum, robots, link}: {
       },
     }))]});
   }
-  const notice = commandNotice(startWish?.seq && (transportWish?.seq ?? 0) < startWish.seq ? startWish
-    : transportWish) ?? (cleaning?.blocked ? {id: 'blocked', level: 'handling' as const, title: UNKNOWN_START}
+  // »Basen« (the dock's actions, where HA has them) and »Indstillinger« (the robot's own Forstyr ikke, in a sheet).
+  if (dockGroup) groups.push(dockGroup);
+  // Forstyr ikke is the robot's own setting: offered while HA reads the robot (never on a fault or with no link).
+  if (dnd && connected && ['cleaning', 'paused', 'returning', 'idle', 'docked'].includes(state)) {
+    groups.push({id: 'settings', title: 'Indstillinger', actions: [{id: 'dnd', label: dndLabel(dnd), icon: 'moon',
+      tone: 'plain', onPress: () => {
+        closeMenus();
+        setDndOpen(true);
+      }}]});
+  }
+  // The newest command's honest end (transport, start or dock action), else a blocked start or the robot's issue.
+  const newest = [transportWish, startWish, dockWish]
+    .filter((wish): wish is Wish => !!wish)
+    .sort((a, b) => b.seq - a.seq)[0];
+  const notice = commandNotice(newest) ?? (cleaning?.blocked
+    ? {id: 'blocked', level: 'handling' as const, title: UNKNOWN_START}
     : model.issue);
   const primaryKey = (size: 56 | 44) => primary ? (
     <Button variant={model.look === 'ukendt' ? 'lys' : 'primaer'} size={size} data-action-id={primary.id}
@@ -388,6 +414,9 @@ function RobotView({row, vacuum, robots, link}: {
             <ActionMenu id="robot-sticky-more" groups={groups} isOpen={past && menuOpen} />
           </div>
         </motion.div>, main) : null}
+      {dnd ? <DndSheet row={row} view={dnd} isOpen={dndOpen} connected={connected} onClose={() => {
+        setDndOpen(false);
+      }} /> : null}
       <Dialog isOpen={ask !== null} title={ask?.title ?? ''} description={ask?.description ?? ''}
         cancelLabel={ask?.cancel ?? ''} confirmLabel={ask?.confirm ?? ''} confirmVariant={ask?.variant ?? 'primaer'}
         confirmDisabled={!connected}

@@ -728,6 +728,226 @@ def test_robot_command_without_an_answer_is_unknown(vac):
     assert len(vac.services.calls) == 1
 
 
+# ---- Dock actions and Forstyr ikke (robot_base.py) ------------------------------------------------
+
+base = _load("robot_base")
+
+
+def control_row(eid, key, device, unique):
+    return NS(
+        entity_id=eid,
+        id="id-" + eid,
+        unique_id=unique,
+        platform="roborock",
+        config_entry_id="rr",
+        device_id=device,
+        disabled_by=None,
+        translation_key=key,
+    )
+
+
+def green_hass(value="docked", dock_error="ok", washing="off"):
+    """HA 2026.11 as Green has it: the dock is its own device, not linked via the robot but named after the
+    robot's identifier (``<duid>_dock``); the dock switches sit on it, Forstyr ikke on the robot."""
+    hass, (_, registry) = robot_hass(value)
+    rows = list(registry.entities.values())
+    for row in rows:
+        if row.device_id == "dock":
+            row.device_id = "qrevo-dock"
+    rows += [
+        control_row(
+            "switch.qrevo_dock_dust_emptying", "dust_emptying", "qrevo-dock", "dust_emptying_duid"
+        ),
+        control_row(
+            "switch.qrevo_dock_mop_washing", "mop_washing", "qrevo-dock", "mop_washing_duid"
+        ),
+        control_row("switch.qrevo_dock_mop_drying", "mop_drying", "qrevo-dock", "mop_drying_duid"),
+        control_row("switch.qrevo_forstyr_ikke", "dnd_switch", "robot", "dnd_switch_duid"),
+        control_row("time.qrevo_dnd_begin", "dnd_start_time", "robot", "dnd_start_time_duid"),
+        control_row("time.qrevo_dnd_end", "dnd_end_time", "robot", "dnd_end_time_duid"),
+        # Another robot's dock switch is never this robot's.
+        control_row("switch.s8_dock_dust_emptying", "dust_emptying", "s8-dock", "dust_emptying_s8"),
+    ]
+    devices = Devices(
+        [
+            NS(
+                id="robot",
+                via_device_id=None,
+                name="Qrevo",
+                name_by_user=None,
+                model="m",
+                identifiers={("roborock", "DUID")},
+            ),
+            NS(
+                id="qrevo-dock",
+                via_device_id=None,
+                name="Qrevo Dock",
+                name_by_user=None,
+                model="d",
+                identifiers={("roborock", "DUID_dock")},
+            ),
+            NS(
+                id="s8-dock",
+                via_device_id=None,
+                name="S8 Dock",
+                name_by_user=None,
+                model="d",
+                identifiers={("roborock", "S8_dock")},
+            ),
+        ]
+    )
+    hass.states["sensor.qrevo_dock_error"] = state("sensor.qrevo_dock_error", dock_error)
+    for eid, value in (
+        ("switch.qrevo_dock_dust_emptying", "off"),
+        ("switch.qrevo_dock_mop_washing", washing),
+        ("switch.qrevo_dock_mop_drying", "off"),
+        ("switch.qrevo_forstyr_ikke", "on"),
+        ("time.qrevo_dnd_begin", "22:00:00"),
+        ("time.qrevo_dnd_end", "08:00:00"),
+    ):
+        hass.states[eid] = state(eid, value)
+    return hass, (devices, Registry(rows))
+
+
+@pytest.fixture
+def green(monkeypatch):
+    def make(**kwargs):
+        hass, registries = green_hass(**kwargs)
+        monkeypatch.setattr(robot, "_registries", lambda _hass: registries)
+        monkeypatch.setattr(robot, "_job", lambda _hass, _robot: None)
+        return hass
+
+    return make
+
+
+def dock_send(hass, operation, expected_state="docked"):
+    request = {
+        "entity_id": "vacuum.qrevo",
+        "operation": operation,
+        "expected_state": expected_state,
+    }
+    return run(base.dock_command(hass, request))
+
+
+def test_the_dock_without_a_via_link_is_found_by_the_robots_identifier(green):
+    hass = green()
+    [row] = robot.panel_state(hass)["robots"]
+    # The dock's own sensors now reach the screen (dock error), and its three actions in the canvas order.
+    assert any(item["key"] == "dock_error" for item in row["telemetry"])
+    assert [item["key"] for item in row["dock"]] == ["empty", "wash", "dry"]
+    assert row["dock"][0]["entityId"] == "switch.qrevo_dock_dust_emptying"
+    assert row["dockActions"] == ["empty_start", "wash_start", "dry_start"]
+    assert row["dnd"] == {
+        "enabled": "switch.qrevo_forstyr_ikke",
+        "start": "time.qrevo_dnd_begin",
+        "end": "time.qrevo_dnd_end",
+    }
+
+
+def test_dock_operations_follow_the_add_on_rules():
+    off = {"empty": "off", "wash": "off", "dry": "off"}
+    assert base.dock_operations("docked", off, "ok") == ["empty_start", "wash_start", "dry_start"]
+    assert base.dock_operations("docked", off, None) == ["empty_start", "wash_start", "dry_start"]
+    # Away from the dock, or a dock that reports an error (or cannot be read): no start.
+    assert base.dock_operations("cleaning", off, "ok") == []
+    assert base.dock_operations("idle", off, "ok") == []
+    assert base.dock_operations("docked", off, "duct_blockage") == []
+    assert base.dock_operations("docked", off, "unavailable") == []
+    # One action at a time: while one runs, only its stop.
+    assert base.dock_operations("docked", {**off, "wash": "on"}, "ok") == ["wash_stop"]
+    assert base.dock_operations("docked", {**off, "dry": "on"}, "duct_blockage") == ["dry_stop"]
+    # Only the actions HA has a switch for; an unavailable switch is not offered.
+    assert base.dock_operations("docked", {"empty": "off"}, "ok") == ["empty_start"]
+    assert base.dock_operations("docked", {"empty": "unavailable", "wash": "off"}, "ok") == [
+        "wash_start"
+    ]
+    assert base.dock_operations("unavailable", off, "ok") == []
+
+
+def test_robot_without_dock_switches_offers_no_dock_actions(vac):
+    [row] = robot.panel_state(vac)["robots"]
+    assert row["dock"] == [] and row["dockActions"] == []
+    assert "dnd" not in row
+    assert (
+        dock_send(vac, "empty_start", expected_state="cleaning")["reason"] == "unsupported_action"
+    )
+    assert vac.services.calls == []
+
+
+def test_dock_start_turns_on_haS_switch_once(green):
+    hass = green()
+    assert dock_send(hass, "wash_start") == {"outcome": "accepted"}
+    assert hass.services.calls == [
+        ("switch", "turn_on", {"entity_id": "switch.qrevo_dock_mop_washing"})
+    ]
+
+
+def test_dock_stop_turns_the_running_switch_off(green):
+    hass = green(washing="on")
+    assert dock_send(hass, "empty_start")["reason"] == "unsupported_action"
+    assert dock_send(hass, "wash_stop") == {"outcome": "accepted"}
+    assert hass.services.calls == [
+        ("switch", "turn_off", {"entity_id": "switch.qrevo_dock_mop_washing"})
+    ]
+
+
+def test_dock_refuses_a_changed_robot_a_dock_error_and_an_unclear_answer(green):
+    hass = green()
+    assert dock_send(hass, "empty_start", expected_state="idle")["reason"] == "changed_observation"
+    hass = green(dock_error="duct_blockage")
+    assert dock_send(hass, "empty_start")["reason"] == "unsupported_action"
+    assert hass.services.calls == []
+    hass = green()
+    hass.services.fail = RuntimeError("socket closed")
+    assert dock_send(hass, "dry_start") == {"outcome": "unknown", "reason": "no_answer"}
+    assert len(hass.services.calls) == 1
+
+
+def dnd_send(hass, **data):
+    return run(base.dnd_command(hass, {"entity_id": "vacuum.qrevo", **data}))
+
+
+def test_dnd_switch_is_set_from_the_value_the_user_saw(green):
+    hass = green()
+    assert dnd_send(hass, enabled=False, expected_enabled=True) == {
+        "outcome": "accepted",
+        "applied": ["enabled"],
+    }
+    assert hass.services.calls == [
+        ("switch", "turn_off", {"entity_id": "switch.qrevo_forstyr_ikke"})
+    ]
+    # The user saw it off, HA shows it on: nothing is sent.
+    assert dnd_send(hass, enabled=True, expected_enabled=False)["reason"] == "changed_observation"
+    assert len(hass.services.calls) == 1
+
+
+def test_dnd_window_sends_only_the_changed_times_in_order(green):
+    hass = green()
+    answer = dnd_send(
+        hass, start="22:30", expected_start="22:00", end="08:00", expected_end="08:00"
+    )
+    assert answer == {"outcome": "accepted", "applied": ["start"]}
+    assert hass.services.calls == [
+        ("time", "set_value", {"entity_id": "time.qrevo_dnd_begin", "time": "22:30:00"})
+    ]
+    hass = green()
+    hass.services.fail = RuntimeError("socket closed")
+    answer = dnd_send(
+        hass, start="21:00", expected_start="22:00", end="07:00", expected_end="08:00"
+    )
+    assert answer == {"outcome": "unknown", "reason": "no_answer", "applied": []}
+    assert len(hass.services.calls) == 1
+
+
+def test_dnd_is_refused_without_the_entity_or_a_readable_value(green, vac):
+    assert dnd_send(vac, enabled=True, expected_enabled=False)["reason"] == "unsupported_setting"
+    hass = green()
+    hass.states["time.qrevo_dnd_end"] = state("time.qrevo_dnd_end", "unknown")
+    answer = dnd_send(hass, start="21:00", expected_start="22:00", end="07:00", expected_end=None)
+    assert answer["reason"] == "unsupported_setting"
+    assert hass.services.calls == []
+
+
 # ---- Last known values after an HA restart while the car sleeps -------------------------------------
 
 
