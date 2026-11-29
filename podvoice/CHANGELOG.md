@@ -1,3 +1,14 @@
+## 2.1.63
+
+- PodView (integrationen PodVoice 0.1.50):
+  - Opskrifter: antallet vælges med samme −/+ som temperaturen i Tesla (én knap, samme størrelse, tallet ruller op og ned, knappen dæmpes ved mindste og største antal). Når opskriften er startet, forsvinder vælgeren, og antallet står som stille tekst (»15 stk.«).
+  - Opskriftens højre side er én ordnet kolonne: tiden, antallet og »Start opskrift« i fuld bredde nederst. Kilden (Meyers, Frederikke Wærens …) står på billedet som i kataloget.
+  - Alle opskrifter viser samme korte fakta: antal og én tid (»i alt« først, ellers hævning, ellers bagetid), fx »15 stk. · 2–3 t hævning«. »Ingen hævetid« og lignende vises aldrig, og intet bliver skåret af. Kortene i en række er lige høje, og fakta står nederst på kortet.
+  - Kataloget kan nås, mens en opskrift er i gang: »Fortsæt: Burgerboller · trin 2/5« står øverst, og Tilbage fra den aktive opskrift går til kataloget. En anden opskrift kan læses, og dens »Start opskrift« spørger først »Afslut den aktive opskrift?«.
+  - »Nulstil opskrift« står nu stille under trinene og spørger altid først.
+  - Udforsk: Udforsk-knappen bliver stående til højre, og Katalog glider ind til venstre for den. »7 af 8« er væk, billederne har runde hjørner uden sort kant, og skyggen ligger ikke længere over teksten.
+  - Tesla: temperaturen bruger den samme −/+ (tallet ruller).
+
 ## 2.1.62
 
 - PodView (integrationen PodVoice 0.1.49):
