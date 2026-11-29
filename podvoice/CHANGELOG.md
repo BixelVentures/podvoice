@@ -1,6 +1,6 @@
-## 2.1.76
+## 2.1.77
 
-- PodView (integrationen PodVoice 0.1.63):
+- PodView (integrationen PodVoice 0.1.64):
   - Find musik: når AI-forslagene ikke kan laves, siger siden nu hvorfor: »Dagens AI-valgte forslag er brugt op · nye i morgen«, »Månedens AI-valgte forslag er brugt op · nye fra den 1. i næste måned«, »… kunne ikke laves lige nu. Prøv igen om en halv time« eller »… er ikke slået til i PodVoice-add-on’et«. Før stod der »ikke slået til«, også når grænsen på 200 om måneden var nået.
   - Find musik: »For dig« viser hvert album og hver kunstner én gang først (ikke tre gange det samme Ramasjang-cover). »Fortsæt med at lytte« viser først det, man har hørt som playliste eller album, og derefter de sange, man har hørt for sig, så hylden ikke står med ét kort. Titlerne i de seks hurtige valg må fylde to linjer i stedet for at blive skåret over.
   - Hjem: Lys-kortet har ikke længere det kryptiske »+1«. Radio-kortet viser højst fire stationer (»P1 · P3 · P4 · P6«) uden »…«.
@@ -10,6 +10,14 @@
   - Vejr: de grå pladsholdere for vejrrådet bliver højst 25 sekunder; kommer rådet ikke, står vejrets egen sætning igen.
 - PodVoice: en afvisning fra AI-tjenesten (429) sætter AI-forslagene på pause i en halv time i stedet for indtil næste genstart.
 - PodVoice: timerne læses ikke længere fra Home Assistant hvert 2. sekund, når ingen timer kører. Home Assistant giver selv besked, når en timer startes eller er færdig, og så læses de med det samme; uden timer læses de ellers hvert 30. sekund. Er beskeden fra Home Assistant ikke oppe, læses de hvert 2. sekund som før.
+
+## 2.1.76
+
+- PodView (integrationen PodVoice 0.1.63), Tesla:
+  - »Opdater« er fjernet fra bilens hero, og det samme er »Vækker bilen…«, »Bilen er vågen« og »Bilen vågnede ikke«. Intet i PodView vækker længere bilen af sig selv. Siden viser det, Tesla Fleet i Home Assistant ved fra sin egen opdatering, med alderen (»Opdateret hh.mm«, »Ikke forbundet«). Integrationens vække-handling er også fjernet. Kun en kommando, man selv sender (fx »Lås op«), kan vække bilen, som i Home Assistant.
+  - Bagagerum: er tilstanden ukendt (fx lige efter en genindlæsning af Home Assistant), mens bilen er online, står der »Ukendt« med knappen »Åbn«. Integrationen læser bilen én gang. Melder bilen bagagerummet lukket, åbnes det. Melder den det åbent, sendes intet, og der står »Åbent · Bekræftet af bilen«. Ved stadig ingen svar sendes intet, og der står »Bagagerummet åbnede ikke« med »Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.« Før var der ingen knap, og når der stod »Lukket« ud fra den sidst kendte værdi, afviste integrationen trykket.
+  - Et ukendt bagagerum kan ikke lukkes herfra, fordi Tesla Fleets luk skifter mellem åben og lukket. Mens bilen sover eller er væk, tilbydes intet for et ukendt bagagerum.
+  - Et kendt bagagerum åbnes og lukkes som før, med bekræftelse, »Åbner…/Lukker…« og ✓, når bilen viser det.
 
 ## 2.1.75
 
