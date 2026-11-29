@@ -9,7 +9,8 @@
 // command); unlock, the trunk and turning the climate on come back as a confirmation the kit's dialog shows (wake,
 // earlier unresolved requests, override) before they are sent once. While the climate is off, what depends on it is
 // shown but disabled. The car's own HA entity is the proof; an answer that never came is »Udfald ukendt · kontrollér bilen.«,
-// never resent. A field the car has not reported is »Ukendt«, never guessed.
+// never resent. A field the car has not reported is »Ukendt«, never guessed. Nothing here wakes the car: the screen
+// shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
 import {commands as appCommands} from '../../lib/ha/commands';
 import type {ReactNode} from 'react';
@@ -17,7 +18,7 @@ import {createPortal} from 'react-dom';
 import {motion} from 'motion/react';
 import {useShown} from '../../lib/motion/shown';
 import {create, useStore} from 'zustand';
-import {touchClock, useNow, useRefreshAt} from '../../lib/hooks/clock';
+import {useNow} from '../../lib/hooks/clock';
 import {updatedLabel, updatedWhen} from '../../lib/format/updated-label';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
@@ -31,7 +32,7 @@ import type {
 } from '../../lib/ha/vehicle';
 import {
   AccessGlyph, ActionRow, Button, Dialog, EventList, Fresh, freshText, freshWhen, Hero, HeroBig, HeroCar, HeroMetrics,
-  Notice, SectionTitle, Segment, Spinner, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages, Widget,
+  Notice, SectionTitle, Segment, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages, Widget,
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice, WidgetState} from '../../ui';
 import {useNav} from '../nav';
@@ -107,7 +108,7 @@ export function wishOutcome(wish: Wish | undefined, entity: HassEntityState | nu
 
 function wishEntity(car: VehicleRow, wish: Wish | undefined, live: Record<string, HassEntityState | null>) {
   const {action} = wishedAction(wish);
-  const id = action && action !== 'wake' ? car.entities[vehicleRole(action)] : undefined;
+  const id = action ? car.entities[vehicleRole(action)] : undefined;
   return id ? (live[id] ?? null) : null;
 }
 
@@ -140,8 +141,9 @@ export function reportsNow(car: VehicleRow, connected: boolean): boolean {
   return connected && car.status === 'observed' && (car.connection ? car.connection.state === 'online' : true);
 }
 
-// Commands can reach the car: not while it is offline (HA cannot wake it) or HA's link is lost. An asleep car is
-// woken by an explicit tap (the dialog says so); nothing wakes it on its own.
+// Commands can reach the car: not while it is offline (HA cannot wake it) or HA's link is lost. A command to an
+// asleep car may wake it (Tesla Fleet's own services do; the dialog says so); PodView never wakes it otherwise: the
+// screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov).
 export function reachable(car: VehicleRow, connected: boolean): boolean {
   return connected && car.status !== 'unavailable' && car.connection?.state !== 'offline';
 }
@@ -419,7 +421,7 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
     }
     const was = last.current;
     last.current = null;
-    if (!was || wish || was.action === 'wake') return;
+    if (!was || wish) return;
     const id = car.entities[vehicleRole(was.action)];
     if (!vehicleConfirms(was.action, was.args)(id ? (live[id] ?? null) : null)) return;
     setDone(was);
@@ -441,7 +443,7 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
 // Two stacked K-ActionTiles at the card's full width (the owner's 27 Nov ruling): the icon (the lock's shackle and
 // the trunk's hatch move with the state), the name, the observed state and its action. Calm when closed, amber when
 // open, a spinner and »Låser…« while the command is on its way, ✓ when the car shows it, red »Bilen låste ikke« when
-// it did not (never resent), dimmed while the car is offline (»Opdater« in the hero first). A value the car is not
+// it did not (never resent), dimmed while the car is offline. A value the car is not
 // reporting now carries its age.
 
 // »Opdateret i går 18.40«: the age of a field while the car is away (offline, a stale read or no link to HA). An
@@ -535,10 +537,11 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   const {wish, done} = useFeedback(car, 'rearTrunkToggle', live);
   const now = useNow();
   const trunk = car.data?.trunk;
-  // An unknown trunk (Tesla Fleet has no reading: the car is asleep or away, or HA was reloaded) offers »Åbn« only:
-  // the integration wakes the car, reads it and opens only a trunk the car reports closed; it never closes blind.
+  // An unknown trunk (Tesla Fleet has no reading yet, e.g. right after a reload) offers »Åbn« only while the car is
+  // online: the integration reads it once and opens only a trunk the car reports closed; it never closes blind and
+  // never wakes the car to find out. Asleep or away, an unknown trunk offers nothing.
   const can = car.controls.includes('rearTrunkToggle');
-  const enabled = can && reachable(car, connected);
+  const enabled = can && reachable(car, connected) && (!!trunk || car.connection?.state === 'online');
   const direction = trunk === 'open' ? 'close' : 'open';
   const shown = accessShown({observed: trunk === undefined ? null : trunk === 'open', wish, done: !!done,
     outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
@@ -567,59 +570,6 @@ function Access({car, connected, live}: {car: VehicleRow; connected: boolean;
         {car.entities.trunk ? <TrunkTile car={car} connected={connected} live={live} /> : null}
       </div>
     </section>
-  );
-}
-
-// ---- »Opdater«: wake the car on the user's tap only ----------------------------------------------------------------
-// A car that sleeps or is away shows what it last reported. »Opdater« presses Tesla Fleet's wake button through the
-// integration (podvoice.vehicle_command »wake«), once per tap; nothing wakes the car by itself. The proof is the car
-// reporting online in the integration's pushed read; then a short »Bilen er vågen«. An explicit refusal or a car that
-// stays away says so honestly; nothing is resent.
-
-export const WAKE_STAYED_AWAY = 'Bilen vågnede ikke';
-const WAKE_STAYED_AWAY_TEXT = 'Viser de sidst kendte værdier · prøv igen om lidt.';
-export const WOKE = 'Bilen er vågen · værdierne er opdateret';
-
-// When each car last woke on »Opdater« (ms epoch): the ok notice stands for WOKE_MS.
-const WOKE_MS = 4000;
-const useWoke = create<Record<string, number>>(() => ({}));
-
-function useWake(car: VehicleRow) {
-  const wish = useFamilyWish(car, 'wake');
-  const online = car.connection?.state === 'online';
-  const woke = useWoke(state => state[car.deviceId] ?? 0);
-  const now = useNow();
-  useRefreshAt(woke ? woke + WOKE_MS : null);
-  useEffect(() => {
-    if (!online || !wish || !waiting(wish)) return;
-    // The integration's read shows the car online: the wake is proven.
-    appCommands.settle(wish.key, true);
-    const at = Date.now();
-    touchClock(at);
-    useWoke.setState({[car.deviceId]: at});
-  }, [online, wish, car.deviceId]);
-  const notice: ShownNotice | null = wish?.phase === 'unknown' && (!wish.reason || wish.reason === 'timeout')
-    ? {id: `${wish.key}:${String(wish.seq)}`, level: 'fejl', title: WAKE_STAYED_AWAY, text: WAKE_STAYED_AWAY_TEXT}
-    : familyNotice(wish) ?? (woke && now < woke + WOKE_MS ? {id: `woke:${String(woke)}`, level: 'ok', title: WOKE}
-      : null);
-  return {wish, notice};
-}
-
-function WakeKey({car, connected, wish}: {car: VehicleRow; connected: boolean; wish: Wish | undefined}) {
-  const send = useVehicleCommands();
-  const pending = waiting(wish);
-  const away = car.connection?.state === 'asleep' || car.connection?.state === 'offline';
-  if (!car.controls.includes('wake') || (!away && !pending)) return null;
-  return (
-    <Button variant="kant" size={44} busy={pending} isDisabled={!connected} data-vehicle-action="wake"
-      aria-label={pending ? 'Vækker bilen' : 'Opdater: væk bilen og hent dens status'}
-      {...(pending ? {} : {icon: 'restart' as const})}
-      onPress={() => {
-        // One explicit tap is one wake; a tap while one is on its way is the user's own new wish.
-        send({car, action: 'wake'});
-      }}>
-      {pending ? <><Spinner size={18} /><span>Vækker bilen…</span></> : 'Opdater'}
-    </Button>
   );
 }
 
@@ -874,8 +824,8 @@ const TONE: Record<Look, CarTone> = {lader: 'charging', klima: 'climate', parker
 
 // The hero (A-Tesla): the eyebrow is the charge cable, the title what the car is doing, the line under it the range
 // (and the cabin); the battery in mono at the top right; the metrics at its foot only what is relevant to the state.
-function Hero458({car, connected, notice, action, heroRef}: {car: VehicleRow; connected: boolean;
-  notice: ShownNotice | null; action: ReactNode; heroRef: (node: HTMLElement | null) => void}) {
+function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected: boolean;
+  notice: ShownNotice | null; heroRef: (node: HTMLElement | null) => void}) {
   const now = useNow();
   const data = car.data ?? {};
   const look = carLook(car, connected);
@@ -929,7 +879,7 @@ function Hero458({car, connected, notice, action, heroRef}: {car: VehicleRow; co
       corner={fresh ? <Fresh text={fresh} /> : eyebrow === car.modelName || !car.modelName ? null
         : <span className="text-[15px] font-semibold text-pv-ink-3">{car.modelName}</span>}
       // Black text everywhere (G7 ruling): the live states are carried by the surface and the car, not green ink.
-      title={title} titleTone={look === 'ukendt' ? 'muted' : 'ink'} sub={sub} action={action}
+      title={title} titleTone={look === 'ukendt' ? 'muted' : 'ink'} sub={sub}
       notice={shownNotice}
       big={battery === null ? null : <HeroBig value={String(Math.round(battery))}
         tone={look === 'ukendt' ? 'muted' : 'ink'} />}
@@ -946,8 +896,7 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   const shown = useShown();
   const {heroRef, past, main} = useStickyHero();
   const now = useNow();
-  const wake = useWake(car);
-  const notice = wake.notice ?? familyNotice(lockWish) ?? familyNotice(trunkWish);
+  const notice = familyNotice(lockWish) ?? familyNotice(trunkWish);
   const look = carLook(car, connected);
   const locked = car.data?.locked;
   const door: VehicleAction | null = locked === true && car.controls.includes('unlock') ? 'unlock'
@@ -955,8 +904,7 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   return (
     <>
       <VehicleChoice cars={cars} shown={car.deviceId} />
-      <Hero458 car={car} connected={connected} notice={notice} heroRef={heroRef}
-        action={<WakeKey car={car} connected={connected} wish={wake.wish} />} />
+      <Hero458 car={car} connected={connected} notice={notice} heroRef={heroRef} />
       <div className="grid min-h-[308px] grid-cols-2 gap-4" aria-label="Adgang og klima" role="group">
         <Access car={car} connected={connected} live={live} />
         {car.entities.climate ? <Climate car={car} connected={connected} live={live} /> : null}

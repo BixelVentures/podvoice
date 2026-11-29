@@ -16,15 +16,14 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
   The integration issues a single-use confirmation token that
   expires after 15 s and is bound to the user, the car, the action, its arguments, the
   risk revision and the registry identity.
-- »Opdater« (``wake``) presses Tesla Fleet's own wake button, only on the user's explicit tap,
-  never by itself; it goes at once (no confirmation), still one send at a time under the same
-  reservation, and leaves nothing unresolved (waking changes nothing on the car). An accepted
-  wake asks Tesla Fleet's coordinator for a fresh read, so the panel shows what the car says now.
+- Nothing here wakes the car by itself (the owner's ruling, 29 Nov: the panel reflects what Tesla
+  Fleet knows, on its own polling). Only a command the user sends may wake it, as Tesla Fleet's own
+  services do.
 - The rear trunk whose state is unknown (Tesla Fleet has no ``rt`` from the car: asleep, offline, or after a
   reload, when its cover renders open) admits only »Åbn«: never a blind actuation, which toggles. On the
-  confirmed send the car is woken (only when it is not online) and Tesla Fleet's coordinator reads it once; a
-  trunk the fresh read shows closed is opened, one it shows open is left as it is (nothing sent), and one still
-  unknown is refused before anything reaches the trunk.
+  confirmed send Tesla Fleet's coordinator reads the car once (no wake); a trunk the fresh read shows closed
+  is opened, one it shows open is left as it is (nothing sent), and one still unknown is refused before
+  anything reaches the trunk.
 - Each send is reserved durably (HA Store) before it leaves, and settled after: an
   accepted or unknown send leaves its effects unresolved; a send that never left leaves
   nothing. A reservation found at startup is settled as unknown.
@@ -53,14 +52,12 @@ ROLES = {
     "driverSeat": ("select", "climate_state_seat_heater_left"),
     "passengerSeat": ("select", "climate_state_seat_heater_right"),
     "trunk": ("cover", "vehicle_state_rt"),
-    "wake": ("button", "wake"),
 }
 # The panel's read roles: vehicle_snapshot's, plus the gear (Tesla Fleet registers it disabled; optional: without it
 # the panel never says »Kører«).
 PANEL_ROLES = {
     **snapshot.ROLES,
     "shiftState": ("sensor", "drive_state_shift_state"),
-    "wake": ROLES["wake"],
 }
 # Control role -> the read role vehicle_snapshot uses for the same entity.
 READ_ROLE = {"lock": "locked"}
@@ -75,7 +72,6 @@ ACTIONS = {
     "driverSeatHeat": ("driverSeat", "select", "select_option", "driverSeat", "value"),
     "passengerSeatHeat": ("passengerSeat", "select", "select_option", "passengerSeat", "value"),
     "rearTrunkToggle": ("trunk", "cover", "toggle", "trunk", "actuate"),
-    "wake": ("wake", "button", "press", "wake", "awake"),
 }
 CONFIRM = frozenset({"unlock", "rearTrunkToggle", "climateOn"})
 # The effect families whose earlier unresolved request in another direction asks for an override.
@@ -96,7 +92,6 @@ LABELS = {
     "defrostOff": "Sluk afrimning",
     "driverSeatHeat": "Indstil førersæde",
     "passengerSeatHeat": "Indstil passagersæde",
-    "wake": "Opdater",
 }
 OFFER_SECONDS = 15
 SEND_SECONDS = 50  # Room for HA to wake a sleeping car (the add-on's 45 s plus margin).
@@ -109,7 +104,6 @@ EFFECTS = {
     "passengerSeat": {"off", "low", "medium", "high"},
     "temperature": {str(i / 2) for i in range(101)},
     "trunk": {"actuate"},
-    "wake": {"awake"},
 }
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 
@@ -1161,16 +1155,11 @@ class VehicleCommands:
             except Exception:
                 settlement, outcome = "unknown", "unknown"
             finally:
-                if op.action == "wake":
-                    # Waking leaves nothing for a later command to meet.
-                    settlement = "no_effect"
                 try:
                     await self.risk.settle(reservation, settlement)
                 except Exception:
                     # Never apparent success when completion persistence failed.
                     outcome = "unknown"
-        if offer.action == "wake" and outcome == "accepted":
-            await _refresh(car)
         return {
             **result,
             "outcome": outcome,
@@ -1183,15 +1172,10 @@ class TrunkUnknownError(Exception):
 
 
 async def _open_unknown_trunk(hass, car: Vehicle, op: Operation, context) -> bool:
-    """»Åbn« for a trunk whose state is unknown: wake the car if it is not online, read it once, then open only a
-    trunk the car reports closed. True when the open was sent, False when the car reports it open already."""
+    """»Åbn« for a trunk whose state is unknown: read the car once (never a wake: a sleeping car still has no
+    reading, and nothing is sent), then open only a trunk the car reports closed. True when the open was sent,
+    False when the car reports it open already."""
     coordinator = getattr(car.vehicle, "coordinator", None)
-    connection = snapshot._connection(hass, coordinator, car.entities) if coordinator else None
-    wake = car.controls.get("wake")
-    if wake and (connection is None or connection["state"] != "online"):
-        await hass.services.async_call(
-            "button", "press", {"entity_id": wake}, blocking=True, context=context
-        )
     refresh = getattr(coordinator, "async_refresh", None)
     if refresh is not None:
         await refresh()
@@ -1204,14 +1188,3 @@ async def _open_unknown_trunk(hass, car: Vehicle, op: Operation, context) -> boo
         "cover", "open_cover", {"entity_id": op.entity_id}, blocking=True, context=context
     )
     return True
-
-
-async def _refresh(car: Vehicle) -> None:
-    """Ask Tesla Fleet's coordinator for a read now that the car is awake; its own failure changes nothing."""
-    request = getattr(getattr(car.vehicle, "coordinator", None), "async_request_refresh", None)
-    if request is None:
-        return
-    try:
-        await request()
-    except Exception:  # The wake itself was accepted; the next poll reads the car anyway.
-        return
