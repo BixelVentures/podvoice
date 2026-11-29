@@ -137,13 +137,19 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const fit=await frame.evaluate(()=>{
   const grid=document.querySelector('#home-view > .grid');const ro=document.querySelector('nav[aria-label="Visning"] button');
   const cells=[...grid.children].map(cell=>cell.getBoundingClientRect());
-  return {top:ro.getBoundingClientRect().top,gridTop:grid.getBoundingClientRect().top,
+  const player=document.querySelector('aside[aria-label="Rummets musik"] article').getBoundingClientRect();
+  return {top:ro.getBoundingClientRect().top,gridTop:grid.getBoundingClientRect().top,playerTop:player.top,
+   playerBottom:player.bottom,
    bottom:Math.max(...cells.map(r=>r.bottom)),clipped:[...grid.children].filter(cell=>{const child=cell.firstElementChild;
     return child&&child.getBoundingClientRect().height>cell.getBoundingClientRect().height+0.5;}).length,
    rows:grid.getBoundingClientRect().height,height:window.innerHeight};
  });
  assert.deepEqual([Math.round(fit.top),Math.round(fit.gridTop),Math.round(fit.bottom),fit.clipped,Math.round(fit.rows)],
   [24,104,796,0,692],`the stage fits with the safe areas, Hjem unclipped: ${JSON.stringify(fit)}`);
+ // The grid and the player share their top and bottom lines, and the margin under them equals the one above the
+ // topbar's keys (owner, 27 Nov).
+ assert.deepEqual([Math.round(fit.playerTop),Math.round(fit.playerBottom),Math.round(fit.top)],
+  [104,796,Math.round(820-fit.bottom)],`the grid's bottom is the player's, margins equal: ${JSON.stringify(fit)}`);
  const css=await frame.evaluate(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('/0123456789ab/podview-panel.css')));
  assert(css,'the stylesheet is linked with the module\'s version');
 
