@@ -193,6 +193,11 @@ describe('Ro on the panel', () => {
       expect(useRest.getState().leave.by).toBe('swipe');
       expect(currentScreen(useNav.getState())).toBe('home');
       expect(targets()).toEqual([]);
+      // Its move ends and it is gone (it never stays behind, inert, over Hjem).
+      vi.useRealTimers();
+      await waitFor(() => {
+        expect(restLayers()).toEqual([]);
+      });
     });
 
   it('Hjem lies under Ro at .96 and scales in with the lift; a cancelled touch leaves Ro shown, never half-way',

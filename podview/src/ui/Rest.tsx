@@ -387,7 +387,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     },
   }));
 
-  const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none will-change-transform',
+  const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
     dim && 'brightness-25 saturate-60', more);
   const bind = (layerKey: string, part: 'back' | 'fore') => (node: HTMLElement | null) => {
     const entry = nodes.current.get(layerKey) ?? {back: null, fore: null};
@@ -411,7 +411,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
           <img key={layer.key} ref={bind(layer.key, 'fore')} src={layer.photo.src}
             alt={layer.key === shownKey ? layer.photo.alt : ''}
             {...(layer.key === shownKey ? {} : {'aria-hidden': true})}
-            decoding="async" className={image(portrait(layer.photo) ? 'object-contain' : 'object-cover')}
+            decoding="async"
+            className={image(cx('will-change-transform', portrait(layer.photo) ? 'object-contain' : 'object-cover'))}
             onLoad={event => {
               const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
               setPortraits(map => (map.get(layer.key) === height > width ? map

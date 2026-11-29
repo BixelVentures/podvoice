@@ -580,8 +580,8 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
       {...handlers}
     >
       <motion.div id="photo-view" className="flex size-full" style={{y, opacity: dimmed}}
-        {...(swiped ? {exit: {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}}}
-          : {})}>
+        // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
+        exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
         {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
           : <Day onOpen={onOpen} hint={hint} pager={pager} />}
       </motion.div>
