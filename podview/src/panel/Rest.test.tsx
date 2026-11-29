@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, createEvent, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
@@ -6,8 +6,9 @@ import {photoAlbum} from '../lib/ha/fixtures/photos';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
+import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
-import {enterRest, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
+import {enterRest, HINT_MS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
 
@@ -53,6 +54,42 @@ const openRest = () => {
   advance(OPEN_WAIT_MS);
 };
 let lastFake: ReturnType<typeof createFakeHass> | null = null;
+// Ro's layer as the finger meets it.
+const restLayer = () => {
+  const layer = document.querySelector<HTMLElement>('.group\\/rest[data-place=center]');
+  if (!layer) throw new Error('Ro is not shown');
+  return layer;
+};
+// A finger's event, stamped with the fake clock's time (the velocity is read from event.timeStamp).
+type Kind = 'pointerDown' | 'pointerMove' | 'pointerUp';
+function finger(kind: Kind, target: Element, x: number, y: number) {
+  const event = createEvent[kind](target, {pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x,
+    clientY: y});
+  Object.defineProperty(event, 'timeStamp', {value: Date.now()});
+  act(() => {
+    fireEvent(target, event);
+  });
+}
+// A finger from `from` to `to` in `steps` moves 16 ms apart; `pause` rests it 120 ms before it lifts (no throw).
+function swipe(from: [number, number], to: [number, number], {steps = 40, pause = false} = {}) {
+  const layer = restLayer();
+  finger('pointerDown', layer, ...from);
+  for (let step = 1; step <= steps; step++) {
+    advance(16);
+    finger('pointerMove', layer, from[0] + ((to[0] - from[0]) * step) / steps,
+      from[1] + ((to[1] - from[1]) * step) / steps);
+  }
+  if (pause) advance(120);
+  finger('pointerUp', layer, ...to);
+}
+function tap(x: number, y: number) {
+  const layer = restLayer();
+  finger('pointerDown', layer, x, y);
+  advance(60);
+  finger('pointerUp', layer, x, y);
+}
+const hint = () => document.querySelector('[data-hint]')?.getAttribute('data-hint');
+const openKey = () => screen.getByRole('button', {name: 'Åbn'});
 
 describe('Ro on the panel', () => {
   beforeEach(() => {
@@ -61,6 +98,8 @@ describe('Ro on the panel', () => {
     resetNav();
     useRest.setState({active: false, awake: false});
     resetRestRound();
+    // A swipe's release would read as a drag for the next test's first press.
+    resetTapGuard();
     commands.store.setState({wishes: {}});
     photoAlbum.reset();
   });
@@ -78,13 +117,14 @@ describe('Ro on the panel', () => {
     advance(1000 + OPEN_WAIT_MS);
     const view = photo();
     expect(view).not.toBeNull();
-    const description = view?.getAttribute('aria-describedby') ?? '';
-    expect(document.getElementById(description)?.textContent).toBe('Åbn dagens overblik');
+    // A screen reader's key for the swipe: »Åbn« (Hjem).
+    const key = screen.getByRole('button', {name: 'Åbn'});
+    expect(document.getElementById(key.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Åbner Hjem');
     expect(screen.getByAltText('Bjerglandskab ved en sø').getAttribute('src')).toBe('ambient.webp');
     expect(document.getElementById('photo-clock')?.textContent).toBe('12.07');
     expect(document.getElementById('photo-date')?.textContent).toBe(restClock(new Date()).date);
     expect(restClock(new Date()).date).toMatch(/^mandag .*23\. november$/);
-    expect(screen.getByText('Tryk for at åbne hjemmet')).toBeTruthy();
+    expect(screen.getByText('Stryg op for at åbne')).toBeTruthy();
   });
 
   it('on an open recipe Ro waits 30 minutes, not three (someone cooks from it)', async () => {
@@ -111,20 +151,125 @@ describe('Ro on the panel', () => {
     expect(photo()).not.toBeNull();
   });
 
-  it('a tap wakes it to Hjem', async () => {
+  it('a tap only brings »Stryg op for at åbne« forward for 3 s; it never leaves Ro', async () => {
+    mount();
+    await flush();
+    openRest();
+    expect(hint()).toBe('off');
+    tap(600, 400);
+    expect(useRest.getState().active).toBe(true);
+    expect(hint()).toBe('on');
+    advance(HINT_MS - 100);
+    expect(hint()).toBe('on');
+    advance(100);
+    expect(hint()).toBe('off');
+    expect(photo()).not.toBeNull();
+  });
+
+  it('»Åbn« (a screen reader, a keyboard) opens Hjem', async () => {
     mount();
     await flush();
     act(() => {
       useNav.getState().push('lights');
     });
     advance(IDLE_MS + OPEN_WAIT_MS);
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     expect(useRest.getState().active).toBe(false);
     expect(currentScreen(useNav.getState())).toBe('home');
     vi.useRealTimers();
     await waitFor(() => {
       expect(photo()).toBeNull();
     });
+  });
+
+  it('a swipe up past a quarter of the height opens Hjem, lifted away; from that moment Ro takes no taps',
+    async () => {
+      mount();
+      await flush();
+      openRest();
+      // Slowly (no throw), 300 px of 768.
+      swipe([600, 600], [600, 300], {pause: true});
+      expect(useRest.getState().active).toBe(false);
+      expect(useRest.getState().leave.by).toBe('swipe');
+      expect(currentScreen(useNav.getState())).toBe('home');
+      expect(targets()).toEqual([]);
+    });
+
+  it('Hjem lies under Ro at .96 and scales in with the lift; a cancelled touch leaves Ro shown, never half-way',
+    async () => {
+      expect([hjemScale(0), hjemScale(0.5), hjemScale(1)]).toEqual([1, 0.98, 1]);
+      expect(hjemScale(0.01)).toBeCloseTo(0.9604);
+      mount();
+      await flush();
+      openRest();
+      const layer = restLayer();
+      finger('pointerDown', layer, 600, 600);
+      for (let y = 590; y >= 300; y -= 10) {
+        advance(16);
+        finger('pointerMove', layer, 600, y);
+      }
+      const cancel = createEvent.pointerCancel(layer, {pointerId: 1, pointerType: 'touch', clientX: 600, clientY: 300});
+      act(() => {
+        fireEvent(layer, cancel);
+      });
+      expect(useRest.getState().active).toBe(true);
+      expect(targets()).toHaveLength(1);
+    });
+
+  it('a short slow swipe springs back; a short throw opens', async () => {
+    mount();
+    await flush();
+    openRest();
+    swipe([600, 600], [600, 500], {pause: true});
+    expect(useRest.getState().active).toBe(true);
+    expect(targets()).toHaveLength(1);
+    // 60 px in 48 ms: thrown.
+    swipe([600, 600], [600, 540], {steps: 3});
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it('a swipe that starts in the bottom 40 pt (the iPad’s home gesture) never opens, nor taps', async () => {
+    mount();
+    await flush();
+    openRest();
+    swipe([600, window.innerHeight - 20], [600, 100], {pause: true});
+    expect(useRest.getState().active).toBe(true);
+    swipe([600, window.innerHeight - 20], [600, 100], {steps: 3});
+    expect(useRest.getState().active).toBe(true);
+  });
+
+  it('a sideways swipe pages the photos and starts the 20 s again', async () => {
+    mount();
+    await flush();
+    openRest();
+    await settle();
+    const shown = () => document.querySelector('[data-photo]')?.getAttribute('data-photo');
+    const round = restRound();
+    const key = (item: {id?: string; src: string} | undefined) => item?.id ?? item?.src;
+    const first = shown();
+    const second = round ? key(round.order[round.at + 1]) : undefined;
+    const last = round ? key(round.order.at(-1)) : undefined;
+    expect(second).toBeTruthy();
+    advance(15_000);
+    // To the next: the finger goes left past a quarter of the width.
+    swipe([800, 400], [400, 400], {pause: true});
+    await settle();
+    expect(shown()).toBe(second);
+    expect(useRest.getState().active).toBe(true);
+    // Its 20 s start from the swipe (the old photo had 5 s left).
+    advance(19_000);
+    expect(shown()).toBe(second);
+    // Back to the previous, and once more back: the round's last photo.
+    swipe([300, 400], [700, 400], {pause: true});
+    await settle();
+    expect(shown()).toBe(first);
+    swipe([300, 400], [360, 400], {steps: 2});
+    await settle();
+    expect(shown()).toBe(last);
+    // A short slow drag stays.
+    swipe([600, 400], [520, 400], {pause: true});
+    await settle();
+    expect(shown()).toBe(last);
   });
 
   it('does not rest while a timer has finished or while Svar is open', async () => {
@@ -195,7 +340,8 @@ describe('Ro on the panel', () => {
     expect(screen.queryByAltText('Bjerglandskab ved en sø')).toBeNull();
     expect(document.getElementById('photo-clock')?.textContent).toBe('22.30');
     expect(document.querySelector('[data-rest-player]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', {name: 'Vis Foto-Ro'}));
+    // A tap on the night face shows Foto-Ro; it never opens Hjem.
+    tap(600, 400);
     expect(useRest.getState().active).toBe(true);
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     expect(document.querySelector('[data-rest-player]')).not.toBeNull();
@@ -206,6 +352,12 @@ describe('Ro on the panel', () => {
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     advance(1000);
     expect(document.querySelector('[data-rest=night]')).not.toBeNull();
+    // Its screen-reader key does the same; then, in Foto-Ro, a tap only brings the hint forward.
+    fireEvent.click(screen.getByRole('button', {name: 'Vis Foto-Ro'}));
+    expect(document.querySelector('[data-rest=day]')).not.toBeNull();
+    tap(600, 400);
+    expect(hint()).toBe('on');
+    expect(useRest.getState().active).toBe(true);
   });
 
   it('Foto-Ro: the 168-px clock »12.04«, the date and the weather at the top right', async () => {
@@ -329,11 +481,11 @@ describe('Ro on the panel', () => {
   const restLayers = () => [...document.querySelectorAll<HTMLElement>('.group\\/rest')];
   const targets = () => restLayers().filter(node => node.style.pointerEvents !== 'none' && !node.closest('[inert]'));
 
-  it('lock: a tap on Ro mid-fade wakes it, and from that tap Ro takes no taps until it is gone', async () => {
+  it('lock: »Åbn« on Ro mid-fade wakes it, and from that moment Ro takes no taps until it is gone', async () => {
     mount();
     await flush();
     openRest();
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     expect(useRest.getState().active).toBe(false);
     expect(targets()).toEqual([]);
     vi.useRealTimers();
@@ -342,12 +494,12 @@ describe('Ro on the panel', () => {
     });
   });
 
-  it('lock: the idle timer\'s Ro, then a tap: the same', async () => {
+  it('lock: the idle timer\'s Ro, then »Åbn«: the same', async () => {
     mount();
     await flush();
     advance(IDLE_MS + OPEN_WAIT_MS);
     expect(targets()).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     expect(targets()).toEqual([]);
   });
 
@@ -355,13 +507,13 @@ describe('Ro on the panel', () => {
     mount();
     await flush();
     openRest();
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     advance(300);
     openRest();
     expect(useRest.getState().active).toBe(true);
     expect(targets()).toHaveLength(1);
     expect(targets()[0]?.dataset.place).toBe('center');
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     expect(targets()).toEqual([]);
   });
 
@@ -385,7 +537,7 @@ describe('Ro on the panel', () => {
       useNav.getState().push('lights');
     });
     advance(OPEN_WAIT_MS);
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    fireEvent.click(openKey());
     expect(targets()).toEqual([]);
     expect(currentScreen(useNav.getState())).toBe('home');
   });
@@ -417,8 +569,8 @@ describe('Ro on the panel', () => {
     const c = round ? key(round.order[round.at + 1]) : undefined;
     expect(c).toBeTruthy();
     advance(5_000);
-    // B is on screen; a tap (by accident) wakes to Hjem.
-    fireEvent.click(screen.getByRole('button', {name: /Tryk for at åbne hjemmet/}));
+    // B is on screen; Ro is left for Hjem.
+    fireEvent.click(openKey());
     vi.useRealTimers();
     await waitFor(() => {
       expect(restLayers()).toEqual([]);
