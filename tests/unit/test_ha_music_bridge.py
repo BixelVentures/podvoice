@@ -97,6 +97,7 @@ class Hass:
         self.state_rows = states
         self.states = SimpleNamespace(get=lambda entity_id: self.state_rows.get(entity_id))
         self.config_entries = SimpleNamespace(async_entries=lambda domain: [])
+        self.data = {}
 
     def has_service(self, domain, service):
         return domain == "podconnect" and service in self.handlers
@@ -605,3 +606,13 @@ async def test_music_shelf_keeps_only_valid_tracks_and_https_artwork():
     assert result["tracks"][0]["artwork"] == "https://a/b"
     assert result["tracks"][1]["artwork"] is None
     assert hass.calls == [("top_tracks", {})]
+
+
+async def test_a_failed_shelf_read_keeps_the_last_good_shelf_marked_stale():
+    row = {"name": "Holocene", "artist": "Bon Iver", "uri": URI}
+    hass = Hass({"recently_played": {"tracks": [row]}}, {})
+    fresh = await module.music_shelf(hass, "recently_played")
+    hass.handlers["recently_played"] = module.HomeAssistantError("Spotify rate limited")
+    later = await module.music_shelf(hass, "recently_played")
+    assert later == {**fresh, "stale": True, "error": "podconnect_unavailable"}
+    assert (await module.music_shelf(hass, "top_tracks"))["ok"] is False
