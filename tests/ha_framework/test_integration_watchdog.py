@@ -1,11 +1,21 @@
 """The integration watchdog against Home Assistant's real ConfigEntryState: what it reloads, when, and what not."""
 
+import importlib.util
 import itertools
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from custom_components.podvoice import integration_watchdog as wd
 from homeassistant.config_entries import ConfigEntryState
+
+# Loaded by path: importing the custom_components package here would load it before Home Assistant's
+# own loader does in the other framework tests.
+_SPEC = importlib.util.spec_from_file_location(
+    "podvoice_integration_watchdog",
+    Path(__file__).resolve().parents[2] / "custom_components/podvoice/integration_watchdog.py",
+)
+wd = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(wd)
 
 
 class FakeEntries:
