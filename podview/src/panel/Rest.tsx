@@ -7,7 +7,7 @@
 // while Svar is open (an answer is being read), while a text field has focus or while the page is hidden; on an open
 // recipe it waits 30 minutes. The rules are listed in docs/PODVIEW-RULES.md. At night
 // (21–07, Copenhagen) Ro is the night screen: black, the clock and the weather in dim warm red, a running timer as a
-// dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro (and three quiet minutes later it is night
+// dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro (and 30 quiet seconds later it is night
 // again). With the wall's automatic dimming off (Skærm og enhed, screen-settings.ts) there is no night screen. The
 // clock drifts 4 px a minute so the panel never burns in. Motion: opacity and transform only (compositor).
 import {useQueryClient} from '@tanstack/react-query';
@@ -33,6 +33,8 @@ import {useHaWeather} from './screens/Weather';
 export const IDLE_MS = 180_000;
 // On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
 export const RECIPE_IDLE_MS = 30 * 60_000;
+// Woken at night, Foto-Ro stands for 30 quiet seconds, then the night screen returns (the old wall page's rule).
+export const NIGHT_WAKE_MS = 30_000;
 // The photos Ro shows: the household's shared iCloud album through the PodVoice integration (lib/ha/photos.ts), read
 // when the panel starts, every 15 minutes, at once when the integration pushes a new photo (its sensor's revision),
 // and when Ro opens (that read lets the integration poll iCloud by day). Without an album (no link set, an older
@@ -117,7 +119,7 @@ const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
 interface RestState {
   /** Ro is shown (mounted only then). */
   active: boolean;
-  /** Woken from the night screen to Foto-Ro (until three quiet minutes pass). */
+  /** Woken from the night screen to Foto-Ro (until 30 quiet seconds pass). */
   awake: boolean;
   // The topbar's »Ro« key (moon) and the idle timer.
   enter: () => void;
@@ -332,7 +334,7 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   const night = autoDim && restClock(now).night;
   const awake = useRest(state => state.awake);
   const showNight = night && !awake;
-  // Woken at night, Foto-Ro stands for three quiet minutes, then the night screen returns.
+  // Woken at night, Foto-Ro stands for 30 quiet seconds (NIGHT_WAKE_MS), then the night screen returns.
   useEffect(() => {
     if (!night || !awake) return;
     let handle = 0;
@@ -340,7 +342,7 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
       window.clearTimeout(handle);
       handle = window.setTimeout(() => {
         useRest.setState({awake: false});
-      }, IDLE_MS);
+      }, NIGHT_WAKE_MS);
     };
     arm();
     for (const type of ACTIVITY) document.addEventListener(type, arm, {capture: true, passive: true});

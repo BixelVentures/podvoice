@@ -667,6 +667,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByText('Forbinder til Home Assistant …').waitFor({state:'detached'});
  // What the wall runs is readable in Skærm og enhed (the clock opens it).
  await cold.getByRole('button',{name:/Skærm og enhed$/}).tap();
+ // »Om skærmen« is a fold, closed when the sheet opens.
+ const about=cold.getByRole('button',{name:'Om skærmen'});
+ assert.equal(await about.getAttribute('aria-expanded'),'false','Om skærmen starts closed');
+ await about.tap();
  await cold.getByText(/PodVoice 0\.1\.\d+ · build \d+\.\d+\.\d+ · 0123456789ab/).waitFor();
  // Fotoalbum: the album's name and »N billeder · opdateret hh.mm«; »Hent nu« reads the album at once.
  const albumRow=cold.locator('[data-photo-album]');
@@ -675,6 +679,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await albumRow.getByRole('button',{name:'Hent nu'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='photos_refresh').length===1);
  await albumRow.getByText(/^4 billeder · opdateret \d\d\.\d\d$/).waitFor();
+ await albumRow.getByText('Ingen nye billeder').waitFor();
  // Automatisk dæmpning dims the wall's screen from Home Assistant (the wall is in kiosk mode).
  await cold.getByText(/^Kl\. 21–7 dæmpes skærmen til 10 %/).waitFor();
  await page.keyboard.press('Escape');

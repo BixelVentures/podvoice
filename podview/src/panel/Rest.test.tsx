@@ -7,7 +7,8 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
 import {currentScreen, resetNav, useNav} from './nav';
-import {enterRest, IDLE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound, useRest} from './Rest';
+import {enterRest, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
+  useRest} from './Rest';
 import {Shell} from './Shell';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
@@ -198,8 +199,12 @@ describe('Ro on the panel', () => {
     expect(useRest.getState().active).toBe(true);
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     expect(document.querySelector('[data-rest-player]')).not.toBeNull();
-    // Three quiet minutes later it is night again.
-    advance(IDLE_MS + OPEN_WAIT_MS);
+    // 30 quiet seconds later it is night again (the old wall page's rule); a touch starts the 30 s again.
+    advance(NIGHT_WAKE_MS - 1000);
+    fireEvent.pointerDown(document.body);
+    advance(NIGHT_WAKE_MS - 1000);
+    expect(document.querySelector('[data-rest=day]')).not.toBeNull();
+    advance(1000);
     expect(document.querySelector('[data-rest=night]')).not.toBeNull();
   });
 
