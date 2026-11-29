@@ -203,6 +203,74 @@ export function useRecentContexts(enabled = true) {
   });
 }
 
+// »Jeres playlister«: the account's own or followed playlists (podvoice.music_playlists, PodConnect's first page of
+// 20). The integration keeps them for 15 minutes and this page as long; while Spotify asks us to wait the last ones
+// stay, marked.
+export const PLAYLISTS_STALE_MS = 15 * 60_000;
+const playlistsSchema = z.union([
+  z.looseObject({ok: z.literal(true), items: z.array(itemSchema).max(20)}),
+  z.looseObject({ok: z.literal(false), error: errorSchema}),
+]);
+
+export function usePlaylists(enabled = true) {
+  return useQuery({
+    ...options,
+    staleTime: PLAYLISTS_STALE_MS,
+    queryKey: findKey('playlists'),
+    enabled,
+    queryFn: async () => {
+      const value = await read('music_playlists', {}, playlistsSchema);
+      noteWaiting('playlists', value);
+      if (!value.ok) throw new FindFailure(value.error);
+      return {items: value.items.filter(item => item.kind === 'playlist')};
+    },
+  });
+}
+
+// ---- The time of day without AI (the old Find musik's rule) -----------------------------------------------------
+// The add-on's own day parts (podview_mood.day_part, in Copenhagen): 5–12 morning, 12–18 afternoon, 18–24 evening,
+// else night. The old wall's Stemning without AI: »Musik til madlavningen«, »En italiensk aften« and »En rolig stund«,
+// with the day part's own theme first (morning: »En rolig morgen«, afternoon: »Indie i baggrunden«, evening: »Rolig
+// aften«, night: »En rolig stund«), three in all (podvoice/gatekeeper/podview.py, 2.0.x).
+export type DayPart = 'morning' | 'afternoon' | 'evening' | 'night';
+
+export function dayPartOf(now: number | Date): DayPart {
+  const hour = Number(new Intl.DateTimeFormat('da-DK', {hour: 'numeric', hourCycle: 'h23',
+    timeZone: 'Europe/Copenhagen'}).format(now));
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 18) return 'afternoon';
+  return hour >= 18 ? 'evening' : 'night';
+}
+
+export const DAY_PART_THEME: Record<DayPart, string> = {
+  morning: 'morning_acoustic', afternoon: 'indie', evening: 'evening_jazz', night: 'calm',
+};
+const DAY_PART_BASE = ['cooking', 'italian', 'calm'];
+
+/** The old rule's three Stemning themes for this day part, its own theme first. */
+export function dayPartThemes(part: DayPart): string[] {
+  const anchor = DAY_PART_THEME[part];
+  return [anchor, ...DAY_PART_BASE.filter(theme => theme !== anchor)].slice(0, 3);
+}
+
+/** Stemning's themes in the day part's order: the rule's three first, then the rest as the add-on lists them. */
+export function orderByDayPart<T extends {id: string}>(themes: readonly T[], part: DayPart): T[] {
+  const first = dayPartThemes(part);
+  const rank = (theme: T) => {
+    const at = first.indexOf(theme.id);
+    return at < 0 ? first.length + themes.indexOf(theme) : at;
+  };
+  return [...themes].sort((a, b) => rank(a) - rank(b));
+}
+
+const PERIOD_WORD: Record<DayPart, string> = {morning: 'morgen', afternoon: 'eftermiddag', evening: 'aften', night: ''};
+
+/** »Til fredag eftermiddag« (the old Find musik's heading for the time of day); »Tid på dagen« at night. */
+export function dayPartTitle(now: number | Date, part: DayPart = dayPartOf(now)): string {
+  const day = new Intl.DateTimeFormat('da-DK', {weekday: 'long', timeZone: 'Europe/Copenhagen'}).format(now);
+  return PERIOD_WORD[part] ? `Til ${day} ${PERIOD_WORD[part]}` : 'Tid på dagen';
+}
+
 // ---- PodConnect's library shelves ------------------------------------------------------------------------------
 
 const shelfArtwork = z.union([z.string(), z.looseObject({url: z.string()}), z.null()]).optional();

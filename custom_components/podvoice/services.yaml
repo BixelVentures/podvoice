@@ -419,6 +419,9 @@ music_moods:
 music_recent:
   name: Find musik »Fortsæt med at lytte«
   description: Det, I senest har lyttet til, som kilder (playlister, album, kunstnere, podcasts) fra PodConnect, nyeste først.
+music_playlists:
+  name: Find musik »Jeres playlister«
+  description: Kontoens egne og fulgte Spotify-playlister fra PodConnect (første side), gemt i 15 minutter.
 music_picks:
   name: Find musik AI-valgt
   description: AI-valgte playlister fra PodVoice-add-on'et (tid, ugedag, årstid, vejr, topkunstnere) via Spotify-søgning.
