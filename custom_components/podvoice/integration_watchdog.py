@@ -18,7 +18,6 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-
 _LOGGER = logging.getLogger(__name__)
 DOMAIN = "podvoice"
 DATA_KEY = "podvoice_integration_watchdog"
@@ -35,8 +34,9 @@ _BROKEN = {
 
 
 class Watchdog:
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, clock=time.monotonic) -> None:
         self.hass = hass
+        self._clock = clock
         # entry_id -> {"attempts": n, "next": monotonic, "since": wall time, "domain": str}
         self.failing: dict[str, dict] = {}
         self.reloads = 0
@@ -54,7 +54,7 @@ class Watchdog:
         return now >= row["next"]
 
     async def async_check(self, _now=None) -> None:
-        now = time.monotonic()
+        now = self._clock()
         seen = set()
         for domain in WATCHED:
             for entry in self.hass.config_entries.async_entries(domain):
@@ -80,8 +80,10 @@ class Watchdog:
                 )
                 try:
                     await self.hass.config_entries.async_reload(entry.entry_id)
-                except Exception:  # noqa: BLE001 - a failed reload is retried on the backoff
-                    _LOGGER.debug("PodView watchdog: reload of %s failed", entry.domain, exc_info=True)
+                except Exception:  # a failed reload is retried on the backoff
+                    _LOGGER.debug(
+                        "PodView watchdog: reload of %s failed", entry.domain, exc_info=True
+                    )
         for entry_id in set(self.failing) - seen:
             self.failing.pop(entry_id, None)
 
