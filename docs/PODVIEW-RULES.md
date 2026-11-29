@@ -4,7 +4,7 @@ Alle regler for tid, inaktivitet, nat, lysstyrke og fotoalbum på vægskærmen, 
 (`/private/tmp/pv-old`, commit 46842a91: `podview/ui/screen-lifecycle.js`, `answer-auto-return.js`,
 `widget-view.js`). Tiderne gælder Europe/Copenhagen (HA's tidszone på Green).
 
-Status: **Som før** = samme regel. **Rettet** = rettet i 2.1.66+ (denne udgivelse). **Ny** = fandtes ikke før.
+Status: **Som før** = samme regel. **Rettet** = rettet i 2.1.67. **Ny** = fandtes ikke før.
 **Ikke porteret** = gammel regel, der bevidst ikke er med, med begrundelse. **Hul** = mangler stadig, hører til et
 andet spor.
 
