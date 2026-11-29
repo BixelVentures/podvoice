@@ -630,13 +630,21 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
     """One of PodConnect's library reads for Find musik (the only account, as PodConnect resolves it)."""
     if shelf not in SHELVES:
         raise HomeAssistantError("Unknown shelf")
+    # The last good answer per shelf: a failed read (a Spotify rate limit above all) keeps it, marked stale.
+    last: dict = hass.data.setdefault(f"{DOMAIN}_shelf_last", {})
+
+    def failed(error: str) -> dict:
+        if shelf in last:
+            return {"ok": True, "stale": True, "error": error, "tracks": last[shelf]}
+        return {"ok": False, "error": error, "tracks": []}
+
     try:
         response = await podconnect(hass, shelf, {})
     except (LookupError, TimeoutError, HomeAssistantError):
-        return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+        return failed("podconnect_unavailable")
     tracks = response.get("tracks") if isinstance(response, dict) else None
     if not isinstance(tracks, list):
-        return {"ok": False, "error": "unreadable", "tracks": []}
+        return failed("unreadable")
     rows = []
     for track in tracks[:50]:
         if not isinstance(track, dict) or not _TRACK.match(str(track.get("uri", ""))):
@@ -651,6 +659,7 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
                 "artwork": url if isinstance(url, str) and url.startswith("https://") else None,
             }
         )
+    last[shelf] = rows
     return {"ok": True, "tracks": rows}
 
 

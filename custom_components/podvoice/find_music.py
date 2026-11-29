@@ -10,11 +10,17 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
 - ``podvoice.music_search``: a free-text search (tracks or playlists) or one Stemning/Humør theme (playlists).
 - ``podvoice.music_moods``: the Stemning and Humør themes, the add-on's own tables (podview_mood.THEMES and
   podview_feeling.THEMES, kept equal by tests/unit/test_podview_find_music.py). No Spotify call.
+- ``podvoice.music_recent``: »Fortsæt med at lytte«: what was listened to as contexts (playlists, albums, artists,
+  podcasts), newest first and each once, from PodConnect's ``recent_contexts`` (Spotify's recently played; a play
+  without a context is not one).
 - ``podvoice.music_picks``: »AI-valgt«. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
   allowance); it is asked on loopback (``POST /view/api/find-music/picks``, the addon_bridge pattern) for search
   ideas and honest reasons, from the local date and hour, the panel's weather entity and the top artist names. The
   playlists come from PodConnect search here. A stopped add-on is ``addon_unavailable`` within seconds, and search
   and moods keep working without it.
+
+A read that fails (a rate limit above all) answers with the last good answer of the same read, marked ``stale``, when
+there is one: the panel keeps its shelves and says quietly that they are from earlier.
 
 Only an active, signed-in Home Assistant user (the panel's kiosk user need not be an admin) may call them.
 """
@@ -43,13 +49,18 @@ PODCONNECT = "podconnect"
 _LOGGER = logging.getLogger(__name__)
 
 ADDON_PICKS = "http://127.0.0.1:8098/view/api/find-music/picks"
-ADDON_TIMEOUT_S = 8
+# The add-on's own model budget is 12 s (podview_find_music.py); its answer is waited for.
+ADDON_TIMEOUT_S = 15
 ADDON_MAX_BYTES = 16384
 # Spotify Web API, February 2026: a search returns at most 10 rows.
 SEARCH_LIMIT = 10
 SEARCH_TTL_S = 600.0
 ARTISTS_TTL_S = 6 * 3600.0
-PICKS_TTL_S = 3600.0
+# The add-on keeps a plan for three hours; its playlists are kept as long (Spotify's shared quota).
+PICKS_TTL_S = 3 * 3600.0
+RECENT_TTL_S = 900.0
+RECENT_LIMIT = 10
+CONTEXT_KINDS = ("playlist", "album", "artist", "show")
 PICKS_FAILED_TTL_S = 300.0
 RATE_LIMIT_PAUSE_S = 120.0
 READ_BUDGET_S = 10
@@ -59,6 +70,8 @@ QUERIES_PER_SHELF = 2
 
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _PLAYLIST = re.compile(r"^spotify:playlist:[A-Za-z0-9]{22}$")
+_CONTEXT = re.compile(r"^spotify:(playlist|album|artist|show):[A-Za-z0-9]{22}$")
+_PLAYED_AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
 _IMAGE = re.compile(
     r"^https://(?:i\.scdn\.co|image-cdn-fa\.spotifycdn\.com|image-cdn-ak\.spotifycdn\.com)"
     r"/image/[A-Za-z0-9_-]{1,128}$"
@@ -121,6 +134,7 @@ SEARCH_SCHEMA = vol.Schema(
     )
 )
 MOODS_SCHEMA = vol.Schema({})
+RECENT_SCHEMA = vol.Schema({})
 PICKS_SCHEMA = vol.Schema(
     {vol.Optional("weather_entity"): vol.All(str, vol.Match(r"^weather\.[a-z0-9_]{1,200}$"))}
 )
@@ -210,6 +224,50 @@ def project_search(kind: str, value: Any, account: str, query: str) -> list[dict
     return items
 
 
+def project_recent(value: Any, account: str) -> list[dict]:
+    """Closed rows from PodConnect's recent_contexts.v1: each context once, in PodConnect's order (newest first)."""
+    rows = value.get("contexts") if isinstance(value, dict) else None
+    if (
+        not isinstance(value, dict)
+        or value.get("ok") is not True
+        or value.get("schema") != "podconnect.recent_contexts.v1"
+        or value.get("config_entry_id") != account
+        or value.get("source") != "spotify_web_api"
+        or not isinstance(rows, list)
+        or len(rows) > 12
+    ):
+        raise ValueError("unreadable recent contexts")
+    items: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("unreadable row")
+        kind, uri, name = row.get("type"), row.get("uri"), _text(row.get("name"))
+        if (
+            kind not in CONTEXT_KINDS
+            or not isinstance(uri, str)
+            or _CONTEXT.fullmatch(uri) is None
+            or uri.split(":")[1] != kind
+            or name is None
+        ):
+            raise ValueError("unreadable row")
+        if any(item["uri"] == uri for item in items):
+            continue
+        played = row.get("last_played_at")
+        items.append(
+            {
+                "kind": kind,
+                "uri": uri,
+                "name": name,
+                "byline": None,
+                "artwork": _artwork(row.get("artwork")),
+                "played_at": played
+                if isinstance(played, str) and _PLAYED_AT.fullmatch(played)
+                else None,
+            }
+        )
+    return items[:RECENT_LIMIT]
+
+
 class FindMusic:
     """One per integration entry: the shared caches and the add-on call."""
 
@@ -222,6 +280,8 @@ class FindMusic:
         self._inflight: dict[tuple, asyncio.Future] = {}
         self._paused_until = 0.0
         self._picks: dict[tuple, tuple[float, dict]] = {}
+        # The last good answer of each read, for a failed read to fall back on (marked stale).
+        self._last: dict[tuple, Any] = {}
 
     # ---- PodConnect ---------------------------------------------------------------------------------------------
 
@@ -262,6 +322,10 @@ class FindMusic:
         while len(self._cache) >= CACHE_ENTRIES:
             self._cache.pop(next(iter(self._cache)))
         self._cache[key] = (now + ttl, value)
+        self._last.pop(key, None)
+        while len(self._last) >= CACHE_ENTRIES:
+            self._last.pop(next(iter(self._last)))
+        self._last[key] = value
         return value
 
     async def search_items(self, account: str, kind: str, query: str) -> list[dict]:
@@ -317,11 +381,38 @@ class FindMusic:
             return {"ok": False, "error": "account_unavailable", **base, "items": []}
         try:
             items = await self.search_items(account, kind, query)
-        except _RateLimited:
-            return {"ok": False, "error": "rate_limited", **base, "items": []}
-        except _Unavailable as error:
-            return {"ok": False, "error": error.error, **base, "items": []}
+        except (_RateLimited, _Unavailable) as error:
+            code = error.error if isinstance(error, _Unavailable) else "rate_limited"
+            last = self._last.get(("search", account, kind, query.casefold()))
+            if last is not None:
+                return {"ok": True, "stale": True, "error": code, **base, "items": last}
+            return {"ok": False, "error": code, **base, "items": []}
         return {"ok": True, **base, "items": items}
+
+    async def recent(self) -> dict:
+        """»Fortsæt med at lytte«: the recently played contexts, or the last good answer when Spotify fails."""
+        account = podconnect_account(self.hass)
+        if account is None:
+            return {"ok": False, "error": "account_unavailable", "items": []}
+        key = ("recent", account)
+
+        async def read() -> list[dict]:
+            response = await self._podconnect(
+                "recent_contexts", {"config_entry_id": account, "limit": RECENT_LIMIT}
+            )
+            try:
+                return project_recent(response, account)
+            except ValueError as error:
+                raise _Unavailable("unreadable") from error
+
+        try:
+            return {"ok": True, "items": await self._cached(key, RECENT_TTL_S, read)}
+        except (_RateLimited, _Unavailable) as error:
+            code = error.error if isinstance(error, _Unavailable) else "rate_limited"
+            last = self._last.get(key)
+            if last is not None:
+                return {"ok": True, "stale": True, "error": code, "items": last}
+            return {"ok": False, "error": code, "items": []}
 
     @staticmethod
     def moods() -> dict:
@@ -409,6 +500,13 @@ class FindMusic:
                 plan.append({"slot": shelf["slot"], "title": title, "why": why, "queries": clean})
         return plan
 
+    def _earlier_picks(self, key: tuple, error: str) -> dict:
+        """Today's last good picks for the same account (the newest first), marked stale; else the failure."""
+        for cached_key, (_until, value) in reversed(self._picks.items()):
+            if cached_key[:2] == key[:2] and value.get("ok") is True:
+                return {**value, "stale": True, "error": error}
+        return {"ok": False, "error": error, "shelves": []}
+
     async def picks(self, weather_entity: str | None) -> dict:
         account = podconnect_account(self.hass)
         if account is None:
@@ -419,6 +517,9 @@ class FindMusic:
         cached = self._picks.get(key)
         if cached is not None and cached[0] > self.monotonic():
             return cached[1]
+        if self.monotonic() < self._paused_until:
+            # Spotify asked us to wait: no plan is asked for that could not be filled.
+            return self._earlier_picks(key, "rate_limited")
         facts = {
             "date": today,
             "hour": now.hour,
@@ -427,14 +528,19 @@ class FindMusic:
         }
         answer = await self._ask_addon(facts)
         if answer.get("ok") is not True:
-            failed = {"ok": False, "error": answer["error"], "shelves": []}
+            # AI that is switched off is said as such; any other failure keeps today's earlier picks, if any.
+            failed = (
+                {"ok": False, "error": answer["error"], "shelves": []}
+                if answer["error"] == "ai_unavailable"
+                else self._earlier_picks(key, answer["error"])
+            )
             if answer["error"] in ADDON_ERRORS:
                 # The add-on does not ask its model again for half an hour; a reopened panel does not ask either.
                 self._picks[key] = (self.monotonic() + PICKS_FAILED_TTL_S, failed)
             return failed
         plan = self._plan(answer)
         if plan is None:
-            return {"ok": False, "error": "unreadable", "shelves": []}
+            return self._earlier_picks(key, "unreadable")
         shelves = []
         used: set[str] = set()
         try:
@@ -456,10 +562,10 @@ class FindMusic:
                             "items": items,
                         }
                     )
-        except _RateLimited:
-            return {"ok": False, "error": "rate_limited", "shelves": []}
-        except _Unavailable as error:
-            return {"ok": False, "error": error.error, "shelves": []}
+        except (_RateLimited, _Unavailable) as error:
+            return self._earlier_picks(
+                key, error.error if isinstance(error, _Unavailable) else "rate_limited"
+            )
         result = {"ok": True, "shelves": shelves}
         self._picks = {k: v for k, v in self._picks.items() if k[1] == today}
         self._picks[key] = (self.monotonic() + PICKS_TTL_S, result)
@@ -485,6 +591,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return owner.moods()
 
+    async def recent(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await owner.recent()
+
     async def picks(call: ServiceCall) -> dict:
         await signed_in(call)
         result = await owner.picks(call.data.get("weather_entity"))
@@ -497,6 +607,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("music_search", search, SEARCH_SCHEMA),
         ("music_moods", moods, MOODS_SCHEMA),
         ("music_picks", picks, PICKS_SCHEMA),
+        ("music_recent", recent, RECENT_SCHEMA),
     )
     for name, handler, schema in services:
         hass.services.async_register(
