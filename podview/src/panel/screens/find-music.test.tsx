@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
-import {resetFindChoices} from '../../lib/ha/find-music';
+import {FIND_WAITING_TEXT, resetFindChoices} from '../../lib/ha/find-music';
 import {FAKE_PLAYLISTS, FAKE_TRACKS, fakeFindMusic, fakeSpeakerRooms} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
@@ -15,7 +15,7 @@ import {Shell} from '../Shell';
 
 let fake: FakeHass;
 
-function mount() {
+function mount(setup?: (own: FakeHass) => void) {
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs: 50, onChange: hass => {
     if (!own || fake !== own) return;
@@ -24,6 +24,7 @@ function mount() {
     });
   }});
   fake = own;
+  setup?.(own);
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   transport.resync();
@@ -178,6 +179,20 @@ describe('Find musik B on the HA panel', () => {
     await user.click(await find.findByRole('radio', {name: 'Festmusik'}));
     expect(await find.findByText(/Spotify beder os vente lidt/)).toBeTruthy();
     expect(called('music_search')).toHaveLength(2);
+  });
+
+  it('while Spotify asks us to wait, the last shelves stay with one quiet note, never a blank', async () => {
+    const find = mount(own => {
+      const real = own.handlerOf('podvoice.music_shelf');
+      own.handle('podvoice.music_shelf', (data, entityId, returned) => {
+        const answer = real?.(data, entityId, returned) as {response: Record<string, unknown>};
+        return {response: {...answer.response, stale: 'rate_limited'}};
+      });
+    });
+    expect(await find.findByText(FIND_WAITING_TEXT)).toBeTruthy();
+    const shelf = await find.findByRole('region', {name: 'For dig'});
+    expect(within(shelf).getAllByRole('button', {name: /^Afspil /}).length).toBeGreaterThan(0);
+    expect(find.queryByText('Forslagene kunne ikke hentes.')).toBeNull();
   });
 
   it('a playlist plays as a context on the next destination; the speaker confirms; taps are never locked', async () => {

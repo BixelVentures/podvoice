@@ -16,7 +16,8 @@ import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {AiShelf, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
 import {
-  failureText, SHELVES, startItemOf, useFindChoices, useLibraryShelf, useMoods, usePicks, useSearch, useTheme,
+  failureText, FIND_WAITING_TEXT, SHELVES, startItemOf, useFindChoices, useFindWaiting, useLibraryShelf, useMoods,
+  usePicks, useSearch, useTheme,
 } from '../../lib/ha/find-music';
 import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
@@ -276,11 +277,14 @@ export function FindMusicScreen() {
   const ai = (id: AiShelf['id']) => picks.data?.find(shelf => shelf.id === id);
   const top = useLibraryShelf(SHELVES[0]);
   const recent = useLibraryShelf(SHELVES[1]);
+  // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
+  const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
   return (
     // No page card (PARITY decision 2): the shelves stand on the page, 28 apart, as on Hylder.
     <section id="find-view" className="flex flex-col gap-7 pb-6" aria-labelledby="find-title">
       <ScreenHeading id="find-title" title="Find musik"
         line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : 'Ingen højttaler i rummet'} />
+      {waiting ? <p className={STATUS} role="status">{FIND_WAITING_TEXT}</p> : null}
       <Search destination={destination} />
       <QuickPicks destination={destination} sources={[
         {items: recent.data},

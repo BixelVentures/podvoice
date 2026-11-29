@@ -252,6 +252,62 @@ async def test_queue_is_honest_about_why_there_is_none(setup):
     assert (await module.music_queue(setup(), "media_player.unknown"))["status"] == "not_podconnect"
 
 
+RATE_LIMITED = {"ok": False, "error_kind": "rate_limited"}
+SPEAKERS_BINDING = {
+    "ok": True,
+    "schema": "podconnect.room_queue_binding.v1",
+    "config_entry_id": ENTRY,
+    "target_id": "engine",
+    "native_room_id": "kitchen",
+    "homepod_id": "hp1",
+    "source": "podconnect_speakers",
+}
+
+
+async def test_while_spotify_rate_limits_the_queue_comes_from_speakers(setup):
+    # Green 29 Nov 08:53: Retry-After 8395 s, and the Kø page said »Køen kunne ikke hentes« all morning.
+    hass = setup(
+        handlers={"get_playback_snapshot": RATE_LIMITED, "get_room_queue_binding": SPEAKERS_BINDING}
+    )
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result["status"] == "ready"
+    assert [row["title"] for row in result["items"]] == ["Holocene", "Re: Stacks"]
+    assert "wait" not in result
+    assert [service for service, _ in hass.calls] == [
+        "get_playback_snapshot",
+        "get_room_queue_binding",
+        "get_room_queue_controls",
+    ]
+    assert hass.calls[-1][1]["target_id"] == "engine"
+    # A tap works the same way: the room's own queue jumps, prepared and committed once.
+    hass.calls.clear()
+    assert (await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI))[
+        "ok"
+    ]
+    assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+async def test_while_rate_limited_without_a_speakers_queue_the_panel_is_told_to_wait(setup):
+    for binding in (
+        {"ok": False, "error_kind": "not_playing"},
+        {**SPEAKERS_BINDING, "native_room_id": "living"},
+    ):
+        hass = setup(
+            handlers={"get_playback_snapshot": RATE_LIMITED, "get_room_queue_binding": binding}
+        )
+        result = await module.music_queue(hass, "media_player.kokken")
+        assert result["status"] in ("unobserved", "elsewhere")
+        assert result["wait"] == "rate_limited"
+        assert result["items"] == []
+
+
+async def test_an_older_podconnect_without_the_speakers_binding_stays_unobserved(setup):
+    hass = setup(handlers={"get_playback_snapshot": {"output": {"status": "unobserved"}}})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result == {"ok": True, "status": "unobserved", "items": [], "selectable": False}
+    assert [service for service, _ in hass.calls] == ["get_playback_snapshot"]
+
+
 async def test_queue_play_reads_again_then_prepares_and_commits_once(setup):
     hass = setup()
     result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
@@ -605,3 +661,20 @@ async def test_music_shelf_keeps_only_valid_tracks_and_https_artwork():
     assert result["tracks"][0]["artwork"] == "https://a/b"
     assert result["tracks"][1]["artwork"] is None
     assert hass.calls == [("top_tracks", {})]
+
+
+async def test_music_shelf_while_spotify_asks_us_to_wait_keeps_the_last_rows_marked():
+    rows = {"tracks": [{"name": "Holocene", "artist": "Bon Iver", "uri": URI}]}
+    hass = Hass({"top_tracks": rows}, {})
+    hass.data = {}
+    first = await module.music_shelf(hass, "top_tracks")
+    assert first["ok"] is True
+    hass.handlers["top_tracks"] = HomeAssistantError(
+        "Spotify rate limited top_tracks; try again later"
+    )
+    later = await module.music_shelf(hass, "top_tracks")
+    assert later == {"ok": True, "tracks": first["tracks"], "stale": "rate_limited"}
+    never = await module.music_shelf(hass, "recently_played")
+    assert never == {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+    hass.handlers["recently_played"] = HomeAssistantError("Spotify rate limited recently_played")
+    assert (await module.music_shelf(hass, "recently_played"))["error"] == "rate_limited"

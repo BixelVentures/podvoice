@@ -222,6 +222,9 @@ class FindMusic:
         self._inflight: dict[tuple, asyncio.Future] = {}
         self._paused_until = 0.0
         self._picks: dict[tuple, tuple[float, dict]] = {}
+        # The last answers that got through, kept while HA runs: shown (marked) while Spotify asks us to wait.
+        self._last: dict[tuple, Any] = {}
+        self._last_picks: dict[str, dict] = {}
 
     # ---- PodConnect ---------------------------------------------------------------------------------------------
 
@@ -262,6 +265,10 @@ class FindMusic:
         while len(self._cache) >= CACHE_ENTRIES:
             self._cache.pop(next(iter(self._cache)))
         self._cache[key] = (now + ttl, value)
+        self._last.pop(key, None)
+        while len(self._last) >= CACHE_ENTRIES:
+            self._last.pop(next(iter(self._last)))
+        self._last[key] = value
         return value
 
     async def search_items(self, account: str, kind: str, query: str) -> list[dict]:
@@ -318,6 +325,9 @@ class FindMusic:
         try:
             items = await self.search_items(account, kind, query)
         except _RateLimited:
+            last = self._last.get(("search", account, kind, query.casefold()))
+            if last is not None:
+                return {"ok": True, **base, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", **base, "items": []}
         except _Unavailable as error:
             return {"ok": False, "error": error.error, **base, "items": []}
@@ -457,10 +467,14 @@ class FindMusic:
                         }
                     )
         except _RateLimited:
+            if account in self._last_picks:
+                return {**self._last_picks[account], "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "shelves": []}
         except _Unavailable as error:
             return {"ok": False, "error": error.error, "shelves": []}
         result = {"ok": True, "shelves": shelves}
+        if shelves:
+            self._last_picks[account] = result
         self._picks = {k: v for k, v in self._picks.items() if k[1] == today}
         self._picks[key] = (self.monotonic() + PICKS_TTL_S, result)
         return result
