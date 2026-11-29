@@ -139,7 +139,8 @@ function RadioWidget() {
   const lines = phase === 'ikketilg' ? {prim: 'Ikke tilgængelig', ctx: reason === HA_AWAY ? 'Home Assistant svarer ikke' : reason}
     : !station ? {prim: 'Vælg station', ctx: stations.map(row => row.mark).join(' · ')}
       : phase === 'starter' ? {prim: station.name, ctx: `Starter ${station.name}…`}
-        : {prim: station.name, ctx: where};
+        : phase === 'stoppet' ? {prim: station.name, ctx: where ? `Stoppet · ${where}` : 'Stoppet'}
+          : {prim: station.name, ctx: where};
   return (
     <Widget
       id="home-radio"

@@ -5,16 +5,16 @@
 // the player (the radio always plays through it); »Spiller på …« opens »Afspil på«, where a speaker tap moves the
 // playing radio. The room's media_player confirms each; an unreachable radio is said so with the reason, never
 // guessed (the hybrid rule: the reason is the hero's sub line, no extra notice).
-import {useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
+import {useSpeakers} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
-import {Button, cx, Icon, pressable, SectionTitle, Sheet, tapOnly} from '../../ui';
+import {Button, cx, pressable, SectionTitle, Sheet, SheetRow, tapOnly} from '../../ui';
 import {RadioHero, StationTile} from '../../ui/Radio';
 import {Notice, wishNotice} from '../ui';
 import {ScreenHeading} from './Music';
-import {TARGET_ROW, TargetCopy} from './music-speakers';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
 
@@ -23,14 +23,39 @@ function heroLines(now: RadioNow): {status: string; title: string; sub: string} 
   if (phase === 'ikketilg') return {status: 'Ikke tilgængelig', title: 'Radio', sub: reason};
   if (!station) return {status: 'Ingen station valgt', title: 'Vælg station', sub: `${String(stations.length)} stationer`};
   if (phase === 'starter') return {status: `Starter ${station.name}…`, title: station.name, sub: station.description};
+  if (phase === 'stoppet') return {status: 'Stoppet', title: station.name, sub: station.description};
   return {status: stopping ? 'Stopper…' : current ? `Spiller på ${current.name}` : 'Spiller', title: station.name,
     sub: station.description};
 }
 
-// »Afspil på« for the radio: every target Speakers offers; a tap moves the playing radio there.
+const pending = (phase: string | undefined) => phase === 'sending' || phase === 'awaiting';
+
+// How long the ✓ stands on the chosen row before the sheet closes (the music sheet's rhythm).
+const DONE_MS = 700;
+
+// »Afspil på« for the radio: every target Speakers offers. While the radio plays, a tap moves it there (»Flytter…« on
+// the row until the speaker there plays it, then ✓); while it does not, a tap makes it the next start's destination
+// (✓ at once). Then the sheet closes. A refused or unknown move leaves the sheet open with the product's notice.
 function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; onClose: () => void}) {
   const {live} = now;
   const playing = now.phase === 'spiller';
+  const wish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
+  const moving = wish && pending(wish.phase) && typeof wish.value === 'object' && wish.value &&
+    !('station' in wish.value) ? (wish.value as {target?: string}).target ?? null : null;
+  const [flight, setFlight] = useState<{to: string; moved: boolean} | null>(null);
+  // A refused or unknown move forgets its row's answer (the notice says what happened).
+  if (flight?.moved && wish && !pending(wish.phase)) setFlight(null);
+  const done = !!flight && (!flight.moved || !moving);
+  useEffect(() => {
+    if (!done) return;
+    const handle = window.setTimeout(() => {
+      setFlight(null);
+      onClose();
+    }, DONE_MS);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [done, onClose]);
   return (
     <Sheet
       id="radio-targets"
@@ -40,31 +65,53 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
       description={playing ? 'Vælg højttaler til radioen.' : 'Radioen starter her, når du vælger en station.'}
     >
       <div className="grid gap-pv-s2" role="group" aria-label="Højttalere">
-        {(live?.targets ?? []).map(row => (
-          <AriaButton
-            key={row.id}
-            className={TARGET_ROW}
-            aria-pressed={row.id === (playing ? live?.target_id : now.destination?.id)}
-            isDisabled={!row.selectable || !playing || row.id === live?.target_id ||
-              !live?.actions.includes('move')}
-            onPress={tapOnly(() => {
-              radio.move(row);
-            })}
-          >
-            <TargetCopy icon={<Icon name="speaker-output" className="size-pv-icon-m" />} name={row.name}
-              detail={row.available ? 'Tilgængelig' : 'Ikke tilgængelig'}
-              status={row.id === live?.target_id && playing ? 'Aktuelt output' : ''} />
-          </AriaButton>
-        ))}
+        {(live?.targets ?? []).map(row => {
+          const actual = playing && row.id === live?.target_id;
+          const flying = flight?.to === row.id && moving === row.id;
+          const confirmed = done && flight.to === row.id;
+          const chosen = playing ? (moving ?? live?.target_id) === row.id : now.destination?.id === row.id;
+          const status = flying ? 'Flytter…' : confirmed ? (flight.moved ? 'Flyttet' : 'Valgt')
+            : actual ? 'Spiller nu' : '';
+          // A start goes to a speaker HA knows (its media_player confirms it); a move needs Speakers' offer.
+          const usable = row.selectable && row.available && (playing ? !!live?.actions.includes('move')
+            : row.entity_id !== null);
+          return (
+            <SheetRow key={row.id} data-target-id={row.id} name={row.name}
+              detail={row.available ? 'Tilgængelig' : 'Ikke tilgængelig'} {...(status ? {status} : {})}
+              pending={flying} done={confirmed} chosen={chosen || confirmed}
+              isDisabled={!usable || actual}
+              onPress={tapOnly(() => {
+                if (playing) {
+                  radio.move(row);
+                  setFlight({to: row.id, moved: true});
+                  return;
+                }
+                useSpeakers.setState({nextDestination: row.entity_id});
+                setFlight({to: row.id, moved: false});
+              })} />
+          );
+        })}
       </div>
+      <Notice text={flight?.moved === false ? '' : wishNotice(wish)} />
     </Sheet>
   );
+}
+
+// A tap on the station that already plays (or starts) where the tap would start it is nothing: it would restart the
+// stream, and Speakers runs one action at a time, so the extra start only delays the next real choice.
+export function sameStation(now: RadioNow, stationId: string): boolean {
+  if (now.station?.id !== stationId) return false;
+  if (now.phase === 'starter') return true;
+  return now.phase === 'spiller' && !now.stopping && (!now.destination || now.destination.id === now.current?.id);
 }
 
 export function RadioScreen() {
   const now = useRadioNow();
   const wish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
   const [sheet, setSheet] = useState(false);
+  const closeSheet = useCallback(() => {
+    setSheet(false);
+  }, []);
   const {phase, station, stations, live, destination, retry} = now;
   const off = phase === 'ikketilg';
   const lines = heroLines(now);
@@ -90,7 +137,7 @@ export function RadioScreen() {
           ) : where && !off ? (
             <AriaButton className={cx(pressable, 'min-h-11 rounded-pv-pill px-2 text-[15px] text-pv-ink-3')}
               aria-haspopup="dialog" onPress={tapOnly(() => { setSheet(true); })}>
-              {`Spiller på ${where.name}`}
+              {`${phase === 'spiller' ? 'Spiller på' : 'Afspil på'} ${where.name}`}
             </AriaButton>
           ) : null}
         </div>
@@ -106,14 +153,14 @@ export function RadioScreen() {
               disabled={off || !live || !destination || !live.actions.includes('start')}
               label={`${row.name}${destination ? ` · Afspil på ${destination.name}` : ''}`}
               onPress={() => {
-                if (destination) radio.start(row.id, destination);
+                if (destination && !sameStation(now, row.id)) radio.start(row.id, destination);
               }}
             />
           ))}
         </div>
       </section>
       <Notice text={wishNotice(wish)} />
-      <TargetSheet now={now} isOpen={sheet} onClose={() => { setSheet(false); }} />
+      <TargetSheet now={now} isOpen={sheet} onClose={closeSheet} />
     </section>
   );
 }
