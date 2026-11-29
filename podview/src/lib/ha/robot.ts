@@ -33,6 +33,24 @@ const robotRow = z.looseObject({
   supportedFeatures: z.number().int().nullable(),
   actions: z.array(z.enum(['resume', 'pause', 'stop', 'return'])).max(4),
   telemetry: z.array(telemetryRow).max(32).default([]),
+  // The dock's actions HA has (its Roborock dock switches) and what the dock admits now (robot_base.py's rule: one
+  // at a time, a start only docked without a dock error). Pushed with the rest whenever a switch or the robot changes.
+  dock: z
+    .array(z.looseObject({key: z.enum(['empty', 'wash', 'dry']), entityId: z.string().regex(/^switch\.[a-z0-9_]+$/)}))
+    .max(3)
+    .default([]),
+  dockActions: z
+    .array(z.enum(['empty_start', 'empty_stop', 'wash_start', 'wash_stop', 'dry_start', 'dry_stop']))
+    .max(3)
+    .default([]),
+  // The robot's own Forstyr ikke: its switch and its two times (absent when HA has no DND switch).
+  dnd: z
+    .looseObject({
+      enabled: z.string().regex(/^switch\.[a-z0-9_]+$/),
+      start: z.string().regex(/^time\.[a-z0-9_]+$/).nullable(),
+      end: z.string().regex(/^time\.[a-z0-9_]+$/).nullable(),
+    })
+    .optional(),
   job: z
     .looseObject({
       scope: z.enum(['all', 'selected']),
@@ -48,6 +66,8 @@ export const robotStateSchema = z.looseObject({robots: z.array(robotRow).max(12)
 export type RobotState = z.infer<typeof robotStateSchema>;
 
 export type RobotAction = 'resume' | 'pause' | 'stop' | 'return';
+export type DockRole = RobotRow['dock'][number]['key'];
+export type DockOperation = RobotRow['dockActions'][number];
 
 // The integration's (and the add-on's) transport table: an action needs its HA feature bit and one of these states.
 // The screen offers from HA's live state with it; the integration checks the same again before it sends.
@@ -340,4 +360,118 @@ export function robotSetting(store: CommandStore = appCommands, client?: QueryCl
 export function useRobotCleaningCommands() {
   const client = useQueryClient();
   return {start: robotStart(appCommands, client), setting: robotSetting(appCommands, client)};
+}
+
+// ---- The dock's actions and Forstyr ikke (podvoice.robot_dock / robot_dnd; robot_base.py) ------------------------
+
+export const dockWishKey = (entityId: string) => `${entityId}:dock`;
+export const dndWishKey = (entityId: string, part: 'enabled' | 'window') => `${entityId}:dnd:${part}`;
+
+// The integration's refusals of a dock action or a DND change.
+export const BASE_REASONS: Record<string, string> = {
+  changed_observation: 'Robotten har skiftet tilstand · prøv igen.',
+  unsupported_action: 'Basen kan ikke det lige nu.',
+  unsupported_setting: 'Forstyr ikke kan ikke ændres lige nu.',
+  state_unavailable: 'Robotten er ikke tilgængelig',
+};
+
+function baseReply(result: Awaited<ReturnType<typeof serviceResponse<z.infer<typeof cleaningReply>>>>) {
+  if (!result.ok) return result;
+  if (result.value.outcome === 'accepted') return {ok: true as const, response: result.value};
+  const reason = result.value.reason ?? 'rejected';
+  return {
+    ok: false as const,
+    outcome: result.value.outcome === 'unknown' ? ('unknown' as const) : ('rejected' as const),
+    reason: BASE_REASONS[reason] ?? reason,
+  };
+}
+
+// The dock's switch turns at HA's next Roborock poll: up to a minute when the robot is on the cloud.
+export const DOCK_TIMEOUT_MS = 75_000;
+
+// One tap → one podvoice.robot_dock from the robot state the user saw; the dock's switch turning is the proof (on
+// for a start, off for a stop). A refusal or an answer that never came is shown, never resent.
+export function robotDock(store: CommandStore = appCommands, client?: QueryClient) {
+  return (robot: Pick<RobotRow, 'entityId' | 'dock'>, vacuum: HassEntityState | null, operation: DockOperation) => {
+    const [role, verb] = operation.split('_') as [DockRole, 'start' | 'stop'];
+    const target = robot.dock.find(item => item.key === role);
+    if (!target) return;
+    store.send({
+      key: dockWishKey(robot.entityId),
+      entityId: target.entityId,
+      value: operation,
+      timeoutMs: DOCK_TIMEOUT_MS,
+      confirm: entity => entity?.state === (verb === 'start' ? 'on' : 'off'),
+      observed: () => store.source.read(target.entityId),
+      call: async () => {
+        const result = await serviceResponse(
+          {
+            domain: 'podvoice',
+            service: 'robot_dock',
+            data: {entity_id: robot.entityId, operation, expected_state: vacuum?.state ?? ''},
+            returnResponse: true,
+          },
+          cleaningReply,
+          store.source,
+        );
+        void client?.invalidateQueries({queryKey: [...haKeys.read, 'robot']});
+        return baseReply(result);
+      },
+    });
+  };
+}
+
+export interface DndView {
+  enabled: boolean | null;
+  start: string | null;
+  end: string | null;
+}
+
+// HA's time state (»22:00:00«) as »22:00«; anything else is not a time.
+export const clockOf = (state: string | null | undefined) =>
+  state && /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(state) ? state.slice(0, 5) : null;
+
+export type DndChange = {enabled: boolean} | {start: string; end: string};
+
+// One change → one podvoice.robot_dnd from the values the user saw; HA's switch or times showing it is the proof.
+export function robotDnd(store: CommandStore = appCommands, client?: QueryClient) {
+  return (robot: Pick<RobotRow, 'entityId' | 'dnd'>, seen: DndView, change: DndChange) => {
+    const dnd = robot.dnd;
+    if (!dnd) return;
+    const span = !('enabled' in change);
+    if (span && (!dnd.start || !dnd.end)) return;
+    const startId = dnd.start ?? '';
+    const endId = dnd.end ?? '';
+    const shows = () =>
+      'enabled' in change
+        ? store.source.read(dnd.enabled)?.state === (change.enabled ? 'on' : 'off')
+        : clockOf(store.source.read(startId)?.state) === change.start &&
+          clockOf(store.source.read(endId)?.state) === change.end;
+    store.send({
+      key: dndWishKey(robot.entityId, span ? 'window' : 'enabled'),
+      // The end is set last: its change is the one that completes the window.
+      entityId: 'enabled' in change ? dnd.enabled : change.end !== seen.end ? endId : startId,
+      value: change,
+      timeoutMs: 15_000,
+      confirm: () => shows(),
+      call: async () => {
+        const data =
+          'enabled' in change
+            ? {enabled: change.enabled, expected_enabled: seen.enabled}
+            : {start: change.start, expected_start: seen.start, end: change.end, expected_end: seen.end};
+        const result = await serviceResponse(
+          {domain: 'podvoice', service: 'robot_dnd', data: {entity_id: robot.entityId, ...data}, returnResponse: true},
+          cleaningReply,
+          store.source,
+        );
+        void client?.invalidateQueries({queryKey: [...haKeys.read, 'robot']});
+        return baseReply(result);
+      },
+    });
+  };
+}
+
+export function useRobotBaseCommands() {
+  const client = useQueryClient();
+  return {dock: robotDock(appCommands, client), dnd: robotDnd(appCommands, client)};
 }
