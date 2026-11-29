@@ -181,20 +181,6 @@ describe('Find musik B on the HA panel', () => {
     expect(called('music_search')).toHaveLength(2);
   });
 
-  it('while Spotify asks us to wait, the last shelves stay with one quiet note, never a blank', async () => {
-    const find = mount(own => {
-      const real = own.handlerOf('podvoice.music_shelf');
-      own.handle('podvoice.music_shelf', (data, entityId, returned) => {
-        const answer = real?.(data, entityId, returned) as {response: Record<string, unknown>};
-        return {response: {...answer.response, stale: 'rate_limited'}};
-      });
-    });
-    expect(await find.findByText(FIND_WAITING_TEXT)).toBeTruthy();
-    const shelf = await find.findByRole('region', {name: 'For dig'});
-    expect(within(shelf).getAllByRole('button', {name: /^Afspil /}).length).toBeGreaterThan(0);
-    expect(find.queryByText('Forslagene kunne ikke hentes.')).toBeNull();
-  });
-
   it('a playlist plays as a context on the next destination; the speaker confirms; taps are never locked', async () => {
     const user = userEvent.setup();
     const find = mount();
@@ -220,5 +206,19 @@ describe('Find musik B on the HA panel', () => {
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     });
     expect(called('play_media')).toHaveLength(2);
+  });
+
+  it('while Spotify asks us to wait, the last shelves stay with one quiet note, never a blank', async () => {
+    const find = mount(own => {
+      const real = own.handlerOf('podvoice.music_shelf');
+      own.handle('podvoice.music_shelf', (data, entityId, returned) => {
+        const answer = real?.(data, entityId, returned) as {response: Record<string, unknown>};
+        return {response: {...answer.response, stale: 'rate_limited'}};
+      });
+    });
+    expect(await find.findByText(FIND_WAITING_TEXT)).toBeTruthy();
+    const shelf = await find.findByRole('region', {name: 'For dig'});
+    expect(within(shelf).getAllByRole('button', {name: /^Afspil /}).length).toBeGreaterThan(0);
+    expect(find.queryByText('Forslagene kunne ikke hentes.')).toBeNull();
   });
 });
