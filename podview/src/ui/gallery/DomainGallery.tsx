@@ -101,7 +101,7 @@ export function DomainGallery() {
             {value: 'Høj', label: 'førersæde'}]} />} />
       </div>
       {/* A-Tesla »Adgang«: the stacked surfaces at the card's width (312), in every state. */}
-      <div className="grid grid-cols-[repeat(3,312px)] gap-3" data-gallery="access-tiles">
+      <div className="grid grid-cols-[repeat(2,312px)] gap-3" data-gallery="access-tiles">
         <ActionRow label="Døre" value="Låst" action="Lås op" tone="calm"
           glyph={<AccessGlyph kind="lock" open={false} />} />
         <ActionRow label="Døre" value="Ulåst" action="Lås" tone="attention" glyph={<AccessGlyph kind="lock" open />} />

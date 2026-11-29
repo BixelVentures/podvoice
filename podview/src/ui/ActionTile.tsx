@@ -140,8 +140,8 @@ export function RollingText({text, className}: {text: string; className?: string
 
 const row = tv({
   slots: {
-    root: [pressable, 'relative grid min-h-[104px] w-full flex-1 grid-cols-[44px_minmax(0,1fr)_auto] items-center',
-      'gap-x-3.5 overflow-hidden rounded-[22px] px-[18px] py-3.5 text-left font-pv'],
+    root: [pressable, 'relative grid min-h-[104px] w-full flex-1 grid-cols-[44px_minmax(0,1fr)_auto]',
+      'content-center items-center gap-x-3.5 overflow-hidden rounded-[22px] px-[18px] py-3.5 text-left font-pv'],
     icon: 'col-start-1 row-span-2 row-start-1 flex size-11 items-center justify-center self-center rounded-pv-s',
     key: ['col-start-3 row-start-1 flex h-10 min-w-10 items-center justify-center rounded-full px-4',
       'text-[15px] font-bold'],
