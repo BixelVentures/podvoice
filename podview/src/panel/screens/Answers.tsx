@@ -21,6 +21,7 @@ import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useWithoutPlayer} from '../Shell';
+import {useSvarPresented} from '../svar-present';
 import {AnswerCard} from './AnswerCard';
 import {svarClock, svarGlyph, svarKind, svarPill, svarThreads, svarTitle, threadOf,
   voicePhase} from './svar-model';
@@ -227,6 +228,13 @@ export function AnswersScreen() {
   const push = useNav(state => state.push);
   const threads = useMemo(() => svarThreads(answers), [answers]);
   const [chosen, setChosen] = useState<string | null>(null);
+  // An answer the wall opened Svar for (svar-present.tsx) is the card, whatever was chosen before.
+  const presented = useSvarPresented(state => state.shown?.at ?? null);
+  const [lastPresented, setLastPresented] = useState(presented);
+  if (presented !== lastPresented) {
+    setLastPresented(presented);
+    if (presented !== null) setChosen(null);
+  }
   // A chosen answer no longer on the list (a live one that was replaced) gives way to the newest.
   const picked = threadOf(threads, chosen);
   const thread = picked ?? threads[0] ?? null;

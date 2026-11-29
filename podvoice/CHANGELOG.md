@@ -9,6 +9,14 @@
   - Find musik uden AI følger tiden på dagen som den gamle side: dagens egen stemning står øverst under »Til fredag eftermiddag« (morgen: »En rolig morgen«, eftermiddag: »Indie i baggrunden«, aften: »Rolig aften«, nat: »En rolig stund«), og Stemning-rækken starter med dagens tre.
   - Timer: når en timer, som væggen så køre, er færdig, ringer væggen selv med den gamle klokke i køkkenet. Den ringer ved lav styrke hvert 4. sekund i højst 5 minutter. »Stop alarm«, »+1 min« og »Luk visning« standser den med det samme. En færdig timer, der allerede stod der, da siden blev åbnet (fx efter genindlæsningen kl. 4), ringer ikke på væggen. Alarmknappen hedder igen »Stop alarm«, mens alarmen ringer.
 
+## 2.1.72
+
+- PodView (integrationen PodVoice 0.1.59):
+  - Svar: et nyt stemmesvar åbner nu Svar af sig selv på vægskærmen, også over Ro og natskærmen, når ingen har rørt skærmen i et sekund. Det sker aldrig over en åben dialog eller et ark; så venter svaret på Svar-knappens røde prik.
+  - Svar går selv tilbage 30 sekunder efter samtalen, til det, svaret blev vist over (Ro, om natten natskærmen, eller siden under). Rører man skærmen, bliver Svar stående, til man selv går. Et åbent Svar holder ikke længere Ro og natskærmen væk, så væggen kan ikke stå lys på Svar hele natten.
+  - Ro viser nu alt, der er i gang, med op til tre kort: timerne (også en timer nummer to), robotten i gang, på pause eller i gang i basen (tømmer støvbeholder, vasker eller tørrer moppe), lyset tændt i rummet og Teslaen, der lader.
+  - Turen tilbage til Hjem efter et stykke tid uden berøring venter nu, mens en dialog eller et ark er åbent (fx »Lås op?«), mens en kommando er undervejs, og når man har scrollet. Ro kommer stadig efter sine 3 minutter. Reglerne står i docs/PODVIEW-RULES.md.
+
 ## 2.1.71
 
 - PodView (integrationen PodVoice 0.1.58):

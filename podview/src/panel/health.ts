@@ -137,31 +137,62 @@ export function reloadForStaleBundle({
 }
 
 // No one touched the wall for `seconds()` (panel config idle_home_seconds; 0 = off): back to Hjem in the URL's room.
+// A touch, a key, the wheel or a scroll starts the wait again (the old wall page's screen-lifecycle.js). When it runs
+// out while a finger is down or the page is `busy()` (a dialog or sheet is open, a command is on its way), it waits
+// once more instead: a »Lås op?« never vanishes mid-choice. Ro still comes on its own longer clock (Rest.tsx), so a
+// forgotten sheet never keeps the wall lit.
+export const IDLE_ACTIVITY = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll'] as const;
+
 export function installIdleHome({
   seconds,
   onIdle,
+  busy = () => false,
   win = globalThis.window,
 }: {
   seconds: () => number;
   onIdle: () => void;
+  busy?: () => boolean;
   win?: Window;
 }): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const down = new Set<number>();
   const arm = () => {
     clearTimeout(timer);
     const wait = seconds();
     if (!(wait > 0)) return;
-    timer = setTimeout(onIdle, wait * 1000);
+    timer = setTimeout(() => {
+      // A finger still down waits one more window (a lift the page never heard ends with it).
+      const held = down.size > 0;
+      down.clear();
+      if (held || busy()) arm();
+      else onIdle();
+    }, wait * 1000);
+  };
+  const press = (event: Event) => {
+    const id = (event as {pointerId?: unknown}).pointerId;
+    if (typeof id === 'number') down.add(id);
+    arm();
+  };
+  const lift = (event: Event) => {
+    const id = (event as {pointerId?: unknown}).pointerId;
+    if (typeof id === 'number') down.delete(id);
   };
   const options = {capture: true, passive: true};
-  win.addEventListener('pointerdown', arm, options);
-  win.addEventListener('keydown', arm, options);
+  for (const type of IDLE_ACTIVITY) win.addEventListener(type, type === 'pointerdown' ? press : arm, options);
+  win.addEventListener('pointerup', lift, options);
+  win.addEventListener('pointercancel', lift, options);
   arm();
   return () => {
     clearTimeout(timer);
-    win.removeEventListener('pointerdown', arm, options);
-    win.removeEventListener('keydown', arm, options);
+    for (const type of IDLE_ACTIVITY) win.removeEventListener(type, type === 'pointerdown' ? press : arm, options);
+    win.removeEventListener('pointerup', lift, options);
+    win.removeEventListener('pointercancel', lift, options);
   };
+}
+
+/** A dialog or a sheet is open on the page (the kit's Modal: React Aria's dialog or alertdialog). */
+export function modalOpen(doc: Document = globalThis.document): boolean {
+  return doc.querySelector('[role=dialog], [role=alertdialog]') !== null;
 }
 
 // The wall's own upkeep (the old wall page's screen-lifecycle.js): once a day after 04:00 Copenhagen time the page
