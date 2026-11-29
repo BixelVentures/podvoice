@@ -13,7 +13,13 @@ import {enterRest, HINT_MS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, REC
 import {Shell} from './Shell';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
-  const fake = createFakeHass({confirmMs: 20});
+  let fake: ReturnType<typeof createFakeHass> | null = null;
+  fake = createFakeHass({confirmMs: 20, onChange: hass => {
+    if (!fake || lastFake !== fake) return;
+    act(() => {
+      transport.setHass(hass);
+    });
+  }});
   lastFake = fake;
   fake.handle('podvoice.timer_status', () => ({
     response: {ok: true, epoch: 'e'.repeat(32), endpoint: 'kokken', timers, finished, recent: []},
@@ -277,7 +283,7 @@ describe('Ro on the panel', () => {
     expect(shown()).toBe(last);
   });
 
-  it('does not rest while a timer has finished or while Svar is open', async () => {
+  it('does not rest while a timer has finished', async () => {
     mount([{id: 'done', name: ''}]);
     // The bridge's snapshot arrives over the websocket a moment later.
     advance(10);
@@ -287,14 +293,14 @@ describe('Ro on the panel', () => {
     expect(photo()).toBeNull();
   });
 
-  it('does not rest while an answer is being read', async () => {
+  it('an open Svar never holds Ro back: Ro comes over it after three minutes, at night the night screen', async () => {
     mount();
     await flush();
     act(() => {
       useNav.getState().push('answers');
     });
-    advance(IDLE_MS * 2);
-    expect(photo()).toBeNull();
+    advance(IDLE_MS + OPEN_WAIT_MS);
+    expect(photo()).not.toBeNull();
   });
 
   it('an unreachable photo leaves the wall page’s fallback colour, the clock stays', async () => {
@@ -403,6 +409,94 @@ describe('Ro on the panel', () => {
     if (!card) throw new Error('no activity card');
     // The primary line says it; the context is the timer's name only (it doubled before).
     expect(card.textContent.match(/tiden er gået/gi)).toHaveLength(1);
+  });
+
+  // Ro's activity cards, top to bottom (the old wall page's resource rail).
+  const activities = () => [...document.querySelectorAll('[data-rest-activity]')]
+    .map(node => node.getAttribute('data-rest-activity'));
+  const card = (kind: string) => {
+    const node = document.querySelector<HTMLElement>(`[data-rest-activity=${kind}]`);
+    if (!node) throw new Error(`no ${kind} card`);
+    return node;
+  };
+  const robotState = (state: string) => {
+    act(() => {
+      lastFake?.patch('vacuum.qrevo', state);
+    });
+  };
+
+  it('shows what is going on, at most three cards: the timers first, then the robot, the room\'s lights, the car',
+    async () => {
+      mount([], [
+        {id: 'pasta', name: 'Pasta', seconds_left: 222, state: 'active', duration_seconds: 300},
+        {id: 'aeg', name: 'Æg', seconds_left: 400, state: 'active', duration_seconds: 480},
+      ]);
+      advance(10);
+      await settle();
+      robotState('paused');
+      await settle();
+      openRest();
+      await settle();
+      // The kitchen's ceiling light is on too: the fourth card waits.
+      expect(activities()).toEqual(['timer', 'timer-2', 'robot']);
+      expect(card('timer').textContent).toContain('Pasta · tæller ned');
+      expect(card('timer-2').textContent).toContain('6:40');
+      expect(card('timer-2').textContent).toContain('Æg · tæller ned');
+      expect(card('robot').textContent).toContain('Rengøring på pause');
+      fireEvent.click(within(card('timer-2')).getByRole('button'));
+      expect(currentScreen(useNav.getState())).toBe('timers');
+    });
+
+  it('this room\'s lights on is a card that opens Lys; it never names the room, and goes when they go off',
+    async () => {
+      mount();
+      advance(10);
+      await settle();
+      openRest();
+      await settle();
+      expect(activities()).toEqual(['lights']);
+      expect(card('lights').textContent).toContain('Tændt');
+      // Its fact is Hjem's Lys widget's (the active scene here).
+      expect(card('lights').textContent).toContain('Lys · Natlys');
+      expect(card('lights').textContent).not.toContain('Køkkenalrum');
+      act(() => {
+        lastFake?.patch('light.kokken_loft', 'off', {brightness: null});
+      });
+      await settle();
+      expect(activities()).toEqual([]);
+      act(() => {
+        lastFake?.patch('light.kokken_loft', 'on', {brightness: 128});
+      });
+      await settle();
+      fireEvent.click(within(card('lights')).getByRole('button'));
+      expect(currentScreen(useNav.getState())).toBe('lights');
+    });
+
+  it('the robot busy at its base (washing the mop) is a card; docked and charging is not', async () => {
+    mount();
+    advance(10);
+    await settle();
+    act(() => {
+      lastFake?.patch('light.kokken_loft', 'off', {brightness: null});
+    });
+    openRest();
+    await settle();
+    expect(activities()).toEqual([]);
+    const fake = lastFake;
+    if (!fake) throw new Error('no fake');
+    const base = fake.answer('podvoice.robot_panel_state') as {robots: {telemetry: unknown[]}[]};
+    const robot = base.robots[0];
+    if (!robot) throw new Error('no robot');
+    const now = Date.now() / 1000;
+    robot.telemetry = [...robot.telemetry,
+      {key: 'status', value: 'washing_the_mop', unit: null, updatedAt: now - 5, stale: false}];
+    fake.handle('podvoice.robot_panel_state', () => ({response: base}));
+    act(() => {
+      fake.pushAll('podvoice/robot_subscribe');
+    });
+    await settle();
+    expect(activities()).toEqual(['robot']);
+    expect(card('robot').textContent).toContain('Vasker moppe');
   });
 
   it('»Vælg musik« on Ro opens Find musik (G7: every »Vælg musik« does)', async () => {

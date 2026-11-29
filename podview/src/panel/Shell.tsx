@@ -10,12 +10,14 @@ import {useShallow} from 'zustand/react/shallow';
 import {useLink, usePanelConfig} from '../lib/ha/transport';
 import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
-import {installIdleHome} from './health';
+import {commands} from '../lib/ha/commands';
+import {installIdleHome, modalOpen} from './health';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScreenScroll} from './stack';
+import {SvarPresenter} from './svar-present';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -262,6 +264,8 @@ function useIdleHome() {
     () =>
       installIdleHome({
         seconds: () => seconds,
+        // Not while a dialog or sheet is open or a command is on its way (the old wall page's rule).
+        busy: () => modalOpen() || commandPending(),
         onIdle: () => {
           // Svar, an open recipe and Find musik stay (an answer is read, someone cooks or picks music; the old wall
           // page's rule); Ro comes later over them (Rest.tsx).
@@ -271,6 +275,12 @@ function useIdleHome() {
       }),
     [seconds],
   );
+}
+
+/** A command is on its way to HA (sent, or waiting for HA to show its effect). */
+export function commandPending(): boolean {
+  return Object.values(commands.store.getState().wishes)
+    .some(wish => wish?.phase === 'sending' || wish?.phase === 'awaiting');
 }
 
 export const DEFAULT_IDLE_HOME_SECONDS = 120;
@@ -331,6 +341,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
         </main>
       </motion.div>
       <AnswersPrefetch />
+      <SvarPresenter />
       <PhotosPrefetch />
       <RobotPrefetch />
       <QueuePrefetch />

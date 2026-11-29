@@ -1,12 +1,15 @@
 // Ro (Foto-Ro, the design canvas's A-FotoRo, FotoRo-Aktiv and Foto-Nat) on the panel: after three minutes without a
 // touch, key or scroll the panel rests in Ro: the photo carousel (the shared iCloud album) with the 168-px clock and
-// the date over it, the weather at the top right, »Stryg op for at åbne« over its bar, and the glass cards: the
-// activity on the left (a timer first, else the robot running or in fault, else the car charging; the arrow opens its
-// page) and the music always on the right (rest-music.tsx: a pause/play or stop key for music and radio only).
+// the date over it, the weather at the top right, »Stryg op for at åbne« over its bar, and the glass cards: what is
+// going on at the left, at most three, one card each (Activities: the timers, the robot at work, paused or busy at its
+// base, this room's lights on, the car charging; the arrow opens its page) and the music always on the right
+// (rest-music.tsx: a pause/play or stop key for music and radio only).
 // Leaving is a swipe up, as an iPad unlocks (owner, 28 Nov): Ro follows the finger and Hjem scales in under it; a
 // sideways swipe pages the photos; a tap only brings the hint forward for 3 s (a tap never leaves: it left by
-// accident). It does not rest while a timer has finished (the alarm is up), while Svar is open (an answer is being
-// read), while a text field has focus or while the page is hidden; on an open recipe it waits 30 minutes. The rules
+// accident). It does not rest while a timer has finished (the alarm is up), while a text field has focus or while the
+// page is hidden; on an open recipe it waits 30 minutes. An open Svar never holds it back (svar-present.ts: a voice
+// answer opens Svar by itself, also over Ro, and goes back 30 s after the conversation; stir() starts the wait again
+// then). The rules
 // are listed in docs/PODVIEW-RULES.md. At night (21–07, Copenhagen) Ro is the night screen: black, the clock and the
 // weather in dim warm red, a running timer as a dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro
 // (and 30 quiet seconds later it is night again), a swipe up opens Hjem. With the wall's automatic dimming off (Skærm
@@ -17,6 +20,7 @@ import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionVa
   useReducedMotion} from 'motion/react';
 import type {AnimationPlaybackControls} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
+import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {Button} from 'react-aria-components';
 import {create} from 'zustand';
@@ -32,6 +36,9 @@ import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
 import {useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
+import {roomFact} from '../lib/ha/light-rooms';
+import {timerPresentation} from '../screens/timer/presentation';
+import {useLightRooms} from './screens/Lights';
 import {useRobotWidget} from './screens/Robot';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/Vehicle';
@@ -134,9 +141,13 @@ interface RestState {
   /** Woken from the night screen to Foto-Ro (until 30 quiet seconds pass). */
   awake: boolean;
   leave: RestLeave;
+  /** Counts what the wall did by itself that is as good as a touch (a voice answer shown, Svar going back): the
+   *  wait for Ro starts again from each. */
+  stirred: number;
   // The topbar's »Ro« key (moon) and the idle timer.
   enter: () => void;
   wake: (leave?: RestLeave) => void;
+  stir: () => void;
 }
 
 // The longest Ro's opening waits for its first photo to be decoded (it usually already is: PhotosPrefetch).
@@ -148,6 +159,7 @@ export const useRest = create<RestState>(set => ({
   mounted: false,
   awake: false,
   leave: {by: 'fade'},
+  stirred: 0,
   enter: () => {
     const ticket = ++opens;
     let done = false;
@@ -167,6 +179,9 @@ export const useRest = create<RestState>(set => ({
   wake: (leave = {by: 'fade'}) => {
     opens += 1;
     set({active: false, awake: false, leave});
+  },
+  stir: () => {
+    set(state => ({stirred: state.stirred + 1}));
   },
 }));
 
@@ -207,6 +222,7 @@ function useMinute(): Date {
 function useIdle(busy: boolean, wait: number) {
   const enter = useRest(state => state.enter);
   const active = useRest(state => state.active);
+  const stirred = useRest(state => state.stirred);
   useEffect(() => {
     if (busy || active) return;
     const doc = document;
@@ -228,39 +244,76 @@ function useIdle(busy: boolean, wait: number) {
       for (const type of ACTIVITY) doc.removeEventListener(type, arm, {capture: true});
       doc.removeEventListener('visibilitychange', arm);
     };
-  }, [busy, active, enter, wait]);
+  }, [busy, active, enter, wait, stirred]);
 }
 
-// The activity slot (A-FotoRo, overview-activity-model): a running timer first, else the robot cleaning, on its
-// way home or in fault, else the car charging. A tap opens its page; it has no key of its own (owner, 13 Nov).
-function Activity({onOpen}: {onOpen: (screen: ScreenId) => void}) {
+// Ro's activity cards (A-FotoRo; the old wall page's resource rail, widget-view.js renderResourceRail): one glass card
+// for each thing going on now, in the old order: the timers (the one ending first, then a second one), the robot at
+// work, on its way home, paused, in fault or busy at its base (emptying, washing or drying the mop), this room's
+// lights on, the car charging. At most ACTIVITY_CAP, so Ro stays calm; only what HA reports now (nothing while the link
+// is down or a room's lights are not resolved). A tap opens its page; a card has no key of its own (owner, 13 Nov).
+export const ACTIVITY_CAP = 3;
+// The robot's base work (lib/robot/observation.ts robotExperience's activity), as the old rail admitted it.
+const DOCK_WORK: ReadonlySet<string> = new Set(['Vasker moppe', 'På vej til moppevask', 'Tømmer støvbeholder',
+  'Tørrer moppe']);
+const ROBOT_BUSY: ReadonlySet<string> = new Set(['rengoer', 'tilbasen', 'pause', 'fejl']);
+const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
+
+function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
   const timer = useTimerWidget();
+  const {timers} = useBridgeTimers();
   const robot = useRobotWidget();
+  const {models, own, stale} = useLightRooms(false);
   const car = useVehicleWidget();
+  const cards: ReactElement[] = [];
   if (timer.state === 'koerer' || timer.state === 'pause' || timer.state === 'faerdig') {
-    return (
-      <GlassCard data-rest-activity="timer" chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}}
+    cards.push(
+      <GlassCard key="timer" data-rest-activity="timer"
+        chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}}
         // Done, the primary line already says »Tiden er gået« (Timer-faerdig): the context is only the timer's name.
         prim={timer.prim} ctx={timer.state === 'faerdig' ? timer.name ?? 'Timer'
           : `${timer.name ?? 'Timer'} · ${timer.state === 'pause' ? 'på pause' : 'tæller ned'}`}
-        label={`Åbn Timer · ${timer.prim}`} opens="timers" onOpen={() => { onOpen('timers'); }} />
+        label={`Åbn Timer · ${timer.prim}`} opens="timers" onOpen={() => { onOpen('timers'); }} />,
+    );
+    // A second timer: the next one in the same order (an alarm first, then the one ending first).
+    const first = timerPresentation(timers).current;
+    const next = timerPresentation(timers.filter(item => item.id !== first?.id)).current;
+    if (next && (next.status === 'running' || next.status === 'paused' || next.status === 'done')) {
+      const prim = next.status === 'done' ? 'Tiden er gået' : clockOf(next.remaining);
+      cards.push(
+        <GlassCard key="timer-2" data-rest-activity="timer-2"
+          chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}} prim={prim}
+          ctx={next.status === 'done' ? next.name ?? 'Timer'
+            : `${next.name ?? 'Timer'} · ${next.status === 'paused' ? 'på pause' : 'tæller ned'}`}
+          label={`Åbn Timer · ${prim}`} opens="timers" onOpen={() => { onOpen('timers'); }} />,
+      );
+    }
+  }
+  // Offline the robot's look is »ukendt«: its last activity is not a fact about now.
+  if (robot && (ROBOT_BUSY.has(robot.state) || (robot.state !== 'ukendt' && DOCK_WORK.has(robot.prim)))) {
+    cards.push(
+      <GlassCard key="robot" data-rest-activity="robot" chip={{glyph: 'robot', surface: 'bg-pv-robot'}}
+        prim={robot.prim} ctx={['Robotstøvsuger', robot.battery].filter(Boolean).join(' · ')}
+        label={`Åbn Robotstøvsuger · ${robot.prim}`} opens="robot" onOpen={() => { onOpen('robot'); }} />,
     );
   }
-  if (robot && (robot.state === 'rengoer' || robot.state === 'tilbasen' || robot.state === 'fejl')) {
-    return (
-      <GlassCard data-rest-activity="robot" chip={{glyph: 'robot', surface: 'bg-pv-robot'}} prim={robot.prim}
-        ctx={['Robotstøvsuger', robot.battery].filter(Boolean).join(' · ')} label={`Åbn Robotstøvsuger · ${robot.prim}`}
-        opens="robot" onOpen={() => { onOpen('robot'); }} />
+  // The wall is this room's: the card never names it (its fact is Hjem's Lys widget's: a scene, a count, a level).
+  if (own?.on && own.resolved && !stale) {
+    const fact = roomFact(own, models.filter(model => !model.own));
+    cards.push(
+      <GlassCard key="lights" data-rest-activity="lights" chip={{glyph: 'bulb', surface: 'bg-pv-light'}}
+        prim="Tændt" ctx={['Lys', fact === 'Tændt' ? '' : fact].filter(Boolean).join(' · ')}
+        label="Åbn Lys · Tændt" opens="lights" onOpen={() => { onOpen('lights'); }} />,
     );
   }
   if (car?.state === 'lader') {
-    return (
-      <GlassCard data-rest-activity="vehicle" chip={{glyph: 'car', surface: 'bg-pv-tesla'}} prim={car.prim}
-        ctx={['Tesla', car.ctx].filter(Boolean).join(' · ')} label={`Åbn Tesla · ${car.prim}`} opens="vehicle"
-        onOpen={() => { onOpen('vehicle'); }} />
+    cards.push(
+      <GlassCard key="vehicle" data-rest-activity="vehicle" chip={{glyph: 'car', surface: 'bg-pv-tesla'}}
+        prim={car.prim} ctx={['Tesla', car.ctx].filter(Boolean).join(' · ')} label={`Åbn Tesla · ${car.prim}`}
+        opens="vehicle" onOpen={() => { onOpen('vehicle'); }} />,
     );
   }
-  return null;
+  return <>{cards.slice(0, ACTIVITY_CAP)}</>;
 }
 
 // How long a tap keeps the »Stryg op for at åbne« hint forward.
@@ -319,7 +372,7 @@ function Day({onOpen, hint, pager}: {onOpen: (screen: ScreenId) => void; hint: b
       ) : null}
       <Hint on={hint} />
       <div className="absolute bottom-10 left-10 flex flex-col gap-3">
-        <Activity onOpen={onOpen} />
+        <Activities onOpen={onOpen} />
       </div>
       <div className="absolute right-10 bottom-10">
         <RestMusic />
@@ -596,11 +649,10 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
 export function Rest() {
   const active = useRest(state => state.active);
   const wake = useRest(state => state.wake);
-  const reading = useNav(state => currentScreen(state) === 'answers');
   const cooking = useNav(state => currentScreen(state) === 'recipe');
   const {timers} = useBridgeTimers();
   const ringing = timers.some(timer => timer.status === 'done');
-  useIdle(ringing || reading, cooking ? RECIPE_IDLE_MS : IDLE_MS);
+  useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   // Closed: the photo it showed last is decoded again for the next opening (the browser may have let it go).
   useEffect(() => {
