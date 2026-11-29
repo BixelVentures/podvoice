@@ -49,7 +49,11 @@ _OPTION = re.compile(r"^[a-f0-9]{24}$")
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _ENTITY = vol.All(str, vol.Match(r"^media_player\.[a-z0-9_]{1,200}$"))
 _READ_BUDGET = 10
-_SEND_BUDGET = 15
+# Speakers runs one action at a time and a start may take its 12-s effect plus the 3-s Spotify hand-over: the send
+# waits longer than that, so a slow start is answered by Speakers (accepted or rejected), never guessed as unknown.
+_SEND_BUDGET = 20
+# How long a radio action waits here for the one before it (one read and one send) before it is refused as busy.
+_QUEUE_BUDGET = _READ_BUDGET + _SEND_BUDGET
 _MAX_RADIO_BYTES = 32768
 
 
@@ -434,6 +438,11 @@ class Radio:
         self.hass = hass
         self.endpoint = endpoint
         self.session = session
+        # Speakers offers no action while one runs: actions go one at a time from here, and one that waited is
+        # dropped unsent when a newer one of its kind came after it (last tap wins).
+        self._turn = asyncio.Lock()
+        self._latest: dict[str, int] = {}
+        self._ticket = 0
 
     def _session(self):
         if self.session is None:
@@ -571,6 +580,25 @@ class Radio:
         }
 
     async def act(
+        self, action: str, station: str | None, target: str | None, volume: int | None
+    ) -> dict:
+        """One radio action at a time; a waiting one is dropped when a newer one of its kind replaced it."""
+        lane = "volume" if action == "volume" else "play"
+        self._ticket += 1
+        ticket = self._latest[lane] = self._ticket
+        try:
+            async with asyncio.timeout(_QUEUE_BUDGET):
+                await self._turn.acquire()
+        except TimeoutError:
+            return {"ok": False, "outcome": "rejected", "reason": "busy"}
+        try:
+            if self._latest[lane] != ticket:
+                return {"ok": False, "outcome": "rejected", "reason": "superseded"}
+            return await self._send(action, station, target, volume)
+        finally:
+            self._turn.release()
+
+    async def _send(
         self, action: str, station: str | None, target: str | None, volume: int | None
     ) -> dict:
         """One radio action, sent once. Anything after the send that does not settle is unknown."""

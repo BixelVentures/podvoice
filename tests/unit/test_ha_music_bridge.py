@@ -1,5 +1,6 @@
 """The panel's music bridge: queue, room moves and radio against fake PodConnect services (no HA core)."""
 
+import asyncio
 import importlib.util
 import json
 import sys
@@ -517,6 +518,71 @@ async def test_radio_refuses_what_speakers_does_not_offer_and_unknown_after_send
     assert all(method == "GET" for method, *_ in session.requests)
     lost = module.Radio(setup(), endpoint=endpoint, session=Session(RADIO, action=TimeoutError()))
     assert await lost.act("start", "p1", "living", None) == {"ok": False, "outcome": "unknown"}
+
+
+class SlowSpeakers(Session):
+    """Speakers as it is: one action at a time, and none offered while one runs (actionsLocked)."""
+
+    def __init__(self, state):
+        super().__init__(dict(state))
+        self.running = 0
+        self.overlapped = False
+
+    def request(self, method, url, json=None, headers=None, allow_redirects=True):
+        self.requests.append((method, url, json, headers))
+        if method == "GET":
+            return Response(200, dict(self.state))
+        return self._act(json)
+
+    def _act(self, body):
+        speakers = self
+
+        class Running:
+            async def __aenter__(self):
+                speakers.running += 1
+                speakers.overlapped |= speakers.running > 1
+                speakers.state.update(actions=[])
+                await asyncio.sleep(0.05)
+                speakers.state.update(
+                    actions=["start", "stop", "move", "volume"],
+                    state="playing",
+                    source_kind="radio",
+                    station_id=body["station_id"],
+                    target_id=body["target_id"],
+                )
+                speakers.running -= 1
+                return Response(
+                    200,
+                    {
+                        "schema": "podconnect.radio-action.v1",
+                        "action_id": body["action_id"],
+                        "status": "accepted",
+                        "retry_allowed": False,
+                    },
+                )
+
+            async def __aexit__(self, *args):
+                return False
+
+        return Running()
+
+
+async def test_radio_station_switches_in_a_row_end_on_the_last_station_never_refused(setup):
+    # Owner, 27 Nov: tapping P1, P3, P8 quickly sometimes ended in »Udfald ukendt«/a refusal while the radio played.
+    speakers = SlowSpeakers(RADIO)
+    radio = module.Radio(setup(), endpoint=endpoint, session=speakers)
+    first, middle, last = await asyncio.gather(
+        radio.act("start", "p1", "kitchen", None),
+        radio.act("start", "p3", "kitchen", None),
+        radio.act("start", "p8-jazz", "kitchen", None),
+    )
+    assert first == {"ok": True, "outcome": "accepted"}
+    # Replaced before it was sent: never sent, and the page no longer waits for it (last tap wins).
+    assert middle == {"ok": False, "outcome": "rejected", "reason": "superseded"}
+    assert last == {"ok": True, "outcome": "accepted"}
+    sent = [body["station_id"] for method, _, body, _ in speakers.requests if method == "POST"]
+    assert sent == ["p1", "p8-jazz"] and not speakers.overlapped
+    assert speakers.state["station_id"] == "p8-jazz"
 
 
 async def test_radio_unreachable_or_unconfigured_is_said_so(setup):
