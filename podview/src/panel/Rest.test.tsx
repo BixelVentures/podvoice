@@ -7,7 +7,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
 import {currentScreen, resetNav, useNav} from './nav';
-import {enterRest, IDLE_MS, OPEN_WAIT_MS, resetRestRound, restClock, restRound, useRest} from './Rest';
+import {enterRest, IDLE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound, useRest} from './Rest';
 import {Shell} from './Shell';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
@@ -84,6 +84,19 @@ describe('Ro on the panel', () => {
     expect(document.getElementById('photo-date')?.textContent).toBe(restClock(new Date()).date);
     expect(restClock(new Date()).date).toMatch(/^mandag .*23\. november$/);
     expect(screen.getByText('Tryk for at åbne hjemmet')).toBeTruthy();
+  });
+
+  it('on an open recipe Ro waits 30 minutes, not three (someone cooks from it)', async () => {
+    mount();
+    await flush();
+    act(() => {
+      useNav.getState().push('recipe');
+    });
+    fireEvent.pointerDown(document.body);
+    advance(IDLE_MS + OPEN_WAIT_MS);
+    expect(photo()).toBeNull();
+    advance(RECIPE_IDLE_MS - IDLE_MS);
+    expect(photo()).not.toBeNull();
   });
 
   it('any touch starts the wait again', async () => {
@@ -250,7 +263,7 @@ describe('Ro on the panel', () => {
     expect(restClock(new Date('2026-11-23T05:59:00Z'))).toMatchObject({time: '06.59', night: true});
     expect(restClock(new Date('2026-11-23T06:00:00Z'))).toMatchObject({time: '07.00', night: false});
   });
-  it('the shared album: the newest photo first, read when Ro opens and every 15 minutes; a new photo comes next',
+  it('the shared album: the newest photo first, read when Ro opens and every 15 minutes; a new photo shows at once',
     async () => {
       // The 15-minute read is an interval.
       vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
@@ -268,14 +281,25 @@ describe('Ro on the panel', () => {
       const reads = () => lastFake?.calls.filter(call => call.service === 'photos').length ?? 0;
       const opened = reads();
       expect(opened).toBeGreaterThan(0);
+      // Ro's opening read asks the integration to poll iCloud (by day, at most every 5 minutes: photos.py).
+      expect(lastFake?.calls.filter(call => call.service === 'photos' && call.data.opened === true)).toHaveLength(1);
       photoAlbum.add('A-new');
       advance(PHOTOS_REFRESH_MS);
       await settle();
       expect(reads()).toBe(opened + 1);
-      // The photo on screen stays (the carousel has run on for 15 minutes); the new one is next.
-      expect(shown()).not.toBe('A-new');
-      advance(20_000);
+      // The 15-minute read brings the new photo: it shows at once, not after the photo on screen.
       expect(shown()).toBe('A-new');
+      // The push: the integration's poll finds a photo (its sensor's revision changes) and Ro shows it at once,
+      // without waiting for the 15-minute read or the carousel's 20 s.
+      advance(5_000);
+      photoAlbum.add('A-pushed');
+      act(() => {
+        photoAlbum.poll();
+        if (lastFake) transport.setHass(lastFake.hass);
+      });
+      await settle();
+      expect(reads()).toBe(opened + 2);
+      expect(shown()).toBe('A-pushed');
       // Offline: a read that fails keeps the album, with no error on Ro.
       if (lastFake) lastFake.mode = 'refuse';
       advance(PHOTOS_REFRESH_MS);

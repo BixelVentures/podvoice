@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
@@ -6,7 +6,7 @@ import {commands} from '../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
-import {useNav, resetNav, routeArea} from './nav';
+import {currentScreen, useNav, resetNav, routeArea} from './nav';
 import {PREVIOUS_KEEP_MS, Shell, OFFLINE_TEXT, WARM_KEEP_MS} from './Shell';
 
 let fake: FakeHass;
@@ -219,6 +219,36 @@ describe('PodView HA panel', () => {
       });
       expect(useNav.getState().stack).toHaveLength(1);
       expect(screen.getByRole('heading', {level: 1, name: 'Køkkenalrum'})).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Svar, an open recipe and Find musik stay where they are when the idle time runs out', () => {
+    vi.useFakeTimers();
+    try {
+      mount({idle_home_seconds: 30});
+      for (const kept of ['answers', 'recipe', 'find'] as const) {
+        act(() => {
+          useNav.getState().home();
+          useNav.getState().push(kept);
+        });
+        fireEvent.pointerDown(document.body);
+        act(() => {
+          vi.advanceTimersByTime(31_000);
+        });
+        expect(currentScreen(useNav.getState())).toBe(kept);
+      }
+      // Any other screen goes back to Hjem.
+      act(() => {
+        useNav.getState().home();
+        useNav.getState().push('weather');
+      });
+      fireEvent.pointerDown(document.body);
+      act(() => {
+        vi.advanceTimersByTime(31_000);
+      });
+      expect(currentScreen(useNav.getState())).toBe('home');
     } finally {
       vi.useRealTimers();
     }

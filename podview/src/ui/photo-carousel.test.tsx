@@ -61,7 +61,7 @@ describe('PhotoCarousel', () => {
   });
   const shown = (container: HTMLElement) => container.querySelector('[data-photo]')?.getAttribute('data-photo');
 
-  it('the newest first, the next fetched ahead, 20 s each, every photo once a round, a new photo comes next', () => {
+  it('the newest first, the next fetched ahead, 20 s each, every photo once a round, a new photo shows at once', () => {
     const {container, rerender} = render(<PhotoCarousel photos={ALBUM} />);
     expect(shown(container)).toBe('A-4');
     const seen = [shown(container)];
@@ -75,13 +75,17 @@ describe('PhotoCarousel', () => {
       seen.push(shown(container));
     }
     expect(new Set(seen).size).toBe(4);
-    const now = shown(container);
+    // A photo added to the album shows at once (owner, 27 Nov), with its own 20 s; the round goes on after it.
     rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)]} />);
-    expect(shown(container)).toBe(now);
+    expect(shown(container)).toBe('A-9');
     act(() => {
-      vi.advanceTimersByTime(CAROUSEL_MS);
+      vi.advanceTimersByTime(CAROUSEL_MS - 1);
     });
     expect(shown(container)).toBe('A-9');
+    // The same album read again (new signatures) is no new photo.
+    const now = shown(container);
+    rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)].map(item => ({...item, src: `${item.src}&x=1`}))} />);
+    expect(shown(container)).toBe(now);
   });
 
   it('a portrait stands on its blurred copy from the first paint', () => {

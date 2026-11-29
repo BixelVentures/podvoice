@@ -70,6 +70,19 @@ export function mergeAlbum(order: readonly RestPhoto[], at: number, photos: read
     kept.length + added.length - 1)};
 }
 
+/**
+ * A photo added to the album while the carousel runs is shown at once (its cross-fade starts now, with its own 20 s),
+ * not after the photo on screen: someone just added it and looks at the wall. The first album (nothing shared with the
+ * round) is not a new photo.
+ */
+export function showNew(before: CarouselRound, merged: {order: RestPhoto[]; at: number}):
+  {order: RestPhoto[]; at: number} {
+  const known = new Set(before.order.map(photoKey));
+  if (!merged.order.some(photo => known.has(photoKey(photo)))) return merged;
+  const first = merged.order.findIndex(photo => !known.has(photoKey(photo)));
+  return first < 0 ? merged : {...merged, at: first};
+}
+
 export const CAROUSEL_MS = 20_000;
 export const CROSSFADE_S = 1.2;
 
@@ -99,7 +112,8 @@ function Photo({photo, dim, onFail}: {photo: RestPhoto; dim: boolean; onFail: ()
 /**
  * The photo carousel: one photo every 20 s with a 1.2-s crossfade, in carouselOrder; the next photo is fetched while
  * this one shows. A photo that cannot be loaded (offline) is skipped and the last one shown stays, with no error;
- * without any photo the dark ink shows. A new album (mergeAlbum) keeps the photo on screen and shows the new ones next.
+ * without any photo the dark ink shows. A new album (mergeAlbum) keeps the order; a new photo in it shows at once
+ * (showNew), and the round goes on after it.
  */
 export interface CarouselRound {
   order: readonly RestPhoto[];
@@ -130,7 +144,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   useEffect(() => {
     if (last.current === key) return;
     last.current = key;
-    setRound(current => mergeAlbum(current.order, current.at, photos));
+    setRound(current => showNew(current, mergeAlbum(current.order, current.at, photos)));
     // A new read is a new chance for a photo that failed (back online).
     setFailed(new Set());
     // Only a new album reorders.

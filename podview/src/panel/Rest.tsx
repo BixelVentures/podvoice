@@ -4,16 +4,18 @@
 // left (a timer first, else the robot running or in fault, else the car charging; the arrow opens its page) and the
 // music always on the right (rest-music.tsx: a pause/play or stop key for music and radio only). A tap anywhere else
 // ripples at the finger and wakes the panel to Hjem. It does not rest while a timer has finished (the alarm is up),
-// while Svar is open (an answer is being read), while a text field has focus or while the page is hidden. At night
+// while Svar is open (an answer is being read), while a text field has focus or while the page is hidden; on an open
+// recipe it waits 30 minutes. The rules are listed in docs/PODVIEW-RULES.md. At night
 // (21–07, Copenhagen) Ro is the night screen: black, the clock and the weather in dim warm red, a running timer as a
 // dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro (and three quiet minutes later it is night
 // again). With the wall's automatic dimming off (Skærm og enhed, screen-settings.ts) there is no night screen. The
 // clock drifts 4 px a minute so the panel never burns in. Motion: opacity and transform only (compositor).
+import {useQueryClient} from '@tanstack/react-query';
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import {useEffect, useState} from 'react';
 import {Button} from 'react-aria-components';
 import {create} from 'zustand';
-import {usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
+import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, RestClock, Ripples, RestWeather, useRipples} from '../ui/Rest';
@@ -29,17 +31,20 @@ import {useVehicleWidget} from './screens/Vehicle';
 import {useHaWeather} from './screens/Weather';
 
 export const IDLE_MS = 180_000;
+// On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
+export const RECIPE_IDLE_MS = 30 * 60_000;
 // The photos Ro shows: the household's shared iCloud album through the PodVoice integration (lib/ha/photos.ts), read
-// when Ro opens and every 15 minutes while it is up. Without an album (no link set, an older integration, nothing
-// read yet) the panel's own photo is the album.
+// when the panel starts, every 15 minutes, at once when the integration pushes a new photo (its sensor's revision),
+// and when Ro opens (that read lets the integration poll iCloud by day). Without an album (no link set, an older
+// integration, nothing read yet) the panel's own photo is the album.
 export const OWN_PHOTO: RestPhoto[] = [{src: 'ambient.webp', alt: 'Bjerglandskab ved en sø'}];
 
 // The album as Ro shows it: the album's photos when it has any, the panel's own photo when it has none (no link, an
 // older integration, a read that failed), and no photo (the dark ink) before the panel's very first answer, so the
 // stock photo never shows before the album. Ro never waits for a read: the album is read when the panel starts
 // (PhotosPrefetch) and kept in the query cache, so Ro opens on it.
-function useRestPhotos(): readonly RestPhoto[] {
-  const {data, status} = usePhotoAlbum(true);
+function useRestPhotos(readOnMount = true): readonly RestPhoto[] {
+  const {data, status} = usePhotoAlbum(true, readOnMount);
   const album = useAlbumPhotos(data);
   if (album) return album;
   return data || status === 'error' ? OWN_PHOTO : NO_PHOTOS;
@@ -87,6 +92,7 @@ function decodeOpening() {
 // decoded as soon as it is known.
 export function PhotosPrefetch() {
   const photos = useRestPhotos();
+  useAlbumPush();
   useEffect(() => {
     opening.photos = photos;
     void decodeOpening();
@@ -180,8 +186,8 @@ function useMinute(): Date {
   return now;
 }
 
-// Rest after IDLE_MS without activity, unless the page is busy; any activity starts the wait again.
-function useIdle(busy: boolean) {
+// Rest after `wait` (IDLE_MS) without activity, unless the page is busy; any activity starts the wait again.
+function useIdle(busy: boolean, wait: number) {
   const enter = useRest(state => state.enter);
   const active = useRest(state => state.active);
   useEffect(() => {
@@ -195,7 +201,7 @@ function useIdle(busy: boolean) {
         const typing = doc.activeElement?.matches('input,textarea,select,[contenteditable=true]') === true;
         if (doc.visibilityState === 'hidden' || typing) arm();
         else enter();
-      }, IDLE_MS);
+      }, wait);
     };
     for (const type of ACTIVITY) doc.addEventListener(type, arm, {capture: true, passive: true});
     doc.addEventListener('visibilitychange', arm);
@@ -205,7 +211,7 @@ function useIdle(busy: boolean) {
       for (const type of ACTIVITY) doc.removeEventListener(type, arm, {capture: true});
       doc.removeEventListener('visibilitychange', arm);
     };
-  }, [busy, active, enter]);
+  }, [busy, active, enter, wait]);
 }
 
 // The activity slot (A-FotoRo, overview-activity-model): a running timer first, else the robot cleaning, on its
@@ -241,7 +247,8 @@ function Activity({onOpen}: {onOpen: (screen: ScreenId) => void}) {
 }
 
 function Day({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) => void}) {
-  const photos = useRestPhotos();
+  // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
+  const photos = useRestPhotos(false);
   // Resumed on the round Ro left (decoded ahead); every step is kept for the next opening.
   const [resume] = useState(() => opening.round);
   const reduced = useReducedMotion() ?? false;
@@ -342,6 +349,12 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
       for (const type of ACTIVITY) document.removeEventListener(type, arm, {capture: true});
     };
   }, [night, awake]);
+  // Opened: the list once more, and the integration polls iCloud by day when its last poll is 5 minutes old (a new
+  // photo then reaches the carousel through the push and shows at once).
+  const client = useQueryClient();
+  useEffect(() => {
+    void photosOpened(client);
+  }, [client]);
   // Moving (its fade in or out): its glass cards have no live backdrop blur (GlassCard).
   const [moving, setMoving] = useState(!reduced);
   const transition = reduced ? TRANSITION.reduced : TRANSITION.nav;
@@ -373,9 +386,10 @@ export function Rest() {
   const active = useRest(state => state.active);
   const wake = useRest(state => state.wake);
   const reading = useNav(state => currentScreen(state) === 'answers');
+  const cooking = useNav(state => currentScreen(state) === 'recipe');
   const {timers} = useBridgeTimers();
   const ringing = timers.some(timer => timer.status === 'done');
-  useIdle(ringing || reading);
+  useIdle(ringing || reading, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   // Closed: the photo it showed last is decoded again for the next opening (the browser may have let it go).
   useEffect(() => {

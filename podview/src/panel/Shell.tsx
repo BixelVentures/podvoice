@@ -12,7 +12,7 @@ import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {installIdleHome} from './health';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
-import {enterRest, PhotosPrefetch, Rest} from './Rest';
+import {enterRest, PhotosPrefetch, Rest, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScreenScroll} from './stack';
@@ -94,6 +94,10 @@ function TopBar() {
   const title = useScreenTitles(state => state.titles[screen]);
   // Skærm og enhed (A-Skaerm) opens from the clock.
   const [settings, setSettings] = useState(false);
+  // Ro closes it: a sheet is never left open under Ro (and its »Hent nu« answer is not kept for later).
+  useEffect(() => useRest.subscribe(state => {
+    if (state.active) setSettings(false);
+  }), []);
   const depth = useNav(level);
   const under = useNav(state => state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
@@ -259,6 +263,9 @@ function useIdleHome() {
       installIdleHome({
         seconds: () => seconds,
         onIdle: () => {
+          // Svar, an open recipe and Find musik stay (an answer is read, someone cooks or picks music; the old wall
+          // page's rule); Ro comes later over them (Rest.tsx).
+          if (IDLE_HOME_STAYS.has(currentScreen(useNav.getState()))) return;
           useNav.getState().idle();
         },
       }),
@@ -267,6 +274,7 @@ function useIdleHome() {
 }
 
 export const DEFAULT_IDLE_HOME_SECONDS = 120;
+export const IDLE_HOME_STAYS: ReadonlySet<ScreenId> = new Set<ScreenId>(['answers', 'recipe', 'find']);
 // Offline never adds a row (G7 ruling): the Svar key in the topbar's centre says »Forbinder til Home Assistant …«
 // (svar-model.ts), the cards dim (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
 export const OFFLINE_TEXT = 'Forbinder til Home Assistant …';
