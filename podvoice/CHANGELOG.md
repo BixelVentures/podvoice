@@ -1,6 +1,6 @@
-## 2.1.74
+## 2.1.75
 
-- PodView (integrationen PodVoice 0.1.61), Tesla Bagagerum:
+- PodView (integrationen PodVoice 0.1.62), Tesla Bagagerum:
   - Når Tesla Fleet ikke ved, om bagagerummet er åbent (bilen sover eller er væk, eller Home Assistant er genindlæst), står der »Ukendt« og knappen »Åbn«. Før var der ingen knap, og når der stod »Lukket« ud fra den sidst kendte værdi, afviste integrationen trykket.
   - »Åbn« på et ukendt bagagerum vækker bilen, hvis den ikke er online, og læser den én gang. Melder bilen bagagerummet lukket, åbnes det. Melder den det åbent, sendes intet, og der står »Åbent · Bekræftet af bilen«. Ved stadig ingen svar sendes intet, og der står »Bagagerummet åbnede ikke« med »Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.«
   - Et ukendt bagagerum kan ikke lukkes herfra. Tesla Fleets luk er et skift mellem åben og lukket og kunne åbne et lukket bagagerum.
