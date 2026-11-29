@@ -1,25 +1,32 @@
 // Ro (Foto-Ro, the design canvas's A-FotoRo, FotoRo-Aktiv and Foto-Nat) on the panel: after three minutes without a
 // touch, key or scroll the panel rests in Ro: the photo carousel (the shared iCloud album) with the 168-px clock and
-// the date over it, the weather at the top right, »Tryk for at åbne hjemmet«, and the glass cards: the activity on the
-// left (a timer first, else the robot running or in fault, else the car charging; the arrow opens its page) and the
-// music always on the right (rest-music.tsx: a pause/play or stop key for music and radio only). A tap anywhere else
-// ripples at the finger and wakes the panel to Hjem. It does not rest while a timer has finished (the alarm is up),
-// while Svar is open (an answer is being read), while a text field has focus or while the page is hidden; on an open
-// recipe it waits 30 minutes. The rules are listed in docs/PODVIEW-RULES.md. At night
-// (21–07, Copenhagen) Ro is the night screen: black, the clock and the weather in dim warm red, a running timer as a
-// dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro (and 30 quiet seconds later it is night
-// again). With the wall's automatic dimming off (Skærm og enhed, screen-settings.ts) there is no night screen. The
-// clock drifts 4 px a minute so the panel never burns in. Motion: opacity and transform only (compositor).
+// the date over it, the weather at the top right, »Stryg op for at åbne« over its bar, and the glass cards: the
+// activity on the left (a timer first, else the robot running or in fault, else the car charging; the arrow opens its
+// page) and the music always on the right (rest-music.tsx: a pause/play or stop key for music and radio only).
+// Leaving is a swipe up, as an iPad unlocks (owner, 28 Nov): Ro follows the finger and Hjem scales in under it; a
+// sideways swipe pages the photos; a tap only brings the hint forward for 3 s (a tap never leaves: it left by
+// accident). It does not rest while a timer has finished (the alarm is up), while Svar is open (an answer is being
+// read), while a text field has focus or while the page is hidden; on an open recipe it waits 30 minutes. The rules
+// are listed in docs/PODVIEW-RULES.md. At night (21–07, Copenhagen) Ro is the night screen: black, the clock and the
+// weather in dim warm red, a running timer as a dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro
+// (and 30 quiet seconds later it is night again), a swipe up opens Hjem. With the wall's automatic dimming off (Skærm
+// og enhed, screen-settings.ts) there is no night screen. The clock drifts 4 px a minute so the panel never burns in.
+// Motion: opacity and transform only (compositor).
 import {useQueryClient} from '@tanstack/react-query';
-import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
-import {useEffect, useState} from 'react';
+import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
+  useReducedMotion} from 'motion/react';
+import type {AnimationPlaybackControls} from 'motion/react';
+import {useEffect, useRef, useState} from 'react';
+import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {Button} from 'react-aria-components';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, RestClock, Ripples, RestWeather, useRipples} from '../ui/Rest';
-import type {CarouselRound, RestPhoto} from '../ui/Rest';
+import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
+import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
+import type {Axis} from '../ui/rest-gesture';
 import {currentScreen, useNav} from './nav';
 import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
@@ -116,14 +123,20 @@ function useWallSettingsSync() {
 const ACTIVITY = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll'] as const;
 const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
 
+/** How Ro leaves: lifted away by a swipe up (with the finger's velocity, px/ms, and Ro's height) or a cross-fade. */
+export type RestLeave = {by: 'fade'} | {by: 'swipe'; velocity: number; height: number};
+
 interface RestState {
   /** Ro is shown (mounted only then). */
   active: boolean;
+  /** Ro is on the screen, also while it leaves (Hjem under it is ready to scale). */
+  mounted: boolean;
   /** Woken from the night screen to Foto-Ro (until 30 quiet seconds pass). */
   awake: boolean;
+  leave: RestLeave;
   // The topbar's »Ro« key (moon) and the idle timer.
   enter: () => void;
-  wake: () => void;
+  wake: (leave?: RestLeave) => void;
 }
 
 // The longest Ro's opening waits for its first photo to be decoded (it usually already is: PhotosPrefetch).
@@ -132,14 +145,16 @@ let opens = 0;
 
 export const useRest = create<RestState>(set => ({
   active: false,
+  mounted: false,
   awake: false,
+  leave: {by: 'fade'},
   enter: () => {
     const ticket = ++opens;
     let done = false;
     const open = () => {
       if (done || ticket !== opens) return;
       done = true;
-      set({active: true, awake: false});
+      set({active: true, awake: false, leave: {by: 'fade'}});
     };
     const photo = openingPhoto();
     if (!photo || opening.decoded.has(photo.src)) {
@@ -149,9 +164,9 @@ export const useRest = create<RestState>(set => ({
     void decodeOpening().then(open);
     setTimeout(open, OPEN_WAIT_MS);
   },
-  wake: () => {
+  wake: (leave = {by: 'fade'}) => {
     opens += 1;
-    set({active: false, awake: false});
+    set({active: false, awake: false, leave});
   },
 }));
 
@@ -248,7 +263,32 @@ function Activity({onOpen}: {onOpen: (screen: ScreenId) => void}) {
   return null;
 }
 
-function Day({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) => void}) {
+// How long a tap keeps the »Stryg op for at åbne« hint forward.
+export const HINT_MS = 3_000;
+// Hjem under Ro (iOS's lock screen → home): it scales in from .96 as Ro is lifted away.
+export const HJEM_UNDER = 0.96;
+// How far Ro is lifted (0 resting, 1 gone), for Hjem's scale under it (Shell.tsx).
+export const restLift = motionValue(0);
+/** Hjem's scale for Ro's lift: .96 → 1 while Ro is lifted, 1 when Ro rests over it (it is unseen) or is gone. */
+export const hjemScale = (lift: number) => (lift > 0 && lift < 1 ? HJEM_UNDER + (1 - HJEM_UNDER) * lift : 1);
+
+// »Stryg op for at åbne« and the bar under it (the iPad's home indicator), just above the iPad's own home gesture's
+// 40 pt so the finger lands where the swipe starts. Quiet at rest; a touch brings both forward for HINT_MS.
+function Hint({on}: {on: boolean}) {
+  return (
+    <motion.span className="pointer-events-none absolute inset-x-0 bottom-11 flex flex-col items-center gap-3"
+      aria-hidden="true" data-hint={on ? 'on' : 'off'} initial={false} animate={{opacity: on ? 1 : 0.55}}
+      transition={on ? TRANSITION.fade : {type: 'tween', duration: 0.6, ease: 'easeOut'}}>
+      <span className="text-[15px] leading-5 font-semibold [text-shadow:0_1px_10px_rgba(0,0,0,.45)]">
+        Stryg op for at åbne
+      </span>
+      <i className="block h-[5px] w-[134px] rounded-full bg-white shadow-[0_1px_8px_rgba(0,0,0,.25)]" />
+    </motion.span>
+  );
+}
+
+function Day({onOpen, hint, pager}: {onOpen: (screen: ScreenId) => void; hint: boolean;
+  pager: RefObject<CarouselPager | null>}) {
   // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
   const photos = useRestPhotos(false);
   // Resumed on the round Ro left (decoded ahead); every step is kept for the next opening.
@@ -264,16 +304,9 @@ function Day({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) =
   return (
     <div className="relative isolate size-full overflow-hidden text-white" data-rest="day"
       onPointerDown={pressed}>
-      <PhotoCarousel photos={photos} resume={resume} onRound={round => {
+      <PhotoCarousel photos={photos} resume={resume} pager={pager} onRound={round => {
         if (round.order.length > 0) opening.round = round;
       }} />
-      <span id="photo-view-description" className="sr-only">
-        Åbn dagens overblik
-      </span>
-      {/* The whole photo wakes the panel; the cards over it are their own presses. */}
-      <Button id="photo-view" aria-label="Tryk for at åbne hjemmet" aria-describedby="photo-view-description"
-        className="absolute inset-0 cursor-pointer outline-none [-webkit-tap-highlight-color:transparent]"
-        onPress={onWake} />
       <motion.span className="pointer-events-none absolute top-9 left-12" initial={false}
         animate={{transform: `translate3d(${String(x)}px, ${String(y)}px, 0)`}}
         transition={reduced ? {duration: 0} : {duration: 2, ease: 'easeInOut'}}>
@@ -284,10 +317,7 @@ function Day({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) =
           <RestWeather temperature={degrees(current.temperature)} condition={current.condition} />
         </span>
       ) : null}
-      <span className="pointer-events-none absolute inset-x-0 bottom-3.5 text-center text-[15px]
-        [text-shadow:0_1px_10px_rgba(0,0,0,.45)]" aria-hidden="true">
-        Tryk for at åbne hjemmet
-      </span>
+      <Hint on={hint} />
       <div className="absolute bottom-10 left-10 flex flex-col gap-3">
         <Activity onOpen={onOpen} />
       </div>
@@ -299,8 +329,8 @@ function Day({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) =
   );
 }
 
-// Foto-Nat: a tap wakes Foto-Ro.
-function Night({onWake}: {onWake: () => void}) {
+// Foto-Nat: a tap wakes Foto-Ro (Rested); a swipe up opens Hjem as by day.
+function Night({onShow}: {onShow: () => void}) {
   const now = useMinute();
   const {time} = restClock(now);
   const {model} = useHaWeather();
@@ -310,8 +340,7 @@ function Night({onWake}: {onWake: () => void}) {
   const sub = current ? `${degrees(current.temperature)} · ${current.condition}` : '';
   return (
     <div className="relative size-full overflow-hidden bg-black" data-rest="night" onPointerDown={pressed}>
-      <Button id="photo-view" aria-label="Vis Foto-Ro" className="absolute inset-0 cursor-pointer outline-none
-        [-webkit-tap-highlight-color:transparent]" onPress={onWake} />
+      <Button className="sr-only" onPress={onShow}>Vis Foto-Ro</Button>
       <span className="pointer-events-none">
         <NightFace time={time} sub={sub}
           timer={timer.state === 'koerer' || timer.state === 'pause' ? `${timer.name ?? 'Timer'} · ${timer.prim}`
@@ -322,10 +351,132 @@ function Night({onWake}: {onWake: () => void}) {
   );
 }
 
-// Ro over the panel: a plain full-screen overlay, mounted only while Ro is shown. It fades in on the navigation
-// spring and out again on a wake, then unmounts. By construction it can never lock the panel: while it is mounted
-// and present every tap reaches it (and a tap anywhere but its cards wakes the panel), and from the moment it starts
-// to leave it takes no taps at all (pointer-events none, inert), whether or not its fade ever finishes.
+interface Touch {
+  id: number;
+  x: number;
+  y: number;
+  /** Client px to Ro's own px (the stage may be drawn scaled). */
+  k: number;
+  height: number;
+  /** Ro's offset when the finger went down (a spring back caught mid-way). */
+  base: number;
+  /** It started above the iPad's home gesture (the bottom 40 pt): it may become a swipe. */
+  swipe: boolean;
+  axis: Axis | null;
+  /** It travelled past the slop: not a tap. */
+  moved: boolean;
+  /** It went down on a card (its own press). */
+  card: boolean;
+  velocity: Velocity;
+  dx: number;
+  dy: number;
+}
+
+// Ro's touches (owner, 28 Nov; rest-gesture.ts): a swipe up lifts Ro off Hjem with the finger and opens Hjem past a
+// quarter of the height or thrown (else it springs back on SPRING.nav, and a touch catches it mid-way); a horizontal
+// swipe pages the photos; a tap only brings the hint forward (at night it shows Foto-Ro). A touch that starts in the
+// bottom 40 pt is the iPad's own home gesture and never a swipe. Reduced motion: Ro never moves; it dims with the
+// finger and cross-fades away.
+function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced: boolean; night: boolean;
+  pager: RefObject<CarouselPager | null>; onOpen: (velocity: number, height: number) => void; onTap: () => void;
+  onTouch: () => void}) {
+  const y = useMotionValue(0);
+  const dimmed = useMotionValue(1);
+  const touch = useRef<Touch | null>(null);
+  const settle = useRef<AnimationPlaybackControls | null>(null);
+  const spot = (event: ReactPointerEvent<HTMLElement>, at: Touch) => ({
+    dx: (event.clientX - at.x) / at.k, dy: (event.clientY - at.y) / at.k,
+  });
+  const lifted = (at: Touch, dy: number) => liftOffset(at.base + dy, at.height);
+  const springBack = (velocity: number) => {
+    settle.current?.stop();
+    settle.current = reduced ? animate(dimmed, 1, TRANSITION.reduced)
+      : animate(y, 0, {...TRANSITION.nav, velocity: velocity * 1000});
+  };
+  const end = (event: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
+    const at = touch.current;
+    if (at?.id !== event.pointerId) return;
+    touch.current = null;
+    const {dx, dy} = spot(event, at);
+    at.velocity.add(event.timeStamp, dx, dy);
+    const velocity = at.velocity.get(event.timeStamp);
+    if (at.axis === 'y') {
+      if (!cancelled && liftOpens(lifted(at, dy), velocity.y, at.height)) onOpen(velocity.y, at.height);
+      else springBack(velocity.y);
+    } else if (at.axis === 'x') {
+      pager.current?.release(velocity.x, !cancelled);
+    } else if (!at.moved && !at.card && !cancelled) {
+      onTap();
+    }
+  };
+  return {
+    y, dimmed,
+    handlers: {
+      onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
+        if (touch.current || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        const node = event.currentTarget;
+        const box = node.getBoundingClientRect();
+        const height = node.offsetHeight || window.innerHeight;
+        const k = box.height > 0 && node.offsetHeight > 0 ? box.height / node.offsetHeight : 1;
+        // Caught mid-way back: it goes on from where it is.
+        settle.current?.stop();
+        settle.current = null;
+        const card = event.target instanceof Element && event.target.closest('button') !== null;
+        touch.current = {id: event.pointerId, x: event.clientX, y: event.clientY, k, height, base: y.get(),
+          swipe: startsSwipe(event.clientY - (box.height > 0 ? box.top : 0), box.height || height), axis: null,
+          moved: false, card, velocity: new Velocity(), dx: 0, dy: 0};
+        touch.current.velocity.add(event.timeStamp, 0, 0);
+        if (!card) onTouch();
+      },
+      onPointerMoveCapture: (event: ReactPointerEvent<HTMLElement>) => {
+        const at = touch.current;
+        if (at?.id !== event.pointerId) return;
+        let {dx, dy} = spot(event, at);
+        if (!at.axis) {
+          const axis = axisOf(dx, dy);
+          if (!axis) return;
+          at.moved = true;
+          // From the bottom 40 pt, or sideways at night (no photos): never a swipe.
+          if (!at.swipe || (axis === 'x' && night)) return;
+          at.axis = axis;
+          // It follows from here, without the slop's jump.
+          at.x = event.clientX;
+          at.y = event.clientY;
+          dx = 0;
+          dy = 0;
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            // A pointer the engine no longer knows: the moves still come while it is over Ro.
+          }
+          if (axis === 'x') pager.current?.begin();
+          else onTouch();
+        }
+        at.velocity.add(event.timeStamp, dx, dy);
+        if (at.axis === 'x') {
+          pager.current?.move(dx);
+        } else if (reduced) {
+          dimmed.set(1 - 0.5 * liftOf(lifted(at, dy), at.height));
+        } else {
+          y.set(lifted(at, dy));
+        }
+      },
+      onPointerUpCapture: (event: ReactPointerEvent<HTMLElement>) => {
+        end(event, false);
+      },
+      onPointerCancelCapture: (event: ReactPointerEvent<HTMLElement>) => {
+        end(event, true);
+      },
+    },
+  };
+}
+
+// Ro over the panel: a full-screen overlay, mounted only while Ro is shown, over Hjem (it goes home under Ro once Ro
+// covers it). In: it fades softly down over Hjem on the navigation spring. Out: lifted away with the finger while
+// Hjem scales in from .96 under it (Shell.tsx), or a cross-fade (a card, »Åbn«, reduced motion). By construction it
+// can never lock the panel: while it is mounted and present every touch reaches it (a tap only brings the hint
+// forward; a half-dragged Ro springs back over Hjem or leaves), and from the moment it starts to leave it takes no
+// taps at all (pointer-events none, inert), whether or not its move ever finishes.
 function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) => void}) {
   const reduced = useReducedMotion() ?? false;
   const present = useIsPresent();
@@ -333,6 +484,7 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   const autoDim = useScreenSettings(state => state.autoDim);
   const night = autoDim && restClock(now).night;
   const awake = useRest(state => state.awake);
+  const leave = useRest(state => state.leave);
   const showNight = night && !awake;
   // Woken at night, Foto-Ro stands for 30 quiet seconds (NIGHT_WAKE_MS), then the night screen returns.
   useEffect(() => {
@@ -357,28 +509,85 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   useEffect(() => {
     void photosOpened(client);
   }, [client]);
+  // A tap brings the hint forward for HINT_MS.
+  const [hint, setHint] = useState(false);
+  const hintTimer = useRef(0);
+  const touched = () => {
+    window.clearTimeout(hintTimer.current);
+    setHint(true);
+    hintTimer.current = window.setTimeout(() => {
+      setHint(false);
+    }, HINT_MS);
+  };
+  useEffect(() => () => {
+    window.clearTimeout(hintTimer.current);
+  }, []);
+  const pager = useRef<CarouselPager | null>(null);
+  const {y, dimmed, handlers} = useRestTouch({
+    reduced, night: showNight, pager,
+    onOpen: (velocity, height) => {
+      useRest.getState().wake(reduced ? {by: 'fade'} : {by: 'swipe', velocity, height});
+      useNav.getState().home();
+    },
+    onTap: () => {
+      if (showNight) useRest.setState({awake: true});
+      else touched();
+    },
+    onTouch: () => {
+      if (!showNight) touched();
+    },
+  });
+  // Hjem's scale under it follows its lift (and is itself again when Ro is gone).
+  useMotionValueEvent(y, 'change', value => {
+    restLift.set(liftOf(value, window.innerHeight));
+  });
+  useEffect(() => {
+    useRest.setState({mounted: true});
+    return () => {
+      restLift.set(0);
+      useRest.setState({mounted: false});
+    };
+  }, []);
+  // Called back while it left (Ro again within the move): it comes back down over Hjem.
+  useEffect(() => {
+    if (present && y.get() !== 0) void animate(y, 0, TRANSITION.nav);
+    if (present && dimmed.get() !== 1) void animate(dimmed, 1, TRANSITION.reduced);
+  }, [present, y, dimmed]);
   // Moving (its fade in or out): its glass cards have no live backdrop blur (GlassCard).
   const [moving, setMoving] = useState(!reduced);
   const transition = reduced ? TRANSITION.reduced : TRANSITION.nav;
+  const swiped = !present && leave.by === 'swipe';
   return (
     <motion.div
-      className="group/rest fixed inset-0 z-[900] flex will-change-[opacity]"
+      className="group/rest fixed inset-0 z-[900] flex touch-none select-none will-change-[opacity,transform]"
       data-rest={showNight ? 'night' : 'day'}
       data-moving={moving || !present ? 'true' : undefined}
       data-place={present ? 'center' : 'leaving'}
       aria-hidden={present ? undefined : true}
       inert={!present}
       style={{pointerEvents: present ? 'auto' : 'none'}}
-      initial={{opacity: 0}}
-      animate={{opacity: 1}}
-      exit={{opacity: 0}}
+      initial={reduced ? {opacity: 0} : {opacity: 0, y: -24}}
+      animate={{opacity: 1, y: 0}}
+      // Lifted away, it leaves by its own move (the layer under); otherwise it cross-fades.
+      exit={swiped ? {opacity: 1} : {opacity: 0}}
       transition={transition}
       onAnimationComplete={() => {
-        if (present) setMoving(false);
+        if (!present) return;
+        setMoving(false);
+        // Ro covers the panel: Hjem is what lies under it (a swipe up reveals it).
+        useNav.getState().home();
       }}
+      {...handlers}
     >
-      {showNight ? <Night onWake={() => { useRest.setState({awake: true}); }} />
-        : <Day onWake={onWake} onOpen={onOpen} />}
+      <motion.div id="photo-view" className="flex size-full" style={{y, opacity: dimmed}}
+        // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
+        exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
+        {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
+          : <Day onOpen={onOpen} hint={hint} pager={pager} />}
+      </motion.div>
+      {/* For a screen reader and a keyboard: the swipe's own key. */}
+      <Button className="sr-only" aria-describedby="rest-open-description" onPress={onWake}>Åbn</Button>
+      <span id="rest-open-description" className="sr-only">Åbner Hjem</span>
     </motion.div>
   );
 }

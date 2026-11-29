@@ -8,7 +8,7 @@
 //
 // PodView er et Home Assistant-panel (React, embed_iframe): HA tegner /podview som en iframe på samme oprindelse,
 // og dens dokument holder skallen (Shell.tsx, data-link). Den viste side er den [data-screen], der har
-// data-place="center" (Shell.tsx); Ro er #photo-view. Tjekket kører i WebKit (Safaris motor, som væg-iPad'en) ved
+// data-place="center" (Shell.tsx); Ro er #photo-view (forlades med et stryg op). Tjekket kører i WebKit (Safaris motor, som væg-iPad'en) ved
 // 1180×820 med touch; GREEN_BROWSER=chromium bruger Chromium i stedet.
 //
 // Dækning af docs/BRUGERHISTORIER.md (110 aktive historier; G9 og K8 er fjernet). S = lydløst, L = med lyd (--sound),
@@ -390,7 +390,24 @@ class Check {
     return this.gc('count', selector);
   }
 
-  // Back to Hjem the way a finger goes: close the room sheet (»Afspil på«), wake Ro, then the topbar's Tilbage.
+  // Ro opens Hjem with a swipe up, as an iPad unlocks (a tap only brings its hint forward): a finger down mid-screen,
+  // above the iPad's own home gesture, thrown up. Where the frame's box is unknown, Ro's own »Åbn« key (for a screen
+  // reader and a keyboard) does it.
+  async leaveRest() {
+    const box = await (await this.frame.frameElement()).boundingBox().catch(() => null);
+    if (box && box.height > 200) {
+      const x = box.x + box.width / 2;
+      await this.page.mouse.move(x, box.y + box.height * 0.7);
+      await this.page.mouse.down();
+      await this.page.mouse.move(x, box.y + box.height * 0.2, {steps: 10});
+      await this.page.mouse.up();
+      await sleep(700);
+      if ((await this.focus()) !== 'rest') return;
+    }
+    await this.frame.getByRole('button', {name: 'Åbn', exact: true}).press('Enter');
+  }
+
+  // Back to Hjem the way a finger goes: close the room sheet (»Afspil på«), leave Ro, then the topbar's Tilbage.
   async home() {
     for (let n = 0; n < 20; n++) {
       const focus = await this.focus();
@@ -402,7 +419,7 @@ class Check {
       }
       // A sheet that is already closing has nothing left to tap: wait for it to leave.
       if (sheet) await this.frame.locator(SHEET_CLOSE).tap({timeout: 2000}).catch(() => {});
-      else if (focus === 'rest') await this.frame.locator('#photo-view').tap();
+      else if (focus === 'rest') await this.leaveRest();
       else await this.frame.locator('nav button[aria-label="Tilbage"]').tap();
       await sleep(700);
     }

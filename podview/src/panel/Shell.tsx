@@ -1,7 +1,7 @@
 // The panel's shell: the PodView frame (topbar, the screen stack, the room player beside it). The stack and its
 // transitions are stack.tsx; Tilbage in the topbar is the way back (there is no swipe back). A tap mid-transition
 // retargets at once (the stack is already the new one).
-import {motion, useReducedMotion} from 'motion/react';
+import {motion, useReducedMotion, useTransform} from 'motion/react';
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {create} from 'zustand';
@@ -12,7 +12,7 @@ import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {installIdleHome} from './health';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
-import {enterRest, PhotosPrefetch, Rest, useRest} from './Rest';
+import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScreenScroll} from './stack';
@@ -287,6 +287,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   useMountBounds();
   usePrewarm();
   useIdleHome();
+  const hjemUnder = useTransform(restLift, hjemScale);
+  const resting = useRest(state => state.mounted);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
   // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
@@ -299,31 +301,35 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       className="group/host relative flex h-full flex-col"
       data-link={connected ? 'live' : 'offline'}
     >
-      <TopBar />
-      {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar and 24 above the bottom.
-          The screens' stack spans the whole width; a screen with the player keeps to the 736 column, one without
-          it (FULL_WIDTH) takes all 1132, and the player steps aside while it is shown. */}
-      <main className="relative flex min-h-0 flex-1 flex-col pt-4 pb-6" aria-label="PodView">
-        <ScreenStack
-          mounted={mounted}
-          wide={id => !withPlayer(id)}
-          render={id => {
-            const Screen = SCREENS[id];
-            return (
-              <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-full')}>
-                <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-                  <Screen />
-                </ScreenBoundary>
-              </div>
-            );
-          }}
-        />
-        <PlayerColumn>
-          <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-            <RoomPlayer />
-          </ScreenBoundary>
-        </PlayerColumn>
-      </main>
+      {/* Hjem under Ro: it scales in from .96 as a swipe lifts Ro away (Rest.tsx); itself (no transform) otherwise. */}
+      <motion.div className="flex min-h-0 flex-1 flex-col"
+        style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
+        <TopBar />
+        {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar and 24 above the bottom.
+            The screens' stack spans the whole width; a screen with the player keeps to the 736 column, one without
+            it (FULL_WIDTH) takes all 1132, and the player steps aside while it is shown. */}
+        <main className="relative flex min-h-0 flex-1 flex-col pt-4 pb-6" aria-label="PodView">
+          <ScreenStack
+            mounted={mounted}
+            wide={id => !withPlayer(id)}
+            render={id => {
+              const Screen = SCREENS[id];
+              return (
+                <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-full')}>
+                  <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
+                    <Screen />
+                  </ScreenBoundary>
+                </div>
+              );
+            }}
+          />
+          <PlayerColumn>
+            <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
+              <RoomPlayer />
+            </ScreenBoundary>
+          </PlayerColumn>
+        </main>
+      </motion.div>
       <AnswersPrefetch />
       <PhotosPrefetch />
       <RobotPrefetch />

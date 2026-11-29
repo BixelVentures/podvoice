@@ -489,7 +489,11 @@ async function compare(page, actual, expected) {
     await sleep(800);
     await shoot('ro');
     // Lys without lights in HA: »Ikke forbundet« with »Opdater lys«.
-    await panel.locator('#photo-view').tap();
+    // Ro opens Hjem with a swipe up (a tap only brings its hint forward).
+    await page.mouse.move(600, 560);
+    await page.mouse.down();
+    await page.mouse.move(600, 160, {steps: 10});
+    await page.mouse.up();
     await home();
     await page.evaluate(() => {
       window.fakeHass.removeEntities(Object.keys(window.fakeHass.hass.states).filter(id => id.startsWith('light.')));
