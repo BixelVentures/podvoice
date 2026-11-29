@@ -115,6 +115,15 @@ describe('Find musik B on the HA panel', () => {
     expect(await find.findByText(/AI-valgte forslag er ikke slået til/)).toBeTruthy();
   });
 
+  it.each([
+    ['ai_spent_today', 'Dagens AI-valgte forslag er brugt op · nye i morgen. Resten af siden virker.'],
+    ['ai_spent_month', 'Månedens AI-valgte forslag er brugt op · nye fra den 1. i næste måned. Resten af siden virker.'],
+  ] as const)('says calmly when the AI picks are used up (%s), and when new ones come', async (code, text) => {
+    fakeFindMusic.addon = code;
+    const find = mount();
+    expect(await find.findByText(text)).toBeTruthy();
+  });
+
   it('Stemning and Humør: the add-on’s own themes; a theme opens real playlists, read once', async () => {
     const user = userEvent.setup();
     const find = mount();
@@ -221,11 +230,13 @@ describe('Find musik B on the HA panel', () => {
     const find = mount();
     const shelf = await find.findByRole('group', {name: 'Fortsæt med at lytte'});
     const cards = await within(shelf).findAllByRole('button');
-    expect(cards.map(card => card.getAttribute('aria-label'))).toEqual([
-      'Afspil Kind of Blue · Album · i går', 'Afspil Søndagsmorgen · Playliste · i dag',
-      'Afspil Radiofortællinger · Podcast']);
-    // No single tracks while there are contexts.
-    expect(within(shelf).queryByRole('button', {name: /Holocene/})).toBeNull();
+    // The contexts first, then the tracks played on their own (Spotify often names only one context).
+    await waitFor(() => {
+      expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual([
+        'Afspil Kind of Blue · Album · i går', 'Afspil Søndagsmorgen · Playliste · i dag',
+        'Afspil Radiofortællinger · Podcast',
+        ...[...FAKE_TRACKS].reverse().map(track => `Afspil ${track.title} · ${track.artist}`)]);
+    });
     expect(called('music_recent')).toHaveLength(1);
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});

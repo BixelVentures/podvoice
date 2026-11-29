@@ -684,3 +684,84 @@ async def test_cancel_before_playback_acknowledges_only_stopped_without_started_
         ]
         assert not [name for name, _ in native.calls if name == "podvoice_reply_play"]
         assert native.link.wake_readiness == "recovered"
+
+
+class PushSocket:
+    """HA's websocket as the add-on sees it: auth, then podvoice/timer_subscribe on the real TimerBridge."""
+
+    def __init__(self, bridge):
+        self.bridge, self.inbox, self.stop = bridge, asyncio.Queue(), None
+        self.inbox.put_nowait({"type": "auth_required"})
+        self.close_code = None
+
+    async def send_json(self, message):
+        if message["type"] == "auth":
+            self.inbox.put_nowait({"type": "auth_ok"})
+            return
+        assert message["type"] == "podvoice/timer_subscribe" and message["endpoint"] == "kitchen"
+        ident = message["id"]
+
+        def changed(endpoint):
+            snapshot = self.bridge.snapshot(endpoint)
+            self.inbox.put_nowait({"id": ident, "type": "event", "event": snapshot})
+
+        self.stop = self.bridge.subscribe("kitchen", changed)
+        self.inbox.put_nowait({"id": ident, "type": "result", "success": True})
+
+    async def receive_json(self):
+        return await self.inbox.get()
+
+
+async def test_idle_timer_read_waits_for_push_and_a_panel_started_timer_still_alarms(context):
+    """No timer: one read per TIMER_IDLE_POLL_S, not every 2 s. A start from the panel wakes the read at once."""
+
+    import contextlib
+
+    from gatekeeper.thin import TIMER_IDLE_POLL_S
+
+    manager, bridge, client, tools, service_calls, _ = timer_router()
+    native = Native(context)
+    session, _sdk, _, _, _ = live_session(device=native.link)
+    session.tools, session.reply_bus, session.reply_url = tools, ReplyBus(), "http://fixture/reply"
+
+    @contextlib.asynccontextmanager
+    async def connect():
+        yield PushSocket(bridge)
+
+    tools.home_event_connect = connect
+
+    async def inert_link_start():
+        pass
+
+    native.link.start = inert_link_start
+    reads = lambda: len([row for row in service_calls if set(row) == {"endpoint"}])  # noqa: E731
+    async with client:
+        await tools.timers.refresh("kitchen")
+        assert context.begin(b"e" * 32)
+        native.link._on_state(TextSensorState("e" * 32 + ":0:disabled", key=43))
+        try:
+            await session.start()
+            await asyncio.sleep(5)
+            before = reads()
+            await asyncio.sleep(TIMER_IDLE_POLL_S * 2)
+            # Idle: at most the backstop reads, never one every 2 s.
+            assert reads() - before <= 2
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            made = bridge.command(
+                endpoint="kitchen",
+                epoch=bridge.epoch,
+                request_id="panel",
+                action="start",
+                seconds=3,
+            )
+            assert made["ok"]
+            await until(lambda: tools.timers.snapshots.get("kitchen", {}).get("timers"))
+            assert loop.time() - started < 1
+            # The finish is read at once too (a timer runs, so the read is fast), and the alarm is admitted.
+            finished = loop.time()
+            manager.finish(made["id"])
+            await until(lambda: session._timer_alarm_task is not None)
+            assert loop.time() - finished < 1
+        finally:
+            await asyncio.wait_for(session.aclose(), 10)

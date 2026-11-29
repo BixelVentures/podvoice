@@ -98,3 +98,13 @@ test('an ongoing wash at a coarse docked state does not turn current measurement
     .toBe('Batteri 76 %');
   expect(robotDetailMetadata({status: 'cleaning', battery: 76, telemetry}, at)).toBe('Batteri 76 % · 12,5 m² · 10 min');
 });
+
+test('the last job’s area and time never say »ikke opdateret«; a running job’s old reading says it once', () => {
+  const old = now - 3600;
+  const items = [
+    {key: 'cleaning_area', value: 54.2, unit: 'm²', updatedAt: old, stale: false},
+    {key: 'cleaning_time', value: 3438, unit: 's', updatedAt: old, stale: false}];
+  const telemetry = {status: 'observed', items};
+  expect(robotDetailMetadata({status: 'docked', telemetry}, now)).toBe('Senest: 54,2 m² · 57,3 min');
+  expect(robotDetailMetadata({status: 'cleaning', telemetry}, now)).toBe('54,2 m² · 57,3 min · ikke opdateret');
+});

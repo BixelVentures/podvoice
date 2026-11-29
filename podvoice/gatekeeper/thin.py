@@ -68,6 +68,8 @@ from .voicepe import NativeMicFrame
 # Firmware publishes activity every 100 ms. Reject two missed source periods;
 # this is a conservative freshness policy, not an amplitude/VAD calibration.
 LIVE_ACTIVITY_FRESHNESS_S = 0.2
+# With no timer and HA's timer push up, the timer read waits for the push, or this long at most.
+TIMER_IDLE_POLL_S = 30.0
 LIVE_CLOSE_GRACE_S = 6.0
 LIVE_IDLE_PRECLOSE_S = 2.0
 # Green 13 Nov: keyboard taps kept Voice PE's native input VAD "active" for a minute
@@ -952,10 +954,31 @@ class ThinSession:
         return self._timer_admission_blocker(owns_lock=owns_lock) is None
 
     async def _poll_timers(self) -> None:
-        """Read HA delivery state, never derive an expiry from a local clock."""
+        """Read HA delivery state, never derive an expiry from a local clock.
+
+        Every 2 s while a timer runs, a finished one waits or HA's push is down; with no timer at all only every
+        TIMER_IDLE_POLL_S. HA's push (``podvoice/timer_subscribe``: a start, a finish, any command) reads at once.
+        """
         timers = self.tools.timers
+        wake, push = asyncio.Event(), {"live": False}
+        watch = getattr(self.tools, "watch_timer_changes", None)
+        watcher = (
+            asyncio.create_task(
+                watch(
+                    self.room,
+                    wake.set,
+                    lambda value: push.__setitem__("live", value),
+                    lambda: not self._closing,
+                ),
+                name="thin-timer-watch",
+            )
+            if callable(watch) and getattr(self.tools, "home_event_connect", None) is not None
+            else None
+        )
         try:
             while not self._closing:
+                wake.clear()
+                state: dict = {}
                 kind = "talk" if getattr(self.voicepe, "host", None) == "browser" else "voice_pe"
                 identity = (
                     self.room if kind == "talk" else getattr(self.voicepe, "device_identity", None)
@@ -1110,8 +1133,26 @@ class ThinSession:
                     timers.snapshots.pop(self.room, None)
                     if self._timer_alarm_task is not None and not self._timer_alarm_task.done():
                         self._timer_interrupt.set()
-                await asyncio.sleep(2.0)
+                idle = bool(
+                    state.get("ok")
+                    and not state.get("timers")
+                    and not state.get("finished")
+                    and self._timer_alarm_task is None
+                    and (self._timer_report_task is None or self._timer_report_task.done())
+                )
+                if not push["live"]:
+                    await asyncio.sleep(2.0)
+                    continue
+                try:
+                    # HA's push reads a start or a finish at once (coalesced over a moment).
+                    await asyncio.wait_for(wake.wait(), TIMER_IDLE_POLL_S if idle else 2.0)
+                    await asyncio.sleep(0.2)
+                except TimeoutError:
+                    pass
         finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
             timers.unbind(self.room)
             timers.snapshots.pop(self.room, None)
 

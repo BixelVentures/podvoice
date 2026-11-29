@@ -38,7 +38,7 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
 // »AI-valgt«; tests set it before mounting. Every read is recorded in fake.calls like any service.
 // `contexts`: whether Spotify's recently played has contexts (podvoice.music_recent); `stale`: the integration
 // answers its last good shelves after a failed read (a rate limit).
-export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable'; rateLimited: boolean; contexts: boolean;
+export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable' | 'ai_spent_today' | 'ai_spent_month'; rateLimited: boolean; contexts: boolean;
   stale: boolean; playlists: boolean} = {
   addon: 'up', rateLimited: false, contexts: true, stale: false, playlists: true,
 };
@@ -117,7 +117,8 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     items: fakeFindMusic.playlists ? FAKE_OWN_PLAYLISTS : []}));
   fake.handle('podvoice.music_picks', () => {
     if (fakeFindMusic.addon === 'down') return answer({ok: false, error: 'addon_unavailable', shelves: []});
-    if (fakeFindMusic.addon === 'ai_unavailable') return answer({ok: false, error: 'ai_unavailable', shelves: []});
+    if (fakeFindMusic.addon !== 'up')
+      return answer({ok: false, error: fakeFindMusic.addon, shelves: []});
     return answer({ok: true, ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}), shelves: [
       {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
         items: FAKE_PLAYLISTS.slice(0, 3).map(playlist)},
@@ -221,7 +222,8 @@ export function installMusicFake(fake: FakeHass): void {
       ok: true, available: true, enabled: true, blocked: [], state: radio.state, station_id: radio.station,
       target_id: radio.target, source_kind: playing ? 'radio' : 'none', volume_percent: null,
       actions: playing ? ['start', 'stop', 'move'] : ['start'], stations: FAKE_STATIONS,
-      targets: ROOMS.map((room, index) => ({id: room.id, name: room.name,
+      // Speakers names a target after its speaker (Green: »Køkkenalrum HomePod«); the wall says the room.
+      targets: ROOMS.map((room, index) => ({id: room.id, name: `${room.name} HomePod`,
         available: !fakeSpeakers.notReady.has(room.entity_id), selectable: true, default: index === 0,
         entity_id: room.entity_id})),
     };

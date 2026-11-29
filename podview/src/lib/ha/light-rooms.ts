@@ -131,9 +131,13 @@ function sceneName(entity: HassEntityState, room: string): string {
   return (name || entity.entity_id).slice(0, 80);
 }
 
+// A Hue scene's `brightness` is 0–255 like a light's (Green: Alt lys 255, Slap af 143). 0 says nothing a family can use
+// (»Aftenlys 0 %«), so a scene shows its level only from 1 % up; without one, nothing.
 function sceneLevel(entity: HassEntityState): number | null {
   const raw = entity.attributes.brightness;
-  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 100 ? Math.round(raw) : null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 255) return null;
+  const level = Math.round((raw / 255) * 100);
+  return level > 0 ? level : null;
 }
 
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('da-DK') === b.trim().toLocaleLowerCase('da-DK');

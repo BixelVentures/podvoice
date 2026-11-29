@@ -65,8 +65,8 @@ function WeatherWidget() {
 
 // Lys (K-Widget): this screen's room, from the same model as the Lys page (a Hue room group is not a lamp and counts
 // nowhere; its state is the room's). The wall is that room's, so the widget never names it: its context line is one
-// fact about it (lib/ha/light-rooms.ts roomFact). »+N« when other rooms have lights too (one press: it opens Lys with
-// every room).
+// fact about it (lib/ha/light-rooms.ts roomFact; with the room dark it names the other rooms that are lit). No »+N«:
+// a bare count of other rooms read as a riddle on the wall (lead review 29 Nov). One press opens Lys with every room.
 function LightWidget() {
   const push = useNav(state => state.push);
   const {models, own, fresh} = useLightRooms(false);
@@ -81,7 +81,6 @@ function LightWidget() {
       state={state}
       opens="lights"
       prim={prim}
-      more={others.length}
       ctx={fact}
       description={fact}
       fresh={fresh}
@@ -133,12 +132,17 @@ function MusicWidget({players}: {players: string[]}) {
 
 // Radio (K-Widget radio): what the radio does now (radio-now.ts): »Vælg station« with the stations, the station
 // starting or playing with its logo and where, or »Ikke tilgængelig«. Always the white entry surface.
+// »P1 · P3 · P4 · P6«: the first four distinct marks, the line the S widget holds whole (never an ellipsis).
+const RADIO_MARKS = 4;
+const stationMarks = (marks: readonly string[]) =>
+  [...new Set(marks.filter(Boolean))].slice(0, RADIO_MARKS).join(' · ');
+
 function RadioWidget() {
   const push = useNav(state => state.push);
   const {phase, station, stations, current, destination, reason} = useRadioNow();
   const where = (phase === 'spiller' ? current : destination)?.name ?? '';
   const lines = phase === 'ikketilg' ? {prim: 'Ikke tilgængelig', ctx: reason === HA_AWAY ? 'Home Assistant svarer ikke' : reason}
-    : !station ? {prim: 'Vælg station', ctx: stations.map(row => row.mark).join(' · ')}
+    : !station ? {prim: 'Vælg station', ctx: stationMarks(stations.map(row => row.mark))}
       : phase === 'starter' ? {prim: station.name, ctx: `Starter ${station.name}…`}
         : phase === 'stoppet' ? {prim: station.name, ctx: where ? `Stoppet · ${where}` : 'Stoppet'}
           : {prim: station.name, ctx: where};

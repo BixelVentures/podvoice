@@ -15,6 +15,7 @@ import {Button, cx, pressable, SectionTitle, Sheet, SheetRow, tapOnly} from '../
 import {RadioHero, StationTile} from '../../ui/Radio';
 import {Notice, wishNotice} from '../ui';
 import {ScreenHeading} from './Music';
+import {useSpeakerRoom} from './music-speakers';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
 
@@ -116,6 +117,10 @@ export function RadioScreen() {
   const off = phase === 'ikketilg';
   const lines = heroLines(now);
   const where = now.current && phase === 'spiller' ? now.current : destination;
+  // »Afspil på Køkkenalrum«: the room's name, as everywhere else on the wall; Speakers' speaker name only when HA has
+  // not placed the speaker in a room.
+  const whereRoom = useSpeakerRoom(where?.entity_id ?? null) ?? where?.name ?? '';
+  const destinationRoom = useSpeakerRoom(destination?.entity_id ?? null) ?? destination?.name ?? '';
   return (
     <section id="radio-view" className="flex h-full min-h-[692px] flex-col gap-8" aria-labelledby="radio-title"
       data-radio-state={phase === 'spiller' ? 'live' : phase}>
@@ -137,7 +142,7 @@ export function RadioScreen() {
           ) : where && !off ? (
             <AriaButton className={cx(pressable, 'min-h-11 rounded-pv-pill px-2 text-[15px] text-pv-ink-3')}
               aria-haspopup="dialog" onPress={tapOnly(() => { setSheet(true); })}>
-              {`${phase === 'spiller' ? 'Spiller på' : 'Afspil på'} ${where.name}`}
+              {`${phase === 'spiller' ? 'Spiller på' : 'Afspil på'} ${whereRoom}`}
             </AriaButton>
           ) : null}
         </div>
@@ -151,7 +156,7 @@ export function RadioScreen() {
               colour={row.colour}
               selected={!off && station?.id === row.id}
               disabled={off || !live || !destination || !live.actions.includes('start')}
-              label={`${row.name}${destination ? ` · Afspil på ${destination.name}` : ''}`}
+              label={`${row.name}${destination ? ` · Afspil på ${destinationRoom}` : ''}`}
               onPress={() => {
                 if (destination && !sameStation(now, row.id)) radio.start(row.id, destination);
               }}

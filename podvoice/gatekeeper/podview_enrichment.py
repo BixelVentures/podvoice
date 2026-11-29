@@ -22,6 +22,8 @@ from .provider_budget import PROVIDER_BUDGET, ProviderBudgetCoordinator, Provide
 MODEL = "gpt-6-luna"
 _LOG = logging.getLogger("podvoice.podview")
 RESERVED_TOKENS = 8192
+# A provider 429 pauses the shared selector for half an hour (the panel says »Prøv igen om en halv time«).
+PROVIDER_PAUSE_S = 1800.0
 MAX_REQUEST_BYTES = 4096
 _SCHEMA = {
     "type": "object",
@@ -162,7 +164,21 @@ class VisualSelector:
     ) -> None:
         self.client, self._key, self.model = client, api_key, model
         self.allowance, self.budget = allowance, budget
-        self._disabled = False
+        self._paused_until: float | None = None
+
+    @property
+    def _disabled(self) -> bool:
+        """Set after the provider refused with 429: a pause of PROVIDER_PAUSE_S, never a permanent off."""
+        if self._paused_until is None:
+            return False
+        if time.monotonic() >= self._paused_until:
+            self._paused_until = None
+            return False
+        return True
+
+    @_disabled.setter
+    def _disabled(self, value: bool) -> None:
+        self._paused_until = time.monotonic() + PROVIDER_PAUSE_S if value else None
 
     @property
     def available(self) -> bool:

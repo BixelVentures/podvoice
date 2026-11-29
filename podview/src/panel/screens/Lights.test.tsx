@@ -52,12 +52,12 @@ describe('Lys with Philips Hue', () => {
     useLightSession.setState({selected: null, restore: null});
   });
 
-  it('Hjem: one fact about the wall’s room, never its name; »+N« counts the other light rooms', () => {
+  it('Hjem: one fact about the wall’s room, never its name, and no cryptic »+N« for the other rooms', () => {
     mount();
     // Køkkenalrum's Hue scene select says Natlys: the active scene is the fact.
     const widget = screen.getByRole('button', {name: /^Lys/});
-    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · Natlys');
-    expect(within(widget).getByText('+1')).toBeTruthy();
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt · Natlys');
+    expect(within(widget).queryByText('+1')).toBeNull();
     expect(within(widget).queryByText(/Køkkenalrum/)).toBeNull();
   });
 
@@ -67,7 +67,7 @@ describe('Lys with Philips Hue', () => {
       fake.patch(HUE.kokkenSelect, 'unknown');
     });
     const widget = screen.getByRole('button', {name: /^Lys/});
-    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · 1 af 2 tændt');
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt · 1 af 2 tændt');
     expect(within(widget).getByText('1 af 2 tændt')).toBeTruthy();
   });
 
@@ -81,7 +81,7 @@ describe('Lys with Philips Hue', () => {
       fake.patch(HUE.kokkenGroup, 'on', {brightness: 255});
     });
     const widget = screen.getByRole('button', {name: /^Lys/});
-    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · Lysstyrke 100 %');
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt · Lysstyrke 100 %');
     const panel = await openLights(user);
     const card = document.querySelector<HTMLElement>('[data-room-id="kokken"]');
     expect(card?.textContent).toContain('Tændt');

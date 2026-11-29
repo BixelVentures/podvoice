@@ -562,12 +562,16 @@ export function robotDetailMetadata(device: RobotObserved, now: number): string 
   const facts = robotOverviewFacts(device, now);
   const format = (fact: OverviewFact) => `${fact.value}${fact.stale ? ' · ikke opdateret' : ''}`;
   const battery = facts.find(fact => fact.id === 'battery');
-  const measurements = ['cleaning_area', 'cleaning_time']
-    .map(id => facts.find(fact => fact.id === id))
-    .filter((fact): fact is OverviewFact => !!fact)
-    .map(format)
-    .join(' · ');
   const active = ['cleaning', 'paused'].includes(device.status ?? '');
+  const measured = ['cleaning_area', 'cleaning_time']
+    .map(id => facts.find(fact => fact.id === id))
+    .filter((fact): fact is OverviewFact => !!fact);
+  // A finished job's area and time do not change, so »Senest: …« never says »ikke opdateret«; while a job runs, an
+  // old reading says it once after both (lead review 29 Nov: never once per value).
+  const measurements = [
+    ...measured.map(fact => fact.value),
+    ...(active && measured.some(fact => fact.stale) ? ['ikke opdateret'] : []),
+  ].join(' · ');
   const at = device.observedAt;
   const lastRead =
     device.live === true && device.stale === true && typeof at === 'number' && at > 0 && at <= now + 1

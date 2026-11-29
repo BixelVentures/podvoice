@@ -107,7 +107,7 @@ THEMES: dict[str, dict[str, tuple[str, str]]] = {
 GROUP_LABELS = {"mood": "Stemning", "feeling": "Humør"}
 THEME_IDS = tuple(theme for group in THEMES.values() for theme in group)
 SLOTS = ("moment", "daypart", "artist", "season")
-ADDON_ERRORS = {"ai_unavailable", "ai_failed"}
+ADDON_ERRORS = {"ai_unavailable", "ai_failed", "ai_spent_today", "ai_spent_month"}
 
 
 def _query(value: Any) -> str:
