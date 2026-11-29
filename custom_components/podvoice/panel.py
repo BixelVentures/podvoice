@@ -65,11 +65,15 @@ def _supports(func: object, parameter: str) -> bool:
 
 
 def panel_endpoints(endpoints: list[dict], devices: dict[str, str]) -> list[dict]:
-    """The timer endpoints the panel may address: key, display name and HA device id."""
+    """The timer endpoints the panel may address: key, display name, kind and HA device id.
+
+    The kind (talk: the wall iPad's own endpoint; voice_pe: a Voice PE) lets the panel keep ONE timer: Talk's.
+    """
     return [
         {
             "endpoint": item["endpoint"],
             "name": item["name"],
+            "kind": item.get("kind", ""),
             "device_id": devices.get(item["endpoint"], ""),
         }
         for item in endpoints

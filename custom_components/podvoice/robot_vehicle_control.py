@@ -158,7 +158,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         )
         if car is None:
             return {"status": "unknown", "items": []}
-        return await vehicle_control.history(hass, car)
+        return await vehicle_control.history(hass, car, call.data["limit"])
 
     async def vehicle_command(call):
         actor = await _actor(hass, call)
@@ -278,7 +278,15 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         DOMAIN,
         "vehicle_history",
         vehicle_history,
-        schema=vol.Schema({vol.Required("device_id"): vol.Match(r"^[A-Za-z0-9_-]{1,128}$")}),
+        schema=vol.Schema(
+            {
+                vol.Required("device_id"): vol.Match(r"^[A-Za-z0-9_-]{1,128}$"),
+                # A page of »Seneste hændelser«: the panel asks for 5 more at a time.
+                vol.Optional("limit", default=vehicle_control.HISTORY_ITEMS): vol.All(
+                    int, vol.Range(min=1, max=vehicle_control.HISTORY_MAX)
+                ),
+            }
+        ),
         supports_response=SupportsResponse.ONLY,
     )
     return [

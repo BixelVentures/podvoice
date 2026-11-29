@@ -196,6 +196,7 @@ def vehicle_hass(climate="heat_cool", lock="locked", trunk="closed", unit="°C")
         entry_row("select.model_y_seat_left", "climate_state_seat_heater_left"),
         entry_row("select.model_y_seat_right", "climate_state_seat_heater_right"),
         entry_row("cover.model_y_trunk", "vehicle_state_rt"),
+        entry_row("button.model_y_wake", "wake"),
         entry_row("sensor.model_y_battery", "charge_state_battery_level"),
         entry_row("sensor.other_battery", "charge_state_battery_range", disabled="user"),
         entry_row("sensor.foreign", "charge_state_battery_range", platform="other"),
@@ -229,6 +230,7 @@ def vehicle_hass(climate="heat_cool", lock="locked", trunk="closed", unit="°C")
                 "select.model_y_seat_right", "off", {"options": ["off", "low", "medium", "high"]}
             ),
             "cover.model_y_trunk": state("cover.model_y_trunk", trunk, {"supported_features": 3}),
+            "button.model_y_wake": state("button.model_y_wake", "unknown"),
         }
     )
     hass = NS(
@@ -541,6 +543,40 @@ def test_a_send_in_flight_refuses_the_next_command(car):
     first, second = run(scenario())
     assert first["outcome"] == "accepted"
     assert second["outcome"] == "rejected" and second["reason"] == "command_pending"
+
+
+def test_wake_presses_tesla_fleets_button_once_and_asks_for_a_fresh_read(car):
+    [found] = vehicle.discover(car.hass)
+    assert found.entities["wake"] == "button.model_y_wake"
+    assert "wake" in vehicle.read(car.hass, found, {"revision": 0})["controls"]
+    refreshed = []
+
+    async def refresh():
+        refreshed.append(True)
+
+    car.hass.config_entries.async_entries("tesla_fleet")[0].runtime_data.vehicles[
+        0
+    ].coordinator.async_request_refresh = refresh
+    result = send(car, "wake")
+    # No confirmation: the user's tap on »Opdater« is the explicit wish; nothing wakes the car by itself.
+    assert result["outcome"] == "accepted"
+    assert car.hass.services.calls == [("button", "press", {"entity_id": "button.model_y_wake"})]
+    assert refreshed == [True]
+    risk = run(car.commands.risk.risk(vehicle.device_key("tesla", "car")))
+    assert risk["unresolved"] == {"access": [], "climate": []} and risk["pending"] is False
+
+
+def test_a_wake_that_fails_is_reported_and_leaves_nothing_unresolved(car):
+    car.hass.services.fail = errors().HomeAssistantError("Could not wake up vehicle")
+    result = send(car, "wake")
+    assert result["outcome"] == "unknown" and result["vehicleError"] == "wake_failed"
+    risk = run(car.commands.risk.risk(vehicle.device_key("tesla", "car")))
+    assert risk["unresolved"] == {"access": [], "climate": []}
+
+
+def test_wake_takes_no_arguments(car):
+    assert send(car, "wake", args={"direction": "open"})["reason"] == "invalid_arguments"
+    assert car.hass.services.calls == []
 
 
 def test_error_codes_are_the_add_ons():
