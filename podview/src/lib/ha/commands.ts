@@ -4,13 +4,16 @@
 // sent«. HA's state is proof only once HA answered the call: a change seen while the call is still on its way (a
 // song ending by itself) is judged against the answer, never before it. Nothing is ever locked: a new tap on the
 // same control replaces the wish (last tap wins) and is sent; an older call's late answer no longer counts. Nothing
-// is resent by itself.
+// is resent by itself. A wish for a state the engine reports with its own observation time (play/pause) also holds
+// against history: a state the engine observed before the tap never flips the control back.
 import {create, useStore} from 'zustand';
 import type {HassEntityState} from './hass';
 import type {CallOutcome, HaTransport} from './transport';
 import {transport as appTransport} from './transport';
 
-export type WishPhase = 'sending' | 'awaiting' | 'unknown' | 'rejected' | 'not_sent';
+// 'held': HA accepted the call and shows the wish (its own write), but the engine has not yet observed it after the
+// tap; the control shows the wish, without busy, until it does.
+export type WishPhase = 'sending' | 'awaiting' | 'held' | 'unknown' | 'rejected' | 'not_sent';
 const NOTICES = new Set<WishPhase>(['unknown', 'rejected', 'not_sent']);
 
 export interface Wish {
@@ -23,6 +26,8 @@ export interface Wish {
   reason: string;
   // Date.now() when HA answered the call (0 until then): reads that are not pushed must be newer than this.
   answeredAt: number;
+  // Date.now() at the tap.
+  sentAt: number;
 }
 
 export interface WishRequest {
@@ -41,6 +46,11 @@ export interface WishRequest {
   // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
   // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
   endsOnChange?: boolean;
+  // When the engine observed the entity (ms since the epoch; null when it does not say). With it, the latest explicit
+  // wish wins over history: a contradicting state observed before the tap is never shown over the wish; one observed
+  // after it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was observed
+  // after the tap; until then the wish is 'held'.
+  observedAt?: (entity: HassEntityState | null) => number | null;
 }
 
 // What an engine's move is judged by: its play state (buffering is on the way, not a state) and its track.
@@ -52,6 +62,8 @@ function engineMark(entity: HassEntityState | null): string {
 export const WISH_TIMEOUT_MS = 6000;
 // A refused or unknown wish is shown this long, unless HA shows something new first.
 export const NOTICE_MS = 5000;
+// How long a newer state that contradicts an observed wish must hold before it is shown (someone else's tap).
+export const CONTRADICT_MS = 3000;
 
 interface Store {
   wishes: Record<string, Wish | undefined>;
@@ -63,6 +75,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // The engine as it was when a wish with endsOnChange was sent (its mark).
   const baselines = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const observers = new Map<string, (entity: HassEntityState | null) => number | null>();
+  const contradictions = new Map<string, ReturnType<typeof setTimeout>>();
   let seq = 0;
 
   const put = (wish: Wish | null, key: string) => {
@@ -72,23 +86,36 @@ export function createCommandStore(source: HaTransport = appTransport) {
       return {wishes};
     });
   };
+  const clearContradiction = (key: string) => {
+    const timer = contradictions.get(key);
+    if (timer !== undefined) clearTimeout(timer);
+    contradictions.delete(key);
+  };
   const clearTimer = (key: string) => {
     const timer = timers.get(key);
     if (timer !== undefined) clearTimeout(timer);
     timers.delete(key);
+    clearContradiction(key);
   };
   const end = (key: string) => {
     clearTimer(key);
     confirms.delete(key);
     baselines.delete(key);
+    observers.delete(key);
     put(null, key);
   };
   const current = (key: string, id: number) => store.getState().wishes[key]?.seq === id;
   const notice = (key: string, id: number, phase: 'unknown' | 'rejected' | 'not_sent', reason: string) => {
     const wish = store.getState().wishes[key];
     if (wish?.seq !== id) return;
+    if (wish.phase === 'held') {
+      // HA accepted it and shows it: the engine just never said it observed it. Nothing to tell.
+      end(key);
+      return;
+    }
     confirms.delete(key);
     baselines.delete(key);
+    observers.delete(key);
     put({...wish, phase, reason}, key);
     clearTimer(key);
     timers.set(
@@ -99,12 +126,41 @@ export function createCommandStore(source: HaTransport = appTransport) {
     );
   };
 
+  // An answered wish with an observation time, judged against the entity as HA now shows it.
+  const judge = (wish: Wish, entity: HassEntityState | null) => {
+    const {key} = wish;
+    const observedAt = observers.get(key)?.(entity) ?? null;
+    const newer = observedAt === null || observedAt >= wish.sentAt;
+    if (confirms.get(key)?.(entity)) {
+      clearContradiction(key);
+      if (newer) end(key);
+      else if (wish.phase !== 'held') put({...wish, phase: 'held'}, key);
+      return;
+    }
+    // Observed before the tap: history, never shown over the wish.
+    if (!newer || contradictions.has(key)) return;
+    contradictions.set(
+      key,
+      setTimeout(() => {
+        contradictions.delete(key);
+        const now = store.getState().wishes[key];
+        if (now?.seq !== wish.seq) return;
+        // The newer contradicting state held: it is the truth now, shown as it is.
+        if (!confirms.get(key)?.(now.entityId ? source.read(now.entityId) : null)) end(key);
+      }, CONTRADICT_MS),
+    );
+  };
+
   const reconcile = (entity: HassEntityState | null, entityId: string) => {
     for (const wish of Object.values(store.getState().wishes)) {
       if (wish?.entityId !== entityId) continue;
       if (NOTICES.has(wish.phase)) {
         // HA showed something new: the observed truth replaces the notice.
         end(wish.key);
+        continue;
+      }
+      if ((wish.phase === 'awaiting' || wish.phase === 'held') && observers.has(wish.key)) {
+        judge(wish, entity);
         continue;
       }
       // Before HA answered, a change is not this call's effect yet; the answer judges the state it then sees.
@@ -126,9 +182,11 @@ export function createCommandStore(source: HaTransport = appTransport) {
     clearTimer(key);
     confirms.set(key, request.confirm);
     baselines.delete(key);
+    observers.delete(key);
+    if (request.observedAt) observers.set(key, request.observedAt);
     if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(source.read(request.entityId)));
-    put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0},
-      key);
+    put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0,
+      sentAt: Date.now()}, key);
     timers.set(
       key,
       setTimeout(() => {
@@ -143,6 +201,14 @@ export function createCommandStore(source: HaTransport = appTransport) {
       }
       const entityId = request.entityId;
       const observed = request.observed ?? (entityId ? () => source.read(entityId) : null);
+      if (request.observedAt) {
+        const wish = store.getState().wishes[key];
+        if (!wish) return;
+        const answered: Wish = {...wish, phase: 'awaiting', answeredAt: Date.now()};
+        put(answered, key);
+        judge(answered, observed ? observed() : null);
+        return;
+      }
       if (observed && request.confirm(observed())) {
         end(key);
         return;
@@ -167,6 +233,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     dispose: () => {
       unsubscribe();
       for (const key of [...timers.keys()]) clearTimer(key);
+      for (const key of [...contradictions.keys()]) clearContradiction(key);
     },
   };
 }

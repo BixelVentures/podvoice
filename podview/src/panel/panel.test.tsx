@@ -274,7 +274,8 @@ describe('PodView HA panel', () => {
     // A command on its way (sent, HA has not shown its effect yet): it waits for it too.
     act(() => {
       commands.store.setState({wishes: {'light.kokken_loft:power': {key: 'light.kokken_loft:power',
-        entityId: 'light.kokken_loft', value: true, phase: 'awaiting', seq: 1, reason: '', answeredAt: 1}}});
+        entityId: 'light.kokken_loft', value: true, phase: 'awaiting', seq: 1, reason: '', answeredAt: 1,
+        sentAt: 1}}});
     });
     await wait(1500);
     expect(currentScreen(useNav.getState())).toBe('weather');

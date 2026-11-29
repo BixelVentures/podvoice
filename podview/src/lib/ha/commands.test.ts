@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createQueryClient} from '../query/client';
-import {createCommandStore, NOTICE_MS, WISH_TIMEOUT_MS} from './commands';
+import {CONTRADICT_MS, createCommandStore, NOTICE_MS, WISH_TIMEOUT_MS} from './commands';
 import {createFakeHass} from './ha-fixture';
 import {lightCommands, powerKey} from './lights';
 import {mediaCommands, playKey, skipKey, volumeKey, volumeTolerance} from './media';
@@ -83,6 +83,55 @@ describe('HA command lifecycle', () => {
     mediaCommands(store).playPause('media_player.kokkenalrum', true);
     await vi.advanceTimersByTimeAsync(0);
     expect(store.store.getState().wishes[playKey('media_player.kokkenalrum')]).toBeUndefined();
+  });
+
+  it('play state: a read from before the tap never ends or flips the wish, not even past CONTRADICT_MS', async () => {
+    const {fake, store} = setup();
+    const key = playKey('media_player.kokkenalrum');
+    const before = new Date(Date.now() - 1000).toISOString();
+    fake.mode = 'silent';
+    mediaCommands(store).playPause('media_player.kokkenalrum', false);
+    await vi.advanceTimersByTimeAsync(0);
+    // HA's own write agrees, but the engine read it before the tap: held, not busy.
+    fake.patch('media_player.kokkenalrum', 'paused', {media_position_updated_at: before});
+    expect(store.store.getState().wishes[key]?.phase).toBe('held');
+    fake.patch('media_player.kokkenalrum', 'playing', {media_position_updated_at: before});
+    await vi.advanceTimersByTimeAsync(1000);
+    fake.patch('media_player.kokkenalrum', 'buffering', {media_position_updated_at: before});
+    await vi.advanceTimersByTimeAsync(CONTRADICT_MS + 100);
+    expect(store.store.getState().wishes[key]).toMatchObject({phase: 'held', value: 'paused'});
+    // The first read after the tap agrees: the wish ends, the key shows the engine's paused.
+    fake.patch('media_player.kokkenalrum', 'paused', {media_position_updated_at: new Date().toISOString()});
+    expect(store.store.getState().wishes[key]).toBeUndefined();
+  });
+
+  it('play state: a newer contradicting read (someone resumed elsewhere) is shown once it held CONTRADICT_MS',
+    async () => {
+      const {fake, store} = setup();
+      const key = playKey('media_player.kokkenalrum');
+      // The playing the page shows was read well before the tap.
+      await vi.advanceTimersByTimeAsync(1000);
+      fake.mode = 'silent';
+      mediaCommands(store).playPause('media_player.kokkenalrum', false);
+      await vi.advanceTimersByTimeAsync(100);
+      fake.patch('media_player.kokkenalrum', 'playing', {media_position_updated_at: new Date().toISOString()});
+      await vi.advanceTimersByTimeAsync(CONTRADICT_MS - 100);
+      expect(store.store.getState().wishes[key]?.value).toBe('paused');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(store.store.getState().wishes[key]).toBeUndefined();
+      expect(CONTRADICT_MS + 100).toBeLessThan(WISH_TIMEOUT_MS);
+    });
+
+  it('play state: a held wish the engine never re-reads ends quietly, never as unknown', async () => {
+    const {fake, store} = setup();
+    const key = playKey('media_player.kokkenalrum');
+    fake.mode = 'silent';
+    mediaCommands(store).playPause('media_player.kokkenalrum', false);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.patch('media_player.kokkenalrum', 'paused', {media_position_updated_at: new Date(0).toISOString()});
+    expect(store.store.getState().wishes[key]?.phase).toBe('held');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().wishes[key]).toBeUndefined();
   });
 
   it('a lost connection mid-call leaves the outcome unknown', async () => {
