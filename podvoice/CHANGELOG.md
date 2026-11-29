@@ -1,3 +1,10 @@
+## 2.1.58
+
+- PodView (integrationen PodVoice 0.1.45):
+  - Tesla viser kun det, Home Assistant faktisk ved. Bagagerummet står ikke længere som »åbent«, når bilen er offline: Tesla Fleet viser et ukendt bagagerum som åbent efter en genstart, og den værdi blev hentet fra historikken med et nyt tidspunkt. Ingen værdi får nu et tidspunkt, efter bilen gik offline.
+  - Overskriften følger Tesla-appen: Kører, Lader, Tilsluttet, Parkeret eller Ikke forbundet. Låst/Ulåst står i Adgang, og »Ikke tilsluttet« (ladekablet) er kun en detalje.
+  - En offline bil vises som sidst kendt med én alder (siden den gik offline). Klimaet vises som »Sidst: tændt kl. 18.40« i stedet for tændt, og knapperne er slået fra, til bilen er forbundet igen.
+
 ## 2.1.57
 
 - PodView (integrationen PodVoice 0.1.44):
