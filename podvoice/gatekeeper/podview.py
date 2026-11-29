@@ -128,6 +128,8 @@ class PodViewBridge:
         self.history = history
         self.boot_id = secrets.token_hex(16)
         self.recipe_upload_token = recipe_upload_token
+        # Last time an iPhone shortcut older than RECIPE_SHORTCUT_VERSION posted (memory only).
+        self.recipe_shortcut_outdated: dict | None = None
         self.recipe_catalog_path = recipe_catalog_path
         self.recipe_submissions = (
             RecipeSubmissions(recipe_catalog_path) if recipe_catalog_path else None
@@ -1005,6 +1007,12 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     response = await _recipe_operation(request, "recipe-submissions", phone)
     if "outdated" not in phone:
         return response
+    # The latest post decides: an updated iPhone clears the notice, an old one sets it.
+    request.app[BRIDGE].recipe_shortcut_outdated = (
+        {"seenAt": int(time.time() * 1000), "version": phone["version"]}
+        if phone["outdated"]
+        else None
+    )
     _LOG.info(
         "recipe_shortcut version=%s outdated=%s",
         phone["version"] if phone["version"] is not None else "none",
@@ -1021,7 +1029,9 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     return web.json_response(payload, status=response.status, headers={"Cache-Control": "no-store"})
 
 
-_WRONG_UPLOAD_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj genvej"
+_WRONG_UPLOAD_CODE = (
+    "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
+)
 _SHORTCUT_UPDATE_NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
@@ -1151,6 +1161,44 @@ async def _recipe_operation(
             headers={"Cache-Control": "no-store"},
         )
     return web.json_response(result, status=status, headers={"Cache-Control": "no-store"})
+
+
+# The fields of an upload the panel shows (Uploadhistorik); never the store's internals.
+_UPLOAD_FIELDS = ("id", "url", "title", "status", "message", "receivedAt", "updatedAt")
+_UPLOAD_ROWS = 20
+
+
+async def _recipe_uploads(request: web.Request) -> web.Response:
+    """The PodVoice integration on loopback only: the latest uploads and what the iPhone shortcut needs.
+
+    custom_components/podvoice/recipes_bridge.py relays it as podvoice.recipe_uploads; the upload code goes on to
+    Home Assistant administrators only, as the old wall's »Tilføj opskrift-genvej til iPhone« showed it.
+    """
+    if not _loopback(request.remote) or request.headers.getall("X-Remote-User-Id", []):
+        return _error("recipes_denied", 403)
+    bridge = request.app[BRIDGE]
+    store = bridge.recipe_submissions
+    uploads = None
+    if store is not None:
+        try:
+            rows = await asyncio.to_thread(store.upload_history)
+            uploads = [
+                {key: row[key] for key in _UPLOAD_FIELDS if key in row} for row in rows[:_UPLOAD_ROWS]
+            ]
+        except (OSError, ValueError, TypeError, KeyError):
+            uploads = None
+    token = bridge.recipe_upload_token
+    return web.json_response(
+        {
+            "uploads": uploads,
+            "shortcut": {
+                "version": RECIPE_SHORTCUT_VERSION,
+                "uploadCode": token if len(token) >= 32 else None,
+                "outdated": bridge.recipe_shortcut_outdated,
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _recipes(request: web.Request) -> web.Response:
@@ -1597,6 +1645,7 @@ def mount(
             web.post("/internal/recipes/submissions", _phone_recipes),
             web.get("/internal/recipes/status", _phone_recipes, allow_head=False),
             web.get("/view/api/recipes", _recipes),
+            web.get("/view/api/recipe-uploads", _recipe_uploads, allow_head=False),
             web.post("/view/api/find-music/picks", find_music_picks_http),
             web.get("/view/api/answers", _answers),
             web.get("/view/api/answers/live", podview_answers_live.answers_live_http),

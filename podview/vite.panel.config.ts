@@ -39,6 +39,9 @@ const panelAssets: Plugin = {
     copy('ambient.webp');
     // The pinned illustration an answer can carry (podvoice/gatekeeper/podview_presentation.py).
     copy('assets/bicycle-drivetrain-illustration.webp');
+    // The iPhone shortcut Opskrifter offers (screens/RecipeUploads.tsx) and the timer bell (TimerAlarm.tsx).
+    copy('assets/opskrifter-til-podview.shortcut');
+    copy('assets/audio/timer-bell.wav');
     for (const name of readdirSync(path.join(publicDir, 'assets'))) {
       if (/^radio-[a-z0-9-]+\.svg$/.test(name)) copy(`assets/${name}`);
     }

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
-import {recipesState} from '../../lib/ha/fixtures/recipes';
+import {recipesState, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE} from '../../lib/ha/fixtures/recipes';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {transport} from '../../lib/ha/transport';
@@ -54,6 +54,7 @@ describe('Opskrifter on HA', () => {
     resetNav();
     commands.store.setState({wishes: {}});
     recipesState.mode = 'ready';
+    Object.assign(uploadsState, {mode: 'ready', uploads: UPLOADS_SAMPLE, admin: true, codeSet: true, outdated: false});
     localStorage.clear();
     useRecipeSession.setState({open: null, category: null, session: null, portions: {}, mode: 'katalog', cover: 0});
   });
@@ -319,5 +320,63 @@ describe('Opskrifter on HA', () => {
     recipesState.mode = 'ready';
     await user.click(within(catalog).getByRole('button', {name: 'Prøv igen'}));
     expect(await within(catalog).findByText('8 opskrifter')).toBeTruthy();
+  });
+
+  it('O8: Uploadhistorik lists the latest uploads with their status, and says so when it cannot be read', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await tile());
+    const catalog = view('recipes-view');
+    expect(await within(catalog).findByText(/Del → Home Assistant fra Safari eller Chrome på iPhone/)).toBeTruthy();
+    const fold = await within(catalog).findByRole('button', {name: /^Uploadhistorik.*2 seneste uploads/});
+    await user.click(fold);
+    const list = within(catalog).getByRole('list', {name: 'Seneste uploads'});
+    const rows = within(list).getAllByRole('listitem').map(row => row.textContent);
+    expect(rows[0]).toContain('Boller med hytteost');
+    expect(rows[0]).toContain('Gemt');
+    expect(rows[0]).not.toContain('Gemt · Gemt');
+    expect(rows[1]).toContain('https://example.org/side-uden-opskrift');
+    expect(rows[1]).toContain('Afvist · Siden har ingen opskrift, PodVoice kan læse');
+    // A failed read keeps the rows shown and says they may be older; Prøv igen reads once more.
+    uploadsState.mode = 'unavailable';
+    act(() => {
+      transport.resync();
+    });
+    expect(await within(catalog).findByText(/Uploadhistorikken kunne ikke hentes/)).toBeTruthy();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    uploadsState.mode = 'ready';
+    uploadsState.uploads = [];
+    await user.click(within(catalog).getByRole('button', {name: 'Prøv igen'}));
+    expect(await within(catalog).findByText('Der er ingen uploads endnu.')).toBeTruthy();
+  });
+
+  it('O10: »Tilføj opskrift-genvej til iPhone« gives the address, the hidden upload code and the shortcut', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await tile());
+    const catalog = view('recipes-view');
+    await user.click(await within(catalog).findByRole('button', {name: /^Tilføj opskrift-genvej til iPhone/}));
+    expect(within(catalog).getByText('https://hjem.example.org/api/podvoice/recipe-submissions')).toBeTruthy();
+    expect(within(catalog).queryByText(UPLOAD_CODE)).toBeNull();
+    expect(within(catalog).getByText('Skjult')).toBeTruthy();
+    await user.click(within(catalog).getByRole('button', {name: 'Vis'}));
+    expect(within(catalog).getByText(UPLOAD_CODE)).toBeTruthy();
+    const link = within(catalog).getByRole('link', {name: 'Hent genvejen'});
+    expect(link.getAttribute('href')).toBe('assets/opskrifter-til-podview.shortcut');
+    expect(link.getAttribute('download')).toBe('Opskrifter til PodView.shortcut');
+  });
+
+  it('the upload code only for an administrator; an older shortcut on an iPhone offers the new one', async () => {
+    uploadsState.admin = false;
+    uploadsState.outdated = true;
+    const user = userEvent.setup();
+    mount();
+    await user.click(await tile());
+    const catalog = view('recipes-view');
+    expect(await within(catalog).findByText(/En iPhone brugte en ældre genvej/)).toBeTruthy();
+    expect(within(catalog).getByRole('link', {name: 'Hent ny version'})).toBeTruthy();
+    await user.click(within(catalog).getByRole('button', {name: /^Tilføj opskrift-genvej til iPhone/}));
+    expect(within(catalog).getByText(/Uploadkode: vises kun for en Home Assistant-administrator/)).toBeTruthy();
+    expect(within(catalog).queryByText(UPLOAD_CODE)).toBeNull();
   });
 });

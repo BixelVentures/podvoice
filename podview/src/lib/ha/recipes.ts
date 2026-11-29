@@ -4,7 +4,7 @@
 // ten minutes; the screen draws the last catalog read at once. Each recipe is validated here; a malformed one is
 // left out, never guessed. The cooking session (the active recipe, ticked steps) is the wall's own
 // (screens/recipe/session.ts).
-import {useQuery} from '@tanstack/react-query';
+import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {haKeys, serviceResponse} from './transport';
 
@@ -70,6 +70,80 @@ export function useRecipes(generation: number) {
       );
       if (!result.ok) return {ok: false, error: result.outcome === 'rejected' ? 'service_unavailable' : 'unknown'};
       return result.value.ok ? {ok: true, recipes: readRecipes(result.value.recipes)} : result.value;
+    },
+  });
+}
+
+// Uploadhistorik and the iPhone shortcut (podvoice.recipe_uploads, the add-on's upload journal): the latest uploads
+// with their status, the shortcut's version and whether an iPhone posted with an older one, the address it posts to
+// and, for a Home Assistant administrator, the upload code. Read while Opskrifter is open, every minute.
+const uploadSchema = z.looseObject({
+  id: z.string().max(128),
+  url: z.string().max(2048).optional(),
+  title: z.string().max(200).optional(),
+  status: z.string().max(40).optional(),
+  message: z.string().max(400).optional(),
+  receivedAt: z.number().optional(),
+  updatedAt: z.number().optional(),
+});
+export type RecipeUpload = z.infer<typeof uploadSchema>;
+
+const shortcutSchema = z.looseObject({
+  version: z.number().nullable(),
+  outdated: z.boolean(),
+  address: z.string().max(2048).nullable(),
+  uploadCodeSet: z.boolean(),
+  uploadCode: z.string().max(512).nullable(),
+});
+export type RecipeShortcut = z.infer<typeof shortcutSchema>;
+
+const uploadsReplySchema = z.union([
+  z.looseObject({ok: z.literal(true), uploads: z.array(z.unknown()).max(100).nullable(), shortcut: shortcutSchema}),
+  z.looseObject({ok: z.literal(false), error: z.string().max(80)}),
+]);
+
+// What the screen shows: the latest uploads (null: never read), the shortcut (null: not offered) and whether the last
+// read failed (the shown rows may then be older; a failed read keeps the last good one).
+export interface RecipeUploadsRead {
+  uploads: RecipeUpload[] | null;
+  shortcut: RecipeShortcut | null;
+  failed: boolean;
+}
+
+export function readUploads(rows: readonly unknown[]): RecipeUpload[] {
+  return rows.flatMap(row => {
+    const parsed = uploadSchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+export const recipeUploadsKey = [...haKeys.read, 'recipe-uploads'] as const;
+
+export function useRecipeUploads(generation: number) {
+  const client = useQueryClient();
+  const queryKey = [...recipeUploadsKey, generation] as const;
+  return useQuery({
+    queryKey,
+    staleTime: 30_000,
+    gcTime: 30 * 60_000,
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<RecipeUploadsRead> => {
+      const previous = client.getQueryData<RecipeUploadsRead>(queryKey) ?? client
+        .getQueriesData<RecipeUploadsRead>({queryKey: recipeUploadsKey}).map(([, data]) => data).find(Boolean);
+      const result = await serviceResponse(
+        {domain: 'podvoice', service: 'recipe_uploads', data: {}, returnResponse: true},
+        uploadsReplySchema,
+      );
+      const value = result.ok ? result.value : null;
+      if (!value?.ok) {
+        return {uploads: previous?.uploads ?? null, shortcut: previous?.shortcut ?? null, failed: true};
+      }
+      return {
+        uploads: value.uploads ? readUploads(value.uploads) : (previous?.uploads ?? null),
+        shortcut: value.shortcut,
+        failed: !value.uploads,
+      };
     },
   });
 }

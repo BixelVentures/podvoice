@@ -137,3 +137,38 @@ async def test_phone_recipe_token_is_scoped_to_loopback_submit_and_receipt(ingre
         "/internal/recipes/status", headers=headers, params={"id": receipt["id"]}
     )
     assert await status.json() == receipt
+
+
+async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, monkeypatch):
+    from gatekeeper import recipe_import
+    from gatekeeper.recipe_submissions import RECIPE_SHORTCUT_VERSION
+
+    async def unavailable_source(_url):
+        raise OSError("inert source unavailable")
+
+    monkeypatch.setattr(recipe_import, "fetch_html", unavailable_source)
+    url = "/view/api/recipe-uploads"
+    # Never through ingress, with or without an identity: it carries the upload code.
+    assert (await ingress.client.get(url, headers=HEADERS)).status == 403
+    ingress.peer[0] = "127.0.0.1"
+    assert (await ingress.client.get(url, headers=HEADERS)).status == 403
+    empty = await (await ingress.client.get(url)).json()
+    assert empty == {
+        "uploads": [],
+        "shortcut": {"version": RECIPE_SHORTCUT_VERSION, "uploadCode": None, "outdated": None},
+    }
+    token = "x" * 32
+    ingress.bridge.recipe_upload_token = token
+    old = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "1"}
+    body = {"url": "https://example.org/shared"}
+    assert (await ingress.client.post("/internal/recipes/submissions", headers=old, json=body)).status == 200
+    read = await (await ingress.client.get(url)).json()
+    assert read["shortcut"]["uploadCode"] == token
+    assert read["shortcut"]["outdated"]["version"] == 1
+    [row] = read["uploads"]
+    assert row["url"] == "https://example.org/shared" and row["status"] == "failed"
+    assert set(row) <= {"id", "url", "title", "status", "message", "receivedAt", "updatedAt"}
+    # An updated iPhone clears the notice.
+    new = {**old, "X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)}
+    await ingress.client.post("/internal/recipes/submissions", headers=new, json=body)
+    assert (await (await ingress.client.get(url)).json())["shortcut"]["outdated"] is None
