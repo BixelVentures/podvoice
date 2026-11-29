@@ -410,7 +410,9 @@ export function RoomPlayer() {
     return (
       <>
         <Player mode="mine" picker={{...picker, label: where, 'aria-label': `Højttaler: ${where} · Vælg højttaler`}}
-          aria-label={`${pendingStart.title}: Starter afspilning`} aria-busy="true" data-player-state="starting"
+          // Its name keeps the room first, as every player state does (the room never leaves the player).
+          aria-label={`${where}: ${pendingStart.title} · Starter afspilning`} aria-busy="true"
+          data-player-state="starting"
           title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
           status="Starter afspilning…" playing={false} busy onToggle={null}
           volume={transportProps(pendingStart.to, target, !target.lastKnown).volume ?? null} />

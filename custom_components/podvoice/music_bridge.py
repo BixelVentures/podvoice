@@ -350,6 +350,9 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _CHOICE_BUDGET
     reason = "unavailable"
+    # A room that played at the tap and stops meanwhile (a pause from the app, the wall or a voice) was given a newer
+    # wish: the choice ends there and is never committed after it (Green check 29 Nov: the music started again).
+    playing = room.state is not None and room.state.state == "playing"
     while True:
         try:
             kind, detail = await _choose_once(hass, room, option_id, uri)
@@ -359,6 +362,8 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
             break
         reason = detail["reason"]
         room = room_of(hass, entity_id) or room
+        if playing and (room.state is None or room.state.state not in ("playing", "buffering")):
+            return {**rejected, "reason": "paused"}
         if reason not in TRANSIENT or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
             return {**rejected, "reason": reason}
         await asyncio.sleep(_CHOICE_RETRY)

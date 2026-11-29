@@ -58,7 +58,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   // Pending → confirmed: the speaker holds its answer; the player shows Flume at once, then the speaker's state.
   await page.evaluate(() => { window.fakeHass.mode = 'silent'; });
   await results.getByRole('button', {name: 'Afspil Flume · Bon Iver'}).tap();
-  const pending = aside.getByRole('article', {name: 'Flume: Starter afspilning'});
+  const pending = aside.getByRole('article', {name: /: Flume · Starter afspilning$/});
   await pending.waitFor({timeout: 100});
   assert.equal(await pending.getAttribute('aria-busy'), 'true');
   const art = await pending.locator('img').first().getAttribute('src');

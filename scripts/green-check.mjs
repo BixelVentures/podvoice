@@ -1035,7 +1035,10 @@ async function soundChecks(check, ha, area) {
       if (!/Afspil på Køkkenalrum/i.test(to)) return [`radioen spiller ikke på Køkkenalrum (${to}); intet trykket`];
       await quiet();
       await station.first().tap();
-      const result = await waitState(ha, kitchen, s => s.state === 'playing', 8000);
+      // The radio itself, never the Spotify song still playing when the station was tapped (Green 29 Nov: the step
+      // passed on Spotify's state, the check ended, and the station began after the final pause had run).
+      const result = await waitState(ha, kitchen,
+        s => s.state === 'playing' && s.attributes.podconnect_source === 'radio', 8000);
       await sleep(1500);
       await guard();
       // Radio's destination line (»Afspilles på Køkkenalrum«) and the room's player card.
@@ -1048,15 +1051,23 @@ async function soundChecks(check, ha, area) {
     });
     await step('stop', 'R2', async () => {
       const stop = f().locator(`${card} button[aria-label="Stop"]`);
-      if (await stop.isVisible()) await stop.tap();
+      if (!(await stop.isVisible())) {
+        await ha.service('media_player', 'media_pause', {entity_id: kitchen});
+        return ['Stop blev ikke vist i afspilleren; stoppet via Home Assistant'];
+      }
+      await stop.tap();
       const result = await notPlaying();
       return result.ok ? [] : ['radioen stoppede ikke inden 6 s'];
     });
   } finally {
-    try {
-      if ((await ha.state(kitchen)).state === 'playing')
-        await ha.service('media_player', 'media_pause', {entity_id: kitchen});
-    } catch {}
+    // Twice, a few seconds apart: a start still on its way (a station connecting) may begin after the first look.
+    for (const wait of [0, 4000]) {
+      await sleep(wait);
+      try {
+        if ((await ha.state(kitchen)).state === 'playing')
+          await ha.service('media_player', 'media_pause', {entity_id: kitchen});
+      } catch {}
+    }
   }
 }
 

@@ -882,7 +882,7 @@ describe('the queue follows the room’s engine', () => {
       await user.click(row);
       // At once: the row starts, the player shows the chosen song with its loading mark.
       expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
-      const player = screen.getByRole('article', {name: 'Skinny Love: Starter afspilning'});
+      const player = screen.getByRole('article', {name: 'Køkkenalrum: Skinny Love · Starter afspilning'});
       expect(player.getAttribute('aria-busy')).toBe('true');
       expect(within(player).getByText('Starter afspilning…')).toBeTruthy();
       fake.mode = 'confirm';
@@ -895,6 +895,52 @@ describe('the queue follows the room’s engine', () => {
       });
       expect(view.getByRole('button', {name: /Spiller nu: Skinny Love/})).toBeTruthy();
     });
+
+  // Green, 29 Nov: a queue tap's call was still on its way when the room was paused from elsewhere; the player stood on
+  // »Nummer i køen · Starter afspilning…« with a grey play key and no room in its name.
+  it('a pending row never sticks: any engine change (a pause from elsewhere) shows the room\'s real state at once',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const view = await openMusic(user);
+      const row = await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/});
+      fake.mode = 'silent';
+      await user.click(row);
+      // While it starts, the player still names its room.
+      expect(screen.getByRole('article', {name: /^Køkkenalrum: Skinny Love · Starter afspilning$/})).toBeTruthy();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'paused', {});
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+      });
+      expect(view.queryByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeNull();
+      expect(view.getByRole('button', {name: /På pause: Holocene/})).toBeTruthy();
+    });
+
+  it('a pending row never sticks: a new track or a stop ends it too', async () => {
+    const user = userEvent.setup();
+    mount();
+    const view = await openMusic(user);
+    fake.mode = 'silent';
+    await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+    expect(screen.getByRole('article', {name: /Starter afspilning/})).toBeTruthy();
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Another song',
+        media_content_id: `spotify:track:${'9'.padStart(22, '0')}`});
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+    });
+    await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+    expect(screen.getByRole('article', {name: /Starter afspilning/})).toBeTruthy();
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: null, media_content_id: null});
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+    });
+  });
 
   it('a jump that fails says so on the row and the music goes on as it was; nothing else is ever started',
     async () => {
@@ -1044,7 +1090,7 @@ describe('starts that wait, confirm or fail', () => {
     const [card] = await results.findAllByRole('button', {name: /^Afspil Flume/});
     if (card) await user.click(card);
     // At once: the chosen item, not the previous track (Holocene), with the loading mark; the room key stays open.
-    const pending = player().getByRole('article', {name: 'Flume: Starter afspilning'});
+    const pending = player().getByRole('article', {name: /: Flume · Starter afspilning$/});
     expect(pending.getAttribute('aria-busy')).toBe('true');
     expect(pending.getAttribute('data-player-state')).toBe('starting');
     expect(pending.textContent).toContain('Flume');
@@ -1076,7 +1122,7 @@ describe('starts that wait, confirm or fail', () => {
     if (second) await user.click(second);
     // Last tap wins: the player shows the second item.
     const title = second?.getAttribute('aria-label')?.replace(/^Afspil /, '').split(' · ')[0] ?? '';
-    expect(player().getByRole('article', {name: `${title}: Starter afspilning`})).toBeTruthy();
+    expect(player().getByRole('article', {name: `Køkkenalrum: ${title} · Starter afspilning`})).toBeTruthy();
     // HA refuses it: the player shows the speaker's own state again (Holocene still plays) and says so.
     fakeSpeakers.failStart.add('media_player.kokkenalrum');
     fake.mode = 'confirm';
