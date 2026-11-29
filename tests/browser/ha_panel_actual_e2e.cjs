@@ -120,6 +120,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.goto(base+'/ha_panel/host.html',{waitUntil:'load'});
  const frame=await (await page.waitForSelector('iframe')).contentFrame();
  const panel=page.frameLocator('iframe');
+ // Ro opens Hjem with a swipe up (owner, 28 Nov), as an iPad unlocks; a tap only brings its hint forward. The finger
+ // goes down mid-screen (above the iPad's own home gesture) and is thrown up.
+ const swipeUp=async(x=600,from=560,to=160)=>{await page.mouse.move(x,from);await page.mouse.down();
+  for(let i=1;i<=10;i++)await page.mouse.move(x,from+((to-from)*i)/10);await page.mouse.up();};
  // 7. The bundle failed twice (HA busy); the loader retried with backoff instead of giving up.
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor({timeout:15000});
  assert.equal(state.failed,2,'the bundle import failed twice before it loaded');
@@ -390,7 +394,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='radio_command'&&c.data.action==='stop')
   .length===2);
  await frame.waitForSelector('#photo-view',{state:'visible'});
- await panel.locator('#photo-view').tap();
+ // A tap on Ro never leaves it: it only brings »Stryg op for at åbne« forward.
+ await sleep(500);await page.touchscreen.tap(600,420);
+ await frame.waitForSelector('[data-hint=on]');
+ assert.equal(await frame.evaluate(()=>document.querySelector('[data-rest][data-place=center]')!==null),true,
+  'a tap on Ro leaves Ro where it is');
+ await swipeUp();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // Robot: a command from the integration's admitted actions, sent once (the robot is cleaning).
  await page.evaluate(()=>{window.fakeHass.patch('vacuum.qrevo','cleaning');});
@@ -532,7 +541,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro musik');
- // Ro from the topbar, a tap wakes it to Hjem.
+ // Ro from the topbar, a swipe up opens Hjem.
  await sleep(300);await startSampling(frame);await panel.getByRole('button',{name:'Gå til Ro'}).tap();
  results['Ro in']=await collect(frame);
  await frame.waitForSelector('#photo-view',{state:'visible'});
@@ -547,7 +556,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert(await page.evaluate(()=>window.fakeHass.calls.some(c=>c.service==='photos')),'Ro read the album as it opened');
  assert(photoReads.length>=2&&photoReads.some(read=>read!=='/api/podvoice/photos/A-4'),
   `the next photo is fetched ahead: ${JSON.stringify(photoReads)}`);
- await sleep(300);await startSampling(frame);await panel.locator('#photo-view').tap();
+ await sleep(300);await startSampling(frame);await swipeUp();
  results['Ro out']=await collect(frame);
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro');
@@ -560,22 +569,30 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    for(let at=hit;at;at=at.parentElement)opacity*=Number(getComputedStyle(at).opacity);
    if(hit&&opacity<0.05)out.push(`${x},${y} ${hit.tagName}#${hit.id} ${opacity.toFixed(3)}`);}
   return out;});
- const tapAt=(x,y)=>page.touchscreen.tap(x,y);
  const homeTakes=async where=>{await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
   await sleep(700);assert.deepEqual(await invisibleTargets(),[],`no invisible target after ${where}`);
   assert.equal(await frame.evaluate(()=>document.querySelector('[data-rest]')),null,`Ro is gone after ${where}`);
   await noLock(where);};
- // Ro, then a tap mid-fade: it wakes, and from that tap Ro takes nothing.
- await panel.getByRole('button',{name:'Gå til Ro'}).tap();await sleep(40);await tapAt(600,500);
- await sleep(30);assert.deepEqual(await invisibleTargets(),[],'mid-fade wake');
- await homeTakes('Ro, tap mid-fade');
+ // Ro, then a swipe up mid-fade: it opens Hjem, and from that moment Ro takes nothing.
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();await sleep(40);await swipeUp();
+ await sleep(30);assert.deepEqual(await invisibleTargets(),[],'mid-fade swipe');
+ await homeTakes('Ro, swipe mid-fade');
+ // Ro, a swipe that is let go low (it springs back): Ro is shown and takes the taps, never half-way over Hjem.
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();
+ await frame.waitForSelector('#photo-view',{state:'visible'});await sleep(500);
+ await page.mouse.move(600,560);await page.mouse.down();await page.mouse.move(600,540,{steps:4});await sleep(200);
+ await page.mouse.move(600,520,{steps:6});await sleep(200);await page.mouse.up();await sleep(700);
+ assert.deepEqual(await invisibleTargets(),[],'Ro sprung back');
+ assert.equal(await frame.evaluate(()=>{const ro=document.querySelector('#photo-view');
+  return ro&&getComputedStyle(ro).transform;}),'none','Ro springs back to where it rests');
+ await swipeUp();await homeTakes('Ro, a low swipe, then a swipe up');
  // Ro, Hjem, Ro, Hjem, Ro within a second: the last Ro is the one shown, and a tap wakes it.
- for(let i=0;i<2;i++){await panel.getByRole('button',{name:'Gå til Ro'}).tap();await sleep(120);await tapAt(600,500);
+ for(let i=0;i<2;i++){await panel.getByRole('button',{name:'Gå til Ro'}).tap();await sleep(120);await swipeUp();
   await sleep(80);}
  await panel.getByRole('button',{name:'Gå til Ro'}).tap();
  await frame.waitForSelector('#photo-view',{state:'visible'});await sleep(500);
  assert.deepEqual(await invisibleTargets(),[],'Ro shown');
- await tapAt(600,500);await homeTakes('Ro, Hjem, Ro within a second');
+ await swipeUp();await homeTakes('Ro, Hjem, Ro within a second');
  // A push, a tap on the column mid-push, then Tilbage: no screen is an invisible target at any point.
  await panel.getByRole('button',{name:/^Lys/}).tap();await sleep(30);
  assert.deepEqual(await invisibleTargets(),[],'mid-push');

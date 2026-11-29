@@ -20,7 +20,12 @@ andet spor.
 | Kommando undervejs holder Ro | ja | nej | Ikke porteret: en kommando låser aldrig skærmen (AGENTS.md); et ukendt udfald vises på skærmen bagefter |
 | Åben dialog holder Ro | ja | nej; Ro lukker Skærm og enhed, når den kommer | Ikke porteret: et glemt ark må ikke holde skærmen tændt hele natten |
 | Ro-knappen (måne) | Ro med det samme | Ro med det samme | Som før |
-| Tryk på Ro | Hjem | Hjem (kortene åbner deres egen side) | Som før |
+| Ud af Ro | et tryk: Hjem | stryg op (som at låse en iPad op): Ro følger fingeren, Hjem skalerer ind fra 0,96 under den; slip over ¼ af højden eller kast op (> 0,5 pt/ms), ellers fjedrer Ro tilbage | Rettet (ejeren, 28. nov.; efter 2.1.67): et tryk lukkede Ro ved et uheld |
+| Tryk på Ro | Hjem | kun »Stryg op for at åbne« og stregen træder frem i 3 s; kortene åbner deres egen side | Rettet (ejeren, 28. nov.) |
+| Strøg nederst | – | et stryg, der begynder i de nederste 40 pt, er iPad'ens egen hjem-bevægelse og åbner aldrig | Ny |
+| Stryg til siden | – | næste/forrige billede, følger fingeren; den slørede baggrund overtoner; 20 s starter forfra | Ny |
+| Skærmlæser og tastatur | – | en skjult »Åbn«-knap åbner Hjem | Ny |
+| Ro kommer | overtoning | blød overtoning ned over Hjem (ingen hård overgang) | Som før |
 | Musik holder Ro tilbage | nej (Ro viser musikkortet) | nej (Ro viser musikkortet) | Som før |
 | Tilbage til Hjem fra en side | 60 s | 120 s, indstilling `idle_home_seconds` (0–3600, 0 = fra) | Som før (ejerens indstilling, standard 120 s) |
 | Sider der bliver stående | musik, opskrifter, Svar | Svar, Opskrift, Find musik | Rettet: før gik alle sider hjem efter 120 s, også en opskrift midt i madlavningen |
@@ -34,7 +39,8 @@ andet spor.
 | Nattetid | 21–07 | 21–07 (Ro og dæmpning bruger samme tider) | Som før |
 | Natskærm | sort, uret og vejret i dæmpet rødt, kun en kørende timer | sort, uret og vejret i dæmpet rødt, kun en kørende timer | Som før |
 | Natskærm kun med Automatisk dæmpning | (ingen indstilling) | ja; slået fra beholder Ro dagens udseende | Ny |
-| Tryk om natten | viser Foto-Ro i 30 s; første tryk åbner intet | viser Foto-Ro i 30 s uden berøring (`NIGHT_WAKE_MS`); første tryk åbner intet | Rettet: var 3 min |
+| Tryk om natten | viser Foto-Ro i 30 s; første tryk åbner intet | viser Foto-Ro i 30 s uden berøring (`NIGHT_WAKE_MS`); første tryk åbner intet; i Foto-Ro gælder dagens regler (tryk = hint, stryg op = Hjem) | Rettet: var 3 min |
+| Stryg op om natten | – | åbner Hjem, som om dagen (et stryg er et ønske, et tryk kan være et uheld) | Ny |
 
 ## Lysstyrke og dæmpning
 
