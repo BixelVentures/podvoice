@@ -137,13 +137,19 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const fit=await frame.evaluate(()=>{
   const grid=document.querySelector('#home-view > .grid');const ro=document.querySelector('nav[aria-label="Visning"] button');
   const cells=[...grid.children].map(cell=>cell.getBoundingClientRect());
-  return {top:ro.getBoundingClientRect().top,gridTop:grid.getBoundingClientRect().top,
+  const player=document.querySelector('aside[aria-label="Rummets musik"] article').getBoundingClientRect();
+  return {top:ro.getBoundingClientRect().top,gridTop:grid.getBoundingClientRect().top,playerTop:player.top,
+   playerBottom:player.bottom,
    bottom:Math.max(...cells.map(r=>r.bottom)),clipped:[...grid.children].filter(cell=>{const child=cell.firstElementChild;
     return child&&child.getBoundingClientRect().height>cell.getBoundingClientRect().height+0.5;}).length,
    rows:grid.getBoundingClientRect().height,height:window.innerHeight};
  });
  assert.deepEqual([Math.round(fit.top),Math.round(fit.gridTop),Math.round(fit.bottom),fit.clipped,Math.round(fit.rows)],
   [24,104,796,0,692],`the stage fits with the safe areas, Hjem unclipped: ${JSON.stringify(fit)}`);
+ // The grid and the player share their top and bottom lines, and the margin under them equals the one above the
+ // topbar's keys (owner, 27 Nov).
+ assert.deepEqual([Math.round(fit.playerTop),Math.round(fit.playerBottom),Math.round(fit.top)],
+  [104,796,Math.round(820-fit.bottom)],`the grid's bottom is the player's, margins equal: ${JSON.stringify(fit)}`);
  const css=await frame.evaluate(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('/0123456789ab/podview-panel.css')));
  assert(css,'the stylesheet is linked with the module\'s version');
 
@@ -168,6 +174,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // 2. Lys: the wish within 100 ms of the tap, HA's state confirms it. The first visit builds Lys (cold mount).
  assert.deepEqual(await mounted(),['home'],'only Hjem is mounted at start');
  await transition('Lys (cold)',panel.getByRole('button',{name:/^Lys/}),false,{hold:true});
+ // The lamp fold is closed whenever Lys opens (owner decision, 27 Nov).
+ await panel.getByRole('button',{name:/^Lamper/,expanded:false}).tap();
  const lamp=panel.getByRole('switch',{name:/Køkkenø/});
  // A finger taps the lamp's row: the label around the switch's (visually hidden) checkbox.
  const row=control=>control.locator('xpath=ancestor::label[1]');
@@ -227,13 +235,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player').length===2);
 
  // The other screens: the first visit is a cold mount, the next one finds the screen warm (the previous screen).
- for(const [name,tile] of [['Musik',/^Vis kø/],['Vejr',/Let skyet/],['Timer',/^Timer/]]){
+ for(const [name,tile] of [['Musik',/^Vis kø/],['Vejr',/^Vejr, Let skyet/],['Timer',/^Timer/]]){
   await transition(`${name} (cold)`,panel.getByRole('button',{name:tile}),true,{hold:true});
   await transition(`${name} (warm)`,panel.getByRole('button',{name:tile}));
  }
  // The worst case: Vejr let go (Lys is now previous) and opened by an instant tap, no prewarm.
  await transition('Lys (cold again)',panel.getByRole('button',{name:/^Lys/}),true,{hold:true});
- await transition('Vejr (instant)',panel.getByRole('button',{name:/Let skyet/}));
+ await transition('Vejr (instant)',panel.getByRole('button',{name:/^Vejr, Let skyet/}));
  // 5. Bounded: Hjem and the previous screen (Vejr) only.
  assert.deepEqual(await mounted(),['home','weather']);
 
@@ -558,6 +566,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 3b. No swipe back: a drag from the screen column's left edge leaves Lys where it is; »Tilbage« goes back.
  await panel.getByRole('button',{name:/^Lys/}).tap();
+ await panel.getByRole('button',{name:/^Lamper/,expanded:false}).tap();
  await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
  await sleep(700);
  // The drags below start on Lys's scene tiles and lamp rows: a drag is never a press, so nothing is switched.
@@ -590,14 +599,14 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 6. A render error in Lys (a light whose colour modes cannot be read) stays inside Lys.
  await panel.getByRole('button',{name:/^Lys/}).tap();
- await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
+ await panel.getByRole('button',{name:/^Lamper/}).waitFor();
  await page.evaluate(()=>{const modes=['onoff'];modes.some=()=>{throw new Error('journey: unreadable colour modes');};
   window.fakeHass.patch('light.kokken_o',null,{supported_color_modes:modes});});
  await panel.getByText('Skærmen kunne ikke vises').waitFor();
  await panel.getByRole('complementary',{name:'Rummets musik'}).getByRole('button',{name:/Pause|Afspil/}).waitFor();
  await page.evaluate(()=>{window.fakeHass.patch('light.kokken_o',null,{supported_color_modes:['onoff']});});
  await panel.getByRole('button',{name:'Prøv igen'}).tap();
- await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
+ await panel.getByRole('button',{name:/^Lamper/}).waitFor();
  assert(await page.evaluate(()=>window.fakeHass.ws.some(m=>m.type==='podvoice/panel_report'&&m.kind==='boundary')),
   'the render error reached HA\'s log');
  errors.splice(0,errors.length,...errors.filter(text=>!/journey: unreadable colour modes/.test(text)));
@@ -609,13 +618,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.goto(base+'/ha_panel/host.html?connected=0&area=stue',{waitUntil:'load'});
  const cold=page.frameLocator('iframe');
  await cold.getByRole('heading',{level:1,name:'Stue'}).waitFor();
- // G7 #1: offline never adds a row; the topbar says it, and the grid keeps its place (the bottom row is whole).
+ // G7 #1: offline never adds a row; the Svar key says it, and the grid keeps its place (the bottom row is whole).
  await cold.getByText('Forbinder til Home Assistant …').waitFor();
  assert.equal(await cold.getByText(/Sidst kendt/).count(),0,'never »Sidst kendt«');
  assert(await cold.locator('#home-timers').evaluate(node=>node.getBoundingClientRect().bottom
   <=node.closest('main').getBoundingClientRect().bottom),'the bottom row is not clipped offline');
  assert.equal(await cold.locator('[data-svar-state]').getAttribute('data-svar-state'),'offline',
-  'the Svar key says Offline without the link (G7 #5)');
+  'the Svar key says »Forbinder til Home Assistant …« without the link (G7 #5)');
  await cold.getByRole('button',{name:/^Lys/}).tap();
  // Stue has three lamps (two of them unplugged): its fold starts closed.
  await cold.getByRole('button',{name:/^Lamper/}).tap();

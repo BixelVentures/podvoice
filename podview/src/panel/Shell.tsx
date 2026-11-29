@@ -8,14 +8,14 @@ import {create} from 'zustand';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
 import {useLink, usePanelConfig} from '../lib/ha/transport';
-import {cx, Topbar} from '../ui';
+import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {installIdleHome} from './health';
 import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, PhotosPrefetch, Rest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack} from './stack';
+import {ScreenStack, useScreenScroll} from './stack';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -99,7 +99,6 @@ function TopBar() {
   const back = useNav(state => state.back);
   const direction = useNav(state => state.direction);
   const push = useNav(state => state.push);
-  const {connected} = useLink();
   const {model} = useHaWeather();
   const {time, date} = useClock();
   const current = model.current;
@@ -108,6 +107,7 @@ function TopBar() {
   const robot = useRobotWidget();
   // The Svar key shows the voice's phase (the add-on's sensor) and an unread answer (Kit-SvarKnap).
   const pill = useSvarPill();
+  const scrolled = useScreenScroll(state => !!state.scrolled[screen]);
   return (
     <>
     <Topbar
@@ -115,6 +115,7 @@ function TopBar() {
       className="relative z-[3] -mx-6 mt-4 shrink-0 shadow-[0_-40px_0_0_var(--color-pv-topbar)]"
       heading={title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}`}
+      scrolled={scrolled}
       direction={direction}
       onClock={() => {
         setSettings(true);
@@ -126,6 +127,9 @@ function TopBar() {
       }}}
       svarState={pill.state}
       {...(pill.voice ? {voice: pill.voice} : {})}
+      {...(screen === 'weather' ? {} : {onWeather: () => {
+        push('weather');
+      }})}
       weather={current ? {temperature: degrees(current.temperature), condition: current.condition,
         glyph: weatherGlyph(current.icon)} : null}
       clock={time}
@@ -138,12 +142,6 @@ function TopBar() {
         onPress: () => {
           push('robot');
         }} : null}
-      status={connected ? null : (
-        <span className="flex items-center gap-2 text-[15px] text-pv-ink-2" role="status">
-          <span className="size-2 rounded-full bg-pv-ink-3" aria-hidden="true" />
-          {OFFLINE_TEXT}
-        </span>
-      )}
     />
     <ScreenSettings isOpen={settings} onClose={() => {
       setSettings(false);
@@ -269,8 +267,8 @@ function useIdleHome() {
 }
 
 export const DEFAULT_IDLE_HOME_SECONDS = 120;
-// Offline never adds a row (G7 ruling): the topbar's »Forbinder til Home Assistant …« is the signal, the cards dim
-// (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
+// Offline never adds a row (G7 ruling): the Svar key in the topbar's centre says »Forbinder til Home Assistant …«
+// (svar-model.ts), the cards dim (data-link) and data older than 30 minutes carries its K-Fresh »Opdateret hh.mm«.
 export const OFFLINE_TEXT = 'Forbinder til Home Assistant …';
 
 export function Shell({onReport}: {onReport?: (report: Report) => void}) {
@@ -283,6 +281,10 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   useIdleHome();
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
+  // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
+  useEffect(() => {
+    installScrollGuard();
+  }, []);
   return (
     // data-link is the link to Home Assistant: offline, the screens' cards dim themselves (group/host).
     <div

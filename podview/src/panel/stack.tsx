@@ -23,10 +23,12 @@
 import {animate, motion, MotionGlobalConfig, useMotionValue, useReducedMotion} from 'motion/react';
 import type {MotionValue} from 'motion/react';
 import type {ReactNode} from 'react';
-import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
+import {cx, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {useNav} from './nav';
 import type {ScreenId} from './nav';
 
@@ -122,6 +124,9 @@ function makeReady(): Ready {
   });
   return ready;
 }
+
+/** Whether each screen is scrolled from its top (the topbar's divider shows while the shown one is). */
+export const useScreenScroll = create<{scrolled: Partial<Record<ScreenId, boolean>>}>(() => ({scrolled: {}}));
 
 // A screen's place and opacity as it moves, for what it draws outside its own layer (the sticky action line hangs
 // in the panel's main area, sticky.ts). Outside the stack (tests, the gallery): null.
@@ -290,6 +295,14 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   const [moving] = useState(() => ({x, opacity}));
   const box = useRef<HTMLDivElement>(null);
   const node = useRef<HTMLDivElement>(null);
+  // The screen is the kit's vertical ScrollArea: its edges fade, and the topbar's divider shows while it is scrolled.
+  const edges = useScrollEdges('y', edge => {
+    useScreenScroll.setState(state => ({scrolled: {...state.scrolled, [id]: edge.includes('start')}}));
+  });
+  const scroller = useCallback((element: HTMLDivElement | null) => {
+    node.current = element;
+    edges(element);
+  }, [edges]);
   const mode = useRef<{upper: boolean; grow: boolean; morph: Morph | null}>({upper, grow: false, morph: null});
   const [ready] = useState(makeReady);
   // Built ahead (prewarm on the finger landing): its pictures are decoded and its first frame painted while it waits
@@ -436,11 +449,13 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     <div ref={box} className="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden"
       style={{width: wide ? WIDTH : COLUMN, zIndex: z}}>
       <motion.div
-        ref={node}
+        ref={scroller}
         // Its own compositing layer at rest too (translateZ), so starting or ending a move never repaints. Opaque, as
-        // a screen covers the one below.
-        className="absolute inset-0 flex translate-z-0 flex-col overflow-y-auto overscroll-contain bg-pv-bg
-          will-change-transform backface-hidden"
+        // a screen covers the one below. It scrolls as the kit's ScrollArea (ui/ScrollArea.tsx), exactly as wide as
+        // the screen's area, so its indicator sits at the column's edge and never under the player.
+        className={cx('group/scroll absolute inset-0 flex translate-z-0 flex-col bg-pv-bg will-change-transform',
+          'backface-hidden', scrollClasses('y', {fade: false}))}
+        data-pv-scroll="y"
         data-screen={id}
         data-place={place}
         aria-hidden={role === 'center' ? undefined : true}
@@ -448,9 +463,11 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         layoutScroll
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
+        <ScrollFades at="start" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center'}>{children}</Shown>
         </ScreenMotion>
+        <ScrollFades at="end" />
       </motion.div>
     </div>
   );

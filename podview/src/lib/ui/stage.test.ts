@@ -2,7 +2,7 @@
 import {expect, test} from 'vitest';
 import {stageGeometry} from './stage';
 
-test('the stage keeps the canvas scale that fits, centred sideways and at the top in a taller frame', () => {
+test('the stage keeps the canvas scale that fits, centred both ways: equal margins in a wider or taller frame', () => {
   expect(stageGeometry(1180, 820))
     .toEqual({scale: 1, x: 0, y: 0, width: 1180, height: 820});
   const g = stageGeometry(1180, 764);
@@ -13,7 +13,12 @@ test('the stage keeps the canvas scale that fits, centred sideways and at the to
   expect([wide.scale, wide.x, wide.y, wide.width]).toEqual([1, 210, 0, 1180]);
   const p = stageGeometry(820, 1180);
   expect([p.x, p.width, p.height]).toEqual([0, 1180, 820]);
-  expect(p.y).toBe(0);
+  // The spare height is shared: the margin above the topbar's keys equals the one under the grid.
+  expect(p.y * 2 + 820 * p.scale).toBeCloseTo(1180, 9);
+  // The Mac view (a taller browser frame): the same.
+  const mac = stageGeometry(1440, 1100);
+  expect(mac.y * 2 + 820 * mac.scale).toBeCloseTo(1100, 9);
+  expect(mac.y + 24 * mac.scale).toBeCloseTo(1100 - (mac.y + 796 * mac.scale), 9);
 });
 
 // The canvas's 24 px margins (topbar keys 24 from the top, content to 796, edges 24) absorb the safe areas.

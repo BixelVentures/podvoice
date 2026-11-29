@@ -1,0 +1,88 @@
+// The kit's ScrollArea and the stage's scroll guard (owner, 27 Nov: one scroller everywhere, edge fades, tap versus
+// scroll as on iOS, no rubber band and no pull-to-refresh on the stage).
+import {fireEvent, render, screen} from '@testing-library/react';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {Button} from './Button';
+import {ScrollArea, scrollEdge} from './ScrollArea';
+import {canScroll, takesMove} from './scroll-guard';
+import {resetTapGuard, tapOnly} from './tap';
+
+// jsdom has no layout: a scroller's sizes are given by hand.
+function sized(node: HTMLElement, {top = 0, client = 300, content = 900, left = 0, width = 300, scrollWidth = 300}) {
+  Object.defineProperties(node, {
+    scrollTop: {configurable: true, get: () => top},
+    clientHeight: {configurable: true, get: () => client},
+    scrollHeight: {configurable: true, get: () => content},
+    scrollLeft: {configurable: true, get: () => left},
+    clientWidth: {configurable: true, get: () => width},
+    scrollWidth: {configurable: true, get: () => scrollWidth},
+  });
+}
+
+describe('ScrollArea', () => {
+  afterEach(() => {
+    resetTapGuard();
+  });
+
+  it('fades only the ends that have more past them, never an end the content reaches', () => {
+    expect(scrollEdge(0, 300, 300)).toBe('');
+    expect(scrollEdge(0, 300, 900)).toBe('end');
+    expect(scrollEdge(200, 300, 900)).toBe('start end');
+    expect(scrollEdge(600, 300, 900)).toBe('start');
+  });
+
+  it('marks itself as the kit scroller and keeps the list element and its role', () => {
+    render(<ScrollArea as="ol" aria-label="Kø"><li>En</li></ScrollArea>);
+    const list = screen.getByRole('list', {name: 'Kø'});
+    expect(list.tagName).toBe('OL');
+    expect(list.dataset.pvScroll).toBe('y');
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toContain('overscroll-contain');
+  });
+
+  it('a drag that starts on a row in a list never presses it; a tap does', () => {
+    const press = vi.fn();
+    render(<ScrollArea><Button onPress={tapOnly(press)}>Række</Button></ScrollArea>);
+    const row = screen.getByRole('button', {name: 'Række'});
+    fireEvent.pointerDown(row, {pointerId: 1, clientX: 10, clientY: 10, pointerType: 'touch'});
+    fireEvent.pointerMove(row, {pointerId: 1, clientX: 10, clientY: 40, pointerType: 'touch'});
+    // The press look goes at once with the move (styles/app.css: data-pv-moved).
+    expect(row.hasAttribute('data-pv-moved')).toBe(true);
+    fireEvent.pointerUp(row, {pointerId: 1, clientX: 10, clientY: 40, pointerType: 'touch'});
+    fireEvent.click(row);
+    expect(row.hasAttribute('data-pv-moved')).toBe(false);
+    expect(press).not.toHaveBeenCalled();
+    resetTapGuard();
+    fireEvent.pointerDown(row, {pointerId: 2, clientX: 10, clientY: 10, pointerType: 'touch'});
+    fireEvent.pointerUp(row, {pointerId: 2, clientX: 11, clientY: 12, pointerType: 'touch'});
+    fireEvent.click(row);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the stage’s scroll guard', () => {
+  it('a list takes a move while it has room in that direction, and none past its edge', () => {
+    const list = document.createElement('div');
+    list.style.overflowY = 'auto';
+    document.body.append(list);
+    sized(list, {top: 0});
+    // A finger moving down at the top would pull the page (pull-to-refresh): nothing takes it.
+    expect(canScroll(list, 0, 20, window)).toBe(false);
+    expect(canScroll(list, 0, -20, window)).toBe(true);
+    sized(list, {top: 600});
+    expect(canScroll(list, 0, -20, window)).toBe(false);
+    expect(canScroll(list, 0, 20, window)).toBe(true);
+    list.remove();
+  });
+
+  it('a control that owns its drag (touch-action none) takes the move; the bare stage does not', () => {
+    const stage = document.createElement('div');
+    const slider = document.createElement('div');
+    slider.style.touchAction = 'none';
+    stage.append(slider);
+    document.body.append(stage);
+    expect(takesMove(slider, 30, 0, window)).toBe(true);
+    expect(takesMove(stage, 0, 30, window)).toBe(false);
+    stage.remove();
+  });
+});

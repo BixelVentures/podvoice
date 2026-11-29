@@ -1,6 +1,6 @@
 // PodView has one layout: the 1180×820 wall-iPad canvas. Whatever frame HA gives the page (status bar, sidebar,
 // header, safe areas, portrait), the stage keeps the canvas scale that fits and is centred in the frame on the page's
-// background colour (docs/PODVIEW-PARITY.md, decision 9): a wider or taller frame never shows a stray strip of
+// background colour, both ways (docs/PODVIEW-PARITY.md, decision 9): a wider or taller frame never shows a stray strip of
 // stretched layout. The canvas has fixed placements (the topbar's keys 24 from the top, content 104–796, edges 24),
 // so the layout itself never moves for a safe area. The safe areas are taken out of the canvas's own 24 px margins
 // instead: the stage may run under a status bar or home indicator (Ro's photo, the topbar's surface) as long as the
@@ -49,9 +49,9 @@ export function stageGeometry(width: number, height: number, inset: Inset = {top
   return {
     scale,
     x: place(w, STAGE_WIDTH, l, r, scale),
-    // Vertically the stage sits at the top (as the old wall page did): any spare height falls below it on the page's
-    // own colour, never as a gap above the topbar.
-    y: Math.max(0, t - STAGE_MARGIN * scale),
+    // Vertically too the stage is centred in what the insets leave (owner, 27 Nov: the margin above the topbar's keys
+    // equals the one under the grid and the player): spare height is shared above and below on the page's colour.
+    y: place(h, STAGE_HEIGHT, t, b, scale),
     width: STAGE_WIDTH,
     height: STAGE_HEIGHT,
   };

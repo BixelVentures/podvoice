@@ -7,12 +7,13 @@
 // every press is the caller's; texts are the answer's own.
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
-import {useId} from 'react';
+import {useCallback, useId} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
+import {assignRef, ScrollArea, scrollClasses, useScrollEdges} from './ScrollArea';
 import {cx} from './tv';
 
 // The answer's tone: the domain's surface (as the widgets) and its material's dots; answers without a domain are ink,
@@ -163,10 +164,10 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
 export function SvarMedia({children, className, dark = false}: {children: ReactNode; className?: string;
   dark?: boolean}) {
   return (
-    <div className={cx('min-h-0 flex-1 overflow-auto rounded-[20px] p-8', dark ? 'bg-pv-dark text-pv-on-dark'
+    <ScrollArea className={cx('min-h-0 flex-1 rounded-[20px] p-8', dark ? 'bg-pv-dark text-pv-on-dark'
       : 'bg-pv-entry shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', className)}>
       {children}
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -183,7 +184,7 @@ export interface SvarFact {
 export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
   const cols = Math.min(3, Math.max(1, facts.length));
   return (
-    <dl className="grid min-h-0 flex-1 gap-4 overflow-auto"
+    <ScrollArea as="dl" className="grid min-h-0 flex-1 gap-4"
       style={{gridTemplateColumns: `repeat(${String(cols)}, minmax(0,1fr))`}}>
       {facts.map(fact => (
         <div key={fact.id} className={cx(MD, 'flex min-h-[200px] flex-col justify-between gap-4 p-6')}>
@@ -195,7 +196,7 @@ export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
           {fact.detail ? <dd className="text-[15px] leading-5 text-pv-ink-2">{fact.detail}</dd> : <dd />}
         </div>
       ))}
-    </dl>
+    </ScrollArea>
   );
 }
 
@@ -254,7 +255,7 @@ export interface SvarEvent {
 /** Tidslinje: the time in Plex Mono, a ring on a line, the event and its detail. */
 export function SvarTimeline({events}: {events: readonly SvarEvent[]}) {
   return (
-    <ol className="flex min-h-0 flex-col overflow-auto">
+    <ScrollArea as="ol" className="flex min-h-0 flex-col">
       {events.map((event, index) => (
         <li key={event.id} className="grid min-h-[84px] grid-cols-[96px_24px_1fr] gap-4">
           <span className="pt-0.5 font-pv-mono text-[22px] font-medium">{event.time}</span>
@@ -269,7 +270,7 @@ export function SvarTimeline({events}: {events: readonly SvarEvent[]}) {
           </span>
         </li>
       ))}
-    </ol>
+    </ScrollArea>
   );
 }
 
@@ -285,7 +286,7 @@ export function SvarNodes({nodes, image}: {nodes: readonly SvarNode[]; image?: R
     <div className="flex min-h-0 flex-1 gap-6">
       {image ? <div className="h-full w-[360px] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
         [&>img]:size-full [&>img]:object-cover">{image}</div> : null}
-      <ol className="flex min-w-0 flex-1 flex-col gap-3 overflow-auto">
+      <ScrollArea as="ol" className="flex min-w-0 flex-1 flex-col gap-3">
         {nodes.map((node, index) => (
           <li key={node.id} className="flex items-start gap-3.5">
             <span className="flex size-8 flex-none items-center justify-center rounded-full bg-pv-dark font-pv-mono
@@ -296,7 +297,7 @@ export function SvarNodes({nodes, image}: {nodes: readonly SvarNode[]; image?: R
             </span>
           </li>
         ))}
-      </ol>
+      </ScrollArea>
     </div>
   );
 }
@@ -311,7 +312,7 @@ export interface SvarChoice {
 /** Valgmuligheder: tiles of 168 (three across); the chosen one white with a 3 px ink ring. */
 export function SvarChoices({items, selected}: {items: readonly SvarChoice[]; selected?: string}) {
   return (
-    <ul className="grid min-h-0 grid-cols-3 gap-4 overflow-auto">
+    <ScrollArea as="ul" className="grid min-h-0 grid-cols-3 gap-4">
       {items.map(item => (
         <li key={item.id} aria-current={item.id === selected ? 'true' : undefined}
           className={cx('flex min-h-[168px] flex-col gap-1.5 rounded-[20px] p-5', item.id === selected
@@ -322,7 +323,7 @@ export function SvarChoices({items, selected}: {items: readonly SvarChoice[]; se
           {item.meta ? <span className="mt-auto font-pv-mono text-base font-medium">{item.meta}</span> : null}
         </li>
       ))}
-    </ul>
+    </ScrollArea>
   );
 }
 
@@ -331,7 +332,7 @@ export function SvarComparison({columns, rows}: {columns: readonly {id: string; 
   rows: readonly {id: string; label: string; values: readonly string[]}[]}) {
   const template = {gridTemplateColumns: `1.6fr repeat(${String(Math.max(1, columns.length))}, 1fr)`};
   return (
-    <div className="flex min-h-0 flex-col overflow-auto" role="table">
+    <ScrollArea className="flex min-h-0 flex-col" role="table">
       <div role="row" className="grid border-b-2 border-pv-ink pb-3" style={template}>
         <span role="columnheader" />
         {columns.map(column => <span key={column.id} role="columnheader"
@@ -348,7 +349,7 @@ export function SvarComparison({columns, rows}: {columns: readonly {id: string; 
           ))}
         </div>
       ))}
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -357,7 +358,7 @@ export function SvarChart({items, unit}: {items: readonly {id: string; label: st
   text: string}[]; unit?: string}) {
   const max = Math.max(1, ...items.map(item => Math.abs(item.value)));
   return (
-    <div className="flex min-h-0 flex-col gap-5 overflow-auto">
+    <ScrollArea className="flex min-h-0 flex-col gap-5">
       <ul className="flex flex-col gap-5">
         {items.map(item => (
           <li key={item.id} className="grid grid-cols-[160px_1fr_auto] items-center gap-4">
@@ -373,7 +374,7 @@ export function SvarChart({items, unit}: {items: readonly {id: string; label: st
         ))}
       </ul>
       {unit ? <span className="text-[15px] font-semibold text-pv-ink-3">{`Enhed: ${unit}`}</span> : null}
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -400,7 +401,7 @@ export function SvarSteps({steps, index}: {steps: readonly string[]; index: numb
 export function SvarChecklist({items, onToggle}: {items: readonly {id: string; label: string; checked: boolean}[];
   onToggle: (id: string) => void}) {
   return (
-    <ul className="flex min-h-0 flex-col overflow-auto">
+    <ScrollArea as="ul" className="flex min-h-0 flex-col">
       {items.map(item => (
         <li key={item.id}>
           <AriaButton className={cx(pressable, 'flex h-[72px] w-full items-center gap-4 border-b',
@@ -416,7 +417,7 @@ export function SvarChecklist({items, onToggle}: {items: readonly {id: string; l
           </AriaButton>
         </li>
       ))}
-    </ul>
+    </ScrollArea>
   );
 }
 
@@ -502,6 +503,12 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
 }) {
   const reduced = useReducedMotion() ?? false;
   const id = useId();
+  // The kit's vertical ScrollArea on a motion list (layoutScroll): its edges fade where there is more.
+  const edges = useScrollEdges('y');
+  const list = useCallback((element: HTMLDivElement | null) => {
+    edges(element);
+    assignRef(listRef, element);
+  }, [edges, listRef]);
   return (
     <aside className="flex h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4 font-pv text-pv-ink"
       aria-labelledby={id}>
@@ -522,8 +529,8 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
             </motion.div>
           ) : null}
         </AnimatePresence>
-        <motion.div ref={listRef} role="group" aria-labelledby={id} layoutScroll
-          className="flex h-full flex-col gap-4 overflow-auto overscroll-contain">
+        <motion.div ref={list} role="group" aria-labelledby={id} layoutScroll data-pv-scroll="y"
+          className={cx('flex h-full flex-col gap-4', scrollClasses('y'))}>
           {children}
         </motion.div>
       </div>

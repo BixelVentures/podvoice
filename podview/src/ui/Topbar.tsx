@@ -1,9 +1,8 @@
-// A-Topbar (design canvas): the 72-px bar 24 from the top. Left: on Hjem the key to Ro (moon + »Ro«), elsewhere the
-// back key and the page's title. Centre: Svar with its speaker grille. Right: the weather and the clock with the
-// date. The bar's keys step down 2 px under the finger.
+// A-Topbar (design canvas): the 72-px bar 24 from the top. Left: on Hjem the key to Ro (moon + »Ro«), elsewhere one
+// back key: the arrow and the page's title together. Centre: Svar with its speaker grille. Right: three thirds over
+// the player column: the running timer, the weather (the way to Vejr) and the clock with the date.
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
-import type {ReactNode} from 'react';
 import {useLayoutEffect, useRef} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
@@ -39,7 +38,8 @@ export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase;
   ulaest: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   fejl: {label: 'Svar kom ikke', phase: 'rest', key: 'bg-pv-danger-tint text-pv-notice-error-ink ' +
     'shadow-[0_2px_0_rgba(23,23,26,.10),inset_0_0_0_1.5px_rgba(176,38,42,.35)]', dot: 'bg-pv-danger'},
-  offline: {label: 'Offline', phase: 'rest', key: 'bg-pv-notice-info text-pv-ink-3 shadow-[0_2px_0_rgba(23,23,26,.10)]',
+  offline: {label: 'Forbinder til Home Assistant …', phase: 'rest',
+    key: 'bg-pv-notice-info text-pv-ink-3 shadow-[0_2px_0_rgba(23,23,26,.10)]',
     dot: 'bg-pv-grey'},
 };
 
@@ -191,8 +191,10 @@ export interface TopbarProps {
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
-  /** Something the bar says before the weather (the link to Home Assistant). */
-  status?: ReactNode;
+  /** The shown screen is scrolled from its top: a hairline divides the bar from the content (the old wall page's). */
+  scrolled?: boolean;
+  /** The weather is the way to Vejr (left out on Vejr itself). */
+  onWeather?: (() => void) | undefined;
   /** The voice's phase in the Svar key's grille. */
   voice?: VoicePhase;
   /** The Svar key's state (Kit-SvarKnap): its look and label; its grille follows `voice`, else the state's phase. */
@@ -210,7 +212,7 @@ export interface TopbarProps {
   className?: string;
 }
 
-export function Topbar({back, heading, onRest, svar, weather, clock, date, status, voice, svarState, timer, alert,
+export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, scrolled = false, voice, svarState, timer, alert,
   onClock, page, direction = 1, className}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
@@ -224,15 +226,30 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, statu
   const side = {variants: PAGE_SIDE, custom, initial: 'enter', animate: 'shown', exit: 'exit',
     transition: sideTransition} as const;
   return (
-    <nav aria-label="Visning" className={cx('grid h-[72px] grid-cols-[1fr_auto_1fr] items-center bg-pv-bg px-7',
-      'font-pv text-pv-ink', className)}>
-      <div className="relative flex min-w-0 items-center gap-3.5">
+    <nav aria-label="Visning" className={cx('grid h-[72px] grid-cols-[1fr_auto_1fr] items-center bg-pv-bg px-6',
+      'font-pv text-pv-ink', className)} data-scrolled={scrolled || undefined}>
+      {/* The divider while the screen under the bar is scrolled: it fades in on the tap token, never moves. */}
+      <i aria-hidden="true" className={cx('pointer-events-none absolute inset-x-0 -bottom-4 block h-px bg-pv-ink/10',
+        'transition-opacity duration-(--duration-pv-tap)', scrolled ? 'opacity-100' : 'opacity-0')} />
+      <div className="relative flex min-w-0 items-center">
         <AnimatePresence initial={false} custom={custom}>
           {back ? (
-            <Leaving key="back" centred {...side} className="flex shrink-0">
-              <AriaButton className={cx(KEY, 'size-11 justify-center rounded-pv-s shadow-[0_2px_0_rgba(23,23,26,.10)]')}
-                aria-label="Tilbage" data-opens={back.opens} onPress={back.onPress}>
-                <Glyph name="back" size={22} stroke={2} />
+            // The whole left side is one back key (arrow and title): as wide as the player column under the right
+            // side (372), the bar's full height less 8, so it is never a small target.
+            <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
+              <AriaButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
+                'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
+                onPress={back.onPress}>
+                <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
+                  shadow-[0_2px_0_rgba(23,23,26,.10)]" aria-hidden="true">
+                  <Glyph name="back" size={22} stroke={2} />
+                </span>
+                <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">
+                  <AnimatePresence initial={false} custom={custom}>
+                    <Leaving key={page ?? heading} {...side} className="block truncate text-[22px] font-semibold
+                      tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
+                  </AnimatePresence>
+                </span>
               </AriaButton>
             </Leaving>
           ) : (
@@ -245,77 +262,95 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, statu
             </Leaving>
           )}
         </AnimatePresence>
-        <h1 id="header-title" tabIndex={-1} className={cx('relative min-w-0 flex-1 text-[22px] font-semibold',
-          'tracking-[-0.01em] whitespace-nowrap outline-none', back ? '' : 'sr-only')}>
-          <AnimatePresence initial={false} custom={custom}>
-            <Leaving key={page ?? heading} {...side} className="block truncate">{heading}</Leaving>
-          </AnimatePresence>
-        </h1>
+        <h1 id="header-title" tabIndex={-1} className="sr-only">{heading}</h1>
       </div>
       <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
         ariaLabel={['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
           ...(svarState === 'ulaest' ? ['nyt svar'] : [])].join(' · ')}
         current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
         small={svarState === 'offline'} onPress={svar.onPress} />
-      <div className="flex items-center justify-end gap-7">
-        {status}
-        <AnimatePresence initial={false}>
-          {alert ? (
-            <motion.span key="alert" {...chip} transition={chipTransition} className="flex">
-              <AriaButton className={cx(KEY, 'h-11 gap-2 rounded-[22px] bg-pv-danger-tint pr-3.5 pl-2.5',
-                'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
-                aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
-                <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
-                  font-extrabold text-white">!</span>
-                <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
-              </AriaButton>
-            </motion.span>
-          ) : null}
-          {timer ? (
-            <motion.span key="timer" {...chip} transition={chipTransition} className="flex">
-              <AriaButton className={cx(KEY, 'h-11 gap-2.5 rounded-[22px] bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
-                aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
-                <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
-                  <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-accent" strokeWidth={3}
-                    strokeLinecap="round" transform="rotate(-90 12 12)"
-                    strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ${ring.toFixed(1)}`} />
-                </svg>
-                <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
-              </AriaButton>
-            </motion.span>
-          ) : null}
-        </AnimatePresence>
-        {weather ? (
-          <div className="flex items-center gap-2.5" data-topbar="weather">
-            {weather.glyph === 'rain' ? <Glyph name="rain" size={28} stroke={1.6} /> : (
-              // The canvas's own bar mark: a sun behind a cloud filled with the bar's colour.
-              <svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
-                strokeLinejoin="round" aria-hidden="true" className="block shrink-0">
-                <circle cx={8} cy={8} r={3} />
-                <path d="M7 19h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 19z" className="fill-pv-bg" />
-              </svg>
-            )}
-            <div className="flex flex-col leading-[1.1]">
-              <span className="text-[19px] font-semibold tabular-nums">{weather.temperature}</span>
-              <span className="text-[15px] text-pv-ink-3">{weather.condition}</span>
+      {/* The right side spans the player column under it (372) in three equal thirds: the running timer (or a
+          fault), the weather (the way to Vejr) and the clock with the date. An empty third keeps its place, so
+          nothing jumps when a chip comes or goes. */}
+      <div className="grid w-[372px] grid-cols-3 items-center justify-self-end" data-topbar="right">
+        <div className="grid min-w-0 justify-start" data-topbar="chip">
+          <AnimatePresence initial={false}>
+            {alert ? (
+              <motion.span key="alert" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
+                <AriaButton className={cx(KEY, 'h-11 gap-1.5 rounded-[22px] bg-pv-danger-tint pr-3 pl-2',
+                  'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
+                  aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
+                  <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
+                    font-extrabold text-white">!</span>
+                  <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
+                </AriaButton>
+              </motion.span>
+            ) : timer ? (
+              <motion.span key="timer" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
+                <AriaButton className={cx(KEY, 'h-11 gap-2 rounded-[22px] bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
+                  aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
+                  <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
+                    <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-accent" strokeWidth={3}
+                      strokeLinecap="round" transform="rotate(-90 12 12)"
+                      strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
+                        ring.toFixed(1)} />
+                  </svg>
+                  <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
+                </AriaButton>
+              </motion.span>
+            ) : null}
+          </AnimatePresence>
+        </div>
+        <div className="flex min-w-0 justify-center">
+          {weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null}
+        </div>
+        <div className="flex min-w-0 justify-end">
+          {onClock ? (
+            <AriaButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
+              'leading-[1.1] whitespace-nowrap')}
+              aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
+              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <span className="text-[15px] text-pv-ink-3">{date}</span>
+            </AriaButton>
+          ) : (
+            <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
+              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <span className="text-[15px] text-pv-ink-3">{date}</span>
             </div>
-          </div>
-        ) : null}
-        {onClock ? (
-          <AriaButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
-            'leading-[1.1] whitespace-nowrap')}
-            aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
-            <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
-            <span className="text-[15px] text-pv-ink-3">{date}</span>
-          </AriaButton>
-        ) : (
-          <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
-            <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
-            <span className="text-[15px] text-pv-ink-3">{date}</span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </nav>
+  );
+}
+
+// The bar's weather: its mark, the temperature and the condition; a key to Vejr when `onPress` is given (the old
+// wall page's shortcut), plain on Vejr itself.
+function TopbarWeather({weather, onPress}: {
+  weather: NonNullable<TopbarProps['weather']>; onPress?: (() => void) | undefined;
+}) {
+  const content = (
+    <>
+      {weather.glyph === 'rain' ? <Glyph name="rain" size={28} stroke={1.6} /> : (
+        // The canvas's own bar mark: a sun behind a cloud filled with the bar's colour.
+        <svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
+          strokeLinejoin="round" aria-hidden="true" className="block shrink-0">
+          <circle cx={8} cy={8} r={3} />
+          <path d="M7 19h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 19z" className="fill-pv-bg" />
+        </svg>
+      )}
+      <span className="flex min-w-0 flex-col text-left leading-[1.1]">
+        <span className="text-[19px] font-semibold tabular-nums">{weather.temperature}</span>
+        <span className="text-[15px] whitespace-nowrap text-pv-ink-3">{weather.condition}</span>
+      </span>
+    </>
+  );
+  if (!onPress) return <div className="flex items-center gap-2" data-topbar="weather">{content}</div>;
+  return (
+    <AriaButton className={cx(pressable, '-m-2 flex items-center gap-2 rounded-pv-s p-2')} data-topbar="weather"
+      data-opens="weather" aria-label={`Vejr: ${weather.temperature}, ${weather.condition}`} onPress={onPress}>
+      {content}
+    </AriaButton>
   );
 }

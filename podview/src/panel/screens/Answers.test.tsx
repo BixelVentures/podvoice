@@ -125,7 +125,7 @@ describe('Svar on the panel', () => {
     expect(view.getByText(/PodVoice svarer ikke lige nu – prøv igen om et minut/)).toBeTruthy();
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     expect(await screen.findByRole('heading', {level: 1, name: 'Køkkenalrum'})).toBeTruthy();
-    expect(screen.getByRole('button', {name: /Lys.*1 af 2 tændt/})).toBeTruthy();
+    expect(screen.getByRole('button', {name: /^Lys, Tændt.*Natlys/})).toBeTruthy();
   });
 
   it('answers already shown stay when the add-on stops', async () => {
@@ -273,7 +273,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(key().getAttribute('data-svar-state')).toBe('hvile');
     const cases: [string, string, string][] = [
       ['listening', 'lytter', 'Lytter…'], ['thinking', 'taenker', 'Tænker…'], ['answering', 'svarer', 'Svarer…'],
-      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'offline', 'Offline'],
+      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'hvile', 'Svar'],
       ['rest', 'hvile', 'Svar'],
     ];
     for (const [value, state, label] of cases) {
@@ -290,7 +290,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     });
   });
 
-  it('without the link to Home Assistant the Svar key says Offline, and its phase comes back with the link', async () => {
+  it('without the link the Svar key says »Forbinder …«, and its phase comes back with the link', async () => {
     mount();
     await screen.findByRole('button', {name: /Timer/});
     phase('answering');
@@ -302,7 +302,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     });
     // G7 #5: the sensor's last phase is not what is true now; the link is.
     expect(key().getAttribute('data-svar-state')).toBe('offline');
-    expect(keyLabel()).toBe('Offline');
+    expect(keyLabel()).toBe('Forbinder til Home Assistant …');
     act(() => {
       fake.setConnected(true);
     });

@@ -1,9 +1,10 @@
 // Lys (the design canvas's A-Lys, Lys-Taendt/Slukket/Ukendt; DECISIONS §8): the home's light rooms with this screen's
 // room first, each a card that a tap chooses and whose switch powers the room; »Sluk alt« / »Gendan lys« for the
-// whole home; the chosen room's scenes, its brightness and its lamps (folded when there are more than two), each lamp
+// whole home; the chosen room's scenes, its brightness and its lamps (folded whenever Lys opens), each lamp
 // with its own switch and slider. Everything is HA's own data (lib/ha/light-rooms.ts): a Hue room group is the room's
 // power and brightness, never a lamp; Hue's scene select says which scene is active. A tap shows the wish at once and
 // HA's next state confirms it; nothing is ever locked, and a drag never switches anything (ui/tap.ts).
+import {useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
@@ -11,6 +12,7 @@ import {lightRooms, roomEntities, roomLights, sceneKey} from '../../lib/ha/light
 import type {LampView, RoomLights} from '../../lib/ha/light-rooms';
 import {brightnessKey, lights, powerKey, rooms as roomCommands} from '../../lib/ha/lights';
 import {transport, useEntities, useLink} from '../../lib/ha/transport';
+import {useShown} from '../../lib/motion/shown';
 import {
   Button, Card, ChoiceTile, DeviceNote, DeviceRow, FoldRow, Hero, Notice, NoticeSlot, SectionLabel, SectionTitle,
   Slider, ToggleCard,
@@ -24,13 +26,13 @@ interface Snapshot {
   level: number | null;
 }
 
-// The page's own memory for this session: the chosen room, each room's lamp fold, and what »Sluk alt« turned off.
+// The page's own memory for this session: the chosen room and what »Sluk alt« turned off. The lamp fold has none: it
+// is closed whenever Lys opens or another room is chosen (owner decision, 27 Nov).
 interface LightSession {
   selected: string | null;
-  folds: Record<string, boolean | undefined>;
   restore: Snapshot[] | null;
 }
-export const useLightSession = create<LightSession>(() => ({selected: null, folds: {}, restore: null}));
+export const useLightSession = create<LightSession>(() => ({selected: null, restore: null}));
 
 const STATUS: Record<RoomLights['state'], string> = {
   taendt: 'Tændt', slukket: 'Slukket', ukendt: 'Status ukendt', tom: 'Ingen lamper',
@@ -104,17 +106,24 @@ function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
 }
 
 function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
-  const fold = useLightSession(state => state.folds[model.id]);
-  const open = fold ?? model.lamps.length <= 2;
+  const [open, setOpen] = useState(false);
+  // Shown again (Lys opened anew while it stayed mounted): the fold starts closed.
+  const shown = useShown();
+  const [wasShown, setWasShown] = useState(shown);
+  if (shown !== wasShown) {
+    setWasShown(shown);
+    if (shown) setOpen(false);
+  }
   const notice = useRoomNotice(model);
   const status = stale || model.state === 'ukendt' ? 'Status ukendt'
-    : `${String(model.lampsOn)} af ${String(model.lampsKnown)} lamper tændt`;
+    : model.lampsKnown ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper tændt` : STATUS[model.state];
   // Canvas Lys-Ukendt: without a current state the scenes and the level wait (dimmed, »—«); the switches stay
   // pressable so a tap can say it was not sent (a lamp HA itself does not know is locked).
   const locked = stale || model.state === 'ukendt';
   return (
     <Card tone="kit" inset="md" id="light-panel" aria-labelledby="light-room-title"
-      className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto">
+      // It grows with its lamps and the screen scrolls (one scroller per screen, the kit's ScrollArea).
+      className="flex flex-[1_0_auto] flex-col gap-6">
       <div className="relative flex shrink-0 items-baseline justify-between gap-4">
         <SectionTitle id="light-room-title">{model.name}</SectionTitle>
         <span className="text-[15px] leading-5 text-pv-ink-3" hidden={!!notice}>{status}</span>
@@ -147,9 +156,7 @@ function RoomPanel({model, stale}: {model: RoomLights; stale: boolean}) {
           roomCommands.brightness(model, value);
         }} />
       <FoldRow title="Lamper" icon="bulb" count={`${String(model.lamps.length)} stk.`} isExpanded={open}
-        onExpandedChange={expanded => {
-          useLightSession.setState(state => ({folds: {...state.folds, [model.id]: expanded}}));
-        }}>
+        onExpandedChange={setOpen}>
         <div className="grid grid-cols-2 gap-x-6">
           {model.lamps.map(lamp => <Lamp key={lamp.entityId} lamp={lamp} stale={stale} />)}
         </div>
