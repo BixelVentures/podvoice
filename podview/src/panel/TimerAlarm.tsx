@@ -33,7 +33,7 @@ const BLOCKED = 'Timeren kan ikke afsluttes herfra lige nu.';
 // The old wall's bell: again every 4 s, for at most 5 minutes from the first ring (timer-notice.js).
 export const BELL_EVERY_MS = 4000;
 export const BELL_MAX_MS = 5 * 60_000;
-export const SOUND_FAILED = 'Lyd kunne ikke afspilles. Timeren er stadig færdig.';
+export const SOUND_FAILED = 'Lyden kunne ikke afspilles.';
 
 // The timers this page saw running (only their end rings the bell), and when each one's bell first rang.
 const seenRunning = new Set<string>();

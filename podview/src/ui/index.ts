@@ -24,7 +24,7 @@ export {Notice, NoticeSlot} from './Notice';
 export type {NoticeLevel, ShownNotice} from './Notice';
 export {Player, mixTone} from './Player';
 export type {IdleRow, PlayerMode, PlayerProps} from './Player';
-export {ScrollArea, ScrollFades, scrollClasses, scrollEdge, useScrollEdges} from './ScrollArea';
+export {SCROLL_GUTTER, ScrollArea, ScrollFades, scrollClasses, scrollEdge, useScrollEdges} from './ScrollArea';
 export type {ScrollAreaProps, ScrollAxis} from './ScrollArea';
 export {canScroll, installScrollGuard, takesMove} from './scroll-guard';
 export {Slider, UNKNOWN_LEVEL} from './Slider';

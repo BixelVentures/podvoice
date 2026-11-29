@@ -24,11 +24,10 @@ import {animate, motion, MotionGlobalConfig, useMotionValue, useReducedMotion} f
 import type {MotionValue} from 'motion/react';
 import type {ReactNode} from 'react';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
-import {cx, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
+import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {useNav} from './nav';
 import type {ScreenId} from './nav';
 
@@ -36,6 +35,9 @@ import type {ScreenId} from './nav';
 // column; one without it (Opskrifter) has all 1132.
 export const WIDTH = 1132;
 export const COLUMN = 736;
+// The scroll indicator's own lane right of the content (owner, 29 Nov): a screen's scroller is this much wider than
+// its content, so the indicator runs in the gap beside the column and never over a card.
+export const GUTTER = SCROLL_GUTTER;
 // A screen out of sight is drawn at opacity .001, never 0: WebKit keeps the pixels of a layer it still draws, so
 // showing it again repaints nothing.
 export const WAITING = 0.001;
@@ -124,9 +126,6 @@ function makeReady(): Ready {
   });
   return ready;
 }
-
-/** Whether each screen is scrolled from its top (the topbar's divider shows while the shown one is). */
-export const useScreenScroll = create<{scrolled: Partial<Record<ScreenId, boolean>>}>(() => ({scrolled: {}}));
 
 // A screen's place and opacity as it moves, for what it draws outside its own layer (the sticky action line hangs
 // in the panel's main area, sticky.ts). Outside the stack (tests, the gallery): null.
@@ -295,10 +294,9 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   const [moving] = useState(() => ({x, opacity}));
   const box = useRef<HTMLDivElement>(null);
   const node = useRef<HTMLDivElement>(null);
-  // The screen is the kit's vertical ScrollArea: its edges fade, and the topbar's divider shows while it is scrolled.
-  const edges = useScrollEdges('y', edge => {
-    useScreenScroll.setState(state => ({scrolled: {...state.scrolled, [id]: edge.includes('start')}}));
-  });
+  // The screen is the kit's vertical ScrollArea: its edges fade, and its hairline shows under the topbar while it is
+  // scrolled (ScrollFades).
+  const edges = useScrollEdges('y');
   const scroller = useCallback((element: HTMLDivElement | null) => {
     node.current = element;
     edges(element);
@@ -447,14 +445,16 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     // The screen's area (the 736 column, or all 1132 without the player): it clips the screen and its surface, so
     // nothing passes over the player column.
     <div ref={box} className="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden"
-      style={{width: wide ? WIDTH : COLUMN, zIndex: z}}>
+      style={{width: (wide ? WIDTH : COLUMN) + GUTTER, zIndex: z}}>
       <motion.div
         ref={scroller}
         // Its own compositing layer at rest too (translateZ), so starting or ending a move never repaints. Opaque, as
-        // a screen covers the one below. It scrolls as the kit's ScrollArea (ui/ScrollArea.tsx), exactly as wide as
-        // the screen's area, so its indicator sits at the column's edge and never under the player.
+        // a screen covers the one below. It scrolls as the kit's ScrollArea (ui/ScrollArea.tsx): it starts right under
+        // the topbar (the 16 px above the content is its own first spacer, so the hairline sits exactly on the bar's
+        // foot) and is GUTTER wider than the content, so its indicator runs in its own lane, never over a card or
+        // under the player.
         className={cx('group/scroll absolute inset-0 flex translate-z-0 flex-col bg-pv-bg will-change-transform',
-          'backface-hidden', scrollClasses('y', {fade: false}))}
+          'backface-hidden', scrollClasses('y', {fade: false, gutter: false}))}
         data-pv-scroll="y"
         data-screen={id}
         data-place={place}
@@ -463,7 +463,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         layoutScroll
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
-        <ScrollFades at="start" />
+        <ScrollFades at="start" divider />
+        <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center'}>{children}</Shown>
         </ScreenMotion>

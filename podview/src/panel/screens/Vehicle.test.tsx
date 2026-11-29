@@ -142,7 +142,7 @@ describe('Bil on HA', () => {
     await user.click(await within(view()).findByRole('button', {name: /^Døre: Ulåst/}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen?'});
     expect(within(dialog).getByText(/Tidligere anmodninger om at låse bilen og låse bilen op/)).toBeTruthy();
-    expect(within(dialog).getByText(/Bekræft, at du vil fortsætte\./)).toBeTruthy();
+    expect(within(dialog).queryByText(/Bekræft, at du vil fortsætte/)).toBeNull();
     await user.click(within(dialog).getByRole('button', {name: 'Lås bilen'}));
     expect(commandCalls().at(-1)?.data).toMatchObject({action: 'lock', acknowledge_prior_unresolved: true});
     await waitFor(() => {

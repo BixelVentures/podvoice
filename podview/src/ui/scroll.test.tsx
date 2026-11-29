@@ -40,6 +40,19 @@ describe('ScrollArea', () => {
     expect(list.className).toContain('overscroll-contain');
   });
 
+  it('a vertical list gives its indicator its own lane beside the content (owner, 29 Nov); a row never does', () => {
+    render(<>
+      <ScrollArea data-testid="list" className="flex flex-col" />
+      <ScrollArea data-testid="padded" gutter={false} className="p-8" />
+      <ScrollArea data-testid="row" axis="x" bare />
+    </>);
+    // The area reaches 12 px past its slot and pads its content back in: the content keeps its width.
+    expect(screen.getByTestId('list').className).toMatch(/(^| )-mr-3( |$)/);
+    expect(screen.getByTestId('list').className).toMatch(/(^| )pr-3( |$)/);
+    expect(screen.getByTestId('padded').className).not.toMatch(/-mr-3/);
+    expect(screen.getByTestId('row').className).not.toMatch(/-mr-3|pr-3/);
+  });
+
   it('a drag that starts on a row in a list never presses it; a tap does', () => {
     const press = vi.fn();
     render(<ScrollArea><Button onPress={tapOnly(press)}>Række</Button></ScrollArea>);

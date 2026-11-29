@@ -62,7 +62,7 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
       isOpen={isOpen}
       onClose={onClose}
       title="Afspil på"
-      description={playing ? 'Vælg højttaler til radioen.' : 'Radioen starter her, når du vælger en station.'}
+      {...(playing ? {} : {description: 'Gælder næste station.'})}
     >
       <div className="grid gap-pv-s2" role="group" aria-label="Højttalere">
         {(live?.targets ?? []).map(row => {
@@ -77,7 +77,7 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
             : row.entity_id !== null);
           return (
             <SheetRow key={row.id} data-target-id={row.id} name={row.name}
-              detail={row.available ? 'Tilgængelig' : 'Ikke tilgængelig'} {...(status ? {status} : {})}
+              detail={row.available ? '' : 'Ikke tilgængelig'} {...(status ? {status} : {})}
               pending={flying} done={confirmed} chosen={chosen || confirmed}
               isDisabled={!usable || actual}
               onPress={tapOnly(() => {

@@ -1,10 +1,18 @@
-## 2.1.75
+## 2.1.76
 
-- PodView (integrationen PodVoice 0.1.62), Tesla:
+- PodView (integrationen PodVoice 0.1.63), Tesla:
   - »Opdater« er fjernet fra bilens hero, og det samme er »Vækker bilen…«, »Bilen er vågen« og »Bilen vågnede ikke«. Intet i PodView vækker længere bilen af sig selv. Siden viser det, Tesla Fleet i Home Assistant ved fra sin egen opdatering, med alderen (»Opdateret hh.mm«, »Ikke forbundet«). Integrationens vække-handling er også fjernet. Kun en kommando, man selv sender (fx »Lås op«), kan vække bilen, som i Home Assistant.
   - Bagagerum: er tilstanden ukendt (fx lige efter en genindlæsning af Home Assistant), mens bilen er online, står der »Ukendt« med knappen »Åbn«. Integrationen læser bilen én gang. Melder bilen bagagerummet lukket, åbnes det. Melder den det åbent, sendes intet, og der står »Åbent · Bekræftet af bilen«. Ved stadig ingen svar sendes intet, og der står »Bagagerummet åbnede ikke« med »Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.« Før var der ingen knap, og når der stod »Lukket« ud fra den sidst kendte værdi, afviste integrationen trykket.
   - Et ukendt bagagerum kan ikke lukkes herfra, fordi Tesla Fleets luk skifter mellem åben og lukket. Mens bilen sover eller er væk, tilbydes intet for et ukendt bagagerum.
   - Et kendt bagagerum åbnes og lukkes som før, med bekræftelse, »Åbner…/Lukker…« og ✓, når bilen viser det.
+
+## 2.1.75
+
+- PodView (integrationen PodVoice 0.1.62):
+  - Stregen under topbaren, når en side er rullet, ligger nu præcis mellem topbaren og indholdet og er lige så bred som indholdets kolonne. Før lå den 16 px nede og løb hen over afspilleren.
+  - Rullebjælken har sin egen bane ved siden af indholdet på alle sider og lister (også i ark og i Svar) og dækker aldrig tekst, kort eller knapper.
+  - Alle dialoger og ark (Afspil på, Skærm og enhed, Forstyr ikke, Vælg etage, bekræftelser, »Afslut den aktive opskrift?«) åbner nu midt på skærmen og glider let ind. Tryk udenfor, ✕ eller træk ned lukker dem.
+  - Færre forklarende tekster: ark og bekræftelser viser kun det, man har brug for (fx ingen linje under »Afspil på«, »Skærm og enhed« og »Kør til basen?«), og tekniske ord er væk (»Ingen højttaler i rummet« i stedet for »Home Assistant har ingen PodConnect-højttaler i dette område«).
 
 ## 2.1.74
 

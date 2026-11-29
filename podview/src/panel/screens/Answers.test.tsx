@@ -454,7 +454,7 @@ describe('Svar: reading the add-on history', () => {
     expect(answersState({...base, loading: true})?.title).toBe('Henter tidligere svar…');
     expect(answersState({...base, error: 'unknown_room'})?.title).toBe('Tidligere svar er ikke tilgængelige');
     expect(answersState({...base, failure: 'unknown'})?.detail).toBe(
-      'Historikken opdateres, når forbindelsen tillader det.',
+      'Historikken opdateres, når forbindelsen er tilbage.',
     );
     expect(answersState(base)).toBeNull();
   });

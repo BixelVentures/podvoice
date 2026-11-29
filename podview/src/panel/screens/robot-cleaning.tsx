@@ -201,8 +201,7 @@ function PlanPicker({vacuumId, row, live, connected}: {
         }}>
         {shown ?? 'Vælg etage'}
       </Button>
-      <Sheet isOpen={open} title="Vælg etage" description="Robotten viser rummene på den valgte etage."
-        onClose={() => {
+      <Sheet isOpen={open} title="Vælg etage" onClose={() => {
           setOpen(false);
         }}>
         <div className="grid grid-cols-2 gap-3" role="group" aria-label="Etager">
