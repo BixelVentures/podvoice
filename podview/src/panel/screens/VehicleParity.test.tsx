@@ -11,9 +11,11 @@ import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  awayAt, climateLastKnown, eventText, reachable, reportsNow, useVehicleChoice, vehicleHeadline, vehicleStatus,
+  accessShown, awayAt, climateLastKnown, climateNotice, DOOR_WORDS, wishOutcome, eventText, reachable, reportsNow, useVehicleChoice, vehicleHeadline, vehicleStatus,
   vehicleWidgetContent,
 } from './Vehicle';
+import type {Wish} from '../../lib/ha/commands';
+import type {HassEntityState} from '../../lib/ha/hass';
 import type {VehicleRow} from '../../lib/ha/vehicle';
 
 let fake: FakeHass;
@@ -310,5 +312,46 @@ describe('the Tesla widget on Hjem', () => {
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};
     expect(climateLastKnown(online, true, now)).toBe('');
     expect(widget(offline)).toMatchObject({state: 'sidstkendt', prim: '72 %', ctx: 'Ikke forbundet', open: false});
+  });
+});
+
+describe('what the car did not do (the old Bil screen’s vehicleNotDone)', () => {
+  const car: VehicleRow = {deviceId: 'car', name: 'Model Y', status: 'observed', entities: {locked: 'lock.y'},
+    controls: [], fieldObservedAt: {}, connection: {state: 'online'}, data: {locked: true}};
+  const answeredAt = Date.parse('2026-11-29T12:00:00Z');
+  const wish = (phase: Wish['phase']): Wish => ({key: 'vehicle:car:lock', entityId: 'lock.y', phase, seq: 1,
+    reason: 'timeout', answeredAt, value: {action: 'lock', args: {}}});
+  const lock = (state: string, at: number): HassEntityState => ({entity_id: 'lock.y', state, attributes: {},
+    last_changed: new Date(at).toISOString(), last_updated: new Date(at).toISOString()});
+
+  it('a refusal is »did not«; a timeout is unknown unless a fresh observation contradicts it', () => {
+    expect(wishOutcome(wish('rejected'), null, car, true)).toBe('notDone');
+    // No new observation since HA answered: unknown.
+    expect(wishOutcome(wish('unknown'), lock('unlocked', answeredAt - 5000), car, true)).toBe('unknown');
+    // The car reported its lock anew after the answer, still unlocked: it did not lock.
+    expect(wishOutcome(wish('unknown'), lock('unlocked', answeredAt + 5000), car, true)).toBe('notDone');
+    // Not while the car is asleep or HA is away: then it is unknown.
+    expect(wishOutcome(wish('unknown'), lock('unlocked', answeredAt + 5000),
+      {...car, connection: {state: 'asleep'}}, true)).toBe('unknown');
+    expect(wishOutcome(wish('unknown'), lock('unlocked', answeredAt + 5000), car, false)).toBe('unknown');
+    expect(wishOutcome(undefined, null, car, true)).toBeNull();
+  });
+
+  it('the tile says the outcome honestly', () => {
+    const shown = (outcome: 'notDone' | 'unknown') => accessShown({observed: true, wish: wish('unknown'), outcome,
+      done: false, offer: 'Lås', age: '', words: DOOR_WORDS}).detail;
+    expect(shown('unknown')).toBe('Udfald ukendt · kontrollér bilen');
+    expect(shown('notDone')).toBe('Bilen låste ikke');
+  });
+
+  it('Klima: the old texts, the battery beside a refusal, and the ✓ confirmation', () => {
+    const climate: Wish = {...wish('rejected'), key: 'vehicle:car:climate', reason: 'rejected',
+      value: {action: 'climateOn', args: {}}};
+    expect(climateNotice({wish: climate, outcome: 'notDone', done: null, battery: 12})?.title)
+      .toBe('Bilen tændte ikke klimaet · batteri 12 %');
+    expect(climateNotice({wish: {...climate, value: {action: 'temperature', args: {temperature: 21}}},
+      outcome: 'notDone', done: null, battery: null})?.title).toBe('Bilen ændrede ikke temperaturen');
+    expect(climateNotice({wish: undefined, outcome: null, done: {action: 'temperature', args: {temperature: 21.5}},
+      battery: null})).toMatchObject({level: 'ok', title: 'Måltemperaturen er 21,5 °C.'});
   });
 });

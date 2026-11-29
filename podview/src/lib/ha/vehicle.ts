@@ -214,6 +214,8 @@ const ROLE: Record<VehicleAction, string> = {
   // The wake's proof is the car reporting online in the integration's pushed read (the screen settles it).
   wake: 'wake',
 };
+// The car's own entity that shows an action's effect (its role in VehicleRow.entities).
+export const vehicleRole = (action: VehicleAction) => ROLE[action];
 export const actionFamily = (action: VehicleAction) =>
   action === 'wake' ? 'wake' : action === 'rearTrunkToggle' ? 'trunk'
     : action === 'lock' || action === 'unlock' ? 'lock' : 'climate';
