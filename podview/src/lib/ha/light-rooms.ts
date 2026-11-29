@@ -1,7 +1,8 @@
 // Lys by room, as Home Assistant shows it: one model for the Lys page and Hjem's Lys widget. A room is an HA area
 // with lights. A group light (Hue's room: `is_hue_group`; an HA light group: an `entity_id` member list) is the
-// room's own power and brightness, never a lamp: it is left out of the lamp grid and of every count. An unavailable
-// lamp is shown (dimmed, locked) but counts neither as on nor as off. Scenes are the area's `scene.*`; the active one
+// room's own power and brightness, never a lamp: it is left out of the lamp grid and of every count, and its state is
+// the room's (»Tændt« also when the bulbs are unpowered). An unavailable lamp is shown as »Ikke forbundet« (dimmed,
+// locked) but counts neither as on nor as off. Scenes are the area's `scene.*`; the active one
 // is Hue's scene select (its state is the scene's name). Nothing is guessed: a scene without a brightness shows no %.
 // A wish (a tap not yet confirmed by HA) is shown at once over HA's state (commands.ts).
 import type {Room} from './catalog';
@@ -144,9 +145,13 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
     groupWish, detail));
   const lampsKnown = lamps.filter(lamp => lamp.known).length;
   const lampsOn = lamps.filter(lamp => lamp.on).length;
-  const groupKnown = !!group && !UNAVAILABLE.has(group.state);
-  const known = lamps.length ? lampsKnown > 0 : groupKnown;
-  const on = lamps.length ? lampsOn > 0 : pending(groupWish) ? groupWish?.value === true : group?.state === 'on';
+  // The room's own state is its group's when HA knows it (Hue's room group is on while its bulbs are unpowered):
+  // the lamps then only add a lamp switched on that the group has not shown yet. Without a known group the lamps
+  // HA reaches decide.
+  const groupKnown = !!group && (group.state === 'on' || group.state === 'off');
+  const groupOn = pending(groupWish) ? groupWish?.value === true : group?.state === 'on';
+  const known = groupKnown || lampsKnown > 0;
+  const on = groupKnown ? groupOn || lampsOn > 0 : lampsOn > 0;
   const state: RoomState = !lamps.length && !group ? 'tom' : !known ? 'ukendt' : on ? 'taendt' : 'slukket';
   const groupModel = group ? (detail ? lightModel(group) : summary(group)) : null;
   const groupLevelWish = group ? wish(brightnessKey(group.entity_id)) : undefined;
@@ -196,4 +201,25 @@ export function lightRooms(rooms: readonly Room[], ownId: string | null): Room[]
 /** Every entity a room's model reads (lights, scenes, selects). */
 export function roomEntities(room: Room): string[] {
   return [...room.lights, ...(room.scenes ?? []), ...(room.selects ?? [])];
+}
+
+// The longest fact the S widget's context line shows whole (15 px in its 132 px): a longer scene name gives way to
+// the count, never to an ellipsis.
+export const FACT_CHARS = 16;
+
+/** Hjem's Lys widget: ONE fact about this screen's room, never its name (the wall is that room's): the active scene,
+ *  else how many of its lamps are on, else the room's level; off, whether the rest of the home is (»Stue tændt«,
+ *  »2 rum tændt«, »Alt slukket«). Empty when the room's state is unknown. */
+export function roomFact(own: RoomLights, others: readonly RoomLights[]): string {
+  if (own.state === 'ukendt' || own.state === 'tom') return '';
+  if (own.on) {
+    const scene = own.scenes.find(item => item.entityId === own.activeScene)?.name ?? '';
+    if (scene && scene.length <= FACT_CHARS) return scene;
+    if (own.lampsKnown > 0) return `${String(own.lampsOn)} af ${String(own.lamps.length)} tændt`;
+    return own.level === null ? 'Tændt' : `Lysstyrke ${String(own.level)} %`;
+  }
+  const lit = others.filter(room => room.on);
+  if (!lit.length) return 'Alt slukket';
+  const one = lit.length === 1 ? `${lit[0]?.name ?? ''} tændt` : '';
+  return one && one.length <= FACT_CHARS ? one : `${String(lit.length)} rum tændt`;
 }

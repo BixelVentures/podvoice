@@ -34,9 +34,12 @@ function mount(confirmMs = 30) {
 
 const lightCalls = () => fake.calls.filter(call => call.domain === 'light' || call.domain === 'scene');
 
-async function openLights(user: ReturnType<typeof userEvent.setup>) {
+async function openLights(user: ReturnType<typeof userEvent.setup>, {lamps = true} = {}) {
   await user.click(screen.getByRole('button', {name: /^Lys/}));
-  return screen.findByRole('region', {name: 'Køkkenalrum'});
+  const panel = await screen.findByRole('region', {name: 'Køkkenalrum'});
+  // The lamp fold is closed whenever Lys opens (owner decision, 27 Nov); most tests need the lamps.
+  if (lamps) await user.click(within(panel).getByRole('button', {name: /^Lamper/}));
+  return panel;
 }
 
 describe('Lys with Philips Hue', () => {
@@ -44,16 +47,55 @@ describe('Lys with Philips Hue', () => {
     resetNav();
     resetTapGuard();
     commands.store.setState({wishes: {}});
-    useLightSession.setState({selected: null, folds: {}, restore: null});
+    useLightSession.setState({selected: null, restore: null});
   });
 
-  it('Hjem: the room group is no lamp, and »+N« counts the other light rooms', () => {
+  it('Hjem: one fact about the wall’s room, never its name; »+N« counts the other light rooms', () => {
     mount();
-    // Køkkenalrum has two lamps and its Hue group: »1 af 2«, never »… af 3«.
+    // Køkkenalrum's Hue scene select says Natlys: the active scene is the fact.
     const widget = screen.getByRole('button', {name: /^Lys/});
-    expect(widget.getAttribute('aria-label')).toMatch(/^Lys, Tændt, 1 rum mere · 1 af 2 tændt$/);
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · Natlys');
     expect(within(widget).getByText('+1')).toBeTruthy();
-    expect(within(widget).getByText('Køkkenalrum · 50 %')).toBeTruthy();
+    expect(within(widget).queryByText(/Køkkenalrum/)).toBeNull();
+  });
+
+  it('Hjem: without a scene, how many lamps are on (the room group is no lamp: »1 af 2«, never »… af 3«)', () => {
+    mount();
+    act(() => {
+      fake.patch(HUE.kokkenSelect, 'unknown');
+    });
+    const widget = screen.getByRole('button', {name: /^Lys/});
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · 1 af 2 tændt');
+    expect(within(widget).getByText('1 af 2 tændt')).toBeTruthy();
+  });
+
+  it('the room’s state is its Hue group’s: unpowered bulbs are »Ikke forbundet«, the room is »Tændt«', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      fake.patch('light.kokken_loft', 'unavailable');
+      fake.patch('light.kokken_o', 'unavailable');
+      // Hue keeps the room group on (the owner's kitchen, 27 Nov: the group on, both bulbs without power).
+      fake.patch(HUE.kokkenGroup, 'on', {brightness: 255});
+    });
+    const widget = screen.getByRole('button', {name: /^Lys/});
+    expect(widget.getAttribute('aria-label')).toBe('Lys, Tændt, 1 rum mere · Lysstyrke 100 %');
+    const panel = await openLights(user);
+    const card = document.querySelector<HTMLElement>('[data-room-id="kokken"]');
+    expect(card?.textContent).toContain('Tændt');
+    expect(card?.textContent).not.toContain('Status ukendt');
+    expect(within(panel).queryByText('Status ukendt')).toBeNull();
+    expect(within(panel).getAllByText('Ikke forbundet')).toHaveLength(2);
+  });
+
+  it('the lamp fold is closed whenever Lys opens, whatever it was before', async () => {
+    const user = userEvent.setup();
+    mount();
+    const panel = await openLights(user);
+    expect(within(panel).getByRole('button', {name: /^Lamper/}).getAttribute('aria-expanded')).toBe('true');
+    await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+    const again = await openLights(user, {lamps: false});
+    expect(within(again).getByRole('button', {name: /^Lamper/}).getAttribute('aria-expanded')).toBe('false');
   });
 
   it('rooms: this screen’s room first, groups and unplaced lamps never shown as lamps', async () => {
@@ -133,7 +175,7 @@ describe('Lys with Philips Hue', () => {
     if (!stue) throw Error('no Stue card');
     await user.click(within(stue).getByRole('button', {pressed: false}));
     const panel = await screen.findByRole('region', {name: 'Stue'});
-    expect(within(panel).getByText('1 af 1 lamper tændt')).toBeTruthy();
+    expect(within(panel).getByText('1 af 3 lamper tændt')).toBeTruthy();
     expect(within(panel).getByText('3 stk.')).toBeTruthy();
     // Three lamps: the fold starts closed.
     const fold = within(panel).getByRole('button', {name: /Lamper/});

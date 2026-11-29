@@ -174,6 +174,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // 2. Lys: the wish within 100 ms of the tap, HA's state confirms it. The first visit builds Lys (cold mount).
  assert.deepEqual(await mounted(),['home'],'only Hjem is mounted at start');
  await transition('Lys (cold)',panel.getByRole('button',{name:/^Lys/}),false,{hold:true});
+ // The lamp fold is closed whenever Lys opens (owner decision, 27 Nov).
+ await panel.getByRole('button',{name:/^Lamper/,expanded:false}).tap();
  const lamp=panel.getByRole('switch',{name:/Køkkenø/});
  // A finger taps the lamp's row: the label around the switch's (visually hidden) checkbox.
  const row=control=>control.locator('xpath=ancestor::label[1]');
@@ -564,6 +566,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 3b. No swipe back: a drag from the screen column's left edge leaves Lys where it is; »Tilbage« goes back.
  await panel.getByRole('button',{name:/^Lys/}).tap();
+ await panel.getByRole('button',{name:/^Lamper/,expanded:false}).tap();
  await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
  await sleep(700);
  // The drags below start on Lys's scene tiles and lamp rows: a drag is never a press, so nothing is switched.
@@ -596,14 +599,14 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 6. A render error in Lys (a light whose colour modes cannot be read) stays inside Lys.
  await panel.getByRole('button',{name:/^Lys/}).tap();
- await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
+ await panel.getByRole('button',{name:/^Lamper/}).waitFor();
  await page.evaluate(()=>{const modes=['onoff'];modes.some=()=>{throw new Error('journey: unreadable colour modes');};
   window.fakeHass.patch('light.kokken_o',null,{supported_color_modes:modes});});
  await panel.getByText('Skærmen kunne ikke vises').waitFor();
  await panel.getByRole('complementary',{name:'Rummets musik'}).getByRole('button',{name:/Pause|Afspil/}).waitFor();
  await page.evaluate(()=>{window.fakeHass.patch('light.kokken_o',null,{supported_color_modes:['onoff']});});
  await panel.getByRole('button',{name:'Prøv igen'}).tap();
- await panel.getByRole('switch',{name:/Køkkenø/}).waitFor();
+ await panel.getByRole('button',{name:/^Lamper/}).waitFor();
  assert(await page.evaluate(()=>window.fakeHass.ws.some(m=>m.type==='podvoice/panel_report'&&m.kind==='boundary')),
   'the render error reached HA\'s log');
  errors.splice(0,errors.length,...errors.filter(text=>!/journey: unreadable colour modes/.test(text)));

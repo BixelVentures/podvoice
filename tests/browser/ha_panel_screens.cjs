@@ -164,7 +164,8 @@ async function compare(page, actual, expected) {
     await shoot('hjem');
     // Lys.
     await panel.getByRole('button', {name: /^Lys/}).tap();
-    await panel.getByRole('switch', {name: /Køkkenø/}).waitFor();
+    // The lamp fold is closed whenever Lys opens (owner decision, 27 Nov).
+    await panel.locator('[data-screen=lights]').getByRole('button', {name: /^Lamper/, expanded: false}).waitFor();
     await shoot('lys');
     // Lys: Stue (three lamps, two unplugged: the fold starts closed), »Sluk alt« → »Gendan lys«, and no link.
     const lys = panel.locator('[data-screen=lights]');

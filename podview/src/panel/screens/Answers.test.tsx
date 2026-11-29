@@ -125,7 +125,7 @@ describe('Svar on the panel', () => {
     expect(view.getByText(/PodVoice svarer ikke lige nu – prøv igen om et minut/)).toBeTruthy();
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     expect(await screen.findByRole('heading', {level: 1, name: 'Køkkenalrum'})).toBeTruthy();
-    expect(screen.getByRole('button', {name: /Lys.*1 af 2 tændt/})).toBeTruthy();
+    expect(screen.getByRole('button', {name: /^Lys, Tændt.*Natlys/})).toBeTruthy();
   });
 
   it('answers already shown stay when the add-on stops', async () => {

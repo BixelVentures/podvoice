@@ -48,7 +48,7 @@ describe('PodView HA panel', () => {
     // The room's track is the player's; while it plays, Hjem's Musik is the way to today's AI pick.
     expect(screen.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/})).toBeTruthy();
     expect(await screen.findByRole('button', {name: 'Musik, Regnvejr og torsdag aften'})).toBeTruthy();
-    expect(screen.getByRole('button', {name: /Lys.*1 af 2 tændt/})).toBeTruthy();
+    expect(screen.getByRole('button', {name: /^Lys, Tændt.*Natlys/})).toBeTruthy();
     expect(await screen.findByRole('button', {name: /Timer.*Start en timer/})).toBeTruthy();
     // The aside shows the room's own speaker with its HA state.
     expect(screen.getByRole('article', {name: 'Køkkenalrum: Spiller'})).toBeTruthy();
@@ -72,6 +72,7 @@ describe('PodView HA panel', () => {
     const user = userEvent.setup();
     mount();
     await user.click(screen.getByRole('button', {name: /Lys/}));
+    await user.click(await screen.findByRole('button', {name: /^Lamper/}));
     const lamp = await screen.findByRole('switch', {name: 'Tænd Køkkenø'});
     await user.click(lamp);
     expect(screen.getByRole<HTMLInputElement>('switch', {name: 'Sluk Køkkenø'}).checked).toBe(true);
@@ -249,6 +250,7 @@ describe('PodView HA panel', () => {
     const user = userEvent.setup();
     mount();
     await user.click(screen.getByRole('button', {name: /^Lys/}));
+    await user.click(await screen.findByRole('button', {name: /^Lamper/}));
     act(() => {
       fake.setConnected(false);
     });

@@ -4,6 +4,7 @@
 // lights and player, the car, the recipe catalogue, the timer bridge); the room is chosen at the top of the player.
 import type {ReactNode} from 'react';
 import {usePicks} from '../../lib/ha/find-music';
+import {roomFact} from '../../lib/ha/light-rooms';
 import {roomPlayer} from '../../lib/ha/media';
 import {ownMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntities} from '../../lib/ha/transport';
@@ -63,15 +64,16 @@ function WeatherWidget() {
 }
 
 // Lys (K-Widget): this screen's room, from the same model as the Lys page (a Hue room group is not a lamp and counts
-// nowhere); »+N« when other rooms have lights too (one press: it opens Lys with every room).
+// nowhere; its state is the room's). The wall is that room's, so the widget never names it: its context line is one
+// fact about it (lib/ha/light-rooms.ts roomFact). »+N« when other rooms have lights too (one press: it opens Lys with
+// every room).
 function LightWidget() {
   const push = useNav(state => state.push);
-  const {room} = useRoom();
   const {models, own} = useLightRooms(false);
-  const name = room?.name ?? '';
-  const more = models.filter(model => !model.own).length;
+  const others = models.filter(model => !model.own);
   const state = !own ? 'ikkeforbundet' : own.state === 'tom' ? 'ikkeforbundet' : own.state;
   const prim = !models.length ? 'Ikke forbundet' : !own ? 'Ingen lamper i rummet' : STATUS_PRIM[own.state];
+  const fact = own ? roomFact(own, others) : '';
   return (
     <Widget
       id="home-lights"
@@ -79,9 +81,9 @@ function LightWidget() {
       state={state}
       opens="lights"
       prim={prim}
-      more={more}
-      ctx={own?.on && own.level !== null ? `${name} · ${String(own.level)} %` : name}
-      description={own ? `${String(own.lampsOn)} af ${String(own.lampsKnown)} tændt` : ''}
+      more={others.length}
+      ctx={fact}
+      description={fact}
       onPress={() => {
         push('lights');
       }}
