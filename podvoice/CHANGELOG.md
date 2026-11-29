@@ -1,3 +1,11 @@
+## 2.1.57
+
+- PodView (integrationen PodVoice 0.1.44):
+  - Find musik: aktivitetsfliserne er erstattet af tags igen. De står i et dynamisk mønster over cirka to rækker, og listen glider ind lige under det tag, du trykker på.
+  - »Afspil på« er én samlet liste over højttalere.
+  - Afspilleren viser straks den sang, du trykker på, mens den starter.
+  - En start, der ikke lykkes, bliver vist ærligt i stedet for at forsvinde.
+
 ## 2.1.56
 
 - PodView (integrationen PodVoice 0.1.43):
