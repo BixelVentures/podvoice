@@ -1,3 +1,10 @@
+## 2.1.65
+
+- PodView (integrationen PodVoice 0.1.52):
+  - Afspilleren: et tryk på en sang i køen eller i Find musik viser stadig sangen med »Starter afspilning…« med det samme, men nu forsvinder den, så snart højttaleren gør noget andet: spiller, holder pause, stopper eller skifter nummer, også hvis det er appen, væggen eller stemmen, der gjorde det. Før kunne afspilleren hænge på »Nummer i køen · Starter afspilning…« med en grå afspil-knap i op til 30 sekunder. Rummets navn står nu også i afspillerens navn, mens den starter.
+  - Køen: sætter man rummet på pause, lige efter man har trykket på en sang i køen, starter musikken ikke længere igen af sig selv et øjeblik senere. Pausen er det nyeste ønske.
+  - Skærmen ligger stille, når køen rulles, og når man trykker på en sang i den; kun selve listen ruller (ny prøve i panelrejsen).
+
 ## 2.1.64
 
 - PodView (integrationen PodVoice 0.1.51):
