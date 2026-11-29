@@ -1,3 +1,12 @@
+## 2.1.60
+
+- PodView (integrationen PodVoice 0.1.47):
+  - Topbaren: højre side står i tre lige store felter over afspilleren: timeren (eller en robotfejl), vejret og uret. Et tryk på vejret åbner Vejr igen. Hele venstre side (pil og titel) er én stor Tilbage-knap.
+  - Svar-knappen siger ikke længere »Offline«, når rummets stemmeenhed (Voice PE) ikke er forbundet; uden forbindelse til Home Assistant står der »Forbinder til Home Assistant …« i knappen.
+  - Skærmen står midt i rammen både vandret og lodret, så margenen over topbaren er lige så stor som under felterne og afspilleren.
+  - Scroll overalt som på iPad: kanterne toner ud, hvor der er mere, en tynd linje under topbaren, mens man har scrollet, rullebjælken ved kolonnens kant (aldrig bag afspilleren), et tryk vises først efter et øjeblik og aldrig, når fingeren scroller, og siden selv hopper eller genindlæser aldrig.
+  - Lys: rummets tilstand kommer fra Hue-gruppen, så Køkkenalrum står som »Tændt«, også når pærerne er uden strøm (de står som »Ikke forbundet«). »Lamper« er altid lukket, når Lys åbner. Lys-feltet på Hjem viser én oplysning om rummet, fx den aktive scene eller »2 af 3 tændt«, aldrig rummets navn og aldrig afkortet.
+
 ## 2.1.59
 
 - PodView (integrationen PodVoice 0.1.46):
