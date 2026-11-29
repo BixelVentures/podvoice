@@ -2,8 +2,8 @@ import {describe, expect, it} from 'vitest';
 import {readRecipes} from '../../lib/ha/recipes';
 import catalogJson from '../../../../podvoice/gatekeeper/podview_recipes.json';
 import {
-  catalog, factsOf, formatAmount, minutesLabel, nextStep, phaseAt, portionsOf, progressOf, quantityOf, rangeDash,
-  rankCategories, recipeCount, scaledAmount, stepMinutes,
+  catalog, factsLine, factsOf, formatAmount, minutesLabel, nextStep, phaseAt, portionsOf, progressOf, quantityOf, rangeDash,
+  portionLabel, rankCategories, recipeCount, scaledAmount, stepMinutes, timeOf, yieldOf,
 } from './model';
 
 const recipes = readRecipes(catalogJson);
@@ -64,12 +64,44 @@ describe('Opskrifter model', () => {
     expect(formatAmount(1.25, 'l')).toBe('1,3');
   });
 
+  it('gives every recipe the same facts: the yield and ONE short time, only the ones that exist, never cut', () => {
+    // Every recipe in the data: short, long, without a time, without a yield, with »Ingen …«.
+    for (const recipe of recipes) {
+      const facts = factsOf(recipe);
+      expect(facts.length).toBeGreaterThan(0);
+      expect(facts.length).toBeLessThanOrEqual(2);
+      for (const fact of facts) {
+        expect(fact).not.toMatch(/^(ingen|ikke)\b/i);
+        expect(fact).not.toMatch(/\bmin\.|\btimer?\b|…/);
+      }
+    }
+    const make = (fields: Record<string, string>) => ({title: 'x', steps: ['x'], source: {url: 'https://x'},
+      ...fields});
+    // The total first, else the rise, else the cooking, else the baking.
+    expect(timeOf(make({totalTime: '35 min. i alt', baking: 'Ca. 25 min. bagetid'}))).toBe('35 min i alt');
+    expect(timeOf(make({waiting: '2-3 timer hævning', baking: '12-15 min. bagetid'}))).toBe('2–3 t hævning');
+    expect(timeOf(make({waiting: 'Ingen hævetid', baking: '25-30 min. bagetid'}))).toBe('25–30 min bagetid');
+    expect(timeOf(make({cookingTime: '20 minutter'}))).toBe('20 min');
+    expect(timeOf(make({}))).toBeNull();
+    expect(yieldOf(make({portions: 'Ca. 15 stk.'}))).toBe('ca. 15 stk.');
+    expect(yieldOf(make({portions: '4 personer'}))).toBe('4 pers.');
+    expect(yieldOf(make({}))).toBeNull();
+    expect(factsOf(make({baking: 'Ca. 15 min. bagetid'}))).toEqual(['ca. 15 min bagetid']);
+    // A line starts with a capital, wherever its first fact comes from.
+    expect(factsLine(['ca. 15 stk.', '1 t i alt'])).toBe('Ca. 15 stk. · 1 t i alt');
+    expect(factsLine([null, 'hæver natten over'])).toBe('Hæver natten over');
+    expect(factsLine([])).toBe('');
+    expect(portionLabel(4, 'personer')).toBe('4 pers.');
+    expect(portionLabel(20, 'stk.')).toBe('20 stk.');
+  });
+
   it('reads the yield the stepper changes, and leaves a range alone', () => {
-    const yieldOf = (portions: string) => portionsOf({title: 'x', steps: ['x'], portions, source: {url: 'https://x'}});
-    expect(yieldOf('15 stk.')).toEqual({base: 15, unit: 'stk.', step: 5, min: 5, max: 40});
-    expect(yieldOf('4 personer')).toEqual({base: 4, unit: 'personer', step: 1, min: 1, max: 16});
-    expect(yieldOf('Ca. 15 stk.')?.base).toBe(15);
-    expect(yieldOf('8–10 stk.')).toBeNull();
+    const stepperOf = (portions: string) =>
+      portionsOf({title: 'x', steps: ['x'], portions, source: {url: 'https://x'}});
+    expect(stepperOf('15 stk.')).toEqual({base: 15, unit: 'stk.', step: 5, min: 5, max: 40});
+    expect(stepperOf('4 personer')).toEqual({base: 4, unit: 'personer', step: 1, min: 1, max: 16});
+    expect(stepperOf('Ca. 15 stk.')?.base).toBe(15);
+    expect(stepperOf('8–10 stk.')).toBeNull();
   });
 
   it('finds the time a step names for its timer (O3)', () => {

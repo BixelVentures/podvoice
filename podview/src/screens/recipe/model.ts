@@ -39,11 +39,48 @@ export function catalog(recipes: readonly Recipe[], category: string | null): Re
 export const groupsOf = (recipe: Recipe): RecipeGroup[] =>
   recipe.groups ?? [{title: 'Råvarer', lines: recipe.ingredients ?? []}];
 
-// The recipe's times as one line (»15 stk. · 2–3 timer hævning · 12–15 min. bagetid«).
+// ---- Facts: the yield and ONE time, short and normalised (owner, 27 Nov) ------------------------------------------
+// Every recipe shows the same facts in the same order and form: what it yields (»15 stk.«, »4 pers.«) and one time,
+// the total when the source gives one, else the rise (what a day is planned around), else the cooking, else the
+// baking. A field that says there is nothing (»Ingen hævetid«) is not a fact and is never shown.
+
+// »Ingen hævetid«, »Ikke nødvendigt«, »0 min.«: the source saying there is nothing.
+const NOTHING = /^(?:ingen|ikke|intet|0\s*min)\b/i;
+
+// Shorter words for the same thing: »min.« → »min«, »timer«/»time« → »t«, »Ca.« → »ca.«, »personer« → »pers.«.
+function shorten(value: string): string {
+  return rangeDash(value.trim())
+    .replace(/^ca\.?\s*/i, 'ca. ')
+    .replace(/\bmin(?:utter)?\.?(?=\s|$)/gi, 'min')
+    .replace(/(\d)\s*(?:timer|time)\b/gi, '$1 t')
+    .replace(/\bpersoner\b/gi, 'pers.')
+    .replace(/\s+/g, ' ')
+    .replace(/^\p{Lu}(?=\p{Ll})/u, letter => letter.toLocaleLowerCase('da-DK'));
+}
+
+const present = (value: string | undefined): value is string => !!value?.trim() && !NOTHING.test(value.trim());
+
+/** The recipe's yield, short (»15 stk.«, »4 pers.«, »8–10 stk.«, »ca. 15 stk.«), or null when it gives none. */
+export function yieldOf(recipe: Recipe): string | null {
+  return present(recipe.portions) ? shorten(recipe.portions) : null;
+}
+
+/** The recipe's one time, short (»45 min i alt«, »2–3 t hævning«, »12–15 min bagetid«), or null. */
+export function timeOf(recipe: Recipe): string | null {
+  const time = [recipe.totalTime, recipe.waiting, recipe.cookingTime, recipe.baking].find(present);
+  if (!time) return null;
+  return shorten(time);
+}
+
+/** The facts in their fixed order (the yield, then the time); only the ones that exist. */
 export function factsOf(recipe: Recipe): string[] {
-  return [recipe.portions, recipe.totalTime, recipe.cookingTime, recipe.waiting, recipe.baking]
-    .filter((value): value is string => typeof value === 'string')
-    .map(rangeDash);
+  return [yieldOf(recipe), timeOf(recipe)].filter((value): value is string => value !== null);
+}
+
+/** Facts as one line (»15 stk. · 2–3 t hævning«): the line starts with a capital, as any line does. */
+export function factsLine(facts: readonly (string | null)[]): string {
+  const line = facts.filter((value): value is string => !!value).join(' · ');
+  return line.charAt(0).toLocaleUpperCase('da-DK') + line.slice(1);
 }
 
 // The phase title that starts at a step, if the recipe names its phases.
@@ -177,3 +214,6 @@ export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${String(minutes)} min`;
   return `${formatAmount(minutes / 60, 't')} t`;
 }
+
+/** A chosen count with its unit, short, as the locked yield of a recipe in progress reads (»4 pers.«, »15 stk.«). */
+export const portionLabel = (count: number, unit: string) => shorten(`${String(count)} ${unit}`);

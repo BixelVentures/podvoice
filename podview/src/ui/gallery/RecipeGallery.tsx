@@ -5,7 +5,7 @@ import {Button} from '../Button';
 import {SectionTitle} from '../Controls';
 import {
   CheckRow, CoverFlow, PortionStepper, RecipeCard, RecipeHero, RecipeTextKey, ResumeBand, ResumeLine, StepRow,
-  StepTimer,
+  StepTimer, ViewSwitch,
 } from '../Recipe';
 import {StickyLine} from '../Domain';
 import {Card} from '../surfaces';
@@ -31,26 +31,34 @@ export function RecipeGallery() {
   return (
     <section aria-label="Opskrifter" className="flex w-[1132px] flex-col gap-6">
       <div data-gallery="recipe-band" className="flex flex-col gap-4">
-        <ResumeBand title="Burgerboller · trin 2 af 5 · hvile og hævning" action="Fortsæt madlavning"
+        <ResumeBand recipe="Burgerboller" progress="trin 2/5" phase="Hvile og hævning"
           aria-label="Fortsæt Burgerboller, Trin 2 af 5" onPress={noop} />
+        <div className="flex items-center justify-between">
+          <ResumeBand size="line" recipe="Burgerboller" progress="trin 2/5"
+            aria-label="Fortsæt Burgerboller, Trin 2 af 5" onPress={noop} />
+          <ViewSwitch value="udforsk" onChange={noop} />
+        </div>
         <ResumeLine text="Burgerboller er i gang · trin 2 af 5" action="Gå til" aria-label="Gå til Burgerboller"
           onPress={noop} />
       </div>
       <div data-gallery="recipe-cards" className="grid grid-cols-5 gap-4">
-        <RecipeCard title="Burgerboller" meta="15 stk. · 2–3 timer hævning" publisher="Meyers" active
+        <RecipeCard title="Burgerboller" meta="15 stk. · 2–3 t hævning" publisher="Meyers" active
           onPress={noop} />
-        <RecipeCard title="Hjemmelavede müslibarer" meta="Ca. 15 stk. · 1 time i alt" publisher="Frederikke Wærens"
+        <RecipeCard title="Hjemmelavede müslibarer" meta="Ca. 15 stk. · 1 t i alt" publisher="Frederikke Wærens"
           onPress={noop} />
-        <RecipeCard title="Nem chokoladekage i bradepande" meta="1 kage · 120 min."
+        <RecipeCard title="Nem chokoladekage i bradepande" meta="1 stort glas · 20–30 min bagetid"
           publisher="Udviklet i Arlas Inspirationskøkken" onPress={noop} />
-        <RecipeCard title="Kylling i karry" meta="4 personer · 45 min. i alt" onPress={noop} />
+        <RecipeCard title="Kylling i karry" meta="4 pers. · 45 min i alt" onPress={noop} />
       </div>
       <div data-gallery="recipe-hero">
-        <RecipeHero title="Burgerboller" label="Trin 2 af 5 · af Meyers"
-          facts="12–15 min. bagetid · 2–3 timer hævning · bløde sesamboller">
+        <RecipeHero title="Burgerboller" label="5 trin" publisher="Meyers"
+          description="Bløde sesamboller med to æltemetoder og lang hævning." facts="2–3 t hævning"
+          action={(
+            <Button variant="primaer" size={56} icon="play" className="w-full" onPress={noop}>Start opskrift</Button>
+          )}>
           <PortionStepper value={count} unit="stk." min={5} max={40} step={5} onChange={setCount} />
-          <RecipeTextKey onPress={noop}>Nulstil opskrift</RecipeTextKey>
         </RecipeHero>
+        <RecipeTextKey onPress={noop}>Nulstil opskrift</RecipeTextKey>
       </div>
       <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4">
         <div data-gallery="recipe-checks">

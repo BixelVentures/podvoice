@@ -69,8 +69,18 @@ describe('Opskrifter on HA', () => {
       expect(within(catalog).getByText('8 opskrifter')).toBeTruthy();
       const cards = within(within(catalog).getByRole('list', {name: 'Alle opskrifter'})).getAllByRole('button');
       expect(cards).toHaveLength(8);
-      // Title, meta (yield and a time) and the source as the photo's badge.
-      expect(cards[0]?.getAttribute('aria-label')).toBe('Burgerboller, 15 stk. · 2–3 timer hævning, Meyers');
+      // Title, the facts (the yield and ONE short time: the total, else the rise, else the baking) and the source as
+      // the photo's badge; a field that says there is nothing (»Ingen hævetid«) is never a fact.
+      expect(cards.map(item => item.getAttribute('aria-label'))).toEqual([
+        'Burgerboller, 15 stk. · 2–3 t hævning, Meyers',
+        'Chokoladegranola, 1 stort glas · 20–30 min bagetid, Martinys',
+        'Hjemmelavede müslibarer, Ca. 15 stk. · 1 t i alt, Frederikke Wærens',
+        'Koldhævede hytteostboller, 15 stk. · hæver natten over, Frederikke Wærens',
+        'Kylling i karry, 4 pers. · 45 min i alt, Emma Olsen',
+        'Pizzaboller med hytteost, 8–10 stk. · 35 min i alt, Frederikke Wærens',
+        'Protein bagels med hytteost, 4 bagels · 25–30 min bagetid, Louises Madblog',
+        'Scones med hytteost og blåbær, 9 stk. · 30 min i alt, Frederikke Wærens',
+      ]);
       const filters = within(catalog).getByRole('radiogroup', {name: 'Kategori'});
       expect(within(filters).getAllByRole('radio').map(chip => chip.textContent)).toEqual([
         'Alle', 'Brød og bagværk', 'Madpakker', 'Aftensmad', 'Morgenmad',
@@ -90,16 +100,18 @@ describe('Opskrifter on HA', () => {
       const catalog = view('recipes-view');
       await user.click(within(catalog).getByRole('button', {name: 'Udforsk'}));
       const flow = within(catalog).getByRole('group', {name: 'Udforsk opskrifter'});
-      expect(within(catalog).getByText('1 af 8')).toBeTruthy();
+      // No »X af Y« in Udforsk: the dots say where the flow stands.
+      expect(within(catalog).queryByText(/^\d+ af \d+$/)).toBeNull();
+      expect(useRecipeSession.getState().cover).toBe(0);
       expect(within(flow).getByText('Burgerboller')).toBeTruthy();
       expect(within(flow).getByText('Brød og bagværk')).toBeTruthy();
-      // A neighbour is chosen (the flow moves, »X af Y« follows), never opened.
+      // A neighbour is chosen (the flow moves), never opened.
       await user.click(within(flow).getByRole('button', {name: 'Vælg Chokoladegranola', hidden: true}));
-      expect(within(catalog).getByText('2 af 8')).toBeTruthy();
+      expect(useRecipeSession.getState().cover).toBe(1);
       expect(useNav.getState().stack.at(-1)?.screen).toBe('recipes');
       // Arrow keys move it too.
       await user.keyboard('{ArrowRight}');
-      expect(within(catalog).getByText('3 af 8')).toBeTruthy();
+      expect(useRecipeSession.getState().cover).toBe(2);
       await user.keyboard('{ArrowLeft}');
       await user.click(within(flow).getByRole('button', {name: 'Åbn Chokoladegranola'}));
       expect(useNav.getState().stack.at(-1)?.screen).toBe('recipe');
@@ -108,8 +120,8 @@ describe('Opskrifter on HA', () => {
         useNav.getState().back();
       });
       // The flow opens on the cover it stood on; Katalog brings the cards back.
-      expect(within(catalog).getByText('2 af 8')).toBeTruthy();
-      await user.click(within(catalog).getByRole('radio', {name: 'Katalog'}));
+      expect(within(flow).getByRole('button', {name: 'Åbn Chokoladegranola'})).toBeTruthy();
+      await user.click(within(catalog).getByRole('button', {name: 'Katalog'}));
       expect(within(catalog).getByRole('list', {name: 'Alle opskrifter'})).toBeTruthy();
     });
 
@@ -121,22 +133,30 @@ describe('Opskrifter on HA', () => {
       // The recipe's own title in the topbar and the hero.
       expect(topbarTitle()).toBe('Burgerboller');
       expect(within(page).getByRole('heading', {level: 2, name: 'Burgerboller'})).toBeTruthy();
-      expect(within(page).getByText('5 trin · af Meyers')).toBeTruthy();
+      // The hierarchy: the title, the source on the photo, the facts (the time; the yield is the stepper).
+      expect(within(page).getByText('5 trin')).toBeTruthy();
+      expect(within(page).getByText('Meyers')).toBeTruthy();
+      expect(within(page).getByText('2–3 t hævning')).toBeTruthy();
+      expect(within(page).getByRole('group', {name: 'Antal stk.'})).toBeTruthy();
       expect(within(page).getByRole('button', {name: '630 g hvedemel'})).toBeTruthy();
       expect(within(page).getByText('Æltning')).toBeTruthy();
       await user.click(within(page).getByRole('button', {name: 'Start opskrift'}));
-      expect(within(page).getByText('Trin 1 af 5 · af Meyers')).toBeTruthy();
+      expect(within(page).getByText('Trin 1 af 5')).toBeTruthy();
+      // Started, the count is locked: no stepper, only quiet text with the time.
+      expect(within(page).queryByRole('group', {name: 'Antal stk.'})).toBeNull();
+      expect(within(page).getByText('15 stk. · 2–3 t hævning')).toBeTruthy();
+      expect(within(page).queryByRole('button', {name: 'Start opskrift'})).toBeNull();
       expect(page.querySelector('[data-step="1"]')?.getAttribute('data-current')).toBe('true');
       // The circle marks it done (✓, struck through); the next step becomes current.
       await user.click(within(page).getByRole('button', {name: 'Markér trin 1 færdigt'}));
-      expect(within(page).getByText('Trin 2 af 5 · af Meyers')).toBeTruthy();
+      expect(within(page).getByText('Trin 2 af 5')).toBeTruthy();
       expect(within(page).getByRole('button', {name: 'Trin 1 er færdigt'}).getAttribute('aria-pressed')).toBe('true');
       expect(page.querySelector('li[data-step="2"]')?.getAttribute('data-current')).toBe('true');
       // A second tap brings it back; the words are the same press.
       await user.click(within(page).getByRole('button', {name: 'Trin 1 er færdigt'}));
-      expect(within(page).getByText('Trin 1 af 5 · af Meyers')).toBeTruthy();
+      expect(within(page).getByText('Trin 1 af 5')).toBeTruthy();
       await user.click(within(page).getByRole('button', {name: /^Æltning Vælg én metode/}));
-      expect(within(page).getByText('Trin 2 af 5 · af Meyers')).toBeTruthy();
+      expect(within(page).getByText('Trin 2 af 5')).toBeTruthy();
       await user.click(within(page).getByRole('button', {name: '630 g hvedemel'}));
       expect(within(page).getByText('1 af 10 fundet frem')).toBeTruthy();
       act(() => {
@@ -144,7 +164,8 @@ describe('Opskrifter on HA', () => {
       });
       const catalog = within(view('recipes-view'));
       const band = await catalog.findByRole('button', {name: /^Fortsæt Burgerboller, Trin 2 af 5/});
-      expect(band.textContent).toContain('Burgerboller · trin 2 af 5 · hvile og hævning');
+      expect(band.textContent).toContain('I gang · Hvile og hævning');
+      expect(band.textContent).toContain('Fortsæt: Burgerboller · trin 2/5');
       expect(card(/^Burgerboller, i gang/)).toBeTruthy();
       act(() => {
         useNav.getState().home();
@@ -161,6 +182,8 @@ describe('Opskrifter on HA', () => {
       await useRecipeSession.persist.rehydrate();
       mount();
       await user.click(await screen.findByRole('button', {name: /^Opskrift, Burgerboller · Trin 2 af 5/}));
+      // From Hjem the recipe in progress stands on the catalogue: its »Tilbage« goes there, not to Hjem.
+      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'recipes', 'recipe']);
       const again = view('recipe-view');
       expect(within(again).getByRole('button', {name: 'Trin 1 er færdigt'}).getAttribute('aria-pressed'))
         .toBe('true');
@@ -170,7 +193,7 @@ describe('Opskrifter on HA', () => {
       for (const step of [2, 3, 4, 5]) {
         await user.click(within(again).getByRole('button', {name: `Markér trin ${String(step)} færdigt`}));
       }
-      expect(within(again).getByText('Alle trin er gjort · af Meyers')).toBeTruthy();
+      expect(within(again).getByText('Alle trin er gjort')).toBeTruthy();
       await user.click(within(again).getByRole('button', {name: 'Afslut opskrift'}));
       expect(within(again).getByRole('button', {name: 'Start opskrift'})).toBeTruthy();
       act(() => {
@@ -185,7 +208,7 @@ describe('Opskrifter on HA', () => {
     const page = await openBurger(user);
     await user.click(within(page).getByRole('button', {name: 'Markér trin 1 færdigt'}));
     expect(useRecipeSession.getState().session?.id).toBe(BURGER);
-    expect(within(page).getByText('Trin 2 af 5 · af Meyers')).toBeTruthy();
+    expect(within(page).getByText('Trin 2 af 5')).toBeTruthy();
     await user.click(within(page).getByRole('button', {name: 'Nulstil opskrift'}));
     const ask = await screen.findByRole('alertdialog', {name: 'Nulstil opskrift?'});
     await user.click(within(ask).getByRole('button', {name: 'Fortsæt madlavning'}));
@@ -193,14 +216,16 @@ describe('Opskrifter on HA', () => {
     await user.click(within(page).getByRole('button', {name: 'Nulstil opskrift'}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Nulstil'}));
     expect(useRecipeSession.getState().session).toBeNull();
-    expect(within(page).getByText('5 trin · af Meyers')).toBeTruthy();
+    expect(within(page).getByText('5 trin')).toBeTruthy();
+    // Not started, there is nothing to reset.
+    expect(within(page).queryByRole('button', {name: 'Nulstil opskrift'})).toBeNull();
   });
 
   it('O2/O9: the portions scale every amount, survive navigation, and go with Nulstil', async () => {
     const user = userEvent.setup();
     mount();
     const page = await openBurger(user);
-    const portions = within(page).getByRole('group', {name: 'Portioner, stk.'});
+    const portions = within(page).getByRole('group', {name: 'Antal stk.'});
     expect(within(portions).getByText('15')).toBeTruthy();
     await user.click(within(portions).getByRole('button', {name: 'Flere stk.'}));
     expect(within(portions).getByText('20')).toBeTruthy();
@@ -221,6 +246,7 @@ describe('Opskrifter on HA', () => {
     expect(within(view('recipe-view')).getByRole('button', {name: '210 g hvedemel'})).toBeTruthy();
     // Started and reset: the recipe's own yield again.
     await user.click(within(view('recipe-view')).getByRole('button', {name: 'Start opskrift'}));
+    expect(within(view('recipe-view')).getByText('5 stk. · 2–3 t hævning')).toBeTruthy();
     await user.click(within(view('recipe-view')).getByRole('button', {name: 'Nulstil opskrift'}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Nulstil'}));
     expect(within(view('recipe-view')).getByRole('button', {name: '630 g hvedemel'})).toBeTruthy();
@@ -248,7 +274,7 @@ describe('Opskrifter on HA', () => {
     expect(useNav.getState().stack.at(-1)?.screen).toBe('timers');
   });
 
-  it('another recipe in progress is a line with »Gå til«; this one reads until »Start denne i stedet«', async () => {
+  it('another recipe in progress is a line with »Gå til«; its »Start« asks to end the active one first', async () => {
     const user = userEvent.setup();
     mount();
     const page = await openBurger(user);
@@ -267,8 +293,15 @@ describe('Opskrifter on HA', () => {
       useNav.getState().back();
     });
     await user.click(card(/^Chokoladegranola/));
-    await user.click(within(page).getByRole('button', {name: 'Start denne i stedet'}));
+    await user.click(within(page).getByRole('button', {name: 'Start opskrift'}));
+    const ask = await screen.findByRole('alertdialog', {name: 'Afslut den aktive opskrift?'});
+    expect(ask.textContent).toContain('Burgerboller er i gang (trin 1 af 5)');
+    await user.click(within(ask).getByRole('button', {name: 'Behold'}));
+    expect(useRecipeSession.getState().session?.id).toBe(BURGER);
+    await user.click(within(page).getByRole('button', {name: 'Start opskrift'}));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Afslut og start'}));
     expect(useRecipeSession.getState().session?.id).toMatch(/granola/);
+    expect(within(page).queryByText(/er i gang/)).toBeNull();
   });
 
   it('an unavailable add-on says so with a way forward; Prøv igen reads once more', async () => {

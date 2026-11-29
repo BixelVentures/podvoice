@@ -421,53 +421,60 @@ export function SettingRow({label, labelId, main = false, children, hidden}: {
 // A number that rolls: the new value comes in from below when it grows (from above when it shrinks) while the old
 // one leaves the other way, on `quick` with a fade; reduced motion only fades. Never on first paint. Both stand
 // absolutely in the field (no popLayout: its measuring and injected style cost a frame on the wall).
-function RollingValue({value}: {value: string}) {
+function RollingValue({value, text}: {value: number | null; text: string}) {
   const reduced = useReducedMotion() ?? false;
-  const [shown, setShown] = useState({value, up: true});
-  if (shown.value !== value) setShown({value, up: Number(value) >= Number(shown.value)});
+  const [shown, setShown] = useState({text, value, up: true});
+  if (shown.text !== text) {
+    setShown({text, value, up: value === null || shown.value === null || value >= shown.value});
+  }
   const from = reduced ? 0 : shown.up ? 18 : -18;
   return (
     <AnimatePresence initial={false} custom={from}>
-      <motion.span key={value} className="absolute inset-0 block" custom={from}
+      <motion.span key={text} className="absolute inset-0 block" custom={from}
         variants={{enter: (y: number) => ({y, opacity: 0}), shown: {y: 0, opacity: 1},
           leave: (y: number) => ({y: -y, opacity: 0})}}
         initial="enter" animate="shown" exit="leave"
         transition={reduced ? TRANSITION.reduced : {...TRANSITION.quick, opacity: TRANSITION.fade}}>
-        {value}
+        {text}
       </motion.span>
     </AnimatePresence>
   );
 }
 
-/** A-Tesla's temperature: round 48 keys −/+ inside a grey pill around the value in mono. */
-export function Stepper({value, muted = false, onDecrement, onIncrement, decrementLabel, incrementLabel,
-  canDecrement = true, canIncrement = true, isPending = false, tone = 'plain'}: {
-  value: string;
+export interface StepperProps {
+  /** The number; null shows »—«. */
+  value: number | null;
+  /** How the number reads (»21,5°«); the plain number by default. */
+  format?: (value: number) => string;
+  /** Not in effect now (the climate is off): the number greys. */
   muted?: boolean;
   onDecrement: () => void;
   onIncrement: () => void;
   decrementLabel: string;
   incrementLabel: string;
+  /** False at the minimum (or while the control cannot act): the key dims and does not press. */
   canDecrement?: boolean;
   canIncrement?: boolean;
   /** Asked for and on its way: the value pulses until the device shows it. */
   isPending?: boolean;
-  /** `recipe`: A-Opskrift's portions (56 keys in the recipe's key colour, a ringed white field, a 34 px number). */
-  tone?: 'plain' | 'recipe';
-}) {
-  const recipe = tone === 'recipe';
-  const key = cx(pressable, 'rounded-full font-pv-mono font-medium text-pv-ink data-[pressed]:brightness-[.92]',
-    recipe ? 'h-14 bg-pv-recipe-key text-[26px]' : 'size-12 bg-pv-surface text-2xl');
+}
+
+/** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions): round 48 keys on a quiet pill (the ink at
+ *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
+ *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
+export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
+  incrementLabel, canDecrement = true, canIncrement = true, isPending = false}: StepperProps) {
+  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono text-2xl font-medium text-pv-ink',
+    'shadow-pv-edge');
+  const text = value === null ? '—' : format(value);
   return (
-    <div className={cx('grid items-center p-1', recipe
-      ? 'grid-cols-[56px_92px_56px] rounded-[18px] bg-pv-surface shadow-[inset_0_0_0_1px_rgba(122,74,34,.18)]'
-      : 'grid-cols-[48px_92px_48px] rounded-pv-pill bg-pv-bg')}>
+    <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
       <AriaButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
         onPress={tapOnly(onDecrement)}>−</AriaButton>
-      <span aria-live="polite" className={cx('text-center font-pv-mono font-medium tracking-[-0.05em]',
-        recipe ? 'relative block h-10 overflow-hidden text-[34px] leading-10' : 'text-[28px]',
-        muted ? 'text-pv-ink-3' : 'text-pv-ink', isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
-        {recipe ? <RollingValue value={value} /> : value}
+      <span aria-live="polite" className={cx('relative block h-9 overflow-hidden text-center',
+        'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]', muted ? 'text-pv-ink-3' : 'text-pv-ink',
+        isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
+        <RollingValue value={value} text={text} />
       </span>
       <AriaButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}
         onPress={tapOnly(onIncrement)}>+</AriaButton>

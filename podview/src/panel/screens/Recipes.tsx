@@ -12,6 +12,7 @@
 // and reloads (O5); »Afslut opskrift« and »Nulstil opskrift« end the session in the catalogue and on Hjem at once (O7).
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useMemo, useState} from 'react';
+import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {useRecipes} from '../../lib/ha/recipes';
@@ -20,8 +21,8 @@ import {useTimerCommands} from '../../lib/ha/timers';
 import {useLink} from '../../lib/ha/transport';
 import type {Timer} from '../../screens/timer/model';
 import {
-  catalog, categoriesOf, factsOf, groupsOf, minutesLabel, phaseAt, portionsOf, progressOf, quantityOf,
-  rankCategories, recipeCount, recipeId, scaledAmount, stepMinutes,
+  catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, phaseAt, portionLabel, portionsOf, progressOf,
+  quantityOf, rankCategories, recipeCount, recipeId, scaledAmount, stepMinutes, timeOf, yieldOf,
 } from '../../screens/recipe/model';
 import {useRecipeSession} from '../../screens/recipe/session';
 import {currentScreen, useNav} from '../nav';
@@ -31,7 +32,7 @@ import {Notice, wishNotice} from '../ui';
 import {
   Button, Card, CheckRow, cx, CoverFlow, Dialog, PortionStepper, RecipeCard, RecipeHero, RecipeTextKey, ResumeBand,
   ResumeLine, SectionLabel, SectionTitle, Segment, Sheet, SheetBody, SheetChoice, StepRow, StepTimer, StickyLine,
-  Widget,
+  ViewSwitch, Widget,
 } from '../../ui';
 import type {CoverItem, StepState} from '../../ui';
 import {useBridgeTimers} from './Timers';
@@ -73,11 +74,12 @@ function phaseOf(recipe: Recipe, step: number): string | null {
   return null;
 }
 
-// »Burgerboller · trin 2 af 5 · hvile og hævning«.
-function bandTitle(recipe: Recipe, steps: readonly number[]) {
+// Where a recipe in progress stands, short (»trin 2/5«, »alle trin er gjort«), and the phase of its step.
+function standing(recipe: Recipe, steps: readonly number[]) {
   const progress = progressOf(recipe, steps);
-  const phase = progress.label === ALL_DONE ? null : phaseOf(recipe, progress.step - 1);
-  return [recipe.title, lower(progress.label), phase ? lower(phase) : null].filter(Boolean).join(' · ');
+  const allDone = progress.label === ALL_DONE;
+  return {progress, short: allDone ? lower(ALL_DONE) : `trin ${String(progress.step)}/${String(progress.total)}`,
+    phase: allDone ? null : phaseOf(recipe, progress.step - 1)};
 }
 
 // The Home tile: the recipe in progress with its step, else the catalogue's size; hidden while HA has no catalogue.
@@ -104,11 +106,18 @@ export function RecipesTile() {
       onPress={() => {
         if (active) {
           show(recipeId(active));
-          push('recipe');
+          openUnderCatalogue();
         } else push('recipes');
       }}
     />
   );
+}
+
+// The recipe in progress, opened from Hjem, stands on the catalogue: its »Tilbage« goes to the catalogue (with the
+// recipe pinned at its top), and the catalogue's »Tilbage« to Hjem. One move, from Hjem to the recipe.
+function openUnderCatalogue() {
+  useNav.setState(state => ({stack: [state.stack[0] ?? {screen: 'home'}, {screen: 'recipes'}, {screen: 'recipe'}],
+    direction: 1, previous: currentScreen(state), warm: null}));
 }
 
 const NO_STEPS: readonly number[] = [];
@@ -126,12 +135,9 @@ function useOpenRecipe() {
   };
 }
 
-function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}) {
+// The categories: the ones the segment holds beside »Alle«, the rest under »Flere«, and the chosen one.
+function useCategories(recipes: Recipe[]) {
   const category = useRecipeSession(state => state.category);
-  const setCategory = useRecipeSession(state => state.setCategory);
-  const setMode = useRecipeSession(state => state.setMode);
-  const open = useOpenRecipe();
-  const [more, setMore] = useState(false);
   const ranked = rankCategories(recipes);
   // A remembered category the catalogue no longer has shows everything.
   const shown = category !== null && ranked.some(item => item.name === category) ? category : null;
@@ -139,40 +145,21 @@ function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}
   // A category chosen under »Flere« takes the segment's last place while it is chosen.
   const inSegment = shown === null || first.includes(shown) ? first : [...first.slice(0, -1), shown];
   const rest = ranked.filter(item => !inSegment.includes(item.name));
-  const rows = catalog(recipes, shown);
+  return {ranked, shown, inSegment, rest};
+}
+
+function Categories({recipes}: {recipes: Recipe[]}) {
+  const setCategory = useRecipeSession(state => state.setCategory);
+  const [more, setMore] = useState(false);
+  const {ranked, shown, inSegment, rest} = useCategories(recipes);
+  if (ranked.length < 2) return <span />;
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
-        {ranked.length > 1 ? (
-          <Segment aria-label="Kategori" value={shown ?? ALL} onChange={value => {
-            if (value === MORE) setMore(true);
-            else setCategory(value === ALL ? null : value);
-          }} options={[{id: ALL, label: 'Alle'}, ...inSegment.map(name => ({id: name, label: name})),
-            ...(rest.length ? [{id: MORE, label: 'Flere'}] : [])]} />
-        ) : <span />}
-        <div className="flex shrink-0 items-center gap-4">
-          <span className="text-base text-pv-ink-3">{recipeCount(rows.length)}</span>
-          <Button variant="lys" size={44} onPress={() => {
-            setMode('udforsk');
-          }}>Udforsk</Button>
-        </div>
-      </div>
-      {rows.length ? (
-        <ul className="m-0 grid list-none grid-cols-5 gap-4 p-0" aria-label={shown ?? 'Alle opskrifter'}>
-          {rows.map((recipe, index) => {
-            const current = recipe === active;
-            return (
-              <li key={recipeId(recipe)} className="min-w-0">
-                <RecipeCard title={recipe.title} meta={factsOf(recipe).slice(0, 2).join(' · ')} image={imageOf(recipe)}
-                  publisher={recipe.publisher} active={current} eager={index < 10} data-opens="recipe"
-                  data-active={current ? 'true' : undefined} onPress={() => {
-                    open(recipe);
-                  }} />
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      <Segment aria-label="Kategori" value={shown ?? ALL} onChange={value => {
+        if (value === MORE) setMore(true);
+        else setCategory(value === ALL ? null : value);
+      }} options={[{id: ALL, label: 'Alle'}, ...inSegment.map(name => ({id: name, label: name})),
+        ...(rest.length ? [{id: MORE, label: 'Flere'}] : [])]} />
       <Sheet isOpen={more} onClose={() => {
         setMore(false);
       }} title="Flere kategorier">
@@ -188,6 +175,29 @@ function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}
   );
 }
 
+function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}) {
+  const open = useOpenRecipe();
+  const {shown} = useCategories(recipes);
+  const rows = catalog(recipes, shown);
+  if (!rows.length) return null;
+  return (
+    <ul className="m-0 grid list-none grid-cols-5 gap-4 p-0" aria-label={shown ?? 'Alle opskrifter'}>
+      {rows.map((recipe, index) => {
+        const current = recipe === active;
+        return (
+          <li key={recipeId(recipe)} className="min-w-0">
+            <RecipeCard title={recipe.title} meta={factsLine(factsOf(recipe))} image={imageOf(recipe)}
+              publisher={recipe.publisher} active={current} eager={index < 10} data-opens="recipe"
+              data-active={current ? 'true' : undefined} onPress={() => {
+                open(recipe);
+              }} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function Explore({recipes, active, steps}: {recipes: Recipe[]; active: Recipe | null; steps: readonly number[]}) {
   const cover = useRecipeSession(state => state.cover);
   const setCover = useRecipeSession(state => state.setCover);
@@ -198,9 +208,9 @@ function Explore({recipes, active, steps}: {recipes: Recipe[]; active: Recipe | 
     id: recipeId(recipe),
     title: recipe.title,
     kicker: categoriesOf(recipe)[0] ?? '',
-    meta: factsOf(recipe).slice(0, 2).join(' · '),
+    meta: factsLine(factsOf(recipe)),
     image: imageOf(recipe),
-    badge: recipe === active ? `I gang · ${lower(progressOf(recipe, steps).label)}` : null,
+    badge: recipe === active ? `I gang · ${standing(recipe, steps).short}` : null,
   })), [rows, active, steps]);
   return (
     <CoverFlow aria-label="Udforsk opskrifter" items={items} index={Math.max(0, Math.min(rows.length - 1, cover))}
@@ -215,31 +225,39 @@ export function RecipesScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
   const mode = useRecipeSession(state => state.mode);
   const setMode = useRecipeSession(state => state.setMode);
-  const cover = useRecipeSession(state => state.cover);
   const open = useOpenRecipe();
   const reduced = useReducedMotion() ?? false;
+  const {shown} = useCategories(recipes);
   const data = read.data;
   const exploring = mode === 'udforsk' && recipes.length > 0;
   const steps = session?.steps ?? NO_STEPS;
+  const now = active ? standing(active, steps) : null;
+  const resume = (size: 'band' | 'line') => active && now ? (
+    <ResumeBand id="recipe-resume" data-opens="recipe" size={size} recipe={active.title} progress={now.short}
+      phase={now.phase} image={imageOf(active)} aria-label={`Fortsæt ${active.title}, ${now.progress.label}`}
+      onPress={() => {
+        open(active);
+      }} />
+  ) : null;
   return (
     <section id="recipes-view" className={cx('flex flex-[1_0_auto] flex-col pb-2 font-pv text-pv-ink',
       exploring ? 'gap-3' : 'gap-5')} aria-label="Opskrifter">
-      {active && !exploring ? (
-        <ResumeBand id="recipe-resume" data-opens="recipe" title={bandTitle(active, steps)} image={imageOf(active)}
-          action="Fortsæt madlavning" aria-label={`Fortsæt ${active.title}, ${progressOf(active, steps).label}`}
-          onPress={() => {
-            open(active);
-          }} />
-      ) : null}
-      {exploring ? (
-        <div className="flex h-[52px] items-center justify-between">
-          <Segment aria-label="Visning" value="udforsk" onChange={value => {
-            setMode(value);
-          }} options={[{id: 'katalog' as const, label: 'Katalog'}, {id: 'udforsk' as const, label: 'Udforsk'}]} />
-          <span className="text-base font-medium text-pv-ink-3" aria-live="polite">
-            {`${String(Math.min(recipes.length, cover + 1))} af ${String(recipes.length)}`}</span>
+      {recipes.length ? (
+        // One header for both views: what it holds at the left changes with the view, the view key at the right
+        // stands where it stands (Katalog slides in to its left).
+        <div className="flex h-[52px] items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 items-center">
+            {exploring ? resume('line') : <Categories recipes={recipes} />}
+          </div>
+          <div className="flex shrink-0 items-center gap-4">
+            {exploring ? null : (
+              <span className="text-base text-pv-ink-3">{recipeCount(catalog(recipes, shown).length)}</span>
+            )}
+            <ViewSwitch value={exploring ? 'udforsk' : 'katalog'} onChange={setMode} />
+          </div>
         </div>
       ) : null}
+      {exploring ? null : resume('band')}
       {data && !data.ok ? (
         <div className="flex items-center gap-4 text-[17px] text-pv-ink-2" role="status">
           <p className="m-0">{ERROR_TEXT}</p>
@@ -336,8 +354,8 @@ function Ingredients({recipe, factor, scaled, interactive, onTouch}: {recipe: Re
   );
 }
 
-function Steps({recipe, cooking, interactive, onTouch}: {recipe: Recipe; cooking: boolean; interactive: boolean;
-  onTouch: () => void}) {
+function Steps({recipe, cooking, interactive, onTouch, footer}: {recipe: Recipe; cooking: boolean;
+  interactive: boolean; onTouch: () => void; footer?: ReactNode}) {
   const id = recipeId(recipe);
   const done = useRecipeSession(state => (state.session?.id === id ? state.session.steps : null)) ?? [];
   const toggle = useRecipeSession(state => state.toggleStep);
@@ -372,6 +390,7 @@ function Steps({recipe, cooking, interactive, onTouch}: {recipe: Recipe; cooking
         })}
       </ol>
       <Notice text={timers.notice} />
+      {footer ? <div className="mt-1 flex border-t border-pv-ink/7 pt-3">{footer}</div> : null}
     </Card>
   );
 }
@@ -385,7 +404,8 @@ export function RecipeScreen() {
   const setPortions = useRecipeSession(state => state.setPortions);
   const open = useOpenRecipe();
   const back = useNav(state => state.back);
-  const [asking, setAsking] = useState(false);
+  // The one question the page may ask: reset this recipe, or end the other one to start this.
+  const [asking, setAsking] = useState<'reset' | 'replace' | null>(null);
   const recipe = recipes.find(item => recipeId(item) === openId) ?? null;
   const follow = useStickyFollow();
   const {heroRef, past, main} = useStickyHero();
@@ -413,35 +433,35 @@ export function RecipeScreen() {
   const portions = portionsOf(recipe);
   const count = portions ? (chosen ?? portions.base) : null;
   const factor = portions && count ? count / portions.base : 1;
-  const by = recipe.publisher ? `af ${recipe.publisher}` : null;
-  const label = [cooking ? progress.label : `${String(recipe.steps.length)} trin`, by].filter(Boolean).join(' · ');
-  // The yield is the stepper's when it has one; the facts line keeps the times and the description.
-  const facts = [...factsOf(recipe).filter(fact => !portions || fact !== factsOf(recipe)[0]),
-    ...(recipe.description ? [recipe.description] : [])].join(' · ');
+  const label = cooking ? progress.label : `${String(recipe.steps.length)} trin`;
+  // From »Start« on the count is the recipe's: locked, as quiet text with the time (»2–3 t hævning · 15 stk.«).
+  const locked = portions && count ? portionLabel(count, portions.unit) : yieldOf(recipe);
+  const time = timeOf(recipe);
+  const facts = factsLine(cooking || !portions ? [locked, time] : [time]);
   // A recipe not started starts with its first tick; another one in progress keeps this one read-only.
   const interactive = !other;
   const touch = () => {
     if (!cooking) start(id);
   };
-  const reset = (
-    <RecipeTextKey id="recipe-reset" onPress={() => {
-      setAsking(true);
-    }}>Nulstil opskrift</RecipeTextKey>
+  const begin = () => {
+    if (other) setAsking('replace');
+    else start(id);
+  };
+  const startKey = (size: 44 | 56) => (
+    <Button variant="primaer" size={size} icon="play" className={size === 56 ? 'w-full' : ''}
+      onPress={begin}>Start opskrift</Button>
   );
   const finishKey = (size: 44 | 56) => (
-    <Button variant="primaer" size={size} onPress={() => {
+    <Button variant="primaer" size={size} className={size === 56 ? 'w-full' : ''} onPress={() => {
       finish();
     }}>Afslut opskrift</Button>
   );
-  const keys = cooking ? (allDone ? <>{finishKey(56)}{reset}</> : reset) : other ? (
-    <Button variant="kant" size={56} onPress={() => {
-      start(id);
-    }}>Start denne i stedet</Button>
-  ) : (
-    <Button variant="primaer" size={56} icon="play" onPress={() => {
-      start(id);
-    }}>Start opskrift</Button>
-  );
+  const action = cooking ? (allDone ? finishKey(56) : null) : startKey(56);
+  const reset = cooking ? (
+    <RecipeTextKey id="recipe-reset" onPress={() => {
+      setAsking('reset');
+    }}>Nulstil opskrift</RecipeTextKey>
+  ) : null;
   return (
     <section id="recipe-view" className="flex flex-[1_0_auto] flex-col gap-4 pb-8 font-pv text-pv-ink"
       aria-labelledby="recipe-hero-title">
@@ -449,9 +469,8 @@ export function RecipeScreen() {
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-full">
           <StickyLine isShown={past && shown} surface="recipe" dot="recipe" label={`${recipe.title}, opskriften`}
             className="pointer-events-auto" title={recipe.title}
-            sub={[cooking ? progress.label : null, portions && count ? `${String(count)} ${portions.unit}` : null]
-              .filter(Boolean).join(' · ')}
-            primary={cooking ? (allDone ? finishKey(44) : reset) : null} />
+            sub={cooking ? [progress.label, locked].filter(Boolean).join(' · ') : time ?? ''}
+            primary={cooking ? (allDone ? finishKey(44) : null) : startKey(44)} />
         </motion.div>, main) : null}
       {other && session ? (
         <ResumeLine text={`${other.title} er i gang · ${lower(progressOf(other, session.steps).label)}`}
@@ -460,9 +479,9 @@ export function RecipeScreen() {
           }} />
       ) : null}
       <div ref={heroRef}>
-        <RecipeHero id="recipe-hero" title={recipe.title} label={label} facts={facts} image={imageOf(recipe)}
-          keys={keys}>
-          {portions && count ? (
+        <RecipeHero id="recipe-hero" title={recipe.title} label={label} publisher={recipe.publisher}
+          description={recipe.description} facts={facts} image={imageOf(recipe)} action={action}>
+          {portions && count && !cooking ? (
             <PortionStepper value={count} unit={portions.unit} min={portions.min} max={portions.max}
               step={portions.step} onChange={value => {
                 setPortions(id, value);
@@ -473,15 +492,28 @@ export function RecipeScreen() {
       <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4">
         <Ingredients recipe={recipe} factor={factor} scaled={!!portions && count !== portions.base}
           interactive={interactive} onTouch={touch} />
-        <Steps recipe={recipe} cooking={cooking} interactive={interactive} onTouch={touch} />
+        <Steps recipe={recipe} cooking={cooking} interactive={interactive} onTouch={touch} footer={reset} />
       </div>
-      <Dialog isOpen={asking} title="Nulstil opskrift?" description={RESET_TEXT} cancelLabel="Fortsæt madlavning"
-        confirmLabel="Nulstil" confirmVariant="fare" onCancel={() => {
-          setAsking(false);
+      <Dialog isOpen={asking === 'reset'} title="Nulstil opskrift?" description={RESET_TEXT}
+        cancelLabel="Fortsæt madlavning" confirmLabel="Nulstil" confirmVariant="fare" onCancel={() => {
+          setAsking(null);
         }} onConfirm={() => {
-          setAsking(false);
+          setAsking(null);
           finish();
+        }} />
+      <Dialog isOpen={asking === 'replace' && !!other} title="Afslut den aktive opskrift?"
+        description={other && session ? replaceText(other, progressOf(other, session.steps).label, recipe) : ''}
+        cancelLabel="Behold" confirmLabel="Afslut og start" confirmVariant="fare" onCancel={() => {
+          setAsking(null);
+        }} onConfirm={() => {
+          setAsking(null);
+          finish();
+          start(id);
         }} />
     </section>
   );
 }
+
+// »Burgerboller er i gang (trin 2 af 5). Den afsluttes, og dens afkrydsninger ryddes, før Kylling i karry starter.«
+export const replaceText = (other: Recipe, where: string, next: Recipe) =>
+  `${other.title} er i gang (${lower(where)}). Den afsluttes, og dens afkrydsninger ryddes, før ${next.title} starter.`;
