@@ -81,6 +81,9 @@ export interface RobotVehicleFake {
   offers: Map<string, Offer>;
   // How many »Opdater« (wake) commands reached the integration.
   wakes: number;
+  // HA has the dock switches and the DND entities (false: an older HA or a dock without them).
+  dock: boolean;
+  dnd: boolean;
 }
 
 export interface FakeJournal {
@@ -120,6 +123,16 @@ const FLOORS: Record<string, {id: string; name: string}[]> = {
   '1. sal': [{id: 'kontor', name: 'Kontor'}],
 };
 const READY = ['idle', 'docked'];
+// The dock's actions as HA 2026.11's Roborock dock switches, in the canvas order, and the robot's own Forstyr ikke
+// (robot_base.py reads the same from HA).
+const DOCK = {
+  empty: 'switch.qrevo_dock_dust_emptying',
+  wash: 'switch.qrevo_dock_mop_washing',
+  dry: 'switch.qrevo_dock_mop_drying',
+} as const;
+const DND = {enabled: 'switch.qrevo_forstyr_ikke', start: 'time.qrevo_dnd_begin', end: 'time.qrevo_dnd_end'} as const;
+const DOCK_ERROR = 'sensor.qrevo_dock_error';
+const NO_ERROR = ['ok', 'none', 'no_error', '0'];
 const revisionOf = (map: string) => (map === 'Stueplan' ? 'a' : 'b').repeat(64);
 
 // The fake's switches for one createFakeHass (tests take the robot or the car away, or set the integration's answer).
@@ -139,6 +152,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     wakes: 0,
     secondRobot: false,
     secondCar: false,
+    dock: true,
+    dnd: true,
     journal: [
       {
         id: '1'.repeat(32),
@@ -167,6 +182,13 @@ export function installRobotVehicleFake(fake: FakeHass): void {
       entity(SELECTS.mop_intensity, 'moderate', {options: OPTIONS.mop_intensity}, at),
       entity(SELECTS.mop_mode, 'standard', {options: OPTIONS.mop_mode}, at),
       entity(SELECTS.map, 'Stueplan', {options: OPTIONS.map}, at),
+      entity(DOCK.empty, 'off', {}, at),
+      entity(DOCK.wash, 'off', {}, at),
+      entity(DOCK.dry, 'off', {}, at),
+      entity(DOCK_ERROR, 'ok', {}, at),
+      entity(DND.enabled, 'on', {}, at),
+      entity(DND.start, '22:00:00', {}, at),
+      entity(DND.end, '08:00:00', {}, at),
       entity(CAR.locked, 'locked', {friendly_name: 'Model Y Lås'}, at),
       entity(CAR.climate, 'off', {friendly_name: 'Model Y Klima', hvac_modes: ['off', 'heat_cool'],
         supported_features: 1 | 128 | 256, min_temp: 15, max_temp: 28, temperature: 21}, at),
@@ -202,6 +224,20 @@ export function installRobotVehicleFake(fake: FakeHass): void {
   fake.pushOnChange.add('podvoice/robot_subscribe');
   fake.pushOnChange.add('podvoice/vehicle_subscribe');
 
+  // robot_base.py's dock rule: stop what runs, or start one action at rest in the dock without an error.
+  const dockActions = () => {
+    const vacuum = current(VACUUM);
+    if (!state.dock || !vacuum) return [];
+    const roles = Object.keys(DOCK) as (keyof typeof DOCK)[];
+    const running = roles.filter(role => current(DOCK[role])?.state === 'on');
+    if (running.length) return running.map(role => `${role}_stop`);
+    if (vacuum.state !== 'docked' || !NO_ERROR.includes(current(DOCK_ERROR)?.state ?? '')) return [];
+    return roles.filter(role => current(DOCK[role])?.state === 'off').map(role => `${role}_start`);
+  };
+  const clock = (id: string) => {
+    const value = current(id)?.state ?? '';
+    return /^\d\d:\d\d:\d\d$/.test(value) ? value.slice(0, 5) : null;
+  };
   const latestStart = () => [...state.journal].reverse().find(item => item.outcome === 'accepted');
   fake.handle('podvoice.robot_panel_state', () => {
     const vacuum = current(VACUUM);
@@ -241,6 +277,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
               {key: 'cleaning_area', value: 12.5, unit: 'm²', updatedAt: now() - 5, stale: false},
               {key: 'cleaning_time', value: 600, unit: 's', updatedAt: now() - 5, stale: false},
               {key: 'last_clean_end', value: now() - 7200, unit: null, updatedAt: now() - 7200, stale: false},
+              {key: 'dock_error', value: current(DOCK_ERROR)?.state ?? 'ok', unit: null, updatedAt: now() - 60,
+                stale: false},
               // The robot's consumable counters (A-Robot »Vedligehold«).
               {key: 'main_brush_time_left', value: 142, unit: 'h', updatedAt: now() - 60, stale: false},
               {key: 'side_brush_time_left', value: 64, unit: 'h', updatedAt: now() - 60, stale: false},
@@ -253,6 +291,9 @@ export function installRobotVehicleFake(fake: FakeHass): void {
                   ]
                 : []),
             ],
+            dock: state.dock ? Object.entries(DOCK).map(([key, entityId]) => ({key, entityId})) : [],
+            dockActions: dockActions(),
+            ...(state.dnd ? {dnd: DND} : {}),
             // The Roborock cache's job while it works: the newest confirmed start's rooms and repeat.
             ...(['cleaning', 'paused', 'returning'].includes(vacuum.state) && latestStart()
               ? {job: {scope: 'selected', segmentIds: latestStart()?.areaIds.map((_, index) => 16 + index) ?? [],
@@ -276,6 +317,42 @@ export function installRobotVehicleFake(fake: FakeHass): void {
       return {response: {outcome: 'rejected', reason: 'unsupported_action'}};
     effect(VACUUM, next);
     return {response: {outcome: 'accepted'}};
+  });
+
+  fake.handle('podvoice.robot_dock', data => {
+    const vacuum = current(VACUUM);
+    const operation = String(data.operation);
+    const [role, verb] = operation.split('_') as [keyof typeof DOCK, string];
+    if (!state.robot || !vacuum) return {response: {outcome: 'rejected', reason: 'state_unavailable'}};
+    if (vacuum.state !== data.expected_state) return {response: {outcome: 'rejected', reason: 'changed_observation'}};
+    if (!dockActions().includes(operation)) return {response: {outcome: 'rejected', reason: 'unsupported_action'}};
+    effect(DOCK[role], verb === 'start' ? 'on' : 'off');
+    return {response: {outcome: 'accepted'}};
+  });
+
+  fake.handle('podvoice.robot_dnd', data => {
+    const vacuum = current(VACUUM);
+    if (!state.robot || !vacuum || !state.dnd) return {response: {outcome: 'rejected', reason: 'unsupported_setting'}};
+    const enabled = current(DND.enabled)?.state;
+    const applied: string[] = [];
+    if (typeof data.enabled === 'boolean') {
+      if ((enabled === 'on') !== data.expected_enabled)
+        return {response: {outcome: 'rejected', reason: 'changed_observation'}};
+      if ((enabled === 'on') !== data.enabled) {
+        effect(DND.enabled, data.enabled ? 'on' : 'off');
+        applied.push('enabled');
+      }
+    }
+    if (typeof data.start === 'string' && typeof data.end === 'string') {
+      if (clock(DND.start) !== data.expected_start || clock(DND.end) !== data.expected_end)
+        return {response: {outcome: 'rejected', reason: 'changed_observation'}};
+      for (const part of ['start', 'end'] as const) {
+        if (clock(DND[part]) === data[part]) continue;
+        effect(DND[part], `${String(data[part])}:00`);
+        applied.push(part);
+      }
+    }
+    return {response: {outcome: 'accepted', applied}};
   });
 
   // ---- Rooms, settings, recipes and the journal (robot_cleaning.py's rules) ------------------------------------
