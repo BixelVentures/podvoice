@@ -23,9 +23,13 @@ const dayKey = (ms: number) => new Date(ms).toLocaleDateString('sv-SE', {timeZon
  *  går 11.02« or »Opdateret 9. nov. 11.02«, in Copenhagen time: one wording on every screen (G7 #8). */
 export function freshText(at: number, now: number): string | null {
   if (!Number.isFinite(at) || now - at < FRESH_MS) return null;
+  return `Opdateret ${freshWhen(at, now).join(' ')}`;
+}
+
+/** The same time in Copenhagen as [day, clock]: ['', '11.02'] today, ['i går', '11.02'], ['9. nov.', '11.02']. */
+export function freshWhen(at: number, now: number): string[] {
   const time = new Date(at).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit', timeZone: ZONE});
   const day = new Date(at).toLocaleDateString('da-DK', {day: 'numeric', month: 'short', timeZone: ZONE});
-  const when = dayKey(at) === dayKey(now) ? time : dayKey(at) === dayKey(now - 86_400_000) ? `i går ${time}`
-    : `${day} ${time}`;
-  return `Opdateret ${when}`;
+  return dayKey(at) === dayKey(now) ? [time] : dayKey(at) === dayKey(now - 86_400_000) ? ['i går', time]
+    : [day, time];
 }

@@ -258,7 +258,7 @@ describe('Bil on HA', () => {
   it('the Home tile line is the status and the battery', async () => {
     mount(undefined, <VehicleTile />);
     await waitFor(() => {
-      expect(document.getElementById('home-vehicle')?.textContent).toContain('71 %Låst · I dvale');
+      expect(document.getElementById('home-vehicle')?.textContent).toContain('71 %Parkeret · I dvale');
     });
   });
 });

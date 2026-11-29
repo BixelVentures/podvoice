@@ -90,6 +90,17 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             for entity_id in car.entities.values()
         }
 
+    # (status entity, its live last_changed) -> the recorded start of its »off« run: asked once per change.
+    since_seen: dict[tuple, float | None] = {}
+
+    async def _since(car, live_since) -> float | None:
+        key = (car.entities.get("status"), live_since)
+        if key not in since_seen:
+            if len(since_seen) > 16:
+                since_seen.clear()
+            since_seen[key] = await vehicle_control.connection_since(hass, car, "off")
+        return since_seen[key]
+
     async def vehicle_read() -> dict:
         cars = []
         for car in vehicle_control.discover(hass):
@@ -99,10 +110,17 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
                 row = vehicle_control.read(hass, car, car_risk)
                 # After an HA restart while the car sleeps its entities stay unknown until it reports again: the
                 # recorder's last known values stand in, as stale (»Opdateret hh.mm«), not »Status ukendt«.
+                recorded = None
                 if vehicle_control.needs_last_known(row):
-                    recorded = await vehicle_control.last_known(hass, car)
-                    if recorded:
-                        row = vehicle_control.read(hass, car, car_risk, recorded)
+                    recorded = await vehicle_control.last_known(hass, car) or None
+                # An asleep or offline car is dated by when HA's recorder saw its status turn »off«: the live
+                # sensor's own change is newer after an HA restart or a Tesla Fleet reload.
+                since = None
+                state = (row.get("connection") or {}).get("state")
+                if state in ("asleep", "offline"):
+                    since = await _since(car, row["connection"].get("since"))
+                if recorded or since is not None:
+                    row = vehicle_control.read(hass, car, car_risk, recorded, since)
                 cars.append(row)
             except (ValueError, TypeError, AttributeError, KeyError, OSError):
                 _LOGGER.debug("PodView vehicle read unavailable", exc_info=True)

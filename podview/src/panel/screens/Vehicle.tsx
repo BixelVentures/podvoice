@@ -30,8 +30,8 @@ import type {
   PendingConfirmation, VehicleAction, VehicleArgs, VehicleData, VehicleHistory, VehicleRow,
 } from '../../lib/ha/vehicle';
 import {
-  ActionTile, Button, Dialog, EventRow, Fresh, freshText, Hero, HeroBig, HeroCar, HeroMetrics, Notice, SectionTitle,
-  Segment, StatusHero, Stepper, StickyLine, SwitchKey, Widget,
+  ActionTile, Button, Dialog, EventRow, Fresh, freshText, freshWhen, Hero, HeroBig, HeroCar, HeroMetrics, Notice,
+  SectionTitle, Segment, StatusHero, Stepper, StickyLine, SwitchKey, Widget,
 } from '../../ui';
 import type {ActionTone, CarTone, GlyphName, ShownNotice, WidgetState} from '../../ui';
 import {useNav} from '../nav';
@@ -57,22 +57,68 @@ export const TEMPERATURE_SETTLE_MS = 700;
 const da = (value: number, digits = 1) => value.toLocaleString('da-DK', {maximumFractionDigits: digits});
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
-// The old live status line (vehicle-model.js vehicleStatus, ha-home-observation.js vehicleChargeStatus): what the
-// charge says, else the lock, then Tesla's own sleep beside it (»Låst · I dvale siden 09.44«); offline is not sleep.
+// The recorded charge changes in the old words (Seneste hændelser).
 const CHARGE_STATUS: Record<string, string> = {
   charging: 'Lader',
   starting: 'Starter opladning',
   stopped: 'Tilsluttet · lader ikke',
   complete: 'Opladet',
 };
-export function vehicleStatus(car: VehicleRow, {short = false, now}: {short?: boolean; now: number}): string {
+const DRIVING = new Set(['d', 'r', 'n']);
+
+// The headline, in the Tesla app's order (the owner's ruling, 29 Nov): »Kører« (a gear while online), »Lader«,
+// »Tilsluttet« (the cable in, not charging), »Parkeret« (online or asleep), »Ikke forbundet« (offline: the card
+// shows the last known values with their age). The lock is the Adgang tile's fact and the cable a detail, never this.
+export function vehicleHeadline(car: VehicleRow): string {
   const data = car.data;
   if (car.status === 'unavailable' || !data) return 'Status ukendt';
   if (car.connection?.state === 'offline') return 'Ikke forbundet';
-  const base =
-    CHARGE_STATUS[data.charging?.status ?? ''] ??
-    (data.locked === true ? 'Låst' : data.locked === false ? 'Ulåst' : 'Status ukendt');
-  if (car.connection?.state !== 'asleep') return base;
+  if (car.connection?.state === 'online' && DRIVING.has(data.shiftState ?? '')) return 'Kører';
+  const plug = data.charging?.status;
+  if (plug === 'charging' || plug === 'starting') return 'Lader';
+  if (plug === 'stopped' || plug === 'complete') return 'Tilsluttet';
+  return 'Parkeret';
+}
+
+// The car reports now: HA is linked, the integration's read is current and the car is online. Otherwise every value
+// shown is the last known one, and nothing (the climate above all) reads as live.
+export function reportsNow(car: VehicleRow, connected: boolean): boolean {
+  return connected && car.status === 'observed' && (car.connection ? car.connection.state === 'online' : true);
+}
+
+// Commands can reach the car: not while it is offline (HA cannot wake it) or HA's link is lost. An asleep car is
+// woken by an explicit tap (the dialog says so); nothing wakes it on its own.
+export function reachable(car: VehicleRow, connected: boolean): boolean {
+  return connected && car.status !== 'unavailable' && car.connection?.state !== 'offline';
+}
+
+// The card's one age for a car that is away: since it went offline (the integration dates no value later), else the
+// newest field it last reported.
+export function awayAt(car: VehicleRow, now: number): number | null {
+  const since = car.connection?.since;
+  return typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : lastReported(car, now);
+}
+// »kl. 18.40«, »i går kl. 18.40«, »27. nov. kl. 18.40«.
+const atText = (at: number, now: number) => {
+  const when = freshWhen(at * 1000, now);
+  return [...when.slice(0, -1), `kl. ${when.at(-1) ?? ''}`].join(' ');
+};
+
+// The climate as last known (»Sidst: tændt kl. 18.40«) when the car does not report now; '' when it does.
+export function climateLastKnown(car: VehicleRow, connected: boolean, now: number): string {
+  const status = car.data?.climate?.status;
+  // A sleeping Tesla's climate is off (it only sleeps then): that needs no »Sidst«.
+  if (reportsNow(car, connected) || !status || (status === 'off' && car.connection?.state === 'asleep')) return '';
+  const at = car.fieldObservedAt['climate.status'] ?? awayAt(car, now);
+  const word = status === 'heat_cool' ? 'tændt' : 'slukket';
+  return typeof at === 'number' ? `Sidst: ${word} ${atText(at, now)}` : `Sidst: ${word}`;
+}
+
+// The status line (Hjem widget, the sticky line): the headline, and Tesla's own sleep beside it
+// (»Parkeret · I dvale siden 09.44«); offline is not sleep.
+export function vehicleStatus(car: VehicleRow, {short = false, now}: {short?: boolean; now: number}): string {
+  const base = vehicleHeadline(car);
+  if (base === 'Status ukendt' || car.connection?.state !== 'asleep') return base;
   const since = car.connection.since;
   const when = typeof since === 'number' ? updatedWhen(since * 1000, new Date(now)) : '';
   return [base, short || !when ? 'I dvale' : `I dvale siden ${when}`].join(' · ');
@@ -90,7 +136,7 @@ export function vehicleUpdated(car: VehicleRow, now: Date): string {
   const at = lastReported(car, now.getTime());
   return at === null ? '' : updatedLabel(at * 1000, now);
 }
-function lastReported(car: VehicleRow, now: number): number | null {
+export function lastReported(car: VehicleRow, now: number): number | null {
   const times = [car.observedAt, ...Object.values(car.fieldObservedAt)].filter(
     (at): at is number => typeof at === 'number' && Number.isFinite(at) && at > 0 && at * 1000 <= now + 60_000,
   );
@@ -111,8 +157,10 @@ export function withLiveEntities(car: VehicleRow, states: Record<string, HassEnt
   const climate = data.climate ?? {};
   const lock = live('locked')?.state;
   if (lock === 'locked' || lock === 'unlocked') data.locked = lock === 'locked';
+  // Tesla Fleet's rear cover shows a missing rt as »open«: the live cover counts only where the integration has the
+  // trunk as a fact (vehicle_control.read); otherwise the trunk stays unknown.
   const trunk = live('trunk')?.state;
-  if (trunk === 'open' || trunk === 'closed') data.trunk = trunk;
+  if (car.data.trunk !== undefined && (trunk === 'open' || trunk === 'closed')) data.trunk = trunk;
   const cabin = live('climate');
   if (cabin?.state === 'off' || cabin?.state === 'heat_cool') climate.status = cabin.state;
   const target = cabin?.attributes.temperature;
@@ -153,7 +201,8 @@ function VehicleChoice({cars, shown}: {cars: VehicleRow[]; shown: string}) {
   );
 }
 
-// The Home widget's content (K-Widget tesla, the W-tesla boards), in canvas copy that fits the S widget whole:
+// The Home widget's content (K-Widget tesla, the W-tesla boards), in canvas copy that fits the S widget whole (the
+// status is vehicleStatus: the headline, never the lock; an offline car says »Ikke forbundet« under its last battery):
 // - ikkeforbundet: no known value at all (no data, the integration's row unavailable, or neither a battery level nor
 //   a lock or charge state): »Ikke forbundet« · »Kræver tilslutning«, the grey car, no dot;
 // - sidstkendt: the values are not current (the integration marks them stale, HA's link is lost, or the car is
@@ -179,14 +228,14 @@ export function vehicleWidgetContent(car: VehicleRow, connected: boolean, now: n
   const data = car.data;
   const battery = typeof data?.batteryPercent === 'number' ? Math.max(0, Math.min(100, data.batteryPercent)) : null;
   const offline = car.connection?.state === 'offline';
-  // Offline is said by the state (sidstkendt), not as the status line: the line keeps what the car last said.
-  const status = vehicleStatus(offline ? {...car, connection: {state: 'online'}} : car, {short: true, now});
-  if (!data || car.status === 'unavailable' || (battery === null && status === 'Status ukendt')) {
+  const status = vehicleStatus(car, {short: true, now});
+  const known = battery !== null || data?.locked !== undefined || data?.charging?.status !== undefined;
+  if (!data || car.status === 'unavailable' || !known) {
     return {state: 'ikkeforbundet', ...VEHICLE_OFFLINE, level: 0, open: false};
   }
   const stale = car.status === 'stale' || !connected || offline;
   const state: WidgetState<'tesla'> = stale ? 'sidstkendt' : data.charging?.status === 'charging' ? 'lader'
-    : data.climate?.status === 'heat_cool' ? 'klima' : 'laast';
+    : data.climate?.status === 'heat_cool' && reportsNow(car, connected) ? 'klima' : 'laast';
   const unlocked = data.locked === false;
   const trunk = data.trunk === 'open';
   // The canvas's »Ulåst · bagagerum åbent« is cut in the S widget (172 px, on the canvas too): the unlocked car is
@@ -196,10 +245,10 @@ export function vehicleWidgetContent(car: VehicleRow, connected: boolean, now: n
   const fresh = at === null ? '' : freshText(at * 1000, now) ?? '';
   const level = battery === null ? 0 : battery / 100;
   if (battery === null) {
-    // The status leads (»Ulåst« says the lock itself); under it an open trunk with the dot, else how old it is.
-    return {state, prim: status, ctx: trunk ? 'Bagagerum åbent' : fresh, level, open: trunk};
+    // The status leads; under it what is open with the dot, else how old it is.
+    return {state, prim: status, ctx: openText || fresh, level, open: !!openText};
   }
-  const ctx = openText || (stale ? fresh || status : status);
+  const ctx = openText || (offline ? status : stale ? fresh || status : status);
   return {state, prim: `${String(Math.round(battery))} %`, ctx, level, open: !!openText};
 }
 
@@ -364,7 +413,7 @@ function DoorTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   return (
     <ActionTile label="Døre" value={value} hint={hint} icon={icon} tone={tone} height={196}
       data-vehicle-action={action ?? undefined}
-      isDisabled={!action || !connected || car.status === 'unavailable'}
+      isDisabled={!action || !reachable(car, connected)}
       onPress={() => {
         // Locking is safe and goes at once; unlocking comes back as the integration's confirmation (the dialog).
         if (action) send({car, action});
@@ -397,7 +446,7 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   return (
     <ActionTile label="Bagagerum" value={value} hint={hint} icon={trunk === 'open' ? 'trunkOpen' : 'trunk'} tone={tone}
       height={196} data-vehicle-action={can ? 'rearTrunkToggle' : undefined}
-      isDisabled={!can || !connected || car.status === 'unavailable'}
+      isDisabled={!can || !reachable(car, connected)}
       onPress={() => {
         send({car, action: 'rearTrunkToggle', args: {direction: trunk === 'closed' ? 'open' : 'close'}});
       }} />
@@ -437,8 +486,11 @@ function Climate({car, connected}: {car: VehicleRow; connected: boolean}) {
   const climate = car.data?.climate ?? {};
   const wish = useFamilyWish(car, 'climateOn');
   const can = (action: VehicleAction) => car.controls.includes(action);
-  const on = climate.status === 'heat_cool';
-  const enabled = connected && car.status !== 'unavailable';
+  const now = useNow();
+  // Only a car that reports now has its climate on: a value from before it went away is »Sidst: tændt kl. 18.40«.
+  const lastKnown = climateLastKnown(car, connected, now);
+  const on = climate.status === 'heat_cool' && !lastKnown;
+  const enabled = reachable(car, connected);
   const range = car.temperatureRange;
   const target = climate.targetTemperatureC;
   const driverId = useId();
@@ -483,8 +535,8 @@ function Climate({car, connected}: {car: VehicleRow; connected: boolean}) {
   const low = car.status === 'observed' && typeof battery === 'number' && battery < LOW_BATTERY_PERCENT;
   const switching = pendingAction === 'climateOn' || pendingAction === 'climateOff';
   const label = switching ? (pendingAction === 'climateOn' ? 'Tænder…' : 'Slukker…')
-    : on ? `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`
-      : climate.status === 'off' ? 'Slukket' : 'Ukendt';
+    : lastKnown || (on ? `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`
+      : climate.status === 'off' ? 'Slukket' : 'Ukendt');
   const notice = familyNotice(wish);
   // Temperature, seats and defrost need the climate on (the integration refuses them otherwise).
   const dependent = enabled && on;
@@ -630,7 +682,7 @@ function carLook(car: VehicleRow, connected: boolean): Look {
   const data = car.data;
   if (!data || car.status !== 'observed' || !connected || car.connection?.state === 'offline') return 'ukendt';
   if (data.charging?.status === 'charging') return 'lader';
-  if (data.climate?.status === 'heat_cool') return 'klima';
+  if (data.climate?.status === 'heat_cool' && reportsNow(car, connected)) return 'klima';
   return 'parkeret';
 }
 
@@ -646,21 +698,23 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
   const battery = typeof data.batteryPercent === 'number' ? Math.max(0, Math.min(100, data.batteryPercent)) : null;
   const climate = data.climate ?? {};
   const plug = data.charging?.status;
-  const eyebrow = look === 'ukendt' ? (car.modelName ?? car.name)
-    : plug === 'disconnected' ? 'Ikke tilsluttet' : plug ? 'Tilsluttet' : (car.modelName ?? car.name);
+  // The cable is a detail (the eyebrow), never the headline.
+  const eyebrow = look !== 'ukendt' && plug === 'disconnected' ? 'Ikke tilsluttet' : (car.modelName ?? car.name);
   const range = typeof data.rangeKm === 'number' ? `${da(data.rangeKm, 0)} km rækkevidde` : '';
   const cabin = typeof climate.temperatureC === 'number' ? `kabine ${da(climate.temperatureC)}°` : '';
   const asleep = car.connection?.state === 'asleep' ? vehicleStatus(car, {now}).split(' · ').slice(1).join(' · ') : '';
   const lock = data.locked === true ? 'Låst' : data.locked === false ? 'Ulåst' : 'Status ukendt';
-  const title = look === 'lader' ? 'Lader' : look === 'klima' ? 'Klimaet kører' : look === 'parkeret' ? 'Parkeret'
-    // Last known (sidstkendt): the lock the car last reported, with K-Fresh's age in the corner; »Ikke forbundet«
-    // only for an offline car with no known lock.
-    : car.connection?.state === 'offline' && data.locked === undefined ? 'Ikke forbundet' : lock;
+  // The Tesla app's headline; an offline car is »Ikke forbundet« over its last known values and their one age.
+  const title = vehicleHeadline(car);
+  const climateKnown = climateLastKnown(car, connected, now);
   const sub = look === 'klima' && typeof climate.targetTemperatureC === 'number'
     ? `Varmer kabinen til ${da(climate.targetTemperatureC)} °C`
     : [range, look === 'ukendt' ? cabin : asleep].filter(Boolean).join(' · ');
-  const at = lastReported(car, now);
-  const fresh = at === null ? null : freshText(at * 1000, now);
+  const offline = car.connection?.state === 'offline';
+  const at = offline ? awayAt(car, now) : lastReported(car, now);
+  // Offline: the card's one age always shows (since the car went away); else K-Fresh's, after 30 minutes.
+  const fresh = at === null ? null : offline ? `Opdateret ${freshWhen(at * 1000, now).join(' ')}`
+    : freshText(at * 1000, now);
   const power = typeof data.charging?.powerKw === 'number' ? `${da(data.charging.powerKw)} kW` : null;
   const ends = typeof data.charging?.endsAt === 'number'
     ? new Date(data.charging.endsAt * 1000).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'}) : null;
@@ -668,8 +722,8 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
     ...(ends ? [{value: ends, label: 'forventet færdig'}] : [])]
     : look === 'parkeret' || (look === 'ukendt' && (data.locked !== undefined || climate.status !== undefined))
       ? [{value: lock === 'Status ukendt' ? 'Ukendt' : lock, label: 'adgang'},
-        {value: climate.status === 'off' ? 'Slukket' : climate.status === 'heat_cool' ? 'Tændt' : 'Ukendt',
-          label: 'klima'}]
+        {value: climateKnown || (climate.status === 'off' ? 'Slukket' : climate.status === 'heat_cool' ? 'Tændt'
+          : 'Ukendt'), label: 'klima'}]
       : look === 'klima' ? [...(typeof climate.temperatureC === 'number'
         ? [{value: `${da(climate.temperatureC)} °C`, label: 'inde nu'}] : []),
       ...(typeof climate.targetTemperatureC === 'number'
@@ -733,7 +787,7 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
               : '', typeof car.data?.rangeKm === 'number' ? `${da(car.data.rangeKm, 0)} km` : '']
               .filter(Boolean).join(' · ')}
             primary={door ? (
-              <Button variant="primaer" size={44} busy={waiting(lockWish)} isDisabled={!connected}
+              <Button variant="primaer" size={44} busy={waiting(lockWish)} isDisabled={!reachable(car, connected)}
                 onPress={() => {
                   send({car, action: door});
                 }}>

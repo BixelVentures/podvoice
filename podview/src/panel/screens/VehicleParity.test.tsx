@@ -10,7 +10,10 @@ import {transport} from '../../lib/ha/transport';
 import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
-import {eventText, useVehicleChoice, vehicleStatus, vehicleWidgetContent} from './Vehicle';
+import {
+  awayAt, climateLastKnown, eventText, reachable, reportsNow, useVehicleChoice, vehicleHeadline, vehicleStatus,
+  vehicleWidgetContent,
+} from './Vehicle';
 import type {VehicleRow} from '../../lib/ha/vehicle';
 
 let fake: FakeHass;
@@ -64,6 +67,32 @@ describe('Tesla on HA: the hero, history and several cars', () => {
       expect(document.querySelector('[data-kind=tesla]')?.textContent).toMatch(/Opdateret \d\d\.\d\d/);
     });
     expect(document.querySelector('[data-kind=tesla]')?.textContent).not.toMatch(/Ikke opdateret/);
+  });
+
+  it('an offline car is »Ikke forbundet« over its last known values: one age, no live climate, controls off',
+    async () => {
+    mount(fake => {
+      fake.patch('sensor.model_y_fleet_status', 'offline');
+      fake.patch('climate.model_y_climate', 'heat_cool');
+      // Tesla Fleet's null-rendered rear cover: no fact, so never »Bagagerum åbent«.
+      fake.patch('cover.model_y_trunk', 'open');
+    });
+    const section = await hero();
+    await waitFor(() => {
+      expect(within(section).getByRole('heading', {name: 'Ikke forbundet'})).toBeTruthy();
+    });
+    expect(section.textContent).toMatch(/Opdateret (i går )?\d\d\.\d\d/);
+    expect(section.textContent).toContain('71');
+    expect(view().textContent).not.toContain('Bagagerum åbent');
+    expect(within(view()).getByRole('button', {name: /^Bagagerum: Ukendt/})).toBeTruthy();
+    const climate = within(view()).getByRole('region', {name: 'Klima'});
+    expect(climate.textContent).toMatch(/Sidst: tændt (i går )?kl\. \d\d\.\d\d/);
+    expect(climate.textContent).not.toContain('Tændt ·');
+    const toggle = within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(true);
+    expect(within(view()).getByRole('button', {name: /^Døre: Låst/}).hasAttribute('disabled')).toBe(true);
+    expect(section.getAttribute('data-car-tone')).toBe('unknown');
   });
 
   it('draws the dot car filled to the battery level, in the parked tone, with the model', async () => {
@@ -157,7 +186,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
 });
 
 describe('the rules the screen shows', () => {
-  it('the status is the old live line', () => {
+  it('the status is the Tesla app’s headline, with Tesla’s own sleep beside it; never the lock', () => {
     const car = {
       deviceId: 'car',
       name: 'Model Y',
@@ -169,13 +198,13 @@ describe('the rules the screen shows', () => {
     };
     const since = new Date(2026, 10, 23, 9, 44).getTime() / 1000;
     const now = new Date(2026, 10, 23, 12, 0).getTime();
-    expect(vehicleStatus({...car, connection: {state: 'online'}}, {now})).toBe('Låst');
+    expect(vehicleStatus({...car, connection: {state: 'online'}}, {now})).toBe('Parkeret');
     expect(vehicleStatus({...car, connection: {state: 'offline'}}, {now})).toBe('Ikke forbundet');
-    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now})).toBe('Låst · I dvale siden 09.44');
-    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now, short: true})).toBe('Låst · I dvale');
-    expect(vehicleStatus({...car, data: {locked: true, charging: {status: 'stopped'}}}, {now})).toBe(
-      'Tilsluttet · lader ikke',
-    );
+    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now})).toBe(
+      'Parkeret · I dvale siden 09.44');
+    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now, short: true})).toBe(
+      'Parkeret · I dvale');
+    expect(vehicleStatus({...car, data: {locked: true, charging: {status: 'stopped'}}}, {now})).toBe('Tilsluttet');
     expect(eventText('trunk', 'open')).toBe('Bagagerum · Åbent');
     expect(eventText('charging', 'disconnected')).toBe('');
   });
@@ -212,30 +241,74 @@ describe('the Tesla widget on Hjem', () => {
     expect(widget({...stale, data: {locked: false, trunk: 'open', batteryPercent: 81}})).toMatchObject({
       state: 'sidstkendt', prim: '81 %', ctx: 'Ulåst', open: true});
     expect(widget(stale)).toMatchObject({state: 'sidstkendt', prim: '81 %', ctx: 'Opdateret 09.00', open: false});
-    // An offline car with known values is sidstkendt too, never »Ikke forbundet«.
-    expect(widget({connection: {state: 'offline'}})).toMatchObject({state: 'sidstkendt', prim: '81 %', ctx: 'Låst'});
+    // An offline car with known values is sidstkendt: its last battery, and that it is not connected.
+    expect(widget({connection: {state: 'offline'}})).toMatchObject({state: 'sidstkendt', prim: '81 %',
+      ctx: 'Ikke forbundet'});
     // After an HA restart while the car sleeps: the recorder's last known values, marked stale with their time.
     expect(widget({status: 'stale', observedAt: (now - 5 * 3_600_000) / 1000,
       connection: {state: 'asleep', since: (now - 5 * 3_600_000) / 1000},
       data: {batteryPercent: 37, locked: true, climate: {status: 'off'}}})).toMatchObject({state: 'sidstkendt',
       prim: '37 %', ctx: 'Opdateret 07.00', open: false});
     // HA's link lost: the last known values, under them the status.
-    expect(widget({}, false)).toMatchObject({state: 'sidstkendt', prim: '81 %', ctx: 'Låst', open: false});
+    expect(widget({}, false)).toMatchObject({state: 'sidstkendt', prim: '81 %', ctx: 'Parkeret', open: false});
   });
 
   it('live states: the battery and the car’s own status; an open trunk is said beside the dot', () => {
-    expect(widget({})).toMatchObject({state: 'laast', prim: '81 %', ctx: 'Låst', open: false});
+    expect(widget({})).toMatchObject({state: 'laast', prim: '81 %', ctx: 'Parkeret', open: false});
     expect(widget({data: {locked: true, batteryPercent: 81, charging: {status: 'charging'}}})).toMatchObject({
       state: 'lader', ctx: 'Lader'});
     expect(widget({data: {locked: true, batteryPercent: 81, climate: {status: 'heat_cool'}}})).toMatchObject({
-      state: 'klima', ctx: 'Låst'});
+      state: 'klima', ctx: 'Parkeret'});
     expect(widget({data: {locked: true, trunk: 'open', batteryPercent: 81}})).toMatchObject({
       ctx: 'Bagagerum åbent', open: true});
   });
 
   it('without a battery level the status leads, and a dot comes only with words', () => {
-    expect(widget({data: {locked: false}})).toMatchObject({prim: 'Ulåst', ctx: '', open: false});
-    expect(widget({data: {locked: true, trunk: 'open'}})).toMatchObject({prim: 'Låst', ctx: 'Bagagerum åbent',
+    expect(widget({data: {locked: false}})).toMatchObject({prim: 'Parkeret', ctx: 'Ulåst', open: true});
+    expect(widget({data: {locked: true, trunk: 'open'}})).toMatchObject({prim: 'Parkeret', ctx: 'Bagagerum åbent',
       open: true});
+  });
+
+  it('the headline follows the Tesla app: Kører, Lader, Tilsluttet, Parkeret, Ikke forbundet', () => {
+    const data = {locked: true, batteryPercent: 72};
+    const car = (patch: Partial<VehicleRow>) => ({...base, ...patch});
+    expect(vehicleHeadline(car({data: {...data, shiftState: 'd', charging: {status: 'disconnected'}}}))).toBe('Kører');
+    expect(vehicleHeadline(car({data: {...data, shiftState: 'r'}}))).toBe('Kører');
+    // A gear from a car that is not online is no drive.
+    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data: {...data, shiftState: 'd'}}))).toBe('Parkeret');
+    expect(vehicleHeadline(car({data: {...data, shiftState: 'p', charging: {status: 'charging'}}}))).toBe('Lader');
+    expect(vehicleHeadline(car({data: {...data, charging: {status: 'complete'}}}))).toBe('Tilsluttet');
+    // The cable out is never the headline (at most the hero's eyebrow).
+    expect(vehicleHeadline(car({data: {...data, charging: {status: 'disconnected'}}}))).toBe('Parkeret');
+    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data}))).toBe('Parkeret');
+    // Without the gear role everything else still works.
+    expect(vehicleHeadline(car({data}))).toBe('Parkeret');
+    expect(vehicleHeadline(car({connection: {state: 'offline'}, data: {...data, charging: {status: 'charging'}}})))
+      .toBe('Ikke forbundet');
+    // Charging, the widget's ctx says so beside the battery.
+    expect(widget({data: {...data, charging: {status: 'charging'}}})).toMatchObject({prim: '72 %', ctx: 'Lader'});
+  });
+
+  it('an offline car is last known: one age, and its climate never as on (Green, 29 Nov)', () => {
+    const since = (now - 11 * 3_600_000) / 1000;
+    const climateAt = Date.parse('2026-11-22T18:40:00+01:00') / 1000;
+    const offline: VehicleRow = {...base, status: 'stale', observedAt: since,
+      connection: {state: 'offline', since}, fieldObservedAt: {'climate.status': climateAt, locked: since},
+      data: {locked: true, batteryPercent: 72, charging: {status: 'disconnected'},
+        climate: {status: 'heat_cool', temperatureC: 22}}};
+    expect(awayAt(offline, now)).toBe(since);
+    expect(climateLastKnown(offline, true, now)).toBe('Sidst: tændt i går kl. 18.40');
+    expect(climateLastKnown({...offline, fieldObservedAt: {}}, true, now)).toBe('Sidst: tændt kl. 01.00');
+    expect(reportsNow(offline, true)).toBe(false);
+    expect(reachable(offline, true)).toBe(false);
+    // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
+    const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
+    expect(climateLastKnown(asleep, true, now)).toMatch(/^Sidst: tændt/);
+    expect(climateLastKnown({...asleep, data: {climate: {status: 'off'}}}, true, now)).toBe('');
+    expect(reachable(asleep, true)).toBe(true);
+    // Online it is live: no »Sidst«.
+    const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};
+    expect(climateLastKnown(online, true, now)).toBe('');
+    expect(widget(offline)).toMatchObject({state: 'sidstkendt', prim: '72 %', ctx: 'Ikke forbundet', open: false});
   });
 });
