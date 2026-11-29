@@ -56,7 +56,7 @@ function PhotoAlbumRow() {
   // The album's own last error, unless »Hent nu« just answered (its line says it).
   const error = configured && !outcome ? albumError(data.last_error) : null;
   return (
-    <ListRow tone="line" className="min-h-14 justify-between gap-4 border-pv-ink/7" data-photo-album="">
+    <ListRow tone="line" className="min-h-14 justify-between gap-4 border-b-0" data-photo-album="">
       <span className="flex min-w-0 flex-col">
         <span className="text-[17px] leading-6 font-semibold">Fotoalbum</span>
         {configured ? (
@@ -149,7 +149,7 @@ function Content() {
         </ListRow>
         <PhotoAlbumRow />
       </section>
-      <FoldRow title="Om skærmen" isExpanded={about} onExpandedChange={setAbout}>
+      <FoldRow title="Om skærmen" isExpanded={about} onExpandedChange={setAbout} className="-mt-6">
         {/* The Wi-Fi only when the Companion app reports it (its SSID sensor); never a guessed or empty value. */}
         {wifi !== 'Ikke oplyst' ? (
           <ListRow tone="line" className="min-h-14 justify-between border-pv-ink/7">
