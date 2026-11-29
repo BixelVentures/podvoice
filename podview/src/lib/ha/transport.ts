@@ -25,11 +25,19 @@ export const haKeys = {
 };
 
 export interface Link {
-  // HA's own websocket state; false while the frontend reconnects.
+  // HA's own websocket state; false while the frontend reconnects. A drop shorter than the grace (LINK_GRACE) is not
+  // shown: the screen keeps its live look through a short blink (the old wall page counted »reconnecting« as live).
   connected: boolean;
   // Bumped on every resync, so reads that are not pushed know to read again.
   generation: number;
+  // When the link that was there dropped (Date.now()); null while connected and before the first connection. What the
+  // screen shows was true until then.
+  lostAt: number | null;
 }
+
+// How long a dropped link still shows as connected. A call in that time still says »not sent« honestly (the
+// transport's own `connected()` is never delayed). Tests set it to 0 (src/test/setup.ts).
+export const LINK_GRACE = {ms: 2000};
 
 // Domains whose entities are written into the cache. Screens that read more (the robot's vacuum, the car's sensors)
 // add their domains once at import (watchDomains); a new domain is written from the next `hass` on.
@@ -90,11 +98,36 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
     }
     writeLink(next.connected !== false);
   };
+  let lostAt: number | null = null;
+  let grace: ReturnType<typeof setTimeout> | null = null;
   // Only a real change reaches the cache: every `hass` HA hands over would otherwise notify every link reader.
+  const putLink = (connected: boolean) => {
+    const old = client.getQueryData<Link>(haKeys.link);
+    const at = connected ? null : lostAt;
+    if (old?.connected === connected && old.generation === generation && old.lostAt === at) return;
+    client.setQueryData<Link>(haKeys.link, {connected, generation, lostAt: at});
+  };
   const writeLink = (connected: boolean) => {
     const old = client.getQueryData<Link>(haKeys.link);
-    if (old?.connected === connected && old.generation === generation) return;
-    client.setQueryData<Link>(haKeys.link, {connected, generation});
+    if (connected) {
+      lostAt = null;
+      if (grace !== null) clearTimeout(grace);
+      grace = null;
+      putLink(true);
+      return;
+    }
+    // A link that was there drops: it is shown as lost only after the grace.
+    if (old?.connected && lostAt === null) lostAt = Date.now();
+    if (old?.connected && LINK_GRACE.ms > 0) {
+      grace ??= setTimeout(() => {
+        grace = null;
+        if (hass?.connected === false) putLink(false);
+      }, LINK_GRACE.ms);
+      putLink(true);
+      return;
+    }
+    if (grace !== null) return;
+    putLink(false);
   };
 
   let wasConnected: boolean | null = null;
@@ -173,7 +206,7 @@ export function useCatalog(): Catalog {
 
 export function useLink(): Link {
   const {data} = useQuery({queryKey: haKeys.link, queryFn: neverFetch, enabled: false});
-  return (data as Link | undefined) ?? {connected: false, generation: 0};
+  return (data as Link | undefined) ?? {connected: false, generation: 0, lostAt: null};
 }
 
 export function usePanelConfig(): Record<string, unknown> | null {

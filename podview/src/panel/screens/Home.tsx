@@ -69,7 +69,7 @@ function WeatherWidget() {
 // every room).
 function LightWidget() {
   const push = useNav(state => state.push);
-  const {models, own} = useLightRooms(false);
+  const {models, own, fresh} = useLightRooms(false);
   const others = models.filter(model => !model.own);
   const state = !own ? 'ikkeforbundet' : own.state === 'tom' ? 'ikkeforbundet' : own.state;
   const prim = !models.length ? 'Ikke forbundet' : !own ? 'Ingen lamper i rummet' : STATUS_PRIM[own.state];
@@ -84,6 +84,7 @@ function LightWidget() {
       more={others.length}
       ctx={fact}
       description={fact}
+      fresh={fresh}
       onPress={() => {
         push('lights');
       }}

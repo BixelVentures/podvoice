@@ -87,7 +87,7 @@ function rememberPlaying(id: string, target: string) {
 
 function rememberStopped() {
   const last = lastStation.getState().last;
-  if (!last || last.stoppedAt !== null) return;
+  if (last?.stoppedAt !== null) return;
   lastStation.setState({last: {...last, stoppedAt: Date.now()}});
   forget = setTimeout(() => {
     forget = null;

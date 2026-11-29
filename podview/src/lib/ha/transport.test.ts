@@ -3,7 +3,8 @@ import type {QueryClient} from '@tanstack/react-query';
 import {describe, expect, it, vi} from 'vitest';
 import {createQueryClient} from '../query/client';
 import {createFakeHass} from './ha-fixture';
-import {callService, createHaTransport, haKeys, readFailure, subscribeHa} from './transport';
+import {callService, createHaTransport, haKeys, LINK_GRACE, readFailure, subscribeHa} from './transport';
+import type {Link} from './transport';
 import type {Hass} from './hass';
 import type {Catalog} from './catalog';
 
@@ -54,10 +55,10 @@ describe('HA transport', () => {
 
   it('resync re-reads everything and bumps the generation for reads HA does not push', () => {
     const {client, transport} = setup();
-    expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 0});
+    expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 0, lostAt: null});
     client.setQueryData(haKeys.entity('light.kokken_o'), null);
     transport.resync();
-    expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 1});
+    expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 1, lostAt: null});
     expect(client.getQueryData(haKeys.entity('light.kokken_o'))).toMatchObject({state: 'off'});
   });
 
@@ -71,11 +72,40 @@ describe('HA transport', () => {
     expect(client.getQueryData<{connected: boolean; generation: number}>(haKeys.link)).toEqual({
       connected: true,
       generation: before + 1,
+      lostAt: null,
     });
     // An ordinary new `hass` (a state change) is not a reconnect.
     fake.patch('light.kokken_o', 'on');
     expect(client.getQueryData<{generation: number}>(haKeys.link)?.generation).toBe(before + 1);
     expect(transport.connected()).toBe(true);
+  });
+
+  it('a short blink of the link is not shown (2 s grace); a longer drop is, with the time it dropped', () => {
+    vi.useFakeTimers();
+    LINK_GRACE.ms = 2000;
+    try {
+      vi.setSystemTime(new Date('2026-11-29T10:00:00Z'));
+      const {client, transport, fake} = setup();
+      const link = () => client.getQueryData<Link>(haKeys.link);
+      fake.setConnected(false);
+      // Commands are judged by the real link at once; the screen keeps its live look.
+      expect(transport.connected()).toBe(false);
+      expect(link()?.connected).toBe(true);
+      vi.advanceTimersByTime(1500);
+      fake.setConnected(true);
+      vi.advanceTimersByTime(1000);
+      expect(link()).toMatchObject({connected: true, lostAt: null});
+      fake.setConnected(false);
+      vi.advanceTimersByTime(1999);
+      expect(link()?.connected).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(link()).toMatchObject({connected: false, lostAt: Date.parse('2026-11-29T10:00:02.500Z')});
+      fake.setConnected(true);
+      expect(link()).toMatchObject({connected: true, lostAt: null});
+    } finally {
+      LINK_GRACE.ms = 0;
+      vi.useRealTimers();
+    }
   });
 
   it('a subscription HA refuses (the bridge is not ready) is tried again with backoff until it starts', async () => {

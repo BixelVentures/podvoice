@@ -1,7 +1,11 @@
 import {cleanup} from '@testing-library/react';
 import {MotionGlobalConfig} from 'motion/react';
 import {afterEach} from 'vitest';
+import {LINK_GRACE} from '../lib/ha/transport';
 import {queryClient} from '../lib/query/client';
+
+// A dropped link shows at once in tests; the 2 s grace has its own test (lib/ha/transport.test.ts).
+LINK_GRACE.ms = 0;
 
 afterEach(() => {
   cleanup();

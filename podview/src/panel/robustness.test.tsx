@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {RootBoundary, rootRetryDelay, ScreenBoundary} from './boundary';
-import {frameSummary, installHeartbeat, installIdleHome, reloadForStaleBundle, STALE_RELOAD_KEY} from './health';
+import {
+  copenhagenClock, DAILY_RELOAD_KEY, frameSummary, installHeartbeat, installIdleHome, installUpkeep,
+  reloadForStaleBundle, STALE_RELOAD_KEY,
+} from './health';
 import {attemptUrl, loadWithRetry, retryDelay} from './loader';
 import {createWatchdog} from './watchdog';
 import {createReporter} from './report';
@@ -195,6 +198,91 @@ describe('stale bundle', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the wall’s upkeep reloads', () => {
+  const store = () => {
+    const values = new Map<string, string>();
+    return {getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => {
+      values.set(key, value);
+    }};
+  };
+  // 03.30 in Copenhagen (UTC+1 in November).
+  const NIGHT = Date.parse('2026-11-29T02:30:00Z');
+
+  it('reloads once after 04.00, only while it is safe (Ro, untouched, linked, nothing on its way)', () => {
+    let at = NIGHT;
+    let safe = false;
+    const reload = vi.fn();
+    const storage = store();
+    const upkeep = installUpkeep({safe: () => safe, touchedAt: () => 0, blank: () => false, reload, storage,
+      now: () => at, visible: () => true, checkMs: 1_000_000});
+    try {
+      upkeep.check();
+      expect(reload).not.toHaveBeenCalled();
+      at = Date.parse('2026-11-29T03:05:00Z');
+      expect(copenhagenClock(at)).toEqual({day: '2026-11-29', hour: 4});
+      // Someone uses the wall: it waits.
+      upkeep.check();
+      expect(reload).not.toHaveBeenCalled();
+      safe = true;
+      upkeep.check();
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(storage.getItem(DAILY_RELOAD_KEY)).toBe('2026-11-29');
+      upkeep.check();
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      upkeep.dispose();
+    }
+  });
+
+  it('a page started after 04.00 waits for tomorrow', () => {
+    const reload = vi.fn();
+    const upkeep = installUpkeep({safe: () => true, touchedAt: () => 0, blank: () => false, reload, storage: store(),
+      now: () => Date.parse('2026-11-29T09:00:00Z'), visible: () => true, checkMs: 1_000_000});
+    upkeep.check();
+    upkeep.dispose();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('a blank screen for 5 s reloads, but never while a finger is on it, and not again within 10 min', () => {
+    let at = Date.parse('2026-11-29T09:00:00Z');
+    let touched = 0;
+    const reload = vi.fn();
+    const upkeep = installUpkeep({safe: () => false, touchedAt: () => touched, blank: () => true, reload,
+      storage: store(), now: () => at, visible: () => true, checkMs: 1_000_000});
+    try {
+      upkeep.check();
+      at += 4000;
+      upkeep.check();
+      expect(reload).not.toHaveBeenCalled();
+      touched = at;
+      at += 2000;
+      upkeep.check();
+      expect(reload).not.toHaveBeenCalled();
+      at += 5000;
+      upkeep.check();
+      expect(reload).toHaveBeenCalledTimes(1);
+      at += 60_000;
+      upkeep.check();
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      upkeep.dispose();
+    }
+  });
+
+  it('a root that goes silent again soon after the watchdog rebuilt it reloads the page', () => {
+    let at = Date.parse('2026-11-29T09:00:00Z');
+    const reload = vi.fn();
+    const upkeep = installUpkeep({safe: () => false, touchedAt: () => 0, blank: () => false, reload,
+      storage: store(), now: () => at, visible: () => true, checkMs: 1_000_000});
+    upkeep.rebuilt();
+    expect(reload).not.toHaveBeenCalled();
+    at += 30_000;
+    upkeep.rebuilt();
+    upkeep.dispose();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 
