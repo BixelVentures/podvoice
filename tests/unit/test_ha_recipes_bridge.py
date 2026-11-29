@@ -250,7 +250,10 @@ async def test_only_an_active_signed_in_user_reads_the_uploads(rig, user_id):
 
 async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
     rig.hass.url = None
-    rig.uploads["body"] = {"uploads": None, "shortcut": {"version": 2, "uploadCode": None, "outdated": None}}
+    rig.uploads["body"] = {
+        "uploads": None,
+        "shortcut": {"version": 2, "uploadCode": None, "outdated": None},
+    }
     result = await rig.bridge.read_uploads(rig.hass, admin=True)
     assert result == {
         "ok": True,

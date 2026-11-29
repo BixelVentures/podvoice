@@ -161,7 +161,9 @@ async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, 
     ingress.bridge.recipe_upload_token = token
     old = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "1"}
     body = {"url": "https://example.org/shared"}
-    assert (await ingress.client.post("/internal/recipes/submissions", headers=old, json=body)).status == 200
+    assert (
+        await ingress.client.post("/internal/recipes/submissions", headers=old, json=body)
+    ).status == 200
     read = await (await ingress.client.get(url)).json()
     assert read["shortcut"]["uploadCode"] == token
     assert read["shortcut"]["outdated"]["version"] == 1

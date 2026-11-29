@@ -1029,9 +1029,7 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     return web.json_response(payload, status=response.status, headers={"Cache-Control": "no-store"})
 
 
-_WRONG_UPLOAD_CODE = (
-    "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
-)
+_WRONG_UPLOAD_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
 _SHORTCUT_UPDATE_NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
@@ -1183,7 +1181,8 @@ async def _recipe_uploads(request: web.Request) -> web.Response:
         try:
             rows = await asyncio.to_thread(store.upload_history)
             uploads = [
-                {key: row[key] for key in _UPLOAD_FIELDS if key in row} for row in rows[:_UPLOAD_ROWS]
+                {key: row[key] for key in _UPLOAD_FIELDS if key in row}
+                for row in rows[:_UPLOAD_ROWS]
             ]
         except (OSError, ValueError, TypeError, KeyError):
             uploads = None

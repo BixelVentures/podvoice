@@ -15,9 +15,7 @@ _ADDON = "http://127.0.0.1:8098/internal/recipes"
 _MAX_BODY = 65536
 _MAX_RECEIPT = 4096
 _NO_STORE = {"Cache-Control": "no-store"}
-_WRONG_CODE = (
-    "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
-)
+_WRONG_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
 _UNAVAILABLE = "PodVoice svarer ikke lige nu \u2013 prøv igen om et minut"
 
 
