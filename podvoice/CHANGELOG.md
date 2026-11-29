@@ -1,3 +1,11 @@
+## 2.1.61
+
+- PodView (integrationen PodVoice 0.1.48):
+  - Køen kommer nu fra højttalerne selv (PodConnect Speakers), også når Spotify beder PodConnect vente (rate limit). I morges stod der »Køen kunne ikke hentes · prøver igen« i timevis, mens musikken spillede i Køkkenalrum; nu vises rækkerne, og et tryk på en sang i køen virker stadig.
+  - Kommer køen ikke igennem, læses den roligere: efter 2, 5 og 15 sekunder og derefter hvert 30. sekund, aldrig i en hurtig løkke. Mens Spotify beder os vente, står der »Køen kommer om lidt« i stedet for en fejl.
+  - Find musik viser de seneste forslag, søgninger og hylder, der kom igennem, med en stille note (»Spotify beder os vente lidt · forslagene er fra sidst.«) i stedet for en tom side.
+  - Kræver PodConnect Control 0.10.52 for køen uden Spotify (ældre Control virker som før).
+
 ## 2.1.60
 
 - PodView (integrationen PodVoice 0.1.47):
