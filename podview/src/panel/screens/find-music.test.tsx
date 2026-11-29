@@ -233,7 +233,7 @@ describe('Find musik B on the HA panel', () => {
       ['media_player.kokkenalrum', {media_content_id: kindOfBlue?.uri, media_content_type: 'playlist'}]]);
     // The player shows the album at once while its start is on its way (the pending player).
     const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
-    expect(await player.findByRole('article', {name: 'Kind of Blue: Starter afspilning'})).toBeTruthy();
+    expect(await player.findByRole('article', {name: /: Kind of Blue · Starter afspilning$/})).toBeTruthy();
   });
 
   it('without any context Fortsæt med at lytte falls back to the recently played tracks', async () => {

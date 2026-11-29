@@ -198,6 +198,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         call: () => bridgeCall({domain: 'podvoice', service: 'music_queue_play', returnResponse: true,
           data: {entity_id: entityId, option_id: item.id, uri: item.uri}}, store.source),
         timeoutMs: START_WAIT_MS,
+        endsOnChange: true,
       });
     },
     // Move the music from one room to another; the destination playing it confirms it.
@@ -228,6 +229,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: uri, media_content_type: kind}}, store.source),
         timeoutMs: START_WAIT_MS,
+        endsOnChange: true,
       });
     },
   };

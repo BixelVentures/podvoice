@@ -37,6 +37,16 @@ export interface WishRequest {
   // already shown (play while playing, or the effect HA wrote before its answer) ends at once.
   observed?: () => HassEntityState | null;
   timeoutMs?: number;
+  // A wish that only stands for the engine moving on (a start, a queue jump): any other move of the engine — it plays,
+  // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
+  // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
+  endsOnChange?: boolean;
+}
+
+// What an engine's move is judged by: its play state (buffering is on the way, not a state) and its track.
+function engineMark(entity: HassEntityState | null): string {
+  const state = entity?.state ?? null;
+  return JSON.stringify([state, entity?.attributes.media_content_id ?? null, entity?.attributes.media_title ?? null]);
 }
 
 export const WISH_TIMEOUT_MS = 6000;
@@ -50,6 +60,8 @@ interface Store {
 export function createCommandStore(source: HaTransport = appTransport) {
   const store = create<Store>(() => ({wishes: {}}));
   const confirms = new Map<string, (entity: HassEntityState | null) => boolean>();
+  // The engine as it was when a wish with endsOnChange was sent (its mark).
+  const baselines = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let seq = 0;
 
@@ -68,6 +80,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const end = (key: string) => {
     clearTimer(key);
     confirms.delete(key);
+    baselines.delete(key);
     put(null, key);
   };
   const current = (key: string, id: number) => store.getState().wishes[key]?.seq === id;
@@ -75,6 +88,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const wish = store.getState().wishes[key];
     if (wish?.seq !== id) return;
     confirms.delete(key);
+    baselines.delete(key);
     put({...wish, phase, reason}, key);
     clearTimer(key);
     timers.set(
@@ -94,7 +108,13 @@ export function createCommandStore(source: HaTransport = appTransport) {
         continue;
       }
       // Before HA answered, a change is not this call's effect yet; the answer judges the state it then sees.
-      if (wish.phase === 'awaiting' && confirms.get(wish.key)?.(entity)) end(wish.key);
+      if (wish.phase === 'awaiting' && confirms.get(wish.key)?.(entity)) {
+        end(wish.key);
+        continue;
+      }
+      // The engine moved on (by this call or by anyone): the real state replaces the wish, sent or answered.
+      const baseline = baselines.get(wish.key);
+      if (baseline !== undefined && entity?.state !== 'buffering' && engineMark(entity) !== baseline) end(wish.key);
     }
   };
   const unsubscribe = source.onEntity(reconcile);
@@ -105,6 +125,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const {key} = request;
     clearTimer(key);
     confirms.set(key, request.confirm);
+    baselines.delete(key);
+    if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(source.read(request.entityId)));
     put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0},
       key);
     timers.set(

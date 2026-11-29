@@ -254,6 +254,20 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:/^Vis kø/}).first().tap();
  const music=panel.locator('#music-view');
  await music.getByRole('button',{name:/^Afspil 2 · /}).waitFor();await sleep(400);
+ // The stage never moves (Green, 29 Nov): only the queue's ScrollArea scrolls. A row scrolled into view (the browser
+ // scrolls every scrollable ancestor, overflow: hidden included) and a row tap leave the music view where it was, and
+ // nothing but a ScrollArea has a scroll offset.
+ const stageAt=()=>frame.evaluate(()=>({top:Math.round(document.querySelector('#music-view').getBoundingClientRect().top),
+  body:Math.round(document.body.getBoundingClientRect().top),
+  scrolled:[...document.querySelectorAll('*')].filter(n=>(n.scrollTop||n.scrollLeft)&&!n.closest('[data-pv-scroll]'))
+   .map(n=>`${n.tagName}#${n.id}:${n.scrollTop}`)}));
+ const stageBefore=await stageAt();
+ await frame.evaluate(()=>{const rows=document.querySelectorAll('#queue [data-row]');
+  rows[rows.length-1]?.scrollIntoView({block:'end'});});
+ await sleep(200);
+ assert.deepEqual(await stageAt(),stageBefore,'the stage stays put when the queue scrolls');
+ await frame.evaluate(()=>{document.querySelector('#queue [data-row]')?.scrollIntoView({block:'start'});});
+ await sleep(200);
  // G7 #4: frame by frame from the tap until the list settles: no row goes current → not current → current (row 1
  // keeps its mark until the speaker confirms), and no song is shown twice at once (the chosen row itself moves up).
  await frame.evaluate(()=>{window.queueTrace=[];const t0=performance.now();const tick=()=>{
@@ -264,6 +278,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await music.getByRole('button',{name:/^Afspil 2 · /}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='music_queue_play').length===1);
  await sleep(2400);
+ assert.deepEqual(await stageAt(),stageBefore,'the stage stays put after a queue row is tapped');
  {const trace=await frame.evaluate(()=>window.queueTrace);
   const row1=[];for(const rows of trace){const first=rows.find(row=>row.current&&row.seen);
    const key=first?`${first.title}|${first.mark}`:'none';if(row1.at(-1)!==key)row1.push(key);}

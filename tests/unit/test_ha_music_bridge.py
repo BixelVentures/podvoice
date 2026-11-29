@@ -362,6 +362,26 @@ async def test_queue_play_reads_and_prepares_again_until_podconnect_offers_the_j
     assert services.count("control_room_queue") == 1
 
 
+async def test_queue_play_never_commits_after_the_room_was_paused_meanwhile(setup, quick):
+    # Green check 29 Nov 11:17: a queue tap's first preparation was refused while the room was paused at the same
+    # moment; the choice was prepared again and committed after the pause, so the music started again by itself.
+    # The pause is the newer wish: a playing room that stops playing ends the choice, nothing is sent.
+    hass = None
+
+    def refused_while_paused(data):
+        hass.state_rows["media_player.kokken"] = state(
+            "media_player.kokken", "paused", podconnect_source="spotify", podconnect_account="own"
+        )
+        return {"ok": False}
+
+    hass = setup(handlers={"prepare_room_queue": refused_while_paused})
+    result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": "paused"}
+    services = [service for service, _ in hass.calls]
+    assert services.count("prepare_room_queue") == 1
+    assert "control_room_queue" not in services
+
+
 async def test_queue_play_gives_up_honestly_and_never_starts_anything_else(setup, quick):
     hass = setup(handlers={"get_room_queue_controls": queue_value(actions=())})
     result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
