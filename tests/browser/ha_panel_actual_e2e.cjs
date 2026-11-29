@@ -572,9 +572,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    for(let at=hit;at;at=at.parentElement)opacity*=Number(getComputedStyle(at).opacity);
    if(hit&&opacity<0.05)out.push(`${x},${y} ${hit.tagName}#${hit.id} ${opacity.toFixed(3)}`);}
   return out;});
+ // Ro is gone once its exit ends: a swipe's exit springs on from the finger's velocity, and a synthetic swipe is
+ // thrown far faster than a finger, so the end of the exit (Ro detached) is waited for, never a fixed time.
  const homeTakes=async where=>{await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
+  await frame.waitForSelector('[data-rest]',{state:'detached'})
+   .catch(()=>{throw new Error(`Ro is gone after ${where}`);});
   await sleep(700);assert.deepEqual(await invisibleTargets(),[],`no invisible target after ${where}`);
-  assert.equal(await frame.evaluate(()=>document.querySelector('[data-rest]')),null,`Ro is gone after ${where}`);
   await noLock(where);};
  // Ro, then a swipe up mid-fade: it opens Hjem, and from that moment Ro takes nothing.
  await panel.getByRole('button',{name:'Gå til Ro'}).tap();await sleep(40);await swipeUp();
@@ -597,7 +600,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.deepEqual(await invisibleTargets(),[],'Ro shown');
  await swipeUp();await homeTakes('Ro, Hjem, Ro within a second');
  // A push, a tap on the column mid-push, then Tilbage: no screen is an invisible target at any point.
- await panel.getByRole('button',{name:/^Lys/}).tap();await sleep(30);
+ // Mid-push is a state, not a time: the new back key has begun to show (it answers a tap from the start, »only the
+ // new key answers«) while the Ro key is still leaving; then nothing else under the finger is invisible.
+ await panel.getByRole('button',{name:/^Lys/}).tap();
+ await frame.waitForFunction(()=>{const hit=document.elementFromPoint(100,40);
+  if(!hit?.closest('[data-topbar=back]')||!document.querySelector('[data-navigation=rest]'))return false;
+  let shown=1;for(let at=hit;at;at=at.parentElement)shown*=Number(getComputedStyle(at).opacity);
+  return shown>=0.05;});
  assert.deepEqual(await invisibleTargets(),[],'mid-push');
  await panel.getByRole('button',{name:'Tilbage'}).tap();await homeTakes('push, tap mid-push, back');
  assert.deepEqual(await frame.evaluate(()=>window.__podviewLocks??[]),[],'the lock watchdog saw no lock');
