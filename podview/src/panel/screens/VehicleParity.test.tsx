@@ -304,6 +304,7 @@ describe('the Tesla widget on Hjem', () => {
     // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
     expect(climateLastKnown(asleep, true, now)).toMatch(/^Sidst: tændt/);
+    expect(climateLastKnown({...asleep, data: {climate: {status: 'off'}}}, true, now)).toBe('');
     expect(reachable(asleep, true)).toBe(true);
     // Online it is live: no »Sidst«.
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};

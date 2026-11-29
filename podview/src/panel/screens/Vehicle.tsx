@@ -107,7 +107,8 @@ const atText = (at: number, now: number) => {
 // The climate as last known (»Sidst: tændt kl. 18.40«) when the car does not report now; '' when it does.
 export function climateLastKnown(car: VehicleRow, connected: boolean, now: number): string {
   const status = car.data?.climate?.status;
-  if (reportsNow(car, connected) || !status) return '';
+  // A sleeping Tesla's climate is off (it only sleeps then): that needs no »Sidst«.
+  if (reportsNow(car, connected) || !status || (status === 'off' && car.connection?.state === 'asleep')) return '';
   const at = car.fieldObservedAt['climate.status'] ?? awayAt(car, now);
   const word = status === 'heat_cool' ? 'tændt' : 'slukket';
   return typeof at === 'number' ? `Sidst: ${word} ${atText(at, now)}` : `Sidst: ${word}`;
