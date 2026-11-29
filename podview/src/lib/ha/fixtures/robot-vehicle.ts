@@ -284,6 +284,10 @@ export function installRobotVehicleFake(fake: FakeHass): void {
               {key: 'side_brush_time_left', value: 64, unit: 'h', updatedAt: now() - 60, stale: false},
               {key: 'filter_time_left', value: 12, unit: 'h', updatedAt: now() - 60, stale: false},
               {key: 'sensor_time_left', value: 2, unit: 'h', updatedAt: now() - 60, stale: false},
+              // The dock's counters, and the robot's own last start (also from the Roborock app).
+              {key: 'cleaning_brush_time_left', value: 250, unit: 'h', updatedAt: now() - 60, stale: false},
+              {key: 'strainer_time_left', value: -5, unit: 'h', updatedAt: now() - 60, stale: false},
+              {key: 'last_clean_start', value: now() - 9000, unit: null, updatedAt: now() - 9000, stale: false},
               ...(cleaning
                 ? [
                     {key: 'current_room', value: 'Køkken', unit: null, updatedAt: now() - 5, stale: false},

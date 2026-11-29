@@ -55,6 +55,8 @@ SHOWN = (
     "side_brush_time_left",
     "filter_time_left",
     "sensor_time_left",
+    "cleaning_brush_time_left",
+    "strainer_time_left",
     "last_clean_start",
 )
 # The robot's own controls the panel sets: the dock's actions (HA 2026.11's Roborock dock switches, made only when

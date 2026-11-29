@@ -67,7 +67,7 @@ describe('Robot: the dock’s actions (Basen)', () => {
     expect(calls('robot_dock')).toEqual([]);
   });
 
-  it('a tap is sent once from the state seen; the dock’s switch is its proof, then only its stop is offered', async () => {
+  it('a tap is sent once from the state seen; the dock’s switch is its proof, then only its stop', async () => {
     mount();
     const user = await openMore();
     await user.click(await within(drawer()).findByRole('button', {name: 'Vask moppe'}));
@@ -213,5 +213,39 @@ describe('Robot: Vandmængde', () => {
     await waitFor(() => {
       expect(within(water).getByRole('radio', {name: 'Grundig'}).getAttribute('aria-checked')).toBe('true');
     });
+  });
+});
+
+describe('Robot: the old screen’s remaining facts', () => {
+  beforeEach(() => {
+    resetNav();
+    commands.store.setState({wishes: {}});
+  });
+
+  it('Vedligehold has the dock’s brush and filter and counts only what is due', async () => {
+    mount();
+    const care = await within(view()).findByRole('region', {name: 'Vedligehold'});
+    expect(within(care).getByRole('meter', {name: 'Dockbørste: 250 t'})).toBeTruthy();
+    expect(within(care).getByRole('meter', {name: 'Dockfilter: Nu'})).toBeTruthy();
+    // Filter (12 of 150 t), Sensorer (2 of 30 t) and Dockfilter are due; the three others are not.
+    expect(within(care).getByText('3 påmindelser')).toBeTruthy();
+  });
+
+  it('Seneste hændelser has the robot’s own last start, also one from the Roborock app', async () => {
+    mount();
+    const events = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
+    expect(within(events).getAllByText('Senest startet').length).toBeGreaterThan(0);
+    expect(within(events).getByText('Senest afsluttet')).toBeTruthy();
+  });
+
+  it('a running trip says its repeat; a fault without a known cause says where to look', async () => {
+    mount(hass => {
+      hass.patch('vacuum.qrevo', 'cleaning');
+    });
+    expect(await within(view()).findByText('Stueplan · Antal gange · 2 gange')).toBeTruthy();
+    act(() => {
+      fake.patch('vacuum.qrevo', 'error');
+    });
+    expect(await within(view()).findByText('Åbn Roborock-appen for at se fejlen og få hjælp.')).toBeTruthy();
   });
 });

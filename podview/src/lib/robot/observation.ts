@@ -286,6 +286,8 @@ const WATER_RECOVERY: Readonly<Record<string, readonly [string, string]>> = {
 };
 
 const NO_ERROR = ['none', 'no_error', 'ok', '0'];
+// A fault without a known cause: the old screen's help (RobotControlPanel's unknownFault).
+export const UNKNOWN_FAULT_HELP = 'Åbn Roborock-appen for at se fejlen og få hjælp.';
 const own = <T>(table: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
   table && Object.hasOwn(table, key) ? table[key] : undefined;
 const rowsOf = (device: RobotObserved | null | undefined): readonly TelemetryRow[] =>
@@ -396,7 +398,7 @@ export function robotExperience(device: RobotObserved | null | undefined, now: n
       code,
       sources: [{key, raw}],
       title: known?.[0] ?? (key === 'dock_error' ? 'Basen melder en fejl' : 'Robotten melder en fejl'),
-      help: known?.[1] ?? 'Se den konkrete fejl i Roborock-appen eller modellens vejledning.',
+      help: known?.[1] ?? UNKNOWN_FAULT_HELP,
       raw,
       severity: 'attention',
     });

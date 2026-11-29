@@ -15,7 +15,9 @@ import {motion} from 'motion/react';
 import {useShown} from '../../lib/motion/shown';
 import {create, useStore} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
-import {robotExperience, robotLabel, robotRoom, robotDetailMetadata, robotValue} from '../../lib/robot/observation';
+import {
+  robotExperience, robotLabel, robotRoom, robotDetailMetadata, robotValue, UNKNOWN_FAULT_HELP,
+} from '../../lib/robot/observation';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
@@ -229,8 +231,8 @@ function heroModel(row: RobotRow, vacuum: HassEntityState | null, connected: boo
         issue: shown, progress: null, fresh};
     case 'fejl':
       return {look, eyebrow: 'Robotfejl', title: issue?.title ?? 'Robotten melder en fejl', titleTone: 'danger',
-        sub: issue ? 'Robotten melder en fejl' : meta, issue: issue ? {id: issue.key, level: 'fejl', title: issue.help}
-          : null,
+        sub: issue ? 'Robotten melder en fejl' : meta,
+        issue: {id: issue?.key ?? 'fejl', level: 'fejl', title: issue?.help ?? UNKNOWN_FAULT_HELP},
         progress: null, fresh};
     case 'ukendt':
       return {look, eyebrow: 'Robotstøvsuger', title: 'Status ukendt', titleTone: 'muted', sub: meta,
@@ -346,7 +348,8 @@ function RobotView({row, vacuum, robots, link}: {
   const newest = [transportWish, startWish, dockWish]
     .filter((wish): wish is Wish => !!wish)
     .sort((a, b) => b.seq - a.seq)[0];
-  const notice = commandNotice(newest) ?? (cleaning?.blocked ? {id: 'blocked', level: 'handling' as const, title: UNKNOWN_START}
+  const notice = commandNotice(newest) ?? (cleaning?.blocked
+    ? {id: 'blocked', level: 'handling' as const, title: UNKNOWN_START}
     : model.issue);
   const primaryKey = (size: 56 | 44) => primary ? (
     <Button variant={model.look === 'ukendt' ? 'lys' : 'primaer'} size={size} data-action-id={primary.id}
