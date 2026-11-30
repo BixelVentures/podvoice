@@ -33,14 +33,10 @@ interface SegmentBase<K extends Key> {
   onChange: (value: K) => void;
   /** 44 (Kit-Kontroller) or 56 (a main choice, A-Robot »Type«). */
   size?: 44 | 56;
-  /** Full width, the options sharing it equally (Tesla's seats, Robot's settings); else as wide as its labels. */
-  fill?: boolean;
-  /** With `fill`: each option's share of the width (A-Robot's Type: 1.6 1 1); equal when left out. */
-  weights?: readonly number[];
-  /** Narrow parts (A-Tesla's seats): 14 px labels with 4 px of air. */
-  dense?: boolean;
-  /** Slots of one shared width (A-Robot's choice rows): 8 px of air, and a main choice's label at 15 px. */
-  slotted?: boolean;
+  /** The width rule: the most options any segmented row on this card or screen has (segmentSlots). This row takes
+   *  options/slots of the width, left-aligned, so every segment on the card is equally wide. Its own count when left
+   *  out (the only row: the full width). */
+  slots?: number;
   isDisabled?: boolean;
   className?: string;
   [data: `data-${string}`]: string | undefined;
@@ -50,25 +46,31 @@ interface SegmentBase<K extends Key> {
 export type SegmentProps<K extends Key> = SegmentBase<K> &
   ({'aria-label': string; 'aria-labelledby'?: never} | {'aria-labelledby': string; 'aria-label'?: never});
 
+/** The slots of a card or screen: its longest segmented row's option count. */
+export const segmentSlots = (...counts: number[]) => Math.max(1, ...counts);
+
+/** A row of `count` options in `slots` takes count/slots of the width; the track's 4-px padding and gaps are part of
+ *  each slot, so a segment is as wide in every row. */
+export const segmentWidth = (count: number, slots: number) =>
+  count >= slots ? '100%' : `calc((100% - 4px) * ${String(count)} / ${String(slots)} + 4px)`;
+
 const segmentItem = tv({
   base: [
     pressable,
-    'relative isolate flex min-w-0 items-center justify-center rounded-pv-pill px-5 font-pv font-semibold',
+    'relative isolate flex min-w-0 flex-1 items-center justify-center rounded-pv-pill px-2 font-pv font-semibold',
     'whitespace-nowrap text-pv-ink data-[selected]:text-pv-on-dark data-[pressed]:brightness-[.92]',
   ],
   variants: {
-    size: {44: 'h-11 text-base', 56: 'h-14 text-[17px]'},
-    fill: {true: 'flex-1', false: ''},
-    dense: {true: 'px-1 text-sm', false: ''},
-    slotted: {true: 'px-2', false: ''},
+    size: {44: 'h-11 text-base', 56: 'h-14 text-[15px]'},
   },
-  compoundVariants: [{size: 56, slotted: true, class: 'text-[15px]'}],
 });
 
-/** One choice among a few, as a radiogroup: arrow keys move, the dark pill glides to the new choice (quick spring). */
-export function Segment<K extends Key>({options, value, onChange, size = 44, fill = false, weights, dense = false,
-  slotted = false, isDisabled, className, ...rest}: SegmentProps<K>) {
+/** One choice among a few, as a radiogroup: arrow keys move, the dark pill glides to the new choice (quick spring).
+ *  Every Segment follows the one width rule (`slots`): equal segments, options/slots of the width, left-aligned. */
+export function Segment<K extends Key>({options, value, onChange, size = 44, slots, isDisabled, className,
+  ...rest}: SegmentProps<K>) {
   const reduced = useReducedMotion() ?? false;
+  const of = Math.max(options.length, slots ?? 0);
   return (
     <LayoutGroup id={useId()}>
       <AriaToggleButtonGroup
@@ -81,12 +83,13 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, fil
           const [next] = keys;
           if (next !== undefined && next !== value) onChange(next as K);
         })}
-        className={cx('flex gap-1 rounded-pv-pill bg-pv-line p-1', fill ? 'w-full' : 'w-max max-w-full', className)}
+        data-slots={`${String(options.length)}/${String(of)}`}
+        style={{width: segmentWidth(options.length, of)}}
+        className={cx('flex max-w-full gap-1 rounded-pv-pill bg-pv-line p-1', className)}
       >
-        {options.map((option, index) => (
+        {options.map(option => (
           <AriaToggleButton key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
-            className={segmentItem({size, fill, dense, slotted})}
-            {...(fill && weights?.[index] ? {style: {flex: `${String(weights[index])} 1 0`}} : {})}>
+            className={segmentItem({size})}>
             {({isSelected}) => (
               <>
                 {isSelected ? (

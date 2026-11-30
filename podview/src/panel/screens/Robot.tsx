@@ -34,18 +34,19 @@ import type {HeroTitleTone, MenuGroup, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
 import {
-  chooseRecipe, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer, TripRoomsSection,
-  UNKNOWN_START, useCleaning, useDraft,
+  chooseRecipe, choiceSlots, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer,
+  TripRoomsSection, UNKNOWN_START, useCleaning, useDraft,
 } from './robot-cleaning';
 import type {CleaningView} from './robot-cleaning';
 import {DndSheet, dndLabel, useDnd, useDockGroup} from './robot-base';
 import {STATUS, pending, robotDevice, robotLook, useRobot, useRobotChoice} from './robot-tile';
 import type {RobotLook} from './robot-tile';
 export * from './robot-tile';
-function RobotChoice({robots, shown}: {robots: RobotRow[]; shown: string}) {
+// The robot screen's width rule: the chooser's segments are as wide as Rengøringsvalg's (choiceSlots).
+function RobotChoice({robots, shown, slots}: {robots: RobotRow[]; shown: string; slots: number}) {
   if (robots.length < 2) return null;
   return (
-    <Segment aria-label="Robotstøvsuger" value={shown}
+    <Segment aria-label="Robotstøvsuger" value={shown} slots={slots}
       options={robots.map(robot => ({id: robot.entityId, label: robot.name}))}
       onChange={entityId => {
         useRobotChoice.setState({entityId});
@@ -228,7 +229,7 @@ function RobotView({row, vacuum, robots, link}: {
   const ask = asking ? CONFIRM[asking] : null;
   return (
     <>
-      <RobotChoice robots={robots} shown={row.entityId} />
+      <RobotChoice robots={robots} shown={row.entityId} slots={cleaning ? choiceSlots(cleaning) : robots.length} />
       <StatusHero ref={heroRef} variant="robot" id="robot-hero" data-resource-status={STATUS[state] ?? 'unknown'}
         surface={['rengoer', 'pause', 'tilbasen'].includes(model.look) ? 'robotActive' : 'robot'}
         aria-label={`${row.name}: ${model.title}`}

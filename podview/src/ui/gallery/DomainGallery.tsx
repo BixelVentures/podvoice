@@ -70,12 +70,12 @@ export function DomainGallery() {
       <div data-gallery="options-card">
         <OptionsCard>
           <SettingRow label="Type" labelId="g-type" main>
-            <Segment aria-labelledby="g-type" size={56} fill weights={[1.6, 1, 1]} value={type} onChange={setType}
+            <Segment aria-labelledby="g-type" size={56} slots={5} value={type} onChange={setType}
               options={[{id: 'both', label: 'Støvsug og vask'}, {id: 'vac', label: 'Støvsug'},
                 {id: 'mop', label: 'Vask'}]} />
           </SettingRow>
           <SettingRow label="Sugeevne" labelId="g-suction">
-            <Segment aria-labelledby="g-suction" fill value={suction} onChange={setSuction}
+            <Segment aria-labelledby="g-suction" slots={5} value={suction} onChange={setSuction}
               options={[{id: 'quiet', label: 'Stille'}, {id: 'balanced', label: 'Balanceret'},
                 {id: 'turbo', label: 'Turbo'}, {id: 'max', label: 'Maks.'}]} />
           </SettingRow>

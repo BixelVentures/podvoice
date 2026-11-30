@@ -465,18 +465,16 @@ export interface StepperProps {
   canIncrement?: boolean;
   /** Asked for and on its way: the value pulses until the device shows it. */
   isPending?: boolean;
-  /** »display«: the value in 28 px mono (A-Opskrift's portions); »row«: the size and weight of a settings row's value
-   *  beside it (A-Tesla's Klima rows), so one row never shouts over the others. */
-  size?: 'display' | 'row';
 }
 
-/** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions): round 48 keys on a quiet pill (the ink at
+/** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions, Natskærm and Forstyr ikke's times), one
+ *  look everywhere: round 48 keys on a quiet pill (the ink at
  *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
  *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
 export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
-  incrementLabel, canDecrement = true, canIncrement = true, isPending = false, size = 'display'}: StepperProps) {
-  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono font-medium text-pv-ink',
-    size === 'row' ? 'text-xl' : 'text-2xl', 'shadow-pv-edge');
+  incrementLabel, canDecrement = true, canIncrement = true, isPending = false}: StepperProps) {
+  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono text-2xl font-medium text-pv-ink',
+    'shadow-pv-edge');
   const text = value === null ? '—' : format(value);
   return (
     <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
@@ -486,8 +484,7 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
           one leaves and the next comes the value still reads once). */}
       <span aria-live="polite" className="sr-only">{text}</span>
       <span aria-hidden="true" className={cx('relative block h-9 overflow-hidden text-center',
-        size === 'row' ? 'font-pv text-base leading-9 font-semibold'
-          : 'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
+        'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
         muted ? 'text-pv-ink-3' : 'text-pv-ink',
         isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />

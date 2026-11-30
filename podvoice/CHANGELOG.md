@@ -7,6 +7,10 @@
   - »Antal gange« er 1× eller 2×, som robotten kan (ikke 3×).
   - Alle valgrækker har samme segmentbredde: den længste række fylder bredden, og en række med færre valg fylder tilsvarende mindre, venstrestillet.
   - »Vedligehold« viser ikke længere antallet af påmindelser; de dele, der skal skiftes, står allerede med rødt.
+- PodView, ét UI-kit:
+  - Alle segmentvalg på alle skærme følger én bredderegel: den længste række på kortet eller skærmen fylder bredden, og en række med færre valg fylder tilsvarende mindre, venstrestillet, med lige brede segmenter. Teslas Klima: sæderne fylder kortet, »Afrim ruder« halvdelen; Opskrifters kategorier og valget mellem flere robotter eller biler følger samme regel.
+  - Teslas Klima bruger kittets indstillingsrække (navnet over valget, aldrig ombrudt) og kittets ene stepper til temperaturen, som Opskrifters antal og Natskærmens tider.
+  - Skærm og enhed: Fotoalbum har titlen og én linje under den (»HA podview · 38 billeder · opdateret 15.43«), og »Hent nu« står midt på rækken. Home Assistant uden forbindelse følger samme opbygning med »Prøv igen«.
 
 ## 2.1.90
 

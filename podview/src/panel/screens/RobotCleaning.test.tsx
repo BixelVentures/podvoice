@@ -11,7 +11,8 @@ import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {useRobotChoice} from './Robot';
 import type {RobotCleaning, SettingKey} from '../../lib/ha/robot';
-import {choiceSlots, segmentWidth, useRobotDraft} from './robot-cleaning';
+import {segmentWidth} from '../../ui';
+import {choiceSlots, useRobotDraft} from './robot-cleaning';
 
 let fake: FakeHass;
 
@@ -384,8 +385,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
   it('every choice row has the same segment width: N of the longest row’s slots, left-aligned', async () => {
     mount();
     await rooms();
-    const slots = (name: string) =>
-      within(view()).getByRole('radiogroup', {name}).parentElement?.getAttribute('data-slots');
+    const slots = (name: string) => within(view()).getByRole('radiogroup', {name}).getAttribute('data-slots');
     // The longest row on the screen (Sugeevne in Støvsug, Rute in Vask) has 5 options.
     expect(['Type', 'Sugeevne', 'Vandmængde', 'Rute', 'Antal gange'].map(slots)).toEqual(
       ['3/5', '4/5', '4/5', '3/5', '2/5']);

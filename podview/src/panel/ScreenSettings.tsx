@@ -11,8 +11,8 @@
 // (21.00–07.00 unless set) Ro is its night screen, a clock on black (screen-settings.ts mirrors it for Rest.tsx), and
 // with kiosk mode the integration dims the screen to »Lysstyrke om natten« and restores the day level when the night
 // ends. The row switches it and pushes its own view inside the sheet (the navigation spring; »Tilbage« in the header,
-// no swipe back). Fotoalbum is one row: the title with the album's name as its value, one line under it (the count
-// and the last read, »Henter …«, what »Hent nu« found, or what went wrong) and »Hent nu«; the album's link is never
+// no swipe back). Fotoalbum is one row: the title, one line under it (the album's name, then the count and the last
+// read, »Henter …«, what »Hent nu« found, or what went wrong) and »Hent nu«; the album's link is never
 // shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it), the
 // Companion device, the link to Home Assistant (»Prøv igen« without it, G3), the room (»Rum«) and »Version«
 // (integration, build and bundle) for diagnostics.
@@ -59,7 +59,7 @@ function Group({children, className}: {children: ReactNode; className?: string})
   return <Card tone="quiet" inset="none" className={cx(GROUP, className)}>{children}</Card>;
 }
 
-// Fotoalbum: the title with the album's name as its value, one line under it and »Hent nu«. While a fetch runs the
+// Fotoalbum: the title, one line under it (the album's name first) and »Hent nu«. While a fetch runs the
 // key waits (disabled) and the line says »Henter …«; then it says what came (»2 nye billeder«, »Ingen nye billeder«,
 // an error) until the sheet closes, and the key is ready again at once (a photo added a moment later is fetched by the
 // next tap).
@@ -90,14 +90,15 @@ function PhotoAlbumRow() {
   else if (outcome) line = refreshLine(outcome);
   else line = error ?? (data.last_sync ? albumLine(data) : 'Henter de første billeder …');
   return (
-    <ListRow tone="line" className={ROW} data-photo-album="">
+    // The kit's setting row: the title and one detail line (the album's name first), the key centred on the row.
+    <ListRow tone="line" className={cx(ROW, 'items-center')} data-photo-album="">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline justify-between gap-pv-s2">
-          <span className={TITLE}>Fotoalbum</span>
-          {configured ? <ListValue className="min-w-0 truncate">{data.album || 'Delt album'}</ListValue> : null}
+        <span className={TITLE}>Fotoalbum</span>
+        <span className={cx(DETAIL, 'line-clamp-2')}>
+          {configured ? <><span>{data.album || 'Delt album'}</span>{' · '}</> : null}
+          <span className={cx(refreshed && 'font-semibold text-pv-ink-2')} role="status"
+            data-refresh={refreshed}>{line}</span>
         </span>
-        <span className={cx(DETAIL, 'line-clamp-2', refreshed && 'font-semibold text-pv-ink-2')} role="status"
-          data-refresh={refreshed}>{line}</span>
       </span>
       {configured ? (
         <Button variant="lys" size={44} isDisabled={busy} onPress={() => { void run(); }}>Hent nu</Button>
@@ -255,15 +256,23 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
               <ListValue className="truncate text-base">{name || 'Ikke oplyst'}</ListValue>
             </ListRow>
             <ListRow tone="line" className={cx(ROW, 'justify-between')}>
-              <span className="font-semibold">Home Assistant</span>
-              {connected ? <ListValue className="text-base">Forbundet</ListValue> : (
-                // G3: read everything again from Home Assistant; nothing chosen is reset and nothing is resent.
-                <span className="flex items-center gap-3">
-                  <ListValue className="text-base" role="status">Ingen forbindelse</ListValue>
+              {connected ? (
+                <>
+                  <span className="font-semibold">Home Assistant</span>
+                  <ListValue className="text-base">Forbundet</ListValue>
+                </>
+              ) : (
+                // G3: read everything again from Home Assistant; nothing chosen is reset and nothing is resent. With
+                // a key the row is title and detail, the key centred (no value beside a key).
+                <>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="font-semibold">Home Assistant</span>
+                    <span className={DETAIL} role="status">Ingen forbindelse</span>
+                  </span>
                   <Button variant="lys" size={44} onPress={() => {
                     transport.resync();
                   }}>Prøv igen</Button>
-                </span>
+                </>
               )}
             </ListRow>
             <ListRow tone="line" className={cx(ROW, 'justify-between')}>

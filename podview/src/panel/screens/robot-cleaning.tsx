@@ -20,7 +20,8 @@ import {dateLabel, robotValue} from '../../lib/robot/observation';
 import type {TelemetryRow} from '../../lib/robot/observation';
 import {useEntities} from '../../lib/ha/transport';
 import {
-  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, SettingRow, Sheet,
+  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, segmentSlots, SettingRow,
+  Sheet,
   useEventPages,
 } from '../../ui';
 import {wishNotice} from '../ui';
@@ -141,35 +142,12 @@ export function switchType(cleaning: RobotCleaning, live: Record<string, string 
 /** The width rule: the longest choice row on the screen (any Type, Antal gange too) is the full width. */
 export function choiceSlots(cleaning: RobotCleaning): number {
   const counts = ordered(cleaning.settings).flatMap(row => TYPES.map(mode => typeChoices(row, mode).length));
-  return Math.max(1, cleaning.repeat.max > 1 ? cleaning.repeat.max : 0, ...counts);
+  return segmentSlots(cleaning.repeat.max > 1 ? cleaning.repeat.max : 0, ...counts);
 }
-
-/** A row of `count` options takes count/slots of the width, left-aligned, so every segment is equally wide: the
- * track's 4-px padding and gaps are part of each slot. */
-export const segmentWidth = (count: number, slots: number) =>
-  count >= slots ? '100%' : `calc((100% - 4px) * ${String(count)} / ${String(slots)} + 4px)`;
 
 /** The old screen's note when HA's value is one this Type does not offer (Tilpasset, Fra, Maks.+ in Støvsug og vask). */
 const notOffered = (key: SettingKey, value: string) =>
   `Aktuel indstilling: ${valueLabel(key, value)}. Kan ikke vælges her; vælg et andet niveau.`;
-
-function ChoiceRow<K extends string>({labelId, options, value, slots, main, isDisabled, onChange, busy}: {
-  labelId: string;
-  options: {id: K; label: string}[];
-  value: K | null;
-  slots: number;
-  main?: boolean;
-  isDisabled: boolean;
-  onChange: (value: K) => void;
-  busy?: string | undefined;
-}) {
-  return (
-    <div style={{width: segmentWidth(options.length, slots)}} data-slots={`${String(options.length)}/${String(slots)}`}>
-      <Segment aria-labelledby={labelId} options={options} value={value} fill slotted size={main ? 56 : 44}
-        isDisabled={isDisabled} data-busy={busy} onChange={onChange} />
-    </div>
-  );
-}
 
 const ordered = (rows: RobotSetting[]) =>
   [...rows]
@@ -430,8 +408,8 @@ function DirectRow({vacuumId, row, live, connected, mode, slots}: {
   return (
     <SettingRow label={settingLabel(descriptor(row))} labelId={labelId} main={row.key === 'cleaning_mode'}
       hidden={irrelevantSetting(concept, mode)}>
-      <ChoiceRow labelId={labelId} options={choices} value={shown} slots={slots} main={row.key === 'cleaning_mode'}
-        isDisabled={!connected} busy={wished ?? undefined}
+      <Segment aria-labelledby={labelId} options={choices} value={shown} slots={slots}
+        size={row.key === 'cleaning_mode' ? 56 : 44} isDisabled={!connected} data-busy={wished ?? undefined}
         onChange={value => {
           setting(vacuumId, {...row, current: live}, value);
         }} />
@@ -476,7 +454,7 @@ export function OptionsSection({cleaning, live, connected, rest}: {
           return (
             <SettingRow key={row.key} label={settingLabel(descriptor(row))} labelId={labelId} main={main}
               hidden={irrelevantSetting(settingConcept(descriptor(row)), mode)}>
-              <ChoiceRow labelId={labelId} options={choices} value={value} slots={slots} main={main}
+              <Segment aria-labelledby={labelId} options={choices} value={value} slots={slots} size={main ? 56 : 44}
                 isDisabled={disabled}
                 onChange={next => {
                   edit(entityId, current => main ? switchType(cleaning, live, current, next)
@@ -490,7 +468,7 @@ export function OptionsSection({cleaning, live, connected, rest}: {
         })}
         {rest && max > 1 ? (
           <SettingRow label="Antal gange" labelId={repeatId}>
-            <ChoiceRow labelId={repeatId} slots={slots} isDisabled={disabled}
+            <Segment aria-labelledby={repeatId} slots={slots} isDisabled={disabled}
               options={Array.from({length: max}, (_, index) => ({id: String(index + 1),
                 label: `${String(index + 1)}×`}))}
               value={String(draftRepeat(cleaning, draft))}

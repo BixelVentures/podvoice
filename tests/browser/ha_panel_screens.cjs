@@ -410,6 +410,18 @@ async function compare(page, actual, expected) {
     assert.equal(await heroBox.getByRole('heading').evaluate(node => getComputedStyle(node).color),
       'rgb(23, 23, 26)');
     await shoot('bil');
+    // 30 Nov (owner): Klima on the kit's one anatomy: setting rows with their label over the control (never wrapped),
+    // the kit's stepper, and segments of one width (the seats' four levels; Afrim's Fra/Til take two of them).
+    const climate = car.getByRole('region', {name: 'Klima'});
+    await climate.getByRole('radiogroup', {name: 'Afrim ruder'}).scrollIntoViewIfNeeded();
+    const labels = await climate.locator('[id]').evaluateAll(nodes => nodes
+      .filter(node => node.closest('[role=radiogroup]') === null && node.tagName === 'SPAN')
+      .filter(node => node.getBoundingClientRect().height > 24).map(node => node.textContent));
+    assert.deepEqual(labels, [], 'Klima\'s labels stand on one line');
+    assert.deepEqual(await climate.getByRole('radiogroup').evaluateAll(groups => groups
+      .map(group => group.getAttribute('data-slots'))), ['4/4', '4/4', '2/4']);
+    await shoot('bil-klima');
+    await car.getByRole('region', {name: 'Bilens status'}).scrollIntoViewIfNeeded();
     await car.getByRole('button', {name: /^Døre: Låst/}).tap();
     const unlock = panel.getByRole('alertdialog', {name: 'Lås bilen op?'});
     await unlock.waitFor();

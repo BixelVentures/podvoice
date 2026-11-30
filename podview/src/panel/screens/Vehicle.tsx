@@ -13,7 +13,6 @@
 // shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
 import {commands as appCommands} from '../../lib/ha/commands';
-import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {motion} from 'motion/react';
 import {useShown} from '../../lib/motion/shown';
@@ -30,7 +29,7 @@ import {
 import type {PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow} from '../../lib/ha/vehicle';
 import {
   AccessGlyph, ActionRow, Button, Dialog, EventList, Fresh, Hero, HeroBig, HeroCar, HeroMetrics,
-  Notice, SectionTitle, Segment, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages,
+  Notice, SectionTitle, Segment, segmentSlots, SettingRow, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages,
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
@@ -289,16 +288,6 @@ function Access({car, connected, live}: {car: VehicleRow; connected: boolean;
 
 // ---- Klima -------------------------------------------------------------------------------------------------------
 
-function ClimateRow({label, labelId, children}: {label: string; labelId: string;
-  children: ReactNode}) {
-  return (
-    <div className="grid grid-cols-[74px_minmax(0,1fr)] items-center gap-1.5 border-t border-pv-ink/7 py-2">
-      <span id={labelId} className="text-[15px] font-semibold text-pv-ink-2">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 // The climate card's message: what the car did not do (with a low battery, Tesla's likely reason), the honest
 // unknown, »Ikke sendt«, or the car's ✓ for DONE_MS.
 export function climateNotice({wish, outcome, done, sent = null, battery}: {wish: Wish | undefined;
@@ -333,6 +322,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const driverId = useId();
   const passengerId = useId();
   const defrostId = useId();
+  const temperatureId = useId();
   const pendingAction = waiting(wish) ? (wish?.value as {action?: VehicleAction} | undefined)?.action : undefined;
   const pendingArgs = waiting(wish) ? (wish?.value as {args?: VehicleArgs}).args : undefined;
   // −/+ is reversible and low-risk (the owner's ruling): no confirmation, and a run of taps is one command. Each tap
@@ -377,6 +367,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
     sent, battery: low ? Math.round(battery) : null});
   // Temperature, seats and defrost need the climate on (the integration refuses them otherwise).
   const dependent = enabled && on;
+  // The card's width rule: the seats' four levels are its longest row; Afrim's two take half of it.
+  const slots = segmentSlots(SEAT_LEVELS.length, 2);
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
       aria-labelledby="vehicle-climate-title">
@@ -394,10 +386,9 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
         ) : null}
       </div>
       {can('temperature') && range ? (
-        <div className="flex items-center justify-between border-t border-pv-ink/7 py-2">
-          <span className="text-[15px] font-semibold text-pv-ink-2">Temperatur</span>
+        <SettingRow label="Temperatur" labelId={temperatureId}>
           <Stepper value={typeof shownTarget === 'number' ? shownTarget : null} format={value => `${da(value)}°`}
-            muted={!on} size="row"
+            muted={!on}
             isPending={draft !== null || pendingAction === 'temperature'}
             decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
             canDecrement={dependent && typeof shownTarget === 'number' && shownTarget - 0.5 >= range.min}
@@ -408,7 +399,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
             onIncrement={() => {
               step(1);
             }} />
-        </div>
+        </SettingRow>
       ) : null}
       {(['driver', 'passenger'] as const).map(seat => {
         const action = seat === 'driver' ? 'driverSeatHeat' : 'passengerSeatHeat';
@@ -417,28 +408,26 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
         const wished = pendingAction === action ? pendingArgs?.option : undefined;
         const labelId = seat === 'driver' ? driverId : passengerId;
         return (
-          <ClimateRow key={seat} label={seat === 'driver' ? 'Førersæde' : 'Passager'} labelId={labelId}>
-            <Segment aria-labelledby={labelId} fill dense isDisabled={!dependent} value={wished ?? value ?? null}
+          <SettingRow key={seat} label={seat === 'driver' ? 'Førersæde' : 'Passager'} labelId={labelId}>
+            <Segment aria-labelledby={labelId} slots={slots} isDisabled={!dependent} value={wished ?? value ?? null}
               options={SEAT_LEVELS.map(level => ({id: level, label: SEAT_NAMES[level] ?? level}))}
-              // »Mellem« is the long word: it gets the room it needs, the short ones give it (never »Mell…«).
-              weights={SEAT_LEVELS.map(level => (SEAT_NAMES[level] ?? level).length > 4 ? 1.4 : 0.87)}
               data-busy={wished}
               onChange={level => {
                 send({car, action, args: {option: level}});
               }} />
-          </ClimateRow>
+          </SettingRow>
         );
       })}
       {can('defrostOn') ? (
-        <ClimateRow label="Afrim ruder" labelId={defrostId}>
-          <Segment aria-labelledby={defrostId} fill dense isDisabled={!dependent}
+        <SettingRow label="Afrim ruder" labelId={defrostId}>
+          <Segment aria-labelledby={defrostId} slots={slots} isDisabled={!dependent}
             value={pendingAction === 'defrostOn' ? 'on' : pendingAction === 'defrostOff' ? 'off'
               : typeof climate.defrost === 'boolean' ? (climate.defrost ? 'on' : 'off') : null}
             options={[{id: 'off', label: 'Fra'}, {id: 'on', label: 'Til'}]}
             onChange={next => {
               send({car, action: next === 'on' ? 'defrostOn' : 'defrostOff'});
             }} />
-        </ClimateRow>
+        </SettingRow>
       ) : null}
       {low && can('climateOn') && !on ? (
         <p className="m-0 text-[15px] text-pv-ink-3">
