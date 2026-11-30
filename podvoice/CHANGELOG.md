@@ -1,5 +1,6 @@
 ## 2.1.86
 
+- Svar viser igen kun de visuelle svar, som PodVoices kortmodel laver oven på svaret fra samtalen, fx stillingen i en kamp. Tekstkortene fra 2.1.82, der lavede det oplæste svar om til et kort, er fjernet: de lagde sig over de visuelle svar. Et svar-kort bliver stadig gemt og forsvinder ikke ved en genstart.
 - PodView (integrationen PodVoice 0.1.73), vægskærmens sorte boks: kun en rigtig frysning (panelet står stille i mere end 5 sekunder) skrives som advarsel i Home Assistants log. At panelet kom igen, eller at sidste session sluttede uden en pæn afslutning, skrives som info. En lukket browserfane ser nemlig ud som en lukket app. Alle tre står stadig som »last_stall« på »PodView væg online«.
 
 ## 2.1.85
