@@ -451,8 +451,14 @@ export function RoomPlayer() {
           data-player-state="starting"
           title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
           // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
-          pending playing={false} busy onToggle={null}
-          volume={transportProps(pendingStart.to, target, !target.lastKnown).volume ?? null} />
+          // Nothing locks while it starts: the speaker's own transport stays (last tap wins), with the busy mark.
+          {...transportProps(pendingStart.to, target, !target.lastKnown)}
+          // The old song's timeline is not the new song's: it stays in place, empty, until the speaker plays it.
+          pending busy progress={null} seek={null}
+          onCover={() => {
+            push('music');
+          }}
+          />
         {sheet}
       </>
     );

@@ -67,13 +67,10 @@ export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account
 // PodConnect's account observation has not caught up with the room's engine yet, or Spotify still picks the autoplay
 // songs. They are read again soon, and never shown as a fact about the playback.
 export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
-// How often a room's queue is read while it can be: soon while Spotify picks the autoplay songs (Speakers' own
-// state), to follow the queue as it changes once it is there (a song added from the Spotify app, autoplay filling
-// in), and ever more calmly while a read does not get through: 2 s, 5 s, 15 s, then every 30 s (Spotify's rate limit
-// is shared; a read is never retried in a hot loop).
-export const QUEUE_RETRY_MS = 2000;
-export const QUEUE_REFRESH_MS = 10_000;
-export const QUEUE_BACKOFF_MS = [2000, 5000, 15_000, 30_000] as const;
+// The queue is read when the player opens it, when the speaker's track changes (a new key), and once a minute while
+// Afspiller is open (a song added from the Spotify app). No other timers: a read that does not get through waits for
+// the next of these, never a retry loop (lead spec, 30 Nov).
+export const QUEUE_REFRESH_MS = 60_000;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
@@ -94,47 +91,37 @@ export const trackKey = (entity: HassEntityState | null) =>
 export const queueKey = (entityId: string, track: string, generation: number) =>
   [...haKeys.read, 'queue', entityId, track, generation] as const;
 
-// Reads in a row per room that did not get through (the backoff's step); a read that gets through resets it.
-const queueMisses = new Map<string, number>();
-export const queueRetryMs = (entityId: string) =>
-  QUEUE_BACKOFF_MS[Math.min(Math.max((queueMisses.get(entityId) ?? 1) - 1, 0), QUEUE_BACKOFF_MS.length - 1)];
-export function resetQueueBackoff() {
-  queueMisses.clear();
-}
-
-export function useQueue(entityId: string | null, track: string, generation: number, enabled: boolean) {
+// One read per key (the speaker and its track). A list once shown for this track stays until a newer list replaces
+// it: an answer without rows for the same track (a read that did not get through, Spotify still picking, or a
+// moment's empty answer) never empties it (owner, 30 Nov 14:26: the list vanished at 39 s and came back at 52 s).
+// `follow`: Afspiller is open (it reads again on opening, and once a minute).
+export function useQueue(entityId: string | null, track: string, generation: number, enabled: boolean,
+  follow = false) {
   const client = useQueryClient();
   const key = queueKey(entityId ?? '', track, generation);
-  const room = entityId ?? '';
   return useQuery({
     queryKey: key,
     enabled: !!entityId && enabled,
-    staleTime: 5_000,
-    gcTime: 60_000,
-    // The rows already shown stay while the next read runs: no empty intermediate state.
+    staleTime: QUEUE_REFRESH_MS,
+    gcTime: 10 * 60_000,
+    // The rows of the speaker's previous track stay while its new track's queue is read: no empty in-between.
     placeholderData: keepPreviousData,
-    // Never one read per song: a read made the moment a song starts (before PodConnect's account observation has
-    // caught up) is read again within seconds, and a ready queue keeps following the room.
-    refetchInterval: query => {
-      const value = query.state.data;
-      if (query.state.status !== 'error' && value?.status === 'pending') return QUEUE_RETRY_MS;
-      return query.state.status === 'error' || !value || TRANSIENT_QUEUE.has(value.status) ||
-        (queueMisses.get(room) ?? 0) > 0 ? queueRetryMs(room) : QUEUE_REFRESH_MS;
-    },
+    refetchOnMount: follow ? 'always' : true,
+    refetchInterval: follow ? QUEUE_REFRESH_MS : false,
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
     retry: false,
     queryFn: async (): Promise<QueueRead> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
         queueSchema,
       );
-      const missed = !result.ok || (TRANSIENT_QUEUE.has(result.value.status) && result.value.status !== 'pending');
-      if (missed) queueMisses.set(room, (queueMisses.get(room) ?? 0) + 1);
-      else queueMisses.delete(room);
-      if (!result.ok) throw new Error(result.reason || result.outcome);
-      // A read that has not got through never empties the rows this song's queue already showed.
       const shown = client.getQueryData<QueueRead>(key);
-      if (TRANSIENT_QUEUE.has(result.value.status) && shown?.status === 'ready') return shown;
+      if (!result.ok) {
+        if (shown) return shown;
+        throw new Error(result.reason || result.outcome);
+      }
+      if (shown?.status === 'ready' && result.value.status !== 'ready') return shown;
       return result.value;
     },
   });
@@ -367,6 +354,9 @@ export function startMusic(to: string | null, item: StartItem, source: string, c
 // A queue row: the player shows the row at once, as a start does.
 export function playQueueRow(entityId: string, item: QueueItem, commands = music) {
   const seq = commands.playQueueItem(entityId, item);
+  // A row whose song has no name yet is not shown in the player (no placeholder title): the player keeps the song
+  // it shows until the speaker plays the chosen one, and the row itself says »Starter…«.
+  if (!item.title) return;
   useSpeakers.setState({
     pending: {uri: item.uri, kind: 'music', title: item.title, artist: item.artist, artwork: item.artwork ?? null,
       key: queueKeyOf(entityId), seq, to: entityId, source: 'queue'},
@@ -456,5 +446,4 @@ export function resetSpeakers() {
   chooseDestination(null);
   useSpeakers.setState({nextDestination: null, queued: null, pending: null, failed: null, failedSpeakers: [],
     handover: null});
-  resetQueueBackoff();
 }
