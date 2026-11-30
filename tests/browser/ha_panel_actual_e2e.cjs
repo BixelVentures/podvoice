@@ -132,7 +132,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 1. HA data and the safe area.
  await panel.getByRole('button',{name:/^Vis kø · Holocene af Bon Iver/}).waitFor();
- await panel.getByRole('button',{name:'Musik, Regnvejr og torsdag aften'}).waitFor();
+ // Nothing reads the AI picks at the page's start (they come only when Find musik opens): Hjem's Musik reads »Vælg musik«.
+ await panel.getByRole('button',{name:/^Musik, Vælg musik/}).waitFor();
  await panel.getByRole('article',{name:'Køkkenalrum: Spiller'}).waitFor();
  const safeTop=await frame.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--pv-safe-top'));
  assert.equal(parseFloat(safeTop),24,'HA\'s safe-area inset reaches the stage');

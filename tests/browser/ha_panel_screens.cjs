@@ -160,7 +160,8 @@ async function compare(page, actual, expected) {
 
     // Hjem.
     await panel.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/}).waitFor();
-    await panel.getByRole('button', {name: 'Musik, Regnvejr og torsdag aften'}).waitFor();
+    // Nothing reads the AI picks at the page's start: Hjem's Musik reads »Vælg musik« until Find musik has read them.
+    await panel.getByRole('button', {name: /^Musik, Vælg musik/}).waitFor();
     await shoot('hjem');
     // Lys.
     await panel.getByRole('button', {name: /^Lys/}).tap();
@@ -383,7 +384,8 @@ async function compare(page, actual, expected) {
     await page.evaluate(() => {
       window.fakeHass.patch('sensor.model_y_charging', 'disconnected');
     });
-    await car.getByRole('heading', {name: 'Parkeret', exact: true}).waitFor();
+    // The fake car sleeps when it neither charges nor heats: the Tesla app's »Sover«.
+    await car.getByRole('heading', {name: 'Sover', exact: true}).waitFor();
     // Tesla-RobotFejl: another domain's fault is the red badge by the clock; a press goes there.
     await page.evaluate(() => {
       window.fakeHass.patch('vacuum.qrevo', 'error');
