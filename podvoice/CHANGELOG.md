@@ -1,3 +1,11 @@
+## 2.1.90
+
+- Samlet udgivelse af 2.1.88 (Svar, Hjem, køens top) og 2.1.89 (Find musik), se nedenfor. Integrationen er PodVoice 0.1.77.
+- PodView, afspilleren: en pause nulstiller ikke længere afspilleren. Den valgte højttaler huskes også, når siden genindlæses, og spiller der musik et andet sted, bliver den højttaler afspillerens, så en pause dér beholder sangen i 10 minutter.
+- PodView, lysstyrke: skyderen viser den lysstyrke, der er sendt til iPad'en. iPad'en skifter med det samme, men melder sjældent tilbage, så den falske besked »iPad'en svarede ikke« er væk. Kun hvis Home Assistant afviser kommandoen, står der en besked.
+- PodView, køen: en første hentning, der ikke kommer igennem, prøves igen efter 2 og 5 sekunder i stedet for efter et minut.
+- CI: browsertestene kører én gang om natten. En test, der fejler, får to forsøg mere på CI, før den tæller som rød.
+
 ## 2.1.89
 
 - PodView, Find musik (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.76.
