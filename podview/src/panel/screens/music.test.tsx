@@ -10,7 +10,7 @@ import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
 import {consumeDestination, DESTINATION_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
-  useSpeakers} from '../../lib/ha/podconnect';
+  startMusic, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
@@ -387,6 +387,62 @@ describe('Musik on the HA panel', () => {
     expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
     expect(called('media_play')).toHaveLength(0);
+  });
+
+  // Owner, 30 Nov: »tapping the media player doesn't show the queue«. A tap on the card that is not one of its
+  // controls opens Afspiller in every state: playing, paused, a start on its way, idle and another speaker's music.
+  it('a tap on the player card opens Afspiller in every state; its controls never do', async () => {
+    const user = userEvent.setup();
+    mount();
+    const card = () => screen.getAllByRole('article').find(node => node.closest('aside')) ?? null;
+    const openFrom = async (setup: () => void) => {
+      act(() => {
+        useNav.getState().home();
+        setup();
+      });
+      const article = card();
+      if (!article) throw new Error('no player card');
+      // The title shown now (a title on its way out may still fade beside it).
+      await user.click([...article.querySelectorAll('span.text-2xl')].at(-1) ?? article);
+      await waitFor(() => {
+        expect(useNav.getState().stack.at(-1)?.screen, article.getAttribute('aria-label') ?? '').toBe('music');
+      });
+    };
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {});
+    });
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'paused', {});
+    });
+    // A start on its way (the speaker does not answer yet).
+    fake.mode = 'silent';
+    act(() => {
+      startMusic('media_player.kokkenalrum', {uri: `spotify:track:${'3'.padStart(22, '0')}`, kind: 'music',
+        title: 'Flume', artist: 'Bon Iver', artwork: null}, 'find');
+    });
+    expect(card()?.getAttribute('data-player-state')).toBe('starting');
+    await openFrom(() => undefined);
+    fake.mode = 'confirm';
+    act(() => {
+      commands.store.setState({wishes: {}});
+      useSpeakers.setState({pending: null});
+    });
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+        media_content_id: undefined});
+      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
+    });
+    // A control on the card stays a control: the play key pauses and opens nothing.
+    act(() => {
+      useNav.getState().home();
+    });
+    const pauses = called('media_pause').length;
+    const shown = card();
+    if (!shown) throw new Error('no player card');
+    await user.click(within(shown).getByRole('button', {name: 'Pause'}));
+    expect(useNav.getState().stack.at(-1)?.screen).toBe('home');
+    expect(called('media_pause')).toHaveLength(pauses + 1);
   });
 
   it('another login here while your music plays elsewhere: shown, never controlled, and no move key', () => {

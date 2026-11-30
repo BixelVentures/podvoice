@@ -6,7 +6,7 @@
 // motion). Presentational: every press is the caller's.
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
-import type {ReactNode} from 'react';
+import type {MouseEvent, ReactNode} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
@@ -208,6 +208,9 @@ function Mark({name}: {name: 'play' | 'pause' | 'stop'}) {
   );
 }
 
+// What a press on the card leaves to itself: its controls.
+const CONTROL = 'button, a, input, select, textarea, [role="slider"], [role="button"], [role="group"], [role="dialog"]';
+
 export function Player(props: PlayerProps) {
   const {mode, picker, title = '', artist = '', cover, tone, status, progress, playing = false, busy = false,
     disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline, notice,
@@ -224,9 +227,19 @@ export function Player(props: PlayerProps) {
   const coverSwap = {initial: {opacity: 0, zIndex: 1}, animate: {opacity: 1, zIndex: 1},
     exit: {opacity: 0, zIndex: 0, transition: {opacity: {duration: 0, delay: fadeIn.duration ?? 0.4}}},
     transition: fadeIn};
+  // A press anywhere on the card that is not one of its controls (the room key, the transport, the timeline, the
+  // volume, a row) opens Afspiller, in every state (owner, 30 Nov: »tapping the player doesn't show the queue«). The
+  // cover stays the card's keyboard and screen-reader way in.
+  const openCard = onCover ? (event: MouseEvent<HTMLElement>) => {
+    // Only the card's own controls count (the card itself sits inside the shell's groups).
+    const control = (event.target as Element).closest(CONTROL);
+    if (control && event.currentTarget.contains(control)) return;
+    onCover();
+  } : undefined;
   return (
     <article
       {...data}
+      {...(openCard ? {onClick: openCard} : {})}
       className={cx('relative flex h-full w-full flex-col overflow-hidden rounded-pv-hero bg-pv-surface px-6 pt-5',
         'pb-6 font-pv text-pv-ink shadow-pv-edge group-data-[link=offline]/host:opacity-55', className)}
     >
