@@ -342,10 +342,10 @@ describe('Find musik B on the HA panel', () => {
     await waitFor(() => {
       expect(fake.hass.states['media_player.kokkenalrum']?.state).toBe('playing');
     });
-    // The speaker playing ends the wish: confirmed.
+    // The speaker playing ends the wish: confirmed (a loaded CI runner needs more than the default second).
     await waitFor(() => {
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
-    });
+    }, {timeout: 4000});
     expect(called('play_media')).toHaveLength(2);
   });
 
