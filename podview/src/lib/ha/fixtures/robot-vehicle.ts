@@ -79,6 +79,9 @@ export interface RobotVehicleFake {
   vehicleOutcome: null | {outcome: 'rejected' | 'unknown'; reason?: string; vehicleError?: string};
   unresolved: Record<string, string[]>;
   offers: Map<string, Offer>;
+  // When the car itself last reported (vehicle_control.read's reportedAt). null: the fake car reports every change HA
+  // shows; a number (seconds): HA's changes are Tesla Fleet's optimistic writes and the car last reported then.
+  carReportedAt: number | null;
   // HA has the dock switches and the DND entities (false: an older HA or a dock without them).
   dock: boolean;
   dnd: boolean;
@@ -145,6 +148,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     robot: true,
     vehicle: true,
     vehicleOutcome: null,
+    carReportedAt: null,
     unresolved: {access: [], climate: []},
     offers: new Map(),
     secondRobot: false,
@@ -506,6 +510,13 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     };
   };
 
+  const updated = (...ids: string[]) =>
+    Math.max(...ids.map(id => Date.parse(current(id)?.last_updated ?? '') / 1000).filter(Number.isFinite), 0);
+  const reportedAt = () => state.carReportedAt === null
+    ? {vehicle_state: updated(CAR.locked, CAR.trunk),
+      climate_state: updated(CAR.climate, CAR.defrost, CAR.driverSeat, CAR.passengerSeat)}
+    : {vehicle_state: state.carReportedAt, climate_state: state.carReportedAt};
+
   fake.handle('podvoice.vehicle_panel_state', () => {
     if (!state.vehicle) return {response: {schema: 'podvoice.vehicle_panel.v1', vehicles: []}};
     const second = state.secondCar
@@ -550,6 +561,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
               : {state: current(FLEET)?.state === 'online' || current(CAR.climate)?.state === 'heat_cool'
                 || current(CHARGE)?.state === 'charging' ? 'online' : 'asleep', since: null},
             temperatureRange: {min: 15, max: 28, step: 0.5},
+            reportedAt: reportedAt(),
             risk: {revision: 0, unresolved: state.unresolved, pending: false},
           },
         ],

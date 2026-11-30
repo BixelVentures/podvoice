@@ -301,6 +301,7 @@ export function robotValue(row: TelemetryRow): string {
   const {value, unit} = row;
   if (typeof value === 'boolean') return value ? 'Ja' : 'Nej';
   if (typeof value === 'string') {
+    if (row.key === 'current_room') return robotRoomName(value) ?? '';
     const clock = ['dnd_start_time', 'dnd_end_time'].includes(row.key);
     if (clock && value.length === 8 && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)) return value.slice(0, 5);
     const vocabulary = own(SETTING_LABELS, row.key);
@@ -321,13 +322,67 @@ export function robotValue(row: TelemetryRow): string {
   return number(value);
 }
 
-const recent = (row: TelemetryRow, now: number) => typeof row.updatedAt === 'number' && now - row.updatedAt <= 300;
+// Roborock's own room names (its app's defaults, English in HA) in Danish; a number after the name is kept
+// (»Bathroom1« → »Badeværelse 1«). The household's own names stay as they are; an id or an unnamed »Room 16« is no
+// name and is not shown.
+const ROOM_NAMES: Readonly<Record<string, string>> = {
+  'living room': 'Stue',
+  livingroom: 'Stue',
+  kitchen: 'Køkken',
+  bedroom: 'Soveværelse',
+  'master bedroom': 'Soveværelse',
+  'second bedroom': 'Soveværelse',
+  'guest bedroom': 'Gæsteværelse',
+  'kids room': 'Børneværelse',
+  "kid's room": 'Børneværelse',
+  "children's room": 'Børneværelse',
+  'childrens room': 'Børneværelse',
+  study: 'Kontor',
+  office: 'Kontor',
+  'dining room': 'Spisestue',
+  bathroom: 'Badeværelse',
+  toilet: 'Toilet',
+  restroom: 'Toilet',
+  balcony: 'Altan',
+  corridor: 'Gang',
+  hallway: 'Gang',
+  hall: 'Gang',
+  entrance: 'Entré',
+  entryway: 'Entré',
+  laundry: 'Bryggers',
+  'laundry room': 'Bryggers',
+  utility: 'Bryggers',
+  storage: 'Depot',
+  'storage room': 'Depot',
+  garage: 'Garage',
+  basement: 'Kælder',
+  gym: 'Træningsrum',
+  playroom: 'Legerum',
+};
+export function robotRoomName(raw: string): string | null {
+  const text = raw.trim();
+  if (!text || /^(?:room)?[\s_-]*\d+(?:[\s_-]+\d+)*$/i.test(text)) return null;
+  const match = /^(.*?)[\s_-]*(\d+)?$/.exec(text);
+  const base = (match?.[1] ?? text).toLowerCase().replaceAll('_', ' ').trim();
+  const number = match?.[2];
+  const danish = own(ROOM_NAMES, base);
+  if (danish) return number ? `${danish} ${number}` : danish;
+  return text;
+}
+const roomOf = (row: TelemetryRow | undefined) =>
+  row && typeof row.value === 'string' ? robotRoomName(row.value) : null;
+
+// A row is current when the integration says so (robot_control.read): HA has the vacuum available and it was
+// reported within 5 minutes. A sensor's own age never decides it: a docked, charged robot's battery does not change
+// for hours. A time in the future is not a reading.
+const recent = (row: TelemetryRow, now: number) =>
+  !row.stale && typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) && row.updatedAt <= now + 1;
 
 // The room the robot reports while it cleans, when that report is fresh.
 export function robotRoom(device: RobotObserved, now: number): string | null {
   if (device.status !== 'cleaning' || device.stale) return null;
   const row = rowsOf(device).find(item => item.key === 'current_room');
-  return row && !row.stale && recent(row, now) && typeof row.value === 'string' ? row.value : null;
+  return row && recent(row, now) ? roomOf(row) : null;
 }
 
 export function robotFacts(device: RobotObserved, now: number) {
@@ -337,7 +392,8 @@ export function robotFacts(device: RobotObserved, now: number) {
   const summary: string[] = [];
   if (device.status === 'cleaning' && !device.stale) {
     const room = byKey.get('current_room');
-    if (room && fresh(room) && typeof room.value === 'string') summary.push(room.value);
+    const name = room && fresh(room) ? roomOf(room) : null;
+    if (name) summary.push(name);
     for (const key of ['clean_percent', 'cleaning_area', 'cleaning_time']) {
       const row = byKey.get(key);
       if (row && fresh(row)) summary.push(robotValue(row));
@@ -374,8 +430,7 @@ export function robotExperience(device: RobotObserved | null | undefined, now: n
   const stale = !!device?.stale || ['unavailable', 'unknown'].includes(device?.status ?? '');
   const rows = rowsOf(device);
   const fresh = (row: TelemetryRow | undefined): row is TelemetryRow =>
-    !stale && !!row && !row.stale && typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) &&
-    row.updatedAt <= now + 1 && now - row.updatedAt <= 300;
+    !stale && !!row && recent(row, now);
   const get = (key: string) => {
     const row = rows.find(item => item.key === key);
     return fresh(row) ? row : null;
@@ -542,11 +597,12 @@ function robotOverviewFacts(device: RobotObserved, now: number): OverviewFact[] 
   for (const [id, name] of fields) {
     const row = byKey.get(id);
     if (row?.value === null || row?.value === undefined || row.value === '') continue;
-    const stale = device.stale === true || row.stale === true || now - (row.updatedAt ?? 0) > 300;
+    const stale = device.stale === true || row.stale === true;
     if (['current_room', 'clean_percent'].includes(id) && (!active || stale)) continue;
     const timestamp = id === 'last_clean_end' || id === 'last_clean_start';
     if (timestamp && (typeof row.value !== 'number' || row.value <= 0 || row.value > now + 1)) continue;
     const value = timestamp && typeof row.value === 'number' ? dateLabel(row.value) : robotValue(row);
+    if (!value) continue;
     facts.push({id, label: name, value, stale});
   }
   const battery = device.battery;

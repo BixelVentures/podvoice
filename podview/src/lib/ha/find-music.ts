@@ -9,6 +9,7 @@ import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
+import {useNow} from '../hooks/clock';
 import type {StartItem} from './podconnect';
 import {haKeys, serviceResponse} from './transport';
 
@@ -180,11 +181,28 @@ export function useTheme(theme: string | null) {
 const NO_PICKS: ReadonlySet<FindError> = new Set<FindError>(['addon_unavailable', 'addon_refused', 'ai_unavailable',
   'ai_failed', 'ai_spent_today', 'ai_spent_month']);
 
-export function usePicks(enabled: boolean, weatherEntity: string | null) {
+// A tool's browser (green-check) switches the AI picks off for itself (localStorage »podview.ai« = »off«): no test
+// or check ever spends the household's AI calls. The wall never sets it.
+export function aiPicksAllowed(): boolean {
+  try {
+    return globalThis.localStorage.getItem('podview.ai') !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+// »AI-valgt«: read only by Find musik, while it is open (its `part`), once per day part: the add-on keeps one plan per
+// day part (at most four model calls a day) and the integration caches its answer. Every other reader (Hjem's Musik
+// widget, the empty player) passes no part and only shows what Find musik already read: it never asks, so nothing
+// reads the picks at the page's start.
+export function usePicks(enabled: boolean, weatherEntity: string | null, part?: DayPart) {
+  const now = useNow();
+  const shown = part ?? dayPartOf(now);
   return useQuery({
     ...options,
-    queryKey: findKey('picks', weatherEntity ?? ''),
-    enabled,
+    staleTime: Infinity,
+    queryKey: findKey('picks', shown, weatherEntity ?? ''),
+    enabled: enabled && part !== undefined && aiPicksAllowed(),
     queryFn: async (): Promise<{shelves: AiShelf[]; none: FindError | null}> => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
       noteWaiting('picks', value);

@@ -18,6 +18,9 @@ let acknowledged: Record<string, unknown>[];
 let refuse = false;
 let started: Record<string, unknown>[];
 let running: Record<string, unknown>[];
+// claim_alert calls, and whether another screen already claimed the bell.
+let claims: Record<string, unknown>[] = [];
+let claimedElsewhere = false;
 
 function mount() {
   // Only this test's fake feeds the transport (an earlier test's fake may still publish late effects).
@@ -36,6 +39,11 @@ function mount() {
     if (data.action === 'start') {
       started.push(data);
       return {response: {ok: true, id: 'new'}};
+    }
+    if (data.action === 'claim_alert') {
+      claims.push(data);
+      return {response: claimedElsewhere ? {ok: false, error: 'alert_already_claimed'}
+        : {ok: true, alert_state: 'requested'}};
     }
     if (data.action !== 'acknowledge_finished') return undefined;
     acknowledged.push(data);
@@ -239,6 +247,10 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     resetBell();
     FakeAudioContext.rings = [];
     FakeAudioContext.allowed = true;
+    claims = [];
+    claimedElsewhere = false;
+    // The wall: the Home Assistant Companion app (it claims the bell at once).
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPad) Home Assistant/2026.11.0');
     vi.stubGlobal('AudioContext', FakeAudioContext);
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(new ArrayBuffer(8)))));
   });
@@ -279,6 +291,38 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     await new Promise(resolve => setTimeout(resolve, BELL_EVERY_MS + 200));
     expect(FakeAudioContext.rings).toHaveLength(1);
   }, 10_000);
+
+  it('rings on one screen only: the wall claims the bell; a screen that lost the claim shows the alarm quietly',
+    async () => {
+    claimedElsewhere = true;
+    await end();
+    await waitFor(() => {
+      expect(claims).toHaveLength(1);
+    });
+    expect(claims[0]).toMatchObject({action: 'claim_alert', timer_id: 'pasta'});
+    expect(String(claims[0]?.sink_id)).toMatch(/^panel:/);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(FakeAudioContext.rings).toHaveLength(0);
+    expect(screen.getByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+  });
+
+  it('the wall rings once it holds the claim', async () => {
+    await end();
+    await waitFor(() => {
+      expect(FakeAudioContext.rings).toHaveLength(1);
+    });
+    expect(claims).toHaveLength(1);
+  });
+
+  it('a timer that ended while Home Assistant was down rings when it is back', async () => {
+    finished = [{id: 'missed', name: 'Æg', alert_state: 'pending', physical_stopped: false, missed: true}];
+    running = [];
+    mount();
+    expect(await screen.findByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+    await waitFor(() => {
+      expect(FakeAudioContext.rings).toHaveLength(1);
+    });
+  });
 
   it('a finished timer found on opening the page never rings here', async () => {
     finished = [{id: 'old', name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];

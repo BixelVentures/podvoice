@@ -9,13 +9,16 @@
 // The wall rings its own bell in the kitchen (the old wall's timer-notice.js, the lead's ruling): when a timer this
 // page saw running ends, timer-bell.wav plays at a modest gain every 4 s for at most 5 minutes, as the old wall did.
 // »Stop alarm« (and +1 min or »Luk visning«) silences it at once. A finished timer found on opening the page (a
-// reload, the 04 o'clock maintenance) never rings here.
+// reload, the 04 o'clock maintenance) never rings here, unless it ended while Home Assistant was down (the bridge
+// restored it as a missed alarm). One screen rings: the first to claim the bell at the bridge (claim_alert). The
+// wall (the Home Assistant Companion app) claims at once; any other screen (a browser) waits WALL_GRACE_MS, so the
+// wall wins, and still rings when no wall does. The others show the alarm without sound.
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import {FocusScope} from 'react-aria';
 import {installBellUnlock, ringBell} from '../lib/audio/bell';
 import type {Wish} from '../lib/ha/commands';
-import {useTimerCommands} from '../lib/ha/timers';
+import {claimTimerBell, useTimerCommands} from '../lib/ha/timers';
 import {useNow} from '../lib/hooks/clock';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, Glyph} from '../ui';
@@ -38,11 +41,44 @@ export const SOUND_FAILED = 'Lyden kunne ikke afspilles.';
 // The timers this page saw running (only their end rings the bell), and when each one's bell first rang.
 const seenRunning = new Set<string>();
 const bellStarted = new Map<string, number>();
+// Per finished timer: this page's one claim of its bell (claim_alert): true when this page holds it.
+const claims = new Map<string, Promise<boolean>>();
+const PAGE_SINK = `panel:${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)),
+  byte => byte.toString(16).padStart(2, '0')).join('')}`;
+// A screen that is not the wall waits this long before it claims a bell.
+export const WALL_GRACE_MS = 3000;
+const onWall = () => globalThis.navigator.userAgent.includes('Home Assistant/');
 
 /** Tests only. */
 export function resetTimerBell() {
   seenRunning.clear();
   bellStarted.clear();
+  claims.clear();
+}
+
+// Whether this page rings the bell for one finished timer it may ring for: it asks the bridge once.
+function useBellClaim(id: string | null, candidate: boolean, endpoint: string | null, epoch: string | null) {
+  const [held, setHeld] = useState<string | null>(null);
+  useEffect(() => {
+    if (!id || !candidate || !endpoint || !epoch) return;
+    let live = true;
+    const ask = () => {
+      let claim = claims.get(id);
+      if (!claim) {
+        claim = claimTimerBell(endpoint, epoch, id, PAGE_SINK);
+        claims.set(id, claim);
+      }
+      void claim.then(mine => {
+        if (live && mine) setHeld(id);
+      });
+    };
+    const handle = setTimeout(ask, claims.has(id) || onWall() ? 0 : WALL_GRACE_MS);
+    return () => {
+      live = false;
+      clearTimeout(handle);
+    };
+  }, [id, candidate, endpoint, epoch]);
+  return candidate && held === id;
 }
 
 // The bell for one finished timer while `ring` holds: 'ringing', 'failed' (it could not play) or 'quiet'.
@@ -262,6 +298,8 @@ export function TimerAlarm() {
   const wish = wishFor(target);
 
   const allowed = access.canCancel === true && !!endpoint && !!epoch;
+  const ring = useBellClaim(id, !!timer && (seenRunning.has(timer.id) || timer.missed === true),
+    endpoint?.endpoint ?? null, epoch);
   const stop = () => {
     if (!timer || !endpoint || !epoch) return;
     send(endpoint.endpoint, epoch, {action: 'acknowledge_finished', timerId: timer.id});
@@ -287,7 +325,7 @@ export function TimerAlarm() {
             onClose={close}
             onAdd={add}
             rangAt={doneAt(timer, now)}
-            bell={seenRunning.has(timer.id)}
+            bell={ring}
           />
         </FocusScope>
       ) : null}

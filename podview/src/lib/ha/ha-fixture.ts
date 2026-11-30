@@ -34,6 +34,8 @@ interface FakeTimer {
   seconds: number;
   startedAt: number;
   revision: number;
+  // Ended while HA was down (the bridge restored it as a missed alarm).
+  missed?: boolean;
 }
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -169,6 +171,8 @@ export function createFakeHass({
   // Like the bridge: a timer whose time is up leaves `timers` for `finished` (it rang on the device), until it is
   // acknowledged; every accepted start is in `recent` (newest first, one per name and duration).
   const recent: {id: string; name: string; seconds: number; accepted_at: number}[] = [];
+  // Who claimed each alarm's bell (claim_alert): the first screen only.
+  const claims = new Map<string, string>();
   const leftOf = (timer: FakeTimer) => timer.paused ?? Math.max(0, timer.seconds -
     Math.floor((now() - timer.startedAt) / 1000));
   const timerStatus = () => ({
@@ -180,13 +184,28 @@ export function createFakeHass({
       revision: String(timer.revision),
     })),
     finished: [...timers.values()].filter(timer => leftOf(timer) === 0).map(timer => ({
-      id: timer.id, name: timer.name, state: 'finished', seconds_left: 0, alert_state: 'started',
-      physical_started: true, physical_drained: false, physical_stopped: false,
+      id: timer.id, name: timer.name, state: 'finished', seconds_left: 0,
+      alert_state: claims.has(timer.id) ? 'requested' : 'pending',
+      physical_started: true, physical_drained: false, physical_stopped: false, missed: timer.missed === true,
     })),
     recent: recent.slice(0, 12),
   });
-  // A test's levers on the bridge: every timer runs out now (it rings), or is paused / resumed by voice.
+  // A test's levers on the bridge: every timer runs out now (it rings), or is paused / resumed by voice; a timer is
+  // changed elsewhere (voice) without this page hearing it; another screen claims an alarm's bell; a timer ended
+  // while HA was down (restored as a missed alarm).
   const timerLevers = {
+    touchTimers() {
+      for (const timer of timers.values()) timer.revision = ++serial;
+    },
+    claimAlarm(id: string, sink = 'panel:elsewhere') {
+      claims.set(id, sink);
+    },
+    missTimer(name = '') {
+      const id = `t${String(++serial)}`;
+      timers.set(id, {id, name, seconds: 60, startedAt: now() - 3_600_000, revision: serial, missed: true});
+      pushTimers();
+      return id;
+    },
     finishTimers() {
       for (const timer of timers.values()) {
         timer.paused = undefined;
@@ -288,9 +307,20 @@ export function createFakeHass({
         pushTimers();
         return {response: {ok: true}};
       }
+      if (data.action === 'claim_alert') {
+        const id = String(data.timer_id);
+        const timer = timers.get(id);
+        if (!timer || leftOf(timer) > 0) return {response: {ok: false, error: 'invalid_alert_owner'}};
+        if (claims.has(id)) return {response: {ok: false, error: 'alert_already_claimed'}};
+        claims.set(id, String(data.sink_id));
+        pushTimers();
+        return {response: {ok: true, alert_state: 'requested'}};
+      }
       if (data.action === 'adjust') {
         const timer = timers.get(String(data.timer_id));
         if (!timer) return {response: {ok: false, error: 'timer_not_found', outcome: 'rejected'}};
+        if (typeof data.expected_revision === 'string' && data.expected_revision !== String(timer.revision))
+          return {response: {ok: false, error: 'stale_timer_revision', outcome: 'rejected'}};
         timer.seconds += Number(data.delta_seconds);
         timer.revision = ++serial;
         pushTimers();

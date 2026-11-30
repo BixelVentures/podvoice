@@ -157,6 +157,30 @@ describe('Robot on HA', () => {
     expect(robotCalls()).toHaveLength(0);
   });
 
+  it('Afslut from pause is confirmed only when the robot really stops, never by the pause it already shows',
+    async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('vacuum.qrevo', 'paused');
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Mere'}));
+    await user.click(await within(view()).findByRole('button', {name: 'Afslut rengøring'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Afslut rengøringen?'});
+    fake.mode = 'silent';
+    await user.click(within(dialog).getByRole('button', {name: 'Afslut rengøring'}));
+    expect(robotCalls()).toHaveLength(1);
+    expect(robotCalls()[0]?.data).toMatchObject({action: 'stop', expected_state: 'paused'});
+    await new Promise(resolve => setTimeout(resolve, 200));
+    // Still paused: the stop waits for the robot (it is not »done« from the state before the tap).
+    expect(commands.store.getState().wishes['vacuum.qrevo:transport']?.phase).toBe('awaiting');
+    act(() => {
+      fake.patch('vacuum.qrevo', 'idle');
+    });
+    await waitFor(() => {
+      expect(commands.store.getState().wishes['vacuum.qrevo:transport']).toBeUndefined();
+    });
+  });
+
   it('the hero says the state as a title, the progress only from a reported value, and the trip’s rooms', async () => {
     mount(hass => {
       hass.patch('vacuum.qrevo', 'cleaning');

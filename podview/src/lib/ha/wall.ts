@@ -7,6 +7,7 @@
 // several). The sheet names that device. Nothing here is guessed: a value HA does not report
 // reads »Ikke oplyst«, and without kiosk mode there is no brightness control at all.
 import {useQuery} from '@tanstack/react-query';
+import {create, useStore} from 'zustand';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {callService, haKeys, serviceResponse, transport as appTransport} from './transport';
@@ -14,7 +15,7 @@ import type {HaTransport} from './transport';
 import type {Hass, HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {commands as appCommands} from './commands';
-import type {CommandStore} from './commands';
+import type {CommandStore, Wish} from './commands';
 
 export interface WallDevice {
   /** The Companion device's object id (»ipad_kokken«): its entities and notify service are named after it. */
@@ -30,6 +31,19 @@ export interface WallDevice {
 }
 
 const KIOSK = /^sensor\.([a-z0-9_]+)_kiosk_brightness$/;
+
+/** How long the iPad has to report a new level on its kiosk brightness sensor before the sheet says it did not. */
+export const WALL_CONFIRM_MS = 10_000;
+
+// A level the iPad never confirmed (Skærm og enhed: »iPad'en svarede ikke …«), per device: the sensor's last report
+// when the wish ran out. It stands until the sensor reports anything newer (the app answers again); never resent.
+export const wallSilence = create<Record<string, string | undefined>>(() => ({}));
+
+/** Whether the wall's last level went unanswered and the sensor has said nothing since. */
+export function useWallSilent(device: WallDevice | null, entity: HassEntityState | null): boolean {
+  const stamp = useStore(wallSilence, state => (device ? state[device.slug] : undefined));
+  return stamp !== undefined && (entity?.last_updated ?? '') === stamp;
+}
 
 // The Companion devices HA has with a kiosk brightness sensor, the one in kiosk mode first.
 export function findWallDevices(hass: Hass | null): WallDevice[] {
@@ -72,23 +86,39 @@ export function wifiOf(entity: HassEntityState | null): string {
 
 export const brightnessKey = (slug: string) => `wall:${slug}:brightness`;
 
-// One drag's end → one kiosk_set_brightness; the wish ends when the kiosk sensor reports the level.
+// One drag's end → one kiosk_set_brightness; the wish ends when the kiosk sensor reports the level. HA accepting the
+// notification proves nothing (the app acts on it only in the foreground, with notifications allowed and kiosk
+// commands accepted): without the sensor's report within WALL_CONFIRM_MS the wall is marked silent (wallSilence).
 export function wallCommands(store: CommandStore = appCommands, source: HaTransport = appTransport) {
   return {
     brightness(device: WallDevice, percent: number) {
       const level = Math.round(Math.min(100, Math.max(0, percent)));
       const service = device.notify;
       if (!service) return;
-      store.send({
-        key: brightnessKey(device.slug),
+      const key = brightnessKey(device.slug);
+      const id = store.send({
+        key,
         entityId: device.brightness,
         value: level,
+        timeoutMs: WALL_CONFIRM_MS,
         confirm: entity => {
           const seen = brightnessOf(entity);
           return seen !== null && Math.abs(seen - level) <= 1;
         },
         call: () => callService({domain: 'notify', service, data: {message: 'kiosk_set_brightness',
           data: {level}}}, source),
+      });
+      const follow = (wish: Wish | undefined) => {
+        if (wish?.seq === id && (wish.phase === 'sending' || wish.phase === 'awaiting')) return false;
+        if (wish?.seq === id && wish.phase === 'unknown') {
+          wallSilence.setState({[device.slug]: source.read(device.brightness)?.last_updated ?? ''});
+        } else if (!wish) {
+          wallSilence.setState({[device.slug]: undefined});
+        }
+        return true;
+      };
+      const stop = store.store.subscribe(state => {
+        if (follow(state.wishes[key])) stop();
       });
     },
   };
@@ -98,8 +128,9 @@ export const wall = wallCommands();
 
 // The wall, as the integration names it (podvoice.wall, wall_screen.py): the Companion device the signed-in Home
 // Assistant user registered (the family iPad), not the first by name; the old rule only when that user has none.
-// It also keeps the wall's two screen settings server-side, where the 21:00/07:00 dimming runs: Automatisk
-// dæmpning and the day level (the last level set with the slider).
+// It also keeps the wall's screen settings server-side, where the night's dimming runs: Natskærm (on/off, its hours
+// »HH:MM« and the night level) and the day level (the last level set with the slider). An older integration answers
+// without the hours: they are 21:00 and 07:00 there.
 const wallDeviceSchema = z.looseObject({
   slug: z.string().regex(/^[a-z0-9_]{1,80}$/),
   device_id: z.string().nullable().optional(),
@@ -116,15 +147,26 @@ const wallSchema = z.looseObject({
   auto_dim: z.boolean(),
   day_brightness: z.number().nullable(),
   night_brightness: z.number(),
+  night_from: z.string().regex(/^\d{2}:\d{2}$/).catch('21:00'),
+  night_until: z.string().regex(/^\d{2}:\d{2}$/).catch('07:00'),
   kiosk: z.boolean(),
   dims_screen: z.boolean(),
 });
 export type WallScreen = z.infer<typeof wallSchema>;
 export const wallKey = [...haKeys.read, 'wall'] as const;
 
-async function readWall(data: {auto_dim?: boolean; day_brightness?: number}, source: HaTransport) {
-  const result = await serviceResponse({domain: 'podvoice', service: 'wall', data, returnResponse: true}, wallSchema,
-    source);
+/** The settings podvoice.wall takes. */
+export interface WallSettings {
+  auto_dim?: boolean;
+  day_brightness?: number;
+  night_brightness?: number;
+  night_from?: string;
+  night_until?: string;
+}
+
+async function readWall(data: WallSettings, source: HaTransport) {
+  const result = await serviceResponse({domain: 'podvoice', service: 'wall', data: {...data}, returnResponse: true},
+    wallSchema, source);
   if (!result.ok) throw new Error(result.reason || result.outcome);
   return result.value;
 }
@@ -143,7 +185,7 @@ export function useWallScreen(fresh = false) {
 }
 
 /** Saves one wall setting in the integration; the answer is the new state. False when it could not be saved. */
-export async function saveWall(client: QueryClient, data: {auto_dim?: boolean; day_brightness?: number},
+export async function saveWall(client: QueryClient, data: WallSettings,
   source: HaTransport = appTransport): Promise<boolean> {
   try {
     client.setQueryData(wallKey, await readWall(data, source));
@@ -164,3 +206,18 @@ export function wallDevice(hass: Hass | null, answer: WallScreen | undefined): W
     ssid: `sensor.${chosen.slug}_ssid`, notify: chosen.notify ?? null, name: chosen.name ?? null,
     model: chosen.model ?? null};
 }
+
+/** »21:30« as minutes after midnight, or null. */
+export function minutesOf(time: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+/** Minutes after midnight (any, wrapped into the day) as »21:30«. */
+export function clockOf(minutes: number): string {
+  const day = ((minutes % 1440) + 1440) % 1440;
+  return `${String(Math.floor(day / 60)).padStart(2, '0')}:${String(day % 60).padStart(2, '0')}`;
+}
+
+/** »21:00« as the Danish clock reads it: »21.00«. */
+export const clockText = (time: string) => time.replace(':', '.');

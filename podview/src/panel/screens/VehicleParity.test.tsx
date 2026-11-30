@@ -11,7 +11,7 @@ import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  accessShown, awayAt, climateLastKnown, climateNotice, DOOR_WORDS, wishOutcome, eventText, reachable, reportsNow, useVehicleChoice, vehicleHeadline, vehicleStatus,
+  accessShown, awayAt, climateNotice, climateWords, vehicleFresh, DOOR_WORDS, wishOutcome, eventText, reachable, reportsNow, useVehicleChoice, vehicleHeadline, vehicleStatus,
   vehicleWidgetContent,
 } from './Vehicle';
 import type {Wish} from '../../lib/ha/commands';
@@ -71,7 +71,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(document.querySelector('[data-kind=tesla]')?.textContent).not.toMatch(/Ikke opdateret/);
   });
 
-  it('an offline car is »Ikke forbundet« over its last known values: one age, no live climate, controls off',
+  it('a car unreachable for long is »Offline« over its last known values: one age, no live climate, controls off',
     async () => {
     mount(fake => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
@@ -81,15 +81,17 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     });
     const section = await hero();
     await waitFor(() => {
-      expect(within(section).getByRole('heading', {name: 'Ikke forbundet'})).toBeTruthy();
+      expect(within(section).getByRole('heading', {name: 'Offline'})).toBeTruthy();
     });
     expect(section.textContent).toMatch(/Opdateret (i går )?\d\d\.\d\d/);
     expect(section.textContent).toContain('71');
     expect(view().textContent).not.toContain('Bagagerum åbent');
     expect(within(view()).getByRole('button', {name: /^Bagagerum: Ukendt/})).toBeTruthy();
     const climate = within(view()).getByRole('region', {name: 'Klima'});
-    expect(climate.textContent).toMatch(/Sidst: tændt (i går )?kl\. \d\d\.\d\d/);
-    expect(climate.textContent).not.toContain('Tændt ·');
+    // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
+    // by a car that does not report now is not said as on.
+    expect(climate.textContent).toContain('Ukendt');
+    expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
     const toggle = within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
     expect(toggle.checked).toBe(false);
     expect(toggle.disabled).toBe(true);
@@ -201,11 +203,11 @@ describe('the rules the screen shows', () => {
     const since = new Date(2026, 10, 23, 9, 44).getTime() / 1000;
     const now = new Date(2026, 10, 23, 12, 0).getTime();
     expect(vehicleStatus({...car, connection: {state: 'online'}}, {now})).toBe('Parkeret');
-    expect(vehicleStatus({...car, connection: {state: 'offline'}}, {now})).toBe('Ikke forbundet');
-    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now})).toBe(
-      'Parkeret · I dvale siden 09.44');
-    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now, short: true})).toBe(
-      'Parkeret · I dvale');
+    // Away for a short while: the last known state (the hero's »Opdateret« line has the age); long: »Offline«.
+    expect(vehicleStatus({...car, connection: {state: 'offline', since: now / 1000 - 600}}, {now})).toBe('Parkeret');
+    expect(vehicleStatus({...car, connection: {state: 'offline', since: now / 1000 - 7 * 3600}}, {now})).toBe(
+      'Offline');
+    expect(vehicleStatus({...car, connection: {state: 'asleep', since}}, {now})).toBe('Sover');
     expect(vehicleStatus({...car, data: {locked: true, charging: {status: 'stopped'}}}, {now})).toBe('Tilsluttet');
     expect(eventText('trunk', 'open')).toBe('Bagagerum · Åbent');
     expect(eventText('charging', 'disconnected')).toBe('');
@@ -243,9 +245,12 @@ describe('the Tesla widget on Hjem', () => {
     expect(widget({...stale, data: {locked: false, trunk: 'open', batteryPercent: 81}})).toMatchObject({
       state: 'sidstkendt', prim: '81 %', ctx: 'Ulåst', open: true});
     expect(widget(stale)).toMatchObject({state: 'sidstkendt', prim: '81 %', ctx: 'Opdateret 09.00', open: false});
-    // An offline car with known values is sidstkendt: its last battery, and that it is not connected.
+    // An offline car with known values is sidstkendt: its last battery and its last known state (»Offline« only
+    // once it has been unreachable for long).
     expect(widget({connection: {state: 'offline'}})).toMatchObject({state: 'sidstkendt', prim: '81 %',
-      ctx: 'Ikke forbundet'});
+      ctx: 'Parkeret'});
+    expect(widget({connection: {state: 'offline', since: (now - 7 * 3_600_000) / 1000}})).toMatchObject({
+      state: 'sidstkendt', prim: '81 %', ctx: 'Offline'});
     // After an HA restart while the car sleeps: the recorder's last known values, marked stale with their time.
     expect(widget({status: 'stale', observedAt: (now - 5 * 3_600_000) / 1000,
       connection: {state: 'asleep', since: (now - 5 * 3_600_000) / 1000},
@@ -260,7 +265,7 @@ describe('the Tesla widget on Hjem', () => {
     expect(widget({data: {locked: true, batteryPercent: 81, charging: {status: 'charging'}}})).toMatchObject({
       state: 'lader', ctx: 'Lader'});
     expect(widget({data: {locked: true, batteryPercent: 81, climate: {status: 'heat_cool'}}})).toMatchObject({
-      state: 'klima', ctx: 'Parkeret'});
+      state: 'klima', ctx: 'Klimaet er tændt'});
     expect(widget({data: {locked: true, trunk: 'open', batteryPercent: 81}})).toMatchObject({
       ctx: 'Bagagerum åbent', open: true});
   });
@@ -271,47 +276,61 @@ describe('the Tesla widget on Hjem', () => {
       open: true});
   });
 
-  it('the headline follows the Tesla app: Kører, Lader, Tilsluttet, Parkeret, Ikke forbundet', () => {
+  it('the headline follows the Tesla app: Kører, Lader, Tilsluttet, Klimaet er tændt, Sover, Parkeret, Offline',
+    () => {
     const data = {locked: true, batteryPercent: 72};
     const car = (patch: Partial<VehicleRow>) => ({...base, ...patch});
     expect(vehicleHeadline(car({data: {...data, shiftState: 'd', charging: {status: 'disconnected'}}}))).toBe('Kører');
     expect(vehicleHeadline(car({data: {...data, shiftState: 'r'}}))).toBe('Kører');
     // A gear from a car that is not online is no drive.
-    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data: {...data, shiftState: 'd'}}))).toBe('Parkeret');
+    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data: {...data, shiftState: 'd'}}))).toBe('Sover');
     expect(vehicleHeadline(car({data: {...data, shiftState: 'p', charging: {status: 'charging'}}}))).toBe('Lader');
     expect(vehicleHeadline(car({data: {...data, charging: {status: 'complete'}}}))).toBe('Tilsluttet');
     // The cable out is never the headline (at most the hero's eyebrow).
     expect(vehicleHeadline(car({data: {...data, charging: {status: 'disconnected'}}}))).toBe('Parkeret');
-    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data}))).toBe('Parkeret');
+    expect(vehicleHeadline(car({connection: {state: 'asleep'}, data}))).toBe('Sover');
+    expect(vehicleHeadline(car({data: {...data, climate: {status: 'heat_cool'}}}))).toBe('Klimaet er tændt');
     // Without the gear role everything else still works.
     expect(vehicleHeadline(car({data}))).toBe('Parkeret');
-    expect(vehicleHeadline(car({connection: {state: 'offline'}, data: {...data, charging: {status: 'charging'}}})))
-      .toBe('Ikke forbundet');
+    // Connectivity is never the headline: offline a short while, the last known state; long, »Offline«.
+    expect(vehicleHeadline(car({connection: {state: 'offline'}, data: {...data, charging: {status: 'charging'}}}),
+      now)).toBe('Lader');
+    expect(vehicleHeadline(car({connection: {state: 'offline', since: (now - 7 * 3_600_000) / 1000}, data}), now))
+      .toBe('Offline');
     // Charging, the widget's ctx says so beside the battery.
     expect(widget({data: {...data, charging: {status: 'charging'}}})).toMatchObject({prim: '72 %', ctx: 'Lader'});
   });
 
+  it('an old read keeps the last known state as the headline; the age is the hero’s one line', () => {
+    const at = Date.parse('2026-11-23T08:10:00+01:00') / 1000;
+    const stale: VehicleRow = {...base, status: 'stale', observedAt: at, connection: {state: 'asleep', since: at},
+      fieldObservedAt: {'charging.status': at}, data: {locked: true, charging: {status: 'stopped'}}};
+    expect(vehicleHeadline(stale, now)).toBe('Tilsluttet');
+    expect(vehicleFresh(stale, true, now)).toBe('Opdateret 08.10');
+    // A car reporting now carries no age line (K-Fresh: only after 30 minutes).
+    expect(vehicleFresh({...base, observedAt: now / 1000 - 60}, true, now)).toBeNull();
+  });
+
   it('an offline car is last known: one age, and its climate never as on (Green, 29 Nov)', () => {
     const since = (now - 11 * 3_600_000) / 1000;
-    const climateAt = Date.parse('2026-11-22T18:40:00+01:00') / 1000;
     const offline: VehicleRow = {...base, status: 'stale', observedAt: since,
-      connection: {state: 'offline', since}, fieldObservedAt: {'climate.status': climateAt, locked: since},
+      connection: {state: 'offline', since}, fieldObservedAt: {locked: since},
       data: {locked: true, batteryPercent: 72, charging: {status: 'disconnected'},
-        climate: {status: 'heat_cool', temperatureC: 22}}};
+        climate: {status: 'heat_cool', temperatureC: 22, targetTemperatureC: 21}}};
     expect(awayAt(offline, now)).toBe(since);
-    expect(climateLastKnown(offline, true, now)).toBe('Sidst: tændt i går kl. 18.40');
-    expect(climateLastKnown({...offline, fieldObservedAt: {}}, true, now)).toBe('Sidst: tændt kl. 01.00');
+    expect(climateWords(offline, true)).toBe('Ukendt');
+    expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
+    expect(vehicleFresh(offline, true, now)).toBe('Opdateret 01.00');
     expect(reportsNow(offline, true)).toBe(false);
     expect(reachable(offline, true)).toBe(false);
     // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
-    expect(climateLastKnown(asleep, true, now)).toMatch(/^Sidst: tændt/);
-    expect(climateLastKnown({...asleep, data: {climate: {status: 'off'}}}, true, now)).toBe('');
+    expect(climateWords(asleep, true)).toBe('Ukendt');
     expect(reachable(asleep, true)).toBe(true);
-    // Online it is live: no »Sidst«.
+    // Online it is live, in the app's words: no time.
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};
-    expect(climateLastKnown(online, true, now)).toBe('');
-    expect(widget(offline)).toMatchObject({state: 'sidstkendt', prim: '72 %', ctx: 'Ikke forbundet', open: false});
+    expect(climateWords(online, true)).toBe('Tændt · 21 °C');
+    expect(widget(offline)).toMatchObject({state: 'sidstkendt', prim: '72 %', ctx: 'Offline', open: false});
   });
 });
 

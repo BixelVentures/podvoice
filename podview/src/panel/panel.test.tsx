@@ -45,9 +45,10 @@ describe('PodView HA panel', () => {
     expect(home()).toBeTruthy();
     // The top of the player names where the music plays (»Køkkenalrum ⌄«) and opens »Afspil på«.
     expect(screen.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
-    // The room's track is the player's; while it plays, Hjem's Musik is the way to today's AI pick.
+    // The room's track is the player's; Hjem's Musik is the way to Find musik (its AI pick only once Find musik has
+    // read it: nothing reads the AI picks at the page's start).
     expect(screen.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/})).toBeTruthy();
-    expect(await screen.findByRole('button', {name: 'Musik, Regnvejr og torsdag aften'})).toBeTruthy();
+    expect(await screen.findByRole('button', {name: /^Musik, Vælg musik/})).toBeTruthy();
     expect(screen.getByRole('button', {name: /^Lys, Tændt.*Natlys/})).toBeTruthy();
     expect(await screen.findByRole('button', {name: /Timer.*Start en timer/})).toBeTruthy();
     // The aside shows the room's own speaker with its HA state.

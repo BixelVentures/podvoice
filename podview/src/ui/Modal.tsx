@@ -39,6 +39,8 @@ export interface ModalProps {
   isDismissable?: boolean;
   /** Next to the title (a close button). */
   action?: ReactNode;
+  /** Before the title: a sheet's »Tilbage« key while it shows a pushed view (there is no swipe back). */
+  back?: ReactNode;
   /** Under the title: what the dialog asks or says (the dialog's description). */
   description?: ReactNode;
   className?: string;
@@ -81,8 +83,8 @@ function useOverflow(node: HTMLElement | null): boolean {
   return overflows;
 }
 
-function Overlay({onClose, title, role = 'dialog', isDismissable = true, action, description, className, children,
-  variant = 'dialog', ...rest}: Omit<ModalProps, 'isOpen'>) {
+function Overlay({onClose, title, role = 'dialog', isDismissable = true, action, back, description, className,
+  children, variant = 'dialog', ...rest}: Omit<ModalProps, 'isOpen'>) {
   const present = useIsPresent();
   const descriptionId = useId();
   const reduced = useReducedMotion() ?? false;
@@ -150,9 +152,10 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
           {...rest}
           {...(description ? {'aria-describedby': descriptionId} : {})}
         >
-          <div ref={setHead} className={cx('flex items-start justify-between gap-pv-s2',
+          <div ref={setHead} className={cx('flex justify-between gap-pv-s2', back ? 'items-center' : 'items-start',
             pullable && overflows && 'touch-none')}>
-            <div className="flex min-w-0 flex-col gap-1">
+            {back}
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
               <Heading slot="title" className={cx('m-0', TITLE[variant])}>{title}</Heading>
               {description && variant === 'sheet' ? (
                 <p id={descriptionId} className={cx('m-0', DESCRIPTION.sheet)}>{description}</p>

@@ -20,7 +20,8 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, isActive, ownMusicOf, handoverCover, START_KEY, startMusic, useSpeakers}
+import {accountOf, chooseDestination, isActive, ownMusicOf, handoverCover, SELECTED_IDLE_MS, START_KEY, startMusic,
+  useSpeakers}
   from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
@@ -78,8 +79,12 @@ export function useRoomPlayer() {
   const players = room?.players ?? [];
   const states = useEntities(players);
   const chosen = usePlayerChoice(state => (room ? state.byRoom[room.id] : undefined));
-  const current = chosen && players.includes(chosen) ? chosen : (roomPlayer(states)?.entity_id ?? players[0] ?? null);
-  return {room, players, states, current};
+  const own = chosen && players.includes(chosen) ? chosen : (roomPlayer(states)?.entity_id ?? players[0] ?? null);
+  // The speaker chosen in »Afspil på« is the player's speaker until another is chosen or it has been quiet for
+  // SELECTED_IDLE_MS (podconnect.ts); else the wall's own room's speaker.
+  const selected = useSpeakers(state => state.nextDestination);
+  const current = selected ?? own;
+  return {room, players, states, current, own};
 }
 
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
@@ -375,12 +380,22 @@ export function RoomPlayer() {
   const tone = useCoverTone(pendingStart ? pendingStart.artwork : (model?.title ? cover : awayCover) ?? null);
   // The radio as Speakers reports it (radio-now.ts): the station's name and logo, starting or live, and its stop.
   const radioNow = useRadioNow();
-  // The key names where the music plays: the screen's room, or (while nothing plays here) the speaker the next start
-  // goes to when one was chosen in »Afspil på«.
+  // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
-  const here_ = !isActive(here.entity) && next && next !== current ? nextRoom ?? nameOf(nextEntity, next)
-    : room?.name ?? null;
+  const here_ = next ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
+  // A chosen speaker that has been quiet (nothing playing) for SELECTED_IDLE_MS gives the player back to the wall's
+  // own room (owner rule 6, 13 Nov: a paused or stopped source keeps the player for 10 min).
+  const selectedPlaying = next ? here.entity?.state === 'playing' || here.entity?.state === 'buffering' : true;
+  useEffect(() => {
+    if (!next || selectedPlaying) return;
+    const timer = setTimeout(() => {
+      if (useSpeakers.getState().nextDestination === next) chooseDestination(null);
+    }, SELECTED_IDLE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [next, selectedPlaying]);
   const picker = {
     label: here_ ?? 'Afspil på',
     'aria-label': `Højttaler: ${here_ ?? 'ingen højttaler'} · Vælg højttaler`,

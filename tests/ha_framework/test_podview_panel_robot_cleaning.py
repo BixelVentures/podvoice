@@ -170,6 +170,9 @@ class PodViewRobotCleaningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["areaNames"], ["Køkken"])
         self.assertEqual(item["settings"], {"cleaning_mode": "vacuum", "suction": "turbo"})
         self.assertTrue(item["reusable"])
+        # The robot showed the start (it cleaned and is back): one start in flight per robot, so only now a new one.
+        self.set_vacuum("cleaning")
+        self.set_vacuum("docked")
         # The recipe can be started again as it was, and only as it was.
         self.calls.clear()
         offer = await self.offer()

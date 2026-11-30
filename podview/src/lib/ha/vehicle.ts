@@ -79,6 +79,9 @@ const vehicleRow = z.looseObject({
   controls: z.array(z.string()).max(16).default([]),
   data: vehicleData.nullable().optional(),
   fieldObservedAt: z.record(z.string(), finiteNumber).default({}),
+  // When the car itself last reported each Tesla block (vehicle_state, climate_state, charge_state), in seconds: the
+  // coordinator's own timestamps, never HA's optimistic write after a command (vehicle_control.read).
+  reportedAt: z.record(z.string(), finiteNumber).optional(),
   connection: z
     .looseObject({state: z.enum(['online', 'asleep', 'offline']), since: finiteNumber.nullable().optional()})
     .optional(),
@@ -217,6 +220,9 @@ export const vehicleRole = (action: VehicleAction) => ROLE[action];
 export const actionFamily = (action: VehicleAction) =>
   action === 'rearTrunkToggle' ? 'trunk'
     : action === 'lock' || action === 'unlock' ? 'lock' : 'climate';
+// The Tesla block whose own report proves an action's effect.
+export const vehicleBlock = (action: VehicleAction) =>
+  actionFamily(action) === 'climate' ? 'climate_state' : 'vehicle_state';
 export const vehicleWishKey = (deviceId: string, action: VehicleAction) =>
   `vehicle:${deviceId}:${actionFamily(action)}`;
 

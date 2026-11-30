@@ -58,8 +58,19 @@ class PodViewWallOnline(BinarySensorEntity):
             "stale": health.stale,
             "uptime_s": health.uptime_s,
             "room": health.room,
+            # The wall's last stall, recovery or died session (panel_stall.py), kept in the history.
+            "last_stall": health.stalls[0] if health.stalls else None,
+            "stalls": len(health.stalls),
         }
-        return (self._attr_is_on, health.bundle, health.expected_bundle, health.stale, health.room)
+        last_stall = health.stalls[0].get("at") if health.stalls else None
+        return (
+            self._attr_is_on,
+            health.bundle,
+            health.expected_bundle,
+            health.stale,
+            health.room,
+            last_stall,
+        )
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self._health.listen(self._refresh))

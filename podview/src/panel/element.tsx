@@ -27,6 +27,7 @@ import {installHostLock} from './host-lock';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
+import {installStallRecorder} from './stall';
 import {Shell} from './Shell';
 import {createWatchdog, Pulse} from './watchdog';
 import type {Watchdog} from './watchdog';
@@ -213,6 +214,21 @@ export class PodViewPanel extends HTMLElement {
       installHostLock(win),
       installLastKnown(),
       installErrorReporting(reporter, win),
+      installStallRecorder({
+        win,
+        storage: (() => {
+          try {
+            return win.localStorage;
+          } catch {
+            return null;
+          }
+        })(),
+        crumb: () => {
+          const nav = useNav.getState();
+          return {screen: currentScreen(nav), rest: useRest.getState().active, bundle: runningBundleId().slice(0, 12),
+            wishes: Object.keys(commands.store.getState().wishes).length};
+        },
+      }),
       installFrameReports(reporter, meter.take),
       installHeartbeat({
         win,

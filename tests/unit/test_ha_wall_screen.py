@@ -1,5 +1,6 @@
 """The wall's screen (custom_components/podvoice/wall_screen.py): the signed-in user's own Companion device is the
-wall, and Automatisk dæmpning dims it at 21:00 and restores the day level at 07:00, exactly once each."""
+wall, and Natskærm dims it when the night begins (21:00 by default) and restores the day level when it ends (07:00),
+exactly once each; the hours and the night level are settings the schedule follows."""
 
 from __future__ import annotations
 
@@ -33,6 +34,21 @@ class Registries:
 REG = Registries()
 
 
+class Tracked:
+    """The time listeners registered (hour, minute), and which of them are still registered."""
+
+    def __init__(self) -> None:
+        self.live: list[tuple[int, int]] = []
+
+    def add(self, kwargs: dict):
+        at = (kwargs["hour"], kwargs["minute"])
+        self.live.append(at)
+        return lambda: self.live.remove(at)
+
+
+TRACKED = Tracked()
+
+
 def _load():
     device_registry = SimpleNamespace(
         async_get=lambda device_id: REG.devices.get(device_id),
@@ -44,6 +60,7 @@ def _load():
             "Optional": lambda key: key,
             "All": lambda *args: None,
             "Range": lambda **kwargs: None,
+            "Match": lambda pattern: None,
         },
         "homeassistant": {},
         "homeassistant.config_entries": {"ConfigEntry": object},
@@ -53,7 +70,10 @@ def _load():
             "SupportsResponse": SimpleNamespace(ONLY="only"),
             "callback": lambda func: func,
         },
-        "homeassistant.exceptions": {"Unauthorized": PermissionError},
+        "homeassistant.exceptions": {
+            "ServiceValidationError": ValueError,
+            "Unauthorized": PermissionError,
+        },
         "homeassistant.helpers": {},
         "homeassistant.helpers.device_registry": {
             "async_get": lambda hass: device_registry,
@@ -72,7 +92,7 @@ def _load():
         },
         "homeassistant.helpers.event": {
             "async_call_later": lambda *args, **kwargs: lambda: None,
-            "async_track_time_change": lambda *args, **kwargs: lambda: None,
+            "async_track_time_change": lambda *args, **kwargs: TRACKED.add(kwargs),
             "async_track_time_interval": lambda *args, **kwargs: lambda: None,
         },
         "homeassistant.helpers.storage": {"Store": object},
@@ -227,7 +247,7 @@ async def test_auto_dim_dims_at_21_and_restores_at_7_exactly_once():
     clock.set(21)
     await screen.async_reconcile()
     await screen.async_reconcile()  # The 5-minute check and the time listener: still one send.
-    level = {"message": "kiosk_set_brightness", "data": {"level": wall_screen.NIGHT_BRIGHTNESS}}
+    level = {"message": "kiosk_set_brightness", "data": {"level": screen.night_brightness}}
     assert hass.services.sent == [("mobile_app_fam_ipad", level)]
     # The day level was the wall's own (70 %) before it was dimmed.
     assert screen.day_brightness == 70 and store.data["applied"] == "night"
@@ -301,3 +321,78 @@ async def test_settings_survive_a_restart():
     assert (again.applied, again.day_brightness, again.wall["slug"]) == ("night", 70, "fam_ipad")
     await again.async_reconcile()
     assert len(hass.services.sent) == 1
+
+
+async def test_the_night_follows_its_own_hours_and_level():
+    hass, clock, store, screen = await _screen(20)
+    TRACKED.live.clear()
+    screen.schedule()
+    assert sorted(TRACKED.live) == [(7, 0), (21, 0)]
+    await screen.async_update(
+        {"night_from": "22:30", "night_until": "06:15", "night_brightness": 5}
+    )
+    # The listeners follow the new hours (the old ones are gone), and the settings are kept.
+    assert sorted(TRACKED.live) == [(6, 15), (22, 30)]
+    assert (
+        store.data["night_from"],
+        store.data["night_until"],
+        store.data["night_brightness"],
+    ) == (
+        "22:30",
+        "06:15",
+        5,
+    )
+    clock.set(22)
+    await screen.async_reconcile()
+    assert hass.services.sent == []
+    clock.set(22, 30)
+    await screen.async_reconcile()
+    assert hass.services.sent[-1][1]["data"]["level"] == 5
+    # A new night level during the night is sent at once; the day level stays the wall's own.
+    await screen.async_update({"night_brightness": 15})
+    assert hass.services.sent[-1][1]["data"]["level"] == 15 and len(hass.services.sent) == 2
+    clock.set(6, 15, day=27)
+    await screen.async_reconcile()
+    assert hass.services.sent[-1][1]["data"]["level"] == 70 and screen.applied == "day"
+    answer = screen.answer(screen.wall)
+    assert (answer["night_from"], answer["night_until"], answer["night_brightness"]) == (
+        "22:30",
+        "06:15",
+        15,
+    )
+    again = wall_screen.WallScreen(hass, store, now=clock)
+    await again.async_load()
+    assert (again.night_from, again.night_until, again.night_brightness) == ("22:30", "06:15", 15)
+
+
+async def test_a_night_must_begin_and_end_at_two_different_times():
+    _, _, store, screen = await _screen(12)
+    try:
+        await screen.async_update({"night_from": "07:00"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the same hour twice was taken")
+    assert (screen.night_from, screen.night_until) == ("21:00", "07:00") and store.saves == 0
+
+
+def test_is_night_across_midnight_and_within_one_day():
+    at = lambda hour, minute=0: datetime(2026, 11, 26, hour, minute)  # noqa: E731
+    assert wall_screen.is_night(at(21)) and wall_screen.is_night(at(6, 59))
+    assert not wall_screen.is_night(at(7)) and not wall_screen.is_night(at(20, 59))
+    assert wall_screen.is_night(at(13), "12:30", "14:00") and not wall_screen.is_night(
+        at(14), "12:30", "14:00"
+    )
+    assert not wall_screen.is_night(at(13), "12:00", "12:00")
+
+
+async def test_a_stored_bad_night_is_ignored():
+    hass, clock, store = green(), Clock(12), Store()
+    store.data = {"night_from": "25:00", "night_until": "07:00", "night_brightness": 300}
+    screen = wall_screen.WallScreen(hass, store, now=clock)
+    await screen.async_load()
+    assert (screen.night_from, screen.night_until, screen.night_brightness) == (
+        "21:00",
+        "07:00",
+        10,
+    )

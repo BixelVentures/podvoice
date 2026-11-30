@@ -81,8 +81,8 @@ export function answersState({
   if (loading && !retained) return {title: 'Henter tidligere svar…', detail: ''};
   if (empty)
     return {
-      title: 'Ingen visuelle svar endnu',
-      detail: 'Når PodVoice viser et visuelt svar, kan du finde det her igen.',
+      title: 'Ingen svar endnu',
+      detail: 'Når du har talt med PodVoice i rummet, kan du finde svarene her.',
     };
   return null;
 }
@@ -274,7 +274,7 @@ export function AnswersScreen() {
       </header>
       {!listed ? (
         <SvarCard className="h-[458px] w-full bg-pv-surface" icon="answer" kind="Tidligere svar" time="" enter={changed}
-          title={state?.title ?? 'Ingen visuelle svar endnu'} building={waiting}>
+          title={state?.title ?? 'Ingen svar endnu'} building={waiting}>
           {state?.detail ? <p className="max-w-[520px] text-[17px] leading-6 text-pv-ink-3" role="status">
             {state.detail}</p> : null}
         </SvarCard>

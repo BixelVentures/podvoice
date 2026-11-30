@@ -8,8 +8,14 @@ shelves, each with a short title, the facts it rests on and 1-3 Spotify playlist
 themselves come only from PodConnect's Spotify search, run by the integration.
 
 Every reason line is composed here from the facts the model cited, never from model text, and a model title is
-kept only when every fact-like word in it is true right now. One plan per date, day part, weather and artists is
-cached; a failed plan is not asked again for half an hour (no hidden retries on the shared allowance).
+kept only when every fact-like word in it is true right now.
+
+One plan per day part (morning, afternoon, evening, night) and date, at most MAX_CALLS_PER_DAY model calls a day
+(the lead's decision, 30 Nov): the model's shelves are kept in ``/data/podview-find-music-plans.json`` (they survive
+an add-on restart) and composed again with the facts of each request, so a reason or title that is no longer true
+(the rain stopped) is never shown. A day part's attempt that failed is not asked again that day part. The page asks
+only when Find musik opens and works fully without AI. The ledger (calls today and this month) is logged at INFO once
+a day, when the day turns.
 """
 
 from __future__ import annotations
@@ -17,7 +23,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import math
+import os
+import pathlib
 import re
 import time
 from collections.abc import Callable
@@ -31,12 +40,15 @@ from .podview_mood import day_part
 from .podview_music import normalize_search_query
 from .provider_budget import ProviderBudgetUnavailable
 
+_LOG = logging.getLogger(__name__)
+
 SCHEMA = "podview.find_music_picks.v1"
-PLAN_TTL = 3 * 3600.0
-AI_RETRY = 1800.0
 MAX_REQUEST_BYTES = 4096
 MAX_RESPONSE_BYTES = 16384
-MAX_PLANS = 8
+# One plan per day part: never more model calls than this a day, whatever asks.
+MAX_CALLS_PER_DAY = 4
+PLANS_PATH = pathlib.Path("/data/podview-find-music-plans.json")
+PLANS_VERSION = 1
 MAX_ARTISTS = 5
 MODEL_BUDGET_S = 12
 
@@ -406,50 +418,151 @@ def unavailable_error(shared: Any) -> str:
     return "ai_unavailable"
 
 
-class FindMusicPlanner:
-    """AI plans on the mood selector's provider and allowance; one call per context, never retried."""
+def plans_path(path: pathlib.Path | None = None) -> pathlib.Path:
+    if path is not None:
+        return path
+    env = os.environ.get("PODVOICE_FIND_MUSIC_PLANS")
+    return pathlib.Path(env) if env else PLANS_PATH
 
-    def __init__(self, shared: VisualSelector, *, monotonic: Callable[[], float] = time.monotonic):
+
+class FindMusicPlanner:
+    """AI plans on the mood selector's provider and allowance: one per day part, kept on disk, never retried."""
+
+    def __init__(
+        self,
+        shared: VisualSelector,
+        *,
+        path: pathlib.Path | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ):
         self.shared = shared
         self.monotonic = monotonic
-        self.plans: dict[tuple, tuple[float, list[dict]]] = {}
-        self.retry: dict[tuple, float] = {}
+        self.path = path
         self.inflight: dict[tuple, asyncio.Task] = {}
         self.calls = 0
+        self.state = self._load()
 
     @property
     def available(self) -> bool:
         return bool(getattr(self.shared, "available", False))
 
+    # ---- The kept plans and the ledger ----
+
+    @staticmethod
+    def _empty() -> dict:
+        return {
+            "version": PLANS_VERSION,
+            "plans": {},
+            "ledger": {"day": "", "calls": 0, "month": "", "monthCalls": 0},
+        }
+
+    def _load(self) -> dict:
+        if self.path is None:
+            return self._empty()
+        try:
+            data = json.loads(self.path.read_text())
+        except FileNotFoundError:
+            return self._empty()
+        except (OSError, ValueError) as error:
+            _LOG.warning(
+                "Find musik plans could not be read (%s): starting empty", type(error).__name__
+            )
+            return self._empty()
+        ledger = data.get("ledger") if isinstance(data, dict) else None
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != PLANS_VERSION
+            or not isinstance(data.get("plans"), dict)
+            or not isinstance(ledger, dict)
+            or type(ledger.get("calls")) is not int
+            or type(ledger.get("monthCalls")) is not int
+        ):
+            return self._empty()
+        return data
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.state))
+            temporary.replace(self.path)
+        except OSError as error:
+            _LOG.warning("Find musik plans could not be saved (%s)", type(error).__name__)
+
+    def _roll(self, today: str) -> dict:
+        """The ledger for today; when the day turns, yesterday's count is logged once (INFO)."""
+        ledger = self.state["ledger"]
+        if ledger["day"] != today:
+            if ledger["day"]:
+                _LOG.info(
+                    "Find musik AI ledger: %s had %d of %d model calls; %d this month",
+                    ledger["day"],
+                    ledger["calls"],
+                    MAX_CALLS_PER_DAY,
+                    ledger["monthCalls"],
+                )
+            month = today[:7]
+            ledger.update(
+                day=today,
+                calls=0,
+                month=month,
+                monthCalls=ledger["monthCalls"] if ledger["month"] == month else 0,
+            )
+            self.state["plans"] = {
+                key: value for key, value in self.state["plans"].items() if key.startswith(today)
+            }
+        return ledger
+
+    @property
+    def ledger(self) -> dict:
+        return dict(self.state["ledger"])
+
     async def plan(self, request: dict) -> dict:
         facts = facts_for(request["date"], request["hour"], request["weather"], request["artists"])
-        weather = facts.get("weather", {}).get("condition")
-        key = (facts["date"], facts["dayPart"], weather, tuple(facts.get("topArtists", ())))
-        now = self.monotonic()
-        cached = self.plans.get(key)
-        if cached is not None and cached[0] > now:
-            return {"ok": True, "schema": SCHEMA, "shelves": cached[1]}
-        if self.retry.get(key, -math.inf) > now:
-            return {"ok": False, "error": "ai_failed"}
+        key = f"{facts['date']}|{facts['dayPart']}"
+        ledger = self._roll(facts["date"])
+        if key in self.state["plans"]:
+            return self._served(facts, self.state["plans"][key])
+        if ledger["calls"] >= MAX_CALLS_PER_DAY:
+            return {"ok": False, "error": "ai_spent_today"}
         if not self.available:
             return {"ok": False, "error": unavailable_error(self.shared)}
-        task = self.inflight.get(key)
+        task = self.inflight.get((key,))
         if task is None:
-            task = asyncio.get_running_loop().create_task(self._ask(facts))
-            self.inflight[key] = task
-            task.add_done_callback(lambda _done: self.inflight.pop(key, None))
-        shelves = await asyncio.shield(task)
-        now = self.monotonic()
+            task = asyncio.get_running_loop().create_task(self._attempt(key, facts))
+            self.inflight[(key,)] = task
+            task.add_done_callback(lambda _done: self.inflight.pop((key,), None))
+        await asyncio.shield(task)
+        if key not in self.state["plans"]:
+            # No model call was made (the shared allowance or provider said no): nothing is kept, so the day part
+            # may ask again once it can.
+            return {"ok": False, "error": unavailable_error(self.shared)}
+        return self._served(facts, self.state["plans"][key])
+
+    async def _attempt(self, key: str, facts: dict) -> None:
+        before = self.calls
+        rows = await self._ask(facts)
+        made = self.calls - before
+        if not made:
+            return
+        ledger = self._roll(facts["date"])
+        ledger["calls"] += made
+        ledger["monthCalls"] += made
+        self.state["plans"][key] = {"rows": rows}
+        self._save()
+
+    @staticmethod
+    def _served(facts: dict, kept: Any) -> dict:
+        rows = kept.get("rows") if isinstance(kept, dict) else None
+        shelves = compose(facts, rows) if isinstance(rows, list) and rows else []
         if not shelves:
-            self.retry[key] = now + AI_RETRY
             return {"ok": False, "error": "ai_failed"}
-        self.plans = {k: v for k, v in self.plans.items() if v[0] > now and k[0] == key[0]}
-        while len(self.plans) >= MAX_PLANS:
-            self.plans.pop(next(iter(self.plans)))
-        self.plans[key] = (now + PLAN_TTL, shelves)
         return {"ok": True, "schema": SCHEMA, "shelves": shelves}
 
     async def _ask(self, facts: dict) -> list[dict] | None:
+        """The model's checked shelves (composed again with each request's facts), or None."""
         slots = ["moment", "daypart"]
         if facts.get("topArtists"):
             slots.insert(1, "artist")
@@ -460,7 +573,7 @@ class FindMusicPlanner:
             return None
         result = await self._complete(encoded)
         rows = _model_shelves(result, slots) if result is not None else None
-        return compose(facts, rows) if rows else None
+        return rows if rows and compose(facts, rows) else None
 
     async def _complete(self, encoded: bytes) -> Any:
         """One budgeted, bounded Responses call on the shared provider; the parsed JSON or None."""
@@ -525,11 +638,11 @@ class FindMusicPlanner:
             shared.budget.release(lease)
 
 
-def configured_planner(shared: Any) -> FindMusicPlanner | None:
+def configured_planner(shared: Any, path: pathlib.Path | None = None) -> FindMusicPlanner | None:
     """Only on the existing, explicitly configured mood selector (its key, model and allowance)."""
     if not isinstance(shared, VisualSelector) or shared.model != MODEL or shared.allowance is None:
         return None
-    return FindMusicPlanner(shared)
+    return FindMusicPlanner(shared, path=plans_path(path))
 
 
 def _loopback(remote: str | None) -> bool:

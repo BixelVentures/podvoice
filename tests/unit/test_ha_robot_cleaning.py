@@ -290,6 +290,40 @@ def test_unknown_start_blocks_until_ha_shows_the_robot_again(home):
     assert not cleaning.blocked(home, "vacuum.qrevo", [old])
 
 
+def test_a_second_start_before_the_robot_shows_the_first_is_refused_unsent(home):
+    """One start in flight per robot: a double tap (or a second screen) never sends app_segment_clean twice."""
+    assert start(home)["outcome"] == "accepted"
+    assert start(home) == {"outcome": "rejected", "reason": "not_ready"}
+    assert [call[1] for call in home.services.calls] == ["send_command"]
+    # HA showed the robot since (it started, or came back): a new start may go.
+    home.states["vacuum.qrevo"] = state(
+        "vacuum.qrevo", "docked", {"supported_features": ROBOROCK}, age=-1
+    )
+    assert start(home)["outcome"] == "accepted"
+
+
+def test_two_starts_at_the_same_moment_send_once(home):
+    current = offer(home)
+    request = {
+        "entity_id": "vacuum.qrevo",
+        "area_ids": ["kitchen"],
+        "repeat": 1,
+        "settings": {},
+        "expected_state": "docked",
+        "revision": current["revision"],
+    }
+
+    async def both():
+        return await asyncio.gather(
+            cleaning.start(home, home.journal, dict(request)),
+            cleaning.start(home, home.journal, dict(request)),
+        )
+
+    answers = run(both())
+    assert sorted(answer["outcome"] for answer in answers) == ["accepted", "rejected"]
+    assert [call[1] for call in home.services.calls] == ["send_command"]
+
+
 def test_the_journal_keeps_three_starts_per_robot(home):
     journal = home.journal
     for index in range(5):
@@ -313,6 +347,9 @@ def test_recipes_are_reusable_only_as_they_were(home):
     assert item["reusable"] and item["areaNames"] == ["Køkken"] and item["source"] == "panel"
     assert state_now["journal"]["addon"] == "addon_unavailable"
     home.services.calls.clear()
+    # The first start ran and HA showed the robot again (else it is still in flight).
+    shown = home.states["vacuum.qrevo"]
+    home.states["vacuum.qrevo"] = state("vacuum.qrevo", "docked", dict(shown.attributes), age=-1)
     assert start(
         home, area_ids=["kitchen"], repeat=1, settings={"suction": "turbo"}, recipe_id=item["id"]
     ) == {

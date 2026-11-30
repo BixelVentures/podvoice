@@ -344,6 +344,25 @@ def blocked(hass, entity_id: str, records: list[dict], now: float | None = None)
     )
 
 
+# A start HA has not shown yet holds the robot this long: one start in flight per robot.
+START_SETTLE_SECONDS = 75
+# Starts between their first check and their answer (this process; HA runs one).
+_STARTING: set[str] = set()
+
+
+def in_flight(hass, entity_id: str, records: list[dict], now: float | None = None) -> bool:
+    """An accepted start the robot has not shown yet (HA has not changed it since), within 75 s."""
+    now = time.time() if now is None else now
+    vacuum = hass.states.get(entity_id)
+    changed = vacuum.last_changed.timestamp() if vacuum is not None else 0
+    return any(
+        r["outcome"] == "accepted"
+        and now - r["recordedAt"] < START_SETTLE_SECONDS
+        and changed <= r["recordedAt"]
+        for r in records
+    )
+
+
 # ---- The add-on's journal ------------------------------------------------------------------------
 
 
@@ -563,6 +582,17 @@ async def setting(hass, request: dict, context=None) -> dict:
 async def start(hass, journal: Journal, request: dict, context=None) -> dict:
     """podvoice.robot_start: rooms, repeat and settings from the offer the user saw, sent once."""
     entity_id = request["entity_id"]
+    if entity_id in _STARTING:
+        return _reply("rejected", "not_ready")
+    _STARTING.add(entity_id)
+    try:
+        return await _start(hass, journal, request, context)
+    finally:
+        _STARTING.discard(entity_id)
+
+
+async def _start(hass, journal: Journal, request: dict, context=None) -> dict:
+    entity_id = request["entity_id"]
     robot = _robot(hass, entity_id)
     vacuum = hass.states.get(entity_id)
     if robot is None or vacuum is None:
@@ -592,6 +622,8 @@ async def start(hass, journal: Journal, request: dict, context=None) -> dict:
     theirs = [item for item in addon["items"] if item["entityId"] == entity_id]
     if blocked(hass, entity_id, [*own, *theirs]):
         return _reply("rejected", "previous_unknown")
+    if in_flight(hass, entity_id, own):
+        return _reply("rejected", "not_ready")
     recipe_id = request.get("recipe_id")
     if recipe_id is not None:
         items = journal_items(own, addon["items"], current, entity_id)

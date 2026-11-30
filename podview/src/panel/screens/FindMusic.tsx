@@ -359,13 +359,6 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 
 // ---- The page ----------------------------------------------------------------------------------------------------
 
-// The AI's quiet line when it has nothing to show: switched off, the add-on away, or a plan that failed. A Spotify
-// rate limit is the page's own note (EARLIER_TEXT), not the AI's.
-function AiStatus({error}: {error: unknown}) {
-  if (error instanceof FindFailure && error.code === 'rate_limited') return null;
-  return <p className={STATUS} role="status">{failureText(error)}</p>;
-}
-
 function AiShelfView({shelf, destination, action}: {shelf: AiShelf | undefined; destination: string | null;
   action?: ReactNode}) {
   if (!shelf) return null;
@@ -379,7 +372,6 @@ export function FindMusicScreen() {
   const destination = useStartDestination();
   const target = useEntity(destination);
   const {weather} = useCatalog();
-  const picks = usePicks(true, weather[0] ?? null);
   const moods = useMoods(true);
   const ai = (id: AiShelf['id']) => picks.data?.shelves.find(shelf => shelf.id === id);
   const top = useLibraryShelf(SHELVES[0]);
@@ -390,10 +382,12 @@ export function FindMusicScreen() {
   // The day part changes on a whole hour (Copenhagen is a whole number of hours from UTC).
   useRefreshAt(Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000);
   const part = dayPartOf(now);
+  const picks = usePicks(true, weather[0] ?? null, part);
   const stemning = moods.data?.find(group => group.id === 'mood')?.themes ?? [];
   const themeTitle = (id: string) => stemning.find(theme => theme.id === id)?.title ?? '';
-  // AI-valgt has nothing to show (off, away or failed): the time of day's own shelf stands in its place.
-  const noAi = !picks.isPending && !picks.data?.shelves.length;
+  // AI-valgt has nothing to show (not read yet, off, away, spent or failed): the time of day's own shelf stands in its
+  // place, without a word about the AI (the page works fully without it).
+  const noAi = !picks.data?.shelves.length;
   const others = orderByDayPart(stemning, part).filter(theme => !(noAi && theme.id === DAY_PART_THEME[part]));
   // »Andre forslag« is asked for on the time of day's shelf (the AI's first, else the day part's own).
   const [asked, setAsked] = useState(false);
@@ -422,8 +416,6 @@ export function FindMusicScreen() {
         {items: top.data?.items},
         {items: ai('ai_daypart')?.items, ai: 'AI-valgt'},
       ]} />
-      {picks.data?.none ? <AiStatus error={new FindFailure(picks.data.none)} />
-        : picks.isError && !picks.data ? <AiStatus error={picks.error} /> : null}
       <AiShelfView shelf={ai('ai_moment')} destination={destination} action={askOther} />
       {noAi && stemning.length ? (
         <DayPartShelf part={part} now={now} title={themeTitle(DAY_PART_THEME[part])} destination={destination}

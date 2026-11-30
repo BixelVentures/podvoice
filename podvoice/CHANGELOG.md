@@ -1,3 +1,46 @@
+## 2.1.85
+
+- Samlet udgivelse af 2.1.81, 2.1.82 og 2.1.84 (se nedenfor). Integrationen er PodVoice 0.1.72.
+- PodView, afspilleren og den valgte højttaler:
+  - Den højttaler, der vælges under »Afspil på«, er afspillerens, indtil en anden vælges. Den bliver ikke brugt op ved én afspilning og udløber ikke efter et minut. Afspilleren viser den, uanset om musikken spiller, står på pause eller er stoppet, og uanset om det er Spotify eller radio. Når der ikke har spillet noget på den i 10 minutter, går afspilleren tilbage til væggens eget rum, Køkkenalrum.
+  - Flyttes musikken til en anden højttaler, følger afspilleren med.
+  - Radio på den valgte højttaler vises i afspilleren med rummet, og Stop stopper den dér.
+- PodView, vægskærmens sorte boks (frysningen på iPad'en):
+  - En lille baggrundstråd i panelet får et spor hvert sekund: skærmen, om Ro er fremme, det sidste tryk og hvor længe siden, sidens størrelse og forbindelsen til Home Assistant. Går panelet i stå i mere end 5 sekunder, sender tråden selv sporet til Home Assistant. Kommer panelet tilbage, sendes det, hvor længe det stod stille. Blev appen lukket uden at panelet sluttede pænt, sendes det sidste spor ved næste start.
+  - Hver rapport står som én linje i Home Assistants log og som »last_stall« på »PodView væg online«. Rapporten indeholder ingen enheder eller personlige oplysninger.
+
+## 2.1.84
+
+- PodView (integrationen PodVoice 0.1.71), »Skærm og enhed«:
+  - Lysstyrke: sendes niveauet, men iPad'en melder ikke det nye niveau tilbage inden 10 s, står der under skyderen »iPad'en svarede ikke – tjek at Home Assistant-appen må vise notifikationer og tager imod kiosk-kommandoer«, og skyderen viser det, iPad'en selv siger. Linjen bliver stående, til iPad'en melder noget igen; der sendes ikke igen af sig selv. Før stod skyderen på det ønskede niveau, som om lyset var ændret.
+  - »Automatisk dæmpning« hedder nu »Natskærm«. Rækken har sin egen kontakt og åbner sin egen side i arket (med »Tilbage« øverst): Fra (standard 21.00), Til (standard 07.00) og Lysstyrke om natten (standard 10 %, kun med kiosktilstand). Rækken viser de rigtige værdier, fx »21.00–07.00 · 10 %«. Indstillingerne gemmes i Home Assistant, dæmpningen følger de nye tidspunkter med det samme, og dagens niveau sættes tilbage, når natten slutter. Ros natskærm (uret på sort) følger de samme tidspunkter.
+  - Mere luft: rækkerne står i grupper som i iPad'ens Indstillinger, alle 64 høje med en tynd linje imellem.
+  - Fotoalbum er én ren række: titlen, albummets navn som værdi, én linje under (antal og seneste hentning, »Henter …« eller hvad »Hent nu« fandt) og »Hent nu« ud for. Albummets link vises aldrig.
+- Ikke afprøvet på væggen: om iPad'en tager imod kiosk-kommandoer afhænger af appens tilladelser på selve iPad'en.
+## 2.1.82
+
+- Svar (integrationen PodVoice 0.1.69):
+  - Et svarkort, PodVoice viste under en samtale, forsvandt fra Svar igen. Når Live søgte flere gange for samme spørgsmål, blev kortet gemt under den første søgning og opdateret under den næste; den opdatering blev afvist, og derefter blev ingen svar gemt, før add-on'et genstartede. Kortene fandtes kun i hukommelsen og forsvandt ved næste genstart eller installation. Nu gemmes opdateringen under kortets første tur, og en afvist gemning skrives i loggen.
+  - En genstart eller installation af add-on'et sletter ikke længere den seneste samtales gemte svarkort.
+  - En gemning, der fejler (fx et kort hikke på lageret), stopper ikke længere al gemning indtil næste genstart. Næste svar gemmer igen alt, der kun stod i hukommelsen, og gennemfører en sletning, der fejlede.
+  - Hver afsluttet samtale med rummets Voice PE står nu i Svar, nyeste først. Et svar, der kun blev sagt, bliver et enkelt tekstkort med spørgsmålet og svaret. Teksten læses fra samtalehistorikken, som add-on'et allerede gemmer, mens ordene kommer, så en genstart mister ingen afsluttet tur. Den igangværende turs svar kommer på listen, når turen er afsluttet.
+  - Svar uden indhold siger nu »Ingen svar endnu«.
+## 2.1.81
+
+- PodView (integrationen PodVoice 0.1.68):
+  - Tesla: en sovende bil, eller en hvis seneste data er gamle, kan nu låses op og forvarmes. Bekræft-knappen i dialogen er ikke længere grå; kun en bil, der er offline, eller en mistet forbindelse til Home Assistant spærrer. Det er dit tryk, der må vække bilen, intet andet.
+  - Tesla: ✓ »Bekræftet af bilen« vises først, når bilen selv har meldt sig efter trykket. Indtil da står der »Sendt · venter på bilen«, fordi Tesla Fleet skriver den ønskede tilstand i Home Assistant, så snart kommandoen er modtaget.
+  - Tesla (ejerens gennemgang): overskriften er bilens tilstand med Tesla-appens ord (»Parkeret«, »Lader«, »Tilsluttet«, »Kører«, »Sover«, »Klimaet er tændt«). Er data gamle, står den sidst kendte tilstand med én linje »Opdateret 10.23«. »Offline« vises først, når bilen har været væk i over 6 timer. Øverst til venstre står altid bilens model. Klima siges kort (»Slukket«, »Tændt · 21 °C«) uden klokkeslæt, og temperaturen har samme størrelse som de andre rækker.
+  - Robot: »Afslut« fra pause bekræftes først, når robotten faktisk står stille eller er i basen. Før blev pausen taget som bevis.
+  - Robot: rumnavne siges på dansk (»Badeværelse 1«, ikke »Bathroom1«), og et rå id vises aldrig.
+  - Robot: et dobbelttryk på Start eller en basehandling sender kun én kommando, og integrationen afviser en ny start, mens den forrige endnu ikke er set.
+  - Robot: en robot i basen ser ikke længere død ud, når dens sensorer ikke har ændret sig. Det afgøres nu af, om Home Assistant har støvsugeren tilgængelig og senest har hørt fra den.
+  - Timere: kørende timere overlever en genstart af Home Assistant og en genindlæsning af integrationen. De gemmes og startes igen med den tid, de havde tilbage. En timer, der løb ud, mens Home Assistant var nede, ringer, når den er tilbage.
+  - Timere: et dobbelttryk starter kun én timer. Blev timeren ændret imens, læses den igen, og ±1 min sendes på ny af sig selv. Fejl siges på dansk, aldrig som en kode som »stale_timer_revision«.
+  - Timere: alarmen ringer kun på én skærm. Væggen tager den først, andre skærme viser alarmen uden lyd.
+  - Radio: »Spiller på …« står kun ved siden af en station, som radioen faktisk spiller.
+  - Find musik: AI-forslagene hentes kun, når Find musik åbnes, aldrig når væggen starter og aldrig af Green-tjekket. Add-on’et laver én plan pr. tid på dagen (højst 4 kald om dagen), gemmer den, så den overlever en genstart, og logger dagens og månedens forbrug én gang i døgnet. Siden virker fuldt uden AI og viser ingen tekst om budget eller fejl.
+
 ## 2.1.80
 
 - PodView (integrationen PodVoice 0.1.67), vægskærmens frys:

@@ -1,20 +1,22 @@
-"""The wall's screen (»Skærm og enhed«): which Companion device is the wall, and Automatisk dæmpning.
+"""The wall's screen (»Skærm og enhed«): which Companion device is the wall, and its Natskærm.
 
 The wall is the iPad running the Home Assistant Companion app in kiosk mode. It is the ``mobile_app`` device the
 signed-in Home Assistant user registered (the mobile_app config entry's data holds the user id), not the first one
 by name: the Green has the family iPad and iPhones that also expose kiosk sensors. Only when the asking user has no
 such device is the old rule used (the device in kiosk mode first, then by name).
 
-``podvoice.wall`` (any signed-in user) answers which device that is, and takes the wall's two screen settings:
-``auto_dim`` (on by default) and ``day_brightness`` (the last level set with the slider). Asked by a user whose
-device is in kiosk mode, it also remembers that device as the wall the schedule dims.
+``podvoice.wall`` (any signed-in user) answers which device that is, and takes the wall's screen settings:
+``auto_dim`` (Natskærm, on by default), its hours ``night_from`` and ``night_until`` (»HH:MM«, Home Assistant's time
+zone; 21:00 and 07:00 by default, never the same), ``night_brightness`` (0 to 100, 10 by default) and
+``day_brightness`` (the last level set with the slider). Asked by a user whose device is in kiosk mode, it also
+remembers that device as the wall the schedule dims.
 
-With Automatisk dæmpning on, a time listener dims the wall at 21:00 (Home Assistant's time zone) to
-``NIGHT_BRIGHTNESS`` with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` and restores the day level at
-07:00. A level set with the slider while the wall is dimmed lasts until 07:00 and is not the day level. It is
-idempotent: the applied phase is stored, so a restart, the 5-minute check or a second listener never
-sends it twice, and a failed send is tried again at the next check. Without kiosk mode nothing is sent; only Ro's
-night screen changes (Rest.tsx).
+With Natskærm on, time listeners at the two hours (registered again whenever the hours change) dim the wall to the
+night level with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` and restore the day level when the night
+ends. A level set with the slider while the wall is dimmed lasts until morning and is not the day level; a new night
+level set during the night is sent at once. It is idempotent: the applied phase is stored, so a restart, the 5-minute
+check or a second listener never sends it twice, and a failed send is tried again at the next check. Without kiosk
+mode nothing is sent; only Ro's night screen changes (Rest.tsx).
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -45,15 +47,30 @@ DOMAIN = "podvoice"
 DATA_KEY = "podvoice_wall_screen"
 STORE_KEY = "podvoice.wall_screen"
 NIGHT_BRIGHTNESS = 10
-NIGHT_FROM, NIGHT_UNTIL = 21, 7
+NIGHT_FROM, NIGHT_UNTIL = "21:00", "07:00"
 CHECK = timedelta(minutes=5)
 SEND_TIMEOUT_S = 20.0
 _KIOSK = re.compile(r"^sensor\.([a-z0-9_]+)_kiosk_brightness$")
+_TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
 _LOGGER = logging.getLogger(__name__)
 
 
-def is_night(now: datetime) -> bool:
-    return now.hour >= NIGHT_FROM or now.hour < NIGHT_UNTIL
+def clock_time(value: object) -> tuple[int, int] | None:
+    """»21:00« as (21, 0); None for anything else."""
+    match = _TIME.match(value) if isinstance(value, str) else None
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def is_night(now: datetime, start: str = NIGHT_FROM, end: str = NIGHT_UNTIL) -> bool:
+    """Whether ``now`` is in the night from ``start`` to ``end`` (across midnight when ``end`` is earlier)."""
+    begin, finish = clock_time(start), clock_time(end)
+    if begin is None or finish is None or begin == finish:
+        return False
+    minute = now.hour * 60 + now.minute
+    first, last = begin[0] * 60 + begin[1], finish[0] * 60 + finish[1]
+    if first < last:
+        return first <= minute < last
+    return minute >= first or minute < last
 
 
 def _device_info(hass: HomeAssistant, slug: str, device_id: str | None, source: str) -> dict:
@@ -139,15 +156,22 @@ class WallScreen:
         self._store = store
         self._now = now
         self.auto_dim = True
+        self.night_from = NIGHT_FROM
+        self.night_until = NIGHT_UNTIL
+        self.night_brightness = NIGHT_BRIGHTNESS
         self.day_brightness: int | None = None
         self.wall: dict | None = None
         self.applied = "day"
         self._saved: dict | None = None
         self._lock = asyncio.Lock()
+        self._listeners: list[Callable[[], None]] = []
 
     def _data(self) -> dict:
         return {
             "auto_dim": self.auto_dim,
+            "night_from": self.night_from,
+            "night_until": self.night_until,
+            "night_brightness": self.night_brightness,
             "day_brightness": self.day_brightness,
             "wall": self.wall,
             "applied": self.applied,
@@ -163,6 +187,12 @@ class WallScreen:
             self.auto_dim = data.get("auto_dim") is not False
             level = data.get("day_brightness")
             self.day_brightness = level if isinstance(level, int) and 0 <= level <= 100 else None
+            start, end = data.get("night_from"), data.get("night_until")
+            if clock_time(start) and clock_time(end) and start != end:
+                self.night_from, self.night_until = start, end
+            night = data.get("night_brightness")
+            if isinstance(night, int) and not isinstance(night, bool) and 0 <= night <= 100:
+                self.night_brightness = night
             self.wall = data.get("wall") if isinstance(data.get("wall"), dict) else None
             self.applied = "night" if data.get("applied") == "night" else "day"
 
@@ -209,7 +239,8 @@ class WallScreen:
     async def async_reconcile(self, _now: Any = None) -> None:
         """Bring the wall to the phase it should be in; nothing is sent when it is already there."""
         async with self._lock:
-            want = "night" if self.auto_dim and is_night(self._now()) else "day"
+            night = self.auto_dim and is_night(self._now(), self.night_from, self.night_until)
+            want = "night" if night else "day"
             if want == self.applied:
                 return
             if want == "night":
@@ -217,15 +248,54 @@ class WallScreen:
                     return
                 if self.day_brightness is None:
                     reading = self._reading()
-                    if reading is not None and reading > NIGHT_BRIGHTNESS:
+                    if reading is not None and reading > self.night_brightness:
                         self.day_brightness = reading
-                if await self._send(NIGHT_BRIGHTNESS):
+                if await self._send(self.night_brightness):
                     self.applied = "night"
             elif self.day_brightness is None or not self.kiosk():
                 self.applied = "day"  # Nothing to restore to (or no kiosk): the day simply begins.
             elif await self._send(self.day_brightness):
                 self.applied = "day"
             await self._async_save()
+
+    def schedule(self) -> None:
+        """Time listeners at the night's two hours; registered again whenever the hours change."""
+        self.cancel_schedule()
+        for value in (self.night_from, self.night_until):
+            hour, minute = clock_time(value) or (0, 0)
+            self._listeners.append(
+                async_track_time_change(
+                    self.hass, self.async_reconcile, hour=hour, minute=minute, second=0
+                )
+            )
+
+    def cancel_schedule(self) -> None:
+        for remove in self._listeners:
+            remove()
+        self._listeners = []
+
+    async def async_update(self, data: dict) -> None:
+        """Takes the settings a call carries; the schedule follows new hours, a new night level is sent at night."""
+        start = data.get("night_from", self.night_from)
+        end = data.get("night_until", self.night_until)
+        if clock_time(start) is None or clock_time(end) is None or start == end:
+            raise ServiceValidationError(
+                "Natskærmen skal starte og slutte på to forskellige tidspunkter"
+            )
+        hours = (start, end) != (self.night_from, self.night_until)
+        night_level = data.get("night_brightness", self.night_brightness)
+        relevel = night_level != self.night_brightness
+        self.night_from, self.night_until, self.night_brightness = start, end, night_level
+        if "auto_dim" in data:
+            self.auto_dim = data["auto_dim"]
+        if "day_brightness" in data:
+            self.remember_day_level(data["day_brightness"])
+        await self._async_save()
+        if hours:
+            self.schedule()
+        if relevel and self.auto_dim and self.applied == "night" and self.kiosk():
+            async with self._lock:
+                await self._send(self.night_brightness)
 
     def remember_day_level(self, level: int) -> None:
         """The slider's level is the day level 07:00 restores; one set while dimmed is for the night only."""
@@ -240,7 +310,9 @@ class WallScreen:
             "device": device,
             "auto_dim": self.auto_dim,
             "day_brightness": self.day_brightness,
-            "night_brightness": NIGHT_BRIGHTNESS,
+            "night_brightness": self.night_brightness,
+            "night_from": self.night_from,
+            "night_until": self.night_until,
             "kiosk": kiosk,
             "dims_screen": kiosk and device is not None and device.get("notify") is not None,
         }
@@ -251,10 +323,9 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     screen = WallScreen(hass, Store(hass, 1, STORE_KEY, private=True))
     await screen.async_load()
     hass.data[DATA_KEY] = screen
+    screen.schedule()
     unsubscribe = [
-        async_track_time_change(
-            hass, screen.async_reconcile, hour=[NIGHT_FROM, NIGHT_UNTIL], minute=0, second=0
-        ),
+        screen.cancel_schedule,
         async_track_time_interval(hass, screen.async_reconcile, CHECK, name="PodView wall dimming"),
         async_call_later(hass, 30, screen.async_reconcile),
     ]
@@ -270,12 +341,8 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             screen.wall = device
         elif screen.wall is None and device is not None and _kiosk_on(hass, device):
             screen.wall = device
-        if "auto_dim" in call.data:
-            screen.auto_dim = call.data["auto_dim"]
-        if "day_brightness" in call.data:
-            screen.remember_day_level(call.data["day_brightness"])
-        await screen._async_save()
-        if "auto_dim" in call.data:
+        await screen.async_update(dict(call.data))
+        if {"auto_dim", "night_from", "night_until"} & set(call.data):
             hass.async_create_task(screen.async_reconcile(), "PodView wall dimming")
         return screen.answer(device)
 
@@ -287,6 +354,9 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             {
                 vol.Optional("auto_dim"): bool,
                 vol.Optional("day_brightness"): vol.All(int, vol.Range(min=0, max=100)),
+                vol.Optional("night_brightness"): vol.All(int, vol.Range(min=0, max=100)),
+                vol.Optional("night_from"): vol.Match(_TIME.pattern),
+                vol.Optional("night_until"): vol.Match(_TIME.pattern),
             }
         ),
         supports_response=SupportsResponse.ONLY,

@@ -2,7 +2,9 @@
 // (node:test; the canonical-next-* copies were identical). Same assertions; the cases on the wall page's own
 // observation parser (robotObservation) went with that parser.
 import {expect, test} from 'vitest';
-import {robotDetailMetadata, robotFacts, robotValue} from './observation';
+import {
+  robotDetailMetadata, robotExperience, robotFacts, robotLabel, robotRoom, robotRoomName, robotValue,
+} from './observation';
 import type {TelemetryRow} from './observation';
 
 const now = Date.now() / 1000;
@@ -106,5 +108,36 @@ test('the last job’s area and time never say »ikke opdateret«; a running job
     {key: 'cleaning_time', value: 3438, unit: 's', updatedAt: old, stale: false}];
   const telemetry = {status: 'observed', items};
   expect(robotDetailMetadata({status: 'docked', telemetry}, now)).toBe('Senest: 54,2 m² · 57,3 min');
-  expect(robotDetailMetadata({status: 'cleaning', telemetry}, now)).toBe('54,2 m² · 57,3 min · ikke opdateret');
+  // Freshness is the integration's (the vacuum's availability and own report), not the sensor's age.
+  const stale = {status: 'observed', items: items.map(item => ({...item, stale: true}))};
+  expect(robotDetailMetadata({status: 'cleaning', telemetry: stale}, now)).toBe(
+    '54,2 m² · 57,3 min · ikke opdateret');
+});
+
+test('a docked robot whose sensors have not changed for hours is current: the integration’s row says so', () => {
+  // Docked and charged on Green: the battery sensor last changed 2 h ago; the vacuum is still reported (stale: false).
+  const old = {key: 'battery', value: 100, unit: '%', updatedAt: now - 7200, stale: false};
+  const device = {status: 'docked', live: true, telemetry: {status: 'observed', items: [old]}};
+  expect(robotExperience(device, now).battery).toBe(100);
+  expect(robotDetailMetadata(device, now)).toBe('Batteri 100 %');
+  // The integration marks it stale (the vacuum unavailable or not reported): not current.
+  expect(robotExperience({...device, telemetry: {status: 'observed', items: [{...old, stale: true}]}}, now).battery)
+    .toBeNull();
+});
+
+test('the robot’s room is said in Danish, never as Roborock’s English default or a raw id', () => {
+  expect(robotRoomName('Bathroom1')).toBe('Badeværelse 1');
+  expect(robotRoomName('Living room')).toBe('Stue');
+  expect(robotRoomName('Master bedroom 2')).toBe('Soveværelse 2');
+  expect(robotRoomName('Kitchen')).toBe('Køkken');
+  // The household's own name stays as it is.
+  expect(robotRoomName('Køkkenalrum')).toBe('Køkkenalrum');
+  // A raw id is no name.
+  for (const raw of ['16', '1_16', 'room_16', 'Room16', '']) expect(robotRoomName(raw)).toBeNull();
+  const room = {key: 'current_room', value: 'Bathroom1', unit: null, updatedAt: now, stale: false};
+  const device = {status: 'cleaning', live: true, telemetry: {status: 'observed', items: [room]}};
+  expect(robotRoom(device, now)).toBe('Badeværelse 1');
+  expect(robotLabel(device, now)).toBe('Robotten er i Badeværelse 1');
+  expect(robotFacts(device, now).summary).toEqual(['Badeværelse 1']);
+  expect(robotValue(room)).toBe('Badeværelse 1');
 });

@@ -287,6 +287,23 @@ def test_display_read_projects_coordinator_fields_with_timestamps(car):
     assert "lock" in result["controls"] and "unlock" in result["controls"]
 
 
+def test_the_cars_own_report_times_are_kept_apart_from_has_optimistic_state(car):
+    """✓ »Bekræftet af bilen« needs the car's own report: Tesla Fleet writes the wished state optimistically."""
+    [found] = vehicle.discover(car.hass)
+    stamp = (
+        car.hass.config_entries.async_entries("tesla_fleet")[0]
+        .runtime_data.vehicles[0]
+        .coordinator.data["vehicle_state_timestamp"]
+    )
+    car.hass.states["lock.model_y_lock"] = state("lock.model_y_lock", "unlocked", age=0)
+    result = vehicle.read(car.hass, found, {"revision": 0})
+    assert result["reportedAt"]["vehicle_state"] == stamp / 1000
+    assert result["reportedAt"]["charge_state"] == stamp / 1000
+    assert (
+        result["fieldObservedAt"]["locked"] > stamp / 1000
+    )  # HA's change is newer, but no report of the car
+
+
 def test_lock_is_sent_directly_and_its_effect_stays_unresolved(car):
     result = send(car, "lock")
     assert result["outcome"] == "accepted"
@@ -737,6 +754,25 @@ def test_robot_panel_state_reads_device_and_dock_fields(vac):
     # The consumable counters for »Vedligehold«: the robot's own value and unit, never an invented interval.
     care = next(item for item in row["telemetry"] if item["key"] == "filter_time_left")
     assert care["value"] == 43200 and care["unit"] == "s"
+
+
+def test_a_docked_robot_whose_sensors_did_not_change_is_still_current(vac):
+    """Freshness is the vacuum entity's availability and its own last report, not a sensor's last change."""
+    vac.states["vacuum.qrevo"] = state(
+        "vacuum.qrevo", "docked", vac.states["vacuum.qrevo"].attributes, age=20
+    )
+    vac.states["sensor.qrevo_battery"] = state(
+        "sensor.qrevo_battery", "100", {"unit_of_measurement": "%"}, age=7200
+    )
+    [row] = robot.panel_state(vac)["robots"]
+    battery = next(item for item in row["telemetry"] if item["key"] == "battery")
+    assert battery["stale"] is False
+    assert abs(row["reportedAt"] - vac.states["vacuum.qrevo"].last_reported.timestamp()) < 1
+    # The vacuum itself unavailable: nothing is current.
+    vac.states["vacuum.qrevo"] = state("vacuum.qrevo", "unavailable", {}, age=20)
+    [row] = robot.panel_state(vac)["robots"]
+    battery = next(item for item in row["telemetry"] if item["key"] == "battery")
+    assert battery["stale"] is True
 
 
 def test_robot_command_sends_the_admitted_action(vac):

@@ -45,7 +45,9 @@ async function findMusicSteps(page, {sleep, assert}) {
   await find.getByRole('group', {name: 'Lounge', exact: true}).getByRole('button').first().waitFor();
   await chip.tap();
   await find.getByRole('group', {name: 'Rolig aften', exact: true}).waitFor();
-  assert.deepEqual((await calls('music_search')).map(c => c.data.theme), ['evening_jazz', 'lounge'],
+  // The page's start reads the time of day's own theme (find-music-prefetch.tsx: its shelf stands until AI-valgt
+  // comes); the chips read the rest.
+  assert.deepEqual((await calls('music_search')).map(c => c.data.theme), ['indie', 'evening_jazz', 'lounge'],
     'each theme is read once (the cache answers the second visit)');
 
   // Search: one Spotify search per submitted query; a result starts the track on the room's speaker.

@@ -5,7 +5,7 @@ import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
-import {bridgeTimers, nextTimerTick} from '../../lib/ha/timers';
+import {bridgeTimers, nextTimerTick, timerReason} from '../../lib/ha/timers';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
@@ -147,6 +147,40 @@ describe('Timer on the kit', () => {
     // Cancelled: the draft is back, and »Tidligere timere« fills it (Justér før start).
     await user.click(await view.findByRole('button', {name: '10:00, Seneste. Justér før start'}));
     expect(view.getByRole('status', {name: 'Valgt tid'}).textContent).toBe('10:00');
+  });
+
+  it('a double tap on »Start timer« starts one timer', async () => {
+    const user = userEvent.setup();
+    const view = mountPlain();
+    const start = await view.findByRole('button', {name: 'Start timer'});
+    fake.mode = 'silent';
+    await user.dblClick(start);
+    expect(timerCalls().filter(call => call.action === 'start')).toHaveLength(1);
+  });
+
+  it('a timer changed elsewhere meanwhile: ±1 min reads it again and goes through; never a raw code', async () => {
+    const user = userEvent.setup();
+    const view = mountPlain();
+    await user.click(await view.findByRole('button', {name: 'Start timer'}));
+    const face = await view.findByRole('article', {name: /^Timer · 5:00/});
+    // Voice changed the timer; this page has not heard it yet (its revision is old).
+    fake.touchTimers();
+    await user.click(within(face).getByRole('button', {name: '1 minut mere'}));
+    await waitFor(() => {
+      expect(timerCalls().filter(call => call.action === 'adjust')).toHaveLength(2);
+    });
+    const [first, second] = timerCalls().filter(call => call.action === 'adjust');
+    expect(second?.expected_revision).not.toBe(first?.expected_revision);
+    expect(second?.request_id).not.toBe(first?.request_id);
+    expect(await view.findByRole('article', {name: /^Timer · 5:5\d|^Timer · 6:00/})).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/stale_timer_revision|Afvist/);
+  });
+
+  it('a refusal is said in Danish, never as the bridge’s code', () => {
+    expect(timerReason('stale_timer_revision')).toBe('Timeren blev ændret imens. Prøv igen.');
+    expect(timerReason('timer_not_found')).toBe('Timeren findes ikke længere.');
+    expect(timerReason('core_epoch_changed')).toBe('Home Assistant er startet igen. Prøv igen.');
+    expect(timerReason('something_new')).toBe('Timeren kunne ikke ændres.');
   });
 
   it('paused by voice: »På pause«, the ring stands still; done: Stop alarm and »Start igen · 10 min« (T3)',

@@ -25,11 +25,11 @@ import type {HassEntityState} from '../../lib/ha/hass';
 import {useLink} from '../../lib/ha/transport';
 import {
   CONFIRM_WINDOW_MS, HISTORY_PAGE, UNKNOWN_OUTCOME, useVehicleCommands, useVehicleConfirm, useVehicleHistory,
-  vehicleConfirms, vehicleRole, vehicleWishKey,
+  vehicleBlock, vehicleConfirms, vehicleRole, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow} from '../../lib/ha/vehicle';
 import {
-  AccessGlyph, ActionRow, Button, Dialog, EventList, Fresh, freshText, freshWhen, Hero, HeroBig, HeroCar, HeroMetrics,
+  AccessGlyph, ActionRow, Button, Dialog, EventList, Fresh, Hero, HeroBig, HeroCar, HeroMetrics,
   Notice, SectionTitle, Segment, StatusHero, Stepper, StickyLine, SwitchKey, useEventPages,
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice} from '../../ui';
@@ -37,8 +37,8 @@ import {useStickyFollow, useStickyHero} from '../sticky';
 import {REJECTED_TEXT} from '../ui';
 import {
   CHARGE_STATUS, CLIMATE_NOT_DONE, DONE_MS, LOW_BATTERY_PERCENT, PRIOR_NAMES, SEAT_LEVELS, SEAT_NAMES,
-  TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, VehicleChoice, awayAt, climateDone, climateLastKnown, da,
-  heroStatus, lastReported, reachable, reportsNow, useVehicle, vehicleHeadline, vehicleStatus, waiting, wishEntity,
+  TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, VehicleChoice, climateDone, climateWords, da,
+  heroStatus, reachable, reportsNow, useVehicle, vehicleFresh, vehicleHeadline, waiting, wishEntity,
   wishOutcome, wishedAction,
 } from './vehicle-tile';
 export * from './vehicle-tile';
@@ -51,7 +51,7 @@ export interface ConfirmContent {
 }
 
 // The dialog's words for the integration's confirmation (the old screen's propose()).
-export function confirmContent(pending: PendingConfirmation, connected: boolean, observed: boolean): ConfirmContent {
+export function confirmContent(pending: PendingConfirmation, canSend: boolean): ConfirmContent {
   const c = pending.confirmation;
   const unlocking = c.action === 'unlock';
   const args = pending.args;
@@ -88,8 +88,9 @@ export function confirmContent(pending: PendingConfirmation, connected: boolean,
     description,
     cancelLabel: 'Annuller',
     acceptLabel: c.label,
-    // A live confirmation can only be sent while the car is observed and HA is connected.
-    acceptDisabled: !connected || !observed,
+    // The user's explicit confirm may wake an asleep car or one whose read is old (the integration's admit() checks
+    // HA's state again); only an offline car or a lost link to HA cannot be reached.
+    acceptDisabled: !canSend,
   };
 }
 
@@ -111,53 +112,56 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
   return null;
 }
 
-// The action a family's wish carries while it waits, and a short ✓ once the car shows it (Tesla-Handling: the
-// confirmed surface pops green for 3 s). A confirmation step (nothing sent yet) ends the wish without an effect.
+// The action a family's wish carries while it waits, and a short ✓ once the car itself shows it (Tesla-Handling: the
+// confirmed surface pops green for 3 s). HA's entity alone is no proof: Tesla Fleet writes the wished state
+// optimistically when the command is accepted. Until the car's own report of the action's block is newer than the
+// tap and shows the effect, the surface says »Sendt« (SENT_MS at most, then it is the observed state again). A
+// confirmation step (nothing sent yet) ends the wish without an effect.
+const SENT_MS = 10 * 60_000;
+interface Sent {action: VehicleAction; args: VehicleArgs; sentAt: number}
+const showsOn = (car: VehicleRow, live: Record<string, HassEntityState | null>, was: Sent) => {
+  const id = car.entities[vehicleRole(was.action)];
+  return vehicleConfirms(was.action, was.args)(id ? (live[id] ?? null) : null);
+};
 function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string, HassEntityState | null>) {
   const wish = useFamilyWish(car, family);
   const sending = waiting(wish) ? (wish?.value as {action: VehicleAction; args: VehicleArgs}) : null;
-  const last = useRef<{action: VehicleAction; args: VehicleArgs} | null>(null);
-  const [done, setDone] = useState<{action: VehicleAction; args: VehicleArgs} | null>(null);
+  const last = useRef<Sent | null>(null);
+  // The wish that ended with HA showing its effect: »Sendt« until the car's own report is newer than the tap.
+  const [fed, setFed] = useState<Sent | null>(null);
   useEffect(() => {
     if (sending) {
-      last.current = sending;
+      last.current = {...sending, sentAt: wish?.sentAt ?? Date.now()};
       return;
     }
     const was = last.current;
     last.current = null;
-    if (!was || wish) return;
-    const id = car.entities[vehicleRole(was.action)];
-    if (!vehicleConfirms(was.action, was.args)(id ? (live[id] ?? null) : null)) return;
-    setDone(was);
-  }, [sending, wish, live, car.entities]);
+    if (!was || wish || !showsOn(car, live, was)) return;
+    setFed(was);
+  }, [sending, wish, live, car]);
+  const reported = fed ? (car.reportedAt?.[vehicleBlock(fed.action)] ?? 0) * 1000 > fed.sentAt : false;
+  // ✓ for DONE_MS once the car reported; »Sendt« at most SENT_MS.
   useEffect(() => {
-    if (!done) return;
+    if (!fed) return;
     const handle = setTimeout(() => {
-      setDone(null);
-    }, DONE_MS);
+      setFed(null);
+    }, reported ? DONE_MS : SENT_MS);
     return () => {
       clearTimeout(handle);
     };
-  }, [done]);
-  // A new wish replaces the ✓ at once.
-  return {wish, sending: sending?.action ?? null, done: wish ? null : done};
+  }, [fed, reported]);
+  const done = fed && reported && showsOn(car, live, fed) ? fed : null;
+  const sent = fed && !reported ? fed : null;
+  // A new wish replaces the ✓ and »Sendt« at once.
+  return {wish, sending: sending?.action ?? null, done: wish ? null : done, sent: wish ? null : sent};
 }
 
 // ---- Adgang ------------------------------------------------------------------------------------------------------
 // Two stacked K-ActionTiles at the card's full width (the owner's 27 Nov ruling): the icon (the lock's shackle and
 // the trunk's hatch move with the state), the name, the observed state and its action. Calm when closed, amber when
 // open, a spinner and »Låser…« while the command is on its way, ✓ when the car shows it, red »Bilen låste ikke« when
-// it did not (never resent), dimmed while the car is offline. A value the car is not
-// reporting now carries its age.
-
-// »Opdateret i går 18.40«: the age of a field while the car is away (offline, a stale read or no link to HA). An
-// asleep car's values cannot change while it sleeps: they carry no age.
-export function accessAge(car: VehicleRow, field: string, connected: boolean, now: number): string {
-  const away = car.connection?.state === 'offline' || car.status === 'stale' || !connected;
-  if (!away) return '';
-  const at = car.fieldObservedAt[field] ?? awayAt(car, now);
-  return typeof at === 'number' ? `Opdateret ${freshWhen(at * 1000, now).join(' ')}` : '';
-}
+// it did not (never resent), dimmed while the car is offline. No time per tile: the hero's one »Opdateret« line
+// says how old the values are (the owner's ruling, 30 Nov).
 
 export interface AccessShown {
   tone: ActionTone;
@@ -177,13 +181,17 @@ export interface AccessWords {
 }
 
 // One tile's words from the observed state and the family's wish.
-export function accessShown({observed, wish, outcome = null, done, offer, age, words}: {
+export const SENT_TEXT = 'Sendt · venter på bilen';
+
+export function accessShown({observed, wish, outcome = null, done, sent = false, offer, age, words}: {
   // The observed state: true is open (unlocked / trunk open), false closed, null unknown.
   observed: boolean | null;
   wish: Wish | undefined;
   // How the wish ended (wishOutcome): »… ikke« only for notDone, else the honest unknown.
   outcome?: 'notDone' | 'unknown' | null;
   done: boolean;
+  // HA shows the effect, but the car has not reported it yet (Tesla Fleet's optimistic state).
+  sent?: boolean;
   // The action a press offers now (null: none, or the car cannot be reached).
   offer: string | null;
   age: string;
@@ -201,6 +209,10 @@ export function accessShown({observed, wish, outcome = null, done, offer, age, w
       detail: outcome === 'unknown' ? UNKNOWN_OUTCOME.replace(/\.$/, '') : opening ? words.notOpened : words.notClosed};
   }
   if (done) return {tone: 'done', value: word, detail: 'Bekræftet af bilen', action: null, open: observed === true};
+  if (sent) {
+    return {tone: observed === true ? 'attention' : 'calm', value: word, detail: SENT_TEXT, action: offer,
+      open: observed === true};
+  }
   return {tone: observed === true ? 'attention' : 'calm', value: word, detail: age, action: offer,
     open: observed === true};
 }
@@ -213,17 +225,16 @@ export const TRUNK_WORDS: AccessWords = {open: 'Åbent', closed: 'Lukket', openi
 function DoorTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
-  const {wish, done} = useFeedback(car, 'lock', live);
-  const now = useNow();
+  const {wish, done, sent} = useFeedback(car, 'lock', live);
   const locked = car.data?.locked;
   const can = (action: VehicleAction) => car.controls.includes(action);
   const action: VehicleAction | null = locked === true && can('unlock') ? 'unlock'
     : locked === false && can('lock') ? 'lock' : null;
   const enabled = !!action && reachable(car, connected);
-  const shown = accessShown({observed: locked === undefined ? null : !locked, wish, done: !!done,
+  const shown = accessShown({observed: locked === undefined ? null : !locked, wish, done: !!done, sent: !!sent,
     outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
     offer: enabled ? (action === 'unlock' ? 'Lås op' : 'Lås') : null,
-    age: accessAge(car, 'locked', connected, now), words: DOOR_WORDS});
+    age: '', words: DOOR_WORDS});
   return (
     <ActionRow label="Døre" value={shown.value} detail={shown.detail} action={shown.action} tone={shown.tone}
       glyph={<AccessGlyph kind="lock" open={shown.open} />} data-vehicle-action={action ?? undefined}
@@ -238,8 +249,7 @@ function DoorTile({car, connected, live}: {car: VehicleRow; connected: boolean;
 function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
-  const {wish, done} = useFeedback(car, 'rearTrunkToggle', live);
-  const now = useNow();
+  const {wish, done, sent} = useFeedback(car, 'rearTrunkToggle', live);
   const trunk = car.data?.trunk;
   // An unknown trunk (Tesla Fleet has no reading yet, e.g. right after a reload) offers »Åbn« only while the car is
   // online: the integration reads it once and opens only a trunk the car reports closed; it never closes blind and
@@ -248,9 +258,9 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   const enabled = can && reachable(car, connected) && (!!trunk || car.connection?.state === 'online');
   const direction = trunk === 'open' ? 'close' : 'open';
   const shown = accessShown({observed: trunk === undefined ? null : trunk === 'open', wish, done: !!done,
-    outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
+    sent: !!sent, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
     offer: enabled ? (direction === 'close' ? 'Luk' : 'Åbn') : null,
-    age: accessAge(car, 'trunk', connected, now), words: TRUNK_WORDS});
+    age: '', words: TRUNK_WORDS});
   return (
     <ActionRow label="Bagagerum" value={shown.value} detail={shown.detail} action={shown.action} tone={shown.tone}
       glyph={<AccessGlyph kind="trunk" open={shown.open} />} data-vehicle-action={can ? 'rearTrunkToggle' : undefined}
@@ -291,9 +301,9 @@ function ClimateRow({label, labelId, children}: {label: string; labelId: string;
 
 // The climate card's message: what the car did not do (with a low battery, Tesla's likely reason), the honest
 // unknown, »Ikke sendt«, or the car's ✓ for DONE_MS.
-export function climateNotice({wish, outcome, done, battery}: {wish: Wish | undefined;
+export function climateNotice({wish, outcome, done, sent = null, battery}: {wish: Wish | undefined;
   outcome: 'notDone' | 'unknown' | null; done: {action: VehicleAction; args: VehicleArgs} | null;
-  battery: number | null}): ShownNotice | null {
+  sent?: {action: VehicleAction} | null; battery: number | null}): ShownNotice | null {
   if (wish && outcome === 'notDone') {
     const {action} = wishedAction(wish);
     const words = action ? CLIMATE_NOT_DONE[action] : undefined;
@@ -305,7 +315,7 @@ export function climateNotice({wish, outcome, done, battery}: {wish: Wish | unde
   }
   const notice = familyNotice(wish);
   if (notice) return notice;
-  if (!done) return null;
+  if (!done) return sent ? {id: `sent:${sent.action}`, level: 'info', title: SENT_TEXT} : null;
   return {id: `done:${done.action}`, level: 'ok', title: climateDone(done.action, done.args)};
 }
 
@@ -313,12 +323,10 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
   const climate = car.data?.climate ?? {};
-  const {wish, done} = useFeedback(car, 'climateOn', live);
+  const {wish, done, sent} = useFeedback(car, 'climateOn', live);
   const can = (action: VehicleAction) => car.controls.includes(action);
-  const now = useNow();
-  // Only a car that reports now has its climate on: a value from before it went away is »Sidst: tændt kl. 18.40«.
-  const lastKnown = climateLastKnown(car, connected, now);
-  const on = climate.status === 'heat_cool' && !lastKnown;
+  // Only a car that reports now has its climate on (climateWords).
+  const on = climate.status === 'heat_cool' && reportsNow(car, connected);
   const enabled = reachable(car, connected);
   const range = car.temperatureRange;
   const target = climate.targetTemperatureC;
@@ -364,10 +372,9 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const low = car.status === 'observed' && typeof battery === 'number' && battery < LOW_BATTERY_PERCENT;
   const switching = pendingAction === 'climateOn' || pendingAction === 'climateOff';
   const label = switching ? (pendingAction === 'climateOn' ? 'Tænder…' : 'Slukker…')
-    : lastKnown || (on ? `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`
-      : climate.status === 'off' ? 'Slukket' : 'Ukendt');
+    : climateWords(car, connected);
   const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
-    battery: low ? Math.round(battery) : null});
+    sent, battery: low ? Math.round(battery) : null});
   // Temperature, seats and defrost need the climate on (the integration refuses them otherwise).
   const dependent = enabled && on;
   return (
@@ -390,7 +397,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
         <div className="flex items-center justify-between border-t border-pv-ink/7 py-2">
           <span className="text-[15px] font-semibold text-pv-ink-2">Temperatur</span>
           <Stepper value={typeof shownTarget === 'number' ? shownTarget : null} format={value => `${da(value)}°`}
-            muted={!on}
+            muted={!on} size="row"
             isPending={draft !== null || pendingAction === 'temperature'}
             decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
             canDecrement={dependent && typeof shownTarget === 'number' && shownTarget - 0.5 >= range.min}
@@ -463,7 +470,7 @@ function Confirmation({car, connected}: {car: VehicleRow | null; connected: bool
     };
   }, [pending]);
   const shown = pending && pending.deviceId === car?.deviceId ? pending : null;
-  const content = shown ? confirmContent(shown, connected, car?.status === 'observed') : null;
+  const content = shown && car ? confirmContent(shown, reachable(car, connected)) : null;
   // Closed, the dialog keeps its last words while it fades out (AnimatePresence holds the leaving element).
   const words = content;
   return (
@@ -526,8 +533,9 @@ function carLook(car: VehicleRow, connected: boolean): Look {
 
 const TONE: Record<Look, CarTone> = {lader: 'charging', klima: 'climate', parkeret: 'parked', ukendt: 'unknown'};
 
-// The hero (A-Tesla): the eyebrow is the charge cable, the title what the car is doing, the line under it the range
-// (and the cabin); the battery in mono at the top right; the metrics at its foot only what is relevant to the state.
+// The hero (A-Tesla): the eyebrow is the car's model (the same in every state), the title what the car is doing in
+// the Tesla app's words, the line under it the range and the cabin; the battery in mono at the top right; the card's
+// one age line (»Opdateret 10.23«) in the corner; the metrics at its foot only what is relevant to the state.
 function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected: boolean;
   notice: ShownNotice | null; heroRef: (node: HTMLElement | null) => void}) {
   const now = useNow();
@@ -535,24 +543,15 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
   const look = carLook(car, connected);
   const battery = typeof data.batteryPercent === 'number' ? Math.max(0, Math.min(100, data.batteryPercent)) : null;
   const climate = data.climate ?? {};
-  const plug = data.charging?.status;
-  // The cable is a detail (the eyebrow), never the headline.
-  const eyebrow = look !== 'ukendt' && plug === 'disconnected' ? 'Ikke tilsluttet' : (car.modelName ?? car.name);
+  const eyebrow = car.modelName ?? car.name;
   const range = typeof data.rangeKm === 'number' ? `${da(data.rangeKm, 0)} km rækkevidde` : '';
   const cabin = typeof climate.temperatureC === 'number' ? `kabine ${da(climate.temperatureC)}°` : '';
-  const asleep = car.connection?.state === 'asleep' ? vehicleStatus(car, {now}).split(' · ').slice(1).join(' · ') : '';
   const lock = data.locked === true ? 'Låst' : data.locked === false ? 'Ulåst' : 'Status ukendt';
-  // The Tesla app's headline; an offline car is »Ikke forbundet« over its last known values and their one age.
-  const title = vehicleHeadline(car);
-  const climateKnown = climateLastKnown(car, connected, now);
-  const sub = look === 'klima' && typeof climate.targetTemperatureC === 'number'
-    ? `Varmer kabinen til ${da(climate.targetTemperatureC)} °C`
-    : [range, look === 'ukendt' ? cabin : asleep].filter(Boolean).join(' · ');
-  const offline = car.connection?.state === 'offline';
-  const at = offline ? awayAt(car, now) : lastReported(car, now);
-  // Offline: the card's one age always shows (since the car went away); else K-Fresh's, after 30 minutes.
-  const fresh = at === null ? null : offline ? `Opdateret ${freshWhen(at * 1000, now).join(' ')}`
-    : freshText(at * 1000, now);
+  // The Tesla app's headline: the car's last known state; how old it is is the corner's one line.
+  const title = vehicleHeadline(car, now);
+  const climateShort = climateWords(car, connected).split(' · ')[0] ?? 'Ukendt';
+  const sub = [range, cabin].filter(Boolean).join(' · ');
+  const fresh = vehicleFresh(car, connected, now);
   const power = typeof data.charging?.powerKw === 'number' ? `${da(data.charging.powerKw)} kW` : null;
   const ends = typeof data.charging?.endsAt === 'number'
     ? new Date(data.charging.endsAt * 1000).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'}) : null;
@@ -560,8 +559,7 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
     ...(ends ? [{value: ends, label: 'forventet færdig'}] : [])]
     : look === 'parkeret' || (look === 'ukendt' && (data.locked !== undefined || climate.status !== undefined))
       ? [{value: lock === 'Status ukendt' ? 'Ukendt' : lock, label: 'adgang'},
-        {value: climateKnown || (climate.status === 'off' ? 'Slukket' : climate.status === 'heat_cool' ? 'Tændt'
-          : 'Ukendt'), label: 'klima'}]
+        {value: climateShort, label: 'klima'}]
       : look === 'klima' ? [...(typeof climate.temperatureC === 'number'
         ? [{value: `${da(climate.temperatureC)} °C`, label: 'inde nu'}] : []),
       ...(typeof climate.targetTemperatureC === 'number'
@@ -580,8 +578,7 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
       art={<HeroCar level={battery === null ? 0 : battery / 100} tone={TONE[look]} warm={look === 'klima'}
         {...(metrics.length ? {className: 'bottom-16'} : {})} />}
       eyebrow={eyebrow}
-      corner={fresh ? <Fresh text={fresh} /> : eyebrow === car.modelName || !car.modelName ? null
-        : <span className="text-[15px] font-semibold text-pv-ink-3">{car.modelName}</span>}
+      corner={fresh ? <Fresh text={fresh} /> : null}
       // Black text everywhere (G7 ruling): the live states are carried by the surface and the car, not green ink.
       title={title} titleTone={look === 'ukendt' ? 'muted' : 'ink'} sub={sub}
       notice={shownNotice}
