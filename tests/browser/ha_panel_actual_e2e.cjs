@@ -708,10 +708,16 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await albumRow.getByText(/^4 billeder · opdateret \d\d\.\d\d$/).waitFor();
  await albumRow.getByRole('button',{name:'Hent nu'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='photos_refresh').length===1);
- await albumRow.getByText(/^4 billeder · opdateret \d\d\.\d\d$/).waitFor();
+ // One line under the title: what »Hent nu« found takes the count's place.
  await albumRow.getByText('Ingen nye billeder').waitFor();
- // Automatisk dæmpning dims the wall's screen from Home Assistant (the wall is in kiosk mode).
- await cold.getByText('Kl. 21–7 · 10 % og natskærm').waitFor();
+ // Natskærm dims the wall's screen from Home Assistant (the wall is in kiosk mode); its row pushes its own view,
+ // and »Tilbage« in the sheet's header returns.
+ await cold.getByRole('button',{name:'Natskærm, 21.00–07.00 · 10 %'}).tap();
+ const nightView=cold.getByRole('dialog',{name:'Natskærm'});
+ await nightView.getByRole('button',{name:'Fra en halv time senere'}).waitFor();
+ await nightView.getByRole('slider',{name:'Lysstyrke om natten'}).waitFor();
+ await nightView.getByRole('button',{name:'Tilbage'}).tap();
+ await cold.getByRole('dialog',{name:'Skærm og enhed'}).getByText('21.00–07.00 · 10 %').waitFor();
  await page.keyboard.press('Escape');
  await cold.getByRole('dialog',{name:'Skærm og enhed'}).waitFor({state:'detached'});
 

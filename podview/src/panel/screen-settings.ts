@@ -1,12 +1,21 @@
-// The wall's own screen settings (Skærm og enhed): automatic dimming, on by default. With it on, Ro dims at night
-// (21–7, Rest.tsx); off, Ro keeps its day look all night. It is this wall's own choice, kept in its browser
-// (zustand's persist, localStorage); blocked storage keeps it for the page only.
+// The wall's own screen settings (Skærm og enhed): Natskærm, on by default, and its hours (21:00–07:00 unless set
+// otherwise). With it on, Ro is its night screen within those hours (Rest.tsx); off, Ro keeps its day look all night.
+// The integration keeps them (podvoice.wall, lib/ha/wall.ts) and Ro's copy here follows it; it is kept in the browser
+// (zustand's persist, localStorage) so Ro knows them before Home Assistant answers; blocked storage keeps it for the
+// page only.
 import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 
+export const NIGHT_FROM = '21:00';
+export const NIGHT_UNTIL = '07:00';
+
 export interface ScreenSettings {
   autoDim: boolean;
+  /** »HH:MM«, Copenhagen. */
+  nightFrom: string;
+  nightUntil: string;
   setAutoDim: (on: boolean) => void;
+  setNight: (from: string, until: string) => void;
 }
 
 const storage = createJSONStorage(() => {
@@ -21,10 +30,16 @@ export const useScreenSettings = create<ScreenSettings>()(
   persist(
     set => ({
       autoDim: true,
+      nightFrom: NIGHT_FROM,
+      nightUntil: NIGHT_UNTIL,
       setAutoDim: autoDim => {
         set({autoDim});
       },
+      setNight: (nightFrom, nightUntil) => {
+        set({nightFrom, nightUntil});
+      },
     }),
-    {name: 'podview.screen-settings.v1', storage, partialize: state => ({autoDim: state.autoDim})},
+    {name: 'podview.screen-settings.v1', storage,
+      partialize: state => ({autoDim: state.autoDim, nightFrom: state.nightFrom, nightUntil: state.nightUntil})},
   ),
 );

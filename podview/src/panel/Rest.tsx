@@ -10,10 +10,11 @@
 // page is hidden; on an open recipe it waits 30 minutes. An open Svar never holds it back (svar-present.ts: a voice
 // answer opens Svar by itself, also over Ro, and goes back 30 s after the conversation; stir() starts the wait again
 // then). The rules
-// are listed in docs/PODVIEW-RULES.md. At night (21–07, Copenhagen) Ro is the night screen: black, the clock and the
-// weather in dim warm red, a running timer as a dim pill, no photo, no cards, no animation; a tap there wakes Foto-Ro
-// (and 30 quiet seconds later it is night again), a swipe up opens Hjem. With the wall's automatic dimming off (Skærm
-// og enhed, screen-settings.ts) there is no night screen. The clock drifts 4 px a minute so the panel never burns in.
+// are listed in docs/PODVIEW-RULES.md. At night (Natskærm's hours, 21–07 unless set otherwise, Copenhagen) Ro is the
+// night screen: black, the clock and the weather in dim warm red, a running timer as a dim pill, no photo, no cards,
+// no animation; a tap there wakes Foto-Ro (and 30 quiet seconds later it is night again), a swipe up opens Hjem. With
+// Natskærm off (Skærm og enhed, screen-settings.ts) there is no night screen. The clock drifts 4 px a minute so the
+// panel never burns in.
 // Motion: opacity and transform only (compositor).
 import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
@@ -25,7 +26,7 @@ import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {Button} from 'react-aria-components';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
-import {useWallScreen} from '../lib/ha/wall';
+import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, RestClock, Ripples, RestWeather, useRipples} from '../ui/Rest';
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
@@ -34,7 +35,7 @@ import type {Axis} from '../ui/rest-gesture';
 import {currentScreen, useNav} from './nav';
 import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
-import {useScreenSettings} from './screen-settings';
+import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
 import {roomFact} from '../lib/ha/light-rooms';
 import {timerPresentation} from '../screens/timer/presentation';
@@ -116,16 +117,17 @@ export function PhotosPrefetch() {
   return null;
 }
 
-// The wall's Automatisk dæmpning lives in the integration (it dims the screen at 21:00); the panel's own copy
-// (screen-settings.ts, for Ro's night screen) follows it.
+// The wall's Natskærm lives in the integration (it dims the screen at night); the panel's own copy
+// (screen-settings.ts, for Ro's night screen and its hours) follows it.
 function useWallSettingsSync() {
   const {data} = useWallScreen();
   const serverDim = data?.auto_dim;
+  const from = data?.night_from, until = data?.night_until;
   useEffect(() => {
-    if (serverDim !== undefined && useScreenSettings.getState().autoDim !== serverDim) {
-      useScreenSettings.getState().setAutoDim(serverDim);
-    }
-  }, [serverDim]);
+    const local = useScreenSettings.getState();
+    if (serverDim !== undefined && local.autoDim !== serverDim) local.setAutoDim(serverDim);
+    if (from && until && (local.nightFrom !== from || local.nightUntil !== until)) local.setNight(from, until);
+  }, [serverDim, from, until]);
 }
 const ACTIVITY = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll'] as const;
 const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
@@ -190,12 +192,17 @@ export const enterRest = () => {
 };
 
 const zone = 'Europe/Copenhagen';
-export function restClock(now: Date) {
+// Night is Natskærm's hours (»HH:MM«, Skærm og enhed; 21:00–07:00 unless set otherwise), across midnight or not.
+export function restClock(now: Date, from = NIGHT_FROM, until = NIGHT_UNTIL) {
   const time = now.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit', timeZone: zone});
   const date = now.toLocaleDateString('da-DK', {weekday: 'long', day: 'numeric', month: 'long', timeZone: zone});
-  const hours = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', hourCycle: 'h23', timeZone: zone});
-  const hour = Number(hours.format(now));
-  return {time, date, night: hour >= 21 || hour < 7};
+  const clock = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: zone});
+  const minute = minutesOf(clock.format(now)) ?? 0;
+  const start = minutesOf(from), end = minutesOf(until);
+  const night = start !== null && end !== null && start !== end &&
+    (start < end ? minute >= start && minute < end : minute >= start || minute < end);
+  return {time, date, night};
 }
 
 // The minute: a setInterval aligned to the minute (started just after it changes), for as long as Ro is mounted.
@@ -536,7 +543,9 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   const present = useIsPresent();
   const now = useMinute();
   const autoDim = useScreenSettings(state => state.autoDim);
-  const night = autoDim && restClock(now).night;
+  const nightFrom = useScreenSettings(state => state.nightFrom);
+  const nightUntil = useScreenSettings(state => state.nightUntil);
+  const night = autoDim && restClock(now, nightFrom, nightUntil).night;
   const awake = useRest(state => state.awake);
   const leave = useRest(state => state.leave);
   const showNight = night && !awake;

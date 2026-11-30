@@ -1,3 +1,11 @@
+## 2.1.84
+
+- PodView (integrationen PodVoice 0.1.71), »Skærm og enhed«:
+  - Lysstyrke: sendes niveauet, men iPad'en melder ikke det nye niveau tilbage inden 10 s, står der under skyderen »iPad'en svarede ikke – tjek at Home Assistant-appen må vise notifikationer og tager imod kiosk-kommandoer«, og skyderen viser det, iPad'en selv siger. Linjen bliver stående, til iPad'en melder noget igen; der sendes ikke igen af sig selv. Før stod skyderen på det ønskede niveau, som om lyset var ændret.
+  - »Automatisk dæmpning« hedder nu »Natskærm«. Rækken har sin egen kontakt og åbner sin egen side i arket (med »Tilbage« øverst): Fra (standard 21.00), Til (standard 07.00) og Lysstyrke om natten (standard 10 %, kun med kiosktilstand). Rækken viser de rigtige værdier, fx »21.00–07.00 · 10 %«. Indstillingerne gemmes i Home Assistant, dæmpningen følger de nye tidspunkter med det samme, og dagens niveau sættes tilbage, når natten slutter. Ros natskærm (uret på sort) følger de samme tidspunkter.
+  - Mere luft: rækkerne står i grupper som i iPad'ens Indstillinger, alle 64 høje med en tynd linje imellem.
+  - Fotoalbum er én ren række: titlen, albummets navn som værdi, én linje under (antal og seneste hentning, »Henter …« eller hvad »Hent nu« fandt) og »Hent nu« ud for. Albummets link vises aldrig.
+- Ikke afprøvet på væggen: om iPad'en tager imod kiosk-kommandoer afhænger af appens tilladelser på selve iPad'en.
 ## 2.1.82
 
 - Svar (integrationen PodVoice 0.1.69):
