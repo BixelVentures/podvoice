@@ -296,9 +296,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   // »Blødere … elegant« (owner, 30 Nov): the rows that stay (their place, not the press look) move once, as one
   // block, one way, on one spring: a row never moves, stops and moves again (a second reflow), never turns back, and
   // once it slows no frame steps a quarter and a pixel beyond the frame before it (per 16.7 ms; frame timing jitters).
+  // From the speaker's confirmation (the chosen row is row 1): before it, nothing in the list moves by design.
+  const chosen=trace.at(-1).find(row=>row.current)?.key;
+  const from=trace.findIndex(rows=>rows.some(row=>row.key===chosen&&row.current));
   const stay=[...new Set(trace.at(-1).map(row=>row.key))];
   for(const key of stay){
-   const path=trace.map(rows=>rows.find(row=>row.key===key)).filter(Boolean);
+   const path=trace.slice(Math.max(0,from-1)).map(rows=>rows.find(row=>row.key===key)).filter(Boolean);
    const steps=path.slice(1).map((at,i)=>(at.top-path[i].top)*16.7/Math.max(1,at.t-path[i].t));
    const moving=steps.map((step,i)=>Math.abs(step)>0.05?i:-1).filter(i=>i>=0);
    if(!moving.length)continue;
