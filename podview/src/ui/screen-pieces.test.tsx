@@ -1,11 +1,12 @@
 // The kit's Vejr, Radio, Ro and Find musik pieces: the carousel's order, the station scale, the needle rule, the
 // glass card's key rule and the catalogue's P1-first order.
 import {render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
 import {catalogueOrder} from '../lib/ha/radio';
 import {RadioHero, stationAt, StationTile} from './Radio';
 import {carouselOrder, GlassCard} from './Rest';
-import {QuickPick} from './Shelf';
+import {QuickPick, SearchBox, Shelf, ShelfTile} from './Shelf';
 
 const P8 = {id: 'p8-jazz', name: 'P8 Jazz', logo: 'assets/radio-p8-jazz.svg', colour: '#7E57C8'};
 const MARKS = ['P1', 'P3', 'P4', 'P6', 'P8'];
@@ -64,9 +65,51 @@ describe('screen pieces', () => {
     expect(screen.getByRole('button', {name: 'Stop radio'})).toBeTruthy();
   });
 
-  it('a quick pick shows its »AI-valgt« badge', () => {
-    render(<QuickPick title="Regnvejrs-jazz" badge="AI-valgt" cover={null} label="Afspil Regnvejrs-jazz"
+  it('a quick pick shows its title and one line', () => {
+    render(<QuickPick title="Regnvejrs-jazz" line="Playliste" cover={null} label="Afspil Regnvejrs-jazz"
       onPress={vi.fn()} />);
-    expect(screen.getByRole('button', {name: 'Afspil Regnvejrs-jazz'}).textContent).toBe('Regnvejrs-jazzAI-valgt');
+    expect(screen.getByRole('button', {name: 'Afspil Regnvejrs-jazz'}).textContent).toBe('Regnvejrs-jazzPlayliste');
+  });
+
+  it('an AI shelf ends its title in the kit’s one »AI« tag (Vejr’s), its line under it', () => {
+    render(<Shelf id="t" title="Til mandag eftermiddag" ai why="Regnvejr og mandag eftermiddag">
+      <ShelfTile title="Rainy Jazz" line="Playliste" cover={null} label="Afspil Rainy Jazz" onPress={vi.fn()} />
+    </Shelf>);
+    const heading = screen.getByRole('heading', {name: 'Til mandag eftermiddag'});
+    const tag = heading.querySelector('[data-badge="ai"]');
+    expect(tag?.textContent).toBe('AI');
+    expect(tag?.parentElement?.textContent).toBe('\u2060AI');
+    expect(screen.getByText('Regnvejr og mandag eftermiddag').tagName).toBe('P');
+  });
+
+  it('a key at a shelf heading’s right sits in a box of no height beside the title (never a taller heading)', () => {
+    render(<Shelf id="a" title="For dig" why="Det, I spiller mest" action={<button type="button">Se alle</button>}>
+      {null}
+    </Shelf>);
+    const key = screen.getByRole('button', {name: 'Se alle'});
+    const box = key.closest('[data-shelf-action]');
+    expect(box?.className).toMatch(/\bh-0\b/);
+    expect(box?.className).toMatch(/\bitems-center\b/);
+    // Beside the title on its line; the subtitle follows that line, as on a shelf without a key.
+    const heading = screen.getByRole('heading', {name: 'For dig'});
+    expect(box?.parentElement).toBe(heading.parentElement);
+    expect(heading.parentElement?.nextElementSibling?.textContent).toBe('Det, I spiller mest');
+  });
+
+  it('the search field’s × (»Ryd søgning«) and Escape clear it', async () => {
+    const user = userEvent.setup();
+    const clear = vi.fn();
+    const change = vi.fn();
+    const {rerender} = render(<SearchBox value="" onChange={change} onSubmit={vi.fn()} onClear={clear} label="Søg"
+      placeholder="" />);
+    // Empty, the field says so (its × is hidden by group-data-[empty]).
+    expect(screen.getByRole('button', {name: 'Ryd søgning'}).closest('[data-empty]')).toBeTruthy();
+    rerender(<SearchBox value="bon iver" onChange={change} onSubmit={vi.fn()} onClear={clear} label="Søg"
+      placeholder="" />);
+    await user.click(screen.getByRole('button', {name: 'Ryd søgning'}));
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(change).toHaveBeenLastCalledWith('');
+    await user.type(screen.getByRole('searchbox', {name: 'Søg'}), '{Escape}');
+    expect(clear).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,37 +1,47 @@
 // Find musik (design B, Hylder.dc.html): one long page of horizontal cover shelves, without tabs and without a page
-// card, composed of the kit's shelf pieces (src/ui/Shelf.tsx). From the top: the 56-px search field (Spotify search
-// through PodConnect, podvoice.music_search; PARITY decision 5), the grid of six quick picks (the newest of what was
-// played, the AI's first picks and the top tracks), then the shelves in Hylder's order: the »AI-valgt« shelves (podvoice.music_picks: the
-// PodVoice add-on chooses search ideas from the time of day, the weekday, the season, the weather and the top artists,
-// and says why; the playlists are real ones found by Spotify search), PodConnect's own library reads (»For dig«: the
-// top tracks, podvoice.music_shelf; »Fortsæt med at lytte«: what was listened to as contexts, podvoice.music_recent,
-// the recently played tracks only when there is no context) and the old Find musik's Stemning and Humør themes as
-// chip rows (podvoice.music_moods), each opening a shelf of real playlists for that theme. Every shelf is read once,
-// on request, and kept in the query cache (Spotify's shared quota): nothing is read again before it is ten minutes
-// old. Without the add-on only »AI-valgt« is missing, and the page says so.
-// A tap starts the track (or the playlist, as a context) on the next destination (»Afspil på«), else on the room's
-// speaker, through HA's media_player.play_media on that PodConnect room; the speaker playing it confirms the start.
-// Last tap wins, nothing is locked while a start runs, and an unknown outcome is said once and never resent.
-import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import type {ReactNode} from 'react';
-import {create, useStore} from 'zustand';
+// card, composed of the kit's shelf pieces (src/ui/Shelf.tsx). The owner's order (30 Nov): the 56-px search field,
+// »Mest spillet« (six tiles), the AI's shelf for right now, »For dig«, »Fortsæt med at lytte«, Stemning, Humør and
+// »Jeres playlister«. Every shelf has one subtitle line under its title.
+// - Search (podvoice.music_search, kind all): one Spotify search, shown as Spotify's app shows it: a top result and
+//   four songs, then rows of playlists, albums and artists. While a search stands, the shelves step aside; the ×
+//   (or Escape) clears it and brings them back.
+// - »Mest spillet«: Spotify's account-wide data only (every device): the recently played window's contexts, most
+//   plays first, then the short-term top artists to fill the six (find-music.ts mostPlayed). No AI.
+// - The AI's shelf: the PodVoice add-on's plan for the day part (podvoice.music_picks), 8-10 real playlists, titled
+//   with the moment (»Til mandag eftermiddag«) and the kit's »AI« tag, its short why under it. Without AI (none yet,
+//   off, failed) the day part's own Stemning theme stands there under the same title, without the tag.
+// - PodConnect's library reads (»For dig«: the top tracks, podvoice.music_shelf; »Fortsæt med at lytte«: what was
+//   listened to as contexts, podvoice.music_recent), the old Find musik's Stemning and Humør themes as chip rows
+//   (podvoice.music_moods), each opening a shelf of real playlists, and the account's own playlists.
+// Every read is made once, on request, and kept in the query cache (Spotify's shared quota): nothing is read again
+// before it is ten minutes old.
+// A tap starts the track (or the playlist, album or artist, as a context) on the player's selected speaker
+// (useStartDestination) through HA's media_player.play_media on that PodConnect room; the speaker playing it
+// confirms the start. Last tap wins, nothing is locked while a start runs, and an unknown outcome is said once and
+// never resent. A tile is marked »playing« only while that speaker reports it (podconnect.ts playsNow).
+import {useDeferredValue, useLayoutEffect, useRef, useState} from 'react';
+import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MoodGroup} from '../../lib/ha/find-music';
+import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
-  KIND_LABEL, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices, useFindWaiting, useLibraryShelf,
-  useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
+  KIND_LABEL, mixedCount, mostPlayed, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices,
+  useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
+  useTopArtists,
 } from '../../lib/ha/find-music';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
-import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
+import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
-import {Button, Chip, Choices} from '../../ui';
-import {QuickPick, SearchBox, Shelf, ShelfTile, ShelfTileSpace} from '../../ui/Shelf';
+import {Chip, Choices} from '../../ui';
+import {QuickPick, SearchBox, Shelf, ShelfHeading, ShelfTile, ShelfTileSpace, TopResult} from '../../ui/Shelf';
 import {ScreenHeading, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
 
 const SHELF_ITEMS = 12;
+// The AI's shelf (or the day part's own): a row that scrolls, 8-10 playlists.
+const MOMENT_ITEMS = 10;
 const EMPTY = 'Ingen forslag matcher. Prøv en anden retning.';
+export const SEARCH_EMPTY = 'Ingen resultater. Prøv et andet søgeord.';
 
 // ---- Cards and shelves ------------------------------------------------------------------------------------------
 
@@ -40,36 +50,24 @@ function useStarting(): string | null {
   return start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
 }
 
-// The last start this page sent: where and what (a playlist's speaker reports its tracks, not the playlist).
-const useLastStart = create<{entityId: string | null; uri: string | null}>(() => ({entityId: null, uri: null}));
-
 // One tap, one start; a newer tap replaces it (last tap wins).
 export const startItem = (destination: string | null, item: FindItem, source: string) => {
   if (!destination) return;
-  useLastStart.setState({entityId: destination, uri: item.uri});
   startMusic(destination, startItemOf(item), source);
 };
 
-// What plays now from this page (G7 #14): the track the destination reports, or the last start once the speaker
-// confirmed it and while it still plays the family's music there. A start that was refused or unknown marks nothing.
+// What plays now (G7 #14): only what the player's selected speaker reports right now (the one rule, playsNow).
 function usePlaying(destination: string | null): (item: FindItem) => boolean {
   const target = useEntity(destination);
-  const start = useStore(commands.store, state => state.wishes[START_KEY]);
-  const last = useLastStart();
-  const failed = start?.phase === 'rejected' || start?.phase === 'unknown' || start?.phase === 'not_sent';
-  useEffect(() => {
-    if (failed) useLastStart.setState({entityId: null, uri: null});
-  }, [failed]);
-  const live = ownMusic(target) && target?.state === 'playing';
-  const content = target?.attributes.media_content_id;
-  const started = live && !start && last.entityId === destination ? last.uri : null;
-  return item => live && (item.uri === content || item.uri === started);
+  return item => playsNow(target, item.uri);
 }
 
 // A track's artist; a context's kind and, on »Fortsæt med at lytte«, when it was played (»Album · i går«).
 const bylineOf = (item: FindItem, detail?: string) =>
   item.kind === 'track' ? (item.byline ?? detail ?? '')
     : [KIND_LABEL[item.kind], playedWhen(item.played_at)].filter(Boolean).join(' · ');
+const kindOf = (item: FindItem) => item.kind === 'track' ? item.byline ?? '' : KIND_LABEL[item.kind];
+const labelOf = (item: FindItem, line = bylineOf(item)) => `Afspil ${[item.name, line].filter(Boolean).join(' · ')}`;
 
 interface ShelfProps {
   id: string;
@@ -86,30 +84,27 @@ interface ShelfProps {
   hold?: boolean;
   /** Opened under its chip: the chip is the title (no heading of its own). */
   bare?: boolean;
-  /** A key at the heading's right (»Andre forslag«). */
-  action?: ReactNode;
+  limit?: number;
 }
 
 const STATUS = 'text-pv-body leading-[normal] text-pv-ink-2';
 
 function ShelfView({id, title, items, destination, why, ai = false, detail, busy, status, retry, hold = false,
-  bare = false, action}:
-  ShelfProps) {
+  bare = false, limit = SHELF_ITEMS}: ShelfProps) {
   const starting = useStarting();
   const playing = usePlaying(destination);
-  const cards = (items ?? []).slice(0, SHELF_ITEMS);
+  const cards = (items ?? []).slice(0, limit);
   const source = `shelf:${id}`;
   return (
     <>
     <Shelf id={id} title={title} ai={ai} why={why} bare={bare} {...(status ? {status} : {})} retry={retry}
-      {...(busy === undefined ? {} : {busy})} action={action}>
+      {...(busy === undefined ? {} : {busy})}>
       {described => (
         <>
           {cards.map(item => (
-            // An AI card is described by the shelf's badge and reason (»AI-valgt · Fordi …«).
-            <ShelfTile key={item.uri} kind={item.kind} round={item.kind === 'artist'} title={item.name} ai={ai}
-              line={ai ? 'AI-valgt' : bylineOf(item, detail)} cover={item.artwork}
-              label={`Afspil ${[item.name, bylineOf(item, detail)].filter(Boolean).join(' · ')}`}
+            // An AI card is described by the shelf's tag and its line (»AI · Regnvejr og mandag eftermiddag«).
+            <ShelfTile key={item.uri} kind={item.kind} round={item.kind === 'artist'} title={item.name}
+              line={bylineOf(item, detail)} cover={item.artwork} label={labelOf(item, bylineOf(item, detail))}
               describedBy={described} busy={starting === item.uri} playing={playing(item)}
               disabled={!destination}
               onPress={() => { startItem(destination, item, source); }} />
@@ -123,38 +118,25 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   );
 }
 
-// The six quick picks (Hylder): what was played last, the AI's first pick for the moment and the time of day, and
-// the top tracks; each once, in that order, from the shelves the page reads anyway (no extra Spotify call).
-function QuickPicks({sources, destination}: {sources: {items: readonly FindItem[] | undefined; ai?: string}[];
-  destination: string | null}) {
+// »Mest spillet«: the six tiles (find-music.ts mostPlayed), from the reads the page makes anyway.
+function MostPlayed({items, destination}: {items: readonly FindItem[]; destination: string | null}) {
   const starting = useStarting();
   const playing = usePlaying(destination);
-  const rows: {item: FindItem; ai?: string}[] = [];
-  const queues = sources.map(source => [...(source.items ?? [])]);
-  for (let round = 0; rows.length < 6 && queues.some(queue => queue.length); round++) {
-    queues.forEach((queue, index) => {
-      while (rows.length < 6 && queue.length) {
-        const item = queue.shift();
-        if (!item || rows.some(row => row.item.uri === item.uri)) continue;
-        const ai = sources[index]?.ai;
-        rows.push(ai ? {item, ai} : {item});
-        break;
-      }
-    });
-  }
-  if (!rows.length) return null;
+  if (!items.length) return null;
   return (
-    <>
-    <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="Hurtige valg">
-      {rows.map(({item, ai}) => (
-        <QuickPick key={item.uri} title={item.name} badge={ai ?? ''} cover={item.artwork}
-          label={`Afspil ${[item.name, ai ?? bylineOf(item)].filter(Boolean).join(' · ')}`}
-          busy={starting === item.uri} playing={playing(item)} disabled={!destination}
-          onPress={() => { startItem(destination, item, 'quick'); }} />
-      ))}
-    </div>
-    <StartFailed source="quick" />
-    </>
+    <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-most">
+      <ShelfHeading id="find-most" title="Mest spillet" why="Fra jeres Spotify" />
+      <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="Mest spillet">
+        {items.map(item => (
+          // What it is, not when (»Fortsæt med at lytte« says when).
+          <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork}
+            label={labelOf(item, kindOf(item))}
+            busy={starting === item.uri} playing={playing(item)} disabled={!destination}
+            onPress={() => { startItem(destination, item, 'quick'); }} />
+        ))}
+      </div>
+      <StartFailed source="quick" />
+    </section>
   );
 }
 
@@ -181,7 +163,7 @@ function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<ty
   if (contexts.isPending) return null;
   if (items?.length) {
     return (
-      <ShelfView id="recent-contexts" title={SHELVES[1].label} destination={destination}
+      <ShelfView id="recent-contexts" title={SHELVES[1].label} why={SHELVES[1].why} destination={destination}
         items={continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS)} />
     );
   }
@@ -190,26 +172,87 @@ function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<ty
 
 // ---- Search ------------------------------------------------------------------------------------------------------
 
-function Search({destination}: {destination: string | null}) {
-  const [text, setText] = useState('');
-  const query = useFindChoices(state => state.query);
-  const submit = useFindChoices(state => state.submit);
-  const clear = useFindChoices(state => state.clear);
-  const {data, error, isError, isFetching} = useSearch(query);
-  const status = isError ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
+const SONGS = 4;
+
+// Spotify's own order: the top result beside four songs, then rows of playlists, albums and artists.
+function SearchResults({results, destination, busy, status}: {results: MixedResults | undefined;
+  destination: string | null; busy: boolean; status: string}) {
+  const starting = useStarting();
+  const playing = usePlaying(destination);
+  const top = results?.top ?? null;
+  const songs = (results?.tracks ?? []).slice(0, SONGS);
+  const what = (item: FindItem) => item.kind === 'track' ? ['Sang', item.byline].filter(Boolean).join(' · ')
+    : KIND_LABEL[item.kind];
   return (
-    <>
-      <SearchBox value={text} onChange={setText} onSubmit={() => { submit(text); }} onClear={clear}
-        label="Søg efter en sang" placeholder="Søg efter en sang" />
-      {query ? (
-        <ShelfView id="search" title="Søgeresultater" items={isError ? [] : data} destination={destination}
-          busy={isFetching} status={status} />
+    <div className="flex min-w-0 flex-col gap-7" role="group" aria-label="Søgeresultater" aria-busy={busy}>
+      {status ? <p className={STATUS} role="status">{status}</p> : null}
+      {top || songs.length ? (
+        <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-x-pv-s4">
+          {top ? (
+            <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-search-top">
+              <ShelfHeading id="find-search-top" title="Topresultat" />
+              <TopResult title={top.name} line={what(top)} cover={top.artwork} round={top.kind === 'artist'}
+                label={labelOf(top, top.kind === 'track' ? top.byline ?? '' : KIND_LABEL[top.kind])}
+                busy={starting === top.uri} playing={playing(top)} disabled={!destination}
+                onPress={() => { startItem(destination, top, 'search'); }} />
+            </section>
+          ) : <span />}
+          {songs.length ? (
+            <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-search-songs">
+              <ShelfHeading id="find-search-songs" title="Sange" />
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Sange">
+                {songs.map(item => (
+                  <QuickPick key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
+                    label={labelOf(item, item.byline ?? '')} busy={starting === item.uri} playing={playing(item)}
+                    disabled={!destination} onPress={() => { startItem(destination, item, 'search'); }} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
       ) : null}
-    </>
+      <StartFailed source="search" />
+      {results?.playlists.length ? (
+        <ShelfView id="search-playlists" title="Playlister" items={results.playlists} destination={destination} />
+      ) : null}
+      {results?.albums.length ? (
+        <ShelfView id="search-albums" title="Albums" items={results.albums} destination={destination} />
+      ) : null}
+      {results?.artists.length ? (
+        <ShelfView id="search-artists" title="Kunstnere" items={results.artists} destination={destination} />
+      ) : null}
+    </div>
   );
 }
 
+function SearchField() {
+  const [text, setText] = useState('');
+  const submit = useFindChoices(state => state.submit);
+  const clear = useFindChoices(state => state.clear);
+  return (
+    <SearchBox value={text} onChange={setText} onSubmit={() => { submit(text); }}
+      onClear={() => {
+        setText('');
+        clear();
+      }}
+      label="Søg efter musik" placeholder="Søg efter sange, kunstnere, albums og playlister" />
+  );
+}
+
+function Search({query, destination}: {query: string; destination: string | null}) {
+  const {data, error, isError, isFetching} = useSearch(query);
+  const status = isError ? failureText(error) : data && !mixedCount(data) && !isFetching ? SEARCH_EMPTY : '';
+  return <SearchResults results={isError ? undefined : data} destination={destination} busy={isFetching}
+    status={status} />;
+}
+
 // ---- Stemning and Humør ------------------------------------------------------------------------------------------
+
+// The chip rows' subtitles (every shelf has one).
+const GROUP_LINE: Record<MoodGroup['id'], string> = {
+  mood: 'Playlister til det, I laver',
+  feeling: 'Playlister efter humør',
+};
 
 function ThemeShelf({theme, destination}: {theme: {id: string; title: string}; destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(theme.id);
@@ -264,9 +307,7 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
           if (node) sections.current.set(group.id, node);
           else sections.current.delete(group.id);
         }}>
-        <h2 id={`find-group-${group.id}`} className="text-[22px] leading-[1.2] font-extrabold tracking-[-0.4px]">
-          {group.label}
-        </h2>
+        <ShelfHeading id={`find-group-${group.id}`} title={group.label} why={GROUP_LINE[group.id]} />
         <Choices
           aria-label={group.label}
           className="flex flex-wrap gap-pv-s1"
@@ -290,55 +331,29 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
   });
 }
 
-// ---- The time of day, »Andre forslag« and »Jeres playlister« -------------------------------------------------
+// ---- The moment, and »Jeres playlister« ---------------------------------------------------------------------------
+
+// The AI's shelf for right now: the moment as its title (»Til mandag eftermiddag«), the kit's »AI« tag, and the
+// add-on's short why (»Regnvejr og mandag eftermiddag«).
+function MomentShelf({shelf, title, destination}: {shelf: AiShelf; title: string; destination: string | null}) {
+  return (
+    <ShelfView id={shelf.id} title={title} why={shelf.line ?? shelf.why} ai items={shelf.items}
+      destination={destination} limit={MOMENT_ITEMS} />
+  );
+}
 
 // Without AI the page still follows the time of day (the old Find musik's rule): the day part's own Stemning theme
-// stands where the AI's first shelf would, under the old heading (»Til fredag eftermiddag«).
-function DayPartShelf({part, now, title, destination, action}: {part: DayPart; now: number; title: string;
-  destination: string | null; action: ReactNode}) {
+// stands where the AI's shelf would, under the same title, without the tag; its subtitle is the theme.
+function DayPartShelf({part, title, theme, destination}: {part: DayPart; title: string; theme: string;
+  destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
   const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
   // Never a busy shelf without cards: the page reads this theme from its start (find-music-prefetch.tsx).
   if (isFetching && !data?.length) return null;
   return (
-    <ShelfView id="daypart" title={dayPartTitle(now, part)} why={title} items={data} destination={destination}
-      busy={isFetching} status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
-      action={action} />
-  );
-}
-
-export const OTHER_FAILED = 'Kunne ikke hente nye forslag. De viste forslag er bevaret.';
-export const OTHER_FAILED_EMPTY = 'Kunne ikke hente forslag. Prøv igen.';
-export const OTHER_NONE = 'Ingen nye forslag i denne opdatering.';
-
-// »Andre forslag« (the old Find musik's key on its time-of-day list): asked for on the time of day's shelf, it opens
-// this shelf with the next Stemning theme in the day part's order; its own key brings the one after. On request only:
-// one theme (one cached search) per press, never on opening the page. A press that brings nothing keeps the shown
-// suggestions.
-function OtherShelf({themes, destination}: {themes: readonly {id: string; title: string}[];
-  destination: string | null}) {
-  const [step, setStep] = useState(0);
-  const [kept, setKept] = useState(0);
-  const wanted = themes[step % themes.length];
-  const shown = themes[kept % themes.length];
-  const read = useTheme(wanted?.id ?? null);
-  const before = useTheme(shown?.id ?? null);
-  if (!wanted || !shown) return null;
-  const fresh = !!read.data?.length;
-  const items = fresh ? read.data : before.data;
-  const failed = !read.isFetching && (read.isError || read.data?.length === 0);
-  const status = !failed ? '' : step === kept || !before.data?.length
-    ? (read.isError ? OTHER_FAILED_EMPTY : EMPTY) : read.isError ? OTHER_FAILED : OTHER_NONE;
-  return (
-    <ShelfView id="other" title="Andre forslag" why={(fresh ? wanted : shown).title} items={items}
-      destination={destination} busy={read.isFetching} status={status} hold
-      retry={read.isError && !before.data?.length ? () => void read.refetch() : undefined}
-      action={themes.length > 1 ? (
-        <Button variant="kant" size={44} busy={read.isFetching} onPress={() => {
-          setKept(fresh ? step : kept);
-          setStep(step + 1);
-        }}>{read.isFetching ? 'Henter forslag' : 'Andre forslag'}</Button>
-      ) : null} />
+    <ShelfView id="daypart" title={title} why={theme} items={data} destination={destination} busy={isFetching}
+      status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
+      limit={MOMENT_ITEMS} />
   );
 }
 
@@ -359,43 +374,26 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 
 // ---- The page ----------------------------------------------------------------------------------------------------
 
-function AiShelfView({shelf, destination, action}: {shelf: AiShelf | undefined; destination: string | null;
-  action?: ReactNode}) {
-  if (!shelf) return null;
-  return (
-    <ShelfView id={shelf.id} title={shelf.title} why={shelf.why} ai items={shelf.items} destination={destination}
-      action={action} />
-  );
-}
-
 export function FindMusicScreen() {
   const destination = useStartDestination();
   const target = useEntity(destination);
   const {weather} = useCatalog();
+  const query = useFindChoices(state => state.query);
   const moods = useMoods(true);
-  const ai = (id: AiShelf['id']) => picks.data?.shelves.find(shelf => shelf.id === id);
   const top = useLibraryShelf(SHELVES[0]);
   const recent = useLibraryShelf(SHELVES[1]);
   const contexts = useRecentContexts();
+  const artists = useTopArtists();
   const playlists = usePlaylists();
   const now = useNow();
   // The day part changes on a whole hour (Copenhagen is a whole number of hours from UTC).
   useRefreshAt(Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000);
   const part = dayPartOf(now);
   const picks = usePicks(true, weather[0] ?? null, part);
+  const moment = picks.data?.shelves.find(shelf => shelf.id === 'ai_moment');
   const stemning = moods.data?.find(group => group.id === 'mood')?.themes ?? [];
-  const themeTitle = (id: string) => stemning.find(theme => theme.id === id)?.title ?? '';
-  // AI-valgt has nothing to show (not read yet, off, away, spent or failed): the time of day's own shelf stands in its
-  // place, without a word about the AI (the page works fully without it).
-  const noAi = !picks.data?.shelves.length;
-  const others = orderByDayPart(stemning, part).filter(theme => !(noAi && theme.id === DAY_PART_THEME[part]));
-  // »Andre forslag« is asked for on the time of day's shelf (the AI's first, else the day part's own).
-  const [asked, setAsked] = useState(false);
-  const askOther = asked || !others.length ? null : (
-    <Button variant="kant" size={44} onPress={() => {
-      setAsked(true);
-    }}>Andre forslag</Button>
-  );
+  const theme = stemning.find(row => row.id === DAY_PART_THEME[part])?.title ?? '';
+  const title = dayPartTitle(now, part);
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
   const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
@@ -409,26 +407,20 @@ export function FindMusicScreen() {
       {waiting || limited ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
-      <Search destination={destination} />
-      <QuickPicks destination={destination} sources={[
-        {items: contexts.data?.items.length ? contexts.data.items : recent.data?.items},
-        {items: ai('ai_moment')?.items, ai: 'AI-valgt'},
-        {items: top.data?.items},
-        {items: ai('ai_daypart')?.items, ai: 'AI-valgt'},
-      ]} />
-      <AiShelfView shelf={ai('ai_moment')} destination={destination} action={askOther} />
-      {noAi && stemning.length ? (
-        <DayPartShelf part={part} now={now} title={themeTitle(DAY_PART_THEME[part])} destination={destination}
-          action={askOther} />
-      ) : null}
-      {asked && others.length ? <OtherShelf key={part} themes={others} destination={destination} /> : null}
-      <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
-      <AiShelfView shelf={ai('ai_artist')} destination={destination} />
-      <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
-      <PlaylistsShelf read={playlists} destination={destination} />
-      <AiShelfView shelf={ai('ai_daypart')} destination={destination} />
-      <AiShelfView shelf={ai('ai_season')} destination={destination} />
-      {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
+      <SearchField />
+      {query ? <Search query={query} destination={destination} /> : (
+        <>
+          <MostPlayed destination={destination}
+            items={mostPlayed(contexts.data?.items ?? [], artists.data?.items ?? [])} />
+          {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
+            : stemning.length ? <DayPartShelf part={part} title={title} theme={theme} destination={destination} />
+              : null}
+          <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
+          <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
+          {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
+          <PlaylistsShelf read={playlists} destination={destination} />
+        </>
+      )}
     </section>
   );
 }

@@ -110,7 +110,7 @@ describe('Svar on the panel', () => {
     const reads = new RegExp(
       '^(answers_snapshot|timer_status|speaker_rooms|robot_panel_state|vehicle_panel_state|radio_state' +
         '|robot_cleaning_state|vehicle_history|recipes_snapshot|recipe_uploads|music_queue|music_picks|weather_place' +
-        '|wall|photos|music_shelf|music_moods|music_recent|music_playlists|music_search)$',
+        '|wall|photos|music_shelf|music_moods|music_recent|music_playlists|music_search|music_top_artists)$',
     );
     expect(fake.calls.filter(call => call.domain === 'podvoice' && !reads.test(call.service))).toEqual([]);
     expect(fake.calls.filter(call => call.domain !== 'podvoice' && call.domain !== 'weather')).toEqual([]);

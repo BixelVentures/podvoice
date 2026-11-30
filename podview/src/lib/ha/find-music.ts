@@ -1,7 +1,8 @@
 // Find musik B's reads beyond the library shelves (custom_components/podvoice/find_music.py): Spotify search through
-// PodConnect (podvoice.music_search, at most 10 rows), the Stemning and Humør themes (podvoice.music_moods, the
-// add-on's own tables) and »AI-valgt« (podvoice.music_picks: the add-on's search ideas and reasons, real playlists
-// from Spotify search). Everything is read only on request and kept in the query cache: Spotify's quota is shared, so
+// PodConnect (podvoice.music_search: a theme's playlists, at most 10; the page's own search mixed, a top result then
+// songs, playlists, albums and artists, at most 8 of each, from one Spotify search), the Stemning and Humør themes
+// (podvoice.music_moods, the add-on's own tables), the AI's shelves (podvoice.music_picks: the add-on's search ideas
+// and reasons, real playlists from Spotify search) and the short-term top artists (podvoice.music_top_artists). Everything is read only on request and kept in the query cache: Spotify's quota is shared, so
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
 // own choices (the submitted query, the chosen theme) are UI state in one Zustand store; a new choice replaces the
 // old one at once (last tap wins) and nothing is ever read again by itself.
@@ -27,6 +28,8 @@ export const itemSchema = z.object({
   artwork: z.string().regex(IMAGE).nullable(),
   // When it was last played (»Fortsæt med at lytte«), else absent.
   played_at: z.string().regex(PLAYED_AT).nullable().optional(),
+  // How often it occurs in Spotify's recently played window (»Mest spillet«), when PodConnect says so.
+  play_count: z.number().int().min(1).max(50).optional(),
 }).refine(item => item.uri.split(':')[1] === item.kind);
 export type FindItem = z.infer<typeof itemSchema>;
 
@@ -60,6 +63,25 @@ const searchSchema = z.union([
     items: z.array(itemSchema).max(10)}),
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
+const mixedRows = (kind: FindItem['kind']) =>
+  z.array(itemSchema.refine(item => item.kind === kind)).max(8);
+const mixedSchema = z.union([
+  z.looseObject({ok: z.literal(true), kind: z.literal('all'), query: z.string().max(160),
+    top: itemSchema.nullable(), tracks: mixedRows('track'), playlists: mixedRows('playlist'),
+    albums: mixedRows('album'), artists: mixedRows('artist')}),
+  z.looseObject({ok: z.literal(false), error: errorSchema}),
+]);
+/** The page's own search: a top result, then songs, playlists, albums and artists (as Spotify's app shows them). */
+export interface MixedResults {
+  top: FindItem | null;
+  tracks: FindItem[];
+  playlists: FindItem[];
+  albums: FindItem[];
+  artists: FindItem[];
+}
+export const mixedCount = (results: MixedResults | undefined) => !results ? 0
+  : (results.top ? 1 : 0) + results.tracks.length + results.playlists.length + results.albums.length
+    + results.artists.length;
 const moodsSchema = z.looseObject({
   ok: z.literal(true),
   groups: z.array(z.object({
@@ -73,6 +95,8 @@ const shelfSchema = z.object({
   id: z.enum(['ai_moment', 'ai_daypart', 'ai_artist', 'ai_season']),
   title: z.string().min(1).max(48),
   why: z.string().min(1).max(200),
+  // The short line under the title (»Regnvejr og mandag eftermiddag«); an older integration has only `why`.
+  line: z.string().min(1).max(80).optional(),
   items: z.array(itemSchema).min(1).max(12),
 });
 export type AiShelf = z.infer<typeof shelfSchema>;
@@ -155,11 +179,20 @@ async function search(data: Record<string, string>) {
 export function useSearch(query: string | null) {
   return useQuery({
     ...options,
-    queryKey: findKey('search', 'track', (query ?? '').toLocaleLowerCase('da')),
+    queryKey: findKey('search', 'all', (query ?? '').toLocaleLowerCase('da')),
     enabled: !!query,
     // The rows shown stay while a new search runs: no empty intermediate state.
     placeholderData: keepPreviousData,
-    queryFn: () => search({query: query ?? '', kind: 'track'}),
+    queryFn: async (): Promise<MixedResults> => {
+      const data = {query: query ?? '', kind: 'all'};
+      const value = await read('music_search', data, mixedSchema);
+      noteWaiting(`search:${JSON.stringify(data)}`, value);
+      if (!value.ok) throw new FindFailure(value.error);
+      const {top, tracks, playlists, albums, artists} = value;
+      // The top result stands once: not again in its own row.
+      const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
+      return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists)};
+    },
   });
 }
 
@@ -232,6 +265,22 @@ export function useRecentContexts(enabled = true) {
       noteWaiting('recent', value);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: value.items.filter(item => item.kind !== 'track')};
+    },
+  });
+}
+
+// The short-term top artists (podvoice.music_top_artists: Spotify's last ~4 weeks): »Mest spillet« fills its six with
+// them. The integration keeps them six hours; the page as long as its other reads.
+export function useTopArtists(enabled = true) {
+  return useQuery({
+    ...options,
+    queryKey: findKey('top-artists'),
+    enabled,
+    queryFn: async () => {
+      const value = await read('music_top_artists', {}, playlistsSchema);
+      noteWaiting('top-artists', value);
+      if (!value.ok) throw new FindFailure(value.error);
+      return {items: value.items.filter(item => item.kind === 'artist')};
     },
   });
 }
@@ -326,7 +375,8 @@ type Track = z.infer<typeof tracksSchema>['tracks'][number];
 // (»Fortsæt med at lytte«).
 export const SHELVES = [
   {kind: 'top', label: 'For dig', service: 'top_tracks', detail: 'Dine topsange', why: 'Det, I spiller mest'},
-  {kind: 'recent', label: 'Fortsæt med at lytte', service: 'recently_played', detail: '', why: ''},
+  {kind: 'recent', label: 'Fortsæt med at lytte', service: 'recently_played', detail: '',
+    why: 'Det, I har spillet senest'},
 ] as const;
 export type LibraryShelfKind = (typeof SHELVES)[number];
 
@@ -388,6 +438,24 @@ export function distinctTracks(items: readonly FindItem[], limit: number): FindI
     rest.push(item);
   }
   return [...first, ...rest].slice(0, limit);
+}
+
+/**
+ * »Mest spillet« (the six tiles): Spotify's account-wide data only, every device. The contexts (playlists, albums,
+ * artists) of the recently played window, most plays first (`play_count`; while PodConnect does not count them every
+ * context is one play, so the newest first), then the short-term top artists (about four weeks) to fill the six,
+ * each once. Nothing from the AI.
+ */
+export function mostPlayed(contexts: readonly FindItem[], artists: readonly FindItem[], limit = 6): FindItem[] {
+  const played = contexts.filter(item => item.kind === 'playlist' || item.kind === 'album' || item.kind === 'artist')
+    .map((item, index) => ({item, index}))
+    .sort((a, b) => (b.item.play_count ?? 1) - (a.item.play_count ?? 1) || a.index - b.index)
+    .map(({item}) => item);
+  const rows: FindItem[] = [];
+  for (const item of [...played, ...artists]) {
+    if (rows.length < limit && !rows.some(row => row.uri === item.uri)) rows.push(item);
+  }
+  return rows;
 }
 
 /** »Fortsæt med at lytte«: the contexts first, then what was played on its own, each album once. */

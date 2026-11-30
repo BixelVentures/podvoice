@@ -82,6 +82,31 @@ export const FAKE_MOODS = [
   ]},
 ];
 
+// The short-term top artists (»Mest spillet« fills with them), as podvoice.music_top_artists answers them.
+export const FAKE_TOP_ARTISTS = ['Bon Iver', 'Phoebe Bridgers', 'Agnes Obel', 'Sufjan Stevens'].map((name, index) => ({
+  kind: 'artist', uri: `spotify:artist:${String(index + 1).padStart(22, 'A')}`, name, byline: null,
+  artwork: `https://i.scdn.co/image/artist${String(index + 1)}`,
+}));
+
+// The fake mixed search (kind all): songs whose title or artist match, the artist named exactly as searched first,
+// then playlists, albums and artists.
+export function fakeMixed(query: string) {
+  const needle = query.toLocaleLowerCase('da');
+  const tracks = FAKE_TRACKS.filter(row => `${row.title} ${row.artist}`.toLocaleLowerCase('da').includes(needle))
+    .map((row, index) => ({kind: 'track', uri: row.uri, name: row.title, byline: row.artist,
+      artwork: cover(index + 1)}));
+  if (!tracks.length) return {top: null, tracks: [], playlists: [], albums: [], artists: []};
+  const artists = FAKE_TOP_ARTISTS.filter(row => row.name.toLocaleLowerCase('da').includes(needle)
+    || tracks.some(track => track.byline === row.name));
+  const albums = ['For Emma, Forever Ago', 'Bon Iver, Bon Iver', '22, A Million', 'i,i'].map((name, index) => ({
+    kind: 'album', uri: `spotify:album:${String(index + 1).padStart(22, 'L')}`, name, byline: null,
+    artwork: cover(index + 4)}));
+  const playlists = FAKE_PLAYLISTS.slice(0, 6).map(row => ({kind: 'playlist', uri: row.uri, name: row.name,
+    byline: null, artwork: row.artwork}));
+  const top = artists.find(row => row.name.toLocaleLowerCase('da') === needle) ?? tracks[0] ?? null;
+  return {top, tracks, playlists, albums, artists};
+}
+
 // Playlists the fake Spotify search finds: three per query.
 export const FAKE_PLAYLISTS = [
   'Rainy Jazz', 'Cozy Acoustic', 'Evening Chill', 'Bon Iver Radio', 'Indie Folk', 'Juletid', 'Dinner Jazz',
@@ -100,9 +125,10 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
   fake.handle('podvoice.music_search', data => {
     const theme = FAKE_MOODS.flatMap(group => group.themes).find(row => row.id === data.theme);
     const query = theme ? theme.id : typeof data.query === 'string' ? data.query : '';
-    const kind = theme || data.kind === 'playlist' ? 'playlist' : 'track';
+    const kind = theme || data.kind === 'playlist' ? 'playlist' : data.kind === 'all' ? 'all' : 'track';
     const base = {kind, query, ...(theme ? {theme: theme.id} : {})};
     if (fakeFindMusic.rateLimited) return answer({ok: false, error: 'rate_limited', ...base, items: []});
+    if (kind === 'all') return answer({ok: true, ...base, ...fakeMixed(query)});
     if (kind === 'playlist') return answer({ok: true, ...base, items: playlistsFor(query)});
     const needle = query.toLocaleLowerCase('da');
     const items = FAKE_TRACKS.filter(row => `${row.title} ${row.artist}`.toLocaleLowerCase('da').includes(needle))
@@ -113,6 +139,7 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
   fake.handle('podvoice.music_recent', () => answer({ok: true,
     ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.contexts ? fakeRecentContexts() : []}));
+  fake.handle('podvoice.music_top_artists', () => answer({ok: true, items: FAKE_TOP_ARTISTS}));
   fake.handle('podvoice.music_playlists', () => answer({ok: true,
     ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.playlists ? FAKE_OWN_PLAYLISTS : []}));
@@ -122,7 +149,7 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
       return answer({ok: false, error: fakeFindMusic.addon, shelves: []});
     return answer({ok: true, ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}), shelves: [
       {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
-        items: FAKE_PLAYLISTS.slice(0, 3).map(playlist)},
+        line: 'Regnvejr og torsdag aften', items: FAKE_PLAYLISTS.map(playlist)},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',
         items: FAKE_PLAYLISTS.slice(3, 5).map(playlist)},
       {id: 'ai_season', title: 'Op mod jul', why: 'Fordi der er 35 dage til jul.',

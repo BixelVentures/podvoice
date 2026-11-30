@@ -451,3 +451,119 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_without_podconnects_playlists_the_shelf_says_so(self):
         result = await self.call("music_playlists", {})
         self.assertEqual(result, {"ok": False, "error": "podconnect_unavailable", "items": []})
+
+    async def test_the_moments_shelf_searches_its_ideas_in_order_until_it_has_ten(self):
+        self.addon_answer = {
+            **PLAN,
+            "shelves": [
+                {
+                    **PLAN["shelves"][0],
+                    "line": "Regnvejr og torsdag aften",
+                    "queries": ["a", "b", "c", "d", "e", "evening jazz"],
+                },
+                PLAN["shelves"][1],
+            ],
+        }
+        result = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        moment = result["shelves"][0]
+        self.assertEqual(moment["line"], "Regnvejr og torsdag aften")
+        self.assertEqual(len(moment["items"]), 10)
+        self.assertEqual(len({item["uri"] for item in moment["items"]}), 10)
+        # Three playlists a search: four ideas fill the row, the fifth and sixth are never searched.
+        asked = [data["query"] for name, data in self.calls if name == "search_playlists"]
+        self.assertEqual(asked, ["a", "b", "c", "d", "jul"])
+        # An older add-on without the short line: the long reason stands in its place.
+        self.assertEqual(result["shelves"][1]["line"], "Fordi der er 35 dage til jul.")
+
+    async def test_the_mixed_search_is_one_spotify_search_shown_by_type_with_a_top_result(self):
+        speaker = "media_player.podconnect_kokken"
+        album = "spotify:album:" + "L" * 22
+        artist = "spotify:artist:" + "x" * 22
+        asked = []
+
+        async def search_media(call):
+            asked.append(dict(call.data))
+            rows = [
+                {
+                    "title": "Holocene — Bon Iver",
+                    "media_content_id": TRACK,
+                    "thumbnail": COVER["url"],
+                },
+                {"title": "Bon Iver", "media_content_id": artist, "thumbnail": None},
+                {"title": "For Emma, Forever Ago", "media_content_id": album},
+                {"title": "Bon Iver Radio", "media_content_id": playlist(1)},
+                {"title": "Et afsnit", "media_content_id": "spotify:episode:" + "E" * 22},
+            ]
+            return {speaker: {"result": rows}}
+
+        self.hass.services.async_register(
+            "media_player", "search_media", search_media, supports_response=SupportsResponse.ONLY
+        )
+        patcher = patch.object(
+            find_music.FindMusic, "_search_speaker", lambda self, account: speaker
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        result = await self.call("music_search", {"query": "Bon Iver", "kind": "all"})
+        self.assertTrue(result["ok"])
+        # The artist named as searched leads; each type its own row; an episode is not shown.
+        self.assertEqual(result["top"]["uri"], artist)
+        self.assertEqual(
+            result["tracks"],
+            [
+                {
+                    "kind": "track",
+                    "uri": TRACK,
+                    "name": "Holocene",
+                    "byline": "Bon Iver",
+                    "artwork": "https://i.scdn.co/image/abc",
+                }
+            ],
+        )
+        self.assertEqual([item["uri"] for item in result["albums"]], [album])
+        self.assertEqual([item["uri"] for item in result["playlists"]], [playlist(1)])
+        self.assertEqual([item["kind"] for item in result["artists"]], ["artist"])
+        self.assertEqual(
+            asked,
+            [
+                {
+                    "entity_id": speaker,
+                    "search_query": "Bon Iver",
+                    "media_filter_classes": ["track", "playlist", "album", "artist"],
+                }
+            ],
+        )
+        # Cached like every search: the same query again reads nothing.
+        await self.call("music_search", {"query": "bon iver", "kind": "all"})
+        self.assertEqual(len(asked), 1)
+
+    async def test_without_a_searching_speaker_the_mixed_search_says_podconnect_is_away(self):
+        patcher = patch.object(find_music.FindMusic, "_search_speaker", lambda self, account: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        result = await self.call("music_search", {"query": "jazz", "kind": "all"})
+        self.assertEqual((result["ok"], result["error"]), (False, "podconnect_unavailable"))
+
+    async def test_the_top_artists_fill_most_played_from_one_read_shared_with_the_picks(self):
+        self.assertIn("music_top_artists", self.hass.data["podvoice_panel_services"])
+        with self.assertRaises(Unauthorized):
+            await self.call("music_top_artists", {}, Context())
+        result = await self.call("music_top_artists", {})
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "items": [
+                    {
+                        "kind": "artist",
+                        "uri": "spotify:artist:" + "x" * 22,
+                        "name": "Bon Iver",
+                        "byline": None,
+                        "artwork": None,
+                    }
+                ],
+            },
+        )
+        await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertEqual(len([c for c in self.calls if c[0] == "top_artists"]), 1)
+        self.assertEqual(self.addon_requests[0][1]["artists"], ["Bon Iver"])

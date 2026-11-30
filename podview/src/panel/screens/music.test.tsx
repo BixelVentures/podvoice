@@ -5,6 +5,7 @@ import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {FAKE_PLAYLISTS, fakeFindMusic, fakeSpeakerRooms, fakeSpeakers} from '../../lib/ha/fixtures/music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
+import {resetFindChoices} from '../../lib/ha/find-music';
 import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
@@ -1467,6 +1468,8 @@ describe('starts that wait, confirm or fail', () => {
   beforeEach(() => {
     resetNav();
     resetSpeakers();
+    // A search left standing hides the shelves (Find musik's search mode).
+    resetFindChoices();
     commands.store.setState({wishes: {}});
     lastKnownPlayers.setState({models: {}});
     fakeSpeakerRooms.speakers = [];
@@ -1576,7 +1579,7 @@ describe('starts that wait, confirm or fail', () => {
     const find = await openFind();
     fake.mode = 'silent';
     // A track card with its cover (a search result: Spotify's own art).
-    await user.type(find.getByRole('searchbox', {name: 'Søg efter en sang'}), 'Flume{Enter}');
+    await user.type(find.getByRole('searchbox', {name: 'Søg efter musik'}), 'Flume{Enter}');
     const results = within(await find.findByRole('group', {name: 'Søgeresultater'}));
     const [card] = await results.findAllByRole('button', {name: /^Afspil Flume/});
     if (card) await user.click(card);

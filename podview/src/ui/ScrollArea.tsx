@@ -10,7 +10,9 @@
 // - a press inside it waits ~100 ms before it shows, and a move past the tap slop or a scroll cancels it (tap.ts);
 // - `snap` where the design snaps (hours, shelves).
 // The edges are written straight to the DOM when they change (one attribute), so a scroll never re-renders React.
-// A horizontal list fades with a mask (a short strip; the mask only changes at an edge); a screen fades with
+// A horizontal list fades with a mask (a short strip; the mask only changes at an edge) on a frame that does not
+// scroll: WebKit drops a mask on the scroller itself while a finger drags it (owner, 30 Nov: both fades went while
+// a shelf was dragged), so the fades follow the scroll position only, never a touch. A screen fades with
 // ScrollFades, two sticky gradients in the page's colour that cost no frame.
 import {motion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
@@ -53,6 +55,9 @@ export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void
       if (edge === last) return;
       last = edge;
       element.dataset.edge = edge;
+      // A horizontal list's fade frame (ScrollArea) shows the same edges.
+      const fadeFrame = element.parentElement;
+      if (fadeFrame?.dataset.pvFade !== undefined) fadeFrame.dataset.edge = edge;
       report.current?.(edge);
     };
     const schedule = () => {
@@ -82,8 +87,8 @@ export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void
 const MASK: Record<ScrollAxis, string> = {
   x: 'data-[edge=end]:[mask-image:linear-gradient(90deg,#000_calc(100%-48px),transparent)] ' +
     'data-[edge=start]:[mask-image:linear-gradient(90deg,transparent,#000_48px)] ' +
-    'data-[edge="start_end"]:[mask-image:linear-gradient(90deg,transparent,#000_48px,#000_calc(100%-48px),' +
-    'transparent)]',
+    // One unbroken string: Tailwind finds a class only whole (split, the middle of a row had no fade at all).
+    'data-[edge="start_end"]:[mask-image:linear-gradient(90deg,#0000,#000_48px,#000_calc(100%-48px),#0000)]',
   y: 'data-[edge=end]:[mask-image:linear-gradient(#000_calc(100%-24px),transparent)] ' +
     'data-[edge=start]:[mask-image:linear-gradient(transparent,#000_24px)] ' +
     'data-[edge="start_end"]:[mask-image:linear-gradient(transparent,#000_24px,#000_calc(100%-24px),transparent)]',
@@ -114,6 +119,9 @@ export interface ScrollAreaProps extends HTMLAttributes<HTMLElement> {
   snap?: boolean;
   /** The edges fade (default); false for a list whose design has its own edge. */
   fade?: boolean;
+  /** A horizontal list's fade frame (the element that carries the mask and does not scroll): its place in the
+   *  layout (margins, `mt-auto`), so the fade reaches where the row does. */
+  frameClassName?: string;
   /** The scroll indicator is hidden (a short row that snaps, as the canvas draws it). */
   bare?: boolean;
   /** A vertical area's indicator runs in its own 12 px lane right of the content (default); false where the area's
@@ -135,7 +143,8 @@ export function assignRef<T>(ref: Ref<T> | undefined, element: T | null) {
 }
 
 export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade = true, bare = false,
-  gutter = axis === 'y' && !bare, onEdge, layoutScroll = false, className, ref, children, ...props}: ScrollAreaProps) {
+  gutter = axis === 'y' && !bare, onEdge, layoutScroll = false, frameClassName, className, ref, children, ...props}:
+  ScrollAreaProps) {
   const edges = useScrollEdges(axis, onEdge);
   const both = useCallback((element: HTMLElement | null) => {
     edges(element);
@@ -148,6 +157,17 @@ export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade 
         className={cx(scrollClasses(axis, {snap, fade, bare, gutter}), className)}>
         {children}
       </motion.div>
+    );
+  }
+  if (axis === 'x' && fade) {
+    // The mask on a frame that does not scroll (see the head): the fades depend on the scroll position only.
+    return (
+      <div data-pv-fade="" className={cx('min-w-0', MASK.x, frameClassName)}>
+        <Element {...props} ref={both} data-pv-scroll={axis}
+          className={cx(scrollClasses(axis, {snap, fade: false, bare, gutter}), className)}>
+          {children}
+        </Element>
+      </div>
     );
   }
   return (

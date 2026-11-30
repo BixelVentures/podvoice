@@ -1,3 +1,13 @@
+## 2.1.87
+
+- PodView, Find musik (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.74.
+  - Rækkefølgen er nu: Søg, Mest spillet, Til [tid på dagen], For dig, Fortsæt med at lytte, Stemning, Humør og Jeres playlister. Alle hylder har én undertitel i samme stil.
+  - Søgningen viser blandede resultater som Spotify: et topresultat og fire sange, derefter playlister, albums og kunstnere (én Spotify-søgning). Krydset i søgefeltet (»Ryd søgning«) eller Escape rydder søgningen og viser hylderne igen.
+  - De seks felter øverst hedder »Mest spillet« (»Fra jeres Spotify«): de sidst spillede playlister, albums og kunstnere fra Spotify, fyldt op med de mest spillede kunstnere de sidste cirka fire uger. Ingen AI.
+  - AI-hylden har tidspunktet som titel (»Til mandag eftermiddag«), det samme »AI«-mærke som Vejr og en kort grund under titlen. Den har 8-10 playlister. Uden AI står dagens egen stemning under samme titel. »Andre forslag« er fjernet.
+  - En flise er kun markeret som »spiller«, mens højttaleren faktisk spiller netop det nummer.
+  - Kanterne på vandrette hylder toner ud efter scroll-positionen alene, også mens man trækker i rækken. En række under Stemning og Humør åbner blødt og ruller frem, hvis den ellers lander under kanten.
+
 ## 2.1.86
 
 - PodView, køen (Afspiller):
