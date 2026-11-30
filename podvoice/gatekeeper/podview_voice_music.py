@@ -1,6 +1,7 @@
 """Voice "play X in room Y" through the same native room START as PodView touch.
 
-HA's generic ``HassMediaSearchAndPlay`` only knows HA media_player names; the
+Voice reaches it through PodView's own ``podview_play_music`` tool (and HA's
+``HassMediaSearchAndPlay`` where HA still offers it). HA's generic tool only knows HA media_player names; the
 PodView rooms ("Køkkenalrum", "Svend", "Frida") are PodConnect configured
 aliases. This owner resolves the spoken room against that catalogue, picks the
 exact administrator policy row for it, and starts content through the same
@@ -329,6 +330,11 @@ async def start(
                 "artist": choice.get("artist"),
                 "kind": "playlist" if action == "play_context" else "track",
                 "account_id": account,
+                **(
+                    {"artwork": choice["artwork"]}
+                    if isinstance(choice.get("artwork"), dict)
+                    else {}
+                ),
                 "path": "podview_room_start",
                 "physical_result_verified": False,
             },

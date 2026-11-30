@@ -139,6 +139,7 @@ _EXPLICIT_LOW_RISK = {
     "podvoice_cancel_timer",
     "HassLightSet",
     "HassMediaSearchAndPlay",
+    "podview_play_music",
     "HassMediaPause",
     "HassMediaUnpause",
     "HassMediaNext",

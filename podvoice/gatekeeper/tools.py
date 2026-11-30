@@ -92,10 +92,14 @@ _TOOLS_TTL_S = 600.0
 _PODVIEW_MUSIC_OPTIONS = "podview_music_options"
 _PODVIEW_MUSIC_SELECT = "podview_music_select_option"
 _PODVIEW_MUSIC_TOOLS = frozenset({_PODVIEW_MUSIC_OPTIONS, _PODVIEW_MUSIC_SELECT})
+# HA 2026.11's MCP dropped HassMediaSearchAndPlay (it offers play_media/search_media,
+# which are not reviewed here). PodView's own START tool does not depend on HA's names.
+_PODVIEW_PLAY_MUSIC = "podview_play_music"
+_PLAY_MUSIC_KINDS = ("any", "track", "artist", "album", "playlist")
 # Green 13 Nov: "spil musik" reached the move tool; a bare refusal sounded like a fault.
 _NO_MUSIC_CARD = (
-    "Valget er ikke længere aktuelt. Start ny musik med HassMediaSearchAndPlay "
-    "(search_query, og name=rummet, hvis et rum er nævnt)."
+    "Valget er ikke længere aktuelt. Start ny musik med podview_play_music "
+    "(query, og room, hvis brugeren nævner et rum)."
 )
 _RECOVERY_BACKOFF_S = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
 # Realtime receives these declarations in every new session.  These caps leave bounded
@@ -344,6 +348,31 @@ def _mcp_result_to_contract(result: dict, *, tool_name: str | None = None) -> di
     if "summary" not in out and "data" not in out:
         out["empty"] = True
     return out
+
+
+def _play_music_declaration() -> dict:
+    return {
+        "name": _PODVIEW_PLAY_MUSIC,
+        "description": (
+            "Start musik fra Spotify via PodView: en sang, kunstner, album, playliste eller "
+            "stemning. Uden room spiller den på højttaleren, som PodViews afspiller har valgt "
+            "i dette rum. Angiv kun room, når brugeren selv nævner et rum eller en højttaler; "
+            "start aldrig musik i et andet rum, som brugeren ikke har nævnt. Ved et åbent ønske "
+            "('spil noget musik') vælg selv en konkret søgning, fx en stemning eller genre. "
+            "Radio (fx P3) startes med podview_radio; pause, næste og lydstyrke med "
+            "medieværktøjerne."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 160},
+                "kind": {"type": "string", "enum": list(_PLAY_MUSIC_KINDS)},
+                "room": {"type": "string", "minLength": 1, "maxLength": 80},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    }
 
 
 if TYPE_CHECKING:
@@ -1244,6 +1273,8 @@ class ToolRouter:
                     "HA contract SHA256: " + contract
                 )
         owner = self._podview_music_owner
+        if owner is not None and callable(getattr(owner, "voice_music_start_target", None)):
+            declarations.append(_play_music_declaration())
         if owner is not None and getattr(getattr(owner, "radio", None), "native", None) is not None:
             from .podview_radio import declaration as radio_declaration
 
@@ -1256,7 +1287,7 @@ class ToolRouter:
                         "description": (
                             "Find de rum, den musik der spiller nu, kan flyttes til "
                             "(purpose=move_existing_session). Start ikke ny musik herfra; "
-                            "brug HassMediaSearchAndPlay."
+                            "brug podview_play_music."
                         ),
                         "parameters": {
                             "type": "object",
@@ -1324,7 +1355,10 @@ class ToolRouter:
                 )
         decls += playback_targets.declarations(mcp_tools, target_contracts)
         local_names = (
-            {d["name"] for d in decls} | set(playback_targets.TOOLS) | _PODVIEW_MUSIC_TOOLS
+            {d["name"] for d in decls}
+            | set(playback_targets.TOOLS)
+            | _PODVIEW_MUSIC_TOOLS
+            | {_PODVIEW_PLAY_MUSIC}
         )
         decls += [json.loads(json.dumps(t)) for t in mcp_tools if t["name"] not in local_names]
         return decls
@@ -1586,6 +1620,12 @@ class ToolRouter:
                 result = {"ok": False, "error_kind": "unknown_outcome", "retry_allowed": False}
             self._log_tool(name, result, dispatch_args)
             return result
+        if name == _PODVIEW_PLAY_MUSIC:
+            result = await self._dispatch_podview_play_music(
+                dispatch_args, declaration, execution_context, approval_token, execution_guard
+            )
+            self._log_tool(name, result, dispatch_args)
+            return result
         if name == "HassMediaSearchAndPlay":
             routed = await self._dispatch_podview_voice_start(
                 name,
@@ -1771,6 +1811,57 @@ class ToolRouter:
         ):
             return False
         return next(iter(names))
+
+    async def _dispatch_podview_play_music(
+        self,
+        args: dict,
+        declaration: dict,
+        context: ExecutionContext | None,
+        approval_token: str | None,
+        execution_guard: Callable[[], bool] | None,
+    ) -> dict:
+        """PodView's own voice START: the room's chosen speaker, or a room the user named.
+
+        Never HA's generic media path: without a PodView room to start in, nothing is sent.
+        """
+        try:
+            Draft202012Validator(declaration["parameters"]).validate(args)
+        except Exception:
+            return {
+                "ok": False,
+                "error_kind": "bad_args",
+                "error": "Sig hvilken musik der skal spilles.",
+                "retry_allowed": True,
+            }
+        kind = args.get("kind", "any")
+        start_args: dict[str, Any] = {
+            "search_query": args["query"],
+            "media_class": "track" if kind == "track" else kind,
+        }
+        if isinstance(args.get("room"), str) and args["room"].strip():
+            start_args["name"] = args["room"].strip()
+        routed = await self._dispatch_podview_voice_start(
+            _PODVIEW_PLAY_MUSIC,
+            start_args,
+            declaration,
+            context,
+            approval_token,
+            execution_guard,
+        )
+        if routed is not None:
+            return routed
+        where = start_args.get("name")
+        return {
+            "ok": False,
+            "error_kind": "music_unavailable",
+            "error": (
+                f"PodView kan ikke starte musik i {where}."
+                if where
+                else "PodView kan ikke starte musik her lige nu."
+            ),
+            "retry_allowed": False,
+            "possible_send": False,
+        }
 
     async def _dispatch_podview_voice_start(
         self,

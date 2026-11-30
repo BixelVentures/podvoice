@@ -52,7 +52,7 @@ def validated_archive_display(value: object) -> dict | None:
             or type(value["provenance"]) is not dict
             or set(value["provenance"]) != {"kind"}
             or value["provenance"]["kind"]
-            not in {"tool_result", "ha_weather", "owner_sources", "ai_explanation"}
+            not in {"tool_result", "ha_weather", "owner_sources", "ai_explanation", "home_result"}
             or len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode()) > 65536
         ):
             return None
@@ -710,7 +710,13 @@ class VisualReceiptOwner:
         except Exception:
             return
         kind = item["provenance"].get("kind")
-        if kind not in {"tool_result", "ha_weather", "owner_sources", "ai_explanation"}:
+        if kind not in {
+            "tool_result",
+            "ha_weather",
+            "owner_sources",
+            "ai_explanation",
+            "home_result",
+        }:
             return
         display = copy.deepcopy(
             {
@@ -1177,8 +1183,14 @@ class VisualReceiptOwner:
                 and _text(tool_query, 240)
                 else None
             )
-            projected = _facts(tool_name, result, question) if research is None else None
-            if projected is None and research is None:
+            from .podview_action_cards import action_card
+
+            # A voice action's own result (music started, a device changed) is its card.
+            action = action_card(tool_name, result) if research is None else None
+            projected = (
+                _facts(tool_name, result, question) if research is None and action is None else None
+            )
+            if projected is None and research is None and action is None:
                 from .podview_presentation import remember_source
 
                 remembered = remember_source(
@@ -1216,6 +1228,9 @@ class VisualReceiptOwner:
                     ]
                 else:
                     facts = research["facts"]
+            elif action is not None:
+                summary, facts = action["summary"], action.get("facts", [])
+                provenance = {"kind": action["provenance"]}
             else:
                 assert projected is not None
                 summary, facts, _suggested, provenance = projected
@@ -1295,6 +1310,12 @@ class VisualReceiptOwner:
                 }
             ],
         }
+        if action is not None and action["family"] == "sourced-image":
+            content = {
+                "summary": summary,
+                "image": {**action["image"], "sourceId": source_id},
+                "sources": [{**content["sources"][0], "label": "Spotify via PodConnect"}],
+            }
         item = {
             "receiptId": receipt_id,
             "sessionId": session_id,
@@ -1302,8 +1323,8 @@ class VisualReceiptOwner:
             "taskId": task_id,
             "inputRevision": input_revision,
             "observedAt": time.time(),
-            "family": "fact-card",
-            "displaySuggested": False,
+            "family": action["family"] if action is not None else "fact-card",
+            "displaySuggested": action is not None,
             "provenance": provenance,
             "content": content,
         }
@@ -1359,6 +1380,8 @@ class VisualReceiptOwner:
         ):
             item["displaySuggested"] = True
             _LOG.info("podview card stage=publish room=%s family=weather", room_id)
+        if action is not None:
+            _LOG.info("podview card stage=publish room=%s family=%s", room_id, provenance["kind"])
         state["items"].insert(0, row)
         self._archive_display(room_id, state, item)
         del state["items"][3:]
@@ -1371,7 +1394,12 @@ class VisualReceiptOwner:
             and _text(delegation_id, 160)
             and task_id == "answer:" + delegation_id
         )
-        if self.selection_enabled and not delegated_answer and not state.get("selection_offered"):
+        if (
+            self.selection_enabled
+            and action is None
+            and not delegated_answer
+            and not state.get("selection_offered")
+        ):
             state["selection_offered"] = True
             if self._selection is None or self._selection.done():
                 try:
@@ -1651,7 +1679,7 @@ class VisualReceiptOwner:
             "toolName": row["tool"],
             "observedAt": item["observedAt"],
             "summary": item["content"]["summary"],
-            "facts": copy.deepcopy(item["content"]["facts"]),
+            "facts": copy.deepcopy(item["content"].get("facts", [])),
             "externalSourcesProvided": False,
             "provenance": copy.deepcopy(item["provenance"]),
         }

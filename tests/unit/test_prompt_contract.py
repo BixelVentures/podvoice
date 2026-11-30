@@ -3,9 +3,9 @@
 from gatekeeper.prompt import PROMPT_VERSION, SYSTEM_PROMPT_DA
 
 
-def test_v18_is_prioritized_and_model_owned():
+def test_v19_is_prioritized_and_model_owned():
     prompt = SYSTEM_PROMPT_DA.lower()
-    assert PROMPT_VERSION == 18
+    assert PROMPT_VERSION == 19
     assert "kald approve_action med præcis dette challenge_id" in prompt
     assert "gentag aldrig det oprindelige handlingsværktøj" in prompt
     assert "# prioritet" in prompt
@@ -149,3 +149,13 @@ def test_finite_cross_turn_action_sequence_closes_only_after_final_confirmed_act
     assert "process meant to continue is not itself a remaining task" in description
     assert "kald aldrig opgaven og end_conversation i samme batch" in prompt
     assert "unknown outcomes" in description
+
+
+def test_music_start_names_podviews_own_tool_not_has_retired_intent():
+    """HA 2026.11's MCP no longer offers HassMediaSearchAndPlay; PodView owns the START."""
+    prompt = SYSTEM_PROMPT_DA
+    assert "Start musik med podview_play_music" in prompt
+    assert "brug podview_play_music, ikke blot en liste med sangforslag" in prompt
+    assert "radio som P3 med podview_radio" in prompt
+    assert "room kun når brugeren selv nævner et rum" in prompt
+    assert "HassMediaSearchAndPlay" not in prompt

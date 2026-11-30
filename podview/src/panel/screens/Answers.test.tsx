@@ -315,6 +315,49 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe('fact-card');
   });
 
+  it('the conversation being answered stands live on top of the list and becomes its normal row in place', async () => {
+    mount();
+    openSvar();
+    const view = within(svar());
+    await view.findByText('2 svar');
+    addonAnswers.pending = true;
+    pushAnswers();
+    await waitFor(() => {
+      expect(answerRows()[0]?.getAttribute('data-live')).toBe('true');
+    });
+    const row = answerRows()[0];
+    if (!row) throw Error('no live row');
+    // The live row on top: »Svarer…« with »Nu« and the kit's pending dots at the time's place.
+    expect(row.textContent).toContain('Svarer…');
+    expect(row.querySelector('[data-answer-live]')?.textContent).toBe('Nu');
+    expect(row.querySelector('[data-answer-live] i')).toBeTruthy();
+    expect(row.querySelector('time')).toBeNull();
+    expect(row.getAttribute('aria-label')).toMatch(/· Nu$/);
+    expect(answerRows()).toHaveLength(3);
+    // The answer arrives: the same row, now with the answer's own title, still live.
+    addonAnswers.pending = false;
+    addonAnswers.live = true;
+    pushAnswers();
+    await waitFor(() => {
+      expect(answerRows()[0]?.textContent).toBe('Svar fra PodVoiceNu');
+    });
+    expect(answerRows()[0]).toBe(row);
+    expect(row.getAttribute('data-live')).toBe('true');
+    // The answer is done and saved: the same element becomes a normal row with its time.
+    addonAnswers.live = false;
+    addonAnswers.saved = true;
+    pushAnswers();
+    await waitFor(() => {
+      expect(row.getAttribute('data-live')).toBeNull();
+    });
+    expect(answerRows()[0]).toBe(row);
+    expect(row.querySelector('[data-answer-live]')).toBeNull();
+    expect(row.querySelector('time')?.textContent).toMatch(/^I dag /);
+    expect(row.textContent).toContain('Hvor varmt er det ude?');
+    expect(answerRows()).toHaveLength(3);
+    addonAnswers.saved = false;
+  });
+
   it('the Svar key shows the add-on’s voice phase for this room (Kit-SvarKnap)', async () => {
     mount();
     await screen.findByRole('button', {name: /Timer/});
