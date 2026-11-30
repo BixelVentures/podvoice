@@ -416,12 +416,15 @@ export function CoverFlow({items, index, onIndexChange, onOpen, 'aria-label': la
   return (
     // The canvas's flow (covers 460, the text 24 under them, the dots 36 under the text) tightened to 8 and 8 px so
     // the dots stand inside the panel's stage (its topbar sits 16 lower than the canvas's, and the stage keeps 24 at
-    // the bottom). The flow clips at the page's edges: a cover beyond them never widens or scrolls the page, also when focus moves
-    // to it.
+    // the bottom). The flow clips at the page's edges: a cover beyond them never widens or scrolls the page, also when
+    // focus moves to it. A neighbour reaching an edge fades out over the last 48 px there (the kit's horizontal list
+    // fade), never a hard cut (owner, 30 Nov: »skift som cuttes«).
     <div className="relative h-[584px] w-full shrink-0 overflow-clip font-pv" role="group"
       aria-roledescription="karrusel"
       aria-label={label} onKeyDown={onKeyDown}>
-      <motion.div className="absolute inset-x-0 top-0 z-0 h-[470px] touch-pan-y [perspective:1600px]"
+      {/* Down to the words (476): the covers' shadows end inside it, so its edge mask never cuts one. */}
+      <motion.div className={cx('absolute inset-x-0 top-0 z-0 h-[476px] touch-pan-y [perspective:1600px]',
+        '[mask-image:linear-gradient(90deg,#0000,#000_48px,#000_calc(100%-48px),#0000)]')}
         onPointerDownCapture={onPointerDown} onPointerUp={onPointerUp}
         onPanStart={onPanStart} onPan={onPan} onPanEnd={onPanEnd}>
         <CoverShadows at={at} count={count} fade={shadows} />
