@@ -1,3 +1,9 @@
+## 2.1.95
+
+- PodVoice, stemme og musik: Voice PE kan igen starte musik. Home Assistant 2026.11 fjernede HassMediaSearchAndPlay fra sin MCP, så modellen havde intet værktøj til »spil Taylor Swift«. PodView har nu sit eget værktøj, podview_play_music (søgning, type og evt. rum), som altid er der, når PodViews musik er sat op. Det starter på den højttaler, afspilleren har valgt i rummet, og kun i et andet rum, når brugeren selv nævner det; uden et PodView-rum sendes intet. Radio (»spil P3«) går stadig via podview_radio, og pause, næste og lydstyrke via Home Assistants medieværktøjer. Prompten (v19) og vejledningerne nævner det nye værktøj.
+- PodView, Svar: når stemmen starter musik, kommer der et »spiller nu«-kort med albumomslag, titel, kunstner og rum. Når stemmen tænder, slukker eller ændrer lys, robot, klima eller timer, kommer et lille hjem-kort (kittets SvarHome) med enheden, rummet og den nye tilstand. Rent talte svar får stadig intet kort.
+- PodView, Svar: mens et svar laves, eller samtalen er i gang, står samtalen øverst i »Tidligere svar« med »Nu« og kittets pulserende prikker i stedet for tiden. Når svaret er færdigt, bliver det samme række en almindelig række med tiden, uden hop. Integrationen er PodVoice 0.1.82.
+
 ## 2.1.94
 
 - PodView, Vejr: AI-vejrteksten ændrer aldrig kortets højde. Teksten har en fast plads på to linjer (en længere tekst slutter med »…«), og pladsen står der, også før teksten kommer. Uden AI står en almindelig prognoselinje fra timerne samme sted (»Tørt de næste 12 timer, mellem 2° og 5°.«), og når Home Assistant ikke svarer, står beskeden der. Vejrkortet er nu lige højt i alle tilstande.

@@ -34,7 +34,7 @@ export type AnswersReply = z.infer<typeof answersReplySchema>;
 // What the screen draws: the saved answers (newest first, as the add-on keeps them) and the live ones, or why there
 // are none.
 export type AnswersRead =
-  | {ok: true; answers: Answer[]; live?: Answer[]; building?: boolean}
+  | {ok: true; answers: Answer[]; live?: Answer[]; building?: boolean; buildingSession?: string}
   | {ok: false; error: string};
 
 // The history envelope is self-describing (boot, room, revisions, receipt order), so it is checked against itself
@@ -99,7 +99,9 @@ export function applyPush(previous: AnswersRead | undefined, push: AnswersPush, 
   const answers = saved?.ok ? saved.answers : previous?.ok ? previous.answers : null;
   if (!answers) return {ok: false, error: saved && !saved.ok ? saved.error : 'unreadable'};
   const live = liveAnswers(push, now);
-  return {ok: true, answers, live, building: buildingAnswer(push, live)};
+  const building = buildingAnswer(push, live);
+  const session = (push.live as {pending?: {sessionId?: string}} | null)?.pending?.sessionId;
+  return {ok: true, answers, live, building, ...(building && session ? {buildingSession: session} : {})};
 }
 
 const live = new Map<string, {count: number; stop: () => void}>();

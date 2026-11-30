@@ -52,8 +52,23 @@ export function svarRowTime(seconds: number, now = new Date()): string {
 export const threadOf = (threads: readonly SvarThread[], id: string | null | undefined) =>
   threads.find(thread => thread.id === id || thread.followUps.some(item => item.id === id)) ?? null;
 
+export type HomeDomain = 'light' | 'robot' | 'climate' | 'timer' | 'device';
+const HOME_DOMAINS: readonly HomeDomain[] = ['light', 'robot', 'climate', 'timer', 'device'];
+
+/** A voice home action's card (provenance home_result): its domain, from its one fact »home:<domain>«. */
+export function svarHomeDomain(answer: Answer): HomeDomain | null {
+  if (answer.provenance?.kind !== 'home_result' || answer.kind !== 'fact-card') return null;
+  const domain = (answer.content?.facts?.[0]?.id ?? '').replace(/^home:/, '') as HomeDomain;
+  return HOME_DOMAINS.includes(domain) ? domain : 'device';
+}
+
+const HOME_GLYPH: Record<HomeDomain, GlyphName> = {
+  light: 'bulb', robot: 'robot', climate: 'sun', timer: 'timer', device: 'house'};
+
 export function svarTone(answer: Answer): SvarTone {
   if (answer.provenance?.kind === 'ha_weather' || answer.weatherPresentation?.kind === 'local-weather') return 'vejr';
+  const home = svarHomeDomain(answer);
+  if (home === 'light' || home === 'robot') return home === 'light' ? 'lys' : 'robot';
   if (answer.kind === 'sourced-image' && answer.content?.image?.kind === 'album_cover') return 'musik';
   return 'svar';
 }
@@ -71,6 +86,8 @@ const FAMILY_GLYPH: Record<string, GlyphName> = {
 };
 
 export function svarGlyph(answer: Answer): GlyphName {
+  const home = svarHomeDomain(answer);
+  if (home) return HOME_GLYPH[home];
   const tone = svarTone(answer);
   if (tone === 'vejr') return 'rain';
   if (tone === 'musik') return 'music';
@@ -91,6 +108,7 @@ const KIND: Record<string, string> = {
 };
 
 export function svarKind(answer: Answer): string {
+  if (svarHomeDomain(answer)) return 'Hjem';
   if (svarTone(answer) === 'vejr') return 'Vejr';
   if (svarTone(answer) === 'musik') return 'Musik';
   const base = KIND[answer.kind] ?? answerCatalog[answer.kind] ?? 'Visuelt svar';

@@ -11,9 +11,14 @@ import {isTypedFamily, isVisualFamily, validateTypedAnswerContent, validateVisua
 import type {Source, TypedContent, VisualContent} from '../../lib/answers/content';
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
-import {Notice, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarImage,
-  ScrollArea, SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
-import {svarClock, svarGlyph, svarKind, svarTitle, svarTone} from './svar-model';
+import {Notice, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome,
+  SvarImage, ScrollArea, SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
+import {svarClock, svarGlyph, svarHomeDomain, svarKind, svarTitle, svarTone} from './svar-model';
+import type {HomeDomain} from './svar-model';
+
+// The home card's disc in its domain's widget colour (as the kit's gallery shows it).
+const HOME_DISC: Record<HomeDomain, string> = {
+  light: 'bg-[#F6C94E]', robot: 'bg-pv-robot', climate: 'bg-pv-weather', timer: 'bg-pv-answer', device: 'bg-pv-answer'};
 
 type Admitted = {typed: false; content: VisualContent} | {typed: true; content: TypedContent} | null;
 
@@ -66,6 +71,12 @@ const tag = (name: string) => name.replace(/[^\p{L}]/gu, '').slice(0, 3).toLocal
 function VisualBody({family, content, answer, compact}: {family: string; content: VisualContent; answer: Answer;
   compact: boolean}) {
   const historical = answer.historical === true;
+  const home = svarHomeDomain(answer);
+  const fact = content.facts?.[0];
+  if (family === 'fact-card' && home && fact) {
+    return <SvarHome glyph={svarGlyph(answer)} device={fact.label} state={fact.value} detail={fact.detail}
+      disc={HOME_DISC[home]} />;
+  }
   if (family === 'fact-card') {
     const facts = weatherFacts({
       live: answer.live === true,

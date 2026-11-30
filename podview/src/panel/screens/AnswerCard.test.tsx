@@ -13,6 +13,37 @@ const answer = (kind: string, content: object): Answer => ({id: `receipt:${RECEI
   status: 'ready', receiptId: RECEIPT, ownerReceiptIds: [RECEIPT], provenance: {kind: 'owner_sources'},
   content: {summary: 'Opsummering', sources: [source], ...content}});
 
+test('a voice home action is the kit’s home card: device and room, the new state, what changed', () => {
+  const fact = {id: 'home:light', label: 'Lys · Køkken', value: 'Tændt', detail: 'Pendler og Bordlys', sourceId: 'src'};
+  const {container} = render(<AnswerCard connected answer={{...answer('fact-card', {facts: [fact]}),
+    provenance: {kind: 'home_result'}}} />);
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('Lys · KøkkenTændtPendler og Bordlys');
+  expect(screen.getByText('Hjem')).toBeTruthy();
+  // The light's own tone, not a generic fact table.
+  expect(container.querySelector('.bg-pv-light')).toBeTruthy();
+  expect(container.querySelector('dl')).toBeNull();
+});
+
+test('a robot started by voice is the robot’s home card', () => {
+  const fact = {id: 'home:robot', label: 'Robotstøvsuger', value: 'Startet', detail: 'Robi', sourceId: 'src'};
+  const {container} = render(<AnswerCard connected answer={{...answer('fact-card', {facts: [fact]}),
+    provenance: {kind: 'home_result'}}} />);
+  expect(screen.getByRole('status').textContent).toBe('RobotstøvsugerStartetRobi');
+  expect(container.querySelector('.bg-pv-robot')).toBeTruthy();
+});
+
+test('music voice just started is the music card with its cover and Åbn afspiller', () => {
+  const url = 'https://i.scdn.co/image/' + 'a'.repeat(40);
+  const image = {url, alt: 'Albumomslag til Anti-Hero', caption: 'Anti-Hero · Taylor Swift', credit: 'Spotify',
+    kind: 'album_cover', sourceId: 'src'};
+  render(<AnswerCard connected onOpen={() => undefined}
+    answer={{...answer('sourced-image', {image}), provenance: {kind: 'tool_result'}}} />);
+  expect(screen.getByAltText('Albumomslag til Anti-Hero').getAttribute('src')).toBe(url);
+  expect(screen.getByText('Musik')).toBeTruthy();
+  expect(screen.getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
+});
+
 test('a chart draws one meter per row from 0 to the highest value, with its unit', () => {
   const items = [{id: 'a', label: 'Mandag', value: 4, sourceId: 'src'}, {id: 'b', label: 'Tirsdag', value: 1,
     sourceId: 'src'}];

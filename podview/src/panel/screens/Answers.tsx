@@ -102,7 +102,8 @@ function useKnownAnswers() {
   const [known, setKnown] = useState<Answer[]>([]);
   if (fresh && fresh !== known) setKnown(fresh);
   const live = new Set((data?.ok ? (data.live ?? []) : []).map(item => item.id));
-  return {link, room, data, answers: fresh ?? known, live, building: data?.ok === true && !!data.building};
+  return {link, room, data, answers: fresh ?? known, live, building: data?.ok === true && !!data.building,
+    buildingSession: data?.ok ? data.buildingSession ?? null : null};
 }
 
 // When the newest answer the user has seen on Svar was given (Kit-SvarKnap »Nyt svar ulæst«: a red dot until the
@@ -156,8 +157,28 @@ function useNewer(ids: readonly string[], current: string | null) {
   return {count, seeAll, list};
 }
 
-function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThread[]; current: string | null;
-  live: ReadonlySet<string>; onOpen: (id: string) => void}) {
+// A row's identity in the list: its voice session, so the live row that stood for a conversation while its answer
+// was being made is the same element as the conversation's row once the answer is there and once it is saved.
+const rowKey = (thread: SvarThread) => (thread.main.sessionId ? `session:${thread.main.sessionId}` : thread.id);
+
+/** The list's rows, the live conversation on top: while a visual answer is being made for a session with no answer
+ *  on the list yet, that session stands first as »Svarer…«; a conversation answering now is live. */
+export function todayRows(threads: readonly SvarThread[], live: ReadonlySet<string>, building: string | null) {
+  const rows = threads.map(thread => ({
+    key: rowKey(thread), id: thread.id, title: svarThreadTitle(thread), observedAt: thread.observedAt,
+    count: thread.followUps.length + 1,
+    live: (building !== null && thread.main.sessionId === building) || live.has(thread.main.id) ||
+      thread.followUps.some(item => live.has(item.id)),
+  }));
+  const placeholder = building !== null && !threads.some(thread => thread.main.sessionId === building);
+  return placeholder
+    ? [{key: `session:${building}`, id: `building:${building}`, title: 'Svarer…', observedAt: Date.now() / 1000,
+      count: 1, live: true}, ...rows]
+    : rows;
+}
+
+function TodayList({threads, current, live, building, onOpen}: {threads: readonly SvarThread[];
+  current: string | null; live: ReadonlySet<string>; building: string | null; onOpen: (id: string) => void}) {
   const ids = threads.map(thread => thread.id);
   const {count, seeAll, list} = useNewer(ids, current);
   const now = new Date();
@@ -171,14 +192,12 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
       {/* One row per conversation: its title, how many answers it holds, when it last answered. Rows come and go
           the kit's one way (MotionList): a new conversation opens at the top, the rest move down. */}
       <MotionList>
-        {threads.map(thread => (
-          <MotionRow key={thread.id} className="shrink-0">
-            <SvarMini id={thread.id} title={svarThreadTitle(thread)}
-              time={svarRowTime(thread.observedAt, now)} current={thread.id === current}
-              count={thread.followUps.length + 1}
-              live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
-              onPress={() => {
-                onOpen(thread.id);
+        {todayRows(threads, live, building).map(row => (
+          <MotionRow key={row.key} className="shrink-0">
+            <SvarMini id={row.id} title={row.title} time={svarRowTime(row.observedAt, now)}
+              current={row.id === current || (current === null && row.id.startsWith('building:'))}
+              count={row.count} live={row.live} onPress={() => {
+                onOpen(row.id);
               }} />
           </MotionRow>
         ))}
@@ -218,7 +237,7 @@ function Session({thread, enter, connected, failed, note, onOpen}: {thread: Svar
 }
 
 export function AnswersScreen() {
-  const {link, data, answers, live, building, room} = useKnownAnswers();
+  const {link, data, answers, live, building, buildingSession, room} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const push = useNav(state => state.push);
   const threads = useMemo(() => svarThreads(answers), [answers]);
@@ -286,9 +305,10 @@ export function AnswersScreen() {
           }} />
       ) : null}
       {listed ? (
-        <TodayList threads={threads} current={waiting ? null : thread?.id ?? null} live={live} onOpen={id => {
-          setChosen(id);
-        }} />
+        <TodayList threads={threads} current={waiting ? null : thread?.id ?? null} live={live}
+          building={building ? buildingSession : null} onOpen={id => {
+            setChosen(id.startsWith('building:') ? null : id);
+          }} />
       ) : null}
     </section>
   );

@@ -14,6 +14,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import {MotionList, MotionRow} from './MotionList';
+import {PendingDots} from './SheetRows';
 import type {FilledName, GlyphName} from './glyphs';
 import {assignRef, ScrollArea} from './ScrollArea';
 import {cx} from './tv';
@@ -483,13 +484,19 @@ export function SvarMini({id, title, time, current, live, count = 1, onPress}: S
         current && 'z-1 shadow-[inset_0_0_0_3px_#17171A] after:hidden')}
       data-answer-id={id} data-live={live ? 'true' : undefined} data-answer-row=""
       {...(current ? {'aria-current': 'true' as const} : {})}
-      aria-label={`${title}${more ? ` · ${more} svar` : ''} · ${time}`} onPress={onPress}>
+      aria-label={`${title}${more ? ` · ${more} svar` : ''} · ${live ? 'Nu' : time}`} onPress={onPress}>
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
         <span className="min-w-0 truncate text-[17px] leading-[22px] font-semibold">{title}</span>
         {more ? <span className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums"
           aria-hidden="true">{`· ${more}`}</span> : null}
       </span>
-      <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>
+      {live ? (
+        // The live conversation: »Nu ···« at the time's place, the kit's own pending dots (PendingDots).
+        <span className="flex flex-none items-center gap-1.5 text-[15px] font-medium text-pv-ink-3"
+          data-answer-live="">
+          Nu<PendingDots className="text-pv-ink-3" />
+        </span>
+      ) : <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>}
     </AriaButton>
   );
 }

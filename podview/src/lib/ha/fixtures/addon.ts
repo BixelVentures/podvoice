@@ -160,7 +160,14 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
     provenance: item.provenance,
     sessionId: 'session-aften',
   })).reverse() : [];
-  const items = state === 'empty' ? [] : [...session, ...follow, ...base, ...forms];
+  // `saved`: the live answer (liveAnswerPush) as the add-on saves it once its turn is done.
+  const saved = addonAnswers.saved ? [{receiptId: 'e'.repeat(32), family: 'fact-card', title: 'Hvor varmt er det ude?',
+    observedAt: seconds, provenance: {kind: 'tool_result'}, sessionId: 'session-live', content: {
+      summary: 'Observeret svar',
+      facts: [{id: 'fact', label: 'Temperatur', value: '12 °C', detail: 'Aktuel måling', sourceId: 'source'}],
+      sources: [{id: 'source', kind: 'owner_receipt', receiptId: 'e'.repeat(32), label: 'Værktøjsresultat',
+        scope: 'tool_result'}]}}] : [];
+  const items = state === 'empty' ? [] : [...saved, ...session, ...follow, ...base, ...forms];
   return {
     schema: 'podview.answer-history.v1' as const,
     roomId: 'kokken',
@@ -175,7 +182,7 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
 // `live`: GPT-Live is giving an answer right now (not saved yet). Its row is the wall page's own live-answer test
 // shape (screens/answers/history-hydration.test.js: a tool result's »Temperatur 12 °C · Aktuel måling«).
 export const addonAnswers = {state: 'ready' as AddonState, live: false, followUp: false, forms: false,
-  pending: false, session: false};
+  pending: false, session: false, saved: false};
 const LIVE_RECEIPT = 'e'.repeat(32);
 
 export function liveAnswerPush(now = Date.now()) {

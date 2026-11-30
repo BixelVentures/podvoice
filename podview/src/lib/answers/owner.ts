@@ -27,6 +27,7 @@ export type Provenance =
   | {kind: 'ha_weather'; source: string; retrievedAt: string; stateUpdatedAt: string; validUntil: number}
   | {kind: 'owner_sources'; receiptIds: string[]}
   | {kind: 'ai_explanation'}
+  | {kind: 'home_result'}
   | ResearchProvenance;
 
 export interface OwnedAnswer {
@@ -61,6 +62,8 @@ export interface OwnedAnswer {
 function sourceProvenance(raw: unknown, now: number): Provenance {
   const v = record(raw);
   if (v?.kind === 'tool_result') return {kind: 'tool_result'};
+  // A voice home action's own result (a device turned on, a robot started): its one fact says what and where.
+  if (v?.kind === 'home_result' && Object.keys(v).length === 1) return {kind: 'home_result'};
   if (v?.kind !== 'ha_weather' || !text(v.source, 120) || !Number.isFinite(date(v.retrievedAt)) ||
     !Number.isFinite(date(v.stateUpdatedAt)) || !finite(v.validUntil)) throw Error('invalid_source_provenance');
   const retrieved = date(v.retrievedAt);
@@ -149,6 +152,10 @@ function presentationAnswer(raw: unknown, context: Json, now: number) {
   };
 }
 
+// A plain owner row is a fact card, or the album cover of the music voice just started.
+const plainFamily = (row: Json) =>
+  row.family === 'fact-card' || (row.family === 'sourced-image' && record(row.provenance)?.kind === 'tool_result');
+
 const factsOf = (answer: OwnedAnswer) => ('facts' in answer.content ? (answer.content.facts ?? []) : []);
 
 export function ownedAnswers(raw: unknown, snapshotRaw: unknown, previousRevision = 0, now = Date.now()) {
@@ -170,8 +177,7 @@ export function ownedAnswers(raw: unknown, snapshotRaw: unknown, previousRevisio
       row.inputRevision !== answers.inputRevision || !Number.isInteger(row.inputRevision) ||
       (row.inputRevision as number) < 0 || !finite(row.observedAt) || row.observedAt * 1000 > now + 5000 ||
       row.observedAt * 1000 < now - 120000 ||
-      (row.family !== 'fact-card' && row.schema !== 'podview.research.v1' &&
-        row.schema !== 'podview.presentation.v1') ||
+      (!plainFamily(row) && row.schema !== 'podview.research.v1' && row.schema !== 'podview.presentation.v1') ||
       typeof row.displaySuggested !== 'boolean') throw Error('invalid_owned_answer');
     const {receiptId, sessionId, turnId, taskId, observedAt} = row;
     const inputRevision = row.inputRevision as number;
@@ -277,7 +283,7 @@ const ROW_KEYS = [
   'content,family,observedAt,provenance,receiptId,sessionId,title',
   'content,family,observedAt,provenance,receiptId,sessionId,title,turnId',
 ];
-const PROVENANCE_KINDS = ['tool_result', 'ha_weather', 'owner_sources', 'ai_explanation'];
+const PROVENANCE_KINDS = ['tool_result', 'ha_weather', 'owner_sources', 'ai_explanation', 'home_result'];
 
 // Archived display is separate from current receipt/source authority; timestamps stay original.
 export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date.now()) {
