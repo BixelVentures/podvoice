@@ -367,8 +367,12 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
         room = room_of(hass, entity_id) or room
         if playing and (room.state is None or room.state.state not in ("playing", "buffering")):
             return {**rejected, "reason": "paused"}
-        if reason == "read_only" and not playing and not resumed and room.state is not None and (
-            room.state.state == "paused"
+        if (
+            reason == "read_only"
+            and not playing
+            and not resumed
+            and room.state is not None
+            and room.state.state == "paused"
         ):
             # Paused, the room's queue is shown read-only: OwnTone has no session to jump on (pause = OwnTone stop).
             # A tap on a row is a wish to hear that song: the room resumes once (PodConnect's resume gives sound or
