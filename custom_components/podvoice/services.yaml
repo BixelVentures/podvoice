@@ -535,7 +535,7 @@ photos_refresh:
   description: Læser det delte iCloud-album med det samme (uden at vente på næste kvarters-poll) og svarer som Ro's fotoalbum. Kun for en indlogget Home Assistant-bruger.
 wall:
   name: Vægskærmen
-  description: Hvilken Home Assistant-app-enhed der er væggen (den indloggede brugers egen), og skærmens indstillinger: Natskærm (til/fra, fra- og til-tidspunkt, lysstyrke om natten) og dagens lysstyrke. Kun for en indlogget Home Assistant-bruger.
+  description: Hvilken Home Assistant-app-enhed der er væggen (den indloggede brugers egen), og skærmens indstillinger Natskærm (til/fra, fra- og til-tidspunkt, lysstyrke om natten) og dagens lysstyrke. Kun for en indlogget Home Assistant-bruger.
   fields:
     auto_dim:
       required: false
