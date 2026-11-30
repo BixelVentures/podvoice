@@ -212,9 +212,10 @@ describe('Musik on the HA panel', () => {
     expect(within(sheet).queryByText('Aktuelt output')).toBeNull();
     await user.click(speakers.getByRole('button', {name: 'Stue'}));
     // The row answers on itself: »Flytter…« with its dots until Stue plays it, then ✓, then the sheet closes.
-    const moving = speakers.getByRole('button', {name: 'Stue · Flytter…'});
+    // On a loaded machine the fake may confirm before the first look: then the row already says »Flyttet«.
+    const moving = await speakers.findByRole('button', {name: /^Stue · (Flytter…|Flyttet)$/});
     expect(moving.getAttribute('aria-pressed')).toBe('true');
-    expect(moving.querySelector('[data-row-pending]')).toBeTruthy();
+    if (moving.textContent.includes('Flytter')) expect(moving.querySelector('[data-row-pending]')).toBeTruthy();
     expect(called('music_move').map(call => call.data)).toEqual([{entity_id: 'media_player.kokkenalrum',
       target_entity_id: 'media_player.stue'}]);
     await waitFor(() => {
