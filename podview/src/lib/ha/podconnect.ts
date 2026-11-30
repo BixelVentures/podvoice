@@ -68,9 +68,11 @@ export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account
 // songs. They are read again soon, and never shown as a fact about the playback.
 export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
 // The queue is read when the player opens it, when the speaker's track changes (a new key), and once a minute while
-// Afspiller is open (a song added from the Spotify app). No other timers: a read that does not get through waits for
-// the next of these, never a retry loop (lead spec, 30 Nov).
+// Afspiller is open (a song added from the Spotify app). Only while nothing is shown yet, a read that does not get
+// through (Speakers busy for a moment, e.g. as the song changes) is tried again after 2 s and 5 s, so the first rows
+// never wait a whole minute (owner, 30 Nov 15:44: »det var dælme længe«).
 export const QUEUE_REFRESH_MS = 60_000;
+export const QUEUE_FIRST_RETRY_MS = [2000, 5000] as const;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
@@ -110,7 +112,8 @@ export function useQueue(entityId: string | null, track: string, generation: num
     refetchInterval: follow ? QUEUE_REFRESH_MS : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
-    retry: false,
+    retry: (failures: number) => failures < QUEUE_FIRST_RETRY_MS.length,
+    retryDelay: (attempt: number) => (attempt === 0 ? QUEUE_FIRST_RETRY_MS[0] : QUEUE_FIRST_RETRY_MS[1]),
     queryFn: async (): Promise<QueueRead> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
@@ -122,6 +125,9 @@ export function useQueue(entityId: string | null, track: string, generation: num
         throw new Error(result.reason || result.outcome);
       }
       if (shown?.status === 'ready' && result.value.status !== 'ready') return shown;
+      // A moment's »not yet« with nothing shown is tried again soon (the retry above), not shown for a minute.
+      // Spotify's own »wait« (rate limit) is never hurried: it is read again a minute later, as before.
+      if (!shown && TRANSIENT_QUEUE.has(result.value.status) && !result.value.wait) throw new Error(result.value.status);
       return result.value;
     },
   });
