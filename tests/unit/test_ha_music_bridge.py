@@ -801,7 +801,7 @@ async def test_the_queue_is_read_again_until_its_first_rows_have_names(setup):
 
 async def test_a_song_once_named_keeps_its_name_when_a_later_read_has_none(setup):
     # The engine forgets its looked-up names after 30 s, and Spotify's Web API may be rate limited: the wall never
-    # loses a name it had (owner, 30 Nov 14:26: rows 2–21 »Nummer i køen«).
+    # loses a name it had (owner, 30 Nov 14:26: rows 2 to 21 »Nummer i køen«).
     hass = setup()
     assert [
         r["title"] for r in (await module.music_queue(hass, "media_player.kokken"))["items"]
