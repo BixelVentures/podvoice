@@ -883,16 +883,27 @@ describe('the timeline counts every second and never steps back by itself', () =
     lastKnownPlayers.setState({models: {}});
     fakeSpeakerRooms.speakers = [];
   });
-  it('keeps the running clock through report jitter, takes a seek, a new track and a pause', () => {
+  it('keeps the running clock through report jitter, takes a seek and a new track', () => {
     const first = at(40, 0);
     expect(nextAnchor(null, first, 0)).toBe(first);
-    // Two seconds later a report says 41.4 s (read 0.6 s late): the clock keeps counting from its own anchor.
-    expect(nextAnchor(first, at(41.4, 2000), 2000)).toBe(first);
+    // Two seconds later a report says 41.4 s (read 0.6 s late): the clock keeps counting from where it was.
     expect(positionAt(nextAnchor(first, at(41.4, 2000), 2000), 3000)).toBe(43);
-    // A seek (far from the clock), a new track and a pause are new anchors.
+    // A seek (far from the clock) and a new track are the speaker's own anchors.
     expect(nextAnchor(first, at(10, 2000), 2000).position).toBe(10);
     expect(nextAnchor(first, {...at(1, 2000), key: 'b'}, 2000).key).toBe('b');
-    expect(nextAnchor(first, at(42, 2000, false), 2000).playing).toBe(false);
+  });
+
+  // Owner, 30 Nov: pause made the time jump back 3–5 s and play jumped it forward again.
+  it('pause and play never move the time: the count stops where the tap froze it and goes on from there', () => {
+    const playing = at(40, 0);
+    // The tap at 10 s froze the screen at 50 s; the speaker's pause report (a moment later, read a little early) says
+    // 48.5 s: the time stays at 50.
+    const paused = nextAnchor(playing, at(48.5, 12_000, false), 10_000);
+    expect(paused.playing).toBe(false);
+    expect(positionAt(paused, 60_000)).toBe(50);
+    // Play: the speaker reports playing from 49.2 s at 70 s: the count goes on from 50, never back.
+    const resumed = nextAnchor(paused, at(49.2, 70_000), 70_000);
+    expect(positionAt(resumed, 71_000)).toBe(51);
   });
   it('ticks on the track’s own seconds', () => {
     expect(nextSecondIn(41.25)).toBe(758);
