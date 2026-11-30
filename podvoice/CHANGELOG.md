@@ -1,3 +1,7 @@
+## 2.1.86
+
+- PodView (integrationen PodVoice 0.1.73), vægskærmens sorte boks: kun en rigtig frysning (panelet står stille i mere end 5 sekunder) skrives som advarsel i Home Assistants log. At panelet kom igen, eller at sidste session sluttede uden en pæn afslutning, skrives som info. En lukket browserfane ser nemlig ud som en lukket app. Alle tre står stadig som »last_stall« på »PodView væg online«.
+
 ## 2.1.85
 
 - Samlet udgivelse af 2.1.81, 2.1.82 og 2.1.84 (se nedenfor). Integrationen er PodVoice 0.1.72.
