@@ -310,7 +310,14 @@ def _live_reports(states, entities, path: str) -> bool:
     role = LAST_KNOWN_ROLES.get(path)
     eid = entities.get(role) if role else None
     state = states.get(eid) if eid else None
-    return state is not None and getattr(state, "state", None) not in _NOT_REPORTED
+    value = getattr(state, "state", None)
+    if path == "trunk" and value == "open":
+        # Only asked for a trunk the read has no fact for: HA's »open« is then the cover's render of a missing rt.
+        return False
+    if path == "climate.targetTemperatureC":
+        target = getattr(state, "attributes", {}).get("temperature") if state is not None else None
+        return value not in _NOT_REPORTED and snapshot._number(target, 0, 50)
+    return state is not None and value not in _NOT_REPORTED
 
 
 def _ha_fields(states, entities, coordinator_fields) -> dict:
@@ -390,6 +397,11 @@ def read(
         "data": None,
         "risk": risk,
     }
+    status = states.get(car.entities.get("status", ""))
+    if getattr(status, "state", None) == "unavailable":
+        # HA's own link to the car is down (Tesla Fleet's status sensor unavailable): no command can reach it.
+        # Unknown after an HA restart is not this: the car has not reported since, and a tap may still wake it.
+        connection = {"state": "unavailable", "since": None}
     if connection is not None:
         result["connection"] = connection
     assembled, block_stamps = snapshot._assemble_vehicle(fields)
@@ -575,11 +587,16 @@ async def history(hass, car: Vehicle, limit: int = HISTORY_ITEMS) -> dict:
 
 # ---- Last known values: HA's recorder over the last week ---------------------------------------
 
-# The fields the car's own HA entities carry as plain states, and how a recorded state reads.
+# The fields the car's own HA entities carry as plain states (the target temperature as the climate's attribute),
+# and how a recorded state reads.
 LAST_KNOWN_ROLES = {
     "batteryPercent": "batteryPercent",
     "locked": "locked",
     "climate.status": "climate",
+    "climate.targetTemperatureC": "climate",
+    "climate.defrost": "defrost",
+    "climate.driverSeatHeat": "driverSeat",
+    "climate.passengerSeatHeat": "passengerSeat",
     "trunk": "trunk",
     "charging.status": "charging",
 }
@@ -588,7 +605,8 @@ LAST_KNOWN_SECONDS = 7 * 24 * 3600
 LAST_KNOWN_NEEDED = ("batteryPercent", "locked", "climate.status")
 
 
-def _recorded_value(path: str, state):
+def _recorded_value(path: str, row):
+    state = getattr(row, "state", None)
     if path == "batteryPercent":
         try:
             return float(state)
@@ -596,32 +614,43 @@ def _recorded_value(path: str, state):
             return None
     if path == "locked":
         return {"locked": True, "unlocked": False}.get(state)
+    if path == "climate.defrost":
+        return {"on": True, "off": False}.get(state)
+    if path == "climate.targetTemperatureC":
+        attributes = getattr(row, "attributes", None)
+        target = attributes.get("temperature") if isinstance(attributes, dict) else None
+        return target if state not in _NOT_REPORTED and snapshot._number(target, 0, 50) else None
     return state
 
 
 def last_known_fields(changes: dict, entities: dict, now: float) -> dict:
-    """Recorded states -> each field's last valid value and when it was recorded; unknown/unavailable skipped."""
+    """Recorded states -> each field's last valid value and when it was recorded; unknown/unavailable skipped.
+
+    Tesla Fleet's rear cover records a missing rt as »open« at every HA start or Tesla Fleet reload while the car is
+    away (Green, 30 Nov 21.15: trunk and frunk »open«, the lock unknown, in the same instant). Such a row is no fact
+    (reload_artefact) and is skipped like unknown, so the trunk's last known value is the one before it."""
+    status_rows = changes.get(entities.get("status", ""))
+    moments = load_moments(changes, entities)
     fields = {}
     for path, role in LAST_KNOWN_ROLES.items():
         rows = changes.get(entities.get(role, ""))
         if not isinstance(rows, list):
             continue
         for row in reversed(rows):
-            value = _recorded_value(path, getattr(row, "state", None))
+            value = _recorded_value(path, row)
             try:
                 at = getattr(row, "last_updated", None) or row.last_changed
                 stamp = at.timestamp()
             except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
+            if path == "trunk" and value == "open" and reload_artefact(stamp, status_rows, moments):
                 continue
             if (
                 value is not None
                 and snapshot._valid_history_field(path, value)
                 and snapshot._number(stamp, now - LAST_KNOWN_SECONDS, now)
             ):
-                # Tesla Fleet's rear cover records a missing rt as »open« (after every restart or reload while
-                # the car is away): a recorded »open« is no fact, and an older »closed« is not the last one.
-                if path != "trunk" or value != "open":
-                    fields[path] = {"value": value, "observedAt": stamp}
+                fields[path] = {"value": value, "observedAt": stamp}
                 break
     return fields
 
@@ -660,9 +689,12 @@ async def last_known(hass, car: Vehicle) -> dict:
     """The car's last known values from HA's recorder (history over the last 7 days); {} without it."""
     if "recorder" not in hass.config.components:
         return {}
-    ids = [car.entities[role] for role in LAST_KNOWN_ROLES.values() if role in car.entities]
+    ids = sorted({car.entities[role] for role in LAST_KNOWN_ROLES.values() if role in car.entities})
     if not ids:
         return {}
+    # HA's status sensor says whether a recorded »open« trunk was the car's or a (re)load's (reload_artefact).
+    if car.entities.get("status"):
+        ids.append(car.entities["status"])
     from datetime import UTC, datetime, timedelta
 
     from homeassistant.components.recorder import get_instance
@@ -678,7 +710,8 @@ async def last_known(hass, car: Vehicle) -> dict:
                 entity_ids=ids,
                 include_start_time_state=True,
                 significant_changes_only=False,
-                no_attributes=True,
+                # The climate's target temperature is its attribute.
+                no_attributes=False,
             )
         )
     except Exception:  # The recorder's own failure leaves the fields unknown, never a guess.

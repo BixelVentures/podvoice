@@ -9,8 +9,9 @@
 // command); unlock, the trunk and turning the climate on come back as a confirmation the kit's dialog shows (wake,
 // earlier unresolved requests, override) before they are sent once. While the climate is off, what depends on it is
 // shown but disabled. The car's own HA entity is the proof; an answer that never came is »Udfald ukendt · kontrollér bilen.«,
-// never resent. A field the car has not reported is »Ukendt«, never guessed. Nothing here wakes the car: the screen
-// shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
+// never resent. A field the car has not reported is »Ukendt«, never guessed. Nothing here wakes the car by itself
+// (only the user's own tap may, as in the Tesla app): the screen shows what Tesla Fleet knows on its own polling,
+// with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
 import {commands as appCommands} from '../../lib/ha/commands';
 import {createPortal} from 'react-dom';
@@ -35,7 +36,7 @@ import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {REJECTED_TEXT} from '../ui';
 import {
-  CHARGE_STATUS, CLIMATE_NOT_DONE, DONE_MS, LOW_BATTERY_PERCENT, PRIOR_NAMES, SEAT_LEVELS, SEAT_NAMES,
+  CHARGE_STATUS, CLIMATE_NOT_DONE, climateAdmits, DONE_MS, LOW_BATTERY_PERCENT, PRIOR_NAMES, SEAT_LEVELS, SEAT_NAMES,
   TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, VehicleChoice, climateDone, climateWords, da,
   heroStatus, reachable, reportsNow, useVehicle, vehicleFresh, vehicleHeadline, waiting, wishEntity,
   wishOutcome, wishedAction,
@@ -87,8 +88,8 @@ export function confirmContent(pending: PendingConfirmation, canSend: boolean): 
     description,
     cancelLabel: 'Annuller',
     acceptLabel: c.label,
-    // The user's explicit confirm may wake an asleep car or one whose read is old (the integration's admit() checks
-    // HA's state again); only an offline car or a lost link to HA cannot be reached.
+    // The user's explicit confirm may wake an asleep or offline car, or one whose read is old (the integration's
+    // admit() checks HA's state again); only a lost link to HA or to the car cannot be reached (reachable).
     acceptDisabled: !canSend,
   };
 }
@@ -159,8 +160,8 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
 // Two stacked K-ActionTiles at the card's full width (the owner's 27 Nov ruling): the icon (the lock's shackle and
 // the trunk's hatch move with the state), the name, the observed state and its action. Calm when closed, amber when
 // open, a spinner and »Låser…« while the command is on its way, ✓ when the car shows it, red »Bilen låste ikke« when
-// it did not (never resent), dimmed while the car is offline. No time per tile: the hero's one »Opdateret« line
-// says how old the values are (the owner's ruling, 30 Nov).
+// it did not (never resent), dimmed only while HA cannot reach the car (reachable). No time per tile: the hero's one
+// »Opdateret« line says how old the values are (the owner's ruling, 30 Nov).
 
 export interface AccessShown {
   tone: ActionTone;
@@ -250,7 +251,8 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   const send = useVehicleCommands();
   const {wish, done, sent} = useFeedback(car, 'rearTrunkToggle', live);
   const trunk = car.data?.trunk;
-  // An unknown trunk (Tesla Fleet has no reading yet, e.g. right after a reload) offers »Åbn« only while the car is
+  // The trunk is the car's last report, or after an HA restart the last value HA's recorder holds (never the cover's
+  // »open« render of a missing reading). An unknown trunk (no value at all) offers »Åbn« only while the car is
   // online: the integration reads it once and opens only a trunk the car reports closed; it never closes blind and
   // never wakes the car to find out. Asleep or away, an unknown trunk offers nothing.
   const can = car.controls.includes('rearTrunkToggle');
@@ -317,6 +319,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   // Only a car that reports now has its climate on (climateWords).
   const on = climate.status === 'heat_cool' && reportsNow(car, connected);
   const enabled = reachable(car, connected);
+  // Temperature, seats and defrost need the climate on, or HA not yet knowing it after a restart (climateAdmits).
+  const dependent = climateAdmits(car, connected, live);
   const range = car.temperatureRange;
   const target = climate.targetTemperatureC;
   const driverId = useId();
@@ -365,8 +369,6 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
     : climateWords(car, connected);
   const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
     sent, battery: low ? Math.round(battery) : null});
-  // Temperature, seats and defrost need the climate on (the integration refuses them otherwise).
-  const dependent = enabled && on;
   // The card's width rule: the seats' four levels are its longest row; Afrim's two take half of it.
   const slots = segmentSlots(SEAT_LEVELS.length, 2);
   return (
