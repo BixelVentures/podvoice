@@ -557,6 +557,7 @@ class VisualReceiptOwner:
         self._summarizer: AnswerCardSummarizer | None = None
         self._card_tasks: dict[str, asyncio.Task] = {}
         self._card_sources: dict[str, dict] = {}
+        self._text_cache: dict[str, dict] = {}
 
     def bind_history_boot(self, boot: str) -> None:
         """New bridge revisions reload passive snapshots, never current receipt authority."""
@@ -590,6 +591,9 @@ class VisualReceiptOwner:
             self._durable_failed = not storage.save_visual_snapshot(
                 room, key[1], key[2], display, turn=key[3]
             )
+            if self._durable_failed:
+                # Room id only: never the answer. From here on new answers stay in memory only.
+                _LOG.warning("podview answer history not saved room=%s", room)
             self._sync_history()
 
     def _remove_history_display(self, room: str, **binding) -> None:
@@ -720,7 +724,9 @@ class VisualReceiptOwner:
         if existing is not None:
             existing["display"] = display
             prior["revision"] += 1
-            self._save_history_display(room_id, key, display)
+            # A card updated by a later search for the same question keeps the turn it was saved
+            # under. Saving it under the new turn was refused and stopped all saving (30 Nov).
+            self._save_history_display(room_id, (*key[:3], existing.get("turn")), display)
             self._notify(room_id)
             return
         prior["items"].insert(0, {"binding": key[:3], "display": display, "turn": key[3]})
@@ -742,25 +748,55 @@ class VisualReceiptOwner:
             state["items"] = []
             state["owner"] = owner
             state["revision"] += 1
-        return {
-            "revision": state["revision"] if state else 0,
-            "removalRevision": state["removalRevision"] if state else 0,
-            "receiptIds": [r["display"]["receiptId"] for r in state["items"]]
+        visual = (
+            [
+                {
+                    **r["display"],
+                    "sessionId": r["binding"][1],
+                    **({"turnId": r["turn"]} if r.get("turn") else {}),
+                }
+                for r in state["items"]
+            ]
             if state and not self._closed
-            else [],
-            "items": copy.deepcopy(
-                [
-                    {
-                        **r["display"],
-                        "sessionId": r["binding"][1],
-                        **({"turnId": r["turn"]} if r.get("turn") else {}),
-                    }
-                    for r in state["items"]
-                ]
-            )
-            if state and not self._closed and include_items
-            else [],
+            else []
+        )
+        text = self._text_answers(room_id, owner, visual)
+        items = sorted(visual + text["items"], key=lambda row: row["observedAt"], reverse=True)[:20]
+        return {
+            "revision": (state["revision"] if state else 0) + text["revision"],
+            "removalRevision": (state["removalRevision"] if state else 0) + text["removalRevision"],
+            "receiptIds": [row["receiptId"] for row in items],
+            "items": copy.deepcopy(items) if include_items else [],
         }
+
+    def _text_answers(self, room_id: str, owner: object, visual: list[dict]) -> dict:
+        """Svar's plain text cards (podview_text_answers.py), cached per history write and open session."""
+        from .podview_text_answers import text_answers
+
+        cache = self._text_cache.setdefault(
+            room_id, {"key": None, "items": [], "revision": 0, "removalRevision": 0}
+        )
+        storage = self._durable_history
+        if storage is None or self._closed:
+            return {**cache, "items": []}
+        open_session = (
+            getattr(owner, "_history_session", None) if getattr(owner, "_active", False) else None
+        )
+        covered = tuple((row.get("sessionId"), row["observedAt"]) for row in visual)
+        key = (storage.revision, open_session, covered)
+        if cache["key"] != key:
+            try:
+                items = text_answers(
+                    storage, room_id, open_session=open_session, visual=list(covered)
+                )
+            except (ValueError, TypeError, KeyError, OverflowError):
+                items = cache["items"]
+            before = {row["receiptId"] for row in cache["items"]}
+            if [row["receiptId"] for row in items] != [row["receiptId"] for row in cache["items"]]:
+                cache["revision"] += 1
+                cache["removalRevision"] += bool(before - {row["receiptId"] for row in items})
+            cache.update(key=key, items=items)
+        return cache
 
     def subscribe(self, room_id: str) -> asyncio.Event | None:
         """One loop-owned wake per SSE reader; notification grants no read authority."""

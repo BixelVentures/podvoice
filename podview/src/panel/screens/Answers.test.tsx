@@ -11,6 +11,7 @@ import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
+import {AnswerCard} from './AnswerCard';
 import {answersState, combinedAnswers, useSvarSeen} from './Answers';
 import {applyPush} from '../../lib/ha/answers';
 
@@ -190,7 +191,7 @@ describe('Svar on the panel', () => {
     addonAnswers.state = 'empty';
     rereadOnWake();
     openSvar();
-    expect(await within(svar()).findByText('Ingen visuelle svar endnu')).toBeTruthy();
+    expect(await within(svar()).findByText('Ingen svar endnu')).toBeTruthy();
   });
 });
 
@@ -234,7 +235,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     addonAnswers.state = 'empty';
     rereadOnWake();
     openSvar();
-    expect(await within(svar()).findByText('Ingen visuelle svar endnu')).toBeTruthy();
+    expect(await within(svar()).findByText('Ingen svar endnu')).toBeTruthy();
     expect(player()?.getAttribute('aria-hidden')).toBeNull();
   });
 
@@ -447,6 +448,27 @@ describe('Svar: reading the add-on history', () => {
     const tampered = {...history, receiptIds: [...history.receiptIds].reverse()};
     expect(readAnswers({ok: true, history: tampered})).toEqual({ok: false, error: 'unreadable'});
     expect(readAnswers({ok: false, error: 'addon_unavailable'})).toEqual({ok: false, error: 'addon_unavailable'});
+  });
+
+  it('a spoken-only answer is a plain text card: the answer, and the question as asked under it', () => {
+    // The row exactly as the add-on derives it from the conversation (podview_text_answers.py).
+    const receiptId = 'a1'.repeat(16);
+    const row = {receiptId, family: 'concise', title: 'Hvad er klokken?', observedAt: Math.floor(Date.now() / 1000) - 60,
+      content: {summary: 'Den er kvart over tolv.', sources: [{id: `source:${receiptId}`, kind: 'owner_receipt',
+        receiptId, label: 'Samtale med PodVoice', scope: 'conversation_answer'}]},
+      provenance: {kind: 'ai_explanation'}, sessionId: 'r0:1'};
+    const history = {schema: 'podview.answer-history.v1' as const, roomId: 'kokken', bootId: 'boot', revision: 1,
+      removalRevision: 0, receiptIds: [receiptId], items: [row]};
+    const read = readAnswers({ok: true, history});
+    if (!read.ok) throw Error(read.error);
+    expect(read.answers.map(answer => [answer.kind, answer.historical, answer.sessionId])).toEqual([
+      ['concise', true, 'r0:1'],
+    ]);
+    const answer = read.answers[0];
+    if (!answer) throw Error('no answer');
+    render(<AnswerCard connected answer={answer} />);
+    expect(screen.getByText('Den er kvart over tolv.')).toBeTruthy();
+    expect(screen.getByText(/Hvad er klokken\?/)).toBeTruthy();
   });
 
   it('states follow the wall page’s history copy', () => {

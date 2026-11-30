@@ -1,3 +1,11 @@
+## 2.1.82
+
+- Svar (integrationen PodVoice 0.1.69):
+  - Et svarkort, PodVoice viste under en samtale, forsvandt fra Svar igen. Når Live søgte flere gange for samme spørgsmål, blev kortet gemt under den første søgning og opdateret under den næste; den opdatering blev afvist, og derefter blev ingen svar gemt, før add-on'et genstartede. Kortene fandtes kun i hukommelsen og forsvandt ved næste genstart eller installation. Nu gemmes opdateringen under kortets første tur, og en afvist gemning skrives i loggen.
+  - En genstart eller installation af add-on'et sletter ikke længere den seneste samtales gemte svarkort.
+  - Hver afsluttet samtale med rummets Voice PE står nu i Svar, nyeste først. Et svar, der kun blev sagt, bliver et enkelt tekstkort med spørgsmålet og svaret. Teksten læses fra samtalehistorikken, som add-on'et allerede gemmer, mens ordene kommer, så en genstart mister ingen afsluttet tur. Den igangværende turs svar kommer på listen, når turen er afsluttet.
+  - Svar uden indhold siger nu »Ingen svar endnu«.
+
 ## 2.1.80
 
 - PodView (integrationen PodVoice 0.1.67), vægskærmens frys:

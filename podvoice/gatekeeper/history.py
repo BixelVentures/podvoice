@@ -97,6 +97,9 @@ class History:
         self._io_lock = threading.RLock()
         self.visual_revision = 0
         self.visual_saved = True
+        # Moves on every write in this process, so readers can cache what they derive from the file.
+        self.revision = 0
+        self._read_cache: tuple[int, list[str]] | None = None
 
     def _visual_records(self) -> list[dict]:
         return self._partition_visual(self._lines())[0]
@@ -180,6 +183,7 @@ class History:
                 os.fsync(stream.fileno())
             os.replace(temporary, self._path)
             temporary = None
+            self.revision += 1
             directory = os.open(self._path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(directory)
@@ -339,6 +343,7 @@ class History:
         except OSError as e:
             _LOG.warning("history append failed: %s", e)
             return
+        self.revision += 1
         self._since_trim += 1
         if self._since_trim >= _TRIM_EVERY:
             self._trim()
@@ -356,7 +361,14 @@ class History:
 
     # ------------------------------------------------------------------ read
     def _lines(self) -> list[str]:
-        return self._storage_lines() or []
+        # One file read per write: Svar's cards and its text answers read the same capture (slow eMMC).
+        if self._read_cache is not None and self._read_cache[0] == self.revision:
+            return self._read_cache[1]
+        lines = self._storage_lines()
+        if lines is None:
+            return []
+        self._read_cache = (self.revision, lines)
+        return lines
 
     def _storage_lines(self) -> list[str] | None:
         try:

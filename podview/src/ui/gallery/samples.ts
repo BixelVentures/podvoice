@@ -65,6 +65,6 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
   },
   svar: {
     seneste: {prim: 'Atlético 1–2 Barcelona', ctx: 'Resultat · 11.32'},
-    tom: {prim: 'Intet at vise endnu', ctx: 'Ingen visuelle svar endnu'},
+    tom: {prim: 'Intet at vise endnu', ctx: 'Ingen svar endnu'},
   },
 };
