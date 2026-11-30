@@ -1,6 +1,6 @@
-## 2.1.87
+## 2.1.89
 
-- PodView, Find musik (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.74.
+- PodView, Find musik (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.76.
   - Rækkefølgen er nu: Søg, Mest spillet, Til [tid på dagen], For dig, Fortsæt med at lytte, Stemning, Humør og Jeres playlister. Alle hylder har én undertitel i samme stil.
   - Søgningen viser blandede resultater som Spotify: et topresultat og fire sange, derefter playlister, albums og kunstnere (én Spotify-søgning). Krydset i søgefeltet (»Ryd søgning«) eller Escape rydder søgningen og viser hylderne igen.
   - De seks felter øverst hedder »Mest spillet« (»Fra jeres Spotify«): de sidst spillede playlister, albums og kunstnere fra Spotify, fyldt op med de mest spillede kunstnere de sidste cirka fire uger. Ingen AI.
