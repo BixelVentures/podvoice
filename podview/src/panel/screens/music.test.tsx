@@ -9,7 +9,7 @@ import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
-import {consumeDestination, DESTINATION_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
+import {chooseDestination, consumeDestination, SELECTED_IDLE_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
@@ -601,6 +601,41 @@ describe('Musik on the HA panel', () => {
     });
   });
 
+  it('Radio started on another room\'s speaker shows in the player, with that room, and Stop stops it there', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      chooseDestination('media_player.stue');
+      useNav.getState().push('radio');
+    });
+    const radio = within(mounted('#radio-view'));
+    await waitFor(() => {
+      const button = radio.getByRole<HTMLButtonElement>('button', {name: 'P3 · Afspil på Stue'});
+      expect(button.disabled).toBe(false);
+      expect(getComputedStyle(button.closest<HTMLElement>('[data-screen]') ?? button).pointerEvents).not.toBe('none');
+    });
+    act(() => {
+      radio.getByRole('button', {name: 'P3 · Afspil på Stue'}).click();
+    });
+    await waitFor(() => {
+      expect(called('radio_command').map(call => call.data)).toEqual([{action: 'start', station_id: 'p3',
+        target_id: 'living'}]);
+      expect(fake.hass.states['media_player.stue']?.attributes.podconnect_source).toBe('radio');
+    });
+    // Nothing plays in the wall's room; the player shows the radio where it plays (owner, 30 Nov).
+    const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    await waitFor(() => {
+      expect(player.getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+      expect(player.getByText('Direkte radio')).toBeTruthy();
+      expect(player.getByRole('button', {name: 'Stop'})).toBeTruthy();
+    });
+    await user.click(player.getByRole('button', {name: 'Stop'}));
+    await waitFor(() => {
+      expect(fake.hass.states['media_player.stue']?.state).toBe('idle');
+    });
+    expect(called('radio_command').map(call => call.data.action)).toEqual(['start', 'stop']);
+  });
+
   it('Radio: a tap on the station that plays is nothing (no restart)', async () => {
     mount();
     act(() => {
@@ -712,9 +747,9 @@ describe('the speaker picker’s lifecycle', () => {
     expect(START_KEY).toBe('music:start');
   });
 
-  // Function review 30 Nov §3.2: a choice for another room never lingers. One start spends it, it expires after
-  // 60 s, and a choice made during a warm-up that never ends is dropped.
-  it('»Afspil på« while nothing plays: one start spends the choice, and it expires after 60 s', () => {
+  // Owner rule 6 (13 Nov, restated 30 Nov): the player owns the speaker choice. A start never spends it; the player
+  // keeps the chosen speaker until another is chosen (RoomPlayer gives it back to the wall's room after 10 quiet min).
+  it('»Afspil på«: the chosen speaker stays the player’s after a start, and a warm-up choice is dropped after 30 s', () => {
     vi.useFakeTimers();
     try {
       const picker = speakerPicker(commands, {move: () => undefined} as never);
@@ -723,13 +758,11 @@ describe('the speaker picker’s lifecycle', () => {
       expect(picker.choose('media_player.frida', context)).toBe('destination');
       expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
       consumeDestination();
-      expect(useSpeakers.getState().nextDestination).toBeNull();
-      picker.choose('media_player.frida', context);
-      vi.advanceTimersByTime(DESTINATION_MS + 1);
-      expect(useSpeakers.getState().nextDestination).toBeNull();
+      vi.advanceTimersByTime(SELECTED_IDLE_MS + 1);
+      expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
       // A warm-up that never ends: the queued choice is dropped after 30 s, never made later.
       const warming = {...context, entity: null, lastKnownActive: true, now: 1000};
-      expect(picker.choose('media_player.frida', warming)).toBe('queued');
+      expect(picker.choose('media_player.b', warming)).toBe('queued');
       expect(picker.runQueued({...warming, now: 1000 + QUEUED_MS + 1})).toBeNull();
       expect(useSpeakers.getState().queued).toBeNull();
     } finally {
@@ -1391,7 +1424,39 @@ describe('starts that wait, confirm or fail', () => {
     expect(speakers.getByRole<HTMLButtonElement>('button', {name: 'Køkkenalrum · Spiller nu'}).disabled).toBe(false);
   });
 
-  it('a failed start: the player and the tapped shelf say so, the destination resets, and the row offers Prøv igen',
+  // Green, 30 Nov (the owner): chose Frida's speaker, played music, the player fell back to Køkkenalrum, popped back,
+  // and the song vanished at pause. The player keeps the chosen speaker and shows it playing and paused.
+  it('the chosen speaker stays the player’s: its music shows while it plays and after a pause', async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    const {sheet, speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
+    await waitFor(() => {
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:4fbvXwMTXPWaFyaMWUm9CR', podconnect_source: 'spotify',
+        podconnect_account: 'own'});
+    });
+    await waitFor(() => {
+      expect(player().getByText('Holocene')).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {});
+    });
+    await waitFor(() => {
+      expect(player().getByText('Holocene')).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Afspil'})).toBeTruthy();
+    });
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+  });
+
+  it('a failed start: the player and the tapped shelf say so, the chosen speaker stays, and the row offers Prøv igen',
     async () => {
     const user = userEvent.setup();
     mount();
@@ -1411,14 +1476,14 @@ describe('starts that wait, confirm or fail', () => {
     });
     // The shelf that was tapped says it too; nothing else on the page does.
     expect(find.getAllByText('Kunne ikke starte på Stue')).toHaveLength(1);
-    // The next start goes to the screen's room's speaker again; nothing spins and nothing is locked.
-    expect(useSpeakers.getState().nextDestination).toBeNull();
+    // The chosen speaker stays the player's (owner rule 6: the last tap wins); nothing spins and nothing is locked.
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
     expect(useSpeakers.getState().pending).toBeNull();
-    expect(find.getByText('Næste afspilning: Køkkenalrum')).toBeTruthy();
+    expect(find.getByText('Næste afspilning: Stue')).toBeTruthy();
     expect(document.querySelector('[data-busy="true"], [aria-busy="true"]')).toBeNull();
     // Stue's row says what happened and can be tried again.
     const again = await openSheet(user);
-    const stue = again.speakers.getByRole<HTMLButtonElement>('button', {name: 'Stue'});
+    const stue = again.speakers.getByRole<HTMLButtonElement>('button', {name: /^Stue/});
     expect(stue.textContent).toContain('Kunne ikke starte · Prøv igen');
     expect(stue.disabled).toBe(false);
   });
