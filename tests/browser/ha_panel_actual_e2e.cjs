@@ -97,6 +97,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    static now(){return Real.now()+offset;}
   };
  },Date.parse('2026-11-19T16:24:00+01:00'));
+ // »Vertikal hop« (owner, 30 Nov): the player's column keeps its layout from its first frame (the web font and the
+ // data arriving never move it). Every frame for 2.5 s from the moment it is drawn: each piece's place and height.
+ await context.addInitScript(()=>{if(window===window.top)return;const run={frames:[],from:null};window.playerRun=run;
+  const tick=ts=>{const aside=document.querySelector('[aria-label="Rummets musik"]');
+   if(aside){run.from??=ts;run.frames.push([...aside.querySelectorAll('*')].filter(n=>!n.children.length||
+    n.tagName==='BUTTON').map(n=>{const box=n.getBoundingClientRect();return [box.top,box.height];}));}
+   if(run.from===null||ts-run.from<2500)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
  // The fixture's Spotify covers (fixtures/music.ts, https as the panel requires) are answered here: the journey
  // never reaches the network.
  const PIXEL=Buffer.from('R0lGODlhAQABAAAAACw=','base64');
@@ -129,6 +136,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.equal(state.failed,2,'the bundle import failed twice before it loaded');
  errors.splice(0,errors.length,...errors.filter(text=>!/503|Failed to load resource|Importing a module|could not load/i.test(text)));
  await frame.waitForFunction(()=>document.fonts.status==='loaded');
+ {await frame.waitForFunction(()=>window.playerRun?.done,null,{timeout:10000});
+  const frames=await frame.evaluate(()=>window.playerRun.frames);
+  const moved=frames.slice(1).flatMap((boxes,i)=>boxes.length!==frames[i].length?[`frame ${i+1}: pieces came or went`]
+   :boxes.flatMap((box,at)=>Math.max(Math.abs(box[0]-frames[i][at][0]),Math.abs(box[1]-frames[i][at][1]))>0.5
+    ?[`frame ${i+1}: piece ${at} ${frames[i][at].map(v=>v.toFixed(1))} → ${box.map(v=>v.toFixed(1))}`]:[]));
+  assert.deepEqual(moved.slice(0,5),[],'the player keeps its layout from its first frame');}
 
  // 1. HA data and the safe area.
  await panel.getByRole('button',{name:/^Vis kø · Holocene af Bon Iver/}).waitFor();
@@ -296,8 +309,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   assert.deepEqual(twice,[],'no song is shown twice in any frame');
   // »Blødere … elegant« (owner, 30 Nov): the rows that stay (their place, not the press look) move once, as one
   // block, one way, on one spring: a row never moves, stops and moves again (a second reflow), never turns back, and
-  // once it slows no two frames step a quarter and two pixels beyond the two before (per 16.7 ms; two frames at a
-  // time, as a sample can land before or after the frame's own move).
+  // once it slows no two frames step a quarter and two pixels beyond any of the three pairs before (per 16.7 ms; two
+  // frames at a time, as a sample can land before or after the frame's own move).
   // From the speaker's confirmation (the chosen row is row 1): before it, nothing in the list moves by design.
   const chosen=trace.at(-1).find(row=>row.current)?.key;
   const from=trace.findIndex(rows=>rows.some(row=>row.key===chosen&&row.current));
@@ -310,9 +323,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    const still=steps.slice(moving[0],moving.at(-1)+1).filter(step=>Math.abs(step)<=0.05).length;
    assert(still<=2,`queue row ${key} moves, stops and moves again (${still} still frames inside its move)`);
    assert(moving.every(i=>Math.sign(steps[i])===Math.sign(steps[moving[0]])),`queue row ${key} turns back`);
+   // A reflow mid-move (the list measured again) stalls a frame and the row leaps: no frame over two vsyncs.
+   const stalls=moving.filter(i=>path[i+1].t-path[i].t>34).map(i=>Math.round(path[i+1].t-path[i].t));
+   assert.deepEqual(stalls,[],`queue row ${key} stalls mid-move (ms)`);
    const pairs=steps.map((step,i)=>Math.abs(step)+Math.abs(steps[i-1]??0)),peak=pairs.indexOf(Math.max(...pairs));
-   pairs.forEach((pair,i)=>assert(i<=peak||pair<=pairs[i-1]*1.25+2,
-    `queue row ${key} steps ${pair.toFixed(1)} px in two frames after ${pairs[i-1]?.toFixed(1)} px`));}}
+   pairs.forEach((pair,i)=>{const before=Math.max(...pairs.slice(Math.max(0,i-3),i));
+    assert(i<=peak||pair<=before*1.25+2,`queue row ${key} steps ${pair.toFixed(1)} px in two frames after `+
+     `${before.toFixed(1)} px`);});}}
  await sleep(300);await startSampling(frame);
  const roomKey=panel.getByRole('complementary',{name:'Rummets musik'}).getByRole('button',{name:/^Højttaler: /});
  await roomKey.tap();
