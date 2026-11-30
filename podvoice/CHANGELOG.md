@@ -1,3 +1,9 @@
+## 2.1.88
+
+- PodView, Svar: hvert visuelt svarkort er 736 bredt og præcis så højt som sit indhold; flere svar i samme samtale står under hinanden med fast afstand, og kolonnen ruller, når de fylder mere end skærmen. »Tidligere svar« er én linje pr. samtale: titlen, »· 3« når samtalen har flere svar, og tidspunktet (»I dag 14.05«, »I går«, »12. nov.«).
+- PodView, Hjem: widgetternes hoved har ingen pil (›) længere. Opskrift-widgettens trin står som en tynd bjælke på linjen »Trin 2 af 5« i stedet for klemt ind under billedet.
+- PodView, Afspiller: køen har ingen linje »21 numre · Køkkenalrum« over sig; overskriften »Kø« og »Find musik« står. Linjen vises kun, når køen mangler eller kommer senere. Integrationen er PodVoice 0.1.75.
+
 ## 2.1.86
 
 - PodView, køen (Afspiller):

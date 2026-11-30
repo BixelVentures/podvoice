@@ -576,7 +576,7 @@ export function MusicScreen() {
     <section id="music-view" className="flex h-full min-h-0 flex-1 flex-col" aria-labelledby="music-title">
       <ScreenHeading id="music-title" title="Afspiller"
         line={current ? `Kø · ${name}` : 'Ingen højttaler i rummet'} />
-      {current ? <Queue entityId={current} room={name} /> : null}
+      {current ? <Queue entityId={current} /> : null}
     </section>
   );
 }

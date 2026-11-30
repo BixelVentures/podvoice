@@ -123,7 +123,8 @@ describe('Musik on the HA panel', () => {
     mount();
     const view = await openMusic(user);
     expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love · Bon Iver/})).toBeTruthy();
-    expect(view.getByText('5 numre · Køkkenalrum')).toBeTruthy();
+    // The heading has no »5 numre · Køkkenalrum« line (owner, 30 Nov): it says only why rows are missing.
+    expect(document.querySelector('#queue-meta')?.textContent).toBe('');
     // Row 1 is the current song: bold dark ink and the three bars (no coral), not a separate card.
     const current = view.getByRole('button', {name: /Spiller nu: Holocene · Bon Iver · Sæt på pause/});
     expect(current.getAttribute('aria-current')).toBe('true');

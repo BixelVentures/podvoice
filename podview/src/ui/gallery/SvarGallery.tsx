@@ -1,6 +1,6 @@
 // The Svar pieces of the kit gallery, with the design canvas's own sample content (A-SvarKort, SvarK-*, A-Svar's
-// forms, Kit-SvarKnap): each board's card and »I dag« at the stage's own size (1132 × 696, the space under the
-// topbar), so it lies next to the canvas board's crop; and the Svar key's seven states in the topbar.
+// forms, Kit-SvarKnap): each board's card and »Tidligere svar« at the stage's own size (1132 × 696, the space under
+// the topbar), so it lies next to the canvas board's crop; and the Svar key's seven states in the topbar.
 import {useState} from 'react';
 import {Notice} from '../Notice';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
@@ -42,16 +42,16 @@ const POOL: Mini[] = [
 ];
 const TIMES = ['09.10', '08.30', '07.45', '07.20', '06.55'];
 
-// A row is white whatever the answer's domain (owner, 27 Nov): the tone stays the card's.
-const row = ({id, icon, kind, title, question}: Mini) => ({id, icon, kind, title, question});
+// A row is one line (owner, 30 Nov): the conversation's title, what was asked.
+const row = ({id, question}: Mini) => ({id, title: question});
 
 function Today({current, newer = false}: {current: Mini; newer?: boolean}) {
   const rest = POOL.filter(item => item.id !== current.id).slice(0, 3);
   return (
-    <SvarToday title="I dag" newer={newer ? '1 nyt svar' : null} onNewer={noop}>
-      <SvarMini {...row(current)} time="11.32" current onPress={noop} />
+    <SvarToday title="Tidligere svar" newer={newer ? '1 nyt svar' : null} onNewer={noop}>
+      <SvarMini {...row(current)} time="I dag 11.32" count={2} current onPress={noop} />
       {rest.map(item => <SvarMini key={item.id} {...row(item)}
-        time={TIMES[POOL.indexOf(item)] ?? ''} current={false} onPress={noop} />)}
+        time={`I dag ${TIMES[POOL.indexOf(item)] ?? ''}`} current={false} onPress={noop} />)}
     </SvarToday>
   );
 }
@@ -92,7 +92,7 @@ function Checklist() {
   );
 }
 
-// Each canvas board: its card and its »I dag« beside it.
+// Each canvas board: its card and its »Tidligere svar« beside it.
 const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolean}[] = [
   {name: 'sport', mini: SPORT, card: (
     <SvarCard {...head(SPORT)} time="11.32">{score()}</SvarCard>
@@ -234,12 +234,12 @@ export function SvarGallery() {
       </section>
       <section aria-label="Svarkort" className="flex flex-col gap-6" data-gallery-kind="svarkort">
         {BOARDS.map(({name, mini, card, newer}) => (
-          <div key={name} className="flex h-[696px] w-[1132px] gap-4" data-gallery={`svarkort-${name}`}>
+          <div key={name} className="flex h-[696px] w-[1132px] items-start gap-6" data-gallery={`svarkort-${name}`}>
             {card}
             <Today current={mini} {...(newer ? {newer} : {})} />
           </div>
         ))}
-        <div className="flex h-[696px] w-[1132px] gap-4" data-gallery="svarkort-tom">
+        <div className="flex h-[696px] w-[1132px] items-start gap-6" data-gallery="svarkort-tom">
           <SvarCard className="h-[458px] w-[736px] bg-pv-surface" icon="answer" kind="Tidligere svar" time=""
             title="Ingen svar endnu">
             <p className="max-w-[520px] text-[17px] leading-6 text-pv-ink-3">

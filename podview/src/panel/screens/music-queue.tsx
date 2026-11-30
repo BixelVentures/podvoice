@@ -80,7 +80,7 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 // confirms does the list move: the chosen row itself moves up into slot 1 (one shared layout id per track), the rows
 // above it leave, and the numbers stay as they were until they are gone (no row is ever numbered twice). A tap on
 // row 1 pauses or resumes. Radio and nothing playing have no queue.
-export function Queue({entityId, room}: {entityId: string; room: string}) {
+export function Queue({entityId}: {entityId: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
   const {entity, readable, data, isError, isFetching} = useQueueRead(entityId, true);
   const reduced = useReducedMotion() ?? false;
@@ -119,7 +119,6 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const items = at >= 0 ? rows.slice(at + 1) : rows;
   const itemKeys = at >= 0 ? keys.slice(at + 1) : keys;
   const starting = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as string) : null;
-  const count = items.length + 1;
   const later = gaveUp && data?.wait === 'rate_limited';
   const reason = !entity ? '' : other ? OTHER_ACCOUNT : !active ? QUEUE_NONE_TEXT
     : radio ? 'Radio har ingen kø' : later ? '' : gaveUp ? QUEUE_FAILED_TEXT
@@ -130,8 +129,8 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
   const failedRow = wish && (wish.phase === 'rejected' || wish.phase === 'unknown' || wish.phase === 'not_sent')
     ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT : 'Kunne ikke afspilles'} : null;
   const pending = transient && data?.status === 'pending';
-  const meta = reason || (pending ? QUEUE_PENDING_TEXT : '') || (later ? QUEUE_LATER_TEXT : '') ||
-    (data && !transient ? `${String(count)} ${count === 1 ? 'nummer' : 'numre'} · ${room}` : room);
+  // The heading's line says only why the rows are missing or late (owner, 30 Nov: no »21 numre · Køkkenalrum«).
+  const meta = reason || (pending ? QUEUE_PENDING_TEXT : '') || (later ? QUEUE_LATER_TEXT : '');
   const title = text(entity?.attributes.media_title), artist = text(entity?.attributes.media_artist);
   const cover = text(entity?.attributes.entity_picture);
   const showCurrent = !!entity && active && !radio && !!title;
