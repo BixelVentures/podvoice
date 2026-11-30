@@ -12,7 +12,7 @@
 // notice »Kunne ikke starte på …«, and the next start goes to the screen's room's speaker).
 import {useEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {commands, wishStands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
   skipKey, volumeKey, wishedPlay} from '../../lib/ha/media';
@@ -241,7 +241,8 @@ function useControls(entityId: string | null) {
   // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
   const playing = enginePlaying(wished ?? model?.state);
   const progress = useProgress(lastKnown ? null : entity, playing);
-  const shownVolume = pending(volume) ? (volume?.value as number) : model?.volume ?? null;
+  // A volume wish stands until HA shows the truth, also after a timeout (K4); a refusal glides the knob back.
+  const shownVolume = wishStands(volume) ? (volume?.value as number) : model?.volume ?? null;
   const muted = pending(mute) ? mute?.value === true
     : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model, remembered);
   return {entity, model, lastKnown, play, skip, volume, mute, seek, playing, progress, shownVolume, muted};

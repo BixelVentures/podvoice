@@ -1,8 +1,10 @@
 import {describe, expect, it} from 'vitest';
 import type {Room} from './catalog';
+import type {Wish} from './commands';
 import {entity} from './ha-fixture';
 import type {HassEntityState} from './hass';
 import {roomFact, roomLights} from './light-rooms';
+import {powerKey} from './lights';
 
 // Køkkenalrum on Green: two lamps and Hue's room group (light.kokkenalrum_kokkenalrum). Each test has its own ids:
 // a group seen once stays a group for the page (light-rooms.ts).
@@ -37,5 +39,26 @@ describe('Hjem\'s Lys fact while the Hue group is not known', () => {
     const own = roomLights(room, id => byId.get(id) ?? null, () => undefined, {own: true, detail: false});
     expect(own.resolved).toBe(false);
     expect(roomFact(own, [])).toBe('');
+  });
+});
+
+// K4 (review-interaction §4.3): a lamp's wish stands after a timeout (unknown, then kept) until HA shows the truth;
+// only a refused or unsent tap shows HA's own state again at once.
+describe('a lamp\'s wish after a timeout', () => {
+  const off = entity('light.k4_lampe', 'off', {friendly_name: 'Lampe', brightness: null}, 0);
+  const room: Room = {id: 'k4', name: 'K4', players: [], lights: ['light.k4_lampe']};
+  const shown = (phase: Wish['phase']) => {
+    const wish: Wish = {key: powerKey('light.k4_lampe'), entityId: 'light.k4_lampe', value: true, phase, seq: 1,
+      reason: '', answeredAt: 0, sentAt: 0};
+    return roomLights(room, id => (id === off.entity_id ? off : null), key => (key === wish.key ? wish : undefined),
+      {own: true}).lamps[0]?.on;
+  };
+
+  it('shows the wished »on« while sending, after a timeout and while kept; HA\'s »off« after a refusal', () => {
+    expect(shown('sending')).toBe(true);
+    expect(shown('unknown')).toBe(true);
+    expect(shown('kept')).toBe(true);
+    expect(shown('rejected')).toBe(false);
+    expect(shown('not_sent')).toBe(false);
   });
 });

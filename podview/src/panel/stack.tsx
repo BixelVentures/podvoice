@@ -26,7 +26,7 @@ import type {ReactNode} from 'react';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {Shown} from '../lib/motion/shown';
-import {TRANSITION} from '../lib/motion/tokens';
+import {DUR, EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {useNav} from './nav';
 import type {ScreenId} from './nav';
@@ -50,9 +50,9 @@ const SETTLE = 8;
 // Hjem behind a widget that grows: the other widgets recede to .1 and .98.
 export const RECEDE_OPACITY = 0.1;
 export const RECEDE_SCALE = 0.98;
-// The spring rests when `p` is within .3 % of its target and all but still: by ~0.5 s, with the last step under
-// 2 px of the surface (and invisible on a screen that is then opaque over it).
-const REST = {restDelta: 0.003, restSpeed: 0.1};
+// The spring rests when `p` is within .05 % of its target and still (review-ui §16): the last step it snaps to the
+// target is a fraction of a pixel of the surface, never a visible jump at the arrival.
+const REST = {restDelta: 0.0005, restSpeed: 0.02};
 // The longest a screen's first frame waits for its pictures to be decoded.
 const DECODE_MS = 150;
 
@@ -158,8 +158,15 @@ function hideWidget(widget: HTMLElement) {
   widget.style.opacity = '0';
   hidden.add(widget);
 }
-function showWidgets() {
-  for (const widget of hidden) widget.style.opacity = '';
+// `fade`: Hjem comes back by a cross-fade, so the widget fades into its place (opacity only, on the compositor)
+// instead of popping in midway; after a shrink the surface landed on it, so it shows at once.
+function showWidgets(fade = false) {
+  for (const widget of hidden) {
+    widget.style.opacity = '';
+    if (fade && typeof widget.animate === 'function') {
+      widget.animate([{opacity: 0}, {opacity: 1}], {duration: DUR.quick, easing: EASE.out});
+    }
+  }
   hidden.clear();
 }
 
@@ -351,7 +358,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       state.morph = null;
     };
     // Hjem coming back by a cross-fade shows its widgets whole.
-    if (id === 'home' && target === 1 && !state.grow) showWidgets();
+    if (id === 'home' && target === 1 && !state.grow) showWidgets(true);
     // The upper screen of a grow builds its surface now, at the widget (nothing changes on screen).
     if (state.grow && upper && !state.morph && p.get() !== target) {
       const hjem = layers.get('home');

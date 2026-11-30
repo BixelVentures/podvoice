@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createQueryClient} from '../query/client';
-import {CONTRADICT_MS, createCommandStore, NOTICE_MS, WISH_TIMEOUT_MS} from './commands';
+import {CONTRADICT_MS, createCommandStore, KEPT_MS, NOTICE_MS, WISH_TIMEOUT_MS, wishBusy, wishStands} from './commands';
 import {createFakeHass} from './ha-fixture';
 import {lightCommands, powerKey} from './lights';
 import {mediaCommands, playKey, skipKey, volumeKey, volumeTolerance} from './media';
@@ -51,16 +51,43 @@ describe('HA command lifecycle', () => {
     expect(fake.hass.states['media_player.kokkenalrum']?.attributes.volume_level).toBe(0.6);
   });
 
-  it('turns an unconfirmed wish into an honest unknown and never resends it', async () => {
+  // K4 (review-interaction §4.3): a timeout is an honest »unknown«, never a rollback. The control keeps the wish
+  // (not busy) after the notice too, until HA shows anything new for the entity; nothing is resent.
+  it('turns an unconfirmed wish into an honest unknown that keeps the wish, and never resends it', async () => {
     const {fake, store} = setup();
+    const key = powerKey('light.kokken_o');
     fake.mode = 'silent';
     lightCommands(store).power('light.kokken_o', true);
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
-    expect(store.store.getState().wishes[powerKey('light.kokken_o')]?.phase).toBe('unknown');
+    expect(store.store.getState().wishes[key]?.phase).toBe('unknown');
+    expect(wishStands(store.store.getState().wishes[key])).toBe(true);
+    expect(wishBusy(store.store.getState().wishes[key])).toBe(false);
     expect(fake.calls).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(NOTICE_MS);
-    expect(store.store.getState().wishes[powerKey('light.kokken_o')]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(NOTICE_MS + 500);
+    // 6.5 s and more without a word from HA: the wished value still stands, without the notice.
+    expect(store.store.getState().wishes[key]).toMatchObject({phase: 'kept', value: true});
+    expect(wishStands(store.store.getState().wishes[key])).toBe(true);
     expect(fake.calls).toHaveLength(1);
+    // HA shows the lamp (still off, written after the tap): now the truth is shown.
+    fake.patch('light.kokken_o', 'off', {});
+    expect(store.store.getState().wishes[key]).toBeUndefined();
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it('K4: a kept wish HA never answers for ends after KEPT_MS; a refusal rolls back at once', async () => {
+    const {fake, store} = setup();
+    const key = powerKey('light.kokken_o');
+    fake.mode = 'silent';
+    lightCommands(store).power('light.kokken_o', true);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + KEPT_MS - 100);
+    expect(store.store.getState().wishes[key]?.phase).toBe('kept');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.store.getState().wishes[key]).toBeUndefined();
+    fake.mode = 'refuse';
+    lightCommands(store).power('light.kokken_o', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.store.getState().wishes[key]?.phase).toBe('rejected');
+    expect(wishStands(store.store.getState().wishes[key])).toBe(false);
   });
 
   it('shows HA refusal as rejected and lets the next tap through', async () => {

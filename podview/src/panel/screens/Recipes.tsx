@@ -45,6 +45,8 @@ export const RESET_TEXT = 'Afkrydsninger og antal nulstilles.';
 export const ALL_DONE = 'Alle trin er gjort';
 // The categories that stand in the segment beside »Alle«; any others are under »Flere«.
 const SEGMENT_CATEGORIES = 5;
+// Katalog ↔ Udforsk: the new view starts fading in this far (s) into the old one's 160 ms fade (an 80 ms overlap).
+const VIEW_OVERLAP_S = 0.08;
 
 // The catalogue as the screens need it: the recipes, the one in progress and its progress. The session of a recipe
 // the catalogue no longer has ends once the catalogue is read.
@@ -271,16 +273,20 @@ export function RecipesScreen() {
         <p className="m-0 max-w-[36ch] text-[17px] leading-normal text-pv-ink-3">{EMPTY_TEXT}</p>
       ) : null}
       {recipes.length ? (
-        // Katalog ↔ Udforsk: the view that leaves is gone at once and the new one fades in over the page, so the two
-        // never stand half-visible on top of each other (no double image).
-        <AnimatePresence initial={false} mode="wait">
-          <motion.div key={exploring ? 'udforsk' : 'katalog'} className="flex flex-col gap-5"
-            initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0, transition: {duration: 0}}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
-            {exploring ? <Explore recipes={recipes} active={active} steps={steps} />
-              : <Catalogue recipes={recipes} active={active} />}
-          </motion.div>
-        </AnimatePresence>
+        // Katalog ↔ Udforsk (review-ui §16): a cross-fade, never a cut. The view that leaves steps out of the flow at
+        // once (popLayout) and fades out where it stood over 160 ms; the new one takes its place and fades in from
+        // 80 ms, so the two overlap for 80 ms and never stand half-visible as a double image for long.
+        <div className="relative">
+          <AnimatePresence initial={false} mode="popLayout">
+            <motion.div key={exploring ? 'udforsk' : 'katalog'} className="flex flex-col gap-5"
+              initial={{opacity: 0}} animate={{opacity: 1}}
+              exit={{opacity: 0, transition: reduced ? TRANSITION.reduced : TRANSITION.fade}}
+              transition={reduced ? TRANSITION.reduced : {...TRANSITION.fade, delay: VIEW_OVERLAP_S}}>
+              {exploring ? <Explore recipes={recipes} active={active} steps={steps} />
+                : <Catalogue recipes={recipes} active={active} />}
+            </motion.div>
+          </AnimatePresence>
+        </div>
       ) : null}
       {exploring ? null : <RecipeUploads />}
     </section>

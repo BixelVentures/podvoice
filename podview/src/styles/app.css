@@ -81,11 +81,12 @@
   }
 }
 
-/* Tap versus scroll (ui/tap.ts, owner 27 Nov): inside a ScrollArea a press shows only after the finger has rested
-   100 ms (iOS's delayed content touches), and a move past the tap slop takes the press look away at once. These are
-   the base layer's important rules, so they win over the kit's `data-[pressed]` utilities. */
+/* Tap versus scroll (ui/tap.ts, owner 27 Nov): inside a ScrollArea that can scroll (data-pv-scrollable, written by
+   useScrollEdges) a press shows only after the finger has rested 100 ms (iOS's delayed content touches); everywhere
+   else (Hjem, a list that fits) it shows in the first frame. A move past the tap slop takes the press look away at
+   once. These are the base layer's important rules, so they win over the kit's `data-[pressed]` utilities. */
 @layer base {
-  [data-pv-scroll] [data-pressed] {
+  [data-pv-scrollable] [data-pressed] {
     transition-delay: 100ms !important;
   }
   [data-pv-moved][data-pressed],

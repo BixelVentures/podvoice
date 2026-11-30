@@ -13,13 +13,11 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
+import {foldMotion} from './fold';
 import {NoticeSlot} from './Notice';
 import type {ShownNotice} from './Notice';
 import {tapOnly} from './tap';
 import {cx, tv} from './tv';
-
-// The canvas's own ease for things that arrive from above (the Basen fold, the sticky line, the menu).
-const ARRIVE = [0.2, 0.9, 0.3, 1] as const;
 
 // ---- Status hero -------------------------------------------------------------------------------------------------
 
@@ -238,40 +236,33 @@ const drawerAction = tv({
   },
 });
 
-function arrive(reduced: boolean, distance: number) {
-  return {
-    initial: reduced ? {opacity: 0} : {opacity: 0, y: -distance},
-    animate: {opacity: 1, y: 0},
-    exit: {opacity: 0, transition: reduced ? TRANSITION.reduced : {duration: 0.22}},
-    transition: reduced ? TRANSITION.reduced : {type: 'tween' as const, duration: 0.28, ease: ARRIVE},
-  };
-}
-
 /** A-Robot's »Mere« fold under the hero: a group per kind (Rengøring, Basen), each a quiet label over its keys. It
- * arrives from above over 280 ms. */
+ * opens in place (foldMotion): what is under it follows. */
 export function ActionDrawer({id, groups, isOpen}: {id: string; groups: readonly MenuGroup[]; isOpen: boolean}) {
   const reduced = useReducedMotion() ?? false;
   return (
     <AnimatePresence initial={false}>
       {isOpen && groups.length ? (
-        <motion.div key="drawer" id={id} {...arrive(reduced, 12)} role="group" aria-label="Flere handlinger"
-          className="-mt-5 flex flex-col gap-3 rounded-[20px] bg-pv-surface p-4 font-pv shadow-pv-edge">
-          {groups.map((group, index) => (
-            <div key={group.id} className="flex flex-col gap-3" role="group" aria-label={group.title}>
-              {index ? <i className="block h-px bg-pv-ink/8" aria-hidden="true" /> : null}
-              <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
-              <div className="flex flex-wrap gap-2">
-                {group.actions.map(action => (
-                  <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
-                    isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
-                    className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
-                    {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
-                    {action.label}
-                  </AriaButton>
-                ))}
+        <motion.div key="drawer" id={id} {...foldMotion(reduced)} role="group" aria-label="Flere handlinger"
+          className="-mt-5">
+          <div className="flex flex-col gap-3 rounded-[20px] bg-pv-surface p-4 font-pv shadow-pv-edge">
+            {groups.map((group, index) => (
+              <div key={group.id} className="flex flex-col gap-3" role="group" aria-label={group.title}>
+                {index ? <i className="block h-px bg-pv-ink/8" aria-hidden="true" /> : null}
+                <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
+                <div className="flex flex-wrap gap-2">
+                  {group.actions.map(action => (
+                    <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
+                      isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
+                      className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
+                      {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
+                      {action.label}
+                    </AriaButton>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </motion.div>
       ) : null}
     </AnimatePresence>
@@ -285,22 +276,24 @@ export function ActionMenu({id, groups, isOpen, className}: {id: string; groups:
   return (
     <AnimatePresence initial={false}>
       {isOpen && groups.length ? (
-        <motion.div key="menu" id={id} {...arrive(reduced, 8)} role="group" aria-label="Flere handlinger"
-          className={cx('flex w-[352px] flex-col gap-2 rounded-[20px] bg-pv-surface p-4 font-pv',
-            'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55),inset_0_0_0_1px_rgba(23,23,26,.08)]', className)}>
-          {groups.map(group => (
-            <div key={group.id} className="flex flex-col gap-2" role="group" aria-label={group.title}>
-              <span className="px-1 pt-1.5 text-[15px] font-bold text-pv-ink-3">{group.title}</span>
-              {group.actions.map(action => (
-                <Button key={action.id} size={44} variant={action.tone === 'fare' ? 'fare' : 'sekundaer'}
-                  className={cx('w-full', action.tone === 'amber' && 'bg-pv-notice-action text-pv-notice-action-ink')}
-                  isDisabled={action.isDisabled ?? false} busy={action.busy ?? false} data-action-id={action.id}
-                  onPress={action.onPress}>
-                  {action.label}
-                </Button>
-              ))}
-            </div>
-          ))}
+        <motion.div key="menu" id={id} {...foldMotion(reduced)} role="group" aria-label="Flere handlinger"
+          className={cx('w-[352px]', className)}>
+          <div className={cx('flex flex-col gap-2 rounded-[20px] bg-pv-surface p-4 font-pv',
+            'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55),inset_0_0_0_1px_rgba(23,23,26,.08)]')}>
+            {groups.map(group => (
+              <div key={group.id} className="flex flex-col gap-2" role="group" aria-label={group.title}>
+                <span className="px-1 pt-1.5 text-[15px] font-bold text-pv-ink-3">{group.title}</span>
+                {group.actions.map(action => (
+                  <Button key={action.id} size={44} variant={action.tone === 'fare' ? 'fare' : 'sekundaer'}
+                    className={cx('w-full', action.tone === 'amber' && 'bg-pv-notice-action text-pv-notice-action-ink')}
+                    isDisabled={action.isDisabled ?? false} busy={action.busy ?? false} data-action-id={action.id}
+                    onPress={action.onPress}>
+                    {action.label}
+                  </Button>
+                ))}
+              </div>
+            ))}
+          </div>
         </motion.div>
       ) : null}
     </AnimatePresence>

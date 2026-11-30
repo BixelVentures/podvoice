@@ -11,6 +11,7 @@ import {useCallback, useId} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
+import {foldMotion} from './fold';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
 import {assignRef, ScrollArea} from './ScrollArea';
@@ -128,21 +129,28 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       </header>
       <AnimatePresence initial={false}>
         {followUps.map(item => (
-          <motion.div key={item.id} data-follow-up=""
-            className="relative mt-6 flex flex-none flex-col gap-2 border-b border-[rgba(23,23,26,.12)] pb-6"
-            initial={reduced ? {opacity: 0} : {opacity: 0, y: 12}} animate={{opacity: 1, y: 0}}
-            transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
-            <span className="text-[15px] font-semibold text-pv-ink-2">
-              {`»${item.question}« `}
-              <time className="font-pv-mono font-medium text-pv-ink-3">{item.time}</time>
-            </span>
-            <span className="text-[32px] leading-9 font-extrabold tracking-[-0.025em] wrap-break-word">
-              {item.answer}
-            </span>
+          // A follow-up grows the card in place (A-SvarKort: »opfølgning … i SAMME kort«): its height opens from 0,
+          // so the title and the media under it glide down instead of jumping.
+          <motion.div key={item.id} data-follow-up="" className="relative flex-none" {...foldMotion(reduced)}>
+            <div className="flex flex-col gap-2 border-b border-[rgba(23,23,26,.12)] pt-6 pb-6">
+              <span className="text-[15px] font-semibold text-pv-ink-2">
+                {`»${item.question}« `}
+                <time className="font-pv-mono font-medium text-pv-ink-3">{item.time}</time>
+              </span>
+              <span className="text-[32px] leading-9 font-extrabold tracking-[-0.025em] wrap-break-word">
+                {item.answer}
+              </span>
+            </div>
           </motion.div>
         ))}
       </AnimatePresence>
-      {notice ? <div className="relative mt-6 flex-none">{notice}</div> : null}
+      <AnimatePresence initial={false}>
+        {notice ? (
+          <motion.div key="notice" className="relative flex-none" {...foldMotion(reduced)}>
+            <div className="pt-6">{notice}</div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
       {building ? <Skeleton className="mt-6 h-12 w-[56%] flex-none rounded-xl" />
         : <motion.h2 className={cx('relative mt-6 max-w-[640px] flex-none wrap-break-word', titleSize)} {...rise(0.08)}>
           {title}</motion.h2>}

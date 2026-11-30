@@ -14,8 +14,21 @@ import {transport as appTransport} from './transport';
 
 // 'held': HA accepted the call and shows the wish (its own write), but the engine has not yet observed it after the
 // tap; the control shows the wish, without busy, until it does.
-export type WishPhase = 'sending' | 'awaiting' | 'held' | 'unknown' | 'rejected' | 'not_sent';
+// 'unknown' (a timeout) is never a rollback (K4, review-interaction §4.3): the control keeps showing the wish while
+// the notice says the outcome is unknown, and after the notice as 'kept' (no notice, no busy), until HA shows anything
+// new for the entity; only then is the truth shown. Only 'rejected' and 'not_sent' roll back, at once, with the
+// control's own spring (a switch's knob, a slider's glide).
+export type WishPhase = 'sending' | 'awaiting' | 'held' | 'unknown' | 'kept' | 'rejected' | 'not_sent';
 const NOTICES = new Set<WishPhase>(['unknown', 'rejected', 'not_sent']);
+// Ends as soon as HA shows anything new for the entity.
+const OPEN = new Set<WishPhase>([...NOTICES, 'kept']);
+const STANDS = new Set<WishPhase>(['sending', 'awaiting', 'held', 'unknown', 'kept']);
+
+/** The control shows this wish over HA's state (it is not refused, not unsent and not over). */
+export const wishStands = (wish: Wish | undefined): boolean => !!wish && STANDS.has(wish.phase);
+/** The wish is on its way (sent, not yet answered or shown): the control may say it is busy. */
+export const wishBusy = (wish: Wish | undefined): boolean =>
+  !!wish && (wish.phase === 'sending' || wish.phase === 'awaiting');
 
 export interface Wish {
   key: string;
@@ -69,6 +82,9 @@ function engineMark(entity: HassEntityState | null): string {
 export const WISH_TIMEOUT_MS = 6000;
 // A refused or unknown wish is shown this long, unless HA shows something new first.
 export const NOTICE_MS = 5000;
+// The longest a timed-out wish is kept on the control when HA never shows anything new for its entity: then the
+// truth as HA last showed it is all there is.
+export const KEPT_MS = 60_000;
 // How long a newer state that contradicts an observed wish must hold before it is shown (someone else's tap).
 export const CONTRADICT_MS = 3000;
 
@@ -126,10 +142,24 @@ export function createCommandStore(source: HaTransport = appTransport) {
     observers.delete(key);
     put({...wish, phase, reason}, key);
     clearTimer(key);
+    // A timeout on an entity keeps the wish after its notice, until HA shows something new (reconcile).
+    const keep = phase === 'unknown' && wish.entityId !== null;
     timers.set(
       key,
       setTimeout(() => {
-        if (current(key, id)) end(key);
+        if (!current(key, id)) return;
+        if (!keep) {
+          end(key);
+          return;
+        }
+        const now = store.getState().wishes[key];
+        if (now) put({...now, phase: 'kept'}, key);
+        timers.set(
+          key,
+          setTimeout(() => {
+            if (current(key, id)) end(key);
+          }, KEPT_MS - NOTICE_MS),
+        );
       }, NOTICE_MS),
     );
   };
@@ -161,8 +191,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const reconcile = (entity: HassEntityState | null, entityId: string) => {
     for (const wish of Object.values(store.getState().wishes)) {
       if (wish?.entityId !== entityId) continue;
-      if (NOTICES.has(wish.phase)) {
-        // HA showed something new: the observed truth replaces the notice.
+      if (OPEN.has(wish.phase)) {
+        // HA showed something new: the observed truth replaces the notice (or the wish kept after a timeout).
         end(wish.key);
         continue;
       }

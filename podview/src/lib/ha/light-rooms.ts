@@ -6,6 +6,7 @@
 // is Hue's scene select (its state is the scene's name). Nothing is guessed: a scene without a brightness shows no %.
 // A wish (a tap not yet confirmed by HA) is shown at once over HA's state (commands.ts).
 import type {Room} from './catalog';
+import {wishBusy, wishStands} from './commands';
 import type {Wish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
@@ -27,7 +28,9 @@ export function isGroupLight(entity: HassEntityState | null): boolean {
 
 export const sceneKey = (roomId: string) => `${roomId}:scene`;
 
-const pending = (wish: Wish | undefined) => !!wish && (wish.phase === 'sending' || wish.phase === 'awaiting');
+// A wish stands on the control until HA shows the truth, also after a timeout (wishStands, K4); a scene is only
+// busy while it is on its way.
+const stands = wishStands;
 
 export interface LampView {
   entityId: string;
@@ -106,9 +109,9 @@ function lampView(entity: HassEntityState, wish: ReadWish, groupWish: Wish | und
   const power = wish(powerKey(entity.entity_id));
   const level = wish(brightnessKey(entity.entity_id));
   // The room's switch (a group) speaks for every lamp it reaches until HA shows the result.
-  const on = !known ? false : pending(power) ? power?.value === true
-    : pending(groupWish) ? groupWish?.value === true : model.on;
-  const brightness = on && model.dimmable ? (pending(level) ? (level?.value as number) : model.brightness) : null;
+  const on = !known ? false : stands(power) ? power?.value === true
+    : stands(groupWish) ? groupWish?.value === true : model.on;
+  const brightness = on && model.dimmable ? (stands(level) ? (level?.value as number) : model.brightness) : null;
   return {
     entityId: entity.entity_id,
     name: model.name,
@@ -161,18 +164,18 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
   // the lamps then only add a lamp switched on that the group has not shown yet. Without a known group the lamps
   // HA reaches decide.
   const groupKnown = !!group && (group.state === 'on' || group.state === 'off');
-  const groupOn = pending(groupWish) ? groupWish?.value === true : group?.state === 'on';
+  const groupOn = stands(groupWish) ? groupWish?.value === true : group?.state === 'on';
   const known = groupKnown || lampsKnown > 0;
   const on = groupKnown ? groupOn || lampsOn > 0 : lampsOn > 0;
   const state: RoomState = !lamps.length && !group ? 'tom' : !known ? 'ukendt' : on ? 'taendt' : 'slukket';
   const groupModel = group ? (detail ? lightModel(group) : summary(group)) : null;
   const groupLevelWish = group ? wish(brightnessKey(group.entity_id)) : undefined;
   const groupLevel = group && groupModel?.dimmable && groupKnown
-    ? pending(groupLevelWish) ? (groupLevelWish?.value as number) : pct(group.attributes.brightness)
+    ? stands(groupLevelWish) ? (groupLevelWish?.value as number) : pct(group.attributes.brightness)
     : null;
   const lit = lamps.flatMap(lamp => (lamp.on && lamp.level !== null ? [lamp.level] : []));
   const level = state !== 'taendt' ? null
-    : groupLevel !== null && (group?.state === 'on' || pending(groupLevelWish)) ? groupLevel
+    : groupLevel !== null && (group?.state === 'on' || stands(groupLevelWish)) ? groupLevel
       : lit.length ? Math.max(...lit) : null;
   const dimmable = state === 'taendt' && (!!groupModel?.dimmable || lamps.some(lamp => lamp.on && lamp.dimmable));
 
@@ -183,7 +186,7 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
       .some(option => typeof option === 'string' && scenes.some(scene => same(scene.name, option))));
   const select = selects.find(entity => entity.entity_id.endsWith('_scene')) ?? selects[0] ?? null;
   const sceneWish = wish(sceneKey(room.id));
-  const scenePending = pending(sceneWish) && scenes.some(scene => scene.entityId === sceneWish?.value);
+  const scenePending = wishBusy(sceneWish) && scenes.some(scene => scene.entityId === sceneWish?.value);
   const fromSelect = select ? scenes.find(scene => same(scene.name, select.state))?.entityId ?? null : null;
   return {
     id: room.id,

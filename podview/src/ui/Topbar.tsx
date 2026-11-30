@@ -176,6 +176,37 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
   );
 }
 
+// The bar's left side (the Ro pill, 96, or the back key with its title, 372) changes its width on a push or a back
+// (review-ui §16): the side's box springs from the old width to the new one on the navigation spring, clipped across
+// only while it moves, so the back key and its title are uncovered from the left as they fade in, and covered again
+// as they leave. Measured once per change, before the frame is painted; no layout projection (as SvarKey: measuring
+// would reset the moving screens' transforms).
+function useSideWidth(isBack: boolean, reduced: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const last = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const from = last.current;
+    node.style.width = '';
+    const to = node.offsetWidth;
+    last.current = to;
+    if (from === null || reduced || from === to || typeof node.animate !== 'function') return;
+    node.style.overflowX = 'clip';
+    const move = animate(node, {width: [`${String(from)}px`, `${String(to)}px`]}, TRANSITION.nav);
+    void move.finished.then(() => {
+      node.style.width = '';
+      node.style.overflowX = '';
+    }, () => undefined);
+    return () => {
+      move.stop();
+      node.style.width = '';
+      node.style.overflowX = '';
+    };
+  }, [isBack, reduced]);
+  return box;
+}
+
 // Before the first measure the surface is the key's own width (100%).
 function useWidth(width: ReturnType<typeof useMotionValue<number | null>>) {
   const reading = width.get();
@@ -225,40 +256,43 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
   const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.nav;
   const side = {variants: PAGE_SIDE, custom, initial: 'enter', animate: 'shown', exit: 'exit',
     transition: sideTransition} as const;
+  const sideBox = useSideWidth(!!back, reduced);
   return (
     <nav aria-label="Visning" className={cx('grid h-[72px] grid-cols-[1fr_auto_1fr] items-center bg-pv-bg px-6',
       'font-pv text-pv-ink', className)}>
-      <div className="relative flex min-w-0 items-center">
-        <AnimatePresence initial={false} custom={custom}>
-          {back ? (
-            // The whole left side is one back key (arrow and title): as wide as the player column under the right
-            // side (372), the bar's full height less 8, so it is never a small target.
-            <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
-              <AriaButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
-                'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
-                onPress={back.onPress}>
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
-                  shadow-[0_2px_0_rgba(23,23,26,.10)]" aria-hidden="true">
-                  <Glyph name="back" size={22} stroke={2} />
-                </span>
-                <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">
-                  <AnimatePresence initial={false} custom={custom}>
-                    <Leaving key={page ?? heading} {...side} className="block truncate text-[22px] font-semibold
-                      tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
-                  </AnimatePresence>
-                </span>
-              </AriaButton>
-            </Leaving>
-          ) : (
-            <Leaving key="rest" centred {...side} className="flex shrink-0">
-              <AriaButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
-                'shadow-pv-key')} aria-label="Gå til Ro" data-navigation="rest" onPress={onRest}>
-                <Glyph name="moon" size={24} />
-                <span className="text-lg font-semibold">Ro</span>
-              </AriaButton>
-            </Leaving>
-          )}
-        </AnimatePresence>
+      <div className="flex min-w-0 items-center">
+        <div ref={sideBox} className="relative flex max-w-full min-w-0 items-center" data-topbar="left">
+          <AnimatePresence initial={false} custom={custom}>
+            {back ? (
+              // The whole left side is one back key (arrow and title): as wide as the player column under the right
+              // side (372), the bar's full height less 8, so it is never a small target.
+              <Leaving key="back" centred {...side} className="flex w-[372px] shrink-0">
+                <AriaButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
+                  'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
+                  onPress={back.onPress}>
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
+                    shadow-[0_2px_0_rgba(23,23,26,.10)]" aria-hidden="true">
+                    <Glyph name="back" size={22} stroke={2} />
+                  </span>
+                  <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">
+                    <AnimatePresence initial={false} custom={custom}>
+                      <Leaving key={page ?? heading} {...side} className="block truncate text-[22px] font-semibold
+                        tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
+                    </AnimatePresence>
+                  </span>
+                </AriaButton>
+              </Leaving>
+            ) : (
+              <Leaving key="rest" centred {...side} className="flex shrink-0">
+                <AriaButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
+                  'shadow-pv-key')} aria-label="Gå til Ro" data-navigation="rest" onPress={onRest}>
+                  <Glyph name="moon" size={24} />
+                  <span className="text-lg font-semibold">Ro</span>
+                </AriaButton>
+              </Leaving>
+            )}
+          </AnimatePresence>
+        </div>
         <h1 id="header-title" tabIndex={-1} className="sr-only">{heading}</h1>
       </div>
       <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}

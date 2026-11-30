@@ -7,7 +7,9 @@
 // - the indicator is the platform's own, in its own lane (owner, 29 Nov: it never runs into the content): a vertical
 //   area reaches SCROLL_GUTTER past its content's right edge (a negative margin and the same padding, so the content
 //   keeps its width) and the indicator runs there, never over text, a card or a control;
-// - a press inside it waits ~100 ms before it shows, and a move past the tap slop or a scroll cancels it (tap.ts);
+// - a press inside it waits ~100 ms before it shows, but only while it can scroll (data-pv-scrollable: a list that
+//   fits answers at once, as iOS delays touches only in a scroll view that scrolls), and a move past the tap slop, a
+//   scroll, or a touch that stops a scroll in flight cancels it (tap.ts);
 // - `snap` where the design snaps (hours, shelves).
 // The edges are written straight to the DOM when they change (one attribute), so a scroll never re-renders React.
 // A horizontal list fades with a mask (a short strip; the mask only changes at an edge); a screen fades with
@@ -53,6 +55,8 @@ export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void
       if (edge === last) return;
       last = edge;
       element.dataset.edge = edge;
+      // It can scroll (it has an edge with more past it): only then does a press inside it wait (tap.ts, app.css).
+      element.toggleAttribute('data-pv-scrollable', edge !== '');
       report.current?.(edge);
     };
     const schedule = () => {
