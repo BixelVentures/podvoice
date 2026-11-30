@@ -1401,7 +1401,39 @@ describe('starts that wait, confirm or fail', () => {
     expect(speakers.getByRole<HTMLButtonElement>('button', {name: 'Køkkenalrum · Spiller nu'}).disabled).toBe(false);
   });
 
-  it('a failed start: the player and the tapped shelf say so, the destination resets, and the row offers Prøv igen',
+  // Green, 30 Nov (the owner): chose Frida's speaker, played music, the player fell back to Køkkenalrum, popped back,
+  // and the song vanished at pause. The player keeps the chosen speaker and shows it playing and paused.
+  it('the chosen speaker stays the player’s: its music shows while it plays and after a pause', async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    const {sheet, speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
+    await waitFor(() => {
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:4fbvXwMTXPWaFyaMWUm9CR', podconnect_source: 'spotify',
+        podconnect_account: 'own'});
+    });
+    await waitFor(() => {
+      expect(player().getByText('Holocene')).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {});
+    });
+    await waitFor(() => {
+      expect(player().getByText('Holocene')).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+      expect(player().getByRole('button', {name: 'Afspil'})).toBeTruthy();
+    });
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+  });
+
+  it('a failed start: the player and the tapped shelf say so, the chosen speaker stays, and the row offers Prøv igen',
     async () => {
     const user = userEvent.setup();
     mount();
@@ -1421,14 +1453,14 @@ describe('starts that wait, confirm or fail', () => {
     });
     // The shelf that was tapped says it too; nothing else on the page does.
     expect(find.getAllByText('Kunne ikke starte på Stue')).toHaveLength(1);
-    // The next start goes to the screen's room's speaker again; nothing spins and nothing is locked.
-    expect(useSpeakers.getState().nextDestination).toBeNull();
+    // The chosen speaker stays the player's (owner rule 6: the last tap wins); nothing spins and nothing is locked.
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
     expect(useSpeakers.getState().pending).toBeNull();
-    expect(find.getByText('Næste afspilning: Køkkenalrum')).toBeTruthy();
+    expect(find.getByText('Næste afspilning: Stue')).toBeTruthy();
     expect(document.querySelector('[data-busy="true"], [aria-busy="true"]')).toBeNull();
     // Stue's row says what happened and can be tried again.
     const again = await openSheet(user);
-    const stue = again.speakers.getByRole<HTMLButtonElement>('button', {name: 'Stue'});
+    const stue = again.speakers.getByRole<HTMLButtonElement>('button', {name: /^Stue/});
     expect(stue.textContent).toContain('Kunne ikke starte · Prøv igen');
     expect(stue.disabled).toBe(false);
   });
