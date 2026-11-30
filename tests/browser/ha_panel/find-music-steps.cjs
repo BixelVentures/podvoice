@@ -58,7 +58,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   const field = find.getByRole('searchbox', {name: 'Søg efter musik'});
   await field.tap();
   await field.fill('flume');
-  await find.getByRole('button', {name: 'Søg'}).tap();
+  await find.getByRole('button', {name: 'Søg', exact: true}).tap();
   const results = find.getByRole('group', {name: 'Søgeresultater'});
   const aside = panel.getByRole('complementary', {name: 'Rummets musik'});
   // Pending → confirmed: the speaker holds its answer; the player shows Flume at once, then the speaker's state.
