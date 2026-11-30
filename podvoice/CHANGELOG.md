@@ -1,6 +1,6 @@
-## 2.1.79
+## 2.1.81
 
-- PodView (integrationen PodVoice 0.1.66, kræver PodConnect Speakers 0.26.113 og Control 0.10.56 for køen på pause):
+- PodView (integrationen PodVoice 0.1.68, kræver PodConnect Speakers 0.26.113 og Control 0.10.56 for køen på pause):
   - Afspiller: køen vises også, når Spotify er sat på pause, og står der i første billede. Væggen henter rummets kø, så snart Hjem er oppe og når sangen skifter, og husker den pr. rum og sang, så en pause eller et play ikke længere tømmer den. Før viste Afspilleren på pause kun den aktuelle sang, pladsholdere, »Henter køen…« og så »Køen kunne ikke hentes« (Green 30/11 09:18).
   - Afspiller: køen læses igen, når rummet spiller, pauser eller svarer på en kommando, og ikke længere hvert 2. sekund. Uden musik i rummet står der »Intet i køen«. Kan køen reelt ikke læses, står der »Køen svarer ikke lige nu · prøver igen«, og den prøver selv igen. »Kunne ikke hentes« vises aldrig, mens der er en session.
   - Afspiller: et tryk på en sang i køen, mens musikken er på pause, starter den sang: rummet genoptages én gang, og køen hopper til sangen. Der startes aldrig noget andet.
@@ -10,6 +10,18 @@
   - Afspilleren: et tryk hvor som helst på afspillerkortet, der ikke er en knap, skyder eller højttalervælgeren, åbner Afspiller med køen. Det virker fra alle skærme og i alle tilstande (spiller, på pause, under start, uden musik og med en anden højttalers musik). Før åbnede kun coveret den, og ikke under en start.
   - Sikkerhed: væggen kan ikke længere starte eller genoptage musik i et andet rum uden et bevidst valg. Et valg i »Afspil på«, mens intet spiller, bruges af én start og udløber efter 60 s. Et valg under opvarmningen udløber efter 30 s. Musik på pause i et andet rum vises ikke på væggen, så play-knappen altid gælder væggens eget rum (funktionsgennemgangen 30/11 §3.2).
 - Green-tjekket: når der er en Spotify-session (spiller eller på pause), skal køen vise de kommende sange inden 1 s efter, at Afspiller åbnes. Køens afvisning på pause og OwnTones »409 bound-state« tæller igen som fejl i loggen.
+
+## 2.1.80
+
+- PodView (integrationen PodVoice 0.1.67), vægskærmens frys:
+  - Når væggen genindlæste sig selv (efter en ny version og kl. 4 om natten), genindlæste den kun sin egen ramme. I Home Assistant-appen på iPad'en fik rammen så hele Home Assistant ind i sig, med PodView igen indeni, og appen holdt op med at svare, så den skulle tvangslukkes. Nu genindlæses Home Assistants egen side. En genindlæsning sker aldrig i de første to minutter efter start og højst én gang hvert 10. minut, også hen over en genstart af appen.
+  - Siden rundt om PodView (Home Assistants egen) kan ikke længere rulles eller trækkes ned for at genindlæse. Kun lister og sider med mere indhold ruller.
+  - Opstarten er lettere: Hjem tegnes først med sine egne data. Det, andre sider holder klar (robottens rengøring, køen, Svar, Ros album, Find musiks hylder), hentes bagefter, én ad gangen, når siden er i ro. Ros billede hentes først, når Ro kommer frem. Find musik, Radio, Robot, Tesla og Opskrifter hentes som egne filer, så den kode, væggen skal læse ved start, er mindre (1,27 MB mod 1,45 MB).
+  - Ro har højst ét billede ud over det viste klar (før tre), og et stående billedes slørede baggrund er et lille, færdigt billede i stedet for en levende sløring af hele billedet.
+  - Når Ro dækker skærmen, står alt under den stille (prikkerne, afspillerens lys, Svar-knappens prikker). Afspillerens lys, køens søjler, ventehjulet og »sender«-fejet kører nu i browserens egen animation i stedet for i JavaScript.
+  - Vågner iPad'en, læses alt én gang, ikke to. Vagthunden genopbygger aldrig siden i det første minut efter start.
+  - Lange ark kan rulles; de trækkes ned i overskriften.
+- CI: et nyt budget for opstarten (startkode, kald og lange opgaver på en neddroslet CPU), et tjek af at kun lister ruller, og et tjek af at en genindlæsning aldrig lægger Home Assistant ind i PodView.
 
 ## 2.1.78
 

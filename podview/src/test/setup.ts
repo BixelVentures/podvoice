@@ -1,11 +1,20 @@
 import {cleanup} from '@testing-library/react';
 import {MotionGlobalConfig} from 'motion/react';
-import {afterEach} from 'vitest';
+import {afterEach, beforeAll} from 'vitest';
 import {LINK_GRACE} from '../lib/ha/transport';
+import {PREFETCH_TIMING} from '../panel/prefetch';
+import {preloadScreens} from '../panel/screen-chunks';
 import {queryClient} from '../lib/query/client';
 
 // A dropped link shows at once in tests; the 2 s grace has its own test (lib/ha/transport.test.ts).
 LINK_GRACE.ms = 0;
+// The page's warm-up reads all start with the shell in tests; their order and pace are panel/prefetch.test.tsx's.
+PREFETCH_TIMING.stagger = false;
+// The screens in their own chunks (panel/screen-chunks.ts) are loaded before a test starts, as the warm-up loads them
+// on the wall before anyone opens them.
+beforeAll(async () => {
+  await preloadScreens();
+});
 
 afterEach(() => {
   cleanup();

@@ -2,12 +2,14 @@
 // a plain timer outside React checks the marks. When the page is visible and React has not committed for a while
 // (a wedged root, a render loop, an exception React could not recover from), the watchdog rebuilds the root.
 // Timers sleep with the iPad: a check that comes long after the previous one (the page was suspended) only resets
-// the clock; hidden pages are never judged.
+// the clock; hidden pages are never judged. Nothing is judged in the first minute after start (STARTUP_GRACE_MS): a
+// slow device's cold start is busy, not wedged, and a rebuild then would only do the start's work twice.
 import {useEffect, useState} from 'react';
 
 export const PULSE_MS = 2000;
 export const CHECK_MS = 5000;
 export const STALE_MS = 20_000;
+export const STARTUP_GRACE_MS = 60_000;
 
 export interface WatchdogOptions {
   onStale: () => void;
@@ -15,6 +17,7 @@ export interface WatchdogOptions {
   visible?: () => boolean;
   staleMs?: number;
   checkMs?: number;
+  graceMs?: number;
   setInterval?: (handler: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
 }
@@ -25,6 +28,7 @@ export function createWatchdog({
   visible = () => globalThis.document.visibilityState === 'visible',
   staleMs = STALE_MS,
   checkMs = CHECK_MS,
+  graceMs = STARTUP_GRACE_MS,
   setInterval: every = (handler, ms) => globalThis.setInterval(handler, ms),
   clearInterval: stopEvery = handle => {
     globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>);
@@ -32,12 +36,14 @@ export function createWatchdog({
 }: WatchdogOptions) {
   let lastBeat = now();
   let lastCheck = now();
+  let startedAt = now();
   let handle: unknown = null;
 
   const check = () => {
     const at = now();
     const suspended = at - lastCheck > checkMs * 3;
     lastCheck = at;
+    if (at - startedAt < graceMs) return;
     if (suspended || !visible()) {
       lastBeat = at;
       return;
@@ -56,6 +62,7 @@ export function createWatchdog({
       if (handle !== null) return;
       lastBeat = now();
       lastCheck = lastBeat;
+      startedAt = lastBeat;
       handle = every(check, checkMs);
     },
     stop() {

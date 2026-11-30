@@ -16,10 +16,10 @@ import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useLightRooms} from './Lights';
 import {HA_AWAY, useRadioNow} from './radio-now';
-import {RecipesTile} from './Recipes';
-import {RobotTile} from './Robot';
+import {RecipesTile} from './recipes-tile';
+import {RobotTile} from './robot-tile';
 import {useTimerWidget} from './Timers';
-import {VehicleTile} from './Vehicle';
+import {VehicleTile} from './vehicle-tile';
 import {todayRange, useHaWeather} from './Weather';
 
 // A weather icon (assets/icons names) as the kit's glyph.

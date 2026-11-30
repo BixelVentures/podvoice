@@ -78,5 +78,5 @@ async function touchScroll(page,locator,{dy=400}={}){
   stable=Math.abs(current-previous)<0.5?stable+1:0;previous=current;
  }
 }
-module.exports={root,runtimeRoot,python,pythonEnv,browserOptions,webkit,artifactDir,touchRange,
+module.exports={root,runtimeRoot,python,pythonEnv,browserOptions,webkit,artifactDir,touchDrag,touchRange,
  touchScroll};

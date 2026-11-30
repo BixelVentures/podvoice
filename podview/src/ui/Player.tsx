@@ -82,25 +82,25 @@ export function mixTone(hex: string, to: string, t: number, alpha = 1) {
 const TONE = /^#[0-9a-fA-F]{6}$/;
 
 // The three slow lights behind the cover (blurred, .42), the cover's own colours as the canvas mixes them, drifting
-// while it plays and never with reduced motion.
+// while it plays and never with reduced motion. The drift is CSS (animate-pv-drift-*: the compositor's, paused while
+// Ro covers the stage), never a JavaScript loop.
 function Mood({tone, still}: {tone: string; still: boolean}) {
   const reduced = (useReducedMotion() ?? false) || still;
   const blobs = [
     {className: '-top-10 -left-[60px] size-[300px]', color: mixTone(tone, '#FFFFFF', 0.25),
-      move: {x: [0, 70, 0], y: [0, 40, 0], scale: [1, 1.2, 1]}, duration: 18},
+      move: {scale: [1]}, animate: 'animate-pv-drift-1', duration: 18},
     {className: 'top-10 left-[150px] size-[280px]', color: mixTone(tone, '#E8A06A', 0.45),
-      move: {x: [0, -60, 0], y: [0, 30, 0], scale: [1.1, 0.9, 1.1]}, duration: 22},
+      move: {scale: [1.1]}, animate: 'animate-pv-drift-2', duration: 22},
     {className: 'top-[220px] left-10 h-[220px] w-[260px]', color: mixTone(tone, '#2A3550', 0.35),
-      move: {x: [0, 30, 0], y: [0, -50, 0], scale: [1, 1.25, 1]}, duration: 26},
+      move: {scale: [1]}, animate: 'animate-pv-drift-3', duration: 26},
   ];
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 h-[470px] overflow-hidden
       [mask-image:linear-gradient(#000_45%,transparent)]" aria-hidden="true">
       {blobs.map(blob => (
-        <motion.i key={blob.duration} className={cx('absolute block rounded-full opacity-[.42] blur-[44px]',
-          blob.className)} style={{backgroundColor: blob.color, scale: blob.move.scale[0] ?? 1}}
-          {...(reduced ? {} : {animate: blob.move,
-            transition: {duration: blob.duration, ease: 'easeInOut', repeat: Infinity}})} />
+        <i key={blob.duration} className={cx('absolute block rounded-full opacity-[.42] blur-[44px]',
+          blob.className, !reduced && blob.animate)}
+          style={{backgroundColor: blob.color, transform: `scale(${String(blob.move.scale[0] ?? 1)})`}} />
       ))}
     </div>
   );
