@@ -557,7 +557,6 @@ class VisualReceiptOwner:
         self._summarizer: AnswerCardSummarizer | None = None
         self._card_tasks: dict[str, asyncio.Task] = {}
         self._card_sources: dict[str, dict] = {}
-        self._text_cache: dict[str, dict] = {}
         self._pending_removals: list[tuple[str, dict]] = []
 
     def bind_history_boot(self, boot: str) -> None:
@@ -790,43 +789,14 @@ class VisualReceiptOwner:
             if state and not self._closed
             else []
         )
-        text = self._text_answers(room_id, owner, visual)
-        items = sorted(visual + text["items"], key=lambda row: row["observedAt"], reverse=True)[:20]
+        # Svar shows the visual answers the card summarizer made (owner, 30 Nov): never a spoken answer as text.
+        items = sorted(visual, key=lambda row: row["observedAt"], reverse=True)[:20]
         return {
-            "revision": (state["revision"] if state else 0) + text["revision"],
-            "removalRevision": (state["removalRevision"] if state else 0) + text["removalRevision"],
+            "revision": state["revision"] if state else 0,
+            "removalRevision": state["removalRevision"] if state else 0,
             "receiptIds": [row["receiptId"] for row in items],
             "items": copy.deepcopy(items) if include_items else [],
         }
-
-    def _text_answers(self, room_id: str, owner: object, visual: list[dict]) -> dict:
-        """Svar's plain text cards (podview_text_answers.py), cached per history write and open session."""
-        from .podview_text_answers import text_answers
-
-        cache = self._text_cache.setdefault(
-            room_id, {"key": None, "items": [], "revision": 0, "removalRevision": 0}
-        )
-        storage = self._durable_history
-        if storage is None or self._closed:
-            return {**cache, "items": []}
-        open_session = (
-            getattr(owner, "_history_session", None) if getattr(owner, "_active", False) else None
-        )
-        covered = tuple((row.get("sessionId"), row["observedAt"]) for row in visual)
-        key = (storage.revision, open_session, covered)
-        if cache["key"] != key:
-            try:
-                items = text_answers(
-                    storage, room_id, open_session=open_session, visual=list(covered)
-                )
-            except (ValueError, TypeError, KeyError, OverflowError):
-                items = cache["items"]
-            before = {row["receiptId"] for row in cache["items"]}
-            if [row["receiptId"] for row in items] != [row["receiptId"] for row in cache["items"]]:
-                cache["revision"] += 1
-                cache["removalRevision"] += bool(before - {row["receiptId"] for row in items})
-            cache.update(key=key, items=items)
-        return cache
 
     def subscribe(self, room_id: str) -> asyncio.Event | None:
         """One loop-owned wake per SSE reader; notification grants no read authority."""

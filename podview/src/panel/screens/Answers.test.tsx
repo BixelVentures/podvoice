@@ -451,7 +451,7 @@ describe('Svar: reading the add-on history', () => {
   });
 
   it('a spoken-only answer is a plain text card: the answer, and the question as asked under it', () => {
-    // The row exactly as the add-on derives it from the conversation (podview_text_answers.py).
+    // A plain concise row (the shape a summarizer card can take) renders as an answer card.
     const receiptId = 'a1'.repeat(16);
     const row = {receiptId, family: 'concise', title: 'Hvad er klokken?', observedAt: Math.floor(Date.now() / 1000) - 60,
       content: {summary: 'Den er kvart over tolv.', sources: [{id: `source:${receiptId}`, kind: 'owner_receipt',
