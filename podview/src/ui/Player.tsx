@@ -15,6 +15,7 @@ import {PendingDots} from './SheetRows';
 import type {GlyphName} from './glyphs';
 import {Slider} from './Slider';
 import {cx} from './tv';
+import {markLoaded} from './Widget';
 
 // Music moves between speakers only through »Afspil på« (lead decision 30 Nov): the player has no move key.
 export type PlayerMode = 'mine' | 'other' | 'radio' | 'idle' | 'offline';
@@ -36,7 +37,7 @@ export interface PlayerProps {
   title?: string;
   artist?: string;
   cover?: string | null;
-  /** The cover's tone (#rrggbb): the soft light behind the cover and its shadow. */
+  /** The cover's tone (#rrggbb): the soft light behind the cover. */
   tone?: string | null;
   /** A short line under the artist (the speaker's own status when it is not simply playing or paused). */
   status?: string;
@@ -217,7 +218,6 @@ export function Player(props: PlayerProps) {
     className, idleRows, seek, pending = false, ...data} = props;
   const shownTone = tone && TONE.test(tone) ? tone : null;
   const mood = shownTone && (mode === 'mine' || (mode === 'radio' && radio?.live !== 'stoppet'));
-  const glow = shownTone ? mixTone(shownTone, '#17171A', 0.25, 0.6) : 'rgba(23,23,26,.45)';
   // The room key is always active when it has a press (G7 ruling: also while another account plays).
   const pickable = !!picker.onPress;
   const reduce = useReducedMotion() ?? false;
@@ -332,9 +332,10 @@ export function Player(props: PlayerProps) {
       {mode === 'radio' && radio ? (
         <>
           {radio.logo ? (
-            <img className="relative mt-5 size-[252px] self-center rounded-pv-widget" src={radio.logo}
-              alt={radio.station}
-              style={{boxShadow: `0 18px 36px -16px ${glow}`}} />
+            <img className="relative mt-5 size-[252px] self-center rounded-pv-widget data-[loaded]:shadow-pv-lift"
+              src={radio.logo} alt={radio.station} ref={markLoaded} onLoad={event => {
+                event.currentTarget.dataset.loaded = '';
+              }} />
           ) : (
             <div className="mt-5 flex size-[252px] items-center justify-center self-center rounded-pv-widget
               bg-pv-radio text-pv-ink" aria-hidden="true"><Glyph name="radio" size={88} stroke={1.3} /></div>
@@ -364,10 +365,9 @@ export function Player(props: PlayerProps) {
           <motion.div className="mt-5 shrink-0 self-center" initial={false} animate={{scale: playing ? 1 : 0.95}}
             transition={reduce ? TRANSITION.reduced : TRANSITION.smooth}>
           <AriaButton
-              className={cx(pressable, 'relative block overflow-hidden rounded-pv-s',
-                'bg-pv-placeholder',
-                'text-pv-grey', 'size-[252px]')}
-              style={{boxShadow: `0 18px 36px -16px ${glow}`}}
+              // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
+              className={cx(pressable, 'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
+                'size-[252px]', cover && 'shadow-pv-lift')}
               aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
               data-opens="music"
               {...(onCover ? {onPress: onCover} : {})}

@@ -19,9 +19,6 @@ import type {ShownNotice} from './Notice';
 import {tapOnly} from './tap';
 import {cx, tv} from './tv';
 
-// The canvas's own ease for things that arrive from above (the Basen fold, the sticky line, the menu).
-const ARRIVE = [0.2, 0.9, 0.3, 1] as const;
-
 // ---- Status hero -------------------------------------------------------------------------------------------------
 
 /** The hero's surface: the domain's tint, a little warmer while the robot works or the car is live. */
@@ -239,43 +236,38 @@ const drawerAction = tv({
   },
 });
 
-function arrive(reduced: boolean, distance: number) {
-  return {
-    initial: reduced ? {opacity: 0} : {opacity: 0, y: -distance},
-    animate: {opacity: 1, y: 0},
-    exit: {opacity: 0, transition: reduced ? TRANSITION.reduced : {duration: 0.22}},
-    transition: reduced ? TRANSITION.reduced : {type: 'tween' as const, duration: 0.28, ease: ARRIVE},
-  };
-}
-
-/** A-Robot's »Mere« fold under the hero: a group per kind (Rengøring, Basen), each a quiet label over its keys. It
- * arrives from above over 280 ms. */
+/** A-Robot's »Mere« fold under the hero (Robot-Mere: »fold-ud«): a group per kind (Rengøring, Basen), each a quiet
+ * label over its keys. It folds open from height 0 while it fades in, and closes the same way, on the kit's one list
+ * motion (MotionRow: the smooth spring, the opacity a tween), so what is under it (»Denne tur« and the rest) glides
+ * down and back up with it instead of jumping. The hero's 20 px gap is taken back by the fold's own margin, so a
+ * closed fold leaves the page exactly as it was. */
 export function ActionDrawer({id, groups, isOpen}: {id: string; groups: readonly MenuGroup[]; isOpen: boolean}) {
-  const reduced = useReducedMotion() ?? false;
   return (
-    <AnimatePresence initial={false}>
+    <MotionList>
       {isOpen && groups.length ? (
-        <motion.div key="drawer" id={id} {...arrive(reduced, 12)} role="group" aria-label="Flere handlinger"
-          className="-mt-5 flex flex-col gap-3 rounded-[20px] bg-pv-surface p-4 font-pv shadow-pv-edge">
-          {groups.map((group, index) => (
-            <div key={group.id} className="flex flex-col gap-3" role="group" aria-label={group.title}>
-              {index ? <i className="block h-px bg-pv-ink/8" aria-hidden="true" /> : null}
-              <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
-              <div className="flex flex-wrap gap-2">
-                {group.actions.map(action => (
-                  <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
-                    isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
-                    className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
-                    {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
-                    {action.label}
-                  </AriaButton>
-                ))}
+        <MotionRow key="drawer" className="-mt-5">
+          <div id={id} role="group" aria-label="Flere handlinger"
+            className="flex flex-col gap-3 rounded-[20px] bg-pv-surface p-4 font-pv shadow-pv-edge">
+            {groups.map((group, index) => (
+              <div key={group.id} className="flex flex-col gap-3" role="group" aria-label={group.title}>
+                {index ? <i className="block h-px bg-pv-ink/8" aria-hidden="true" /> : null}
+                <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
+                <div className="flex flex-wrap gap-2">
+                  {group.actions.map(action => (
+                    <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
+                      isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
+                      className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
+                      {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
+                      {action.label}
+                    </AriaButton>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </motion.div>
+            ))}
+          </div>
+        </MotionRow>
       ) : null}
-    </AnimatePresence>
+    </MotionList>
   );
 }
 
@@ -286,9 +278,14 @@ export function ActionMenu({id, groups, isOpen, className}: {id: string; groups:
   return (
     <AnimatePresence initial={false}>
       {isOpen && groups.length ? (
-        <motion.div key="menu" id={id} {...arrive(reduced, 8)} role="group" aria-label="Flere handlinger"
-          className={cx('flex w-[352px] flex-col gap-2 rounded-[20px] bg-pv-surface p-4 font-pv',
-            'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55),inset_0_0_0_1px_rgba(23,23,26,.08)]', className)}>
+        // It grows from its key (the sticky line's »Mere ▾« above its right corner): .96 to 1 on the nav spring while
+        // it fades in, and back to .98 while it fades out; nothing under it moves.
+        <motion.div key="menu" id={id} role="group" aria-label="Flere handlinger"
+          initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}} animate={{opacity: 1, scale: 1}}
+          exit={reduced ? {opacity: 0} : {opacity: 0, scale: 0.98}}
+          transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
+          className={cx('flex w-[352px] origin-top-right flex-col gap-2 rounded-[20px] bg-pv-surface p-4 font-pv',
+            'shadow-pv-float', className)}>
           {groups.map(group => (
             <div key={group.id} className="flex flex-col gap-2" role="group" aria-label={group.title}>
               <span className="px-1 pt-1.5 text-[15px] font-bold text-pv-ink-3">{group.title}</span>
@@ -339,8 +336,8 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
     <AnimatePresence initial={false}>
       {isShown ? (
         <motion.div key="sticky" role="region" aria-label={label}
-          className={cx('flex h-[72px] items-center gap-4 rounded-b-[20px] pr-3 pl-5 font-pv text-pv-ink',
-            'shadow-[0_14px_28px_-18px_rgba(23,23,26,.55),inset_0_0_0_1px_rgba(23,23,26,.06)]',
+          className={cx('flex h-[72px] items-center gap-4 rounded-b-pv-l pr-3 pl-5 font-pv text-pv-ink',
+            'shadow-pv-float',
             SURFACES[surface], className)}
           initial={reduced ? {opacity: 0} : {y: '-100%', opacity: 0}}
           animate={{y: 0, opacity: 1}}

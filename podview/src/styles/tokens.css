@@ -1,5 +1,5 @@
 /* PodView's design tokens as Tailwind's theme: colour, type, spacing, radii, shadows and hit sizes. Utilities follow
-   them (bg-pv-surface, text-pv-ink-3, text-pv-label, font-pv, p-pv-s3, gap-pv-s2, rounded-pv-l, shadow-pv, size-pv-hit
+   them (bg-pv-surface, text-pv-ink-3, text-pv-label, font-pv, p-pv-s3, gap-pv-s2, rounded-pv-l, shadow-pv-lift, size-pv-hit
    …); motion is styles/motion-tokens.css, generated from src/lib/motion/tokens.ts. Tailwind's own palette is off:
    a colour on the wall is a PodView colour. */
 
@@ -68,7 +68,6 @@
   --color-pv-warning-tint: #FFF6E2;
   --color-pv-ok: #2F7A55;
   --color-pv-on-danger: #FFFFFF;
-  --color-pv-topbar: #E7E5E0;
   --color-pv-music: #F6DCCB;
   --color-pv-radio: #E6DDF3;
   --color-pv-recipe: #F2E4D3;
@@ -182,8 +181,20 @@
   --radius-pv-pill: 999px;
   --radius-pv-widget: 24px;
   --radius-pv-dialog: 26px;
-  --shadow-pv: 0 1px 3px rgba(27,29,28,.04);
-  /* The kit's edges: a 1-px inner line on cards and keys, the keys' 2-px step. */
+  /* Elevation (owner, 30 Nov: »skygger forkert«): exactly three shadows, and none is the default (cards, notices,
+     rows and keys on a page lie flat on it). Tailwind's own shadows are off.
+     - lift: something standing on its page (a cover, a station's logo, a slider's or a switch's knob, the badge on
+       a cover). It reaches 10 px below and nothing to the sides.
+     - float: a layer over the page that moves with it (the sticky line, the »Mere« menu), with its own edge.
+     - overlay: a modal over the scrim (a dialog, a sheet) and Ro's glass cards over the photo.
+     A shadow never lies over text (the element keeps the room under it free) and is never cut by an overflow
+     (its parent keeps the room, or the element is on a layer of its own). */
+  --shadow-*: initial;
+  --shadow-pv-lift: 0 10px 20px -10px rgba(23,23,26,.4);
+  --shadow-pv-float: 0 14px 28px -18px rgba(23,23,26,.5), inset 0 0 0 1px rgba(23,23,26,.06);
+  --shadow-pv-overlay: 0 24px 48px -20px rgba(23,23,26,.5);
+  /* Not elevation: the kit's 1-px inner line on cards and keys (a stroke), and the topbar keys' 2-px step
+     (A-Topbar; only the topbar's keys have it). */
   --shadow-pv-edge: inset 0 0 0 1px rgba(23,23,26,.06);
   --shadow-pv-key: 0 2px 0 rgba(23,23,26,.10), inset 0 0 0 1px rgba(23,23,26,.06);
 

@@ -122,7 +122,7 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
       <MotionModal
         className={cx('max-h-full max-w-full overflow-y-auto overscroll-contain rounded-pv-dialog bg-pv-surface',
           'font-pv text-pv-ink outline-none',
-          'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55)]', SURFACE[variant],
+          'shadow-pv-overlay', SURFACE[variant],
           pullable && !overflows && 'touch-none', className)}
         data-pv-sheet=""
         initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}}

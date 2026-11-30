@@ -6,7 +6,13 @@ import catalog from '../../../../../podvoice/gatekeeper/podview_recipes.json';
 
 export const RECIPES: unknown[] = catalog;
 
-export const recipesState: {mode: 'ready' | 'empty' | 'unavailable'} = {mode: 'ready'};
+// `deleted`: the source links podvoice.recipe_delete has taken out of the catalog (the add-on's own rule: one link,
+// gone for good); `deleteMode` lets a test make the add-on refuse or leave the outcome unknown.
+export const recipesState: {
+  mode: 'ready' | 'empty' | 'unavailable';
+  deleted: Set<string>;
+  deleteMode: 'ok' | 'unavailable' | 'unknown';
+} = {mode: 'ready', deleted: new Set(), deleteMode: 'ok'};
 
 // podvoice.recipe_uploads: the add-on's upload journal rows (recipe_submissions.py's shape) and the shortcut's facts.
 // `admin` decides whether the upload code is sent (the integration's rule).
@@ -26,10 +32,23 @@ export const uploadsState: {
 } = {mode: 'ready', uploads: UPLOADS_SAMPLE, admin: true, codeSet: true, outdated: false};
 export const UPLOAD_CODE = 'u'.repeat(40);
 
+const sourceOf = (recipe: unknown) => (recipe as {source: {url: string}}).source.url;
+
 export function installRecipesFake(fake: FakeHass): void {
   fake.handle('podvoice.recipes_snapshot', () => {
     if (recipesState.mode === 'unavailable') return {response: {ok: false, error: 'addon_unavailable'}};
-    return {response: {ok: true, recipes: recipesState.mode === 'empty' ? [] : RECIPES}};
+    const shown = RECIPES.filter(recipe => !recipesState.deleted.has(sourceOf(recipe)));
+    return {response: {ok: true, recipes: recipesState.mode === 'empty' ? [] : shown}};
+  });
+  fake.handle('podvoice.recipe_delete', data => {
+    const url = typeof data.url === 'string' ? data.url : '';
+    if (recipesState.deleteMode === 'unavailable') return {response: {ok: false, error: 'recipes_unavailable'}};
+    if (recipesState.deleteMode === 'unknown') return {response: null};
+    if (recipesState.deleted.has(url) || !RECIPES.some(recipe => sourceOf(recipe) === url)) {
+      return {response: {ok: false, error: 'recipe_not_found'}};
+    }
+    recipesState.deleted.add(url);
+    return {response: {ok: true}};
   });
   fake.handle('podvoice.recipe_uploads', () => {
     const state = uploadsState;

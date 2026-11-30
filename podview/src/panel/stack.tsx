@@ -24,9 +24,10 @@ import {animate, motion, MotionGlobalConfig, useMotionValue, useReducedMotion} f
 import type {MotionValue} from 'motion/react';
 import type {ReactNode} from 'react';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {Shown, useShown} from '../lib/motion/shown';
-import {TRANSITION} from '../lib/motion/tokens';
+import {EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {useNav} from './nav';
 import type {ScreenId} from './nav';
@@ -50,9 +51,9 @@ const SETTLE = 8;
 // Hjem behind a widget that grows: the other widgets recede to .1 and .98.
 export const RECEDE_OPACITY = 0.1;
 export const RECEDE_SCALE = 0.98;
-// The spring rests when `p` is within .3 % of its target and all but still: by ~0.5 s, with the last step under
-// 2 px of the surface (and invisible on a screen that is then opaque over it).
-const REST = {restDelta: 0.003, restSpeed: 0.1};
+// The spring rests when `p` is within .05 % of its target and still: the last step it takes to land is under a
+// third of a pixel of the surface (owner, 30 Nov: no move may end in a visible step).
+const REST = {restDelta: 0.0005, restSpeed: 0.02};
 // The longest a screen's first frame waits for its pictures to be decoded.
 const DECODE_MS = 150;
 
@@ -127,6 +128,15 @@ function makeReady(): Ready {
   return ready;
 }
 
+// Which screens are scrolled (content under the topbar's foot): the shell's one hairline (Shell.tsx) shows for the
+// shown screen while its content is scrolled.
+export const useScrolled = create<{screens: Partial<Record<ScreenId, boolean>>}>(() => ({screens: {}}));
+function noteScrolled(id: ScreenId, edge: string) {
+  const scrolled = edge.split(' ').includes('start');
+  if (!!useScrolled.getState().screens[id] === scrolled) return;
+  useScrolled.setState(state => ({screens: {...state.screens, [id]: scrolled}}));
+}
+
 // A screen's place and opacity as it moves, for what it draws outside its own layer (the sticky action line hangs
 // in the panel's main area, sticky.ts). Outside the stack (tests, the gallery): null.
 export const ScreenMotion = createContext<{x: MotionValue<number>; opacity: MotionValue<number>} | null>(null);
@@ -152,14 +162,23 @@ function widgetFor(screen: ScreenId, known: HTMLElement): HTMLElement | null {
 }
 
 // The widgets whose screen grew from them and is out: their place on Hjem is empty until the screen shrinks back
-// into them, or Hjem comes back another way (a cross-fade).
+// into them (the surface lands on the widget, which is then simply there), or Hjem comes back another way (a
+// cross-fade, Svar, Ro): then the widget fades in with Hjem on the fade token, never popping in mid-way.
 const hidden = new Set<HTMLElement>();
+const fading = new WeakMap<HTMLElement, Animation>();
 function hideWidget(widget: HTMLElement) {
+  fading.get(widget)?.cancel();
   widget.style.opacity = '0';
   hidden.add(widget);
 }
-function showWidgets() {
-  for (const widget of hidden) widget.style.opacity = '';
+const WIDGET_IN_MS = 200;
+function showWidgets(fade = false) {
+  for (const widget of hidden) {
+    widget.style.opacity = '';
+    if (fade && typeof widget.animate === 'function') {
+      fading.set(widget, widget.animate([{opacity: 0}, {opacity: 1}], {duration: WIDGET_IN_MS, easing: EASE.out}));
+    }
+  }
   hidden.clear();
 }
 
@@ -296,9 +315,11 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   const [moving] = useState(() => ({x, opacity}));
   const box = useRef<HTMLDivElement>(null);
   const node = useRef<HTMLDivElement>(null);
-  // The screen is the kit's vertical ScrollArea: its edges fade, and its hairline shows under the topbar while it is
-  // scrolled (ScrollFades).
-  const edges = useScrollEdges('y');
+  // The screen is the kit's vertical ScrollArea: its edges fade (ScrollFades), and while it is scrolled the shell's
+  // hairline shows under the topbar (useScrolled).
+  const edges = useScrollEdges('y', edge => {
+    noteScrolled(id, edge);
+  });
   const scroller = useCallback((element: HTMLDivElement | null) => {
     node.current = element;
     edges(element);
@@ -352,8 +373,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       state.morph?.remove();
       state.morph = null;
     };
-    // Hjem coming back by a cross-fade shows its widgets whole.
-    if (id === 'home' && target === 1 && !state.grow) showWidgets();
+    // Hjem coming back by a cross-fade fades its hidden widget in.
+    if (id === 'home' && target === 1 && !state.grow) showWidgets(!reduced);
     // The upper screen of a grow builds its surface now, at the widget (nothing changes on screen).
     if (state.grow && upper && !state.morph && p.get() !== target) {
       const hjem = layers.get('home');
@@ -376,6 +397,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     let cancelled = false;
     const go = () => {
       if (cancelled) return;
+      // A change made out of sight (under Ro, nav.jump) is simply there: only Ro's dissolve moves.
+      if (useNav.getState().instant) p.jump(target);
       if (p.get() === target) {
         settle();
         return;
@@ -392,7 +415,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     // the screen under it waits with it. A screen built ahead (prewarm) and everything else move at once.
     // (With animations skipped, as in the unit tests, there is no first frame to wait for.)
     const pushing = !reduced && !MotionGlobalConfig.skipAnimations && useNav.getState().direction === 1 &&
-      (role === 'center' || role === 'under');
+      !useNav.getState().instant && (role === 'center' || role === 'under');
     const start = () => {
       const top = layers.get(useNav.getState().stack.at(-1)?.screen ?? 'home');
       if (pushing && top?.p.get() === 0 && !top.ready.is) void top.ready.promise.then(go);
@@ -441,7 +464,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   useEffect(() => () => {
     if (mode.current.morph) showWidgets();
     mode.current.morph?.remove();
-  }, []);
+    noteScrolled(id, '');
+  }, [id]);
   const place: Place = role === 'center' ? 'center' : role === 'after' ? 'after' : 'before';
   return (
     // The screen's area (the 736 column, or all 1132 without the player): it clips the screen and its surface, so
@@ -452,9 +476,9 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         ref={scroller}
         // Its own compositing layer at rest too (translateZ), so starting or ending a move never repaints. Opaque, as
         // a screen covers the one below. It scrolls as the kit's ScrollArea (ui/ScrollArea.tsx): it starts right under
-        // the topbar (the 16 px above the content is its own first spacer, so the hairline sits exactly on the bar's
-        // foot) and is GUTTER wider than the content, so its indicator runs in its own lane, never over a card or
-        // under the player.
+        // the topbar (the 16 px above the content is its own first spacer, so content scrolls under the shell's
+        // hairline exactly at the bar's foot) and is GUTTER wider than the content, so its indicator runs in its own
+        // lane, never over a card or under the player.
         className={cx('group/scroll absolute inset-0 flex translate-z-0 flex-col bg-pv-bg will-change-transform',
           'backface-hidden', scrollClasses('y', {fade: false, gutter: false}))}
         data-pv-scroll="y"
@@ -465,7 +489,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         layoutScroll
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
-        <ScrollFades at="start" divider />
+        <ScrollFades at="start" />
         <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center' && covering}>{children}</Shown>

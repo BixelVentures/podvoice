@@ -56,7 +56,14 @@ def load(monkeypatch):
         def __init__(self, schema, extra=None):
             self.schema = schema
 
-    add("voluptuous", Schema=Schema, PREVENT_EXTRA=0)
+    add(
+        "voluptuous",
+        Schema=Schema,
+        PREVENT_EXTRA=0,
+        Required=lambda key: key,
+        All=lambda *validators: validators,
+        Length=lambda **bounds: bounds,
+    )
     add("homeassistant")
     add("homeassistant.config_entries", ConfigEntry=object)
     add(
@@ -120,10 +127,24 @@ async def rig(monkeypatch):
         return web.json_response(uploads["body"], status=uploads["status"])
 
     app.router.add_get("/view/api/recipe-uploads", recipe_uploads)
+    deleted = {"status": 200, "body": {"ok": True}}
+
+    async def recipe_delete(request):
+        seen.append((request.path, await request.json(), dict(request.headers)))
+        if isinstance(deleted["body"], str):
+            return web.Response(
+                text=deleted["body"], status=deleted["status"], content_type="text/html"
+            )
+        return web.json_response(deleted["body"], status=deleted["status"])
+
+    app.router.add_post("/view/api/recipes/delete", recipe_delete)
     async with TestServer(app, host="127.0.0.1") as server, ClientSession() as session:
         monkeypatch.setattr(bridge, "ADDON_RECIPES", str(server.make_url("/view/api/recipes")))
         monkeypatch.setattr(
             bridge, "ADDON_UPLOADS", str(server.make_url("/view/api/recipe-uploads"))
+        )
+        monkeypatch.setattr(
+            bridge, "ADDON_DELETE", str(server.make_url("/view/api/recipes/delete"))
         )
         monkeypatch.setattr(bridge, "async_get_clientsession", lambda hass: session)
         users = {
@@ -147,6 +168,7 @@ async def rig(monkeypatch):
             seen=seen,
             answer=answer,
             uploads=uploads,
+            deleted=deleted,
             names=names,
             server=server,
         )
@@ -156,9 +178,13 @@ def call(user_id):
     return SimpleNamespace(context=SimpleNamespace(user_id=user_id), data={})
 
 
-async def test_registers_one_response_only_service(rig):
-    assert rig.names == ["recipes_snapshot", "recipe_uploads"]
-    assert set(rig.hass.services.registered) == {"recipes_snapshot", "recipe_uploads"}
+async def test_registers_the_response_only_services(rig):
+    assert rig.names == ["recipes_snapshot", "recipe_uploads", "recipe_delete"]
+    assert set(rig.hass.services.registered) == {
+        "recipes_snapshot",
+        "recipe_uploads",
+        "recipe_delete",
+    }
 
 
 async def test_reads_the_catalog_through_the_addon_once_without_credentials(rig):
@@ -280,3 +306,57 @@ async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
 async def test_uploads_refusals_are_closed_codes(rig, status, body, error):
     rig.uploads.update(status=status, body=body)
     assert await rig.bridge.read_uploads(rig.hass, admin=False) == {"ok": False, "error": error}
+
+
+URL = "https://example.org/burgerboller"
+
+
+def delete_call(user_id, url=URL):
+    return SimpleNamespace(context=SimpleNamespace(user_id=user_id), data={"url": url})
+
+
+async def test_deletes_one_recipe_through_the_addon_once_with_the_panel_header(rig):
+    handler, _ = rig.hass.services.registered["recipe_delete"]
+    assert await handler(delete_call("viewer")) == {"ok": True}
+    assert len(rig.seen) == 1
+    path, body, headers = rig.seen[0]
+    assert (path, body) == ("/view/api/recipes/delete", {"url": URL})
+    lowered = {name.lower(): value for name, value in headers.items()}
+    assert lowered["x-podview-request"] == "1"
+    assert not set(lowered) & {"authorization", "x-remote-user-id", "cookie"}
+
+
+@pytest.mark.parametrize("user_id", [None, "unknown", "gone"])
+async def test_only_an_active_signed_in_user_deletes_a_recipe(rig, user_id):
+    handler, _ = rig.hass.services.registered["recipe_delete"]
+    with pytest.raises(Unauthorized):
+        await handler(delete_call(user_id))
+    assert rig.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (404, {"ok": False, "error": "recipe_not_found"}, "recipe_not_found"),
+        (503, {"ok": False, "error": "recipes_unavailable"}, "recipes_unavailable"),
+        (403, {"ok": False, "error": "recipes_denied"}, "addon_refused"),
+        (400, {"ok": False, "error": "invalid_request"}, "addon_refused"),
+        (500, {"ok": False, "error": "boom"}, "addon_unavailable"),
+        (502, "<html>Bad gateway</html>", "addon_unavailable"),
+        (200, {"ok": True, "extra": 1}, "addon_refused"),
+        (200, [1], "addon_refused"),
+    ],
+)
+async def test_every_delete_refusal_is_a_closed_honest_code(rig, status, body, error):
+    rig.deleted.update(status=status, body=body)
+    assert await rig.bridge.delete_recipe(rig.hass, URL) == {"ok": False, "error": error}
+
+
+async def test_a_stopped_addon_deletes_nothing_and_logs_no_link(rig, monkeypatch, caplog):
+    url = str(rig.server.make_url("/view/api/recipes/delete"))
+    await rig.server.close()
+    monkeypatch.setattr(rig.bridge, "ADDON_DELETE", url)
+    handler, _ = rig.hass.services.registered["recipe_delete"]
+    with caplog.at_level(logging.DEBUG):
+        assert await handler(delete_call("viewer")) == {"ok": False, "error": "addon_unavailable"}
+    assert "burgerboller" not in caplog.text

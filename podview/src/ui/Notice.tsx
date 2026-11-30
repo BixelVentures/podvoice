@@ -1,10 +1,12 @@
 // K-Notice, the kit's message line: fejl (red), handling (amber), info (grey) or ok (a confirmation, ✓), only in the
-// product's own words. Full: a 72-px line; compact: one 40-px line inside a hero, so nothing below moves.
-// NoticeSlot is its lifecycle: one at a time; in over 280 ms (it slides 12 px down and fades in, and the content under
-// it is pushed softly), out over 220 ms (a fade and a collapse). Fejl and handling cannot be closed (they stand while
-// their state holds), info has its ×, and a confirmation goes by itself after 3 s.
-import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {useEffect} from 'react';
+// product's own words. Full: a 72-px line; compact: one 40-px line inside a hero.
+// NoticeSlot is its lifecycle: one at a time; it opens from 0 while it fades in (the content under it is pushed
+// softly, on the smooth spring), closes the same way, and a new notice cross-fades over the old one in place. Fejl
+// and handling cannot be closed (they stand while their state holds), info has its ×, and a confirmation goes by
+// itself after 3 s.
+import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
+import {useEffect, useLayoutEffect, useRef} from 'react';
+import type {ReactNode} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable} from './Button';
@@ -77,8 +79,6 @@ export interface ShownNotice {
   text?: string;
 }
 
-const IN_MS = 280;
-const OUT_MS = 220;
 const OK_MS = 3000;
 
 export function NoticeSlot({notice: shown, compact = false, onClose, className}: {
@@ -98,25 +98,73 @@ export function NoticeSlot({notice: shown, compact = false, onClose, className}:
       clearTimeout(handle);
     };
   }, [shown, onClose]);
-  const ease = TRANSITION.fade;
+  // K-Notice (»content pushed softly«): the slot opens from 0 to the notice's height while it fades in, and closes the
+  // same way, on the smooth spring, so what is under it glides instead of jumping (compact too). A new notice in
+  // place of another cross-fades over it in the same place, with no gap between them, while the slot's height glides
+  // from the old one's to the new one's.
   return (
-    <AnimatePresence initial={false} mode="wait">
+    <AnimatePresence initial={false}>
       {shown ? (
-        <motion.div key={shown.id} className={cx('overflow-hidden', className)}
-          initial={reduced || compact ? {opacity: 0} : {opacity: 0, y: -12, height: 0}}
-          animate={reduced || compact ? {opacity: 1} : {opacity: 1, y: 0, height: 'auto'}}
-          exit={reduced || compact ? {opacity: 0} : {opacity: 0, height: 0}}
-          transition={reduced ? TRANSITION.reduced : {...ease, duration: IN_MS / 1000}}
-          {...(reduced ? {} : {variants: {}})}
-        >
-          <Notice level={shown.level} title={shown.title} compact={compact}
-            {...(shown.text ? {text: shown.text} : {})}
-            {...(shown.level === 'info' && onClose ? {onClose: () => {
-              onClose(shown.id);
-            }} : {})} />
-        </motion.div>
+        <NoticeFrame key="slot" reduced={reduced} className={className}>
+          <AnimatePresence initial={false}>
+            <NoticeLayer key={shown.id} reduced={reduced}>
+              <Notice level={shown.level} title={shown.title} compact={compact}
+                {...(shown.text ? {text: shown.text} : {})}
+                {...(shown.level === 'info' && onClose ? {onClose: () => {
+                  onClose(shown.id);
+                }} : {})} />
+            </NoticeLayer>
+          </AnimatePresence>
+        </NoticeFrame>
       ) : null}
     </AnimatePresence>
   );
 }
-export const NOTICE_MS = {in: IN_MS, out: OUT_MS, ok: OK_MS};
+
+// The slot: its height follows the notice in it on the smooth spring (measured, so a taller notice in place of a
+// shorter one glides too), from 0 when it arrives and back to 0 when it leaves. It clips only its own box.
+function NoticeFrame({reduced, className, children}: {reduced: boolean; className?: string | undefined;
+  children: ReactNode}) {
+  const inner = useRef<HTMLDivElement>(null);
+  const height = useMotionValue<number | 'auto'>(reduced ? 'auto' : 0);
+  useLayoutEffect(() => {
+    const node = inner.current;
+    if (!node || reduced || typeof ResizeObserver === 'undefined') {
+      height.set('auto');
+      return;
+    }
+    let move: ReturnType<typeof animate> | null = null;
+    const fit = () => {
+      move?.stop();
+      move = animate(height, node.offsetHeight, TRANSITION.smooth);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(node);
+    return () => {
+      watch.disconnect();
+      move?.stop();
+    };
+  }, [reduced, height]);
+  return (
+    <motion.div className={cx('overflow-hidden', className)} style={{height}}
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
+      transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
+      <div ref={inner} className="relative grid">{children}</div>
+    </motion.div>
+  );
+}
+
+// One notice in the slot. Leaving, it steps out of the flow (over the new one, fading), so the slot takes the new
+// one's height at once and glides there.
+function NoticeLayer({reduced, children}: {reduced: boolean; children: ReactNode}) {
+  const present = useIsPresent();
+  return (
+    <motion.div className={present ? 'col-start-1 row-start-1' : 'pointer-events-none absolute inset-x-0 top-0'}
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+      transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+      {children}
+    </motion.div>
+  );
+}
+

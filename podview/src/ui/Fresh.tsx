@@ -1,5 +1,6 @@
 // K-Fresh: how old shown data is, as a chip with a clock (»Opdateret 11.02«). Data under 30 minutes old
-// has no chip; older data shows its time, never the words »Sidst kendt«. Solid sits on a picture.
+// has no chip; older data shows its time, never the words »Sidst kendt«. Solid sits on a picture: flat, as a
+// notice (the kit's three shadows are for what stands on or over a page).
 import {Glyph} from './glyphs';
 import {cx} from './tv';
 
@@ -7,7 +8,7 @@ export function Fresh({text, solid = false, className}: {text: string; solid?: b
   return (
     <span className={cx('inline-flex h-8 items-center gap-2 rounded-pv-pill px-3 font-pv text-[15px] font-semibold',
       'whitespace-nowrap text-pv-ink-2',
-      solid ? 'bg-pv-surface shadow-[0_4px_12px_-6px_rgba(23,23,26,.35)]' : 'bg-pv-ink/8', className)}>
+      solid ? 'bg-pv-surface shadow-pv-edge' : 'bg-pv-ink/8', className)}>
       <Glyph name="clock" size={16} stroke={2.2} />
       {text}
     </span>

@@ -348,7 +348,7 @@ function Hint({on}: {on: boolean}) {
       <span className="text-[15px] leading-5 font-semibold [text-shadow:0_1px_10px_rgba(0,0,0,.45)]">
         Stryg op for at åbne
       </span>
-      <i className="block h-[5px] w-[134px] rounded-full bg-white shadow-[0_1px_8px_rgba(0,0,0,.25)]" />
+      <i className="block h-[5px] w-[134px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,.25)]" />
     </motion.span>
   );
 }
@@ -624,7 +624,8 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   }, [present, y, dimmed]);
   // Moving (its fade in or out): its glass cards have no live backdrop blur (GlassCard).
   const [moving, setMoving] = useState(!reduced);
-  const transition = reduced ? TRANSITION.reduced : TRANSITION.nav;
+  // The move on the nav spring, the opacity a dissolve (a tween: no spring's long tail on a whole-screen fade).
+  const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.dissolve};
   const swiped = !present && leave.by === 'swipe';
   return (
     <motion.div
@@ -684,10 +685,10 @@ export function Rest() {
             useNav.getState().home();
           }}
           onOpen={screen => {
+            // One move (owner, 30 Nov: no two transitions on top of each other): the screen is set at once under Ro,
+            // and only Ro dissolves to show it.
+            useNav.getState().jump(screen);
             wake();
-            const nav = useNav.getState();
-            nav.home();
-            nav.push(screen);
           }}
         />
       ) : null}

@@ -13,6 +13,7 @@ import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
+import {MotionList, MotionRow} from './MotionList';
 import type {FilledName, GlyphName} from './glyphs';
 import {assignRef, ScrollArea} from './ScrollArea';
 import {cx} from './tv';
@@ -127,23 +128,27 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
         <span className="truncate text-[15px] font-semibold text-pv-ink-2">{building ? 'Svarer…' : kind}</span>
         <time className="flex-none font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</time>
       </header>
-      <AnimatePresence initial={false}>
+      {/* A follow-up and a notice open in the card (A-SvarKort: »opfølgning … i SAMME kort«) on the kit's one list
+          motion: the card grows with them on the smooth spring, so the answer under them glides down. */}
+      <MotionList>
         {followUps.map(item => (
-          <motion.div key={item.id} data-follow-up=""
-            className="relative mt-6 flex flex-none flex-col gap-2 border-b border-[rgba(23,23,26,.12)] pb-6"
-            initial={reduced ? {opacity: 0} : {opacity: 0, y: 12}} animate={{opacity: 1, y: 0}}
-            transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
-            <span className="text-[15px] font-semibold text-pv-ink-2">
-              {`»${item.question}« `}
-              <time className="font-pv-mono font-medium text-pv-ink-3">{item.time}</time>
-            </span>
-            <span className="text-[32px] leading-9 font-extrabold tracking-[-0.025em] wrap-break-word">
-              {item.answer}
-            </span>
-          </motion.div>
+          <MotionRow key={item.id} className="relative flex-none">
+            <div data-follow-up=""
+              className="flex flex-col gap-2 border-b border-[rgba(23,23,26,.12)] pt-6 pb-6">
+              <span className="text-[15px] font-semibold text-pv-ink-2">
+                {`»${item.question}« `}
+                <time className="font-pv-mono font-medium text-pv-ink-3">{item.time}</time>
+              </span>
+              <span className="text-[32px] leading-9 font-extrabold tracking-[-0.025em] wrap-break-word">
+                {item.answer}
+              </span>
+            </div>
+          </MotionRow>
         ))}
-      </AnimatePresence>
-      {notice ? <div className="relative mt-6 flex-none">{notice}</div> : null}
+        {notice ? (
+          <MotionRow key="notice" className="relative flex-none"><div className="pt-6">{notice}</div></MotionRow>
+        ) : null}
+      </MotionList>
       {building ? <Skeleton className="mt-6 h-12 w-[56%] flex-none rounded-xl" />
         : <motion.h2 className={cx('relative mt-6 max-w-[640px] flex-none wrap-break-word', titleSize)} {...rise(0.08)}>
           {title}</motion.h2>}
@@ -517,8 +522,8 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <AnimatePresence initial={false}>
           {newer ? (
-            <motion.div key="newer" className="absolute top-2 left-1/2 z-3 -translate-x-1/2 rounded-pv-pill
-              shadow-[0_10px_24px_-10px_rgba(23,23,26,.55)]"
+            // Flat (the dark key reads on the list by itself): no shadow ever lies over the rows' words.
+            <motion.div key="newer" className="absolute top-2 left-1/2 z-3 -translate-x-1/2 rounded-pv-pill"
               initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
               exit={{opacity: 0}}
               transition={reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade}}>

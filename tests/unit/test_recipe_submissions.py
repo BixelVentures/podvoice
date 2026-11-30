@@ -70,3 +70,30 @@ def test_concurrent_submissions_are_not_lost_and_invalid_store_is_preserved(tmp_
     with pytest.raises(RecipeStorageError):
         catalog.submit("https://example.test/new")
     assert path.read_text() == '{"recipes": []}'
+
+
+def test_a_deleted_recipe_leaves_the_catalog_with_its_receipt_and_links(tmp_path):
+    path = tmp_path / "catalog.json"
+    catalog = RecipeSubmissions(path)
+    recipe = _reviewed("https://example.test/rugbroed")
+    pending = catalog.submit(recipe["source"]["url"])
+    catalog.publish(recipe, aliases=["https://example.test/opskrift/rugbroed"])
+    seeds = json.loads(path.read_bytes())["recipes"]
+    seed_id, seed = next((key, value) for key, value in seeds.items() if key != pending["id"])
+
+    # Named by its source link as the catalog shows it (tracking parameters and a trailing slash are the same link).
+    assert catalog.delete("https://example.test/rugbroed/?utm_source=x") is True
+    stored = json.loads(path.read_bytes())
+    assert pending["id"] not in stored["recipes"]
+    assert pending["id"] not in stored["submissions"]
+    assert pending["id"] not in stored.get("aliases", {}).values()
+    assert catalog.delete(recipe["source"]["url"]) is False
+    # Shared again, it is a new upload.
+    assert catalog.submit(recipe["source"]["url"])["status"] == "received"
+
+    # A bundled recipe stays deleted: the catalog is seeded once.
+    assert catalog.delete(seed["source"]["url"]) is True
+    assert seed_id not in RecipeSubmissions(path)._read()["recipes"]
+    assert len(json.loads(path.read_bytes())["recipes"]) == len(seeds) - 2
+    with pytest.raises(ValueError):
+        catalog.delete("ftp://example.test/rugbroed")

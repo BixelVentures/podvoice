@@ -3,7 +3,9 @@
 // an ingredient's check row, a step (its mark, its words and its timer key) and the sticky line the recipe page
 // shows once its hero has scrolled away. Every press is a tap, never a drag's release (tap.ts); colours are the
 // recipe domain's tokens. Texts come from the screen; nothing here invents a state.
-import {animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform} from 'motion/react';
+import {
+  animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion, useTransform,
+} from 'motion/react';
 import type {MotionValue, PanInfo} from 'motion/react';
 import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
@@ -119,6 +121,19 @@ export function ResumeLine({text, action, onPress, 'aria-label': label}: {text: 
 
 // ---- Katalog | Udforsk ---------------------------------------------------------------------------------------------
 
+// »Katalog« beside »Udforsk«: in from 32 px on the nav spring while it fades in; out the same way back, out of the
+// flow (where it stood), so what is left of it takes its place at once and nothing is cut.
+function SwitchSide({reduced, children}: {reduced: boolean; children: ReactNode}) {
+  const present = useIsPresent();
+  return (
+    <motion.div className={present ? undefined : 'pointer-events-none absolute right-full mr-2'}
+      initial={{x: 32, opacity: 0}} animate={{x: 0, opacity: 1}} exit={{x: 32, opacity: 0}}
+      transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+      {children}
+    </motion.div>
+  );
+}
+
 /** The catalogue's view key, anchored at the right: in Katalog it is »Udforsk« alone; in Udforsk that key turns dark
  *  where it stands and »Katalog« slides in to its left (nav spring), so the right edge never moves. */
 export function ViewSwitch({value, onChange}: {value: 'katalog' | 'udforsk';
@@ -126,16 +141,14 @@ export function ViewSwitch({value, onChange}: {value: 'katalog' | 'udforsk';
   const reduced = useReducedMotion() ?? false;
   const exploring = value === 'udforsk';
   return (
-    <div className="flex shrink-0 items-center gap-2" role="group" aria-label="Visning">
+    <div className="relative flex shrink-0 items-center gap-2" role="group" aria-label="Visning">
       <AnimatePresence initial={false}>
         {exploring ? (
-          <motion.div key="katalog" initial={{x: 32, opacity: 0}} animate={{x: 0, opacity: 1}}
-            exit={{x: 32, opacity: 0, transition: {duration: 0}}}
-            transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+          <SwitchSide key="katalog" reduced={reduced}>
             <Button variant="lys" size={44} onPress={() => {
               onChange('katalog');
             }}>Katalog</Button>
-          </motion.div>
+          </SwitchSide>
         ) : null}
       </AnimatePresence>
       <Button variant={exploring ? 'moerk' : 'lys'} size={44} aria-pressed={exploring} onPress={() => {
@@ -283,16 +296,15 @@ const Cover = memo(function Cover({item, k, position, reduced, chosen, ready, wi
   );
 });
 
-// The canvas's shadows (the chosen cover's, its neighbours' shorter one) as layers of their own: each stands where a
+// The covers' shadows (the kit's lift, the chosen cover's and its neighbours') as layers of their own: each stands where a
 // cover rests, at that cover's pose, right under it, and only fades: there at rest, gone while the flow moves, so no
 // moving cover ever carries a shadow. They end within 16 px under a cover, above the kicker and title (which also
 // stand on their own layer over the flow), so a shadow never lies over the words.
 function CoverShadows({at, count, fade}: {at: number; count: number; fade: MotionValue<number>}) {
   const slots = [-3, -2, -1, 0, 1, 2, 3].filter(d => at + d >= 0 && at + d < count);
   return slots.map(d => (
-    <motion.span key={d} aria-hidden="true" className={cx(COVER_BOX, 'pointer-events-none block rounded-[22px]',
-      d === 0 ? 'shadow-[0_10px_20px_-10px_rgba(23,23,26,.45)]'
-        : 'shadow-[0_8px_16px_-8px_rgba(23,23,26,.35)]')}
+    <motion.span key={d} aria-hidden="true"
+      className={cx(COVER_BOX, 'pointer-events-none block rounded-[22px] shadow-pv-lift')}
       style={{transform: poseTransform(coverPose(d)), zIndex: 2 * coverPose(d).zIndex - 1,
         opacity: fade}} />
   ));
@@ -478,11 +490,15 @@ export function PortionStepper({value, unit, min, max, step, onChange}: PortionS
 }
 
 /** The recipe's quiet text key (»Nulstil opskrift«): 44 high, no surface, the recipe's ink. */
-export function RecipeTextKey({children, onPress, id}: {children: ReactNode; onPress: () => void; id?: string}) {
+export function RecipeTextKey({children, onPress, id, busy = false}: {children: ReactNode; onPress: () => void;
+  id?: string;
+  /** Sent and waiting (»Slet opskrift« on its way): the words pulse; the key never locks. */
+  busy?: boolean}) {
   return (
-    <AriaButton {...(id ? {id} : {})} onPress={tapOnly(onPress)}
+    <AriaButton {...(id ? {id} : {})} onPress={tapOnly(onPress)} data-busy={busy ? 'true' : undefined}
       className={cx(pressable, 'h-11 shrink-0 rounded-pv-pill px-4 font-pv text-[15px] font-semibold',
-        'text-pv-recipe-ink not-data-[pv-moved]:data-[pressed]:bg-pv-recipe-key')}>{children}</AriaButton>
+        'text-pv-recipe-ink not-data-[pv-moved]:data-[pressed]:bg-pv-recipe-key',
+        'data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none')}>{children}</AriaButton>
   );
 }
 
