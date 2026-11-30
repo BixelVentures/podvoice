@@ -10,6 +10,7 @@ import type {ReactNode, Ref} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
+import {MotionList, MotionRow} from './MotionList';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
@@ -534,7 +535,8 @@ export function EventRow({time, title, detail, action}: {time: string; title: st
 // ---- »Seneste hændelser« (the owner's 27 Nov ruling for every event log) ------------------------------------------
 // At most 5 at first; the kit's »Vis flere« adds 5 at a time and hides when there is nothing more. The list lives in
 // the screen's own ScrollArea (no scroller of its own) and grows in place: the new rows open from height 0 on the
-// smooth spring while they fade in (no popLayout; what was there stays put). Leaving the screen starts it at 5 again.
+// smooth spring while they fade in (the kit's MotionList; what was there stays put). Leaving the screen starts it at
+// 5 again.
 
 export const EVENT_PAGE = 5;
 
@@ -565,22 +567,17 @@ export function EventList({rows, more, onMore, loading = false}: {
   /** The next page is being read (the key shows it; the rows already shown stay). */
   loading?: boolean;
 }) {
-  const reduced = useReducedMotion() ?? false;
   return (
     <>
       <div className="flex flex-col gap-3.5" data-event-list="">
-        <AnimatePresence initial={false}>
+        <MotionList>
           {rows.map(row => (
-            <motion.div key={row.key} className="overflow-hidden"
-              initial={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
-              animate={reduced ? {opacity: 1} : {opacity: 1, height: 'auto'}}
-              exit={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
-              transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
+            <MotionRow key={row.key}>
               <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
                 {...(row.action ? {action: row.action} : {})} />
-            </motion.div>
+            </MotionRow>
           ))}
-        </AnimatePresence>
+        </MotionList>
       </div>
       {more ? (
         <Button variant="kant" size={44} className="self-start" busy={loading} onPress={onMore}

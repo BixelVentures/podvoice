@@ -54,3 +54,4 @@ export {COVER_DOTS, COVER_PITCH, CheckRow, CoverFlow, PortionStepper, RecipeCard
   RecipeTextKey, ResumeBand, ResumeLine, StepRow, StepTimer, ViewSwitch, coverDots, coverPose} from './Recipe';
 export type {CheckRowProps, CoverFlowProps, CoverItem, PortionStepperProps, RecipeCardProps, RecipeHeroProps,
   ResumeBandProps, StepRowProps, StepState, StepTimerProps} from './Recipe';
+export {MotionList, MotionRow} from './MotionList';

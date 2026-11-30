@@ -462,24 +462,22 @@ export interface SvarMiniProps {
   onPress: () => void;
 }
 
-const RowButton = motion.create(AriaButton);
-
 /**
  * One answer in »I dag«, condensed (owner, 27 Nov): white like every row, no domain tint, so the list scans at a
  * glance; the header 20 (glyph · type · time), the title 17/22 in at most two lines, the question 15 in one. The row
- * being read has the card's 3 px ink ring. A row that arrives glides in on the kit's springs.
+ * being read has the card's 3 px ink ring. A row that arrives opens in the list's MotionRow (the kit's one list
+ * motion).
  */
 export function SvarMini({id, icon, kind, time, title, question, current, live, count = 1, name, onPress}:
   SvarMiniProps) {
-  const reduced = useReducedMotion() ?? false;
   const more = count > 1 ? ` · ${String(count)} svar` : '';
   return (
-    <RowButton layout="position" initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
-      transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
+    <AriaButton
       className={cx(pressable, 'relative flex w-full shrink-0 flex-col items-stretch rounded-[16px] px-4 py-3',
         'text-left font-pv text-pv-ink',
         // A hairline between rows, none at the ring.
-        'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)] last:after:hidden',
+        'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)]',
+        '[:last-child>&]:after:hidden',
         current ? 'z-1 bg-pv-entry shadow-[inset_0_0_0_3px_#17171A] after:hidden' : 'bg-pv-entry')}
       data-answer-id={id} data-live={live ? 'true' : undefined} data-answer-row=""
       {...(current ? {'aria-current': 'true' as const} : {})}
@@ -492,7 +490,7 @@ export function SvarMini({id, icon, kind, time, title, question, current, live, 
       <span className="mt-1 line-clamp-2 text-[17px] leading-[22px] font-bold">{title}</span>
       {question ? <span className="mt-1 truncate text-[15px] leading-5 text-pv-ink-3">{`»${question}«`}</span>
         : null}
-    </RowButton>
+    </AriaButton>
   );
 }
 

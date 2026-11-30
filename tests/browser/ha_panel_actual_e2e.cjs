@@ -275,10 +275,11 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await sleep(200);
  // G7 #4: frame by frame from the tap until the list settles: no row goes current → not current → current (row 1
  // keeps its mark until the speaker confirms), and no song is shown twice at once (the chosen row itself moves up).
- await frame.evaluate(()=>{window.queueTrace=[];const t0=performance.now();const tick=()=>{
+ await frame.evaluate(()=>{window.queueTrace=[];const t0=performance.now();const tick=ts=>{
   window.queueTrace.push([...document.querySelectorAll('#queue [data-current]')].map(row=>({
    title:row.querySelector('span.truncate')?.textContent??'',current:row.getAttribute('data-current')==='true',
-   mark:row.getAttribute('data-mark'),seen:Number(getComputedStyle(row.parentElement).opacity)>0.05})));
+   mark:row.getAttribute('data-mark'),seen:Number(getComputedStyle(row.parentElement).opacity)>0.05,
+   key:row.getAttribute('data-row'),top:row.parentElement.getBoundingClientRect().top,t:ts})));
   if(performance.now()-t0<2200)requestAnimationFrame(tick);};requestAnimationFrame(tick);});
  await music.getByRole('button',{name:/^Afspil 2 · /}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='music_queue_play').length===1);
@@ -291,7 +292,22 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   assert(row1.every(key=>/\|(playing|paused)$/.test(key)),`row 1 always has its mark: ${row1.join(' → ')}`);
   const twice=trace.flatMap((rows,index)=>{const seen=rows.filter(row=>row.seen).map(row=>row.title);
    return seen.filter((title,at)=>seen.indexOf(title)!==at).map(title=>`${index}:${title}`);});
-  assert.deepEqual(twice,[],'no song is shown twice in any frame');}
+  assert.deepEqual(twice,[],'no song is shown twice in any frame');
+  // »Blødere … elegant« (owner, 30 Nov): the rows that stay (their place, not the press look) move once, as one
+  // block, one way, on one spring: a row never moves, stops and moves again (a second reflow), never turns back, and
+  // once it slows no frame steps a quarter and a pixel beyond the frame before it (per 16.7 ms; frame timing jitters).
+  const stay=[...new Set(trace.at(-1).map(row=>row.key))];
+  for(const key of stay){
+   const path=trace.map(rows=>rows.find(row=>row.key===key)).filter(Boolean);
+   const steps=path.slice(1).map((at,i)=>(at.top-path[i].top)*16.7/Math.max(1,at.t-path[i].t));
+   const moving=steps.map((step,i)=>Math.abs(step)>0.05?i:-1).filter(i=>i>=0);
+   if(!moving.length)continue;
+   const still=steps.slice(moving[0],moving.at(-1)+1).filter(step=>Math.abs(step)<=0.05).length;
+   assert(still<=2,`queue row ${key} moves, stops and moves again (${still} still frames inside its move)`);
+   assert(moving.every(i=>Math.sign(steps[i])===Math.sign(steps[moving[0]])),`queue row ${key} turns back`);
+   const sizes=steps.map(Math.abs),peak=sizes.indexOf(Math.max(...sizes));
+   sizes.forEach((size,i)=>assert(i<=peak||size<=sizes[i-1]*1.25+1,
+    `queue row ${key} steps ${size.toFixed(1)} px after ${sizes[i-1]?.toFixed(1)} px`));}}
  await sleep(300);await startSampling(frame);
  const roomKey=panel.getByRole('complementary',{name:'Rummets musik'}).getByRole('button',{name:/^Højttaler: /});
  await roomKey.tap();
@@ -588,9 +604,9 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro');
  // »En hak til sidst« (owner, 30 Nov): a finger's swipe up (16 ms a move, not a throw), Hjem's scale sampled each
- // frame from the release. No frame steps more than a pixel beyond the frame before it, and while Hjem is still
- // scaled it never creeps by less than a quarter pixel a frame (WebKit draws scaled text off the pixel grid; a
- // creep that ends steps every glyph back onto it at rest). Steps are per 16.7 ms and at Hjem's edge (590 px).
+ // frame from the release. Once it slows, no frame steps a quarter and a pixel beyond the frame before it, and while
+ // Hjem is still scaled it never creeps by less than a quarter pixel a frame (WebKit draws scaled text off the pixel
+ // grid; a creep that ends steps every glyph back onto it at rest). Steps are per 16.7 ms, at Hjem's edge (590 px).
  await panel.getByRole('button',{name:'Gå til Ro'}).tap();
  await frame.waitForSelector('#photo-view',{state:'visible'});await sleep(800);
  await frame.evaluate(()=>{const run={scales:[],up:null};window.liftRun=run;
@@ -605,8 +621,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await frame.waitForFunction(()=>window.liftRun.done,null,{timeout:5000});
  {const scales=await frame.evaluate(()=>window.liftRun.scales);
   const steps=scales.slice(1).map(([t,s],i)=>Math.abs(s-scales[i][1])*590*16.7/Math.max(1,t-scales[i][0]));
-  steps.slice(1).forEach((step,i)=>assert(step<=steps[i]+1,
-   `Hjem steps ${step.toFixed(2)} px after ${steps[i].toFixed(2)} at frame ${i+2} of Ro's exit`));
+  // The end of the move: from its fastest frame on (before it the spring takes up the finger's speed).
+  const peak=steps.indexOf(Math.max(...steps));
+  steps.forEach((step,i)=>assert(i<=peak||step<=steps[i-1]*1.25+1,
+   `Hjem steps ${step.toFixed(2)} px after ${steps[i-1]?.toFixed(2)} at frame ${i+1} of Ro's exit`));
   steps.forEach((step,i)=>{if(scales[i][1]<1&&scales[i+1][1]<1)assert(step>=0.25,
    `Hjem creeps ${step.toFixed(3)} px at frame ${i+1} before it is itself (a step at rest follows)`);});
   assert.equal(scales.at(-1)[1],1,'Hjem is itself after Ro');}

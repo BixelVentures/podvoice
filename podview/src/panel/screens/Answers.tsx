@@ -16,7 +16,7 @@ import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/trans
 import {useShown} from '../../lib/motion/shown';
 import {svarNewLabel, svarTime, svarUnseenCount} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
-import {Notice, SVAR_STACKED, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
+import {MotionList, MotionRow, Notice, SVAR_STACKED, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
 import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
@@ -170,20 +170,25 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
         seeAll();
         if (newest && newest.id !== current) onOpen(newest.id);
       }}>
-      {threads.map(thread => {
-        // A session's row is its newest answer: the one on top of its card.
-        const top = thread.followUps[0] ?? thread.main;
-        const {title, question} = svarTitle(top);
-        return (
-          <SvarMini key={thread.id} id={thread.id} icon={svarGlyph(top)} kind={svarKind(top)}
-            time={svarTime(thread.observedAt, now)} title={title} question={question}
-            current={thread.id === current} name={top.title ?? title} count={thread.followUps.length + 1}
-            live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
-            onPress={() => {
-              onOpen(thread.id);
-            }} />
-        );
-      })}
+      {/* Rows come and go the kit's one way (MotionList): a new conversation opens at the top, the rest move down. */}
+      <MotionList>
+        {threads.map(thread => {
+          // A session's row is its newest answer: the one on top of its card.
+          const top = thread.followUps[0] ?? thread.main;
+          const {title, question} = svarTitle(top);
+          return (
+            <MotionRow key={thread.id} className="shrink-0">
+              <SvarMini id={thread.id} icon={svarGlyph(top)} kind={svarKind(top)}
+                time={svarTime(thread.observedAt, now)} title={title} question={question}
+                current={thread.id === current} name={top.title ?? title} count={thread.followUps.length + 1}
+                live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
+                onPress={() => {
+                  onOpen(thread.id);
+                }} />
+            </MotionRow>
+          );
+        })}
+      </MotionList>
     </SvarToday>
   );
 }

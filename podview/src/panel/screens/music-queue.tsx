@@ -1,6 +1,6 @@
 // Kø (Afspiller, design canvas Musik-Koe): what comes next in the room, as PodConnect's native queue has it
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
-import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
@@ -10,7 +10,7 @@ import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANS
 import type {QueueItem, QueueRead} from '../../lib/ha/podconnect';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {TRANSITION} from '../../lib/motion/tokens';
-import {Button, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from '../../ui';
+import {Button, MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from '../../ui';
 import {useNav} from '../nav';
 import {UNKNOWN_TEXT} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
@@ -76,10 +76,12 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 }
 
 // Musik-Koe: the current song is row 1, the queue's rows follow. A tap on a later row plays that occurrence once;
-// the row shows »Starter…« until the speaker plays it, and row 1 keeps its mark until then. Only when the speaker
-// confirms does the list move: the chosen row itself moves up into slot 1 (one shared layout id per track), the rows
-// above it leave, and the numbers stay as they were until they are gone (no row is ever numbered twice). A tap on
-// row 1 pauses or resumes. Radio and nothing playing have no queue.
+// the row's number gives way to the pending mark until the speaker plays it (its words stay), and row 1 keeps its
+// mark until then. Only when the speaker confirms does the list move, once (owner, 30 Nov: »blødere … elegant«): the
+// chosen row becomes the one playing where it is (the same element: its key is row 1's now), the rows above it fade
+// and close together on the kit's MotionList, and it and the rows under it glide up as one block with them. The
+// numbers stay as they were until the rows above are gone (no row is ever numbered twice). A tap on row 1 pauses or
+// resumes. Radio and nothing playing have no queue.
 export function Queue({entityId, room}: {entityId: string; room: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
   const {entity, readable, data, isError, isFetching} = useQueueRead(entityId, true);
@@ -152,7 +154,6 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
     setNumbering({list, keys: shownKeys, numbers, frozen: leaving ? numbering.numbers : numbering.frozen});
   }
   const numberOf = (key: string) => numbering.frozen?.get(key) ?? numbers.get(key) ?? 0;
-  const move = reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade};
   return (
     // The column slides 16 px up and fades in when Afspiller opens (Musik-Koe, 320 ms); never on the page's first
     // paint (the screen is built on its first visit) and only a fade with reduced motion.
@@ -165,14 +166,12 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
         action={<Button variant="sekundaer" size={44} icon="disc" data-opens="find" onPress={() => {
           push('find');
         }}>Find musik</Button>}>
-        {/* One list: row 1 and the queue. A row keeps its identity (and layout id) when it moves from the queue
-            into slot 1; a row that leaves goes out of the flow and fades, the rest glide on the smooth spring. */}
-        <AnimatePresence initial={false} mode="popLayout" onExitComplete={() => {
+        {/* One list: row 1 and the queue. A row keeps its element when it moves from the queue into slot 1. */}
+        <MotionList onSettled={() => {
           setNumbering(state => (state.frozen ? {...state, frozen: null} : state));
         }}>
           {showCurrent ? (
-            <motion.div key={currentKey} layoutId={`queue:${currentKey}`} layout="position" exit={{opacity: 0}}
-              transition={move}>
+            <MotionRow key={currentKey} className="-mx-3 px-3">
               <QueueRow index={1} title={title} artist={artist}
                 cover={/^(?:\/api\/|https:\/\/)/.test(cover) ? cover : null}
                 mark={playing ? 'playing' : 'paused'} data-current="true"
@@ -183,7 +182,7 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
                 onPress={() => {
                   media.playPause(entityId, !playing);
                 }} />
-            </motion.div>
+            </MotionRow>
           ) : null}
           {items.map((item, index) => {
             const key = itemKeys[index] ?? item.id;
@@ -195,8 +194,7 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
             // tap and jumps only when PodConnect offers it then, so a read made a moment too early never locks it.
             const selectable = !other;
             return (
-              <motion.div key={key} layoutId={`queue:${key}`} layout="position" exit={{opacity: 0}}
-                transition={move}>
+              <MotionRow key={key} className="-mx-3 px-3">
                 <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}
@@ -216,10 +214,10 @@ export function Queue({entityId, room}: {entityId: string; room: string}) {
                     }, CHOSEN_LANDS_MS);
                     playQueueRow(entityId, item);
                   }} />
-              </motion.div>
+              </MotionRow>
             );
           })}
-        </AnimatePresence>
+        </MotionList>
         {loading ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />) : null}
         {readable && data?.status === 'empty' ? <QueueNote>Ingen sange i køen.</QueueNote> : null}
       </QueueCard>

@@ -1,8 +1,8 @@
 // Musik-Koe, the player's »Nu og kø« (design canvas): the heading »Kø« with its line (»20 numre · Køkkenalrum«), then
 // one card of rows. The current song is just row 1 (no separate card, no »Næste«): bold dark ink with three moving
 // bars (owner decision 25 Nov: no coral, coral is the timer's), or a pause mark while paused. A tapped row is pressed
-// at once (grey surface, a small press) and shows a spinner and »Starter…« until the player confirms; only then does
-// the caller reorder (nothing moves under the finger). No drag sorting, no handle (16 Nov). Presentational: every
+// at once (grey surface, a small press) and shows a spinner in its number's place (its words stay) until the player
+// confirms; only then does the caller reorder (nothing moves under the finger). No drag sorting, no handle (16 Nov). Presentational: every
 // press is the caller's.
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
@@ -126,8 +126,10 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
       </span>
       <span className="flex min-w-0 flex-col">
         <span className={cx('truncate text-[17px]', current ? 'font-extrabold' : 'font-bold')}>{title}</span>
+        {/* Starting, the row keeps its words: the pending mark in the number's place says it (owner, 30 Nov: no
+            »Afspil« → »Starter…« → »Spiller« flash). */}
         <span className={cx('truncate text-[15px]', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
-          {starting ? 'Starter…' : note ?? artist}</span>
+          {starting ? artist : note ?? artist}</span>
       </span>
     </AriaButton>
   );
