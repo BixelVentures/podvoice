@@ -1,3 +1,11 @@
+## 2.1.85
+
+- Samlet udgivelse af 2.1.81, 2.1.82 og 2.1.84 (se nedenfor). Integrationen er PodVoice 0.1.72.
+- PodView, afspilleren og den valgte højttaler:
+  - Den højttaler, der vælges under »Afspil på«, er afspillerens, indtil en anden vælges. Den bliver ikke brugt op ved én afspilning og udløber ikke efter et minut. Afspilleren viser den, uanset om musikken spiller, står på pause eller er stoppet, og uanset om det er Spotify eller radio. Når der ikke har spillet noget på den i 10 minutter, går afspilleren tilbage til væggens eget rum, Køkkenalrum.
+  - Flyttes musikken til en anden højttaler, følger afspilleren med.
+  - Spiller radioen på en anden højttaler, viser afspilleren radioen og rummet, og Stop stopper den dér.
+
 ## 2.1.84
 
 - PodView (integrationen PodVoice 0.1.71), »Skærm og enhed«:
