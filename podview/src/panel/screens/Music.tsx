@@ -394,6 +394,11 @@ export function RoomPlayer() {
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
   const here_ = next ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
+  // The family's music playing on another speaker, shown because nothing plays here, becomes the player's speaker: a
+  // pause there keeps it for the 10 minutes like any chosen speaker (owner, 30 Nov: a pause reset the player at once).
+  useEffect(() => {
+    if (roomsKnown && current && !next && elsewhereId && !isActive(here.entity)) chooseDestination(elsewhereId);
+  }, [roomsKnown, current, next, elsewhereId, here.entity]);
   // A chosen speaker that has been quiet (nothing playing) for SELECTED_IDLE_MS gives the player back to the wall's
   // own room (owner rule 6, 13 Nov: a paused or stopped source keeps the player for 10 min).
   const selectedPlaying = next ? here.entity?.state === 'playing' || here.entity?.state === 'buffering' : true;

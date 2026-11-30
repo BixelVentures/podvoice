@@ -281,16 +281,35 @@ interface Speakers {
   handover: {to: string; uri: string; artwork: string} | null;
 }
 
-export const useSpeakers = create<Speakers>(() => ({nextDestination: null, queued: null, pending: null,
+export const SELECTED_IDLE_MS = 10 * 60_000;
+// The chosen speaker survives a reload of the page (a new version, the night's upkeep), for as long as the 10-minute
+// rule would keep it: a pause right after a reload never hands the player back to the wall's room (owner, 30 Nov).
+const SELECTED_KEY = 'podview.selectedSpeaker';
+function storedSelection(): string | null {
+  try {
+    const raw = globalThis.localStorage.getItem(SELECTED_KEY);
+    const saved = raw ? (JSON.parse(raw) as {to?: unknown; at?: unknown}) : null;
+    return saved && typeof saved.to === 'string' && typeof saved.at === 'number' &&
+      Date.now() - saved.at < SELECTED_IDLE_MS ? saved.to : null;
+  } catch {
+    return null;
+  }
+}
+export const useSpeakers = create<Speakers>(() => ({nextDestination: storedSelection(), queued: null, pending: null,
   failed: null, failedSpeakers: [], handover: null}));
 
 // »Afspil på« picks the player's speaker (owner rule, 13 Nov: the player owns the speaker choice; the last tap wins).
 // The choice stays: starts go there and the player shows that speaker, whatever plays on it (Spotify or radio,
 // playing, paused or stopped). Once nothing has played on it for SELECTED_IDLE_MS the player goes back to the
 // wall's own room (RoomPlayer's reset), so a pause in a child's room never lingers on the wall for long.
-export const SELECTED_IDLE_MS = 10 * 60_000;
 export function chooseDestination(to: string | null) {
   useSpeakers.setState({nextDestination: to});
+  try {
+    if (to) globalThis.localStorage.setItem(SELECTED_KEY, JSON.stringify({to, at: Date.now()}));
+    else globalThis.localStorage.removeItem(SELECTED_KEY);
+  } catch {
+    // Without storage the choice lives until the page reloads.
+  }
 }
 // A start was sent: the chosen speaker stays the player's (kept for the existing callers; nothing to spend).
 export function consumeDestination() {

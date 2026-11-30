@@ -8,7 +8,7 @@ import {WALL, wallApp, wallSettings} from '../lib/ha/fixtures/wall';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
-import {findWallDevices, WALL_CONFIRM_MS, wallSilence} from '../lib/ha/wall';
+import {findWallDevices, wallSent} from '../lib/ha/wall';
 import {resetNav} from './nav';
 import {restClock} from './Rest';
 import {KIOSK_OFF_NOTE, NIGHT_NOTE, NIGHT_NOTE_NO_KIOSK, NO_ALBUM_TEXT, NO_ANSWER_TEXT, NO_KIOSK_TEXT,
@@ -52,7 +52,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     commands.store.setState({wishes: {}});
     localStorage.clear();
     useScreenSettings.setState({autoDim: true, nightFrom: '21:00', nightUntil: '07:00'});
-    wallSilence.setState({ipad_kokken: undefined});
+    wallSent.setState({ipad_kokken: undefined});
     photoAlbum.reset();
   });
   afterEach(() => {
@@ -334,11 +334,10 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(stepTime('06:30', '07:00', 30)).toBe('07:30');
   });
 
-  it('a level the iPad never reports says so, and the slider keeps what the iPad says', async () => {
-    vi.useFakeTimers({shouldAdvanceTime: true});
-    const user = userEvent.setup({advanceTimers: vi.advanceTimersByTime.bind(vi)});
+  // Green, 30 Nov: the iPad dims at once but reports its kiosk brightness sensor only now and then.
+  it('the slider keeps the level sent until the iPad reports anything newer; no false »did not answer«', async () => {
+    const user = userEvent.setup();
     mount();
-    // HA takes the notification (200), but the app never acts on it: the sensor stays at 70.
     wallApp.answers = false;
     const sheet = await openSheet(user);
     const slider = within(sheet).getByRole<HTMLInputElement>('slider', {name: 'Lysstyrke'});
@@ -349,26 +348,15 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     await waitFor(() => {
       expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
     });
+    expect(slider.value).toBe('0');
     expect(within(sheet).queryByText(NO_ANSWER_TEXT)).toBeNull();
-    act(() => {
-      vi.advanceTimersByTime(WALL_CONFIRM_MS + 100);
-    });
-    expect(await within(sheet).findByText(NO_ANSWER_TEXT)).toBeTruthy();
-    expect(slider.value).toBe('70');
-    // The line stays while the iPad says nothing (not resent), also after the notice time and a new opening.
-    act(() => {
-      vi.advanceTimersByTime(8000);
-    });
-    expect(within(sheet).getByText(NO_ANSWER_TEXT)).toBeTruthy();
-    expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
-    // The app reports again: the line goes.
+    // The iPad reports again: the slider shows what it says.
     act(() => {
       fake.patch(WALL.brightness, '90');
     });
     await waitFor(() => {
-      expect(within(sheet).queryByText(NO_ANSWER_TEXT)).toBeNull();
+      expect(slider.value).toBe('90');
     });
-    expect(slider.value).toBe('90');
   });
 
   it('the wall is the device Home Assistant names for this user, not the first kiosk device by name', async () => {
