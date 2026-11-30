@@ -241,9 +241,9 @@ export function SvarGallery() {
         ))}
         <div className="flex h-[696px] w-[1132px] gap-4" data-gallery="svarkort-tom">
           <SvarCard className="h-[458px] w-[736px] bg-pv-surface" icon="answer" kind="Tidligere svar" time=""
-            title="Ingen visuelle svar endnu">
+            title="Ingen svar endnu">
             <p className="max-w-[520px] text-[17px] leading-6 text-pv-ink-3">
-              Når PodVoice viser et visuelt svar, kan du finde det her igen.</p>
+              Når du har talt med PodVoice i rummet, kan du finde svarene her.</p>
           </SvarCard>
         </div>
       </section>

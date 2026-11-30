@@ -371,14 +371,14 @@ async def test_failed_owner_removal_never_reimports_old_disk_rows_or_claims_save
     await sink._selection
     current = sink.history("kitchen", replacement)["items"]
     assert len(current) == 1 and current[0]["receiptId"] != original["receiptId"]
-    assert sink.history_persistence_status() == "not_saved"
-    # Failed deletion is truthfully not durable; no silent retry or reimport follows.
-    assert history.visual_snapshots("kitchen")[0]["display"] == {
-        k: v for k, v in original.items() if k not in {"sessionId", "turnId"}
-    }
+    # The next save retries the failed deletion first (30 Nov: one failure never stops saving);
+    # the old row is gone from disk and is never read back.
+    assert sink.history_persistence_status() == "saved"
+    assert [row["display"]["receiptId"] for row in history.visual_snapshots("kitchen")] == [
+        current[0]["receiptId"]
+    ]
     assert history.clear("kitchen")
     assert sink.history("kitchen", replacement)["items"] == []
-    assert sink.history_persistence_status() == "not_saved"
 
 
 async def test_history_sync_reads_all_rooms_in_one_storage_capture(tmp_path, monkeypatch):

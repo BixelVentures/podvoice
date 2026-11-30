@@ -457,7 +457,7 @@ async function compare(page, actual, expected) {
       window.addonAnswers.forms = false;
       window.addonAnswers.state = 'empty';
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.getByText('Ingen visuelle svar endnu').waitFor());
+    }, () => answers.getByText('Ingen svar endnu').waitFor());
     await shoot('svar-tom');
     await page.evaluate(() => {
       window.addonAnswers.state = 'ready';

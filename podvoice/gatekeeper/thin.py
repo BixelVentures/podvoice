@@ -2284,7 +2284,9 @@ class ThinSession:
         }
         # Stop/privacy/error revocation precedes the close-task early return:
         # a second close must revoke reads sealed by an earlier normal close.
-        if not normal_read_close:
+        # An add-on shutdown (restart, install) is no withdrawal: the last conversation's
+        # saved answers stay in Svar (30 Nov: an install deleted them).
+        if not normal_read_close and reason != "shutdown":
             with contextlib.suppress(Exception):
                 sink = getattr(self.tools, "podview_receipts", None)
                 if sink is not None:
