@@ -545,6 +545,29 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro musik');
+ // Owner, 30 Nov: a tap on the player card that is not one of its controls (here its title) opens Afspiller, from
+ // Hjem and from another screen, while the room plays and while it is paused.
+ {const card=panel.getByRole('complementary',{name:'Rummets musik'}).locator('article').first();
+  const onScreen=screen=>frame.waitForSelector(`[data-screen="${screen}"][data-place="center"]`,{timeout:3000});
+  for(const state of ['playing','paused']){
+   await page.evaluate(s=>{window.fakeHass.patch('media_player.kokkenalrum',s,{});},state);
+   await card.locator('span.text-2xl').last().waitFor();await sleep(300);
+   await card.locator('span.text-2xl').last().tap();
+   await onScreen('music');
+   await panel.getByRole('button',{name:'Tilbage'}).tap();
+   await onScreen('home');await sleep(300);
+   await panel.getByRole('button',{name:/^Vejr, Let skyet/}).tap();
+   await onScreen('weather');await sleep(300);
+   const sent=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player').length);
+   const before=await sent();
+   await card.locator('span.text-2xl').last().tap();
+   await onScreen('music');
+   assert.equal(await sent(),before,`a card tap (${state}) sends no player command`);
+   await panel.getByRole('button',{name:'Tilbage'}).tap();await onScreen('weather');
+   await panel.getByRole('button',{name:'Tilbage'}).tap();await onScreen('home');await sleep(300);
+  }
+  await page.evaluate(()=>{window.fakeHass.patch('media_player.kokkenalrum','playing',{});});
+  await noLock('player card taps');}
  // Ro from the topbar, a swipe up opens Hjem.
  await sleep(300);await startSampling(frame);await panel.getByRole('button',{name:'Gå til Ro'}).tap();
  results['Ro in']=await collect(frame);
