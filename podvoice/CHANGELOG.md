@@ -1,3 +1,14 @@
+## 2.1.79
+
+- PodView (integrationen PodVoice 0.1.66, kræver PodConnect Speakers 0.26.113 og Control 0.10.56 for køen på pause):
+  - Afspiller: køen vises også, når Spotify er sat på pause, og står der i første billede. Væggen henter rummets kø, så snart Hjem er oppe og når sangen skifter, og husker den pr. rum og sang, så en pause eller et play ikke længere tømmer den. Før viste Afspilleren på pause kun den aktuelle sang, pladsholdere, »Henter køen…« og så »Køen kunne ikke hentes« (Green 30/11 09:18).
+  - Afspiller: køen læses igen, når rummet spiller, pauser eller svarer på en kommando, og ikke længere hvert 2. sekund. Uden musik i rummet står der »Intet i køen«. Kan køen reelt ikke læses, står der »Køen svarer ikke lige nu · prøver igen«, og den prøver selv igen. »Kunne ikke hentes« vises aldrig, mens der er en session.
+  - Afspiller: et tryk på en sang i køen, mens musikken er på pause, starter den sang: rummet genoptages én gang, og køen hopper til sangen. Der startes aldrig noget andet.
+  - Afspiller: en valgt sang i køen, som Spotify spiller under et andet sang-id (en erstatningsudgave), rykker op som nummer 1 og springer ikke længere tilbage til »Afspil« (Green-tjekket 30/11: Afspil → Starter → Afspil).
+  - Afspilleren: en start, der er på vej, vises med et lille indlæsningsmærke på titlens linje. Der tilføjes ikke længere en ekstra linje »Starter afspilning…«, så kortet hopper ikke.
+  - Afspilleren: har familien valgt en anden højttaler i »Afspil på«, viser afspilleren bare den højttalers musik, betjening og navn, som når musikken spiller her. Knappen »Flyt til <rum>« og linjen om, at musikken spiller et andet sted, er fjernet. Musik flyttes kun via »Afspil på«.
+- Green-tjekket: når der er en Spotify-session (spiller eller på pause), skal køen vise de kommende sange inden 1 s efter, at Afspiller åbnes. Køens afvisning på pause og OwnTones »409 bound-state« tæller igen som fejl i loggen.
+
 ## 2.1.78
 
 - PodView (integrationen PodVoice 0.1.65):

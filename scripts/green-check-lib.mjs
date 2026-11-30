@@ -3,18 +3,19 @@
 
 // Text the user must never see standing in PodView (music-player rule 3, robot regression 13 Nov), with the
 // panel's own wording (podview/src/panel/ui.tsx, boundary.tsx, Shell.tsx): »Udfald ukendt«,
-// »… kunne ikke hentes«, »Skærmen kunne ikke vises«, »Ikke sendt – ingen forbindelse«,
+// »… kunne ikke hentes«, »Køen svarer ikke lige nu«, »Skærmen kunne ikke vises«, »Ikke sendt – ingen forbindelse«,
 // »Sidst kendt · ingen forbindelse til Home Assistant«.
 export const PERSISTENT_ERROR =
-  /afvist|ukendt udfald|udfald ukendt|kunne ikke (?:genskabes|hentes|vises)|ingen forbindelse/i;
+  /afvist|ukendt udfald|udfald ukendt|kunne ikke (?:genskabes|hentes|vises)|svarer ikke lige nu|ingen forbindelse/i;
 
 // Known, harmless log lines from the 13 Nov notes. Everything else at WARNING/ERROR is red.
 export const LOG_ALLOWLIST = [
   /device_registry\.async_update_device/i, // deprecation warning from podconnect, harmless
   /ClientConnectionResetError: Cannot write to closing transport/i, // iPad websocket closed
   /retirement_prepare outcome=request_failed/i, // old hand-over remnant, step 4B/5 removes it
-  /output_room_queue_unavailable.*409|room_queue_state.*rejected.*409/i, // old bound-queue path
-  /\/api\/outputs\/[^ ]*.*\b409\b/i, // OwnTone retirement 409
+  // The room's queue no longer refuses while paused (PodConnect Speakers 0.26.113): its 409 is red again.
+  // OwnTone retirement 409; never bound-state (no reads while paused or during a heal, Speakers 0.26.113).
+  /^(?=.*\b409\b)(?!.*bound-state).*\/api\/outputs\//i,
 ];
 
 const LEVEL = /\b(WARNING|WARN|ERROR|CRITICAL|FATAL)\b|level=(warn|warning|error|fatal)\b/i;

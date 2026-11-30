@@ -248,6 +248,8 @@ TRANSIENT = frozenset(
 )
 _CHOICE_BUDGET = 6.0
 _CHOICE_RETRY = 0.6
+# After a tap on a paused room resumed it: how long the room's queue may take to offer the jump (OwnTone's session).
+_RESUMED_BUDGET = 8.0
 
 
 async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
@@ -353,6 +355,7 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
     # A room that played at the tap and stops meanwhile (a pause from the app, the wall or a voice) was given a newer
     # wish: the choice ends there and is never committed after it (Green check 29 Nov: the music started again).
     playing = room.state is not None and room.state.state == "playing"
+    resumed = False
     while True:
         try:
             kind, detail = await _choose_once(hass, room, option_id, uri)
@@ -364,6 +367,21 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
         room = room_of(hass, entity_id) or room
         if playing and (room.state is None or room.state.state not in ("playing", "buffering")):
             return {**rejected, "reason": "paused"}
+        if reason == "read_only" and not playing and not resumed and room.state is not None and (
+            room.state.state == "paused"
+        ):
+            # Paused, the room's queue is shown read-only: OwnTone has no session to jump on (pause = OwnTone stop).
+            # A tap on a row is a wish to hear that song: the room resumes once (PodConnect's resume gives sound or
+            # an honest error), then the queue jumps to the row on the session that now plays. Never a new start.
+            resumed = True
+            try:
+                await hass.services.async_call(
+                    "media_player", "media_play", {"entity_id": entity_id}, blocking=True
+                )
+            except (HomeAssistantError, TimeoutError, vol.Invalid):
+                return {**rejected, "reason": "resume_failed"}
+            deadline = loop.time() + _RESUMED_BUDGET
+            continue
         if reason not in TRANSIENT or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
             return {**rejected, "reason": reason}
         await asyncio.sleep(_CHOICE_RETRY)

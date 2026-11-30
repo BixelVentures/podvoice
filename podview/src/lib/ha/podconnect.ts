@@ -85,10 +85,11 @@ export const queueSchema = z.looseObject({
 });
 export type QueueRead = z.infer<typeof queueSchema>;
 
-// The queue belongs to what plays: a new track (or a resync) is a new read.
+// The queue belongs to what plays: a new track (or a resync) is a new read. A pause or a resume is not a new track:
+// the room's last queue stays in the cache under the same key (read again in the background, useQueueRead), so the
+// player opens with its rows while the music is paused too.
 export const trackKey = (entity: HassEntityState | null) =>
-  JSON.stringify([entity?.state ?? null, entity?.attributes.media_content_id ?? null,
-    entity?.attributes.media_title ?? null]);
+  JSON.stringify([entity?.attributes.media_content_id ?? null, entity?.attributes.media_title ?? null]);
 
 export const queueKey = (entityId: string, track: string, generation: number) =>
   [...haKeys.read, 'queue', entityId, track, generation] as const;
