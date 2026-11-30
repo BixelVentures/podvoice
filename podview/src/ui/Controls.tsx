@@ -39,6 +39,8 @@ interface SegmentBase<K extends Key> {
   weights?: readonly number[];
   /** Narrow parts (A-Tesla's seats): 14 px labels with 4 px of air. */
   dense?: boolean;
+  /** Slots of one shared width (A-Robot's choice rows): 8 px of air, and a main choice's label at 15 px. */
+  slotted?: boolean;
   isDisabled?: boolean;
   className?: string;
   [data: `data-${string}`]: string | undefined;
@@ -58,12 +60,14 @@ const segmentItem = tv({
     size: {44: 'h-11 text-base', 56: 'h-14 text-[17px]'},
     fill: {true: 'flex-1', false: ''},
     dense: {true: 'px-1 text-sm', false: ''},
+    slotted: {true: 'px-2', false: ''},
   },
+  compoundVariants: [{size: 56, slotted: true, class: 'text-[15px]'}],
 });
 
 /** One choice among a few, as a radiogroup: arrow keys move, the dark pill glides to the new choice (quick spring). */
 export function Segment<K extends Key>({options, value, onChange, size = 44, fill = false, weights, dense = false,
-  isDisabled, className, ...rest}: SegmentProps<K>) {
+  slotted = false, isDisabled, className, ...rest}: SegmentProps<K>) {
   const reduced = useReducedMotion() ?? false;
   return (
     <LayoutGroup id={useId()}>
@@ -81,7 +85,7 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, fil
       >
         {options.map((option, index) => (
           <AriaToggleButton key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
-            className={segmentItem({size, fill, dense})}
+            className={segmentItem({size, fill, dense, slotted})}
             {...(fill && weights?.[index] ? {style: {flex: `${String(weights[index])} 1 0`}} : {})}>
             {({isSelected}) => (
               <>

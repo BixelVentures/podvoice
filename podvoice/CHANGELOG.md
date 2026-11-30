@@ -1,3 +1,13 @@
+## 2.1.91
+
+- PodView, Robotstøvsuger (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.78.
+  - Under en rengøring viser »Rum« de samme rumkort som ved valg af rum, låst: turens rum står som valgt, de andre kan ikke vælges.
+  - »Rengøringsvalg« har igen de valg, der blev testet på robotten før React: Støvsug og vask har Sugeevne uden Maks.+, Vandmængde Lav, Mellem, Høj og Extreme og Rute Standard, Hurtig og Tilpasset; Støvsug har alle fem sugeniveauer og ingen Vandmængde; Vask har alle fem ruter og ingen Sugeevne. En Type, der vælges første gang, starter på Balanceret, Mellem og Standard, og hver Type husker sine egne valg.
+  - »Extreme« vand sendes som før: tilpasset vandmængde og derefter robottens vandafstand 60. Det tilbydes kun, når robotten selv melder, at den kan.
+  - »Antal gange« er 1× eller 2×, som robotten kan (ikke 3×).
+  - Alle valgrækker har samme segmentbredde: den længste række fylder bredden, og en række med færre valg fylder tilsvarende mindre, venstrestillet.
+  - »Vedligehold« viser ikke længere antallet af påmindelser; de dele, der skal skiftes, står allerede med rødt.
+
 ## 2.1.90
 
 - Samlet udgivelse af 2.1.88 (Svar, Hjem, køens top) og 2.1.89 (Find musik), se nedenfor. Integrationen er PodVoice 0.1.77.

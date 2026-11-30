@@ -3,7 +3,7 @@
 The old Robot screen started a cleaning through the add-on (device_control.py): HA's own area
 mapping (the vacuum entity's registry options, ``vacuum.area_mapping``) names the rooms of the
 active map, the Roborock selects and the vacuum's fan speed are the settings, a start is the
-rooms and repeat (1-3) after the chosen settings, and the add-on's journal (cleaning_journal.py)
+rooms and repeat (1-2) after the chosen settings, and the add-on's journal (cleaning_journal.py)
 keeps the last starts, of which an accepted one can be used again (»Brug seneste valg«). This
 module keeps those rules for the panel, enforced here and not in the page:
 
@@ -35,6 +35,7 @@ import time
 from collections.abc import Mapping
 
 from . import robot_control
+from .robot_snapshot import _integer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +50,16 @@ MAP_KEY = "map"
 FAN_SPEED = 32
 CLEAN_AREA = 16384
 READY = frozenset({"idle", "docked"})
-REPEAT_MAX = 3
+# The old screen offered a room cleaning once or twice (podview_controls'
+# _ROBOT_TOUCH_REPEAT_MAX); the journal still reads the add-on's older starts up to three.
+REPEAT_MAX = 2
+JOURNAL_REPEAT_MAX = 3
+# The old screen's »Extreme« water (podview_vacuum_settings.py): custom water flow, then the
+# water box's distance_off at 60, on a Roborock that reports custom water distance (mode 207).
+EXTREME = "extreme"
+CUSTOM_WATER = "custom_water_flow"
+EXTREME_MODE = 207
+EXTREME_DISTANCE = 60
 SEND_SECONDS = 8
 JOURNAL_STORE = "podvoice.robot_journal"
 RECORDS_PER_VACUUM = 3
@@ -117,6 +127,30 @@ def _selects(hass, robot) -> dict:
     return found
 
 
+def _water_status(hass, robot) -> bool | None:
+    """None without custom water distance; else whether the water is Extreme now (HA's cache)."""
+    row = robot["entity"]
+    if row.platform != "roborock":
+        return None
+    try:
+        entry = hass.config_entries.async_get_entry(row.config_entry_id)
+        if entry is None or entry.domain != "roborock":
+            return None
+        if getattr(entry.state, "value", entry.state) != "loaded":
+            return None
+        matches = [c for c in entry.runtime_data.values() if c.duid_slug == row.unique_id]
+        if len(matches) != 1:
+            return None
+        api = matches[0].properties_api
+        if api.device_features.is_custom_water_box_distance_supported is not True:
+            return None
+        status = api.status
+        mode, distance = _integer(status.water_box_mode), _integer(status.distance_off)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return mode == EXTREME_MODE and distance == EXTREME_DISTANCE
+
+
 def settings(hass, robot) -> list[dict]:
     """The cleaning settings HA has for this robot now: each with its options and current value."""
     rows = []
@@ -138,6 +172,11 @@ def settings(hass, robot) -> list[dict]:
             if options is None:
                 continue
             current = state.state
+            if role == "mop_intensity" and CUSTOM_WATER in options and EXTREME not in options:
+                extreme = _water_status(hass, robot)
+                if extreme is not None:
+                    options = [*options, EXTREME]
+                    current = EXTREME if extreme and current == CUSTOM_WATER else current
         rows.append(
             {
                 "key": role,
@@ -380,7 +419,7 @@ def _addon_item(item) -> dict | None:
         or not 1 <= len(recipe["areaIds"]) <= 32
         or any(not _text(a) for a in recipe["areaIds"])
         or type(recipe.get("repeat")) is not int
-        or not 1 <= recipe["repeat"] <= REPEAT_MAX
+        or not 1 <= recipe["repeat"] <= JOURNAL_REPEAT_MAX
         or not isinstance(recipe.get("verifiedSettings"), list)
     ):
         return None
@@ -548,10 +587,23 @@ async def _send(hass, domain, service, data, context) -> None:
         await hass.services.async_call(domain, service, data, blocking=True, context=context)
 
 
-def _setting_call(row: dict, value: str) -> tuple[str, str, dict]:
+def _setting_calls(row: dict, value: str, vacuum: str) -> list[tuple[str, str, dict]]:
     if row["key"] == "suction":
-        return "vacuum", "set_fan_speed", {"entity_id": row["entityId"], "fan_speed": value}
-    return "select", "select_option", {"entity_id": row["entityId"], "option": value}
+        return [("vacuum", "set_fan_speed", {"entity_id": row["entityId"], "fan_speed": value})]
+    if row["key"] == "mop_intensity" and value == EXTREME:
+        return [
+            ("select", "select_option", {"entity_id": row["entityId"], "option": CUSTOM_WATER}),
+            (
+                "vacuum",
+                "send_command",
+                {
+                    "entity_id": vacuum,
+                    "command": "set_water_box_distance_off",
+                    "params": {"distance_off": EXTREME_DISTANCE},
+                },
+            ),
+        ]
+    return [("select", "select_option", {"entity_id": row["entityId"], "option": value})]
 
 
 async def setting(hass, request: dict, context=None) -> dict:
@@ -571,11 +623,11 @@ async def setting(hass, request: dict, context=None) -> dict:
         return _reply("rejected", "changed_observation")
     if row["current"] == request["value"]:
         return _reply("accepted")
-    domain, service, data = _setting_call(row, request["value"])
-    try:
-        await _send(hass, domain, service, data, context)
-    except Exception:
-        return _reply("unknown", "no_answer")
+    for domain, service, data in _setting_calls(row, request["value"], request["entity_id"]):
+        try:
+            await _send(hass, domain, service, data, context)
+        except Exception:
+            return _reply("unknown", "no_answer")
     return _reply("accepted")
 
 
@@ -640,12 +692,12 @@ async def _start(hass, journal: Journal, request: dict, context=None) -> dict:
     for key in SETTINGS:
         if key not in chosen or rows[key]["current"] == chosen[key]:
             continue
-        domain, service, data = _setting_call(rows[key], chosen[key])
-        try:
-            await _send(hass, domain, service, data, context)
-        except Exception:
-            # Settings already changed are said; the start is never sent after an unclear step.
-            return _reply("unknown", "setting_failed", applied=applied)
+        for domain, service, data in _setting_calls(rows[key], chosen[key], entity_id):
+            try:
+                await _send(hass, domain, service, data, context)
+            except Exception:
+                # Settings already changed are said; the start is never sent after an unclear step.
+                return _reply("unknown", "setting_failed", applied=applied)
         applied.append(key)
     # The last boundary: still idle or docked, still the same rooms.
     vacuum = hass.states.get(entity_id)

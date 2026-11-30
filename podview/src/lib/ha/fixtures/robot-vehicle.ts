@@ -85,6 +85,8 @@ export interface RobotVehicleFake {
   // HA has the dock switches and the DND entities (false: an older HA or a dock without them).
   dock: boolean;
   dnd: boolean;
+  /** The water is Extreme (custom water flow at the robot's distance 60), as robot_cleaning.py reads it. */
+  extremeWater: boolean;
 }
 
 export interface FakeJournal {
@@ -108,13 +110,16 @@ const SELECTS = {
   mop_mode: 'select.qrevo_mop_mode',
   map: 'select.qrevo_selected_map',
 } as const;
+// The Qrevo on HA Green (30 Nov): its selects' and fan speed's own options. robot_cleaning.py adds »extreme« to the
+// water (custom water flow at distance 60) where the robot reports custom water distance, as the Qrevo does.
 const OPTIONS: Record<string, string[]> = {
-  cleaning_mode: ['vacuum', 'mop', 'vac_and_mop'],
-  mop_intensity: ['off', 'mild', 'moderate', 'intense'],
-  mop_mode: ['standard', 'deep', 'deep_plus', 'fast'],
-  suction: ['quiet', 'balanced', 'turbo', 'max'],
+  cleaning_mode: ['vacuum', 'vac_and_mop', 'mop', 'custom'],
+  mop_intensity: ['off', 'low', 'medium', 'high', 'custom_water_flow', 'custom'],
+  mop_mode: ['standard', 'deep', 'deep_plus', 'fast', 'custom'],
+  suction: ['quiet', 'balanced', 'turbo', 'max', 'max_plus', 'off', 'custom'],
   map: ['Stueplan', '1. sal'],
 };
+const OFFERED: Record<string, string[]> = {...OPTIONS, mop_intensity: [...(OPTIONS.mop_intensity ?? []), 'extreme']};
 const FLOORS: Record<string, {id: string; name: string}[]> = {
   Stueplan: [
     {id: 'entre', name: 'Entré'},
@@ -155,6 +160,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     secondCar: false,
     dock: true,
     dnd: true,
+    extremeWater: false,
     journal: [
       {
         id: '1'.repeat(32),
@@ -180,7 +186,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
         fan_speed: 'balanced', fan_speed_list: OPTIONS.suction}, at),
       entity(SECOND_VACUUM, 'docked', {friendly_name: 'S8', supported_features: FEATURES}, at),
       entity(SELECTS.cleaning_mode, 'vac_and_mop', {options: OPTIONS.cleaning_mode}, at),
-      entity(SELECTS.mop_intensity, 'moderate', {options: OPTIONS.mop_intensity}, at),
+      entity(SELECTS.mop_intensity, 'medium', {options: OPTIONS.mop_intensity}, at),
       entity(SELECTS.mop_mode, 'standard', {options: OPTIONS.mop_mode}, at),
       entity(SELECTS.map, 'Stueplan', {options: OPTIONS.map}, at),
       entity(DOCK.empty, 'off', {}, at),
@@ -365,12 +371,11 @@ export function installRobotVehicleFake(fake: FakeHass): void {
   const settingRows = (entityId: string) => {
     if (entityId !== VACUUM) return [];
     const vacuum = current(VACUUM);
-    const rows = (['cleaning_mode', 'mop_intensity', 'mop_mode'] as const).map(key => ({
-      key,
-      entityId: SELECTS[key],
-      options: OPTIONS[key] ?? [],
-      current: current(SELECTS[key])?.state ?? null,
-    }));
+    const rows = (['cleaning_mode', 'mop_intensity', 'mop_mode'] as const).map(key => {
+      const value = current(SELECTS[key])?.state ?? null;
+      return {key, entityId: SELECTS[key], options: OFFERED[key] ?? [],
+        current: key === 'mop_intensity' && value === 'custom_water_flow' && state.extremeWater ? 'extreme' : value};
+    });
     return [
       ...rows,
       {key: 'suction', entityId: VACUUM, options: OPTIONS.suction ?? [],
@@ -394,7 +399,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
           item.outcome === 'accepted' &&
           item.mapName === floor() &&
           item.areaIds.every(id => rooms.some(room => room.id === id)) &&
-          Object.entries(item.settings).every(([key, value]) => (OPTIONS[key] ?? []).includes(value)),
+          Object.entries(item.settings).every(([key, value]) => (OFFERED[key] ?? []).includes(value)),
       }));
   };
 
@@ -412,7 +417,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
         revision: own ? revisionOf(floor()) : 'c'.repeat(64),
         mapName: own ? floor() : null,
         rooms: own ? FLOORS[floor()] : [],
-        repeat: {min: 1, max: own ? 3 : 1},
+        repeat: {min: 1, max: own ? 2 : 1},
         settings: settingRows(entityId),
         startable: own,
         reason: own ? null : 'area_mapping_not_configured',
@@ -433,7 +438,10 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     if ((data.expected_current ?? null) !== row.current)
       return {response: {outcome: 'rejected', reason: 'changed_observation'}};
     if (row.key === 'suction') effect(VACUUM, null, {fan_speed: data.value});
-    else effect(row.entityId, String(data.value));
+    else if (row.key === 'mop_intensity') {
+      state.extremeWater = data.value === 'extreme';
+      effect(row.entityId, data.value === 'extreme' ? 'custom_water_flow' : String(data.value));
+    } else effect(row.entityId, String(data.value));
     return {response: {outcome: 'accepted'}};
   });
 
@@ -448,9 +456,9 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     const areaIds = data.area_ids as string[];
     if (!areaIds.every(id => rooms.some(room => room.id === id))) return reject('unknown_room');
     const repeat = Number(data.repeat ?? 1);
-    if (repeat < 1 || repeat > 3) return reject('unsupported_repeat');
+    if (repeat < 1 || repeat > 2) return reject('unsupported_repeat');
     const chosen = (data.settings ?? {}) as Record<string, string>;
-    if (!Object.entries(chosen).every(([key, value]) => key !== 'map' && (OPTIONS[key] ?? []).includes(value)))
+    if (!Object.entries(chosen).every(([key, value]) => key !== 'map' && (OFFERED[key] ?? []).includes(value)))
       return reject('unsupported_setting');
     if (blocked()) return reject('previous_unknown');
     if (typeof data.recipe_id === 'string') {
@@ -464,8 +472,9 @@ export function installRobotVehicleFake(fake: FakeHass): void {
         return reject('recipe_changed');
     }
     for (const [key, value] of Object.entries(chosen)) {
+      if (key === 'mop_intensity') state.extremeWater = value === 'extreme';
       if (key === 'suction') fake.patch(VACUUM, null, {fan_speed: value});
-      else fake.patch(SELECTS[key as keyof typeof SELECTS], value);
+      else fake.patch(SELECTS[key as keyof typeof SELECTS], value === 'extreme' ? 'custom_water_flow' : value);
     }
     serial += 1;
     state.journal.push({

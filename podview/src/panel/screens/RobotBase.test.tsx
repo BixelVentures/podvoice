@@ -214,19 +214,32 @@ describe('Robot: Vandmængde', () => {
     );
   });
 
-  it('while it cleans, a level is set once on the robot’s own select', async () => {
+  it('while it cleans, a level is set once on the robot’s own select; Extreme as the old screen sent it', async () => {
     const user = userEvent.setup();
     mount(hass => {
       hass.patch('vacuum.qrevo', 'cleaning');
     });
     const water = await within(view()).findByRole('radiogroup', {name: 'Vandmængde'});
-    expect(within(water).getByRole('radio', {name: 'Normal'}).getAttribute('aria-checked')).toBe('true');
-    await user.click(within(water).getByRole('radio', {name: 'Grundig'}));
+    expect(within(water).getAllByRole('radio').map(radio => radio.textContent)).toEqual(
+      ['Lav', 'Mellem', 'Høj', 'Extreme']);
+    expect(within(water).getByRole('radio', {name: 'Mellem'}).getAttribute('aria-checked')).toBe('true');
+    await user.click(within(water).getByRole('radio', {name: 'Høj'}));
     expect(calls('robot_setting')).toHaveLength(1);
-    expect(calls('robot_setting')[0]?.data).toMatchObject({key: 'mop_intensity', value: 'intense',
-      setting_entity_id: 'select.qrevo_mop_intensity', expected_current: 'moderate'});
+    expect(calls('robot_setting')[0]?.data).toMatchObject({key: 'mop_intensity', value: 'high',
+      setting_entity_id: 'select.qrevo_mop_intensity', expected_current: 'medium'});
     await waitFor(() => {
-      expect(within(water).getByRole('radio', {name: 'Grundig'}).getAttribute('aria-checked')).toBe('true');
+      expect(within(water).getByRole('radio', {name: 'Høj'}).getAttribute('aria-checked')).toBe('true');
+    });
+    await waitFor(() => {
+      expect(commands.store.getState().wishes['vacuum.qrevo:setting:mop_intensity']).toBeUndefined();
+    });
+    // Extreme is the integration's (custom water flow, then the robot's distance 60); HA's select then shows
+    // custom_water_flow and the read says Extreme.
+    await user.click(within(water).getByRole('radio', {name: 'Extreme'}));
+    expect(calls('robot_setting')[1]?.data).toMatchObject({key: 'mop_intensity', value: 'extreme',
+      expected_current: 'high'});
+    await waitFor(() => {
+      expect(within(water).getByRole('radio', {name: 'Extreme'}).getAttribute('aria-checked')).toBe('true');
     });
   });
 });
@@ -237,13 +250,13 @@ describe('Robot: the old screen’s remaining facts', () => {
     commands.store.setState({wishes: {}});
   });
 
-  it('Vedligehold has the dock’s brush and filter and counts only what is due', async () => {
+  it('Vedligehold has the dock’s brush and filter; what is due is red on its bar, with no count', async () => {
     mount();
     const care = await within(view()).findByRole('region', {name: 'Vedligehold'});
     expect(within(care).getByRole('meter', {name: 'Dockbørste: 250 t'})).toBeTruthy();
     expect(within(care).getByRole('meter', {name: 'Dockfilter: Nu'})).toBeTruthy();
-    // Filter (12 of 150 t), Sensorer (2 of 30 t) and Dockfilter are due; the three others are not.
-    expect(within(care).getByText('3 påmindelser')).toBeTruthy();
+    // Filter (12 of 150 t), Sensorer (2 of 30 t) and Dockfilter are due; the bars say so, no »3 påmindelser«.
+    expect(within(care).queryByText(/påmindelse/)).toBeNull();
   });
 
   it('Seneste hændelser has the robot’s own last start, also one from the Roborock app', async () => {
@@ -257,7 +270,7 @@ describe('Robot: the old screen’s remaining facts', () => {
     mount(hass => {
       hass.patch('vacuum.qrevo', 'cleaning');
     });
-    expect(await within(view()).findByText('Stueplan · Antal gange · 2 gange')).toBeTruthy();
+    expect(await within(view()).findByText('Stueplan · 2 af 3 valgt · Antal gange · 2 gange')).toBeTruthy();
     act(() => {
       fake.patch('vacuum.qrevo', 'error');
     });

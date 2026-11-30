@@ -34,7 +34,7 @@ import type {HeroTitleTone, MenuGroup, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
 import {
-  chooseRecipe, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer, ThisTrip,
+  chooseRecipe, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer, TripRoomsSection,
   UNKNOWN_START, useCleaning, useDraft,
 } from './robot-cleaning';
 import type {CleaningView} from './robot-cleaning';
@@ -257,7 +257,7 @@ function RobotView({row, vacuum, robots, link}: {
             <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">{restNote(cleaning)}</p>
           ) : null}
           {!rest && ['cleaning', 'paused', 'returning'].includes(state) ? (
-            <ThisTrip cleaning={cleaning} row={row} room={robotRoom(robotDevice(row, vacuum, connected), now)} />
+            <TripRoomsSection cleaning={cleaning} row={row} room={robotRoom(robotDevice(row, vacuum, connected), now)} />
           ) : null}
           {(rest && cleaning.startable) || ['cleaning', 'paused', 'returning'].includes(state) ? (
             <OptionsSection cleaning={cleaning} live={live} connected={connected} rest={rest} />

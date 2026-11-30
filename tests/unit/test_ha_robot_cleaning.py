@@ -198,7 +198,8 @@ def test_only_whole_areas_of_the_active_floor_are_rooms(home):
         ("living", "Stue"),
     ]
     assert current["method"] == "segment_clean"
-    assert current["repeat"] == {"min": 1, "max": 3}
+    # The old screen's »Antal gange«: once or twice.
+    assert current["repeat"] == {"min": 1, "max": 2}
     home.states["select.qrevo_map"] = state(
         "select.qrevo_map", "1. sal", {"options": ["Stueplan", "1. sal"]}
     )
@@ -253,7 +254,7 @@ def test_a_setting_without_an_answer_stops_before_the_start(home):
     ("extra", "reason"),
     [
         ({"area_ids": ["office"]}, "unknown_room"),
-        ({"repeat": 4}, "unsupported_repeat"),
+        ({"repeat": 3}, "unsupported_repeat"),
         ({"settings": {"suction": "max"}}, "unsupported_setting"),
         ({"settings": {"mop_mode": "deep"}}, "unsupported_setting"),
         ({"revision": "0" * 64}, "changed_observation"),
@@ -405,6 +406,73 @@ def test_addon_receipts_join_by_entity_and_name_current_settings():
     ]
     assert items[0]["settings"] == {"suction": "turbo"} and items[0]["outcome"] == "accepted"
     assert cleaning._addon_item({"id": "x"}) is None
+
+
+def _water(home, *, supported=True, mode=207, distance=60, water="custom_water_flow"):
+    """The Qrevo's water select and the Roborock coordinator's cached water box."""
+    options = ["off", "low", "medium", "high", "custom_water_flow", "custom"]
+    home.states["select.qrevo_water"] = state("select.qrevo_water", water, {"options": options})
+    api = NS(
+        device_features=NS(is_custom_water_box_distance_supported=supported),
+        status=NS(water_box_mode=mode, distance_off=distance),
+    )
+    coordinator = NS(duid_slug="u-vacuum.qrevo", properties_api=api)
+    entry = NS(domain="roborock", state="loaded", runtime_data={"duid": coordinator})
+    home.config_entries = NS(async_get_entry=lambda entry_id: entry if entry_id == "rr" else None)
+
+
+def _water_row(home):
+    rows = cleaning.settings(home, cleaning._robot(home, "vacuum.qrevo"))
+    return next(row for row in rows if row["key"] == "mop_intensity")
+
+
+def test_extreme_water_is_offered_only_where_the_robot_has_custom_water_distance(home):
+    # The old screen's »Extreme«: custom water flow with distance_off 60 (water box mode 207).
+    _water(home)
+    row = _water_row(home)
+    assert row["options"][-1] == "extreme" and row["current"] == "extreme"
+    _water(home, distance=30)
+    assert _water_row(home)["current"] == "custom_water_flow"
+    _water(home, water="high")
+    assert _water_row(home)["current"] == "high"
+    _water(home, supported=False)
+    assert "extreme" not in _water_row(home)["options"]
+    del home.config_entries
+    assert "extreme" not in _water_row(home)["options"]
+
+
+def test_extreme_water_is_custom_water_flow_then_distance_60(home):
+    _water(home, water="high")
+    base = {
+        "entity_id": "vacuum.qrevo",
+        "key": "mop_intensity",
+        "setting_entity_id": "select.qrevo_water",
+        "value": "extreme",
+        "expected_current": "high",
+    }
+    assert run(cleaning.setting(home, base)) == {"outcome": "accepted"}
+    extreme = [
+        (
+            "select",
+            "select_option",
+            {"entity_id": "select.qrevo_water", "option": "custom_water_flow"},
+        ),
+        (
+            "vacuum",
+            "send_command",
+            {
+                "entity_id": "vacuum.qrevo",
+                "command": "set_water_box_distance_off",
+                "params": {"distance_off": 60},
+            },
+        ),
+    ]
+    assert home.services.calls == extreme
+    home.services.calls.clear()
+    answer = start(home, settings={"mop_intensity": "extreme"})
+    assert answer["outcome"] == "accepted" and answer["applied"] == ["mop_intensity"]
+    assert home.services.calls[:2] == extreme
+    assert home.services.calls[2][1] == "send_command"
 
 
 def test_setting_refusals_and_a_value_already_shown(home):

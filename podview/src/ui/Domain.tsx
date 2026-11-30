@@ -362,12 +362,15 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
 
 /** A-Robot's room: 64 high, a dot and the name; chosen it takes the robot's tint, a 2-px ring and a red dot. Static
  * (»Denne tur«), it is the same look without a press. */
-export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, ...data}: {
+export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, isLocked = false,
+  ...data}: {
   label: string;
   isSelected: boolean;
   onPress?: () => void;
   isDisabled?: boolean;
   isStatic?: boolean;
+  /** Locked (»Rum« during a clean): not pressable; a chosen chip keeps its full look, the others are faded. */
+  isLocked?: boolean;
   [data: `data-${string}`]: string | undefined;
 }) {
   const look = cx('flex h-16 min-w-0 items-center gap-2.5 rounded-[20px] px-[18px] text-left font-pv',
@@ -383,9 +386,10 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   );
   if (isStatic) return <span {...data} className={look}>{content}</span>;
   return (
-    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled}
+    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
       {...(onPress ? {onPress: tapOnly(onPress)} : {})}
-      className={cx(pressable, look, 'data-[pressed]:brightness-[.92]')}>
+      className={cx(pressable, look, 'data-[pressed]:brightness-[.92]',
+        isLocked && isSelected && 'data-[disabled]:opacity-100')}>
       {content}
     </AriaButton>
   );
