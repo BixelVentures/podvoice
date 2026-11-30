@@ -558,6 +558,7 @@ class VisualReceiptOwner:
         self._card_tasks: dict[str, asyncio.Task] = {}
         self._card_sources: dict[str, dict] = {}
         self._text_cache: dict[str, dict] = {}
+        self._pending_removals: list[tuple[str, dict]] = []
 
     def bind_history_boot(self, boot: str) -> None:
         """New bridge revisions reload passive snapshots, never current receipt authority."""
@@ -587,19 +588,48 @@ class VisualReceiptOwner:
 
     def _save_history_display(self, room: str, key: tuple, display: dict) -> None:
         storage = self._durable_history
-        if storage is not None and not self._durable_failed:
+        if storage is None:
+            return
+        if self._durable_failed:
+            # A save failed earlier (a refusal, an eMMC hiccup): every answer still only in memory,
+            # this one included, is saved again now, so one failure never stops saving for good.
+            self._durable_failed = not self._resave_history(storage)
+        else:
             self._durable_failed = not storage.save_visual_snapshot(
                 room, key[1], key[2], display, turn=key[3]
             )
-            if self._durable_failed:
-                # Room id only: never the answer. From here on new answers stay in memory only.
-                _LOG.warning("podview answer history not saved room=%s", room)
-            self._sync_history()
+        if self._durable_failed:
+            # Room id only: never the answer. The next answer tries again.
+            _LOG.warning("podview answer history not saved room=%s", room)
+        self._sync_history()
+
+    def _resave_history(self, storage: History) -> bool:
+        """Make the removals that failed, then save every remembered answer, oldest first (a saved,
+        unchanged one is a no-op). Only then is the disk the same as memory again."""
+        while self._pending_removals:
+            room, binding = self._pending_removals[0]
+            if not storage.remove_visual_snapshots(room, **binding):
+                return False
+            self._pending_removals.pop(0)
+        for room, state in self._history.items():
+            for row in reversed(state["items"]):
+                _owner, session, epoch = row["binding"]
+                if not storage.save_visual_snapshot(
+                    room, session, epoch, row["display"], turn=row.get("turn")
+                ):
+                    return False
+        return True
 
     def _remove_history_display(self, room: str, **binding) -> None:
         storage = self._durable_history
-        if storage is not None and not self._durable_failed:
-            self._durable_failed = not storage.remove_visual_snapshots(room, **binding)
+        if storage is None:
+            return
+        if self._durable_failed:
+            self._durable_failed = not self._resave_history(storage)
+        if self._durable_failed or not storage.remove_visual_snapshots(room, **binding):
+            # Kept until a later save succeeds, so an old answer is never read back from disk.
+            self._pending_removals.append((room, binding))
+            self._durable_failed = True
 
     def _sync_history(self) -> None:
         storage = self._durable_history

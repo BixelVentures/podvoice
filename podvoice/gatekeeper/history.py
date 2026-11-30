@@ -240,6 +240,7 @@ class History:
             if existing is not None and existing.get("turn") != turn:
                 return False
             if existing is not None and existing["display"] == clean:
+                self.visual_saved = True  # Read back whole: this answer is on disk.
                 return True
             row = dict(
                 kind="visual_snapshot.v1", room=room, session=session, epoch=epoch, display=clean

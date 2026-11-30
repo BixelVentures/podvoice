@@ -127,3 +127,32 @@ def test_a_turn_with_a_saved_visual_card_keeps_the_card_not_a_text_copy(tmp_path
     asyncio.run(admit())
     items = store.history("kitchen", owner)["items"]
     assert [i["family"] for i in items] == ["fact-card"]
+
+
+async def test_one_failed_save_is_retried_by_the_next_answer_and_saving_recovers(tmp_path):
+    from unit.test_answer_history57 import admit
+    from unit.test_podview_receipts import selected_store
+
+    path = tmp_path / "history.jsonl"
+    history = History(path)
+    store = selected_store()
+    store.bind_history(history)
+    owner = object()
+    rewrite, failures = history._rewrite, [1]
+
+    def hiccup(lines):
+        if failures:
+            failures.pop()  # One eMMC hiccup: the write fails once.
+            history.visual_saved = False
+            return False
+        return rewrite(lines)
+
+    history._rewrite = hiccup
+    first = await admit(store, owner, "first", "call-1")
+    assert store.history_persistence_status() == "not_saved"
+    second = await admit(store, owner, "second", "call-2")
+    assert store.history_persistence_status() == "saved"
+    restarted = VisualReceiptOwner()
+    restarted.bind_history(History(path))
+    saved = [row["receiptId"] for row in restarted.history("kitchen", object())["items"]]
+    assert saved == [second["receiptId"], first["receiptId"]]
