@@ -219,6 +219,7 @@ export function musicCommands(store: CommandStore = appCommands) {
     // Start Spotify content in a room (PodConnect's play_media selects the room, then plays). A track is confirmed
     // when the speaker plays it; a playlist when the speaker plays a track that started after the tap.
     start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music'): number {
+      consumeDestination();
       const before = contentOf(store.source.read(entityId));
       const at = Date.now();
       return store.send({
@@ -290,6 +291,24 @@ interface Speakers {
 export const useSpeakers = create<Speakers>(() => ({nextDestination: null, queued: null, pending: null,
   failed: null, failedSpeakers: [], handover: null}));
 
+// »Afspil på« while nothing plays here picks the next start's speaker. That choice is consumed by one start and
+// expires after DESTINATION_MS: it never lingers to send a later start (or a warm-up's choice) into another room,
+// where children may sleep (function review 30 Nov §3.2).
+export const DESTINATION_MS = 60_000;
+let destinationTimer: ReturnType<typeof setTimeout> | undefined;
+export function chooseDestination(to: string | null) {
+  clearTimeout(destinationTimer);
+  useSpeakers.setState({nextDestination: to});
+  if (!to) return;
+  destinationTimer = setTimeout(() => {
+    if (useSpeakers.getState().nextDestination === to) useSpeakers.setState({nextDestination: null});
+  }, DESTINATION_MS);
+}
+// A start was sent: the choice it used is spent (any start ends a choice for elsewhere).
+export function consumeDestination() {
+  if (useSpeakers.getState().nextDestination !== null) chooseDestination(null);
+}
+
 // How long a failed start's notice stands, unless a new tap comes first.
 export const START_FAILED_MS = 20_000;
 
@@ -319,7 +338,7 @@ function watchStarts(store: CommandStore) {
       useSpeakers.setState(current => ({
         pending: null,
         failed,
-        ...(sent ? {nextDestination: null,
+        ...(sent ? {
           failedSpeakers: [...current.failedSpeakers.filter(id => id !== pending.to), pending.to]} : {}),
       }));
       setTimeout(() => {
@@ -392,16 +411,16 @@ export function speakerPicker(store: CommandStore = appCommands, commands = musi
     useSpeakers.setState(current => ({queued: null, failed: null,
       failedSpeakers: current.failedSpeakers.filter(id => id !== to)}));
     if (context.from && context.from !== to && ownMusic(context.entity)) {
-      useSpeakers.setState({nextDestination: null});
+      chooseDestination(null);
       commands.move(context.from, to);
       return 'move' as const;
     }
     if (context.from === to && ownMusic(context.entity)) {
       // The music already plays here: nothing to send.
-      useSpeakers.setState({nextDestination: null});
+      chooseDestination(null);
       return 'here' as const;
     }
-    useSpeakers.setState({nextDestination: to});
+    chooseDestination(to);
     return 'destination' as const;
   };
 
@@ -411,14 +430,15 @@ export function speakerPicker(store: CommandStore = appCommands, commands = musi
     const queued = useSpeakers.getState().queued;
     if (!queued) return null;
     const now = context.now ?? Date.now();
+    // Every queued choice expires: one made during a warm-up that never ends is dropped, never made much later.
+    if (now - queued.at > QUEUED_MS) {
+      useSpeakers.setState({queued: null});
+      return null;
+    }
     if (queued.warmup) {
       if (warmingUp(context)) return null;
       useSpeakers.setState({queued: null});
       return choose(queued.to, {...context, lastKnownActive: false, starting: false});
-    }
-    if (now - queued.at > QUEUED_MS) {
-      useSpeakers.setState({queued: null});
-      return null;
     }
     if (context.starting) return null;
     useSpeakers.setState({queued: null});
@@ -438,6 +458,7 @@ export function handoverCover(handover: Speakers['handover'], entity: HassEntity
 }
 
 export function resetSpeakers() {
+  chooseDestination(null);
   useSpeakers.setState({nextDestination: null, queued: null, pending: null, failed: null, failedSpeakers: [],
     handover: null});
   resetQueueBackoff();

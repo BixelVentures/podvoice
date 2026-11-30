@@ -213,11 +213,14 @@ function useCoverTone(url: string | null) {
 }
 
 // Your own music playing in another room (the family's account, not radio): Player-AndetSted / Player-Optaget.
+// The family's music playing on another speaker. Only while it plays: a pause there is never offered here, so the
+// wall's play key can never resume music in another room (function review 30 Nov §3.2; Frida's room at night).
 function useOwnMusicElsewhere(here: string | null): HassEntityState | null {
   const {rooms} = useRoom();
   const ids = rooms.flatMap(item => item.players).filter(id => id !== here);
   const states = useEntities(ids);
-  return ownMusicOf(states);
+  const own = ownMusicOf(states);
+  return own?.state === 'playing' ? own : null;
 }
 
 // The speaker the player shows: the room's own, or (while nothing plays here) the speaker the family's music plays

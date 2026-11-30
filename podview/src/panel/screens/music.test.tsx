@@ -9,7 +9,8 @@ import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
-import {ownMusic, ownMusicOf, resetSpeakers, speakerPicker, START_KEY, useSpeakers} from '../../lib/ha/podconnect';
+import {consumeDestination, DESTINATION_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
+  useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
@@ -369,6 +370,25 @@ describe('Musik on the HA panel', () => {
     expect(called('music_move')).toHaveLength(0);
   });
 
+  // Function review 30 Nov §3.2: the account paused in Frida's room must never be resumed from the wall. A pause on
+  // another speaker is not shown here; the wall's player is its own room's, and its play key targets that room.
+  it('your music paused on another speaker is not offered: the wall never resumes another room', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+        media_content_id: undefined});
+    });
+    const article = screen.getByRole('article', {name: /^Køkkenalrum/});
+    expect(within(article).queryByText('Holocene')).toBeNull();
+    expect(within(article).queryByRole('button', {name: 'Afspil'})).toBeNull();
+    expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
+    expect(called('media_play')).toHaveLength(0);
+  });
+
   it('another login here while your music plays elsewhere: shown, never controlled, and no move key', () => {
     mount();
     act(() => {
@@ -679,6 +699,31 @@ describe('the speaker picker’s lifecycle', () => {
     expect(picker.runQueued({...context, starting: false, now: 40_000})).toBeNull();
     expect(moves).toHaveLength(1);
     expect(START_KEY).toBe('music:start');
+  });
+
+  // Function review 30 Nov §3.2: a choice for another room never lingers. One start spends it, it expires after
+  // 60 s, and a choice made during a warm-up that never ends is dropped.
+  it('»Afspil på« while nothing plays: one start spends the choice, and it expires after 60 s', () => {
+    vi.useFakeTimers();
+    try {
+      const picker = speakerPicker(commands, {move: () => undefined} as never);
+      const idle = {entity_id: 'media_player.a', state: 'idle', attributes: {}, last_changed: '', last_updated: ''};
+      const context = {from: 'media_player.a', entity: idle, lastKnownActive: false, starting: false};
+      expect(picker.choose('media_player.frida', context)).toBe('destination');
+      expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
+      consumeDestination();
+      expect(useSpeakers.getState().nextDestination).toBeNull();
+      picker.choose('media_player.frida', context);
+      vi.advanceTimersByTime(DESTINATION_MS + 1);
+      expect(useSpeakers.getState().nextDestination).toBeNull();
+      // A warm-up that never ends: the queued choice is dropped after 30 s, never made later.
+      const warming = {...context, entity: null, lastKnownActive: true, now: 1000};
+      expect(picker.choose('media_player.frida', warming)).toBe('queued');
+      expect(picker.runQueued({...warming, now: 1000 + QUEUED_MS + 1})).toBeNull();
+      expect(useSpeakers.getState().queued).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
