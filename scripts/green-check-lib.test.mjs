@@ -26,11 +26,17 @@ test('persistent error text from today is recognised', () => {
     assert.match(text, PERSISTENT_ERROR);
   // The panel's wording (podview/src/panel/ui.tsx, boundary.tsx, Shell.tsx and the screens).
   for (const text of ['Udfald ukendt · handlingen gentages ikke', 'Home Assistant afviste handlingen',
-    'Køen kunne ikke hentes', 'Skærmen kunne ikke vises', 'Ikke sendt – ingen forbindelse',
+    'Køen kunne ikke hentes', 'Køen svarer ikke lige nu · prøver igen', 'Skærmen kunne ikke vises', 'Ikke sendt – ingen forbindelse',
     'Sidst kendt · ingen forbindelse til Home Assistant'])
     assert.match(text, PERSISTENT_ERROR);
   for (const text of ['Spiller på Køkkenalrum', 'Tesla · Status ukendt', 'Forbinder til Home Assistant …'])
     assert.doesNotMatch(text, PERSISTENT_ERROR);
+});
+
+test('a paused queue refusal and a bound-state 409 are red again; OwnTone retirement 409 stays allowed', () => {
+  assert.ok(isProblemLine('2026 room_queue_state event=rejected stage=output_room_queue_unavailable status=409 WARNING'));
+  assert.ok(isProblemLine('[WARN] JSON api request failed with error code 409 (/api/outputs/4722/transport/bound-state)'));
+  assert.ok(!isProblemLine('[WARN] JSON api request failed with error code 409 (/api/outputs/4722/retire)'));
 });
 
 test('only new WARNING/ERROR log lines outside the allowlist count', () => {

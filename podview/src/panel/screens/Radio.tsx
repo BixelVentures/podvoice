@@ -9,7 +9,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import {useSpeakers} from '../../lib/ha/podconnect';
+import {chooseDestination} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {Button, cx, pressable, SectionTitle, Sheet, SheetRow, tapOnly} from '../../ui';
 import {RadioHero, StationTile} from '../../ui/Radio';
@@ -87,7 +87,7 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
                   setFlight({to: row.id, moved: true});
                   return;
                 }
-                useSpeakers.setState({nextDestination: row.entity_id});
+                chooseDestination(row.entity_id);
                 setFlight({to: row.id, moved: false});
               })} />
           );

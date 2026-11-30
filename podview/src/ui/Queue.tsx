@@ -19,7 +19,7 @@ export interface QueueCardProps {
   /** The line at the right of the heading (the count and the speaker, or why there are no rows). */
   meta: ReactNode;
   /** Ready, loading (placeholders) or why the rows are missing (a status for assistive technology and tests). */
-  status?: 'ready' | 'loading' | 'error';
+  status?: 'ready' | 'loading' | 'error' | 'quiet';
   busy?: boolean;
   /** A key at the right of the heading (Afspiller's »Find musik«, G7 ruling). */
   action?: ReactNode;

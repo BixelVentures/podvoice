@@ -10,7 +10,7 @@ import {useEffect} from 'react';
 import {z} from 'zod';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
-import {bridgeCall, sourceOf} from './podconnect';
+import {bridgeCall, consumeDestination, sourceOf} from './podconnect';
 import {haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
@@ -155,6 +155,7 @@ export function radioCommands(store: CommandStore = appCommands) {
   };
   return {
     start(stationId: string, to: RadioTarget) {
+      consumeDestination();
       send(to.entity_id, {station: stationId, target: to.id}, {action: 'start', station_id: stationId,
         target_id: to.id}, playing => playing);
     },

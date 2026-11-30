@@ -1,6 +1,6 @@
 // A-Player, the room's player column (372×692; the design canvas's A-Player and Player-* boards). At the top the
 // room key (»Køkkenalrum ⌄«: where the music is chosen), then by mode: `mine` (the cover, track, progress,
-// transport and volume), `away` (your music on another device, »Flyt hertil«), `other` (another account plays here:
+// transport and volume; also a speaker the family chose in »Afspil på«), `other` (another account plays here:
 // shown, never controlled), `radio` (the station live), `idle` (nothing playing: »Vælg musik«) and `offline` (the
 // music cannot be reached: »Prøv igen«). The cover's tone lights the column softly from behind (still with reduced
 // motion). Presentational: every press is the caller's.
@@ -16,7 +16,8 @@ import type {GlyphName} from './glyphs';
 import {Slider} from './Slider';
 import {cx} from './tv';
 
-export type PlayerMode = 'mine' | 'away' | 'other' | 'radio' | 'idle' | 'offline';
+// Music moves between speakers only through »Afspil på« (lead decision 30 Nov): the player has no move key.
+export type PlayerMode = 'mine' | 'other' | 'radio' | 'idle' | 'offline';
 
 export interface IdleRow {
   title: string;
@@ -46,6 +47,8 @@ export interface PlayerProps {
   playing?: boolean;
   /** The play/pause key's busy mark (a command in flight; the key stays enabled). */
   busy?: boolean;
+  /** A start on its way: a small loading mark on the title's row (no added line, no layout change). */
+  pending?: boolean;
   disabled?: boolean;
   onToggle?: (() => void) | null;
   onPrevious?: (() => void) | null;
@@ -56,11 +59,6 @@ export interface PlayerProps {
     muted?: boolean; onMute?: () => void} | null;
   /** Radio: the station, its logo and its live state. */
   radio?: {station: string; logo?: string | null; line: string; live: 'direkte' | 'forbinder' | 'stoppet'};
-  /** Away: where your music plays, and moving it here. */
-  /** `moving`: the move is on its way (the key's icon gives way to three pulsing dots, as on the old wall page). */
-  away?: {device: string; moveLabel: string; onMove: () => void; moving?: boolean};
-  /** Other, while your own music plays elsewhere (Player-Optaget): that track, and taking the speaker over. */
-  takeOver?: {title: string; line: string; label: string; onPress: () => void} | null;
   /** Idle (Player-Tom, the »mellemting«): small rows under »Vælg musik« (»Til eftermiddagen«: one suggestion;
    *  »Hør igen«: two tracks), all alike; a group without rows is left out. */
   idleRows?: {label: string; rows: IdleRow[]}[];
@@ -172,13 +170,19 @@ function Leaving({className, ...props}: HTMLMotionProps<'div'>) {
     aria-hidden={present ? undefined : true} />;
 }
 
-function Track({title, artist, status}: {title: string; artist: string; status?: string}) {
+// A start on its way (pending) is a small loading mark on the title's own row: no line is added, nothing moves
+// (owner, 30 Nov: »Starter afspilning« as a new line made the card pop).
+function Track({title, artist, status, pending = false}: {title: string; artist: string; status?: string;
+  pending?: boolean}) {
   const swap = useSwap();
   return (
     <div className="relative mt-7 flex min-w-0 flex-col">
       <AnimatePresence initial={false}>
         <Leaving key={`${title}\u0000${artist}`} {...swap} className="flex min-w-0 flex-col">
-          <span className="truncate text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
+            <span className="truncate text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</span>
+          </span>
           <span className="truncate text-[17px] text-pv-ink-3" hidden={!artist}>{artist}</span>
         </Leaving>
       </AnimatePresence>
@@ -206,12 +210,12 @@ function Mark({name}: {name: 'play' | 'pause' | 'stop'}) {
 
 export function Player(props: PlayerProps) {
   const {mode, picker, title = '', artist = '', cover, tone, status, progress, playing = false, busy = false,
-    disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, away, onFindMusic, offline, notice,
-    takeOver, className, idleRows, seek, ...data} = props;
+    disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline, notice,
+    className, idleRows, seek, pending = false, ...data} = props;
   const shownTone = tone && TONE.test(tone) ? tone : null;
   const mood = shownTone && (mode === 'mine' || (mode === 'radio' && radio?.live !== 'stoppet'));
   const glow = shownTone ? mixTone(shownTone, '#17171A', 0.25, 0.6) : 'rgba(23,23,26,.45)';
-  // The room key is always active when it has a press (G7 ruling: also while away or another account plays).
+  // The room key is always active when it has a press (G7 ruling: also while another account plays).
   const pickable = !!picker.onPress;
   const reduce = useReducedMotion() ?? false;
   // The cover cross-fades in place on a new track (no travel: the picture stays where it is): the new picture
@@ -305,26 +309,10 @@ export function Player(props: PlayerProps) {
             <Glyph name="lock" size={18} />
             Bruges af en anden
           </div>
-          {takeOver ? (
-            <>
-              <div className="mt-auto mb-3 grid h-16 grid-cols-[44px_1fr] items-center gap-3 rounded-2xl
-                bg-pv-entry px-3 shadow-[inset_0_0_0_1px_rgba(23,23,26,.08)]">
-                <span className="size-11 rounded-lg bg-pv-placeholder" aria-hidden="true" />
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-base font-bold">{takeOver.title}</span>
-                  <span className="truncate text-[15px] text-pv-ink-3">{takeOver.line}</span>
-                </span>
-              </div>
-              <Button variant="primaer" size={56} icon="speaker" className="mb-2 w-full" onPress={takeOver.onPress}>
-                {takeOver.label}
-              </Button>
-            </>
-          ) : (
-            <div className="mt-auto mb-2 flex flex-col">
-              <Button variant="primaer" size={56} icon="disc" className="w-full" data-opens="find"
-                {...(onFindMusic ? {onPress: onFindMusic} : {})}>Vælg musik</Button>
-            </div>
-          )}
+          <div className="mt-auto mb-2 flex flex-col">
+            <Button variant="primaer" size={56} icon="disc" className="w-full" data-opens="find"
+              {...(onFindMusic ? {onPress: onFindMusic} : {})}>Vælg musik</Button>
+          </div>
         </>
       ) : null}
 
@@ -357,7 +345,7 @@ export function Player(props: PlayerProps) {
         </>
       ) : null}
 
-      {mode === 'mine' || mode === 'away' ? (
+      {mode === 'mine' ? (
         <>
           {/* Paused, the cover steps back a little (canvas .95) on the smooth spring; playing, it is full size. */}
           <motion.div className="mt-5 shrink-0 self-center" initial={false} animate={{scale: playing ? 1 : 0.95}}
@@ -365,8 +353,7 @@ export function Player(props: PlayerProps) {
           <AriaButton
               className={cx(pressable, 'relative block overflow-hidden rounded-pv-s',
                 'bg-pv-placeholder',
-                'text-pv-grey',
-                mode === 'away' ? 'size-[196px]' : 'size-[252px]')}
+                'text-pv-grey', 'size-[252px]')}
               style={{boxShadow: `0 18px 36px -16px ${glow}`}}
               aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
               data-opens="music"
@@ -384,8 +371,8 @@ export function Player(props: PlayerProps) {
               </AnimatePresence>
             </AriaButton>
           </motion.div>
-          <Track title={title} artist={artist} {...(status ? {status} : {})} />
-          <div className={cx('flex flex-col gap-2.5', mode === 'away' ? 'mt-3.5' : 'mt-[22px]')}
+          <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
+          <div className="mt-[22px] flex flex-col gap-2.5"
             style={{visibility: progress ? 'visible' : 'hidden'}}>
             {seek && progress ? (
               // The 44-px hit area around the 4-px rail, without moving the layout.
@@ -423,13 +410,6 @@ export function Player(props: PlayerProps) {
           </div>
           <div className="mt-auto mb-2 flex flex-col gap-3">
             {volume ? <Volume volume={volume} /> : null}
-            {mode === 'away' && away ? (
-              <Button variant="primaer" size={56} {...(away.moving ? {} : {icon: 'speaker' as const})} className="w-full"
-                onPress={away.onMove} data-moving={away.moving ? 'true' : undefined}>
-                {away.moving ? <PendingDots className="mr-1" /> : null}
-                {away.moveLabel}
-              </Button>
-            ) : null}
           </div>
         </>
       ) : null}
