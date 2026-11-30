@@ -150,6 +150,18 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     expect(calls('robot_start')).toHaveLength(1);
   });
 
+  it('a double tap on Start sends one start: one in flight per robot', async () => {
+    const user = userEvent.setup();
+    mount();
+    const list = await rooms();
+    await user.click(within(list).getByRole('button', {name: 'Stue'}));
+    fake.mode = 'silent';
+    const start = within(view()).getByRole('button', {name: 'Start i Stue'});
+    await user.click(start);
+    await user.click(start);
+    expect(calls('robot_start')).toHaveLength(1);
+  });
+
   it('with nothing chosen, the docked robot’s Start cleans every room once; Mere offers the last trip', async () => {
     const user = userEvent.setup();
     mount();

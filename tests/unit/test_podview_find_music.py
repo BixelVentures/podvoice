@@ -83,6 +83,14 @@ SHELVES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def plans_file(tmp_path, monkeypatch):
+    """The add-on's kept plans: a file of the test's own, never /data."""
+    path = tmp_path / "find-music-plans.json"
+    monkeypatch.setenv("PODVOICE_FIND_MUSIC_PLANS", str(path))
+    return path
+
+
 def selector(client, tmp_path, requests=3):
     return MoodSelector(
         client,
@@ -342,8 +350,80 @@ async def test_an_unavailable_plan_says_which_limit_is_spent_or_that_the_provide
         # A new month: the provider refuses (429), so the selector pauses for half an hour, never for good.
         assert await planner.plan(parse_request(REQUEST)) == {"ok": False, "error": "ai_failed"}
         assert len(hits) == 1 and shared._disabled
-        planner.retry.clear()
+        # The day part's attempt was made: it is not asked again this day part.
         assert await planner.plan(parse_request(REQUEST)) == {"ok": False, "error": "ai_failed"}
         assert len(hits) == 1
         shared._paused_until = 0.0
         assert not shared._disabled and shared.available
+
+
+async def test_one_plan_per_day_part_kept_across_a_restart_and_composed_with_todays_facts(
+    tmp_path, plans_file
+):
+    sent = []
+
+    def receive(request):
+        sent.append(request)
+        return model_answer(SHELVES)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        shared = selector(client, tmp_path)
+        planner = configured_planner(shared)
+        first = await planner.plan(parse_request(REQUEST))
+        # Later the same evening the rain stopped: no new call, and no reason says it rains.
+        dry = await planner.plan(
+            parse_request(
+                {**REQUEST, "hour": 21, "weather": {"condition": "cloudy", "temperature": 5}}
+            )
+        )
+        assert len(sent) == 1 and first["ok"] and dry["ok"]
+        assert not any("regner" in shelf["why"] for shelf in dry["shelves"])
+        # The add-on restarts: the evening's plan is read from disk, no call.
+        restarted = configured_planner(shared)
+        again = await restarted.plan(parse_request(REQUEST))
+        assert again == first and len(sent) == 1
+        assert restarted.ledger["calls"] == 1 and restarted.ledger["monthCalls"] == 1
+        # Night (00-05) is a new day part: one more call.
+        await restarted.plan(parse_request({**REQUEST, "hour": 2}))
+        assert len(sent) == 2
+    assert json.loads(plans_file.read_text())["ledger"]["calls"] == 2
+
+
+async def test_never_more_than_four_model_calls_a_day(tmp_path):
+    sent = []
+
+    def receive(request):
+        sent.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        planner = FindMusicPlanner(
+            selector(client, tmp_path, requests=50), path=tmp_path / "plans.json"
+        )
+        for hour in (2, 2, 9, 9, 13, 13, 19, 19, 23):
+            assert (await planner.plan(parse_request({**REQUEST, "hour": hour})))["ok"] is False
+        assert len(sent) == 4
+        # A ledger already at four (whatever asked): no call at all.
+        planner.state["plans"].clear()
+        assert await planner.plan(parse_request(REQUEST)) == {
+            "ok": False,
+            "error": "ai_spent_today",
+        }
+        assert len(sent) == 4
+
+
+async def test_the_ledger_is_logged_once_a_day(tmp_path, caplog):
+    import logging
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: model_answer(SHELVES))
+    ) as client:
+        planner = FindMusicPlanner(selector(client, tmp_path), path=tmp_path / "plans.json")
+        with caplog.at_level(logging.INFO, logger="gatekeeper.podview_find_music"):
+            await planner.plan(parse_request(REQUEST))
+            await planner.plan(parse_request({**REQUEST, "hour": 2}))
+            assert not [r for r in caplog.records if "ledger" in r.getMessage()]
+            await planner.plan(parse_request({**REQUEST, "date": "2026-11-20"}))
+            await planner.plan(parse_request({**REQUEST, "date": "2026-11-20", "hour": 2}))
+    lines = [r.getMessage() for r in caplog.records if "ledger" in r.getMessage()]
+    assert lines == ["Find musik AI ledger: 2026-11-19 had 2 of 4 model calls; 2 this month"]

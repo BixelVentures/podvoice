@@ -658,3 +658,119 @@ def test_close_tells_subscribers_once_then_drops_them(bridge):
     late = []
     bridge.subscribe("kitchen", late.append)()
     assert late == []
+
+
+# ---- Persistence across an HA restart or an integration reload -------------------------------------------------
+
+
+class Saved:
+    """The integration's HA Store, as the bridge sees it: the data it last asked to save."""
+
+    def __init__(self):
+        self.data = None
+
+    def save(self, data):
+        self.data = data
+
+
+def persistent(manager, saved, clock, devices=None):
+    holder = Saved() if saved is None else saved
+    bridge = TimerBridge(
+        manager,
+        devices or {"kitchen": "ha-kitchen"},
+        saved=holder.data,
+        save=holder.save,
+        clock=clock,
+    )
+    return bridge, holder
+
+
+def test_a_running_timer_survives_an_ha_restart_with_the_time_it_had_left():
+    now = [1000.0]
+    bridge, saved = persistent(CoreTimers(), None, lambda: now[0])
+    created = command(bridge, action="start", seconds=600, name="pasta")
+    assert saved.data["endpoints"]["kitchen"]["timers"][0]["ends_at"] == 1600.0
+    # HA restarts 100 s later: Core's timers are gone; the bridge starts the timer again for what was left.
+    now[0] = 1100.0
+    restarted, _ = persistent(CoreTimers(), saved, lambda: now[0])
+    [timer] = restarted.snapshot("kitchen")["timers"]
+    assert timer["name"] == "pasta" and timer["seconds_left"] == 500 and timer["state"] == "active"
+    assert restarted.snapshot("kitchen")["finished"] == []
+    assert created["id"] != timer["id"] or restarted.manager.starts == 1
+
+
+def test_a_timer_that_ended_while_ha_was_down_rings_when_it_is_back():
+    now = [1000.0]
+    bridge, saved = persistent(CoreTimers(), None, lambda: now[0])
+    created = command(bridge, action="start", seconds=60, name="æg")
+    now[0] = 1300.0
+    restarted, _ = persistent(CoreTimers(), saved, lambda: now[0])
+    assert restarted.snapshot("kitchen")["timers"] == []
+    [alarm] = restarted.snapshot("kitchen")["finished"]
+    assert alarm["id"] == created["id"] and alarm["name"] == "æg" and alarm["missed"] is True
+    # Acknowledged, it is gone for good: a later restart does not ring it again.
+    ack = restarted.command(
+        endpoint="kitchen",
+        epoch=restarted.epoch,
+        request_id="ack",
+        action="acknowledge_finished",
+        timer_id=created["id"],
+    )
+    assert ack["state"] == "acknowledged"
+    again, _ = persistent(CoreTimers(), saved, lambda: now[0])
+    assert again.snapshot("kitchen")["finished"] == []
+
+
+def test_a_finished_alarm_survives_an_integration_reload_and_core_timers_are_not_doubled():
+    now = [1000.0]
+    manager = CoreTimers()
+    bridge, saved = persistent(manager, None, lambda: now[0])
+    keep = command(bridge, action="start", seconds=600, name="ovn")
+    ring = command(bridge, "two", action="start", seconds=30, name="te")
+    manager.finish(ring["id"])
+    bridge.close()
+    # Reload: the same Core still has the running timer; the bridge keeps it and rings the finished one again.
+    reloaded, _ = persistent(manager, saved, lambda: now[0])
+    assert [t["id"] for t in reloaded.snapshot("kitchen")["timers"]] == [keep["id"]]
+    assert [f["id"] for f in reloaded.snapshot("kitchen")["finished"]] == [ring["id"]]
+    assert manager.starts == 2
+
+
+def test_a_paused_timer_comes_back_paused():
+    now = [1000.0]
+    bridge, saved = persistent(CoreTimers(), None, lambda: now[0])
+    created = command(bridge, action="start", seconds=600)
+    bridge.manager.pause_timer(created["id"])
+    bridge.manager.timers[created["id"]].seconds_left = 420
+    bridge.command(
+        endpoint="kitchen", epoch=bridge.epoch, request_id="read", action="cancel", timer_id="none"
+    )  # any command saves
+    now[0] = 5000.0
+    restarted, _ = persistent(CoreTimers(), saved, lambda: now[0])
+    [timer] = restarted.snapshot("kitchen")["timers"]
+    assert timer["state"] == "paused" and timer["seconds_left"] == 420
+
+
+def test_a_panel_bell_claim_does_not_block_another_screens_stop(bridge):
+    created = command(bridge, action="start", seconds=30)
+    bridge.manager.finish(created["id"])
+    claim = command(
+        bridge,
+        "claim",
+        action="claim_alert",
+        timer_id=created["id"],
+        alert_id="a1",
+        sink_id="panel:wall",
+    )
+    assert claim["ok"] is True
+    other = command(
+        bridge,
+        "claim2",
+        action="claim_alert",
+        timer_id=created["id"],
+        alert_id="a2",
+        sink_id="panel:mac",
+    )
+    assert other["error"] == "alert_already_claimed"
+    ack = command(bridge, "ack", action="acknowledge_finished", timer_id=created["id"])
+    assert ack["state"] == "acknowledged"

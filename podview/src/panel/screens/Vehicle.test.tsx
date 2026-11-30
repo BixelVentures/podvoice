@@ -56,10 +56,12 @@ describe('Bil on HA', () => {
   it('shows what the car reported: the state as the title, range, battery, Adgang and Klima', async () => {
     mount();
     const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
-    expect(within(hero).getByRole('heading', {name: 'Parkeret'})).toBeTruthy();
-    expect(within(hero).getByText('Ikke tilsluttet')).toBeTruthy();
-    // Range, and Tesla's own sleep (vehicle-model.js vehicleStatus): only with a source.
-    expect(within(hero).getByText('320 km rækkevidde · I dvale')).toBeTruthy();
+    // The Tesla app's word for an asleep car; the eyebrow is the model in every state (the owner's ruling, 30 Nov).
+    expect(within(hero).getByRole('heading', {name: 'Sover'})).toBeTruthy();
+    expect(within(hero).getByText('Model Y')).toBeTruthy();
+    expect(within(hero).queryByText('Ikke tilsluttet')).toBeNull();
+    // The range and the cabin under the car.
+    expect(within(hero).getByText('320 km rækkevidde · kabine 9,5°')).toBeTruthy();
     expect(hero.textContent).toContain('71 %');
     // Parked: the metrics are the access and the climate, never a 0 kW charge.
     expect(within(hero).getByText('adgang')).toBeTruthy();
@@ -261,7 +263,8 @@ describe('Bil on HA', () => {
     act(() => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
     });
-    const door = await within(view()).findByRole('button', {name: /^Døre: Låst\. Opdateret /});
+    // No time per tile: the hero's one »Opdateret« line has it.
+    const door = await within(view()).findByRole('button', {name: 'Døre: Låst.'});
     expect(door.hasAttribute('disabled')).toBe(true);
     expect(within(hero).queryByRole('button', {name: /Opdater|Vækker/})).toBeNull();
     expect(within(hero).getByText(/^Opdateret /)).toBeTruthy();
@@ -375,6 +378,42 @@ describe('Bil on HA', () => {
     expect(commandCalls().at(-1)?.data).toMatchObject({action: 'temperature', args: {temperature: 21.5}});
   });
 
+  it('a car whose read is old (asleep for hours) can still be unlocked: the dialog’s confirm is live', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('sensor.model_y_fleet_status', 'stale');
+    });
+    await user.click(await within(view()).findByRole('button', {name: /^Døre: Låst/}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
+    expect(within(dialog).getByText(/Handlingen kan vække bilen\./)).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', {name: 'Lås op'});
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    await user.click(confirm);
+    expect(commandCalls()).toHaveLength(2);
+    expect(commandCalls()[1]?.data).toMatchObject({action: 'unlock'});
+  });
+
+  it('HA’s optimistic state is »Sendt«, never ✓; ✓ »Bekræftet af bilen« only once the car itself reports',
+    async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('lock.model_y_lock', 'unlocked');
+      robotVehicleFake(hass).carReportedAt = Date.now() / 1000 - 600;
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Døre: Ulåst. Lås.'}));
+    await waitFor(() => {
+      expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
+    });
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Sendt · venter på bilen. Lås op.'}))
+      .toBeTruthy();
+    expect(within(view()).queryByText('Bekræftet af bilen')).toBeNull();
+    act(() => {
+      robotVehicleFake(fake).carReportedAt = Date.now() / 1000;
+      fake.publish();
+    });
+    expect(await within(view()).findByRole('button', {name: 'Døre: Låst. Bekræftet af bilen.'})).toBeTruthy();
+  });
+
   it('without a Tesla in HA the screen says so and the Home tile hides', async () => {
     mount(
       hass => {
@@ -389,7 +428,7 @@ describe('Bil on HA', () => {
   it('the Home tile line is the status and the battery', async () => {
     mount(undefined, <VehicleTile />);
     await waitFor(() => {
-      expect(document.getElementById('home-vehicle')?.textContent).toContain('71 %Parkeret · I dvale');
+      expect(document.getElementById('home-vehicle')?.textContent).toContain('71 %Sover');
     });
   });
 });

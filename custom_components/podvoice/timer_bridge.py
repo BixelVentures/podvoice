@@ -4,6 +4,14 @@ This module never counts down. Core owns TimerInfo, tasks and expiry; this bridg
 retains only completed request receipts and undelivered FINISHED notifications.
 All methods are synchronous on HA's event loop: an operation and its receipt have
 no cancellation window or competing coroutine between the native effect and cache.
+
+Core's timers live in memory, so an HA restart would lose them silently. The bridge
+therefore hands its endpoints' timers (name, when each ends, or what a paused one has
+left) and its unacknowledged alarms to a save callback (the integration's HA Store)
+after every native event and command, and restores them when it starts: a timer still
+running is started again natively for the time it had left, a paused one comes back
+paused, and one that ended while HA was down (within a day) rings as a finished alarm.
+After an integration reload Core still has its timers; only the alarms come back.
 """
 
 from __future__ import annotations
@@ -22,15 +30,29 @@ _LOGGER = logging.getLogger(__name__)
 MAX_REQUESTS = 8192
 MAX_TIMERS_PER_ENDPOINT = 32
 MAX_CLEANUP_REQUESTS = 1024
+PERSIST_VERSION = 1
+# An alarm that ended while HA was down rings when it is back, unless it ended longer ago than this.
+MISSED_ALARM_SECONDS = 24 * 3600
+# A panel's own bell claims an alarm (one screen rings); it never stands in for the device's physical stop.
+PANEL_SINK = "panel:"
 
 
 class TimerBridge:
     """One Core lifetime, using only explicitly registered PodVoice devices."""
 
     def __init__(
-        self, manager: Any, devices: dict[str, str], identities: dict | None = None
+        self,
+        manager: Any,
+        devices: dict[str, str],
+        identities: dict | None = None,
+        *,
+        saved: dict | None = None,
+        save: Callable[[dict], None] | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.manager = manager
+        self._save = save
+        self._clock = clock
         self.devices = dict(devices)
         self.identities = identities or {}
         self.epoch = secrets.token_hex(16)
@@ -51,6 +73,112 @@ class TimerBridge:
             self._unregister.append(
                 manager.register_handler(device_id, self._handler(endpoint, device_id))
             )
+        self._restore(saved)
+        self._persist()
+
+    # ---- Persistence -------------------------------------------------------------------------
+
+    def persisted(self) -> dict:
+        """The endpoints' timers and unacknowledged alarms, for the integration's Store."""
+        now = self._clock()
+        endpoints = {}
+        for endpoint, device_id in self.devices.items():
+            timers = []
+            for timer in self.manager.timers.values():
+                if timer.device_id != device_id or timer.conversation_command:
+                    continue
+                left = timer.seconds_left
+                if type(left) is not int or not 1 <= left <= 86400:
+                    continue
+                row = {"id": timer.id, "name": timer.name or "", "active": bool(timer.is_active)}
+                if timer.is_active:
+                    row["ends_at"] = now + left
+                else:
+                    row["left"] = left
+                timers.append(row)
+            finished = [
+                {"id": item["id"], "name": item["name"], "missed": item.get("missed", False)}
+                for item in self._finished[endpoint].values()
+            ]
+            endpoints[endpoint] = {"device_id": device_id, "timers": timers, "finished": finished}
+        return {"version": PERSIST_VERSION, "endpoints": endpoints}
+
+    def _persist(self) -> None:
+        if self._save is None or self._closed:
+            return
+        try:
+            self._save(self.persisted())
+        except Exception:
+            _LOGGER.warning("PodVoice timers could not be saved", exc_info=True)
+
+    def _restore(self, saved: dict | None) -> None:
+        if not isinstance(saved, dict) or saved.get("version") != PERSIST_VERSION:
+            return
+        rows = saved.get("endpoints")
+        if not isinstance(rows, dict):
+            return
+        now = self._clock()
+        for endpoint, device_id in self.devices.items():
+            row = rows.get(endpoint)
+            if not isinstance(row, dict) or row.get("device_id") != device_id:
+                continue
+            for item in row.get("finished") or []:
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    self._ring(endpoint, item["id"], item.get("name"), bool(item.get("missed")))
+            for item in row.get("timers") or []:
+                try:
+                    self._restore_timer(endpoint, device_id, item, now)
+                except Exception:
+                    _LOGGER.warning("PodVoice timer could not be restored", exc_info=True)
+
+    def _restore_timer(self, endpoint: str, device_id: str, item: Any, now: float) -> None:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            return
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        native = self.manager.timers.get(item["id"])
+        if native is not None and native.device_id == device_id:
+            return  # An integration reload: Core still has it.
+        if item.get("active"):
+            ends_at = item.get("ends_at")
+            if type(ends_at) not in (int, float):
+                return
+            left = round(ends_at - now)
+            if left < 1:
+                if now - ends_at <= MISSED_ALARM_SECONDS:
+                    self._ring(endpoint, item["id"], name, True)
+                return
+            self.manager.start_timer(
+                device_id, None, None, min(left, 86400), "da", name=name or None
+            )
+            return
+        left = item.get("left")
+        if type(left) is not int or not 1 <= left <= 86400:
+            return
+        created = self.manager.start_timer(device_id, None, None, left, "da", name=name or None)
+        if callable(getattr(self.manager, "pause_timer", None)):
+            self.manager.pause_timer(created)
+
+    def _ring(self, endpoint: str, timer_id: str, name: Any, missed: bool) -> None:
+        if (endpoint, timer_id) in self._acknowledged:
+            return
+        self._finished[endpoint].setdefault(
+            timer_id,
+            {
+                "id": timer_id,
+                "name": name if isinstance(name, str) else "",
+                "state": "finished",
+                "seconds_left": 0,
+                "stop_requested": False,
+                "alerted": False,
+                "alert_id": "",
+                "sink_id": "",
+                "alert_state": "pending",
+                "physical_started": False,
+                "physical_drained": False,
+                "physical_stopped": False,
+                "missed": missed,
+            },
+        )
 
     def _handler(self, endpoint: str, device_id: str) -> Callable:
         def receive(event: str, timer: Any) -> None:
@@ -59,6 +187,7 @@ class TimerBridge:
             try:
                 self._receive(endpoint, event, timer)
             finally:
+                self._persist()
                 self._notify(endpoint)
 
         return receive
@@ -85,24 +214,8 @@ class TimerBridge:
                 _LOGGER.warning("PodVoice timer subscriber failed", exc_info=True)
 
     def _receive(self, endpoint: str, event: str, timer: Any) -> None:
-        if event == "finished" and (endpoint, timer.id) not in self._acknowledged:
-            self._finished[endpoint].setdefault(
-                timer.id,
-                {
-                    "id": timer.id,
-                    "name": timer.name or "",
-                    "state": "finished",
-                    "seconds_left": 0,
-                    "stop_requested": False,
-                    "alerted": False,
-                    "alert_id": "",
-                    "sink_id": "",
-                    "alert_state": "pending",
-                    "physical_started": False,
-                    "physical_drained": False,
-                    "physical_stopped": False,
-                },
-            )
+        if event == "finished":
+            self._ring(endpoint, timer.id, timer.name or "", False)
 
     def _reply(self, **payload: Any) -> dict:
         return {
@@ -290,6 +403,7 @@ class TimerBridge:
         try:
             return self._command(endpoint=endpoint, **arguments)
         finally:
+            self._persist()
             self._notify(endpoint)
 
     def _command(
@@ -516,8 +630,10 @@ class TimerBridge:
                         ok=True, id=timer_id, state="stop_requested", physical_stop_confirmed=False
                     )
                 else:
-                    if finished["alert_id"] and not (
-                        finished["physical_drained"] or finished["physical_stopped"]
+                    if (
+                        finished["alert_id"]
+                        and not finished["sink_id"].startswith(PANEL_SINK)
+                        and not (finished["physical_drained"] or finished["physical_stopped"])
                     ):
                         return reject("alert_drain_required")
                     self._finished[endpoint].pop(timer_id)

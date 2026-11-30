@@ -429,13 +429,26 @@ describe('Musik on the HA panel', () => {
     return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   };
 
-  it('Player-Tom: the period’s first AI pick and »Hør igen« on their own, before Find musik is opened', async () => {
+  it('Player-Tom: »Hør igen« on its own; the period’s first AI pick once Find musik has read it', async () => {
     queryClient.clear();
     fakeFindMusic.addon = 'up';
     const user = userEvent.setup();
     mount();
     const aside = showIdle();
     const period = discoveryPeriodLabel(Date.now());
+    await aside.findByRole('group', {name: 'Hør igen'});
+    // Nothing reads the AI picks at the page's start (the lead's decision, 30 Nov): only Find musik, when it opens.
+    expect(called('music_picks')).toHaveLength(0);
+    expect(aside.queryByRole('group', {name: period})).toBeNull();
+    act(() => {
+      useNav.getState().push('find');
+    });
+    await waitFor(() => {
+      expect(called('music_picks')).toHaveLength(1);
+    });
+    act(() => {
+      useNav.getState().back();
+    });
     const pick = await aside.findByRole('group', {name: period});
     // One suggestion row: the first AI pick for now, a playlist (»Spotify-playliste«).
     const [suggestion, ...more] = within(pick).getAllByRole('button');
@@ -446,7 +459,7 @@ describe('Musik on the HA panel', () => {
     expect(within(again).getAllByRole('button')).toHaveLength(2);
     expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     // One read each (the page keeps Find musik's reads warm from its start: FindMusicPrefetch); opening Find musik
-    // reads nothing again (the same keys).
+    // again reads nothing again (the same keys).
     const shelf = (name: string) => called('music_shelf').filter(call => call.data.shelf === name);
     expect(shelf('recently_played')).toHaveLength(1);
     expect(shelf('top_tracks').length).toBeLessThanOrEqual(1);
@@ -477,9 +490,7 @@ describe('Musik on the HA panel', () => {
       mount();
       const aside = showIdle();
       await aside.findByRole('group', {name: 'Hør igen'});
-      await waitFor(() => {
-        expect(called('music_picks')).toHaveLength(1);
-      });
+      expect(called('music_picks')).toHaveLength(0);
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     } finally {
@@ -768,11 +779,23 @@ describe('G7: music entries and routes', () => {
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
   });
 
-  it('while own music is paused the Musik widget is today’s AI pick, and it opens Find musik', async () => {
+  it('while own music is paused the Musik widget is today’s AI pick (once Find musik read it); it opens Find musik',
+    async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'paused', {});
+    });
+    // Nothing reads the AI picks at the page's start: until Find musik has, the widget reads »Vælg musik«.
+    expect(await screen.findByRole('button', {name: /^Musik, Vælg musik/})).toBeTruthy();
+    act(() => {
+      useNav.getState().push('find');
+    });
+    await waitFor(() => {
+      expect(called('music_picks')).toHaveLength(1);
+    });
+    act(() => {
+      useNav.getState().back();
     });
     const widget = await screen.findByRole('button', {name: /^Musik, Regnvejr og torsdag aften/});
     expect(widget.getAttribute('data-opens')).toBe('find');

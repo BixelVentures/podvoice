@@ -44,6 +44,8 @@ const finishedRow = z.looseObject({
   physical_started: z.boolean().optional(),
   physical_stopped: z.boolean().optional(),
   physical_drained: z.boolean().optional(),
+  // It ended while HA was down: the bridge restored it as an alarm when HA came back.
+  missed: z.boolean().optional(),
 });
 export const timerStatusSchema = z.union([
   z.looseObject({
@@ -163,6 +165,7 @@ export function bridgeTimers(read: TimerRead | undefined, now: number): Timer[] 
     alertState: row.alert_state ?? null,
     physicalStopped: row.physical_stopped ?? null,
     physicalDrained: row.physical_drained ?? null,
+    missed: row.missed === true,
   }));
   return [...running, ...finished];
 }
@@ -175,6 +178,23 @@ export function nextTimerTick(read: TimerRead | undefined, now: number): number 
 }
 
 const commandReply = z.looseObject({ok: z.boolean(), error: z.string().optional(), outcome: z.string().optional()});
+
+// The bridge's refusals in plain Danish (timer_bridge.py's closed codes); never the code itself.
+const TIMER_REASONS: Record<string, string> = {
+  stale_timer_revision: 'Timeren blev ændret imens. Prøv igen.',
+  timer_not_found: 'Timeren findes ikke længere.',
+  core_epoch_changed: 'Home Assistant er startet igen. Prøv igen.',
+  endpoint_unavailable: 'Timerne er ikke tilgængelige lige nu.',
+  invalid_duration: 'En timer skal være mellem 1 sekund og 24 timer.',
+  invalid_remaining: 'Timeren er næsten færdig og kan ikke ændres.',
+  too_many_timers: 'Der kører allerede for mange timere.',
+  adjust_unavailable: 'Timeren kan ikke ændres herfra.',
+  alert_drain_required: 'Alarmen ringer stadig på højttaleren.',
+  timer_not_finished: 'Timeren er ikke færdig endnu.',
+};
+export const timerReason = (code: string) => TIMER_REASONS[code] ?? 'Timeren kunne ikke ændres.';
+// A refusal because the page's copy was older than the bridge's: read again and send once more, at most this often.
+const STALE_RETRIES = 2;
 
 export type TimerAction =
   | {action: 'start'; seconds: number; name: string}
@@ -197,7 +217,7 @@ const requestId = () =>
 // read newer than the answer (the bridge acts before it answers; settled by the screen, see settleTimerWishes): the
 // answer asks for that read at once. A refused or unreadable answer is shown, never resent.
 export function timerCommands(store: CommandStore = appCommands, client?: QueryClient) {
-  const call = async (endpoint: string, epoch: string, action: string, fields: Record<string, string | number>) => {
+  const once = async (endpoint: string, epoch: string, action: string, fields: Record<string, string | number>) => {
     const data: Record<string, string | number> = {endpoint, epoch, request_id: requestId(), action, ...fields};
     const result = await serviceResponse(
       {domain: 'podvoice', service: 'timer_command_v2', data, returnResponse: true},
@@ -212,12 +232,44 @@ export function timerCommands(store: CommandStore = appCommands, client?: QueryC
     return {
       ok: false as const,
       outcome: result.value.outcome === 'unknown' ? ('unknown' as const) : ('rejected' as const),
-      reason: result.value.error ?? 'rejected',
+      reason: timerReason(result.value.error ?? 'rejected'),
+      code: result.value.error ?? 'rejected',
     };
   };
+  // HA started again since the page's last read: the bridge refused the call without acting (the epoch is checked
+  // first), so the same tap is sent once in the new epoch.
+  const call = async (endpoint: string, epoch: string, action: string, fields: Record<string, string | number>) => {
+    const result = await once(endpoint, epoch, action, fields);
+    if (result.ok || !('code' in result) || result.code !== 'core_epoch_changed') return result;
+    const fresh = await readTimers(endpoint, store.source).catch(() => null);
+    if (!fresh?.status.ok || fresh.status.epoch === epoch) return result;
+    client?.setQueryData(timerKey(endpoint), fresh);
+    return once(endpoint, fresh.status.epoch, action, fields);
+  };
+  // ±1 min from a copy older than the bridge's (voice changed the timer, or a tap's push had not come yet): the
+  // bridge refuses it unsent; the page reads the timer again and sends the same change from what it shows now.
+  const adjust = async (endpoint: string, epoch: string, request: {timerId: string; deltaSeconds: number;
+    expectedRevision: string}) => {
+    let revision = request.expectedRevision;
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await call(endpoint, epoch, 'adjust',
+        {timer_id: request.timerId, delta_seconds: request.deltaSeconds, expected_revision: revision});
+      if (result.ok || !('code' in result) || result.code !== 'stale_timer_revision' || attempt >= STALE_RETRIES)
+        return result;
+      const fresh = await readTimers(endpoint, store.source).catch(() => null);
+      const row = fresh?.status.ok ? fresh.status.timers.find(item => item.id === request.timerId) : undefined;
+      if (fresh) client?.setQueryData(timerKey(endpoint), fresh);
+      if (!row?.revision) return result;
+      revision = row.revision;
+    }
+  };
   return (endpoint: string, epoch: string, request: TimerAction) => {
+    // One start per tap: a second tap while a start is on its way is the same wish (a double tap), not a new timer.
+    const key = timerWishKey(endpoint, timerTarget(request));
+    const pending = store.store.getState().wishes[key];
+    if (request.action === 'start' && (pending?.phase === 'sending' || pending?.phase === 'awaiting')) return;
     store.send({
-      key: timerWishKey(endpoint, timerTarget(request)),
+      key,
       entityId: null,
       value: request,
       confirm: () => false,
@@ -225,8 +277,7 @@ export function timerCommands(store: CommandStore = appCommands, client?: QueryC
         let result;
         if (request.action === 'start') result = await call(endpoint, epoch, 'start',
           {seconds: request.seconds, name: request.name});
-        else if (request.action === 'adjust') result = await call(endpoint, epoch, 'adjust',
-          {timer_id: request.timerId, delta_seconds: request.deltaSeconds, expected_revision: request.expectedRevision});
+        else if (request.action === 'adjust') result = await adjust(endpoint, epoch, request);
         else if (request.action === 'restart') {
           const stopped = await call(endpoint, epoch, 'acknowledge_finished', {timer_id: request.timerId});
           result = stopped.ok ? await call(endpoint, epoch, 'start', {seconds: request.seconds, name: request.name})
@@ -248,6 +299,21 @@ export function settleTimerWishes(store: CommandStore, endpoint: string, readAt:
     if (!wish?.key.startsWith(timerWishPrefix(endpoint))) continue;
     if (wish.phase === 'awaiting' && wish.answeredAt > 0 && readAt > wish.answeredAt) store.settle(wish.key, true);
   }
+}
+
+// One screen rings a finished timer's bell: the first to claim it at the bridge (claim_alert with this page's own
+// sink). True: this page holds it; false: another screen does, or the alarm is gone. An answer that never came is
+// true: an alarm is never silenced by the network.
+export async function claimTimerBell(endpoint: string, epoch: string, timerId: string, sink: string,
+  source: HaTransport = appTransport): Promise<boolean> {
+  const result = await serviceResponse(
+    {domain: 'podvoice', service: 'timer_command_v2', returnResponse: true,
+      data: {endpoint, epoch, request_id: requestId(), action: 'claim_alert', timer_id: timerId,
+        alert_id: requestId(), sink_id: sink}},
+    commandReply,
+    source,
+  );
+  return result.ok ? result.value.ok : true;
 }
 
 export function useTimerCommands() {

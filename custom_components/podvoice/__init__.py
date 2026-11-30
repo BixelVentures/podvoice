@@ -18,6 +18,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 
 from . import (
     addon_bridge,
@@ -124,6 +125,9 @@ COMMAND_V2_SCHEMA = COMMAND_SCHEMA.extend(
     }
 )
 _PANEL_SERVICES_KEY = "podvoice_panel_services"
+TIMER_STORE_KEY = "podvoice.timers"
+TIMER_STORE_VERSION = 1
+TIMER_SAVE_DELAY_S = 0.5
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -210,6 +214,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             model="Voice PE endpoint" if kind == "voice_pe" else "Talk endpoint",
         )
         devices[item["endpoint"]] = device.id
+    # The timers outlive an HA restart (timer_bridge.py): the bridge's state is written to HA's Store after every
+    # change, from the data as it is at that moment (never re-read at shutdown, when Core's timers are gone).
+    store = Store(hass, TIMER_STORE_VERSION, TIMER_STORE_KEY)
+    saved = await store.async_load()
+
+    def save(data: dict) -> None:
+        store.async_delay_save(lambda: data, TIMER_SAVE_DELAY_S)
+
     bridge = TimerBridge(
         manager,
         devices,
@@ -217,6 +229,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             item["endpoint"]: {"kind": item["kind"], "identity": item["identity"].lower()}
             for item in endpoints
         },
+        saved=saved if isinstance(saved, dict) else None,
+        save=save,
     )
     hass.data[DOMAIN] = bridge
 

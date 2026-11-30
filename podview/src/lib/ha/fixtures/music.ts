@@ -38,7 +38,8 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
 // »AI-valgt«; tests set it before mounting. Every read is recorded in fake.calls like any service.
 // `contexts`: whether Spotify's recently played has contexts (podvoice.music_recent); `stale`: the integration
 // answers its last good shelves after a failed read (a rate limit).
-export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable' | 'ai_spent_today' | 'ai_spent_month'; rateLimited: boolean; contexts: boolean;
+export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable' | 'ai_failed' | 'ai_spent_today'
+    | 'ai_spent_month'; rateLimited: boolean; contexts: boolean;
   stale: boolean; playlists: boolean} = {
   addon: 'up', rateLimited: false, contexts: true, stale: false, playlists: true,
 };

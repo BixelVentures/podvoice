@@ -1,3 +1,19 @@
+## 2.1.81
+
+- PodView (integrationen PodVoice 0.1.68):
+  - Tesla: en sovende bil, eller en hvis seneste data er gamle, kan nu låses op og forvarmes. Bekræft-knappen i dialogen er ikke længere grå; kun en bil, der er offline, eller en mistet forbindelse til Home Assistant spærrer. Det er dit tryk, der må vække bilen, intet andet.
+  - Tesla: ✓ »Bekræftet af bilen« vises først, når bilen selv har meldt sig efter trykket. Indtil da står der »Sendt · venter på bilen«, fordi Tesla Fleet skriver den ønskede tilstand i Home Assistant, så snart kommandoen er modtaget.
+  - Tesla (ejerens gennemgang): overskriften er bilens tilstand med Tesla-appens ord (»Parkeret«, »Lader«, »Tilsluttet«, »Kører«, »Sover«, »Klimaet er tændt«). Er data gamle, står den sidst kendte tilstand med én linje »Opdateret 10.23«. »Offline« vises først, når bilen har været væk i over 6 timer. Øverst til venstre står altid bilens model. Klima siges kort (»Slukket«, »Tændt · 21 °C«) uden klokkeslæt, og temperaturen har samme størrelse som de andre rækker.
+  - Robot: »Afslut« fra pause bekræftes først, når robotten faktisk står stille eller er i basen. Før blev pausen taget som bevis.
+  - Robot: rumnavne siges på dansk (»Badeværelse 1«, ikke »Bathroom1«), og et rå id vises aldrig.
+  - Robot: et dobbelttryk på Start eller en basehandling sender kun én kommando, og integrationen afviser en ny start, mens den forrige endnu ikke er set.
+  - Robot: en robot i basen ser ikke længere død ud, når dens sensorer ikke har ændret sig. Det afgøres nu af, om Home Assistant har støvsugeren tilgængelig og senest har hørt fra den.
+  - Timere: kørende timere overlever en genstart af Home Assistant og en genindlæsning af integrationen. De gemmes og startes igen med den tid, de havde tilbage. En timer, der løb ud, mens Home Assistant var nede, ringer, når den er tilbage.
+  - Timere: et dobbelttryk starter kun én timer. Blev timeren ændret imens, læses den igen, og ±1 min sendes på ny af sig selv. Fejl siges på dansk, aldrig som en kode som »stale_timer_revision«.
+  - Timere: alarmen ringer kun på én skærm. Væggen tager den først, andre skærme viser alarmen uden lyd.
+  - Radio: »Spiller på …« står kun ved siden af en station, som radioen faktisk spiller.
+  - Find musik: AI-forslagene hentes kun, når Find musik åbnes, aldrig når væggen starter og aldrig af Green-tjekket. Add-on’et laver én plan pr. tid på dagen (højst 4 kald om dagen), gemmer den, så den overlever en genstart, og logger dagens og månedens forbrug én gang i døgnet. Siden virker fuldt uden AI og viser ingen tekst om budget eller fejl.
+
 ## 2.1.80
 
 - PodView (integrationen PodVoice 0.1.67), vægskærmens frys:

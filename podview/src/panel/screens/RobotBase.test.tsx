@@ -88,6 +88,21 @@ describe('Robot: the dock’s actions (Basen)', () => {
     expect(commands.store.getState().wishes['vacuum.qrevo:dock']).toBeUndefined();
   });
 
+  it('a double tap on a dock action sends it once', async () => {
+    mount();
+    const user = await openMore();
+    fake.mode = 'silent';
+    const wash = await within(drawer()).findByRole('button', {name: 'Vask moppe'});
+    await user.click(wash);
+    if (wash.isConnected) await user.click(wash);
+    else {
+      await user.click(await within(view()).findByRole('button', {name: 'Mere'}));
+      const again = within(drawer()).queryByRole('button', {name: 'Vask moppe'});
+      if (again) await user.click(again);
+    }
+    expect(calls('robot_dock')).toHaveLength(1);
+  });
+
   it('away from the dock, with a dock error, or without HA’s dock switches there is no Basen', async () => {
     mount(hass => {
       hass.patch('vacuum.qrevo', 'cleaning');

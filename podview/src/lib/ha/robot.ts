@@ -98,15 +98,23 @@ export function useRobotState(generation: number) {
   return usePushedState(ROBOT_STATE, generation);
 }
 
-// What the vacuum shows once an action took effect.
+// What the vacuum shows once an action took effect. »Afslut« is offered from paused too, so paused is never its
+// proof: only the robot leaving the job (idle, or docked) is.
 export const ROBOT_EFFECT: Record<RobotAction, readonly string[]> = {
   pause: ['paused'],
   resume: ['cleaning'],
-  stop: ['idle', 'docked', 'paused'],
+  stop: ['idle', 'docked'],
   return: ['returning', 'docked'],
 };
 
 export const robotWishKey = (entityId: string) => `${entityId}:transport`;
+
+// One start or dock action in flight per robot: a second tap (a double tap) while one is on its way is not sent.
+const IN_FLIGHT = new Set(['sending', 'awaiting', 'held']);
+export function robotBusy(store: CommandStore, entityId: string): boolean {
+  const wishes = store.store.getState().wishes;
+  return [startWishKey(entityId), dockWishKey(entityId)].some(key => IN_FLIGHT.has(wishes[key]?.phase ?? ''));
+}
 
 // The integration's refusals, in the old Robot screen's words.
 export const ROBOT_REASONS: Record<string, string> = {
@@ -286,6 +294,7 @@ function readReply(result: Awaited<ReturnType<typeof serviceResponse<z.infer<typ
 export function robotStart(store: CommandStore = appCommands, client?: QueryClient) {
   return (cleaning: RobotCleaning, vacuum: HassEntityState | null, request: StartRequest) => {
     const entityId = cleaning.entityId;
+    if (robotBusy(store, entityId)) return;
     store.send({
       key: startWishKey(entityId),
       entityId,
@@ -395,7 +404,7 @@ export function robotDock(store: CommandStore = appCommands, client?: QueryClien
   return (robot: Pick<RobotRow, 'entityId' | 'dock'>, vacuum: HassEntityState | null, operation: DockOperation) => {
     const [role, verb] = operation.split('_') as [DockRole, 'start' | 'stop'];
     const target = robot.dock.find(item => item.key === role);
-    if (!target) return;
+    if (!target || robotBusy(store, robot.entityId)) return;
     store.send({
       key: dockWishKey(robot.entityId),
       entityId: target.entityId,

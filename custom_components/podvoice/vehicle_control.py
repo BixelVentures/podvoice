@@ -380,6 +380,13 @@ def read(
         "status": "unavailable",
         "observedAt": None,
         "fieldObservedAt": {path: row["observedAt"] for path, row in fields.items()},
+        # The car's own report time per Tesla block (the coordinator's timestamps). HA's entity changes are not in
+        # it: Tesla Fleet writes a command's wished state optimistically, so only a newer report proves the effect.
+        "reportedAt": {
+            block: stamp
+            for block, stamp in stamps.items()
+            if snapshot._number(stamp, 1, time.time() + 60)
+        },
         "data": None,
         "risk": risk,
     }

@@ -18,6 +18,8 @@ export interface Timer {
   alertState?: string | null | undefined;
   // The bridge reports the device rang (physical_started).
   alerted?: boolean | null | undefined;
+  // It ended while Home Assistant was down (the bridge restored it as an alarm).
+  missed?: boolean | undefined;
   displayState?: string | undefined;
   sourceRevision?: string | undefined;
 }

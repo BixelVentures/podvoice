@@ -191,6 +191,20 @@ def _job(hass, robot) -> dict | None:
     return {key: job[key] for key in ("scope", "segmentIds", "roomIds", "repeat", "observedAt")}
 
 
+STALE_SECONDS = 300
+
+
+def _reported_at(state) -> float | None:
+    """The vacuum entity's own last report: HA's last_reported, else last_updated."""
+    stamps = []
+    for name in ("last_reported", "last_updated"):
+        try:
+            stamps.append(getattr(state, name).timestamp())
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
+    return max(stamps) if stamps else None
+
+
 def read(hass, robot) -> dict:
     """What HA shows of one robot now; never a device poll."""
     row, device = robot["entity"], robot["device"]
@@ -198,12 +212,24 @@ def read(hass, robot) -> dict:
     now = time.time()
     attrs = state.attributes if state is not None else {}
     features = attrs.get("supported_features")
+    # The robot reports now while HA has the vacuum available and its own entity was reported within 5 minutes
+    # (Roborock writes it on every poll, also unchanged): then a sensor HA has a value for is current even when
+    # that value has not changed for hours (a docked, charged robot). A sensor's own age never decides it.
+    reported = _reported_at(state)
+    alive = (
+        state is not None
+        and state.state not in {"unavailable", "unknown"}
+        and reported is not None
+        and now - reported <= STALE_SECONDS
+    )
     telemetry = []
     for key, entity_id in robot["fields"].items():
         sensor = hass.states.get(entity_id)
         value = observation.field_value(key, entity_id, sensor.as_dict(), now) if sensor else None
         if value is not None:
-            telemetry.append({k: value[k] for k in ("key", "value", "unit", "updatedAt", "stale")})
+            telemetry.append(
+                {**{k: value[k] for k in ("key", "value", "unit", "updatedAt")}, "stale": not alive}
+            )
     name = (
         attrs.get("friendly_name")
         or (device.name_by_user or device.name if device is not None else None)
@@ -214,6 +240,7 @@ def read(hass, robot) -> dict:
         "name": str(name)[:120],
         "state": state.state if state is not None else "unavailable",
         "observedAt": state.last_updated.timestamp() if state is not None else None,
+        "reportedAt": reported,
         "supportedFeatures": features if type(features) is int else None,
         "actions": transport_actions(state.state if state else None, features),
         "telemetry": telemetry,

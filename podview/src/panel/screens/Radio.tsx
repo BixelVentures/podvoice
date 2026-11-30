@@ -116,7 +116,9 @@ export function RadioScreen() {
   const {phase, station, stations, live, destination, retry} = now;
   const off = phase === 'ikketilg';
   const lines = heroLines(now);
-  const where = now.current && phase === 'spiller' ? now.current : destination;
+  // »Spiller på« only beside a station the hero shows playing (the radio is the source); else »Afspil på«.
+  const radioLive = phase === 'spiller' && !!station;
+  const where = now.current && radioLive ? now.current : destination;
   // »Afspil på Køkkenalrum«: the room's name, as everywhere else on the wall; Speakers' speaker name only when HA has
   // not placed the speaker in a room.
   const whereRoom = useSpeakerRoom(where?.entity_id ?? null) ?? where?.name ?? '';
@@ -142,7 +144,7 @@ export function RadioScreen() {
           ) : where && !off ? (
             <AriaButton className={cx(pressable, 'min-h-11 rounded-pv-pill px-2 text-[15px] text-pv-ink-3')}
               aria-haspopup="dialog" onPress={tapOnly(() => { setSheet(true); })}>
-              {`${phase === 'spiller' ? 'Spiller på' : 'Afspil på'} ${whereRoom}`}
+              {`${radioLive ? 'Spiller på' : 'Afspil på'} ${whereRoom}`}
             </AriaButton>
           ) : null}
         </div>

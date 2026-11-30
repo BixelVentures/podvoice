@@ -3,7 +3,7 @@
 
 import {create} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
-import {updatedLabel, updatedWhen} from '../../lib/format/updated-label';
+import {updatedLabel} from '../../lib/format/updated-label';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useEntities, useLink} from '../../lib/ha/transport';
@@ -95,17 +95,31 @@ export const CHARGE_STATUS: Record<string, string> = {
 };
 const DRIVING = new Set(['d', 'r', 'n']);
 
-// The headline, in the Tesla app's order (the owner's ruling, 29 Nov): »Kører« (a gear while online), »Lader«,
-// »Tilsluttet« (the cable in, not charging), »Parkeret« (online or asleep), »Ikke forbundet« (offline: the card
-// shows the last known values with their age). The lock is the Adgang tile's fact and the cable a detail, never this.
-export function vehicleHeadline(car: VehicleRow): string {
+// How long an offline car is said as its last known state (with the one »Opdateret« line) before the headline is
+// »Offline«, as the Tesla app says it.
+export const OFFLINE_AFTER_S = 6 * 3600;
+
+// The headline in the Tesla app's words for what the car IS (the owner's rulings, 29–30 Nov): »Kører« (a gear while
+// online), »Lader«, »Tilsluttet« (the cable in, not charging), »Klimaet er tændt« (reported now), »Sover« (Tesla's
+// own sleep), »Parkeret«. Connectivity is never the headline: a car without fresh data keeps its last known state,
+// and the card's one »Opdateret 10.23« line says how old it is. Only a car unreachable for OFFLINE_AFTER_S is
+// »Offline«. The lock is the Adgang tile's fact, never this.
+export function vehicleHeadline(car: VehicleRow, now: number = Date.now()): string {
   const data = car.data;
   if (car.status === 'unavailable' || !data) return 'Status ukendt';
-  if (car.connection?.state === 'offline') return 'Ikke forbundet';
-  if (car.connection?.state === 'online' && DRIVING.has(data.shiftState ?? '')) return 'Kører';
+  const state = car.connection?.state;
+  if (state === 'offline') {
+    const since = awayAt(car, now);
+    if (since === null || now / 1000 - since > OFFLINE_AFTER_S) return 'Offline';
+  }
+  if (state === 'online' && DRIVING.has(data.shiftState ?? '')) return 'Kører';
   const plug = data.charging?.status;
   if (plug === 'charging' || plug === 'starting') return 'Lader';
   if (plug === 'stopped' || plug === 'complete') return 'Tilsluttet';
+  if (state === 'online' && car.status === 'observed' && data.climate?.status === 'heat_cool') {
+    return 'Klimaet er tændt';
+  }
+  if (state === 'asleep') return 'Sover';
   return 'Parkeret';
 }
 
@@ -116,8 +130,8 @@ export function reportsNow(car: VehicleRow, connected: boolean): boolean {
 }
 
 // Commands can reach the car: not while it is offline (HA cannot wake it) or HA's link is lost. A command to an
-// asleep car may wake it (Tesla Fleet's own services do; the dialog says so); PodView never wakes it otherwise: the
-// screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov).
+// asleep car, or one whose read is old, may wake it (Tesla Fleet's own services do; the dialog says so); PodView
+// never wakes it otherwise: the screen shows what Tesla Fleet knows on its own polling (the owner's ruling, 29 Nov).
 export function reachable(car: VehicleRow, connected: boolean): boolean {
   return connected && car.status !== 'unavailable' && car.connection?.state !== 'offline';
 }
@@ -128,37 +142,34 @@ export function awayAt(car: VehicleRow, now: number): number | null {
   const since = car.connection?.since;
   return typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : lastReported(car, now);
 }
-// »kl. 18.40«, »i går kl. 18.40«, »27. nov. kl. 18.40«.
-const atText = (at: number, now: number) => {
-  const when = freshWhen(at * 1000, now);
-  return [...when.slice(0, -1), `kl. ${when.at(-1) ?? ''}`].join(' ');
-};
 
-// The climate as last known (»Sidst: tændt kl. 18.40«) when the car does not report now; '' when it does.
-export function climateLastKnown(car: VehicleRow, connected: boolean, now: number): string {
-  const status = car.data?.climate?.status;
-  // A sleeping Tesla's climate is off (it only sleeps then): that needs no »Sidst«.
-  if (reportsNow(car, connected) || !status || (status === 'off' && car.connection?.state === 'asleep')) return '';
-  const at = car.fieldObservedAt['climate.status'] ?? awayAt(car, now);
-  const word = status === 'heat_cool' ? 'tændt' : 'slukket';
-  return typeof at === 'number' ? `Sidst: ${word} ${atText(at, now)}` : `Sidst: ${word}`;
+// The climate as the Tesla app says it: »Slukket«, »Tændt · 21 °C«. No time in it (the card's one »Opdateret« line
+// says how old the values are). A climate seen on by a car that does not report now is not said as on: »Ukendt«.
+export function climateWords(car: VehicleRow, connected: boolean): string {
+  const climate = car.data?.climate;
+  if (climate?.status === 'off') return 'Slukket';
+  if (climate?.status !== 'heat_cool' || !reportsNow(car, connected)) return 'Ukendt';
+  const target = climate.targetTemperatureC;
+  return `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`;
 }
 
-// The status line (Hjem widget, the sticky line): the headline, and Tesla's own sleep beside it
-// (»Parkeret · I dvale siden 09.44«); offline is not sleep.
-export function vehicleStatus(car: VehicleRow, {short = false, now}: {short?: boolean; now: number}): string {
-  const base = vehicleHeadline(car);
-  if (base === 'Status ukendt' || car.connection?.state !== 'asleep') return base;
-  const since = car.connection.since;
-  const when = typeof since === 'number' ? updatedWhen(since * 1000, new Date(now)) : '';
-  return [base, short || !when ? 'I dvale' : `I dvale siden ${when}`].join(' · ');
+// The card's one age line: »Opdateret 10.23« whenever the car does not report now; otherwise K-Fresh's (only after
+// 30 minutes). Null: nothing to say.
+export function vehicleFresh(car: VehicleRow, connected: boolean, now: number): string | null {
+  const at = car.connection?.state === 'offline' ? awayAt(car, now) : lastReported(car, now);
+  if (at === null) return null;
+  return reportsNow(car, connected) ? freshText(at * 1000, now) : `Opdateret ${freshWhen(at * 1000, now).join(' ')}`;
 }
 
-// The hero's line: »Bilen lader« for a charging car, and an open trunk beside it.
+// The status line (Hjem widget, the sticky line): the headline. `short` is kept for the callers' one signature.
+export function vehicleStatus(car: VehicleRow, {now}: {short?: boolean; now: number}): string {
+  return vehicleHeadline(car, now);
+}
+
+// The sticky line's title: the status, and an open trunk beside it.
 export function heroStatus(car: VehicleRow, now: number): string {
   const status = vehicleStatus(car, {now});
-  const shown = status === 'Lader' ? 'Bilen lader' : status;
-  return car.data?.trunk === 'open' ? `${shown} · Bagagerum åbent` : shown;
+  return car.data?.trunk === 'open' ? `${status} · Bagagerum åbent` : status;
 }
 
 // When the shown values were last reported by the car: »Opdateret: 17.40« (vehicle-model.js vehicleUpdatedLabel).
