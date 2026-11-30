@@ -1,0 +1,162 @@
+name: Journeys
+
+# Real-browser journeys and screen baselines (WebKit). They run beside CI and never hold a release back (owner,
+# 30 Nov): a red journey is fixed in the next release.
+# No candidate admission, exact-tree binding or result reuse: every run tests the code.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: podvoice-journeys-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Network flakes (npm/pip/DNS) retry instead of failing the run.
+  PIP_RETRIES: "5"
+  PIP_TIMEOUT: "30"
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "10000"
+  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "60000"
+
+jobs:
+  changes:
+    # Pull requests run the browser journeys their files can affect; main runs all of them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      any: ${{ steps.select.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            node scripts/ci-affected-journeys.mjs "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
+          else
+            node scripts/ci-affected-journeys.mjs
+          fi
+
+  journeys:
+    # Real-browser user journeys in parallel jobs; long journeys are split into shards.
+    # The list comes from `changes` (all on main, affected ones on pull requests).
+    needs: changes
+    if: needs.changes.outputs.any == 'true'
+    name: journeys (${{ matrix.journey }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            podvoice/requirements.txt
+            podvoice/requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.19.0"
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - run: pip install -r podvoice/requirements.txt -r podvoice/requirements-dev.txt
+      - name: npm ci (retried on network flakes)
+        working-directory: tests/browser
+        run: |
+          for attempt in 1 2 3; do npm ci --ignore-scripts && exit 0; sleep $((attempt * 15)); done
+          exit 1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/browser/package-lock.json') }}
+      - name: Chromium for Playwright
+        # The runner image usually has Chromium's system libraries; apt (slow, DNS flakes)
+        # only runs when the browser cannot start without it.
+        working-directory: tests/browser
+        run: |
+          retry() { for attempt in 1 2 3; do timeout 300 "$@" && return 0; sleep $((attempt * 15)); done; return 1; }
+          retry node node_modules/playwright/cli.js install chromium
+          launch="require('playwright').chromium.launch().then(b => b.close())"
+          if ! node -e "$launch"; then
+            echo "::notice::Installing Chromium system libraries with apt"
+            retry node node_modules/playwright/cli.js install-deps chromium
+            node -e "$launch"
+          fi
+      - name: WebKit for Playwright
+        # The HA panel journey runs in WebKit (the wall iPad). WebKit needs
+        # ~140 MB of apt packages; `install --with-deps webkit` under `timeout 300` lost to slow mirrors, and the
+        # killed attempt left apt-get holding the dpkg lock, so every retry failed. Playwright's own image carries
+        # those libraries for the exact Playwright version in package-lock.json; the journeys connect to its
+        # run-server and expose their own loopback to it (PODVIEW_TEST_WEBKIT_ENDPOINT, podview_actual_env.cjs).
+        if: matrix.journey == 'ha_panel'
+        working-directory: tests/browser
+        run: |
+          version="$(node -p "require('playwright/package.json').version")"
+          docker run --detach --name playwright-webkit --init --ipc=host --publish 127.0.0.1:9323:9323 --user pwuser \
+            --volume "$PWD:/browser:ro" --workdir /browser "mcr.microsoft.com/playwright:v$version-noble" \
+            node node_modules/playwright/cli.js run-server --host 0.0.0.0 --port 9323
+          for n in $(seq 1 120); do
+            docker logs playwright-webkit 2>&1 | grep -q 'Listening on' && break
+            [ "$(docker inspect -f '{{.State.Running}}' playwright-webkit)" = true ] || break
+            sleep 0.5
+          done
+          docker logs playwright-webkit
+          node -e "require('playwright').webkit.connect('ws://127.0.0.1:9323/').then(b => b.close())"
+      - name: Home Assistant panel journey (WebKit)
+        if: matrix.journey == 'ha_panel'
+        # Frames are measured and printed here; they are judged on the Mac and the wall iPad (PANEL_MAX_DROPPED=0 by
+        # default): a shared runner has no steady vsync, so its frame times would make the journey flaky.
+        env:
+          PANEL_MAX_DROPPED: "1000"
+          PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
+        run: |
+          # The journey bundles the fake `hass` with the repository's esbuild.
+          for attempt in 1 2 3; do npm ci --ignore-scripts && break; sleep $((attempt * 15)); done
+          node tests/browser/ha_panel_actual_e2e.cjs
+      - name: Home Assistant panel cold-start budget, fixed stage and reloads (Chromium 4x CPU, WebKit)
+        if: matrix.journey == 'ha_panel'
+        # Initial JS, startup requests and HA calls, long tasks on a throttled cold start; a drag outside the lists
+        # moves nothing; a reload reloads HA's page, never HA inside the panel's iframe (the wall's freeze, 30 Nov).
+        env:
+          PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
+        run: node tests/browser/ha_panel_perf.cjs
+      - name: Home Assistant panel screens against their baselines (WebKit)
+        if: matrix.journey == 'ha_panel'
+        env:
+          PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
+          PODVIEW_TEST_ARTIFACT_DIR: ${{ runner.temp }}/browser-proof
+        run: node tests/browser/ha_panel_screens.cjs
+      - name: Panel journeys
+        if: matrix.journey == 'panel'
+        env:
+          PODVOICE_BROWSER_PROOF: "1"
+          PODVOICE_UI_PROOF_DIR: ${{ runner.temp }}/browser-proof
+        run: |
+          mkdir -p "$PODVOICE_UI_PROOF_DIR"
+          export PODVOICE_TEST_CHROMIUM="$(node -e "console.log(require('./tests/browser/node_modules/playwright').chromium.executablePath())")"
+          for journey in live_status daily_ui wake_words settings_dirty; do
+            echo "::group::$journey"
+            node "tests/browser/$journey.cjs"
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-proof-${{ matrix.journey }}-${{ strategy.job-index }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser-proof
+          if-no-files-found: ignore

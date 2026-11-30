@@ -139,10 +139,11 @@ def test_release_inspection_executes_actual_shell_and_preserves_immutability(
     )
 
 
-def test_publisher_runs_only_on_main_after_every_check_job() -> None:
+def test_publisher_runs_only_on_main_after_the_fast_checks() -> None:
     publisher = (ROOT / ".github/workflows/ci.yml").read_text().split("  publish-addon:\n", 1)[1]
     header, *steps = publisher.split("\n      - ")
-    assert "needs: [python, ui, journeys, ha-framework]" in header
+    # The fast path (owner, 30 Nov): the browser journeys run in journeys.yml and never hold a release back.
+    assert "needs: [python, ui, ha-framework]" in header
     assert "github.ref == 'refs/heads/main'" in header
     assert "always()" not in header
     for step in steps:
@@ -152,3 +153,10 @@ def test_publisher_runs_only_on_main_after_every_check_job() -> None:
             or step.startswith("name: Record published digest\n")
         ):
             assert "if: steps.release.outputs.required == 'true'" in step
+
+
+def test_browser_journeys_run_beside_ci_not_in_it() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    journeys = (ROOT / ".github/workflows/journeys.yml").read_text()
+    assert "\n  journeys:\n" not in ci
+    assert "\n  journeys:\n" in journeys and "name: Journeys" in journeys
