@@ -52,7 +52,7 @@ describe('the kit\'s shadows', () => {
 describe('the kit\'s transitions', () => {
   it('nothing waits for the old to leave (mode="wait") and nothing leaves in no time', () => {
     const cuts = FILES.flatMap(({file, text}) => [
-      ...(/mode="wait"/.test(text) ? [`${file}: mode="wait"`] : []),
+      ...(text.includes('mode="wait"') ? [`${file}: mode="wait"`] : []),
       ...[...text.matchAll(/exit=\{\{[^}]*transition:\s*\{duration:\s*0\}/g)].map(match => `${file}: ${match[0]}`),
     ]);
     expect(cuts).toEqual([]);
