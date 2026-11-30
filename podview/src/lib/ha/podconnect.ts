@@ -43,6 +43,14 @@ export const hasTrack = (entity: HassEntityState | null) => {
 // paused with no track is not music (G7 #2: it never turns another room's player into »away«).
 export const ownMusic = (entity: HassEntityState | null) =>
   isActive(entity) && hasTrack(entity) && accountOf(entity) !== 'other' && sourceOf(entity) !== 'radio';
+/**
+ * The one »playing« rule for every music tile (Find musik's shelves, its search and Hurtigt igen): the speaker
+ * reports, right now, that it plays this uri (its media_content_id). PodConnect's rooms report the track only, never
+ * the playlist, album or artist it plays from, so a context's tile is not marked. Nothing is remembered from an
+ * earlier tap: when the speaker moves on to the next song, the tile is no longer marked.
+ */
+export const playsNow = (entity: HassEntityState | null, uri: string) =>
+  !!uri && ownMusic(entity) && entity?.state === 'playing' && entity.attributes.media_content_id === uri;
 /** The room's own music elsewhere: playing wins over an older pause (G7 #2). */
 export function ownMusicOf(entities: readonly (HassEntityState | null)[]): HassEntityState | null {
   const own = entities.filter((entity): entity is HassEntityState => ownMusic(entity));

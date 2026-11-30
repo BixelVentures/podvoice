@@ -16,6 +16,7 @@ from gatekeeper.podview import BRIDGE
 from gatekeeper.podview_enrichment import MODEL, RequestAllowance
 from gatekeeper.podview_find_music import (
     FindMusicPlanner,
+    compose,
     configured_planner,
     facts_for,
     find_music_picks_http,
@@ -145,8 +146,11 @@ async def test_one_model_call_per_context_with_honest_titles_and_reasons(tmp_pat
         "slot": "moment",
         "title": "Regnvejr og torsdag aften",
         "why": "Fordi det regner og det er torsdag aften.",
-        # Normalized, bounded queries; an over-long one is dropped.
-        "queries": ["rainy evening jazz", "cozy acoustic"],
+        # The short line under Find musik's first shelf, from the same cited facts.
+        "line": "Regnvejr og torsdag aften",
+        # Normalized, bounded queries; an over-long one is dropped; the day part's own Stemning query closes them,
+        # so the shelf has 8-10 playlists.
+        "queries": ["rainy evening jazz", "cozy acoustic", "evening jazz"],
     }
     assert shelves["artist"]["title"] == "Fordi I hører Bon Iver"
     assert shelves["artist"]["why"] == "Fordi I hører meget Bon Iver."
@@ -156,8 +160,32 @@ async def test_one_model_call_per_context_with_honest_titles_and_reasons(tmp_pat
         "slot": "season",
         "title": "Op mod jul",
         "why": "Fordi der er 35 dage til jul.",
+        "line": "35 dage til jul",
         "queries": ["christmas"],
     }
+
+
+def test_the_moments_ideas_are_up_to_five_distinct_then_the_day_parts_own():
+    facts = facts_for(date(2026, 11, 30), 14, {"condition": "sunny", "temperature": 3}, [])
+    rows = [
+        {
+            "slot": "moment",
+            "title": "Solskin og mandag eftermiddag",
+            "basis": ["weather", "weekday", "day_part"],
+            "queries": [
+                "Indie",
+                "sunny indie",
+                "SUNNY INDIE",
+                "acoustic pop",
+                "nordic folk",
+                "dream pop",
+            ],
+        }
+    ]
+    [moment] = compose(facts, rows)
+    # The day part's own theme (afternoon: indie) is one of the model's already: not twice, case-blind.
+    assert moment["queries"] == ["Indie", "sunny indie", "acoustic pop", "nordic folk", "dream pop"]
+    assert moment["line"] == "Solskin og mandag eftermiddag"
 
 
 async def test_a_failed_plan_is_not_asked_again_and_no_allowance_means_no_call(tmp_path):

@@ -412,7 +412,7 @@ music_search:
       required: false
       selector:
         select:
-          options: [track, playlist]
+          options: [track, playlist, all]
 music_moods:
   name: Find musik-stemninger
   description: Stemning- og Humør-temaerne fra PodVoice-add-on'et til Find musik. Kalder ikke Spotify.
@@ -422,6 +422,9 @@ music_recent:
 music_playlists:
   name: Find musik »Jeres playlister«
   description: Kontoens egne og fulgte Spotify-playlister fra PodConnect (første side), gemt i 15 minutter.
+music_top_artists:
+  name: Find musik »Mest spillet«
+  description: Kontoens topkunstnere de sidste cirka fire uger fra PodConnect, gemt i seks timer.
 music_picks:
   name: Find musik AI-valgt
   description: AI-valgte playlister fra PodVoice-add-on'et (tid, ugedag, årstid, vejr, topkunstnere) via Spotify-søgning.
