@@ -9,13 +9,14 @@ import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
-import {ownMusic, ownMusicOf, resetSpeakers, speakerPicker, START_KEY, useSpeakers} from '../../lib/ha/podconnect';
+import {consumeDestination, DESTINATION_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
+  useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
 import {nextAnchor, nextSecondIn, positionAt} from './Music';
-import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS, QUEUE_LATER_TEXT} from './music-queue';
+import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS, QUEUE_LATER_TEXT, QUEUE_NONE_TEXT} from './music-queue';
 import {resetLastStation} from './radio-now';
 
 let fake: FakeHass;
@@ -344,8 +345,10 @@ describe('Musik on the HA panel', () => {
     expect(aside.getByRole('button', {name: 'Slå lyd til'})).toBeTruthy();
   });
 
-  it('your music in another room: a status line naming it, its controls, »Flyt til <rum>« and the room key',
-    async () => {
+  // Lead decision 30 Nov: the family chose another speaker in »Afspil på«: the player shows that speaker's playback
+  // like the normal playing state (its name on the room key, its controls), with no »Flyt til <rum>« and no
+  // »playing elsewhere« chrome. Music moves between speakers only through »Afspil på«.
+  it('your music on another speaker: the player shows its playback and controls, and no move key', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
@@ -354,18 +357,39 @@ describe('Musik on the HA panel', () => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
-    const player = within(await screen.findByRole('article', {name: 'Stue: Spiller'}));
-    // The top names where it plays (comment f6d4cd2d) and stays an active room key (G7 #10).
-    expect(player.getByRole<HTMLButtonElement>('button', {name: 'Spiller i Stue · Vælg højttaler'}).disabled).toBe(false);
+    const article = await screen.findByRole('article', {name: 'Stue: Spiller'});
+    const player = within(article);
+    expect(article.getAttribute('data-player-state')).toBe('playing');
+    expect(player.getByRole<HTMLButtonElement>('button', {name: 'Højttaler: Stue · Vælg højttaler'}).disabled)
+      .toBe(false);
+    expect(player.getByText('Holocene')).toBeTruthy();
+    expect(player.queryByRole('button', {name: /^Flyt/})).toBeNull();
+    expect(article.textContent).not.toMatch(/Flyt|spiller i/i);
     await user.click(player.getByRole('button', {name: 'Pause'}));
     expect(called('media_pause').map(call => call.entityId)).toEqual(['media_player.stue']);
-    await user.click(player.getByRole('button', {name: 'Flyt til Køkkenalrum'}));
-    expect(called('music_move').map(call => call.data)).toEqual([{entity_id: 'media_player.stue',
-      target_entity_id: 'media_player.kokkenalrum'}]);
+    expect(called('music_move')).toHaveLength(0);
   });
 
-  it('another login here while your music plays elsewhere: »Flyt … hertil« is one explicit tap', async () => {
+  // Function review 30 Nov §3.2: the account paused in Frida's room must never be resumed from the wall. A pause on
+  // another speaker is not shown here; the wall's player is its own room's, and its play key targets that room.
+  it('your music paused on another speaker is not offered: the wall never resumes another room', async () => {
     const user = userEvent.setup();
+    mount();
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+        media_content_id: undefined});
+    });
+    const article = screen.getByRole('article', {name: /^Køkkenalrum/});
+    expect(within(article).queryByText('Holocene')).toBeNull();
+    expect(within(article).queryByRole('button', {name: 'Afspil'})).toBeNull();
+    expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
+    expect(called('media_play')).toHaveLength(0);
+  });
+
+  it('another login here while your music plays elsewhere: shown, never controlled, and no move key', () => {
     mount();
     act(() => {
       fake.patch('media_player.stue', 'playing', {media_title: 'Flume', media_artist: 'Bon Iver',
@@ -373,11 +397,9 @@ describe('Musik on the HA panel', () => {
       fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'AirPlay', media_artist: 'Emmas iPhone',
         podconnect_account: 'other'});
     });
-    const player = within(screen.getByRole('article', {name: 'Køkkenalrum: En anden Spotify-konto spiller her'}));
-    expect(player.getByText('Din musik · spiller i Stue')).toBeTruthy();
-    await user.click(player.getByRole('button', {name: 'Flyt Flume hertil'}));
-    expect(called('music_move').map(call => call.data)).toEqual([{entity_id: 'media_player.stue',
-      target_entity_id: 'media_player.kokkenalrum'}]);
+    const article = screen.getByRole('article', {name: 'Køkkenalrum: En anden Spotify-konto spiller her'});
+    expect(within(article).queryByRole('button', {name: /^Flyt/})).toBeNull();
+    expect(article.textContent).not.toMatch(/Din musik · spiller i/);
   });
 
   it('A5: the timeline seeks once on release; HA’s position confirms it', async () => {
@@ -678,6 +700,31 @@ describe('the speaker picker’s lifecycle', () => {
     expect(moves).toHaveLength(1);
     expect(START_KEY).toBe('music:start');
   });
+
+  // Function review 30 Nov §3.2: a choice for another room never lingers. One start spends it, it expires after
+  // 60 s, and a choice made during a warm-up that never ends is dropped.
+  it('»Afspil på« while nothing plays: one start spends the choice, and it expires after 60 s', () => {
+    vi.useFakeTimers();
+    try {
+      const picker = speakerPicker(commands, {move: () => undefined} as never);
+      const idle = {entity_id: 'media_player.a', state: 'idle', attributes: {}, last_changed: '', last_updated: ''};
+      const context = {from: 'media_player.a', entity: idle, lastKnownActive: false, starting: false};
+      expect(picker.choose('media_player.frida', context)).toBe('destination');
+      expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
+      consumeDestination();
+      expect(useSpeakers.getState().nextDestination).toBeNull();
+      picker.choose('media_player.frida', context);
+      vi.advanceTimersByTime(DESTINATION_MS + 1);
+      expect(useSpeakers.getState().nextDestination).toBeNull();
+      // A warm-up that never ends: the queued choice is dropped after 30 s, never made later.
+      const warming = {...context, entity: null, lastKnownActive: true, now: 1000};
+      expect(picker.choose('media_player.frida', warming)).toBe('queued');
+      expect(picker.runQueued({...warming, now: 1000 + QUEUED_MS + 1})).toBeNull();
+      expect(useSpeakers.getState().queued).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('G7: music entries and routes', () => {
@@ -744,7 +791,9 @@ describe('G7: music entries and routes', () => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
-    expect(within(musicView()).getByText('Intet spiller lige nu')).toBeTruthy();
+    // No session in the room: a quiet »Intet i køen«, not an error (owner, 30 Nov).
+    expect(within(musicView()).getByText(QUEUE_NONE_TEXT)).toBeTruthy();
+    expect(musicView().querySelector('#queue')?.getAttribute('data-status')).toBe('quiet');
     expect(within(musicView()).getByRole('button', {name: 'Find musik'})).toBeTruthy();
   });
 
@@ -951,6 +1000,130 @@ describe('the queue follows the room’s engine', () => {
       }
     });
 
+  // Green 30 Nov 09:18: with Spotify paused the player showed placeholders, »Henter køen…« and then »Køen kunne ikke
+  // hentes«. Paused, the room's queue is read (read-only) like a playing one, and the page keeps it per room+track.
+  it('paused: the player’s first frame shows the queue read on Hjem, and a pause or resume never drops it',
+    async () => {
+      mount(own => {
+        own.patch('media_player.kokkenalrum', 'paused', {});
+        const real = own.handlerOf('podvoice.music_queue');
+        own.handle('podvoice.music_queue', (data, entityId, returned) => {
+          const answer = real?.(data, entityId, returned) as {response: Record<string, unknown>};
+          return {response: {...answer.response, selectable: false}};
+        });
+      });
+      await waitFor(() => {
+        expect(called('music_queue')).toHaveLength(1);
+      });
+      const user = userEvent.setup();
+      const started = performance.now();
+      const view = await openMusic(user);
+      // The first frame of the player: the rows, no placeholder, no loading line, no error.
+      expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+      const opened = performance.now() - started;
+      expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
+      expect(musicView().querySelector('#queue')?.getAttribute('data-status')).toBe('ready');
+      expect(musicView().textContent).not.toMatch(/Henter køen|kunne ikke hentes|svarer ikke/);
+      // A resume and a pause are not a new track: the rows stay, the queue is read again in the background.
+      for (const next of ['playing', 'paused']) {
+        act(() => {
+          fake.patch('media_player.kokkenalrum', next, {});
+        });
+        expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+        expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
+      }
+      await waitFor(() => {
+        expect(called('music_queue').length).toBeGreaterThanOrEqual(3);
+      });
+      expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+      // Measured open → rows (the tap and the render): well inside the Green check's 1 s.
+      console.info(`queue open→rows ${opened.toFixed(0)} ms`);
+      expect(opened).toBeLessThan(1000);
+    });
+
+  it('while a session exists the queue never says »kunne ikke hentes«, also when every read fails', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+      'clearInterval', 'Date']});
+    try {
+      mount(own => {
+        own.patch('media_player.kokkenalrum', 'paused', {});
+        own.handle('podvoice.music_queue', () => ({response: {ok: true, status: 'unavailable', items: [],
+          selectable: false}}));
+      });
+      act(() => {
+        useNav.getState().push('music');
+      });
+      for (let step = 0; step < 15; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(musicView().textContent).not.toMatch(/kunne ikke hentes/i);
+      }
+      // Nothing known after the grace: one short, honest line that keeps reading by itself.
+      expect(document.querySelector('#queue-meta')?.textContent).toBe(QUEUE_FAILED_TEXT);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a tap on a row while paused is one queue choice: the bridge resumes and jumps, nothing else is started',
+    async () => {
+      const user = userEvent.setup();
+      mount(own => {
+        own.patch('media_player.kokkenalrum', 'paused', {});
+      });
+      const view = await openMusic(user);
+      fake.mode = 'silent';
+      await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+      expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
+      expect(called('music_queue_play')).toHaveLength(1);
+      expect(called('play_media')).toHaveLength(0);
+      expect(called('media_play')).toHaveLength(0);
+      fake.mode = 'confirm';
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Skinny Love',
+          media_content_id: `spotify:track:${'2'.padStart(22, '0')}`});
+      });
+      await waitFor(() => {
+        expect(view.getByRole('button', {name: /Spiller nu: Skinny Love/})).toBeTruthy();
+      });
+    });
+
+  // Green check 30 Nov: »Afspil 2 · Nummer i køen«: Afspil → Starter → Afspil. The speaker played the chosen song
+  // under another track id (a relinked copy: go-librespot reports the copy's id), so no row matched it and the
+  // tapped row went back to »Afspil«. The chosen row moves up and never shows »Afspil« again.
+  it('a chosen row whose song plays under another track id moves up and never reverts to »Afspil«', async () => {
+    const user = userEvent.setup();
+    mount(own => {
+      const real = own.handlerOf('podvoice.music_queue');
+      own.handle('podvoice.music_queue', (data, entityId, returned) => {
+        const answer = real?.(data, entityId, returned) as {response: {items: {title: string}[]}};
+        const items = answer.response.items.map(item => ({...item, title: 'Nummer i køen', artist: ''}));
+        return {response: {...answer.response, items}};
+      });
+      own.handle('podvoice.music_queue_play', () => ({response: {ok: true, outcome: 'accepted'}}));
+    });
+    const view = await openMusic(user);
+    const row = (await view.findAllByRole('button', {name: /^Afspil 2 · Nummer i køen/}))[0];
+    if (!row) throw new Error('no row 2');
+    const labels: string[] = [];
+    const watch = new MutationObserver(() => {
+      labels.push(row.getAttribute('aria-label') ?? '');
+    });
+    watch.observe(row, {attributes: true, attributeFilter: ['aria-label']});
+    fake.mode = 'silent';
+    await user.click(row);
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Re: Stacks',
+        media_content_id: `spotify:track:${'7'.padStart(22, '0')}`});
+    });
+    await waitFor(() => {
+      expect(row.getAttribute('aria-label')).toMatch(/^Spiller nu: Re: Stacks/);
+    });
+    watch.disconnect();
+    expect(labels.filter(label => label.startsWith('Afspil'))).toEqual([]);
+  });
+
   it('a row is never locked by a read without PodConnect’s offer: the tap goes to the bridge, which reads again',
     async () => {
       const user = userEvent.setup();
@@ -980,7 +1153,9 @@ describe('the queue follows the room’s engine', () => {
       expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
       const player = screen.getByRole('article', {name: 'Køkkenalrum: Skinny Love · Starter afspilning'});
       expect(player.getAttribute('aria-busy')).toBe('true');
-      expect(within(player).getByText('Starter afspilning…')).toBeTruthy();
+      // In place: the title's row carries the loading mark; no »Starter afspilning« line is added (owner, 30 Nov).
+      expect(player.querySelector('[data-pending="true"]')).toBeTruthy();
+      expect(within(player).queryByText('Starter afspilning…')).toBeNull();
       fake.mode = 'confirm';
       act(() => {
         fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Skinny Love',

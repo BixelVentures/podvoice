@@ -698,3 +698,64 @@ async def test_music_shelf_while_spotify_asks_us_to_wait_keeps_the_last_rows_mar
     assert never == {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     hass.handlers["recently_played"] = HomeAssistantError("Spotify rate limited recently_played")
     assert (await module.music_shelf(hass, "recently_played"))["error"] == "rate_limited"
+
+
+def _paused_rows():
+    return {
+        "media_player.kokken": state(
+            "media_player.kokken", "paused", podconnect_source="spotify", podconnect_account="own"
+        ),
+        "media_player.stue": state("media_player.stue", "idle"),
+    }
+
+
+async def test_paused_queue_is_shown_read_only(setup):
+    # Green 30 Nov 09:18: paused (OwnTone stopped) PodConnect shows the engine's queue without a route or a jump.
+    read_only = {**queue_value(actions=()), "route": None}
+    hass = setup(handlers={"get_room_queue_controls": read_only}, states=_paused_rows())
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result["status"] == "ready"
+    assert [row["title"] for row in result["items"]] == ["Holocene", "Re: Stacks"]
+    assert result["selectable"] is False
+
+
+async def test_a_tap_while_paused_resumes_once_then_jumps_to_the_row(setup, quick):
+    hass = None
+    resumed = []
+
+    def controls(data):
+        # Read-only while paused; the jump is offered once the resumed session plays.
+        return queue_value(actions=("play_queue_occurrence",) if resumed else ())
+
+    def media_play(data):
+        resumed.append(data)
+        hass.state_rows["media_player.kokken"] = state(
+            "media_player.kokken", "playing", podconnect_source="spotify", podconnect_account="own"
+        )
+
+    hass = setup(
+        handlers={"get_room_queue_controls": controls, "media_play": media_play},
+        states=_paused_rows(),
+    )
+    result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
+    assert result == {"ok": True, "outcome": "accepted"}
+    services = [service for service, _ in hass.calls]
+    assert resumed == [{"entity_id": "media_player.kokken"}]
+    assert services.index("media_play") < services.index("prepare_room_queue")
+    assert services.count("control_room_queue") == 1
+    assert "play_media" not in services
+
+
+async def test_a_tap_while_paused_whose_resume_fails_says_so_and_sends_nothing(setup, quick):
+    hass = setup(
+        handlers={
+            "get_room_queue_controls": queue_value(actions=()),
+            "media_play": HomeAssistantError("resume failed"),
+        },
+        states=_paused_rows(),
+    )
+    result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": "resume_failed"}
+    services = [service for service, _ in hass.calls]
+    assert services.count("media_play") == 1
+    assert "prepare_room_queue" not in services

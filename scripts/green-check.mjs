@@ -553,21 +553,31 @@ async function findRoute(check) {
   return null;
 }
 
-// How long the queue may take to show what comes next while something plays (the panel reads again every 2 s).
+// While a Spotify session exists in the room (playing or paused), the player page shows the upcoming rows within 1 s
+// of opening: the page keeps the room's queue warm per room+track (owner, 30 Nov: »Køen, køloading, hastighed«).
+const QUEUE_OPEN_MS = 1000;
+// After a fresh start, Spotify may still pick the autoplay songs: the first queue of a new session may take longer.
 const QUEUE_WAIT_MS = 15000;
 const UPCOMING = '#queue button[data-current="false"]';
 
-// While the room plays its own music (row 1 is the current song), the queue must show what comes next: K1/K3. An empty
-// queue, a queue that cannot be read or »ikke bekræftet« next to a playing song is red (owner, 29 Nov).
-async function upcomingProblems(check) {
+// While the room has its own Spotify session, playing or paused (row 1 is the current song), the queue must show what
+// comes next within QUEUE_OPEN_MS of opening: K1/K3. An empty queue, a queue that cannot be read, »ikke bekræftet«
+// or »kunne ikke hentes« next to the room's song is red (owner, 29 and 30 Nov).
+async function upcomingProblems(check, wait = QUEUE_OPEN_MS) {
   const {frame} = check;
+  const current = frame.locator('#queue button[data-current="true"]').first();
   if (!(await check.count('#queue button[data-current="true"]'))) return [];
-  const shown = await frame.locator(UPCOMING).first().waitFor({state: 'visible', timeout: QUEUE_WAIT_MS})
+  const playback = (await current.getAttribute('data-playback').catch(() => null)) === 'paused' ? 'på pause'
+    : 'spiller';
+  const shown = await frame.locator(UPCOMING).first().waitFor({state: 'visible', timeout: wait})
     .then(() => true, () => false);
   const meta = await text(frame.locator('#queue-meta'));
   const problems = [];
-  if (!shown) problems.push(`køen viser ingen kommende sange, mens musikken spiller (${meta || 'ingen linje'})`);
-  if (/ikke bekræftet|kunne ikke hentes/i.test(meta)) problems.push(`køens linje siger »${meta}« under afspilning`);
+  if (!shown) {
+    problems.push(`køen viser ingen kommende sange inden ${String(wait)} ms, mens musikken ${playback} ` +
+      `(${meta || 'ingen linje'})`);
+  }
+  if (/ikke bekræftet|kunne ikke hentes/i.test(meta)) problems.push(`køens linje siger »${meta}« (${playback})`);
   return problems;
 }
 

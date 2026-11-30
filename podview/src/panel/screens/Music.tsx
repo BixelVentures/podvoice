@@ -20,7 +20,7 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, isActive, MOVE_KEY, music, ownMusicOf, handoverCover, START_KEY, startMusic, useSpeakers}
+import {accountOf, isActive, ownMusicOf, handoverCover, START_KEY, startMusic, useSpeakers}
   from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
@@ -85,7 +85,7 @@ export function useRoomPlayer() {
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
 // when HA pushes a new track, never polled. The full player's first frame then has the queue, not placeholders (H6).
 export function QueuePrefetch() {
-  useQueueRead(useRoomPlayer().current);
+  useQueueRead(useShownSpeaker().id);
   return null;
 }
 
@@ -213,11 +213,25 @@ function useCoverTone(url: string | null) {
 }
 
 // Your own music playing in another room (the family's account, not radio): Player-AndetSted / Player-Optaget.
+// The family's music playing on another speaker. Only while it plays: a pause there is never offered here, so the
+// wall's play key can never resume music in another room (function review 30 Nov §3.2; Frida's room at night).
 function useOwnMusicElsewhere(here: string | null): HassEntityState | null {
   const {rooms} = useRoom();
   const ids = rooms.flatMap(item => item.players).filter(id => id !== here);
   const states = useEntities(ids);
-  return ownMusicOf(states);
+  const own = ownMusicOf(states);
+  return own?.state === 'playing' ? own : null;
+}
+
+// The speaker the player shows: the room's own, or (while nothing plays here) the speaker the family's music plays
+// on. Its queue is the one Afspiller shows and the page keeps warm.
+function useShownSpeaker(): {id: string | null; name: string} {
+  const {room, current} = useRoomPlayer();
+  const here = useEntity(current);
+  const elsewhere = useOwnMusicElsewhere(current);
+  const id = !isActive(here) && elsewhere ? elsewhere.entity_id : current;
+  const name = useRoomName(id);
+  return {id, name: id === current ? room?.name ?? '' : name};
 }
 
 function useRoomName(entityId: string | null): string {
@@ -329,11 +343,10 @@ function radioPlaysHere(now: RadioNow, entityId: string): boolean {
 // come from PodConnect's own facts on the room players (podconnect_account, podconnect_source):
 // - mine: the room's speaker plays the family's music (or is paused there);
 // - radio: it plays a station;
-// - other: another Spotify login plays here (shown, never controlled; Player-AndenKonto), and while the family's own
-//   music plays in another room, »Flyt … hertil« takes it here (Player-Optaget, one explicit tap);
-// - away: nothing plays here while the family's music plays in another room (Player-AndetSted): the top is a plain
-//   status line naming that room (no chevron, comment 4668f3ba), the controls act on that room, and »Flyt til
-//   <rum>« moves it here;
+// - other: another Spotify login plays here (shown, never controlled; Player-AndenKonto);
+// - nothing plays here while the family's music plays on another speaker (chosen in »Afspil på«): the player simply
+//   shows that speaker's playback, its controls and its name on the room key. Music moves between speakers only
+//   through »Afspil på« (lead decision 30 Nov: no »Flyt til <rum>« in the player);
 // - idle and offline.
 export function RoomPlayer() {
   const {room, current} = useRoomPlayer();
@@ -346,7 +359,6 @@ export function RoomPlayer() {
   const away = useControls(elsewhereId);
   const elsewhereRoom = useRoomName(elsewhereId);
   const next = useSpeakers(state => state.nextDestination);
-  const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   // A tap's item on its way (shown at once), and a start that failed (its notice).
   const pendingStart = useSpeakers(state => state.pending);
   const handover = useSpeakers(state => state.handover);
@@ -413,7 +425,8 @@ export function RoomPlayer() {
           aria-label={`${where}: ${pendingStart.title} · Starter afspilning`} aria-busy="true"
           data-player-state="starting"
           title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
-          status="Starter afspilning…" playing={false} busy onToggle={null}
+          // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
+          pending playing={false} busy onToggle={null}
           volume={transportProps(pendingStart.to, target, !target.lastKnown).volume ?? null} />
         {sheet}
       </>
@@ -442,31 +455,25 @@ export function RoomPlayer() {
   const radio = entity?.attributes.podconnect_source === 'radio' ||
     (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
     (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
-  const moving = move?.phase === 'sending' || move?.phase === 'awaiting';
-  const moveHere = () => {
-    if (elsewhereId) music.move(elsewhereId, current);
-  };
-  // Away: the family's music plays in another room and nothing plays here.
+  // The family's music plays on another speaker and nothing plays here: that speaker's playback, as it plays.
   if (idleHere && !radio && elsewhereId && away.model) {
     const awayLive = !away.lastKnown && away.model.available;
     return (
       <>
         <Player
-          mode="away"
-          // The top names where the music plays (comment f6d4cd2d) and, as every room key, opens the sheet (G7 #10:
-          // the room key is always active, which replaces comment 4668f3ba's plain line).
-          picker={{...picker, label: elsewhereRoom, 'aria-label': `Spiller i ${elsewhereRoom} · Vælg højttaler`}}
+          mode="mine"
+          picker={{...picker, label: elsewhereRoom, 'aria-label': `Højttaler: ${elsewhereRoom} · Vælg højttaler`}}
           aria-label={`${away.model.name}: ${STATE_LABEL[away.model.state]}`}
-          data-player-state="away"
+          data-player-state={away.model.state}
           title={away.model.title}
           artist={away.model.artist}
           cover={awayCover}
           tone={tone}
           {...transportProps(elsewhereId, away, awayLive)}
-          away={{device: elsewhereRoom, moveLabel: moving ? 'Flytter …' : `Flyt til ${room.name}`, onMove: moveHere,
-            moving}}
+          onCover={() => {
+            push('music');
+          }}
           {...failed}
-          {...(wishNotice(move) ? {notice: wishNotice(move)} : {})}
         />
         {sheet}
       </>
@@ -478,12 +485,6 @@ export function RoomPlayer() {
   const radioHere = radioPlaysHere(radioNow, current);
   const quiet = model.state === 'playing' || model.state === 'paused';
   // Player-Tom has no status line; only a speaker that is off, last known or another login says so.
-  const takeOver = other && elsewhereId && away.model?.title ? {
-    title: [away.model.title, away.model.artist].filter(Boolean).join(' · '),
-    line: `Din musik · spiller i ${elsewhereRoom}`,
-    label: moving ? 'Flytter …' : `Flyt ${away.model.title} hertil`,
-    onPress: moveHere,
-  } : null;
   // The article's own attributes (its name and the state the journeys read).
   const dom = {'aria-label': `${model.name}: ${status}`,
     'data-player-state': lastKnown ? 'last-known' : other ? 'other-account' : model.state};
@@ -508,11 +509,9 @@ export function RoomPlayer() {
       push('music');
     },
     onFindMusic: findMusic,
-    takeOver,
     radio: {station: station?.name ?? model.title, logo: station?.logo ?? null, line: 'Direkte radio',
       live: radioNow.phase === 'starter' ? 'forbinder' : radioHere ? 'direkte' : 'stoppet'},
     ...failed,
-    ...(wishNotice(move) && takeOver ? {notice: wishNotice(move)} : {}),
   };
   return (
     <>
@@ -541,12 +540,12 @@ export function ScreenHeading({id, title, line, className}: {id: string; title: 
 // column). The cover opens it; the Kø key is gone everywhere (comment 22db6e19). Its »Find musik« key sits beside the
 // Kø heading (G7 ruling), so the page is never a dead end.
 export function MusicScreen() {
-  const {room, current} = useRoomPlayer();
+  const {id: current, name} = useShownSpeaker();
   return (
     <section id="music-view" className="flex h-full min-h-0 flex-1 flex-col" aria-labelledby="music-title">
       <ScreenHeading id="music-title" title="Afspiller"
-        line={current ? `Kø · ${room?.name ?? ''}` : 'Ingen højttaler i rummet'} />
-      {current ? <Queue entityId={current} room={room?.name ?? ''} /> : null}
+        line={current ? `Kø · ${name}` : 'Ingen højttaler i rummet'} />
+      {current ? <Queue entityId={current} room={name} /> : null}
     </section>
   );
 }
