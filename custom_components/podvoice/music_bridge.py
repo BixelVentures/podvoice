@@ -215,6 +215,27 @@ async def _queue_controls(
     return value, binding
 
 
+# Every song's name as PodConnect last gave it, by track uri: a song is named once, and a later read that has no name
+# for it (the engine forgets its looked-up names after 30 s; Spotify's Web API may be rate limited) keeps it.
+_NAMES: dict[str, dict] = {}
+_NAMES_MAX = 2000
+
+
+def _named(row: dict) -> dict:
+    if row["title"]:
+        _NAMES.pop(row["uri"], None)
+        _NAMES[row["uri"]] = {
+            "title": row["title"],
+            "artist": row["artist"],
+            "artwork": row["artwork"],
+        }
+        while len(_NAMES) > _NAMES_MAX:
+            _NAMES.pop(next(iter(_NAMES)))
+        return row
+    known = _NAMES.get(row["uri"])
+    return {**row, **known} if known else row
+
+
 def _rows(value: dict) -> list[dict]:
     rows = []
     for index, row in enumerate(value["items"][:20]):
@@ -227,14 +248,19 @@ def _rows(value: dict) -> list[dict]:
         ):
             continue
         rows.append(
-            {
-                "id": row["option_id"],
-                "title": _text(row.get("name")),
-                "artist": _text(row.get("artist"), 512),
-                "artwork": _artwork(row.get("artwork")),
-                "uri": row["uri"],
-                "order": index + 1,
-            }
+            _named(
+                {
+                    "id": row["option_id"],
+                    # A song PodConnect has no name for yet has no title (never its placeholder »Nummer i køen«).
+                    "title": _text(row.get("name"))
+                    if row.get("metadata_known") is not False
+                    else "",
+                    "artist": _text(row.get("artist"), 512),
+                    "artwork": _artwork(row.get("artwork")),
+                    "uri": row["uri"],
+                    "order": index + 1,
+                }
+            )
         )
     return rows
 
@@ -246,6 +272,10 @@ def _rows(value: dict) -> list[dict]:
 TRANSIENT = frozenset(
     {"unobserved", "elsewhere", "unavailable", "pending", "read_only", "not_prepared"}
 )
+# The first rows the wall shows by name: read again at most _NAME_READS times, _NAME_WAIT apart, until they have one.
+_NAMED_ROWS = 4
+_NAME_READS = 2
+_NAME_WAIT = 0.5
 _CHOICE_BUDGET = 6.0
 _CHOICE_RETRY = 0.6
 # After a tap on a paused room resumed it: how long the room's queue may take to offer the jump (OwnTone's session).
@@ -258,10 +288,33 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
     if room is None:
         return {"ok": True, "status": "not_podconnect", "items": [], "selectable": False}
     waits: set[str] = set()
-    try:
-        read = await _queue_controls(hass, room, waits)
-    except (LookupError, HomeAssistantError, TimeoutError, vol.Invalid):
-        read = "unavailable"
+
+    async def attempt() -> tuple[dict, dict] | str:
+        try:
+            return await _queue_controls(hass, room, waits)
+        except (LookupError, HomeAssistantError, TimeoutError, vol.Invalid):
+            return "unavailable"
+
+    def unfinished(read: tuple[dict, dict] | str) -> bool:
+        if isinstance(read, str):
+            return read == "pending"
+        items = _rows(read[0])
+        return not items or not all(row["title"] for row in items[:_NAMED_ROWS])
+
+    # One answer the wall can show as it is: the engine looks the queue's names up in the background when it is first
+    # read, and Spotify picks a single song's autoplay songs a moment after the start. The queue is read again (twice
+    # at most, half a second apart) until its first rows have names, the autoplay songs are there, or an empty queue
+    # is confirmed; a later read that does not get through never replaces a good one (Green check 30 Nov: »Afspil 2 ·
+    # Nummer i køen« → »Afspil 2 · Go Out · Blur«).
+    read = await attempt()
+    for _ in range(_NAME_READS):
+        if not unfinished(read):
+            break
+        await asyncio.sleep(_NAME_WAIT)
+        again = await attempt()
+        if isinstance(again, str) and again != "pending" and not isinstance(read, str):
+            break
+        read = again
     if isinstance(read, str):
         answer = {"ok": True, "status": read, "items": [], "selectable": False}
         # Spotify asked PodConnect to wait: the panel says the queue comes in a moment (never a failure wall).
