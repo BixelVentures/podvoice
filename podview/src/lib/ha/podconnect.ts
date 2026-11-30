@@ -43,6 +43,14 @@ export const hasTrack = (entity: HassEntityState | null) => {
 // paused with no track is not music (G7 #2: it never turns another room's player into »away«).
 export const ownMusic = (entity: HassEntityState | null) =>
   isActive(entity) && hasTrack(entity) && accountOf(entity) !== 'other' && sourceOf(entity) !== 'radio';
+/**
+ * The one »playing« rule for every music tile (Find musik's shelves, its search and Hurtigt igen): the speaker
+ * reports, right now, that it plays this uri (its media_content_id). PodConnect's rooms report the track only, never
+ * the playlist, album or artist it plays from, so a context's tile is not marked. Nothing is remembered from an
+ * earlier tap: when the speaker moves on to the next song, the tile is no longer marked.
+ */
+export const playsNow = (entity: HassEntityState | null, uri: string) =>
+  !!uri && ownMusic(entity) && entity?.state === 'playing' && entity.attributes.media_content_id === uri;
 /** The room's own music elsewhere: playing wins over an older pause (G7 #2). */
 export function ownMusicOf(entities: readonly (HassEntityState | null)[]): HassEntityState | null {
   const own = entities.filter((entity): entity is HassEntityState => ownMusic(entity));
@@ -68,9 +76,11 @@ export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account
 // songs. They are read again soon, and never shown as a fact about the playback.
 export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
 // The queue is read when the player opens it, when the speaker's track changes (a new key), and once a minute while
-// Afspiller is open (a song added from the Spotify app). No other timers: a read that does not get through waits for
-// the next of these, never a retry loop (lead spec, 30 Nov).
+// Afspiller is open (a song added from the Spotify app). Only while nothing is shown yet, a read that does not get
+// through (Speakers busy for a moment, e.g. as the song changes) is tried again after 2 s and 5 s, so the first rows
+// never wait a whole minute (owner, 30 Nov 15:44: »det var dælme længe«).
 export const QUEUE_REFRESH_MS = 60_000;
+export const QUEUE_FIRST_RETRY_MS = [2000, 5000] as const;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
@@ -110,7 +120,8 @@ export function useQueue(entityId: string | null, track: string, generation: num
     refetchInterval: follow ? QUEUE_REFRESH_MS : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
-    retry: false,
+    retry: (failures: number) => failures < QUEUE_FIRST_RETRY_MS.length,
+    retryDelay: (attempt: number) => (attempt === 0 ? QUEUE_FIRST_RETRY_MS[0] : QUEUE_FIRST_RETRY_MS[1]),
     queryFn: async (): Promise<QueueRead> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
@@ -122,6 +133,9 @@ export function useQueue(entityId: string | null, track: string, generation: num
         throw new Error(result.reason || result.outcome);
       }
       if (shown?.status === 'ready' && result.value.status !== 'ready') return shown;
+      // A moment's »not yet« with nothing shown is tried again soon (the retry above), not shown for a minute.
+      // Spotify's own »wait« (rate limit) is never hurried: it is read again a minute later, as before.
+      if (!shown && TRANSIENT_QUEUE.has(result.value.status) && !result.value.wait) throw new Error(result.value.status);
       return result.value;
     },
   });
@@ -275,16 +289,35 @@ interface Speakers {
   handover: {to: string; uri: string; artwork: string} | null;
 }
 
-export const useSpeakers = create<Speakers>(() => ({nextDestination: null, queued: null, pending: null,
+export const SELECTED_IDLE_MS = 10 * 60_000;
+// The chosen speaker survives a reload of the page (a new version, the night's upkeep), for as long as the 10-minute
+// rule would keep it: a pause right after a reload never hands the player back to the wall's room (owner, 30 Nov).
+const SELECTED_KEY = 'podview.selectedSpeaker';
+function storedSelection(): string | null {
+  try {
+    const raw = globalThis.localStorage.getItem(SELECTED_KEY);
+    const saved = raw ? (JSON.parse(raw) as {to?: unknown; at?: unknown}) : null;
+    return saved && typeof saved.to === 'string' && typeof saved.at === 'number' &&
+      Date.now() - saved.at < SELECTED_IDLE_MS ? saved.to : null;
+  } catch {
+    return null;
+  }
+}
+export const useSpeakers = create<Speakers>(() => ({nextDestination: storedSelection(), queued: null, pending: null,
   failed: null, failedSpeakers: [], handover: null}));
 
 // »Afspil på« picks the player's speaker (owner rule, 13 Nov: the player owns the speaker choice; the last tap wins).
 // The choice stays: starts go there and the player shows that speaker, whatever plays on it (Spotify or radio,
 // playing, paused or stopped). Once nothing has played on it for SELECTED_IDLE_MS the player goes back to the
 // wall's own room (RoomPlayer's reset), so a pause in a child's room never lingers on the wall for long.
-export const SELECTED_IDLE_MS = 10 * 60_000;
 export function chooseDestination(to: string | null) {
   useSpeakers.setState({nextDestination: to});
+  try {
+    if (to) globalThis.localStorage.setItem(SELECTED_KEY, JSON.stringify({to, at: Date.now()}));
+    else globalThis.localStorage.removeItem(SELECTED_KEY);
+  } catch {
+    // Without storage the choice lives until the page reloads.
+  }
 }
 // A start was sent: the chosen speaker stays the player's (kept for the existing callers; nothing to spend).
 export function consumeDestination() {

@@ -221,7 +221,7 @@ export interface AnswerCardProps {
   note?: ReactNode;
   /** It replaces another card on the shown screen: it enters (SvarCard `enter`). */
   enter?: boolean;
-  /** Its place in a session's stack (SVAR_STACKED). */
+  /** Extra classes on the card. */
   className?: string;
 }
 

@@ -4,19 +4,18 @@ name: Journeys
 # 30 Nov): a red journey is fixed in the next release.
 # No candidate admission, exact-tree binding or result reuse: every run tests the code.
 
+# Owner, 30 Nov: save GitHub minutes. They run once a night on main and on demand, not on every push.
 on:
   workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: "0 2 * * *"
 
 permissions:
   contents: read
 
 concurrency:
   group: podvoice-journeys-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Network flakes (npm/pip/DNS) retry instead of failing the run.

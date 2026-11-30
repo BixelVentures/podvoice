@@ -1,5 +1,5 @@
-// Musik-Koe, the player's »Nu og kø« (design canvas): the heading »Kø« with its line (»20 numre · Køkkenalrum«), then
-// one card of rows. The current song is just row 1 (no separate card, no »Næste«): bold dark ink with three moving
+// Musik-Koe, the player's »Nu og kø« (design canvas): the heading »Kø« (with a line only when the rows are missing
+// or late; owner 30 Nov: no »20 numre · Køkkenalrum«), then one card of rows. The current song is just row 1 (no separate card, no »Næste«): bold dark ink with three moving
 // bars (owner decision 25 Nov: no coral, coral is the timer's), or a pause mark while paused. A tapped row is pressed
 // at once (grey surface, a small press) and shows a spinner in its number's place (its words stay) until the player
 // confirms; only then does the caller reorder (nothing moves under the finger). No drag sorting, no handle (16 Nov). Presentational: every
@@ -16,8 +16,8 @@ export type QueueMark = 'playing' | 'paused' | 'starting' | null;
 
 export interface QueueCardProps {
   heading: string;
-  /** The line at the right of the heading (the count and the speaker, or why there are no rows). */
-  meta: ReactNode;
+  /** The line at the right of the heading: why there are no rows, or nothing. */
+  meta?: ReactNode;
   /** Ready, loading (placeholders) or why the rows are missing (a status for assistive technology and tests). */
   status?: 'ready' | 'loading' | 'error' | 'quiet';
   busy?: boolean;
@@ -28,7 +28,7 @@ export interface QueueCardProps {
 }
 
 /** The queue's column: »Kø« and its line, then the card that holds the rows (it scrolls; the bottom fades). */
-export function QueueCard({heading, meta, status = 'ready', busy = false, action, children, className}:
+export function QueueCard({heading, meta = '', status = 'ready', busy = false, action, children, className}:
   QueueCardProps) {
   return (
     <section className={cx('flex min-h-0 flex-col gap-4 font-pv text-pv-ink', className)} aria-labelledby="queue-title">

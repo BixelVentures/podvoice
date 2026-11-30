@@ -319,7 +319,7 @@ export function KitGallery() {
       <section aria-label="Kø" className="flex flex-wrap gap-6">
         {(['playing', 'paused', 'starting', 'loading'] as const).map(state => (
           <div key={state} className="flex h-[520px] w-[736px]" data-gallery={`queue-${state}`}>
-            <QueueCard className="flex-1" heading="Kø" meta="20 numre · Køkkenalrum"
+            <QueueCard className="flex-1" heading="Kø"
               status={state === 'loading' ? 'loading' : 'ready'}
               action={<Button variant="sekundaer" size={44} icon="disc" onPress={noop}>Find musik</Button>}>
               <QueueRow index={1} title="Fast Car" artist="Y.V.E. 48" cover={COVER}

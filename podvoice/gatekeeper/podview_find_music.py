@@ -4,11 +4,13 @@ The Home Assistant integration (custom_components/podvoice/find_music.py) posts 
 local date and hour, the panel's weather entity, the account's top artist names) to
 ``POST /view/api/find-music/picks`` on loopback. This module asks the existing mood selector's provider (its
 client, key, model and the same daily/monthly allowance: no new credential, switch or quota) for at most four
-shelves, each with a short title, the facts it rests on and 1-3 Spotify playlist search queries. The playlists
-themselves come only from PodConnect's Spotify search, run by the integration.
+shelves, each with a short title, the facts it rests on and 1-3 Spotify playlist search queries (the moment's shelf,
+Find musik's first, 3-5, and the day part's own Stemning query after them, so its row has 8-10 playlists). The
+playlists themselves come only from PodConnect's Spotify search, run by the integration.
 
-Every reason line is composed here from the facts the model cited, never from model text, and a model title is
-kept only when every fact-like word in it is true right now.
+Every reason line (the long »why« and the short »line« under Find musik's first shelf, »Regnvejr og mandag
+eftermiddag«) is composed here from the facts the model cited, never from model text, and a model title is kept only
+when every fact-like word in it is true right now.
 
 One plan per day part (morning, afternoon, evening, night) and date, at most MAX_CALLS_PER_DAY model calls a day
 (the lead's decision, 30 Nov): the model's shelves are kept in ``/data/podview-find-music-plans.json`` (they survive
@@ -36,6 +38,7 @@ from typing import Any
 import httpx
 
 from .podview_enrichment import MODEL, RESERVED_TOKENS, VisualSelector, _closed_json
+from .podview_mood import THEMES as MOOD_THEMES
 from .podview_mood import day_part
 from .podview_music import normalize_search_query
 from .provider_budget import ProviderBudgetUnavailable
@@ -51,6 +54,17 @@ PLANS_PATH = pathlib.Path("/data/podview-find-music-plans.json")
 PLANS_VERSION = 1
 MAX_ARTISTS = 5
 MODEL_BUDGET_S = 12
+# Search ideas per shelf: the moment's shelf (Find musik's first) needs 8-10 playlists, so it asks for more.
+MAX_QUERIES = 5
+QUERIES = {"moment": 5}
+DEFAULT_QUERIES = 3
+# The day part's own Stemning theme (the panel's DAY_PART_THEME): its query closes the moment's ideas.
+DAY_PART_THEME = {
+    "morning": "morning_acoustic",
+    "afternoon": "indie",
+    "evening": "evening_jazz",
+    "night": "calm",
+}
 
 SLOTS = ("moment", "daypart", "artist", "season")
 BASIS = ("weather", "weekday", "day_part", "season", "top_artists")
@@ -79,6 +93,23 @@ WEATHER = {
     "windy": ("det blæser", {"blæst", "blæsende", "vind"}),
     "windy-variant": ("det blæser", {"blæst", "blæsende", "vind"}),
 }
+# HA weather conditions -> the short line's noun (»Regnvejr og mandag eftermiddag«).
+WEATHER_NOUNS = {
+    "rainy": "regnvejr",
+    "pouring": "øsregn",
+    "lightning-rainy": "torden og regn",
+    "lightning": "torden",
+    "snowy": "snevejr",
+    "snowy-rainy": "slud",
+    "hail": "hagl",
+    "sunny": "solskin",
+    "clear-night": "klar nat",
+    "cloudy": "overskyet",
+    "partlycloudy": "let skyet",
+    "fog": "tåge",
+    "windy": "blæst",
+    "windy-variant": "blæst",
+}
 _WEATHER_WORDS = re.compile(
     r"regn|øsregn|torden|sne|slud|hagl|solskin|\bsol|tåge|blæs|storm|\bvind|skyer|skyet|overskyet"
 )
@@ -105,8 +136,9 @@ _DAY_PART_WORDS = {
 _PROMPT = (
     "You choose music for a Danish family's wall screen. For each requested slot return a short "
     "Danish shelf title (at most 40 characters, sentence case, no emoji), the basis: which of the "
-    "given facts the choice rests on, and 1-3 short Spotify playlist search queries (genre or mood "
-    "words, Danish or English, no personal data). Slots: moment = this moment (weather, weekday, "
+    "given facts the choice rests on, and short Spotify playlist search queries (genre or mood "
+    "words, Danish or English, no personal data): 3-5 different ones for moment, 1-3 for the "
+    "others. Slots: moment = this moment (weather, weekday, "
     "time of day); daypart = the time of day; artist = music in the spirit of the top artists; "
     "season = the season or the coming holiday. Mention only facts that are given: no weather "
     "words without weather, no other weekday, no clock times, habits or listening history."
@@ -239,6 +271,32 @@ def reason_for(basis: list[str], facts: dict) -> str | None:
     return "Fordi " + _join(parts) + "."
 
 
+def short_reason(basis: list[str], facts: dict) -> str | None:
+    """The short line under a shelf's title (»Regnvejr og mandag eftermiddag«), only from the cited facts."""
+    parts: list[str] = []
+    if "weather" in basis and "weather" in facts:
+        parts.append(WEATHER_NOUNS[facts["weather"]["condition"]])
+    words = [facts["weekday"]] if "weekday" in basis else []
+    if "day_part" in basis:
+        words.append(DAY_PARTS[facts["dayPart"]])
+    if words:
+        parts.append(" ".join(words))
+    if "season" in basis:
+        christmas = facts.get("daysToChristmas")
+        if christmas == 0:
+            parts.append("juleaften")
+        elif christmas is not None:
+            parts.append(f"{christmas} {'dag' if christmas == 1 else 'dage'} til jul")
+        else:
+            parts.append(facts["season"])
+    if "top_artists" in basis and facts.get("topArtists"):
+        parts.append("I hører meget " + facts["topArtists"][0])
+    if not parts:
+        return None
+    line = _join(parts)
+    return line[0].upper() + line[1:]
+
+
 def fallback_title(slot: str, facts: dict) -> str:
     if slot == "artist":
         return "Fordi I hører " + facts["topArtists"][0]
@@ -326,7 +384,7 @@ def _model_body(facts: dict, slots: list[str]) -> bytes:
                                     "queries": {
                                         "type": "array",
                                         "minItems": 1,
-                                        "maxItems": 3,
+                                        "maxItems": MAX_QUERIES,
                                         "items": {"type": "string"},
                                     },
                                 },
@@ -363,7 +421,7 @@ def _model_shelves(result: Any, slots: list[str]) -> list[dict] | None:
             or not isinstance(row["basis"], list)
             or not all(isinstance(item, str) and item in BASIS for item in row["basis"])
             or not isinstance(row["queries"], list)
-            or not 1 <= len(row["queries"]) <= 3
+            or not 1 <= len(row["queries"]) <= MAX_QUERIES
             or not all(isinstance(query, str) for query in row["queries"])
         ):
             return None
@@ -373,26 +431,40 @@ def _model_shelves(result: Any, slots: list[str]) -> list[dict] | None:
 
 
 def compose(facts: dict, rows: list[dict]) -> list[dict]:
-    """Closed shelves: honest title, a reason from cited facts, 1-3 normalized queries."""
+    """Closed shelves: honest title, reasons from cited facts, normalized, de-duplicated queries.
+
+    The moment's shelf keeps up to five of the model's ideas and then the day part's own Stemning query, so the
+    integration finds 8-10 playlists for Find musik's first row even when the model gave only one idea.
+    """
     shelves = []
     for row in rows:
-        reason = reason_for(honest_basis(row["slot"], row["basis"], facts), facts)
+        slot = row["slot"]
+        basis = honest_basis(slot, row["basis"], facts)
+        reason = reason_for(basis, facts)
         queries: list[str] = []
         for query in row["queries"]:
             try:
                 normalized = normalize_search_query(" ".join(query.split()))
             except ValueError:
                 continue
-            if len(normalized) <= 60 and normalized not in queries:
+            if len(normalized) <= 60 and normalized.casefold() not in (
+                q.casefold() for q in queries
+            ):
                 queries.append(normalized)
         if reason is None or not queries:
             continue
+        queries = queries[: QUERIES.get(slot, DEFAULT_QUERIES)]
+        if slot == "moment":
+            theme = MOOD_THEMES[DAY_PART_THEME[facts["dayPart"]]]["query"]
+            if theme.casefold() not in (q.casefold() for q in queries):
+                queries.append(theme)
         shelves.append(
             {
-                "slot": row["slot"],
-                "title": honest_title(row["slot"], row["title"], facts),
+                "slot": slot,
+                "title": honest_title(slot, row["title"], facts),
                 "why": reason,
-                "queries": queries[:3],
+                "line": short_reason(basis, facts) or reason,
+                "queries": queries,
             }
         )
     order = {slot: index for index, slot in enumerate(SLOTS)}

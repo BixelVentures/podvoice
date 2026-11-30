@@ -13,6 +13,7 @@ import {SectionTitle} from './Controls';
 import {Fresh} from './Fresh';
 import {Notice} from './Notice';
 import {ScrollArea} from './ScrollArea';
+import {AiTag} from './AiTag';
 import {cx} from './tv';
 
 export type WeatherArtTone = 'neutral' | 'clear' | 'partlycloudy' | 'cloudy' | 'rain' | 'snow' | 'fog' | 'wind' |
@@ -172,14 +173,8 @@ function Advice({advice}: {advice: WeatherAdvice}) {
         >
           {advice.text}
           {advice.ai ? (
-            // »AI« after the last word, 10 px from it; the word joiner (U+2060) forbids a break before it, so the tag
-            // never wraps alone onto a line of its own: it travels with that word.
-            <span className="whitespace-nowrap">
-              {'\u2060'}
-              <span aria-hidden="true" data-weather="ai" className={'mt-0.5 ml-2.5 inline-flex h-5 ' +
-                'rounded-pv-pill bg-pv-surface px-2 align-top text-[15px] leading-5 font-semibold ' +
-                'text-pv-weather-ink'}>AI</span>
-            </span>
+            // »AI« after the last word, kept with it (the kit's one AI tag).
+            <AiTag data-weather="ai" />
           ) : null}
         </motion.p>
       )}
@@ -221,9 +216,10 @@ export function WeatherHero(props: WeatherHeroProps) {
           role="list"
           tabIndex={0}
           aria-label={hoursLabel}
+          // It runs on to the hero's right edge, under the kit's edge fade, and snaps hour by hour.
+          frameClassName="relative -mr-8 mt-auto"
           className={cx(
-            // It runs on to the hero's right edge, under the kit's edge fade, and snaps hour by hour.
-            'relative -mr-8 mt-auto grid auto-cols-[156px] grid-flow-col',
+            'relative grid auto-cols-[156px] grid-flow-col',
             'border-t border-pv-ink/10 pt-5 pr-8 pb-7',
             unknown && 'opacity-30',
           )}

@@ -8,18 +8,25 @@ minutes and top artists for six hours (the account's quota is shared with PodCon
 equal reads share one call, and a rate limit pauses this module's Spotify reads for two minutes instead of retrying.
 
 - ``podvoice.music_search``: a free-text search (tracks or playlists) or one Stemning/Humør theme (playlists).
+  ``kind: all`` is Find musik's mixed search (a top result, then songs, playlists, albums and artists, as Spotify's
+  own app shows them): one Spotify search for the four types through HA's ``media_player.search_media`` on the
+  account's PodConnect speaker (PodConnect's ``async_search_media``), each row a real Spotify object it can play
+  (a track as itself; a playlist, an album or an artist as a context).
 - ``podvoice.music_moods``: the Stemning and Humør themes, the add-on's own tables (podview_mood.THEMES and
   podview_feeling.THEMES, kept equal by tests/unit/test_podview_find_music.py). No Spotify call.
 - ``podvoice.music_recent``: »Fortsæt med at lytte«: what was listened to as contexts (playlists, albums, artists,
   podcasts), newest first and each once, from PodConnect's ``recent_contexts`` (Spotify's recently played; a play
   without a context is not one).
+- ``podvoice.music_top_artists``: the account's short-term top artists (Spotify's last ~4 weeks, PodConnect's
+  ``top_artists``), kept six hours (the same read the AI picks name the artists from): they fill »Mest spillet«.
 - ``podvoice.music_playlists``: »Jeres playlister«: the account's own or followed playlists (PodConnect's
   ``get_user_playlists``, its first page of 20), kept for fifteen minutes.
-- ``podvoice.music_picks``: »AI-valgt«. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
+- ``podvoice.music_picks``: the AI's shelves. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
   allowance); it is asked on loopback (``POST /view/api/find-music/picks``, the addon_bridge pattern) for search
   ideas and honest reasons, from the local date and hour, the panel's weather entity and the top artist names. The
-  playlists come from PodConnect search here. A stopped add-on is ``addon_unavailable`` within seconds, and search
-  and moods keep working without it.
+  playlists come from PodConnect search here; the moment's shelf (Find musik's first) searches its ideas in order
+  until it has 8-10 different playlists, the others two ideas each. A stopped add-on is ``addon_unavailable``
+  within seconds, and search and moods keep working without it.
 
 While Spotify asks us to wait (a rate limit), a read answers with the last answer of the same read that got through,
 marked ``stale: "rate_limited"``: the panel keeps its shelves and says so quietly.
@@ -71,10 +78,22 @@ READ_BUDGET_S = 10
 CACHE_ENTRIES = 64
 SHELF_ITEMS = 12
 QUERIES_PER_SHELF = 2
+# Find musik's first shelf: its row scrolls with 8-10 playlists; up to six ideas (the add-on's five and the day
+# part's own Stemning query), searched one after the other only until the row is full.
+MOMENT_ITEMS = 10
+MOMENT_QUERIES = 6
+# The mixed search: the four types Find musik shows, each row at most this many (one Spotify call in all).
+MIXED_KINDS = ("track", "playlist", "album", "artist")
+MIXED_ROWS = 8
+# HA's MediaPlayerEntityFeature.SEARCH_MEDIA (2025.5+).
+SEARCH_MEDIA_FEATURE = 4194304
 
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _PLAYLIST = re.compile(r"^spotify:playlist:[A-Za-z0-9]{22}$")
 _CONTEXT = re.compile(r"^spotify:(playlist|album|artist|show):[A-Za-z0-9]{22}$")
+_MIXED = re.compile(r"^spotify:(track|playlist|album|artist):[A-Za-z0-9]{22}$")
+# HA's media classes for the mixed search's four types.
+_MEDIA_CLASS = {"track": "track", "playlist": "playlist", "album": "album", "artist": "artist"}
 _PLAYED_AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
 _IMAGE = re.compile(
     r"^https://(?:i\.scdn\.co|image-cdn-fa\.spotifycdn\.com|image-cdn-ak\.spotifycdn\.com)"
@@ -131,7 +150,7 @@ SEARCH_SCHEMA = vol.Schema(
             {
                 vol.Optional("query"): _query,
                 vol.Optional("theme"): vol.In(THEME_IDS),
-                vol.Optional("kind", default="track"): vol.In(("track", "playlist")),
+                vol.Optional("kind", default="track"): vol.In(("track", "playlist", "all")),
             }
         ),
         _query_or_theme,
@@ -229,6 +248,65 @@ def project_search(kind: str, value: Any, account: str, query: str) -> list[dict
     return items
 
 
+def project_mixed(value: Any, entity_id: str) -> dict[str, list[dict]]:
+    """Closed rows per type from HA's search_media answer of a PodConnect speaker, in Spotify's order.
+
+    PodConnect names a track »Title — Artist, Artist« and gives its album's cover; a context its own name and cover.
+    Anything else (an episode, a show, an unreadable row) is left out.
+    """
+    answer = value.get(entity_id) if isinstance(value, dict) else None
+    if answer is not None and not isinstance(answer, dict) and hasattr(answer, "as_dict"):
+        answer = answer.as_dict()
+    rows = answer.get("result") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("unreadable search")
+    found: dict[str, list[dict]] = {kind: [] for kind in MIXED_KINDS}
+    for row in rows:
+        if row is not None and not isinstance(row, dict) and hasattr(row, "as_dict"):
+            row = row.as_dict()
+        if not isinstance(row, dict):
+            continue
+        uri, title = row.get("media_content_id"), _text(row.get("title"), 800)
+        if not isinstance(uri, str) or _MIXED.fullmatch(uri) is None or title is None:
+            continue
+        kind = uri.split(":")[1]
+        byline = None
+        if kind == "track" and " \u2014 " in title:
+            title, byline = (part.strip() for part in title.rsplit(" \u2014 ", 1))
+        name = _text(title)
+        if name is None or len(found[kind]) >= MIXED_ROWS:
+            continue
+        if any(item["uri"] == uri for item in found[kind]):
+            continue
+        thumbnail = row.get("thumbnail")
+        found[kind].append(
+            {
+                "kind": kind,
+                "uri": uri,
+                "name": name,
+                "byline": _text(byline, 512) if byline else None,
+                "artwork": thumbnail
+                if isinstance(thumbnail, str) and _IMAGE.fullmatch(thumbnail)
+                else None,
+            }
+        )
+    return found
+
+
+def top_result(query: str, found: dict[str, list[dict]]) -> dict | None:
+    """Spotify's app leads with its best match; the Web API has none, so: the artist, song, album or playlist named
+    exactly as searched (in that order), else the first song, else the first of anything."""
+    wanted = " ".join(query.split()).casefold()
+    for kind in ("artist", "track", "album", "playlist"):
+        for item in found[kind]:
+            if item["name"].casefold() == wanted:
+                return item
+    for kind in ("track", "artist", "album", "playlist"):
+        if found[kind]:
+            return found[kind][0]
+    return None
+
+
 def project_recent(value: Any, account: str) -> list[dict]:
     """Closed rows from PodConnect's recent_contexts.v1: each context once, in PodConnect's order (newest first)."""
     rows = value.get("contexts") if isinstance(value, dict) else None
@@ -258,6 +336,10 @@ def project_recent(value: Any, account: str) -> list[dict]:
         if any(item["uri"] == uri for item in items):
             continue
         played = row.get("last_played_at")
+        # How often it occurs in the recently played window, if PodConnect says so (it does not yet: »Mest
+        # spillet« then orders by recency alone).
+        count = row.get("play_count")
+        extra = {"play_count": count} if type(count) is int and 1 <= count <= 50 else {}
         items.append(
             {
                 "kind": kind,
@@ -268,6 +350,7 @@ def project_recent(value: Any, account: str) -> list[dict]:
                 "played_at": played
                 if isinstance(played, str) and _PLAYED_AT.fullmatch(played)
                 else None,
+                **extra,
             }
         )
     return items[:RECENT_LIMIT]
@@ -382,10 +465,75 @@ class FindMusic:
 
         return await self._cached(("search", account, kind, query.casefold()), SEARCH_TTL_S, read)
 
+    def _search_speaker(self, account: str) -> str | None:
+        """A speaker of this PodConnect account that searches Spotify (PodConnect's room players do not)."""
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(self.hass)
+        found = []
+        for entry in er.async_entries_for_config_entry(registry, account):
+            if entry.domain != "media_player" or entry.platform != PODCONNECT:
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            features = state.attributes.get("supported_features") if state is not None else None
+            if isinstance(features, int) and features & SEARCH_MEDIA_FEATURE:
+                found.append(entry.entity_id)
+        return sorted(found)[0] if found else None
+
+    async def mixed_items(self, account: str, query: str) -> dict:
+        """One Spotify search for songs, playlists, albums and artists (cached like every search)."""
+
+        async def read() -> dict:
+            speaker = self._search_speaker(account)
+            if speaker is None:
+                raise _Unavailable("podconnect_unavailable")
+            if self.monotonic() < self._paused_until:
+                raise _RateLimited("search_media")
+            try:
+                async with asyncio.timeout(READ_BUDGET_S):
+                    response = await self.hass.services.async_call(
+                        "media_player",
+                        "search_media",
+                        {
+                            "entity_id": speaker,
+                            "search_query": query,
+                            "media_filter_classes": [_MEDIA_CLASS[kind] for kind in MIXED_KINDS],
+                        },
+                        blocking=True,
+                        return_response=True,
+                    )
+            except TimeoutError as error:
+                raise _Unavailable("podconnect_unavailable") from error
+            except vol.Invalid as error:
+                raise _Unavailable("unreadable") from error
+            except HomeAssistantError as error:
+                if "rate limit" in str(error).lower() or "429" in str(error):
+                    self._paused_until = self.monotonic() + RATE_LIMIT_PAUSE_S
+                    raise _RateLimited("search_media") from error
+                raise _Unavailable("podconnect_unavailable") from error
+            try:
+                found = project_mixed(response, speaker)
+            except ValueError as error:
+                raise _Unavailable("unreadable") from error
+            return {
+                "top": top_result(query, found),
+                **{kind + "s": found[kind] for kind in MIXED_KINDS},
+            }
+
+        return await self._cached(("mixed", account, query.casefold()), SEARCH_TTL_S, read)
+
     async def top_artists(self, account: str) -> list[str]:
         """The account's top artist names (PodConnect top_artists), or none: never a guess."""
+        try:
+            rows = await self.top_artist_items(account)
+        except (_Unavailable, _RateLimited):
+            return []
+        return [row["name"][:128] for row in rows]
 
-        async def read() -> list[str]:
+    async def top_artist_items(self, account: str) -> list[dict]:
+        """The account's short-term top artists as playable rows (one read per six hours)."""
+
+        async def read() -> list[dict]:
             response = await self._podconnect(
                 "top_artists", {"config_entry_id": account, "limit": 5, "time_range": "short_term"}
             )
@@ -397,13 +545,45 @@ class FindMusic:
                 or not isinstance(rows, list)
             ):
                 raise _Unavailable("unreadable")
-            names = [_text(row.get("name"), 128) for row in rows[:5] if isinstance(row, dict)]
-            return [name for name in names if name]
+            items: list[dict] = []
+            for row in rows[:5]:
+                name = _text(row.get("name"), 128) if isinstance(row, dict) else None
+                uri = row.get("uri") if isinstance(row, dict) else None
+                if (
+                    name is None
+                    or not isinstance(uri, str)
+                    or not uri.startswith("spotify:artist:")
+                ):
+                    continue
+                if _CONTEXT.fullmatch(uri) is None or any(item["uri"] == uri for item in items):
+                    continue
+                items.append(
+                    {
+                        "kind": "artist",
+                        "uri": uri,
+                        "name": name,
+                        "byline": None,
+                        "artwork": _artwork(row.get("artwork")),
+                    }
+                )
+            return items
 
+        return await self._cached(("artists", account), ARTISTS_TTL_S, read)
+
+    async def artists(self) -> dict:
+        """»Mest spillet«'s fill: the short-term top artists, or the last good answer while Spotify waits."""
+        account = podconnect_account(self.hass)
+        if account is None:
+            return {"ok": False, "error": "account_unavailable", "items": []}
         try:
-            return await self._cached(("artists", account), ARTISTS_TTL_S, read)
-        except (_Unavailable, _RateLimited):
-            return []
+            return {"ok": True, "items": await self.top_artist_items(account)}
+        except _RateLimited:
+            last = self._last.get(("artists", account))
+            if last is not None:
+                return {"ok": True, "items": last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "items": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, "items": []}
 
     # ---- Services -----------------------------------------------------------------------------------------------
 
@@ -418,6 +598,8 @@ class FindMusic:
         account = podconnect_account(self.hass)
         if account is None:
             return {"ok": False, "error": "account_unavailable", **base, "items": []}
+        if kind == "all":
+            return await self._search_all(account, query, base)
         try:
             items = await self.search_items(account, kind, query)
         except _RateLimited:
@@ -428,6 +610,19 @@ class FindMusic:
         except _Unavailable as error:
             return {"ok": False, "error": error.error, **base, "items": []}
         return {"ok": True, **base, "items": items}
+
+    async def _search_all(self, account: str, query: str, base: dict) -> dict:
+        empty = {"top": None, **{kind + "s": [] for kind in MIXED_KINDS}}
+        try:
+            found = await self.mixed_items(account, query)
+        except _RateLimited:
+            last = self._last.get(("mixed", account, query.casefold()))
+            if last is not None:
+                return {"ok": True, **base, **last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", **base, **empty}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, **base, **empty}
+        return {"ok": True, **base, **found}
 
     async def recent(self) -> dict:
         """»Fortsæt med at lytte«: the recently played contexts, or the last good answer when Spotify fails."""
@@ -552,6 +747,8 @@ class FindMusic:
             if not isinstance(shelf, dict):
                 return None
             title, why = _text(shelf.get("title"), 48), _text(shelf.get("why"), 200)
+            # The short line under the title (»Regnvejr og mandag eftermiddag«); an older add-on has only »why«.
+            line = _text(shelf.get("line"), 80) or why
             queries = shelf.get("queries")
             if (
                 shelf.get("slot") not in SLOTS
@@ -560,12 +757,32 @@ class FindMusic:
                 or not isinstance(queries, list)
             ):
                 return None
-            clean = [
-                query for query in (_text(q, 60) for q in queries[:QUERIES_PER_SHELF]) if query
-            ]
+            wanted = MOMENT_QUERIES if shelf["slot"] == "moment" else QUERIES_PER_SHELF
+            clean = [query for query in (_text(q, 60) for q in queries[:wanted]) if query]
             if clean:
-                plan.append({"slot": shelf["slot"], "title": title, "why": why, "queries": clean})
+                plan.append(
+                    {
+                        "slot": shelf["slot"],
+                        "title": title,
+                        "why": why,
+                        "line": line,
+                        "queries": clean,
+                    }
+                )
         return plan
+
+    @staticmethod
+    def _distinct(found: list[list[dict]], used: set[str], limit: int) -> list[dict]:
+        """Each playlist once on the page, and one name once on a shelf (Spotify has many »Rainy Jazz«)."""
+        items: list[dict] = []
+        names: set[str] = set()
+        for item in (row for rows in found for row in rows):
+            name = item["name"].casefold()
+            if item["uri"] in used or name in names or len(items) >= limit:
+                continue
+            names.add(name)
+            items.append(item)
+        return items
 
     async def picks(self, weather_entity: str | None) -> dict:
         account = podconnect_account(self.hass)
@@ -602,20 +819,31 @@ class FindMusic:
         used: set[str] = set()
         try:
             for shelf in plan:
-                found = await asyncio.gather(
-                    *(self.search_items(account, "playlist", query) for query in shelf["queries"])
-                )
-                items = []
-                for item in (row for rows in found for row in rows):
-                    if item["uri"] not in used and len(items) < SHELF_ITEMS:
-                        used.add(item["uri"])
-                        items.append(item)
+                moment = shelf["slot"] == "moment"
+                limit = MOMENT_ITEMS if moment else SHELF_ITEMS
+                if moment:
+                    # One idea after the other, only until the row is full (Spotify's shared quota).
+                    found = []
+                    for query in shelf["queries"]:
+                        found.append(await self.search_items(account, "playlist", query))
+                        if len(self._distinct(found, used, limit)) >= limit:
+                            break
+                else:
+                    found = await asyncio.gather(
+                        *(
+                            self.search_items(account, "playlist", query)
+                            for query in shelf["queries"]
+                        )
+                    )
+                items = self._distinct(found, used, limit)
+                used.update(item["uri"] for item in items)
                 if items:
                     shelves.append(
                         {
                             "id": "ai_" + shelf["slot"],
                             "title": shelf["title"],
                             "why": shelf["why"],
+                            "line": shelf["line"],
                             "items": items,
                         }
                     )
@@ -660,6 +888,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await owner.playlists()
 
+    async def top_artists(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await owner.artists()
+
     async def picks(call: ServiceCall) -> dict:
         await signed_in(call)
         result = await owner.picks(call.data.get("weather_entity"))
@@ -674,6 +906,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("music_picks", picks, PICKS_SCHEMA),
         ("music_recent", recent, RECENT_SCHEMA),
         ("music_playlists", playlists, PLAYLISTS_SCHEMA),
+        ("music_top_artists", top_artists, PLAYLISTS_SCHEMA),
     )
     for name, handler, schema in services:
         hass.services.async_register(

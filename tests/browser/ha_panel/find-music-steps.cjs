@@ -1,9 +1,11 @@
 'use strict';
 // Find musik B in the HA panel journey (wired in by tests/browser/ha_panel_actual_e2e.cjs with Find musik already
 // open). Drives every new interaction against the fake hass (podview/src/lib/ha/fixtures/music.ts):
-// - »AI-valgt«: the add-on's shelf shows its badge and reason; a playlist tap starts it as a context, once.
+// - The AI's shelf: the moment as its title with the kit's »AI« tag and the add-on's short why; a playlist tap starts
+//   it as a context, once.
 // - Stemning/Humør: a theme chip opens a shelf of real playlists, read once; the chip shows the choice at once.
-// - Search: a submitted query is one podvoice.music_search; a result tap starts the track on the room's speaker.
+// - Search: a submitted query is one podvoice.music_search (mixed: a top result, songs, playlists, albums,
+//   artists); a result tap starts the track on the room's speaker; the × clears it and the shelves come back.
 // - A tap's item shows in the player at once with its loading mark (pending), then the speaker's own state
 //   (confirmed, the same cover); a start PodConnect refuses brings the previous state back with »Kunne ikke starte
 //   på …« in the player and where it was tapped (failed).
@@ -16,12 +18,14 @@ async function findMusicSteps(page, {sleep, assert}) {
   const calls = service => page.evaluate(name => window.fakeHass.calls.filter(c => c.service === name)
     .map(c => ({entityId: c.entityId, data: c.data})), service);
 
-  // »AI-valgt«: badge, reason and real playlists; a tap plays the playlist as a context.
-  const moment = find.getByRole('group', {name: 'Regnvejr og torsdag aften'});
+  // The AI's shelf: the moment's title with the »AI« tag, the short why and real playlists; a tap plays a playlist
+  // as a context.
+  const shelf = find.locator('section:has(h2 [data-badge="ai"])');
+  const moment = shelf.getByRole('group');
   await moment.getByRole('button').first().waitFor();
-  const shelf = find.getByRole('region', {name: 'Regnvejr og torsdag aften'});
-  assert.equal((await shelf.locator('[data-badge="ai"]').textContent()).trim(), 'AI-valgt');
-  await shelf.getByText('Fordi det regner og det er torsdag aften.').waitFor();
+  assert.equal((await shelf.locator('h2 [data-badge="ai"]').textContent()).trim(), 'AI');
+  assert.match(await shelf.locator('h2').first().textContent(), /^Til |^Tid på dagen/);
+  await shelf.getByText('Regnvejr og torsdag aften', {exact: true}).waitFor();
   assert.equal((await calls('music_picks')).length, 1, 'AI picks are read once');
   const before = (await calls('play_media')).length;
   await moment.getByRole('button').first().tap();
@@ -51,10 +55,10 @@ async function findMusicSteps(page, {sleep, assert}) {
     'each theme is read once (the cache answers the second visit)');
 
   // Search: one Spotify search per submitted query; a result starts the track on the room's speaker.
-  const field = find.getByRole('searchbox', {name: 'Søg efter en sang'});
+  const field = find.getByRole('searchbox', {name: 'Søg efter musik'});
   await field.tap();
   await field.fill('flume');
-  await find.getByRole('button', {name: 'Søg'}).tap();
+  await find.getByRole('button', {name: 'Søg', exact: true}).tap();
   const results = find.getByRole('group', {name: 'Søgeresultater'});
   const aside = panel.getByRole('complementary', {name: 'Rummets musik'});
   // Pending → confirmed: the speaker holds its answer; the player shows Flume at once, then the speaker's state.
@@ -81,7 +85,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   // Pending → failed: PodConnect refuses the start (Green: »r7: start failed«); Flume plays on, and both the player
   // and the results say so; nothing spins.
   await page.evaluate(() => { window.fakeSpeakers.failStart.add('media_player.kokkenalrum'); });
-  await find.getByRole('group', {name: 'Hurtige valg'}).getByRole('button').first().tap();
+  await results.getByRole('group', {name: 'Playlister'}).getByRole('button').first().tap();
   await aside.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 2000});
   await find.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 1000});
   assert.match(await aside.getByRole('article').first().getAttribute('aria-label'), /: Spiller$/,
@@ -90,7 +94,11 @@ async function findMusicSteps(page, {sleep, assert}) {
     'nothing spins after a failed start');
   await page.evaluate(() => { window.fakeSpeakers.failStart.clear(); });
   const searches = (await calls('music_search')).filter(c => c.data.query !== undefined);
-  assert.deepEqual(searches.map(c => c.data), [{query: 'flume', kind: 'track'}]);
+  assert.deepEqual(searches.map(c => c.data), [{query: 'flume', kind: 'all'}]);
+  // The × clears the search; the shelves come back.
+  await find.getByRole('button', {name: 'Ryd søgning'}).tap();
+  await results.waitFor({state: 'detached', timeout: 1000});
+  await find.getByRole('group', {name: 'Mest spillet'}).waitFor({timeout: 1000});
 
   await sleep(200);
   assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]

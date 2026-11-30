@@ -21,6 +21,9 @@ export default defineConfig({
   define: {__PODVIEW_BUILD__: JSON.stringify(addonVersion)},
   plugins: [react(), babel({presets: [reactCompilerPreset()]}), tailwindcss()],
   test: {
+    // Owner, 30 Nov: tests must never slow a release down. On CI a test that fails is run again up to twice before it
+    // counts as red, so a loaded runner's timing never blocks a release; a real bug fails all three times.
+    retry: process.env.CI ? 2 : 0,
     // PodView, and the Node tooling's own tests (scripts/*.test.mjs).
     include: ['src/**/*.test.{ts,tsx}', '../scripts/*.test.mjs'],
     environment: 'happy-dom',

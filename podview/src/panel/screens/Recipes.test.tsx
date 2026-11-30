@@ -171,7 +171,11 @@ describe('Opskrifter on HA', () => {
       act(() => {
         useNav.getState().home();
       });
-      expect(await screen.findByRole('button', {name: /^Opskrift, Burgerboller · Trin 2 af 5/})).toBeTruthy();
+      const widget = await screen.findByRole('button', {name: /^Opskrift, Burgerboller · Trin 2 af 5/});
+      // The step bar is a thin bar on the »Trin 2 af 5« line, never between the tile and the title (owner, 30 Nov).
+      const line = widget.querySelector('[data-widget-ctx]');
+      expect(line?.textContent).toBe('Trin 2 af 5');
+      expect(line?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Trin 2 af 5');
 
       // A reload: the session comes back from this browser's storage (the store is rebuilt from it).
       first.unmount();

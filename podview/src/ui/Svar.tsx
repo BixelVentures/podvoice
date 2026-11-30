@@ -1,5 +1,6 @@
-// A-SvarKort and SvarK-Spec (design canvas): the answer card, its media and the »I dag« list beside it. One card per
-// answer (744 × 696, padding 32, radius 24, the domain's tone and its corner dots): a header (type glyph 20 · label
+// A-SvarKort and SvarK-Spec (design canvas): the answer card, its media and the »Tidligere svar« list beside it. One
+// card per answer (736 wide and as tall as its content, owner 30 Nov; padding 32, radius 24, the domain's tone and its
+// corner dots): a header (type glyph 20 · label
 // 15/600 · time 15 mono), follow-ups in the same card with the newest on top, the title 44/48, the question 17/24, a
 // media surface (white, radius 20, padding 32) and the actions (K-Btn 56, 16 apart). Spacing only 8 · 16 · 24 · 32.
 // »Svarkort · bygges« is the same card with quietly pulsing blocks in the title's and the media's places, so
@@ -117,7 +118,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       : 'text-[44px] leading-[48px] font-extrabold tracking-[-0.03em]';
   return (
     <motion.article aria-label={building ? 'Svarer…' : kind} data-answer-card="" {...data} {...rise(0)}
-      className={cx('relative flex h-full max-h-[696px] w-[744px] shrink-0 flex-col overflow-hidden rounded-[24px]',
+      className={cx('relative flex w-[736px] flex-none flex-col overflow-hidden rounded-[24px]',
         'p-8 font-pv text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', SVAR_TONE[building ? 'svar' : tone].bg,
         className)}>
       <CornerDots tone={building ? 'svar' : tone} />
@@ -149,16 +150,15 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       {question ? (
         <p className="relative mt-2 flex-none truncate text-[17px] leading-6 text-pv-ink-2">{`»${question}«`}</p>
       ) : null}
-      <motion.div className={cx('relative flex min-h-0 flex-1 flex-col', long && !building ? 'mt-0' : 'mt-6')}
-        {...rise(0.16)}>
-        {building ? <Skeleton className="flex-1 rounded-[20px]" label="Svaret bygges" /> : children}
+      <motion.div className={cx('relative flex flex-col', long && !building ? 'mt-0' : 'mt-6')} {...rise(0.16)}>
+        {building ? <Skeleton className="h-[280px] rounded-[20px]" label="Svaret bygges" /> : children}
       </motion.div>
       {actions && !building ? <div className="relative mt-6 flex flex-none gap-4">{actions}</div> : null}
     </motion.article>
   );
 }
 
-/** The media surface: white, radius 20, padding 32 (scrolls inside when an answer is longer than the card). */
+/** The media surface: white, radius 20, padding 32, as tall as what it holds (the card grows with it). */
 export function SvarMedia({children, className, dark = false}: {children: ReactNode; className?: string;
   dark?: boolean}) {
   return (
@@ -198,7 +198,8 @@ export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
   );
 }
 
-/** Resultat: the dark score surface; each team a disc with its tag, its name and its scorers. */
+/** Resultat: the dark score surface (at least 320 tall, so a card's scoreboard keeps its size); each team a disc
+ *  with its tag, its name and its scorers. */
 export function SvarScore({home, away, compact = false}: {
   home: {name: string; tag: string; score: number | null; scorers?: string};
   away: {name: string; tag: string; score: number | null; scorers?: string};
@@ -215,7 +216,7 @@ export function SvarScore({home, away, compact = false}: {
     </div>
   );
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[1fr_auto_1fr] items-center rounded-[20px] bg-pv-dark px-8
+    <div className="grid min-h-[320px] grid-cols-[1fr_auto_1fr] items-center rounded-[20px] bg-pv-dark px-8 py-8
       text-pv-on-dark" role="group" aria-label={known ? `${home.name} ${String(home.score)}, ${away.name} `
         + String(away.score) : `${home.name} mod ${away.name}`}>
       {team(home)}
@@ -229,10 +230,10 @@ export function SvarScore({home, away, compact = false}: {
   );
 }
 
-/** Billede med kilde: the picture square to the media's height, its caption and its credit beside it. */
+/** Billede med kilde: the picture square (332), its caption and its credit beside it. */
 export function SvarImage({image, caption, credit}: {image: ReactNode; caption: string; credit: string}) {
   return (
-    <figure className="flex min-h-0 flex-1 gap-6">
+    <figure className="flex h-[332px] gap-6">
       <div className="aspect-square h-full max-w-[60%] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
         [&>img]:size-full [&>img]:object-cover">{image}</div>
       <figcaption className="flex min-w-0 flex-col justify-end gap-2">
@@ -281,8 +282,8 @@ export interface SvarNode {
 /** Enkelt diagram and numbered points: black numbered discs with a part and its explanation (with a picture). */
 export function SvarNodes({nodes, image}: {nodes: readonly SvarNode[]; image?: ReactNode}) {
   return (
-    <div className="flex min-h-0 flex-1 gap-6">
-      {image ? <div className="h-full w-[360px] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
+    <div className="flex gap-6">
+      {image ? <div className="min-h-[280px] w-[360px] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
         [&>img]:size-full [&>img]:object-cover">{image}</div> : null}
       <ScrollArea as="ol" className="flex min-w-0 flex-1 flex-col gap-3">
         {nodes.map((node, index) => (
@@ -448,54 +449,48 @@ export function SvarAction({label, variant = 'sekundaer', icon, expanded, onPres
 
 export interface SvarMiniProps {
   id: string;
-  icon: GlyphName;
-  kind: string;
-  time: string;
+  /** The conversation's title: what was asked first (its first card's own title). */
   title: string;
-  question?: string;
+  /** »I dag 14.05«, »I går«, »12. nov.« (svarRowTime). */
+  time: string;
   current: boolean;
   live?: boolean;
-  /** How many answers the row's voice session holds (»3 svar«), when more than one. */
+  /** How many answers the conversation holds; shown as »· 3« only when more than one. */
   count?: number;
-  /** How the row names itself (the answer's own title), when it differs from the drawn title. */
-  name?: string;
   onPress: () => void;
 }
 
 /**
- * One answer in »I dag«, condensed (owner, 27 Nov): white like every row, no domain tint, so the list scans at a
- * glance; the header 20 (glyph · type · time), the title 17/22 in at most two lines, the question 15 in one. The row
- * being read has the card's 3 px ink ring. A row that arrives opens in the list's MotionRow (the kit's one list
- * motion).
+ * One conversation in »Tidligere svar« (owner, 30 Nov: the list was bloated with text): a 56 row on one line, the
+ * title 17/600 ellipsized, »· 3« when the conversation holds more than one answer, the time right-aligned in the
+ * kit's meta style (15/500 grey, tabular figures). Hairlines between rows; the row being read has the kit's 3 px
+ * ink ring. A row that arrives opens in the list's MotionRow (the kit's one list motion).
  */
-export function SvarMini({id, icon, kind, time, title, question, current, live, count = 1, name, onPress}:
-  SvarMiniProps) {
-  const more = count > 1 ? ` · ${String(count)} svar` : '';
+export function SvarMini({id, title, time, current, live, count = 1, onPress}: SvarMiniProps) {
+  const more = count > 1 ? String(count) : null;
   return (
     <AriaButton
-      className={cx(pressable, 'relative flex w-full shrink-0 flex-col items-stretch rounded-[16px] px-4 py-3',
+      className={cx(pressable, 'relative flex h-14 w-full shrink-0 items-center gap-3 rounded-[14px] bg-pv-entry px-4',
         'text-left font-pv text-pv-ink',
         // A hairline between rows, none at the ring.
         'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)]',
         '[:last-child>&]:after:hidden',
-        current ? 'z-1 bg-pv-entry shadow-[inset_0_0_0_3px_#17171A] after:hidden' : 'bg-pv-entry')}
+        current && 'z-1 shadow-[inset_0_0_0_3px_#17171A] after:hidden')}
       data-answer-id={id} data-live={live ? 'true' : undefined} data-answer-row=""
       {...(current ? {'aria-current': 'true' as const} : {})}
-      aria-label={`${kind}${more} · ${name ?? title} · ${time}`} onPress={onPress}>
-      <span className="flex h-5 items-center gap-2">
-        <Glyph name={icon} size={16} />
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-pv-ink-2">{`${kind}${more}`}</span>
-        <time className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</time>
+      aria-label={`${title}${more ? ` · ${more} svar` : ''} · ${time}`} onPress={onPress}>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="min-w-0 truncate text-[17px] leading-[22px] font-semibold">{title}</span>
+        {more ? <span className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums"
+          aria-hidden="true">{`· ${more}`}</span> : null}
       </span>
-      <span className="mt-1 line-clamp-2 text-[17px] leading-[22px] font-bold">{title}</span>
-      {question ? <span className="mt-1 truncate text-[15px] leading-5 text-pv-ink-3">{`»${question}«`}</span>
-        : null}
+      <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>
     </AriaButton>
   );
 }
 
 /**
- * »I dag«: the player column's list (372 wide, header 32, newest on top) on one white card that is as tall as its
+ * »Tidligere svar«: the list column (372 wide, header 32, newest on top) on one white card that is as tall as its
  * rows and scrolls inside itself (the kit ScrollArea: momentum, edge fades, the indicator at its own edge) once they
  * outgrow the column. »↑ N nye svar« floats 8 under the card's top, centred; it never pushes the list and enters on
  * the snappy spring.
@@ -516,9 +511,8 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
   return (
     <aside className="flex h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4 font-pv text-pv-ink"
       aria-labelledby={id}>
-      <header className="flex h-8 flex-none items-center justify-between">
+      <header className="flex h-8 flex-none items-center">
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
-        <span className="text-[15px] font-semibold text-pv-ink-3">Nyeste øverst</span>
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <AnimatePresence initial={false}>
@@ -545,21 +539,17 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
   );
 }
 
-/** A card's place in a SvarStack: 56 short of the stack (16 apart, 40 of the next one shows), snapping to its top. */
-export const SVAR_STACKED = 'h-[calc(100%-56px)] max-h-none flex-none snap-start';
-
 /**
- * The answers of one voice session (owner, 27 Nov: several visual answers in the same session): each a whole card of
- * its own, the newest on top, stacked in a column that scrolls inside the card's place and snaps card by card. The
- * card under the top one peeks 40 px at the foot, so there is visibly more. One answer is simply its card.
+ * The answer column (owner, 30 Nov: each visual answer as tall as its content, clearly apart): 736 wide, the column's
+ * height, the cards of one conversation stacked newest on top, 16 apart (the kit's gap), each at its own height. It
+ * scrolls when the cards outgrow it, the indicator in its own lane in the gap beside the list.
  */
 export function SvarStack({children, count, label, stackRef}: {children: ReactNode; count: number; label: string;
   stackRef?: React.Ref<HTMLElement>}) {
   return (
-    <ScrollArea {...(stackRef ? {ref: stackRef} : {})} snap fade={false} aria-label={label}
-      data-answer-session={String(count)}
-      // 744 of cards and the indicator's 12 px lane beside them (the lane's negative margin keeps the row's layout).
-      className="flex h-full max-h-[696px] w-[756px] shrink-0 flex-col gap-4 rounded-[24px]">
+    <ScrollArea {...(stackRef ? {ref: stackRef} : {})} aria-label={label} data-answer-session={String(count)}
+      // 736 of cards and the indicator's 12 px lane beside them (the lane's negative margin keeps the row's layout).
+      className="flex h-full max-h-[696px] w-[748px] flex-none flex-col gap-4">
       {children}
     </ScrollArea>
   );

@@ -1,7 +1,7 @@
 // Svar on HA (A-SvarKort): the PodVoice add-on's answers through our integration (lib/ha/answers.ts, pushed over HA's
 // websocket): the answer GPT-Live is giving right now, before it is saved, and the saved ones. One card per answer
-// (AnswerCard.tsx) with its follow-ups in the same card, newest on top; »I dag« stands in the player's column (the
-// player steps aside while it shows) with its »↑ 1 nyt svar« key: an answer that arrives while an older one is read,
+// (AnswerCard.tsx), a session's cards in one column, newest on top; »Tidligere svar« stands in the player's column
+// (the player steps aside while it shows) with its »↑ 1 nyt svar« key: an answer that arrives while an older one is read,
 // or while the list is scrolled away from the top, is counted there, and the key jumps to the newest. Reading the
 // newest answer, a new one simply takes its place. While the add-on builds a visual answer the card waits as
 // »Svarkort · bygges«. A row opens another answer here; nothing is sent. The voice's own status lives only in the
@@ -14,17 +14,16 @@ import {useAnswers} from '../../lib/ha/answers';
 import {panelEndpoints} from '../../lib/ha/timers';
 import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/transport';
 import {useShown} from '../../lib/motion/shown';
-import {svarNewLabel, svarTime, svarUnseenCount} from '../../screens/answers/today';
+import {svarNewLabel, svarUnseenCount} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
-import {MotionList, MotionRow, Notice, SVAR_STACKED, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
+import {MotionList, MotionRow, Notice, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
 import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useWithoutPlayer} from '../Shell';
 import {useSvarPresented} from '../svar-present';
 import {AnswerCard} from './AnswerCard';
-import {svarClock, svarGlyph, svarKind, svarPill, svarThreads, svarTitle, threadOf,
-  voicePhase} from './svar-model';
+import {svarClock, svarPill, svarRowTime, svarThreads, svarThreadTitle, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
 
@@ -162,32 +161,27 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
   const ids = threads.map(thread => thread.id);
   const {count, seeAll, list} = useNewer(ids, current);
   const now = new Date();
-  const today = threads.every(thread => new Date(thread.observedAt * 1000).toDateString() === now.toDateString());
   return (
-    <SvarToday title={today ? 'I dag' : 'Tidligere svar'} newer={count ? svarNewLabel(count) : null}
+    <SvarToday title="Tidligere svar" newer={count ? svarNewLabel(count) : null}
       listRef={list} onNewer={() => {
         const newest = threads[0];
         seeAll();
         if (newest && newest.id !== current) onOpen(newest.id);
       }}>
-      {/* Rows come and go the kit's one way (MotionList): a new conversation opens at the top, the rest move down. */}
+      {/* One row per conversation: its title, how many answers it holds, when it last answered. Rows come and go
+          the kit's one way (MotionList): a new conversation opens at the top, the rest move down. */}
       <MotionList>
-        {threads.map(thread => {
-          // A session's row is its newest answer: the one on top of its card.
-          const top = thread.followUps[0] ?? thread.main;
-          const {title, question} = svarTitle(top);
-          return (
-            <MotionRow key={thread.id} className="shrink-0">
-              <SvarMini id={thread.id} icon={svarGlyph(top)} kind={svarKind(top)}
-                time={svarTime(thread.observedAt, now)} title={title} question={question}
-                current={thread.id === current} name={top.title ?? title} count={thread.followUps.length + 1}
-                live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
-                onPress={() => {
-                  onOpen(thread.id);
-                }} />
-            </MotionRow>
-          );
-        })}
+        {threads.map(thread => (
+          <MotionRow key={thread.id} className="shrink-0">
+            <SvarMini id={thread.id} title={svarThreadTitle(thread)}
+              time={svarRowTime(thread.observedAt, now)} current={thread.id === current}
+              count={thread.followUps.length + 1}
+              live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
+              onPress={() => {
+                onOpen(thread.id);
+              }} />
+          </MotionRow>
+        ))}
       </MotionList>
     </SvarToday>
   );
@@ -199,9 +193,9 @@ function BuildingCard({enter}: {enter: boolean}) {
   return <SvarCard icon="answer" kind="Svarer…" time={since} title="" building enter={enter} />;
 }
 
-// One voice session (owner, 27 Nov: several visual answers in the same session): a single answer is its card; more are
-// a stack of whole cards, the newest on top, so a weather card or a music card after a text answer keeps its own
-// visual. An answer that joins the session while it is open glides the stack back to its top, where it enters.
+// One voice session (owner, 27 Nov: several visual answers in the same session; 30 Nov: each as tall as its content,
+// clearly apart): its cards in the answer column, the newest on top, each keeping its own visual. The column scrolls
+// when they outgrow it; an answer that joins the session while it is open glides it back to its top, where it enters.
 function Session({thread, enter, connected, failed, note, onOpen}: {thread: SvarThread; enter: boolean;
   connected: boolean; failed: boolean; note: AnswerCardProps['note']; onOpen: AnswerCardProps['onOpen']}) {
   const reduced = useReducedMotion() ?? false;
@@ -212,13 +206,11 @@ function Session({thread, enter, connected, failed, note, onOpen}: {thread: Svar
     stack.current?.scrollTo({top: 0, behavior: reduced ? 'auto' : 'smooth'});
   }, [top, reduced]);
   const own = {connected, ...(onOpen ? {onOpen} : {})};
-  if (answers.length === 1) {
-    return <AnswerCard {...own} enter={enter} answer={thread.main} failed={failed} note={note} />;
-  }
+  const label = answers.length > 1 ? `${String(answers.length)} svar i samme samtale` : 'Svar';
   return (
-    <SvarStack count={answers.length} label={`${String(answers.length)} svar i samme samtale`} stackRef={stack}>
+    <SvarStack count={answers.length} label={label} stackRef={stack}>
       {answers.map((answer, index) => (
-        <AnswerCard key={answer.id} {...own} className={SVAR_STACKED} answer={answer}
+        <AnswerCard key={answer.id} {...own} answer={answer}
           enter={index === 0 && enter} failed={index === 0 && failed} note={index === 0 ? note : null} />
       ))}
     </SvarStack>
@@ -270,7 +262,7 @@ export function AnswersScreen() {
     if (shown && onCard !== null && onCard > (useSvarSeen.getState().seen ?? -1)) useSvarSeen.setState({seen: onCard});
   }, [shown, onCard]);
   return (
-    <section id="answers-view" data-screen-body="answers" className="flex min-h-0 flex-[1_1_0px] gap-4"
+    <section id="answers-view" data-screen-body="answers" className="flex min-h-0 flex-[1_1_0px] items-start gap-6"
       aria-labelledby="answers-title">
       {/* The topbar's title is the screen's title (docs/PODVIEW-PARITY.md, decision 2): no page card of its own. */}
       <header className="sr-only">
