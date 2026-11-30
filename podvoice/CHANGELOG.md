@@ -1,5 +1,8 @@
 ## 2.1.91
 
+- PodView, Ro: Når man stryger op fra Ro, lander Hjem uden det lille hak til sidst. Hjem er fuld størrelse, mens Ro stadig er på vej væk, i stedet for at krybe de sidste brøkdele af en pixel og så hoppe på plads. Billederne på Ro stryges til siden uden at hakke: begge nabobilleder er hentet og afkodet, før fingeren kommer, så et swipe ikke henter, afkoder eller tegner noget undervejs (højst tre billeder i hukommelsen).
+- PodView, køen: Når man vælger en sang længere nede, bliver rækken stående og får sit vente-mærke i stedet for nummeret (teksten skifter ikke til »Starter…«). Når højttaleren spiller den, bliver den til den sang, der spiller, på samme sted. Rækkerne over den toner ud og lukker sig sammen, og resten glider op i én rolig bevægelse uden hop. Listerne i Svar og »Seneste hændelser« bevæger sig på samme måde.
+- PodView, afspilleren: Afspilleren hopper ikke længere lodret, når siden indlæses. Linjerne har faste højder, så skriften ikke flytter dem, når den er hentet.
 - PodView, Robotstøvsuger (ejerens gennemgang 30. nov.). Integrationen er PodVoice 0.1.78.
   - Under en rengøring viser »Rum« de samme rumkort som ved valg af rum, låst: turens rum står som valgt, de andre kan ikke vælges.
   - »Rengøringsvalg« har igen de valg, der blev testet på robotten før React: Støvsug og vask har Sugeevne uden Maks.+, Vandmængde Lav, Mellem, Høj og Extreme og Rute Standard, Hurtig og Tilpasset; Støvsug har alle fem sugeniveauer og ingen Vandmængde; Vask har alle fem ruter og ingen Sugeevne. En Type, der vælges første gang, starter på Balanceret, Mellem og Standard, og hver Type husker sine egne valg.

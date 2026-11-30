@@ -183,10 +183,10 @@ function Track({title, artist, status, pending = false}: {title: string; artist:
             {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
             <span className="truncate text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</span>
           </span>
-          <span className="truncate text-[17px] text-pv-ink-3" hidden={!artist}>{artist}</span>
+          <span className="truncate text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist}>{artist}</span>
         </Leaving>
       </AnimatePresence>
-      {status ? <span className="truncate text-[15px] text-pv-ink-3">{status}</span> : null}
+      {status ? <span className="truncate text-[15px] leading-[19px] text-pv-ink-3">{status}</span> : null}
     </div>
   );
 }
@@ -402,7 +402,9 @@ export function Player(props: PlayerProps) {
                   style={{left: `calc(${String((progress?.fraction ?? 0) * 100)}% - 9px)`}} />
               </div>
             )}
-            <div className="flex justify-between text-[15px] font-medium text-pv-ink-3 tabular-nums">
+            {/* Fixed line heights (the web font's own, 21 and 19): the column keeps its layout from the first frame, before
+                the font has loaded (owner, 30 Nov: »vertikal hop«). */}
+            <div className="flex justify-between text-[15px] leading-[19px] font-medium text-pv-ink-3 tabular-nums">
               <span>{progress?.position ?? '0:00'}</span>
               <span>{progress?.duration ?? '0:00'}</span>
             </div>

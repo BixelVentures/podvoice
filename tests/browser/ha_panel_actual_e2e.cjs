@@ -97,6 +97,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    static now(){return Real.now()+offset;}
   };
  },Date.parse('2026-11-19T16:24:00+01:00'));
+ // »Vertikal hop« (owner, 30 Nov): the player's column keeps its layout from its first frame (the web font and the
+ // data arriving never move it). Every frame for 2.5 s from the moment it is drawn: each piece's place and height.
+ await context.addInitScript(()=>{if(window===window.top)return;const run={frames:[],from:null};window.playerRun=run;
+  const tick=ts=>{const aside=document.querySelector('[aria-label="Rummets musik"]');
+   if(aside){run.from??=ts;run.frames.push([...aside.querySelectorAll('*')].filter(n=>!n.children.length||
+    n.tagName==='BUTTON').map(n=>{const box=n.getBoundingClientRect();return [box.top,box.height];}));}
+   if(run.from===null||ts-run.from<2500)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
  // The fixture's Spotify covers (fixtures/music.ts, https as the panel requires) are answered here: the journey
  // never reaches the network.
  const PIXEL=Buffer.from('R0lGODlhAQABAAAAACw=','base64');
@@ -129,6 +136,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.equal(state.failed,2,'the bundle import failed twice before it loaded');
  errors.splice(0,errors.length,...errors.filter(text=>!/503|Failed to load resource|Importing a module|could not load/i.test(text)));
  await frame.waitForFunction(()=>document.fonts.status==='loaded');
+ {await frame.waitForFunction(()=>window.playerRun?.done,null,{timeout:10000});
+  const frames=await frame.evaluate(()=>window.playerRun.frames);
+  const moved=frames.slice(1).flatMap((boxes,i)=>boxes.length!==frames[i].length?[`frame ${i+1}: pieces came or went`]
+   :boxes.flatMap((box,at)=>Math.max(Math.abs(box[0]-frames[i][at][0]),Math.abs(box[1]-frames[i][at][1]))>0.5
+    ?[`frame ${i+1}: piece ${at} ${frames[i][at].map(v=>v.toFixed(1))} → ${box.map(v=>v.toFixed(1))}`]:[]));
+  assert.deepEqual(moved.slice(0,5),[],'the player keeps its layout from its first frame');}
 
  // 1. HA data and the safe area.
  await panel.getByRole('button',{name:/^Vis kø · Holocene af Bon Iver/}).waitFor();
@@ -275,12 +288,14 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await sleep(200);
  // G7 #4: frame by frame from the tap until the list settles: no row goes current → not current → current (row 1
  // keeps its mark until the speaker confirms), and no song is shown twice at once (the chosen row itself moves up).
- await frame.evaluate(()=>{window.queueTrace=[];const t0=performance.now();const tick=()=>{
+ await frame.evaluate(()=>{window.queueTrace=[];const t0=performance.now();const tick=ts=>{
   window.queueTrace.push([...document.querySelectorAll('#queue [data-current]')].map(row=>({
    title:row.querySelector('span.truncate')?.textContent??'',current:row.getAttribute('data-current')==='true',
-   mark:row.getAttribute('data-mark'),seen:Number(getComputedStyle(row.parentElement).opacity)>0.05})));
+   mark:row.getAttribute('data-mark'),seen:Number(getComputedStyle(row.parentElement).opacity)>0.05,
+   key:row.getAttribute('data-row'),top:row.parentElement.getBoundingClientRect().top,t:ts})));
   if(performance.now()-t0<2200)requestAnimationFrame(tick);};requestAnimationFrame(tick);});
- await music.getByRole('button',{name:/^Afspil 2 · /}).tap();
+ // A row further down (the three rows above it leave together, as when the owner picks row 10 of 12).
+ await music.getByRole('button',{name:/^Afspil 4 · /}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='music_queue_play').length===1);
  await sleep(2400);
  assert.deepEqual(await stageAt(),stageBefore,'the stage stays put after a queue row is tapped');
@@ -291,7 +306,30 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   assert(row1.every(key=>/\|(playing|paused)$/.test(key)),`row 1 always has its mark: ${row1.join(' → ')}`);
   const twice=trace.flatMap((rows,index)=>{const seen=rows.filter(row=>row.seen).map(row=>row.title);
    return seen.filter((title,at)=>seen.indexOf(title)!==at).map(title=>`${index}:${title}`);});
-  assert.deepEqual(twice,[],'no song is shown twice in any frame');}
+  assert.deepEqual(twice,[],'no song is shown twice in any frame');
+  // »Blødere … elegant« (owner, 30 Nov): the rows that stay (their place, not the press look) move once, as one
+  // block, one way, on one spring: a row never moves, stops and moves again (a second reflow), never turns back, and
+  // once it slows no two frames step a quarter and two pixels beyond any of the three pairs before (per 16.7 ms; two
+  // frames at a time, as a sample can land before or after the frame's own move).
+  // From the speaker's confirmation (the chosen row is row 1): before it, nothing in the list moves by design.
+  const chosen=trace.at(-1).find(row=>row.current)?.key;
+  const from=trace.findIndex(rows=>rows.some(row=>row.key===chosen&&row.current));
+  const stay=[...new Set(trace.at(-1).map(row=>row.key))];
+  for(const key of stay){
+   const path=trace.slice(Math.max(0,from-1)).map(rows=>rows.find(row=>row.key===key)).filter(Boolean);
+   const steps=path.slice(1).map((at,i)=>(at.top-path[i].top)*16.7/Math.max(1,at.t-path[i].t));
+   const moving=steps.map((step,i)=>Math.abs(step)>0.05?i:-1).filter(i=>i>=0);
+   if(!moving.length)continue;
+   const still=steps.slice(moving[0],moving.at(-1)+1).filter(step=>Math.abs(step)<=0.05).length;
+   assert(still<=2,`queue row ${key} moves, stops and moves again (${still} still frames inside its move)`);
+   assert(moving.every(i=>Math.sign(steps[i])===Math.sign(steps[moving[0]])),`queue row ${key} turns back`);
+   // A reflow mid-move (the list measured again) stalls a frame and the row leaps: no frame over two vsyncs.
+   const stalls=moving.filter(i=>path[i+1].t-path[i].t>34).map(i=>Math.round(path[i+1].t-path[i].t));
+   assert.deepEqual(stalls,[],`queue row ${key} stalls mid-move (ms)`);
+   const pairs=steps.map((step,i)=>Math.abs(step)+Math.abs(steps[i-1]??0)),peak=pairs.indexOf(Math.max(...pairs));
+   pairs.forEach((pair,i)=>{const before=Math.max(...pairs.slice(Math.max(0,i-3),i));
+    assert(i<=peak||pair<=before*1.25+2,`queue row ${key} steps ${pair.toFixed(1)} px in two frames after `+
+     `${before.toFixed(1)} px`);});}}
  await sleep(300);await startSampling(frame);
  const roomKey=panel.getByRole('complementary',{name:'Rummets musik'}).getByRole('button',{name:/^Højttaler: /});
  await roomKey.tap();
@@ -587,6 +625,52 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  results['Ro out']=await collect(frame);
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro');
+ // »En hak til sidst« (owner, 30 Nov): a finger's swipe up (16 ms a move, not a throw), Hjem's scale sampled each
+ // frame from the release. Once it slows, no two frames step a quarter and two pixels beyond the two before, and
+ // while Hjem is still scaled it never creeps by less than half a pixel in two frames (WebKit draws scaled text off
+ // the pixel grid; a creep that ends steps every glyph back onto it at rest). Steps are per 16.7 ms, at Hjem's edge
+ // (590 px), two frames at a time (a sample can land before or after the frame's own move).
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();
+ await frame.waitForSelector('#photo-view',{state:'visible'});await sleep(800);
+ await frame.evaluate(()=>{const run={scales:[],up:null};window.liftRun=run;
+  addEventListener('pointerup',()=>{run.up=performance.now();},{capture:true,once:true});
+  const stage=document.querySelector('main').parentElement;
+  const tick=ts=>{if(run.up!==null){const tf=getComputedStyle(stage).transform;
+    run.scales.push([ts,tf==='none'?1:Number(/matrix\(([^,]+)/.exec(tf)[1])]);}
+   if(run.up===null||ts-run.up<1000)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
+ await page.mouse.move(600,560);await page.mouse.down();
+ for(let i=1;i<=18;i++){await page.mouse.move(600,560-(300*i)/18);await sleep(16);}
+ await page.mouse.up();
+ await frame.waitForFunction(()=>window.liftRun.done,null,{timeout:5000});
+ {const scales=await frame.evaluate(()=>window.liftRun.scales);
+  const steps=scales.slice(1).map(([t,s],i)=>Math.abs(s-scales[i][1])*590*16.7/Math.max(1,t-scales[i][0]));
+  // The end of the move: from its fastest frame on (before it the spring takes up the finger's speed).
+  const pairs=steps.map((step,i)=>step+(steps[i-1]??0)),peak=pairs.indexOf(Math.max(...pairs));
+  pairs.forEach((pair,i)=>assert(i<=peak||pair<=pairs[i-1]*1.25+2,
+   `Hjem steps ${pair.toFixed(2)} px in two frames after ${pairs[i-1]?.toFixed(2)} at frame ${i+1} of Ro's exit`));
+  pairs.forEach((pair,i)=>{if(i&&scales[i-1][1]<1&&scales[i+1][1]<1)assert(pair>=0.5,
+   `Hjem creeps ${pair.toFixed(3)} px in two frames at frame ${i+1} before it is itself (a step at rest follows)`);});
+  assert.equal(scales.at(-1)[1],1,'Hjem is itself after Ro');}
+ await frame.waitForSelector('[data-rest]',{state:'detached'});
+ // Ro's photos swiped sideways (owner, 30 Nov: it »hakker«): both neighbours are decoded and on the page before the
+ // finger comes, so the swipe mounts no photo and draws no backdrop until it has landed.
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();
+ await frame.waitForFunction(()=>document.querySelectorAll('[data-photo] img').length===3,null,{timeout:5000});
+ await sleep(500);
+ await frame.evaluate(()=>{const run={mounted:[],down:null};window.pageRun=run;
+  addEventListener('pointerdown',()=>{run.down=performance.now();},{capture:true,once:true});
+  run.observer=new MutationObserver(list=>{for(const change of list)for(const node of change.addedNodes)
+   if(/^(IMG|CANVAS)$/.test(node.nodeName))run.mounted.push([performance.now(),node.nodeName]);});
+  run.observer.observe(document.querySelector('[data-photo]'),{subtree:true,childList:true});});
+ await startSampling(frame);
+ await page.mouse.move(900,420);await page.mouse.down();
+ for(let i=1;i<=20;i++){await page.mouse.move(900-25*i,420);await sleep(16);}
+ await page.mouse.up();
+ results['Ro photo swipe']=await collect(frame);
+ {const {mounted,up}=await frame.evaluate(()=>{window.pageRun.observer.disconnect();
+   return {mounted:window.pageRun.mounted,up:window.frameRun.up};});
+  assert.deepEqual(mounted.filter(([t])=>t<up+300),[],'a photo swipe mounts nothing until it has landed');}
+ await swipeUp();await frame.waitForSelector('[data-rest]',{state:'detached'});
 
  // 12. No lock (2.1.55: an invisible Ro at z 900 took every tap). By touch, as the Companion app delivers taps:
  // every interrupted path ends with the eye's screen taking the taps, and no invisible layer is ever a target.

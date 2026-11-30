@@ -16,7 +16,7 @@ import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/trans
 import {useShown} from '../../lib/motion/shown';
 import {svarNewLabel, svarUnseenCount} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
-import {Notice, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
+import {MotionList, MotionRow, Notice, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
 import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
@@ -168,16 +168,21 @@ function TodayList({threads, current, live, onOpen}: {threads: readonly SvarThre
         seeAll();
         if (newest && newest.id !== current) onOpen(newest.id);
       }}>
-      {/* One row per conversation: its title, how many answers it holds, when it last answered. */}
-      {threads.map(thread => (
-        <SvarMini key={thread.id} id={thread.id} title={svarThreadTitle(thread)}
-          time={svarRowTime(thread.observedAt, now)} current={thread.id === current}
-          count={thread.followUps.length + 1}
-          live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
-          onPress={() => {
-            onOpen(thread.id);
-          }} />
-      ))}
+      {/* One row per conversation: its title, how many answers it holds, when it last answered. Rows come and go
+          the kit's one way (MotionList): a new conversation opens at the top, the rest move down. */}
+      <MotionList>
+        {threads.map(thread => (
+          <MotionRow key={thread.id} className="shrink-0">
+            <SvarMini id={thread.id} title={svarThreadTitle(thread)}
+              time={svarRowTime(thread.observedAt, now)} current={thread.id === current}
+              count={thread.followUps.length + 1}
+              live={live.has(thread.main.id) || thread.followUps.some(item => live.has(item.id))}
+              onPress={() => {
+                onOpen(thread.id);
+              }} />
+          </MotionRow>
+        ))}
+      </MotionList>
     </SvarToday>
   );
 }

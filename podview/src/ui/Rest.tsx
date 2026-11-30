@@ -99,10 +99,10 @@ export const CROSSFADE_S = 1.2;
  * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
  * beside it, and a portrait's blurred backdrop cross-fades along instead of sliding; let go past a quarter of the
  * width or thrown, it pages on the navigation spring with the finger's velocity, else it springs back. The 20 s
- * start again from the release. The next photo is mounted (decoded and drawn at .001) so a page never paints a new
- * picture mid-move; the previous one only while a finger pages (at most one neighbour is decoded at rest: the wall
- * iPad's memory). A portrait's backdrop is a tiny copy of it, drawn once and scaled up (a soft blur that costs
- * nothing), never a live blur filter on the full photo. Reduced motion: the neighbour cross-fades in place of the
+ * start again from the release. Both neighbours are decoded ahead and mounted (drawn at .001, their backdrops drawn)
+ * while Ro is open, so a swipe never decodes, mounts or draws anything (at most three decoded photos: the wall iPad's
+ * memory). A portrait's backdrop is a tiny copy of it, drawn once and scaled up (a soft blur that costs nothing),
+ * never a live blur filter on the full photo. Reduced motion: the neighbour cross-fades in place of the
  * slide.
  */
 export interface CarouselRound {
@@ -159,27 +159,38 @@ export function drawBackdrop(canvas: HTMLCanvasElement, photo: HTMLImageElement)
   }
 }
 
-function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void) {
+// A neighbour is fetched and decoded off the gesture (img.decode(), off the main thread), and only then mounted: a
+// swipe never waits for a picture, and a layer never appears mid-move. Returns whether it is decoded. The album's
+// photos are already the screen's size (photos_cloud.py: the derivative nearest 2048 px), so a decoded photo is
+// what the screen draws, never more.
+function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void): boolean {
   const src = photo?.src;
   const key = photo ? photoKey(photo) : '';
+  const [decoded, setDecoded] = useState<string | null>(null);
   const fail = useRef(onFail);
   useEffect(() => {
     fail.current = onFail;
   });
   useEffect(() => {
     if (!src || typeof Image === 'undefined') return;
+    let live = true;
     const image = new Image();
     image.decoding = 'async';
     image.onerror = () => {
       fail.current(key);
     };
     image.src = src;
-    // Decoded too, so its cross-fade (or its page) never waits for the picture.
-    if (typeof image.decode === 'function') void image.decode().catch(() => undefined);
+    const ready = () => {
+      if (live) setDecoded(src);
+    };
+    if (typeof image.decode === 'function') image.decode().then(ready, () => undefined);
+    else ready();
     return () => {
+      live = false;
       image.onerror = null;
     };
   }, [src, key]);
+  return src !== undefined && decoded === src;
 }
 
 export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, pager}: {
@@ -254,10 +265,13 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       window.clearTimeout(timer);
     };
   }, [at, followingKey, usable.length, still, holding]);
-  // The next photo is fetched now, so it is decoded when its turn comes; one that cannot be fetched is skipped. The
-  // previous one is fetched only when a finger starts to page (swiping).
+  // Both neighbours are fetched and decoded now, so a page or a crossfade never waits for a picture (owner, 30 Nov:
+  // a swipe »hakker«, it mounted and decoded the previous photo as the finger started); one that cannot be fetched
+  // is skipped. At most three photos are decoded: the photo and its two neighbours (the one leaving a crossfade is
+  // the previous one). A neighbour not yet decoded is mounted only if a finger pages towards it.
   const [swiping, setSwiping] = useState(false);
-  useFetchAhead(next, fail);
+  const previousReady = useFetchAhead(previous, fail);
+  const nextReady = useFetchAhead(next, fail);
 
   // The photo shown and the one it crossfades from (none after a page: the swipe already moved it away).
   const shownKey = photo ? photoKey(photo) : null;
@@ -280,9 +294,13 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const portrait = (item: RestPhoto) => portraits.get(photoKey(item)) ?? item.portrait ?? false;
 
   const layers: Layer[] = [];
-  for (const item of [leaving, swiping ? previous : undefined, next, photo]) {
+  for (const item of [leaving, previousReady || swiping ? previous : undefined, nextReady || swiping ? next : undefined,
+    photo]) {
     if (item && !layers.some(layer => layer.key === photoKey(item))) layers.push({photo: item, key: photoKey(item)});
   }
+  // In a fixed order (z-index, set in paint, says which is on top): a page never moves a layer in the DOM, which
+  // would make WebKit build its layer and draw its picture again as the page lands.
+  layers.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   // Drawn straight to the DOM (no render per frame): the finger's offset and the crossfade's progress.
   const root = useRef<HTMLDivElement>(null);
@@ -379,7 +397,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       }
       settle.current?.finish();
       setHolding(true);
-      setSwiping(true);
+      // Both neighbours on the page already (the usual case): the drag mounts nothing.
+      if (!previousReady || !nextReady) setSwiping(true);
     },
     move: dx => {
       const width = widthOf();
