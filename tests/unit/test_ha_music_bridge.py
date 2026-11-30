@@ -168,6 +168,10 @@ SNAPSHOT = {
 
 @pytest.fixture
 def setup(monkeypatch):
+    # Every test starts without known song names, and the bridge's short re-reads do not wait.
+    monkeypatch.setattr(module, "_NAMES", {})
+    monkeypatch.setattr(module, "_NAME_WAIT", 0)
+
     def make(handlers=None, states=None):
         registry = Registry(
             [
@@ -759,3 +763,69 @@ async def test_a_tap_while_paused_whose_resume_fails_says_so_and_sends_nothing(s
     services = [service for service, _ in hass.calls]
     assert services.count("media_play") == 1
     assert "prepare_room_queue" not in services
+
+
+def _unnamed(value):
+    return {
+        **value,
+        "items": [
+            {**row, "name": "Nummer i køen", "artist": "", "metadata_known": False}
+            for row in value["items"]
+        ],
+    }
+
+
+async def test_a_song_without_a_name_has_no_title_never_the_placeholder(setup):
+    hass = setup(handlers={"get_room_queue_controls": _unnamed(queue_value())})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert [row["title"] for row in result["items"]] == ["", ""]
+    # Read again at most twice for the names, then answered as it is.
+    assert [service for service, _ in hass.calls].count(
+        "get_room_queue_controls"
+    ) == 1 + module._NAME_READS
+
+
+async def test_the_queue_is_read_again_until_its_first_rows_have_names(setup):
+    # Green check 30 Nov: the engine names the queue a moment after its first read; the wall shows the names at once.
+    reads = []
+
+    def controls(data):
+        reads.append(data)
+        return queue_value() if len(reads) > 1 else _unnamed(queue_value())
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert [row["title"] for row in result["items"]] == ["Holocene", "Re: Stacks"]
+    assert len(reads) == 2
+
+
+async def test_a_song_once_named_keeps_its_name_when_a_later_read_has_none(setup):
+    # The engine forgets its looked-up names after 30 s, and Spotify's Web API may be rate limited: the wall never
+    # loses a name it had (owner, 30 Nov 14:26: rows 2 to 21 »Nummer i køen«).
+    hass = setup()
+    assert [
+        r["title"] for r in (await module.music_queue(hass, "media_player.kokken"))["items"]
+    ] == [
+        "Holocene",
+        "Re: Stacks",
+    ]
+    later = setup(handlers={"get_room_queue_controls": _unnamed(queue_value())})
+    result = await module.music_queue(later, "media_player.kokken")
+    assert [r["title"] for r in result["items"]] == ["Holocene", "Re: Stacks"]
+    assert [r["artist"] for r in result["items"]] == ["Bon Iver", "Bon Iver"]
+    # Named at once: no extra reads.
+    assert [service for service, _ in later.calls].count("get_room_queue_controls") == 1
+
+
+async def test_a_single_songs_autoplay_is_waited_for_briefly_before_answering(setup):
+    reads = []
+    pending = {**queue_value(items=[], actions=()), "autoplay": {"kind": "pending"}}
+
+    def controls(data):
+        reads.append(data)
+        return pending if len(reads) == 1 else queue_value()
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result["status"] == "ready"
+    assert len(reads) == 2

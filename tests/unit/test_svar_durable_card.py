@@ -77,58 +77,6 @@ def said(history, session, *turns, start=1000.0):
         )
 
 
-def test_a_spoken_only_answer_is_a_plain_text_card_that_survives_a_restart(tmp_path):
-    path = tmp_path / "history.jsonl"
-    history = History(path)
-    said(history, "kitchen:1", ("in", "Hvad er klokken?"), ("out", "Den er kvart over tolv."))
-    store = VisualReceiptOwner()
-    store.bind_history(history)
-    item = store.history("kitchen", Room())["items"][0]
-    assert (item["family"], item["title"]) == ("concise", "Hvad er klokken?")
-    assert item["content"]["summary"] == "Den er kvart over tolv."
-    assert item["content"]["sources"][0]["label"] == "Samtale med PodVoice"
-    assert item["sessionId"] == "kitchen:1" and item["provenance"] == {"kind": "ai_explanation"}
-    restarted = VisualReceiptOwner()
-    restarted.bind_history(History(path))
-    assert restarted.history("kitchen", Room())["items"] == [item]
-
-
-def test_text_cards_are_newest_first_and_wait_for_the_open_turn(tmp_path):
-    history = History(tmp_path / "history.jsonl")
-    said(history, "kitchen:1", ("in", "Første?"), ("out", "Første svar."), start=1000)
-    said(history, "kitchen:2", ("in", "Anden?"), ("out", "Andet svar."), start=2000)
-    said(history, "kitchen:2", ("in", "Tredje?"), ("out", "Tredje svar"), start=2100)
-    store = VisualReceiptOwner()
-    store.bind_history(history)
-    talking = store.history("kitchen", Room("kitchen:2", active=True))
-    assert [i["title"] for i in talking["items"]] == ["Anden?", "Første?"]
-    ended = store.history("kitchen", Room("kitchen:2"))
-    assert [i["title"] for i in ended["items"]] == ["Tredje?", "Anden?", "Første?"]
-    assert ended["revision"] > talking["revision"]
-    assert ended["receiptIds"] == [i["receiptId"] for i in ended["items"]]
-
-
-def test_a_turn_with_a_saved_visual_card_keeps_the_card_not_a_text_copy(tmp_path):
-    import asyncio
-
-    from unit.test_podview_receipts import offer, selected_store
-
-    history = History(tmp_path / "history.jsonl")
-    store = selected_store()
-    store.bind_history(history)
-    owner = Room("session")
-
-    async def admit():
-        said(history, "session", ("in", "Hvornår blev Rundetårn bygget?"), start=0)
-        assert offer(store, owner=owner, session_id="session")
-        await store._selection
-        said(history, "session", ("out", "I 1642."), start=1)
-
-    asyncio.run(admit())
-    items = store.history("kitchen", owner)["items"]
-    assert [i["family"] for i in items] == ["fact-card"]
-
-
 async def test_one_failed_save_is_retried_by_the_next_answer_and_saving_recovers(tmp_path):
     from unit.test_answer_history57 import admit
     from unit.test_podview_receipts import selected_store

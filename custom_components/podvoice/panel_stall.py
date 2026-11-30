@@ -52,8 +52,11 @@ class PanelStallView(HomeAssistantView):
             return web.json_response({"logged": False, "throttled": True})
         self._last = now
         panel_ws.panel_health(hass).stall(report)
-        _LOGGER.warning(
-            "PodView wall %s: %s", report["kind"], json.dumps(report, ensure_ascii=False)
+        # A stall is a hang on the wall: a warning. A recovery or a session that ended without a clean exit (a closed
+        # browser tab looks the same as a killed app) is context: info, and on the sensor's history either way.
+        level = logging.WARNING if report["kind"] == "stall" else logging.INFO
+        _LOGGER.log(
+            level, "PodView wall %s: %s", report["kind"], json.dumps(report, ensure_ascii=False)
         )
         return web.json_response({"logged": True})
 

@@ -10,13 +10,13 @@ import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
 import {consumeDestination, SELECTED_IDLE_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
-  useSpeakers} from '../../lib/ha/podconnect';
+  QUEUE_REFRESH_MS, startMusic, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
 import {nextAnchor, nextSecondIn, positionAt} from './Music';
-import {QUEUE_FAILED_TEXT, QUEUE_GRACE_MS, QUEUE_LATER_TEXT, QUEUE_NONE_TEXT} from './music-queue';
+import {QUEUE_FAILED_TEXT, QUEUE_LATER_TEXT, QUEUE_NONE_TEXT, resetQueueNames} from './music-queue';
 import {resetLastStation} from './radio-now';
 
 let fake: FakeHass;
@@ -194,7 +194,10 @@ describe('Musik on the HA panel', () => {
       expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
       expect(musicView().querySelector('#queue')?.getAttribute('data-status')).toBe('ready');
       expect(view.getAllByRole('button', {name: /^Afspil \d/}).length).toBeGreaterThan(0);
-      expect(called('music_queue')).toHaveLength(2);
+      // Opening Afspiller reads the queue once more and refreshes it in place.
+      await waitFor(() => {
+        expect(called('music_queue')).toHaveLength(3);
+      });
     });
 
   it('Afspil på: a speaker tap moves the music there at once; HA’s rooms confirm it; nothing is inert after',
@@ -388,6 +391,62 @@ describe('Musik on the HA panel', () => {
     expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
     expect(called('media_play')).toHaveLength(0);
+  });
+
+  // Owner, 30 Nov: »tapping the media player doesn't show the queue«. A tap on the card that is not one of its
+  // controls opens Afspiller in every state: playing, paused, a start on its way, idle and another speaker's music.
+  it('a tap on the player card opens Afspiller in every state; its controls never do', async () => {
+    const user = userEvent.setup();
+    mount();
+    const card = () => screen.getAllByRole('article').find(node => node.closest('aside')) ?? null;
+    const openFrom = async (setup: () => void) => {
+      act(() => {
+        useNav.getState().home();
+        setup();
+      });
+      const article = card();
+      if (!article) throw new Error('no player card');
+      // The title shown now (a title on its way out may still fade beside it).
+      await user.click([...article.querySelectorAll('span.text-2xl')].at(-1) ?? article);
+      await waitFor(() => {
+        expect(useNav.getState().stack.at(-1)?.screen, article.getAttribute('aria-label') ?? '').toBe('music');
+      });
+    };
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {});
+    });
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'paused', {});
+    });
+    // A start on its way (the speaker does not answer yet).
+    fake.mode = 'silent';
+    act(() => {
+      startMusic('media_player.kokkenalrum', {uri: `spotify:track:${'3'.padStart(22, '0')}`, kind: 'music',
+        title: 'Flume', artist: 'Bon Iver', artwork: null}, 'find');
+    });
+    expect(card()?.getAttribute('data-player-state')).toBe('starting');
+    await openFrom(() => undefined);
+    fake.mode = 'confirm';
+    act(() => {
+      commands.store.setState({wishes: {}});
+      useSpeakers.setState({pending: null});
+    });
+    await openFrom(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+        media_content_id: undefined});
+      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+        media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
+    });
+    // A control on the card stays a control: the play key pauses and opens nothing.
+    act(() => {
+      useNav.getState().home();
+    });
+    const pauses = called('media_pause').length;
+    const shown = card();
+    if (!shown) throw new Error('no player card');
+    await user.click(within(shown).getByRole('button', {name: 'Pause'}));
+    expect(useNav.getState().stack.at(-1)?.screen).toBe('home');
+    expect(called('media_pause')).toHaveLength(pauses + 1);
   });
 
   it('another login here while your music plays elsewhere: shown, never controlled, and no move key', () => {
@@ -883,16 +942,27 @@ describe('the timeline counts every second and never steps back by itself', () =
     lastKnownPlayers.setState({models: {}});
     fakeSpeakerRooms.speakers = [];
   });
-  it('keeps the running clock through report jitter, takes a seek, a new track and a pause', () => {
+  it('keeps the running clock through report jitter, takes a seek and a new track', () => {
     const first = at(40, 0);
     expect(nextAnchor(null, first, 0)).toBe(first);
-    // Two seconds later a report says 41.4 s (read 0.6 s late): the clock keeps counting from its own anchor.
-    expect(nextAnchor(first, at(41.4, 2000), 2000)).toBe(first);
+    // Two seconds later a report says 41.4 s (read 0.6 s late): the clock keeps counting from where it was.
     expect(positionAt(nextAnchor(first, at(41.4, 2000), 2000), 3000)).toBe(43);
-    // A seek (far from the clock), a new track and a pause are new anchors.
+    // A seek (far from the clock) and a new track are the speaker's own anchors.
     expect(nextAnchor(first, at(10, 2000), 2000).position).toBe(10);
     expect(nextAnchor(first, {...at(1, 2000), key: 'b'}, 2000).key).toBe('b');
-    expect(nextAnchor(first, at(42, 2000, false), 2000).playing).toBe(false);
+  });
+
+  // Owner, 30 Nov: pause made the time jump back 3–5 s and play jumped it forward again.
+  it('pause and play never move the time: the count stops where the tap froze it and goes on from there', () => {
+    const playing = at(40, 0);
+    // The tap at 10 s froze the screen at 50 s; the speaker's pause report (a moment later, read a little early) says
+    // 48.5 s: the time stays at 50.
+    const paused = nextAnchor(playing, at(48.5, 12_000, false), 10_000);
+    expect(paused.playing).toBe(false);
+    expect(positionAt(paused, 60_000)).toBe(50);
+    // Play: the speaker reports playing from 49.2 s at 70 s: the count goes on from 50, never back.
+    const resumed = nextAnchor(paused, at(49.2, 70_000), 70_000);
+    expect(positionAt(resumed, 71_000)).toBe(51);
   });
   it('ticks on the track’s own seconds', () => {
     expect(nextSecondIn(41.25)).toBe(758);
@@ -948,107 +1018,121 @@ describe('the queue follows the room’s engine', () => {
     queryClient.clear();
   });
 
-  it('a read that has not got through while the song plays is loading, read again, and never »ikke bekræftet«',
-    async () => {
-      const user = userEvent.setup();
-      let reads = 0;
-      mount(own => {
-        const real = own.handlerOf('podvoice.music_queue');
-        own.handle('podvoice.music_queue', (data, entityId, returned) => {
-          reads += 1;
-          return reads <= 2 ? {response: {ok: true, status: 'unobserved', items: [], selectable: false}}
-            : real?.(data, entityId, returned);
-        });
-      });
-      const view = await openMusic(user);
-      await waitFor(() => {
-        expect(reads).toBeGreaterThan(0);
-      });
-      expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
-      expect(view.getByText('Henter køen…')).toBeTruthy();
-      expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
-      // Read again within seconds (2 s, then 5 s): the rows come.
-      expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/}, {timeout: 9000})).toBeTruthy();
-      expect(musicView().textContent).not.toMatch(/ikke bekræftet/);
-    }, 14_000);
-
-  it('a later read that does not get through never empties the rows the song already showed', async () => {
-    let reads = 0;
+  // The lead's queue spec (30 Nov): read when Afspiller opens, when the speaker's track changes, and once a minute
+  // while it is open; nothing else. A shown list stays until a newer list replaces it; a placeholder is never drawn.
+  it('first open with nothing known: quiet skeleton rows (no text), then the list', async () => {
+    let answer: (() => void) | null = null;
     mount(own => {
       const real = own.handlerOf('podvoice.music_queue');
-      own.handle('podvoice.music_queue', (data, entityId, returned) => {
-        reads += 1;
-        return reads === 1 ? real?.(data, entityId, returned)
-          : {response: {ok: true, status: 'unavailable', items: [], selectable: false}};
-      });
+      own.handle('podvoice.music_queue', (data, entityId, returned) => new Promise(resolve => {
+        answer = () => {
+          resolve(real?.(data, entityId, returned));
+        };
+      }));
     });
-    const user = userEvent.setup();
-    const view = await openMusic(user);
-    expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
+    act(() => {
+      useNav.getState().push('music');
+    });
     await waitFor(() => {
-      expect(reads).toBeGreaterThan(1);
-    }, {timeout: 12_000});
-    expect(view.getByRole('button', {name: /Afspil 3 · Skinny Love/})).toBeTruthy();
-    expect(view.queryByText('Henter køen…')).toBeNull();
-  }, 15_000);
-
-  it('a read that never gets through says so after the grace, and keeps reading', async () => {
-    vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
-      'clearInterval', 'Date']});
-    try {
-      let reads = 0;
-      mount(own => {
-        own.handle('podvoice.music_queue', () => {
-          reads += 1;
-          return {response: {ok: true, status: 'unavailable', items: [], selectable: false}};
-        });
-      });
-      act(() => {
-        useNav.getState().push('music');
-      });
-      for (let step = 0; step < 12; step += 1) {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(2000);
-        });
-      }
-      expect(document.querySelector("#queue-meta")?.textContent, String(reads)).toBe(QUEUE_FAILED_TEXT);
-      expect(QUEUE_GRACE_MS).toBeLessThan(24_000);
-      // Ever more calmly (2 s, 5 s, 15 s, then 30 s), never given up.
-      const before = reads;
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(31_000);
-      });
-      expect(reads).toBeGreaterThan(before);
-    } finally {
-      vi.useRealTimers();
-    }
+      expect(answer).not.toBeNull();
+    });
+    expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('#queue-meta')?.textContent).not.toMatch(/Henter|kunne ikke|svarer ikke/);
+    act(() => {
+      answer?.();
+    });
+    expect(await within(musicView()).findByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+    expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
   });
 
-  it('while Spotify rate limits and no queue comes, reads back off (2, 5, 15, 30 s) and the line stays calm',
+  it('a shown list never disappears: failed, Spotify-still-picking and empty answers for the same track keep it',
     async () => {
       vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
         'clearInterval', 'Date']});
       try {
-        const at: number[] = [];
+        const answers = [
+          {response: {ok: true, status: 'unavailable', items: [], selectable: false}},
+          {response: {ok: true, status: 'pending', items: [], selectable: false}},
+          {response: {ok: true, status: 'empty', items: [], selectable: false}},
+        ];
+        let reads = 0;
+        mount(own => {
+          const real = own.handlerOf('podvoice.music_queue');
+          own.handle('podvoice.music_queue', (data, entityId, returned) => {
+            reads += 1;
+            return reads <= 2 ? real?.(data, entityId, returned) : answers[(reads - 3) % answers.length];
+          });
+        });
+        act(() => {
+          useNav.getState().push('music');
+        });
+        const view = within(musicView());
+        expect(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+        const opened = reads;
+        // No reads in between: one calm refresh a minute, nothing on a timer of its own.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(QUEUE_REFRESH_MS - 1000);
+        });
+        expect(reads).toBe(opened);
+        for (let minute = 0; minute < 4; minute += 1) {
+          // Someone stands at the wall (Ro waits for three quiet minutes).
+          document.dispatchEvent(new Event('pointerdown'));
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(QUEUE_REFRESH_MS);
+          });
+          expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+          expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
+        }
+        expect(reads).toBeGreaterThan(opened + 2);
+        expect(reads).toBeLessThanOrEqual(opened + 5);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+  it('a song without a name is not drawn; the named rows are', async () => {
+    resetQueueNames();
+    mount(own => {
+      const real = own.handlerOf('podvoice.music_queue');
+      own.handle('podvoice.music_queue', (data, entityId, returned) => {
+        const answer = real?.(data, entityId, returned) as {response: {items: {title: string}[]}};
+        const items = answer.response.items.map((item, index) => (index === 0 ? {...item, title: '', artist: ''} : item));
+        return {response: {...answer.response, items}};
+      });
+    });
+    act(() => {
+      useNav.getState().push('music');
+    });
+    const view = within(musicView());
+    expect(await view.findByRole('button', {name: /Skinny Love/})).toBeTruthy();
+    expect(view.queryByRole('button', {name: /Re: Stacks/})).toBeNull();
+    expect(musicView().textContent).not.toMatch(/Nummer i køen/);
+  });
+
+  it('while Spotify rate limits and no queue comes, the line is calm, and it is read again only a minute later',
+    async () => {
+      vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+        'clearInterval', 'Date']});
+      try {
+        let reads = 0;
         mount(own => {
           own.handle('podvoice.music_queue', () => {
-            at.push(Date.now());
+            reads += 1;
             return {response: {ok: true, status: 'unobserved', items: [], selectable: false, wait: 'rate_limited'}};
           });
         });
         act(() => {
           useNav.getState().push('music');
         });
-        for (let step = 0; step < 70; step += 1) {
-          await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-          });
-        }
-        const gaps = at.slice(1).map((time, index) => Math.round((time - (at[index] ?? 0)) / 1000));
-        expect(gaps.slice(0, 4)).toEqual([2, 5, 15, 30]);
-        // »Køen kommer om lidt«, never the failure line or the red error state.
-        expect(document.querySelector('#queue-meta')?.textContent).toBe(QUEUE_LATER_TEXT);
+        await waitFor(() => {
+          expect(document.querySelector('#queue-meta')?.textContent).toBe(QUEUE_LATER_TEXT);
+        });
         expect(document.querySelector('#queue')?.getAttribute('data-status')).not.toBe('error');
+        const before = reads;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(30_000);
+        });
+        expect(reads).toBe(before);
       } finally {
         vi.useRealTimers();
       }
@@ -1086,9 +1170,9 @@ describe('the queue follows the room’s engine', () => {
         expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
         expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
       }
-      await waitFor(() => {
-        expect(called('music_queue').length).toBeGreaterThanOrEqual(3);
-      });
+      // A pause or a resume is not a new track or queue: nothing is read for it.
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(called('music_queue')).toHaveLength(2);
       expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
       // Measured open → rows (the tap and the render): well inside the Green check's 1 s.
       console.info(`queue open→rows ${opened.toFixed(0)} ms`);
@@ -1152,13 +1236,12 @@ describe('the queue follows the room’s engine', () => {
       const real = own.handlerOf('podvoice.music_queue');
       own.handle('podvoice.music_queue', (data, entityId, returned) => {
         const answer = real?.(data, entityId, returned) as {response: {items: {title: string}[]}};
-        const items = answer.response.items.map(item => ({...item, title: 'Nummer i køen', artist: ''}));
-        return {response: {...answer.response, items}};
+        return answer;
       });
       own.handle('podvoice.music_queue_play', () => ({response: {ok: true, outcome: 'accepted'}}));
     });
     const view = await openMusic(user);
-    const row = (await view.findAllByRole('button', {name: /^Afspil 2 · Nummer i køen/}))[0];
+    const row = (await view.findAllByRole('button', {name: /^Afspil 2 · Re: Stacks/}))[0];
     if (!row) throw new Error('no row 2');
     const labels: string[] = [];
     const watch = new MutationObserver(() => {

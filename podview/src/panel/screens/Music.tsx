@@ -132,20 +132,28 @@ export interface Anchor {
   since: number;
   playing: boolean;
 }
-export function nextAnchor(previous: Anchor | null, report: Anchor, now: number): Anchor {
-  if (!previous?.playing || previous.key !== report.key || !report.playing) return report;
-  const counted = previous.position + Math.max(0, now - previous.since) / 1000;
-  const reported = report.position + Math.max(0, now - report.since) / 1000;
-  return Math.abs(reported - counted) < JITTER_S ? previous : report;
+export function nextAnchor(previous: Anchor | null, report: Anchor, shownAt: number): Anchor {
+  if (previous?.key !== report.key) return report;
+  // The speaker's report is true at report.since. Where the screen stood then: counting on while both say playing; at
+  // a pause or a resume, the count the screen showed when the tap stopped it (shownAt). Within report jitter of the
+  // speaker's clock the count goes on from there, so a tap on pause or play never moves the time back or forth. A
+  // real jump (a seek, a new song) is the speaker's own anchor.
+  const counted = positionAt(previous, previous.playing && report.playing ? report.since : shownAt);
+  if (Math.abs(report.position - counted) < JITTER_S) return {...report, position: counted};
+  return report;
 }
 export const positionAt = (anchor: Anchor, now: number) =>
   anchor.position + (anchor.playing ? Math.max(0, now - anchor.since) / 1000 : 0);
 // The wait until the shown second changes (a few ms after it, so the floor lands on the new second).
 export const nextSecondIn = (position: number) => 1000 - Math.floor((position * 1000) % 1000) + 8;
 
-function useProgress(entity: HassEntityState | null, playing: boolean) {
+// The time line is the speaker's clock (HA's media_position rule: the position at media_position_updated_at, counting
+// on while the speaker plays). A tap only stops or starts the shown count; the speaker's own report decides where the
+// clock is, so pause and play never make the time jump (owner, 30 Nov).
+function useProgress(entity: HassEntityState | null, shownPlaying: boolean) {
   const [now, setNow] = useState(() => Date.now());
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const playing = enginePlaying(entity?.state);
   const a = entity?.attributes;
   const duration = typeof a?.media_duration === 'number' && a.media_duration > 0 ? a.media_duration : null;
   const position = typeof a?.media_position === 'number' ? a.media_position : null;
@@ -163,16 +171,18 @@ function useProgress(entity: HassEntityState | null, playing: boolean) {
     setAnchor(nextAnchor(anchor, report, now));
   }
   const shown = anchor?.key === key ? anchor : report;
+  // While a pause is on its way the count stands still where it is (now is not advanced); once the speaker says it
+  // paused, its own position is within jitter of that and nothing moves.
   const at = shown && duration !== null ? Math.max(0, Math.min(duration, positionAt(shown, now))) : null;
   useEffect(() => {
-    if (!playing || at === null) return;
+    if (!shownPlaying || !playing || at === null) return;
     const handle = setTimeout(() => {
       setNow(Date.now());
     }, nextSecondIn(at));
     return () => {
       clearTimeout(handle);
     };
-  }, [playing, at]);
+  }, [shownPlaying, playing, at]);
   if (duration === null || at === null) return null;
   return {position: clock(at), duration: clock(duration), fraction: at / duration, at, total: duration};
 }
@@ -441,8 +451,14 @@ export function RoomPlayer() {
           data-player-state="starting"
           title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
           // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
-          pending playing={false} busy onToggle={null}
-          volume={transportProps(pendingStart.to, target, !target.lastKnown).volume ?? null} />
+          // Nothing locks while it starts: the speaker's own transport stays (last tap wins), with the busy mark.
+          {...transportProps(pendingStart.to, target, !target.lastKnown)}
+          // The old song's timeline is not the new song's: it stays in place, empty, until the speaker plays it.
+          pending busy progress={null} seek={null}
+          onCover={() => {
+            push('music');
+          }}
+          />
         {sheet}
       </>
     );

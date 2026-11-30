@@ -2,6 +2,18 @@
 
 - PodView, Ro: Når man stryger op fra Ro, lander Hjem uden det lille hak til sidst. Hjem er fuld størrelse, mens Ro stadig er på vej væk, i stedet for at krybe de sidste brøkdele af en pixel og så hoppe på plads. Billederne på Ro stryges til siden uden at hakke: begge nabobilleder er hentet og afkodet, før fingeren kommer, så et swipe ikke henter, afkoder eller tegner noget undervejs (højst tre billeder i hukommelsen).
 
+## 2.1.86
+
+- PodView, køen (Afspiller):
+  - Sangene i køen har deres navne, og en sang uden kendt navn vises ikke (aldrig »Nummer i køen«). Navnene huskes pr. sang, så en sang kun slås op én gang.
+  - En kø, der er vist, bliver stående, til en nyere kø afløser den. Den forsvinder ikke længere efter et halvt minut og kommer igen.
+  - Køen læses, når Afspiller åbnes (en gemt kø vises med det samme), når sangen skifter, og én gang i minuttet, mens Afspiller er åben. Intet andet.
+  - Et tryk i køen låser ikke afspillerens knapper, og knapperne skifter ikke navn undervejs.
+  - Et tryk på afspillerkortet uden for knapperne åbner Afspiller.
+- PodView, tidslinjen: pause og afspil flytter ikke længere tiden. Den står stille, hvor den var, og tæller videre derfra. Tiden følger højttalerens eget ur, ikke trykket.
+- Svar viser igen kun de visuelle svar, som PodVoices kortmodel laver oven på svaret fra samtalen, fx stillingen i en kamp. Tekstkortene fra 2.1.82, der lavede det oplæste svar om til et kort, er fjernet: de lagde sig over de visuelle svar. Et svar-kort bliver stadig gemt og forsvinder ikke ved en genstart.
+- PodView (integrationen PodVoice 0.1.73), vægskærmens sorte boks: kun en rigtig frysning (panelet står stille i mere end 5 sekunder) skrives som advarsel i Home Assistants log. At panelet kom igen, eller at sidste session sluttede uden en pæn afslutning, skrives som info. En lukket browserfane ser nemlig ud som en lukket app. Alle tre står stadig som »last_stall« på »PodView væg online«.
+
 ## 2.1.85
 
 - Samlet udgivelse af 2.1.81, 2.1.82 og 2.1.84 (se nedenfor). Integrationen er PodVoice 0.1.72.
