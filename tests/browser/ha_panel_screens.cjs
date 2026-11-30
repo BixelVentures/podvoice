@@ -445,11 +445,11 @@ async function compare(page, actual, expected) {
       window.fakeHass.patch('sensor.podvoice_voice_phase', 'rest', {rooms: {kokken: 'rest'}});
       window.addonAnswers.forms = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.getByRole('button', {name: / · El Clásico · /}).waitFor());
+    }, () => answers.getByRole('button', {name: /^El Clásico · /}).waitFor());
     for (const [name, title] of [['resultat', 'El Clásico'], ['billede', 'En pause ved vandet'],
       ['diagram', 'Gear ændrer'], ['trin', 'Fold et papirfly'], ['tjekliste', 'Klar til at lave et kort'],
       ['tekst', 'Skal jeg tage en jakke med']]) {
-      await answers.getByRole('button', {name: new RegExp(` · ${title}`)}).tap();
+      await answers.getByRole('button', {name: new RegExp(`^${title}`)}).tap();
       await answers.locator('[data-answer-card]').filter({hasText: title}).waitFor();
       await shoot(`svar-${name}`);
     }

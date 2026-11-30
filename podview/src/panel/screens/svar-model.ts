@@ -29,6 +29,25 @@ export function svarThreads(answers: readonly Answer[]): SvarThread[] {
   }).sort((a, b) => b.observedAt - a.observedAt);
 }
 
+/** A conversation's name in »Tidligere svar«: its first answer's own title (what was asked), else its summary. */
+export function svarThreadTitle(thread: SvarThread): string {
+  return (thread.main.title ?? '').trim() || (thread.main.content?.summary ?? '').trim();
+}
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+/** A row's time: »I dag 14.05« today, »I går« yesterday, else the date (»12. nov.«, with the year when not this
+ *  year's). From the answer's own time; nothing when it has none. */
+export function svarRowTime(seconds: number, now = new Date()): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const at = new Date(seconds * 1000);
+  if (sameDay(at, now)) return `I dag ${svarClock(seconds)}`;
+  if (sameDay(at, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return 'I går';
+  return at.toLocaleDateString('da-DK', {day: 'numeric', month: 'short',
+    ...(at.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'})});
+}
+
 /** The thread an answer belongs to (a row, a live answer, a follow-up). */
 export const threadOf = (threads: readonly SvarThread[], id: string | null | undefined) =>
   threads.find(thread => thread.id === id || thread.followUps.some(item => item.id === id)) ?? null;

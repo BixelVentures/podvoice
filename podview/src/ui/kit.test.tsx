@@ -189,9 +189,9 @@ describe('the kit', () => {
           <SvarScore home={{name: 'Atlético', tag: 'ATM', score: 1}} away={{name: 'Barcelona', tag: 'FCB', score: 2}} />
         </SvarCard>
         <SvarCard icon="rain" kind="Vejr" time="11.32" title="" building />
-        <SvarToday title="I dag" newer="1 nyt svar" onNewer={newer}>
-          <SvarMini id="a" icon="info" kind="Fakta" time="08.30" title="Ja" question="Skal vi gå en tur?" current
-            onPress={open} />
+        <SvarToday title="Tidligere svar" newer="1 nyt svar" onNewer={newer}>
+          <SvarMini id="a" time="I dag 08.30" title="Skal vi gå en tur?" count={3} current onPress={open} />
+          <SvarMini id="b" time="I går" title="Hvad er klokken i Tokyo?" current={false} onPress={open} />
         </SvarToday>
       </div>,
     );
@@ -200,7 +200,12 @@ describe('the kit', () => {
     expect(within(card).getByRole('group', {name: 'Atlético 1, Barcelona 2'})).toBeTruthy();
     expect(card.querySelector('[data-follow-up]')?.textContent).toContain('Assist: Pedri');
     expect(screen.getByRole('status', {name: 'Svaret bygges'})).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', {name: 'Fakta · Ja · 08.30'}));
+    // A row is one line: the title, »· 3« only for a conversation of several answers, and the time.
+    const row = screen.getByRole('button', {name: 'Skal vi gå en tur? · 3 svar · I dag 08.30'});
+    expect(row.textContent).toBe('Skal vi gå en tur?· 3I dag 08.30');
+    expect(screen.getByRole('button', {name: 'Hvad er klokken i Tokyo? · I går'}).textContent)
+      .toBe('Hvad er klokken i Tokyo?I går');
+    await userEvent.click(row);
     await userEvent.click(screen.getByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'}));
     expect([open.mock.calls.length, newer.mock.calls.length]).toEqual([1, 1]);
   });
