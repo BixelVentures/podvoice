@@ -1232,6 +1232,38 @@ async def _recipes(request: web.Request) -> web.Response:
     return web.json_response({"recipes": recipes}, headers={"Cache-Control": "no-store"})
 
 
+async def _recipe_delete(request: web.Request) -> web.Response:
+    """The PodVoice integration on loopback only: delete one recipe from the catalog (Opskrift's »Slet opskrift«).
+
+    custom_components/podvoice/recipes_bridge.py relays it as podvoice.recipe_delete for an active, signed-in Home
+    Assistant user; the body names the recipe by its source link, as GET /view/api/recipes shows it. Nothing but a
+    closed outcome is logged (recipe_event).
+    """
+    denied = await _guard(request)
+    if denied is not None:
+        return denied
+    if not _loopback(request.remote) or "X-Remote-User-Id" in request.headers:
+        return _error("recipes_denied", 403)
+    store = request.app[BRIDGE].recipe_submissions
+    if store is None:
+        return _error("recipes_unavailable", 503)
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error("invalid_request", 400)
+    if not isinstance(body, dict) or set(body) != {"url"}:
+        return _error("invalid_request", 400)
+    try:
+        deleted = await asyncio.to_thread(store.delete, body["url"])
+    except ValueError:
+        return _error("invalid_request", 400)
+    except OSError:
+        return _error("recipes_unavailable", 503)
+    if not deleted:
+        return _error("recipe_not_found", 404)
+    return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 def _published_recipes(path: Path | None) -> list[dict]:
     # Read the existing catalog owner's format. An absent file uses the bundled
     # reviewed seed. An invalid provisioned catalog fails closed.
@@ -1644,6 +1676,7 @@ def mount(
             web.post("/internal/recipes/submissions", _phone_recipes),
             web.get("/internal/recipes/status", _phone_recipes, allow_head=False),
             web.get("/view/api/recipes", _recipes),
+            web.post("/view/api/recipes/delete", _recipe_delete),
             web.get("/view/api/recipe-uploads", _recipe_uploads, allow_head=False),
             web.post("/view/api/find-music/picks", find_music_picks_http),
             web.get("/view/api/answers", _answers),

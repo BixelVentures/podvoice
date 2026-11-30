@@ -261,6 +261,9 @@ async function compare(page, actual, expected) {
     await panel.locator('[data-screen=weather]').getByLabel(/^AI-råd baseret på vejrudsigten: /).waitFor();
     assert.deepEqual(await page.evaluate(() => window.fakeHass.calls.filter(call => call.service === 'weather_advice')
       .map(call => call.data)), [{start: true}]);
+    // At the top, the hairline under the topbar is not there (owner, 30 Nov: only while content scrolls under it).
+    assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('[data-scroll-divider]')).opacity),
+      '0', 'no hairline while the screen is at its top');
     await shoot('vejr');
     // The rest of Vejr under the fold: »De næste dage« and the source.
     await frame.evaluate(() => {
@@ -272,23 +275,28 @@ async function compare(page, actual, expected) {
         }
       }
     });
+    await sleep(300);
     await shoot('vejr-dage');
-    // D and E (owner, 29 Nov): while scrolled, the hairline lies exactly on the topbar's foot and spans the content
-    // column; the screen's scroll indicator runs in its own lane right of the content, never over a card.
+    // D and E (owner, 30 Nov): while scrolled, the shell's one hairline lies exactly on the topbar's foot and runs the
+    // stage's full width (edge to edge, over the player column); the screen's scroll indicator runs in its own lane
+    // right of the content, never over a card.
     const lines = await frame.evaluate(() => {
       const bar = document.querySelector('nav[aria-label="Visning"]').getBoundingClientRect();
       const screen = document.querySelector('[data-screen=weather]');
-      const divider = screen.querySelector('[data-scroll-divider]');
+      const dividers = document.querySelectorAll('[data-scroll-divider]');
+      const divider = dividers[0];
       const line = divider.getBoundingClientRect();
+      const stage = document.body.getBoundingClientRect();
       const content = document.querySelector('#weather-view').getBoundingClientRect();
-      return {barFoot: bar.bottom, top: line.top, left: line.left, right: line.right, shown: getComputedStyle(divider)
-        .opacity, contentLeft: content.left, contentRight: content.right,
-      lane: screen.getBoundingClientRect().right - content.right};
+      return {count: dividers.length, barFoot: bar.bottom, top: line.top, left: line.left, right: line.right,
+        shown: getComputedStyle(divider).opacity, stageLeft: stage.left, stageRight: stage.right,
+        lane: screen.getBoundingClientRect().right - content.right};
     });
+    assert.equal(lines.count, 1, 'one hairline for every screen');
     assert.equal(Math.round(lines.top), Math.round(lines.barFoot), 'the hairline lies on the topbar\'s foot');
     assert.equal(lines.shown, '1', 'the hairline shows while the screen is scrolled');
     assert.deepEqual([Math.round(lines.left), Math.round(lines.right)],
-      [Math.round(lines.contentLeft), Math.round(lines.contentRight)], 'the hairline spans the content column');
+      [Math.round(lines.stageLeft), Math.round(lines.stageRight)], 'the hairline spans the stage edge to edge');
     assert(lines.lane >= 12, `the scroll indicator has its own lane beside the content (${lines.lane} px)`);
     await back();
     // Timer: the draft, the full-screen alarm, the page's own done state, and running again (»Start igen«; the
@@ -527,6 +535,21 @@ async function compare(page, actual, expected) {
     const recipeView = panel.locator('[data-screen=recipe]');
     await recipeView.getByRole('button', {name: 'Start opskrift'}).waitFor();
     await shoot('opskrift');
+    // »Slet opskrift« (owner, 30 Nov): a quiet key at the very bottom of the page, and the kit's confirmation.
+    await recipeView.getByRole('button', {name: 'Slet opskrift'}).scrollIntoViewIfNeeded();
+    await sleep(300);
+    await shoot('opskrift-bund');
+    await recipeView.getByRole('button', {name: 'Slet opskrift'}).tap();
+    const deleteAsk = panel.getByRole('alertdialog', {name: 'Slet "Burgerboller"?'});
+    await deleteAsk.waitFor();
+    await sleep(400);
+    await shoot('opskrift-slet');
+    await deleteAsk.getByRole('button', {name: 'Annuller'}).tap();
+    await deleteAsk.waitFor({state: 'detached'});
+    await frame.evaluate(() => {
+      document.querySelector('[data-screen=recipe]').scrollTop = 0;
+    });
+    await sleep(300);
     await recipeView.getByRole('button', {name: 'Markér trin 1 færdigt'}).tap();
     await recipeView.getByRole('button', {name: '350 ml koldt vand'}).tap();
     await recipeView.getByRole('button', {name: 'Start timer på 30 min'}).waitFor();

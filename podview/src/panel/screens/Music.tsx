@@ -62,7 +62,7 @@ export function useShownPlayer(entity: HassEntityState | null, entityId: string)
 export const hero = tv({
   base: [
     'flex min-w-0 flex-col gap-pv-s3 rounded-pv-l bg-pv-surface p-pv-s4 text-pv-ink',
-    'shadow-[inset_0_0_0_1px_var(--color-pv-line),var(--shadow-pv)]',
+    'shadow-[inset_0_0_0_1px_var(--color-pv-line)]',
   ],
   variants: {
     compact: {true: 'min-h-[200px] items-start justify-center', false: ''},

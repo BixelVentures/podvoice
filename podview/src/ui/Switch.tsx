@@ -43,7 +43,7 @@ export function SwitchMark({on, dim = false, className}: {on: boolean; dim?: boo
         on && !dim ? 'bg-pv-ink' : 'bg-pv-ink/16')}>
         {/* The knob travels on the quick spring (canvas .25 s); first paint stands where it is. */}
         <motion.i className="absolute top-[3px] left-[3px] block size-7 rounded-full bg-pv-surface
-          shadow-[0_1px_3px_rgba(0,0,0,.25)]" initial={false} animate={{x: on ? 22 : 0}}
+          shadow-pv-lift" initial={false} animate={{x: on ? 22 : 0}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.quick} />
       </span>
     </span>

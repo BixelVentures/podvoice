@@ -11,6 +11,10 @@ recipe and its ticked steps) in the wall's own browser, as the old wall page did
 whether an iPhone posted with an older one, and the address the shortcut posts to (this Home Assistant's own URL,
 external first). The upload code goes to Home Assistant administrators only, as the old wall showed it; it is never
 logged.
+
+``podvoice.recipe_delete`` deletes one recipe from the add-on's catalog (``POST /view/api/recipes/delete``, Opskrift's
+»Slet opskrift« after the panel's confirmation), named by its source link as the catalog shows it. Only an active,
+signed-in Home Assistant user may delete; it is sent once and never retried, and nothing but a closed code is logged.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ADDON_RECIPES = "http://127.0.0.1:8098/view/api/recipes"
 ADDON_UPLOADS = "http://127.0.0.1:8098/view/api/recipe-uploads"
+ADDON_DELETE = "http://127.0.0.1:8098/view/api/recipes/delete"
 SUBMISSIONS_PATH = "/api/podvoice/recipe-submissions"
 MAX_UPLOADS = 20
 # 20 rows of a link, a title and a message each, plus the shortcut facts.
@@ -42,8 +47,13 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_RECIPES = 500
 # The add-on's own refusals that mean something to the panel; anything else is a plain refusal.
 ADDON_ERRORS = {"recipes_unavailable"}
+# A delete's own outcomes the panel can say something about.
+DELETE_ERRORS = {"recipes_unavailable", "recipe_not_found"}
 
 RECIPES_SCHEMA = vol.Schema({}, extra=vol.PREVENT_EXTRA)
+DELETE_SCHEMA = vol.Schema(
+    {vol.Required("url"): vol.All(str, vol.Length(min=1, max=2048))}, extra=vol.PREVENT_EXTRA
+)
 
 
 def _failure(error: str) -> dict[str, Any]:
@@ -85,6 +95,31 @@ async def read_recipes(hass: HomeAssistant) -> dict[str, Any]:
     ):
         return _failure("unreadable")
     return {"ok": True, "recipes": recipes}
+
+
+async def delete_recipe(hass: HomeAssistant, url: str) -> dict[str, Any]:
+    """One delete of a recipe in the add-on's catalog; never raises, never retries."""
+    session = async_get_clientsession(hass)
+    try:
+        async with session.post(
+            ADDON_DELETE,
+            json={"url": url},
+            headers={"X-PodView-Request": "1"},
+            allow_redirects=False,
+            timeout=ClientTimeout(total=TIMEOUT_S),
+        ) as response:
+            if response.content_type != "application/json":
+                return _failure("addon_unavailable")
+            payload = json.loads(await response.content.read(4096))
+            status = response.status
+    except (ClientError, TimeoutError, ValueError):
+        return _failure("addon_unavailable")
+    if status == 200 and payload == {"ok": True}:
+        return {"ok": True}
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if error in DELETE_ERRORS:
+        return _failure(error)
+    return _failure("addon_unavailable" if status >= 500 else "addon_refused")
 
 
 def _upload_row(value: object) -> dict[str, Any] | None:
@@ -156,7 +191,7 @@ async def read_uploads(hass: HomeAssistant, *, admin: bool) -> dict[str, Any]:
 
 
 async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[str]:
-    """Register this module's service; return its name so unload removes it."""
+    """Register this module's services; return their names so unload removes them."""
 
     async def recipes_snapshot(call: ServiceCall) -> ServiceResponse:
         user_id = call.context.user_id
@@ -187,6 +222,18 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         schema=RECIPES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+
+    async def recipe_delete(call: ServiceCall) -> ServiceResponse:
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        if user is None or not user.is_active:
+            raise Unauthorized(context=call.context)
+        result = await delete_recipe(hass, call.data["url"])
+        if not result["ok"]:
+            # The code only; never the recipe or its link.
+            _LOGGER.debug("PodVoice recipe delete failed: %s", result["error"])
+        return result
+
     hass.services.async_register(
         DOMAIN,
         "recipe_uploads",
@@ -194,4 +241,11 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         schema=RECIPES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
-    return ["recipes_snapshot", "recipe_uploads"]
+    hass.services.async_register(
+        DOMAIN,
+        "recipe_delete",
+        recipe_delete,
+        schema=DELETE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    return ["recipes_snapshot", "recipe_uploads", "recipe_delete"]

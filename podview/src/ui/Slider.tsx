@@ -199,7 +199,7 @@ function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format
         <motion.span className={cx('absolute top-[18px] left-0 h-2 rounded-[4px]', TONE[tone])}
           style={{width}} hidden={!known} />
         <motion.span aria-hidden="true" hidden={!known}
-          className="absolute rounded-full bg-pv-surface shadow-[0_2px_8px_rgba(23,23,26,.3)]"
+          className="absolute rounded-full bg-pv-surface shadow-pv-lift"
           style={{left, top: 22 - knob / 2, width: knob, height: knob}} />
         <SliderThumb
           className={cx('top-1/2 rounded-full outline-none data-[focus-visible]:outline-2',

@@ -1,3 +1,10 @@
+## 2.1.93
+
+- PodView, skift: Ingen overgang skærer længere. Robottens »Mere« folder sig ud og ind, så det under den glider med i stedet for at hoppe; menuen fra den faste linje vokser frem fra sin knap. En besked, der kommer, går eller skiftes ud, åbner og lukker blødt og skifter med en overtoning på samme sted. Katalog og Udforsk i Opskrifter toner over i hinanden uden et hårdt klip, og »Katalog«-knappen forsvinder med sin egen bevægelse. En opfølgning eller besked i et svarkort får kortet til at vokse blødt. Et Ro-kort åbner sin skærm i én bevægelse (kun Ro toner væk), og en widget, der kommer tilbage på Hjem, toner ind i stedet for at poppe frem. Skærmskift lander uden det sidste lille trin. Integrationen er PodVoice 0.1.80.
+- PodView, skygger: Hele skærmen bruger nu præcis tre skygger: løft (omslag, logoer, knopper), svæv (den faste linje og menuen) og overlag (dialoger, ark og Ro's kort). Alle egne skygger er væk; et omslag, der ikke er hentet endnu, og afspillerens pladsholder ligger fladt uden grå glorie, og »Nyere svar«-knappen kaster ingen skygge over teksten. Striben over topbaren har ikke længere en anden grå end baren.
+- PodView, linjen under topbaren: Når indholdet ruller ind under topbaren, kommer én tynd linje, der går i hele skærmens bredde fra kant til kant, og den toner ind og ud. Den gælder alle skærme.
+- PodView, Opskrift: Nederst på en opskrift er der nu en stille »Slet opskrift«. Den spørger først (»Slet "<navn>"? Den kan ikke gendannes.« · Annuller / Slet); derefter slettes opskriften i PodVoice, siden går tilbage til Opskrifter, og listen er uden den. Fejler sletningen, eller er udfaldet uvist, står det på siden, og intet sendes igen af sig selv. Ny tjeneste i integrationen: podvoice.recipe_delete.
+
 ## 2.1.92
 
 - Samlet udgivelse af robotten, det ens UI-kit og bevægelserne (begge var tænkt som 2.1.91). Integrationen er PodVoice 0.1.79.

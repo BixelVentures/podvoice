@@ -46,6 +46,7 @@ def recipe_event(
         "recovery",
         "catalog_persist",
         "catalog_read",
+        "catalog_delete",
     }
     outcomes = {
         "received",
@@ -58,6 +59,7 @@ def recipe_event(
         "observed",
         "duplicate",
         "replied",
+        "deleted",
     }
     reasons = {
         "none",
@@ -447,6 +449,47 @@ class RecipeSubmissions:
                 }
                 self._write(state)
             return _receipt(state["submissions"][recipe_id])
+
+    def delete(self, url: object) -> bool:
+        """Remove one published recipe (the panel's »Slet opskrift«), named by its source link as the catalog shows it.
+
+        Its upload receipt and the links that pointed to it go with it, so sharing that link again is a new upload; a
+        bundled recipe stays deleted (the catalog is seeded once). False when the catalog holds no such recipe.
+        """
+        wanted = _source_url(url)
+        with self._lock:
+            state = self._read()
+            recipe_id = None
+            for key, recipe in state["recipes"].items():
+                try:
+                    stored = _source_url(recipe["source"]["url"])
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if stored == wanted:
+                    recipe_id = key
+                    break
+            if recipe_id is None:
+                return False
+            del state["recipes"][recipe_id]
+            state["submissions"].pop(recipe_id, None)
+            aliases = state.get("aliases")
+            if isinstance(aliases, dict):
+                state["aliases"] = {
+                    key: value for key, value in aliases.items() if value != recipe_id
+                }
+            self._write(state)
+            try:
+                catalog = recipe_catalog_reference(list(state["recipes"].values()))
+            except (TypeError, ValueError, KeyError):
+                catalog = "unavailable"
+            recipe_event(
+                "catalog_delete",
+                "deleted",
+                recipe_id=recipe_id,
+                catalog=catalog,
+                count=len(state["recipes"]),
+            )
+        return True
 
     def receipt(self, recipe_id: object) -> dict:
         if not isinstance(recipe_id, str) or not re.fullmatch(r"[a-f0-9]{64}", recipe_id):

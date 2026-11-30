@@ -19,7 +19,7 @@ import {currentScreen, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack} from './stack';
+import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
@@ -129,8 +129,8 @@ function TopBar() {
   return (
     <>
     <Topbar
-      // The bar runs under the status bar (its shadow paints the 40 px above it).
-      className="relative z-[3] -mx-6 mt-4 shrink-0 shadow-[0_-40px_0_0_var(--color-pv-topbar)]"
+      // The bar and the strip over it (the status bar's) are the page's one colour: nothing is painted there.
+      className="relative z-[3] -mx-6 mt-4 shrink-0"
       heading={title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}`}
       direction={direction}
@@ -204,11 +204,25 @@ function PlayerColumn({children}: {children: ReactNode}) {
       aria-hidden={shown ? undefined : true}
       initial={false}
       animate={shown ? {opacity: 1, x: 0} : {opacity: 0, x: reduced ? 0 : 24}}
-      transition={reduced ? TRANSITION.reduced : TRANSITION.nav}
+      transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
       {children}
     </motion.aside>
+  );
+}
+
+// The hairline under the topbar (owner, 30 Nov: iOS's navigation bar): one for every screen, the stage's full width
+// (edge to edge over the gutters and the player column), shown only while the shown screen's content is scrolled
+// under the bar, fading in and out on the tap token. It lies exactly on the bar's foot, where the screens' scrollers
+// start; it never moves and takes no tap.
+function ScrollHairline() {
+  const screen = useNav(currentScreen);
+  const scrolled = useScrolled(state => !!state.screens[screen]);
+  return (
+    <i aria-hidden="true" data-scroll-divider="" data-shown={scrolled ? 'true' : undefined}
+      className={cx('pointer-events-none absolute -inset-x-6 top-0 z-[4] block h-px bg-pv-ink/10',
+        'transition-opacity duration-(--duration-pv-tap) ease-pv-out', scrolled ? 'opacity-100' : 'opacity-0')} />
   );
 }
 
@@ -374,6 +388,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
               );
             }}
           />
+          <ScrollHairline />
           <PlayerColumn>
             <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
               <RoomPlayer />

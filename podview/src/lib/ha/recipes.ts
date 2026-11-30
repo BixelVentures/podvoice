@@ -5,6 +5,7 @@
 // left out, never guessed. The cooking session (the active recipe, ticked steps) is the wall's own
 // (screens/recipe/session.ts).
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
+import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {haKeys, serviceResponse} from './transport';
 
@@ -72,6 +73,30 @@ export function useRecipes(generation: number) {
       return result.value.ok ? {ok: true, recipes: readRecipes(result.value.recipes)} : result.value;
     },
   });
+}
+
+// »Slet opskrift« (Opskrift, after the kit's confirmation): one delete through our integration
+// (podvoice.recipe_delete), the recipe named by its source link. Sent once, never again by itself; an unknown outcome
+// is said as such. Once the add-on has deleted it, the catalog on screen leaves it out at once (every generation's
+// read), and the next read confirms it.
+const deleteSchema = z.union([
+  z.looseObject({ok: z.literal(true)}),
+  z.looseObject({ok: z.literal(false), error: z.string().max(80)}),
+]);
+
+export type RecipeDeleted = {ok: true} | {ok: false; error: string};
+
+export async function deleteRecipe(client: QueryClient, url: string): Promise<RecipeDeleted> {
+  const result = await serviceResponse(
+    {domain: 'podvoice', service: 'recipe_delete', data: {url}, returnResponse: true},
+    deleteSchema,
+  );
+  if (!result.ok) return {ok: false, error: result.outcome === 'rejected' ? 'service_unavailable' : 'unknown'};
+  if (!result.value.ok) return {ok: false, error: result.value.error};
+  client.setQueriesData<RecipesRead>({queryKey: [...haKeys.read, 'recipes']}, data =>
+    (data?.ok ? {ok: true, recipes: data.recipes.filter(recipe => recipe.source.url !== url)} : data));
+  void client.invalidateQueries({queryKey: [...haKeys.read, 'recipes']});
+  return {ok: true};
 }
 
 // Uploadhistorik and the iPhone shortcut (podvoice.recipe_uploads, the add-on's upload journal): the latest uploads

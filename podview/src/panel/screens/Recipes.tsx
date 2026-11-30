@@ -10,11 +10,13 @@
 // A tap on a step or an ingredient of a recipe not yet started starts it. Another recipe in progress is a fixed line
 // with »Gå til«; this one then only reads until »Start denne i stedet«. Step, ticks and portions survive navigation
 // and reloads (O5); »Afslut opskrift« and »Nulstil opskrift« end the session in the catalogue and on Hjem at once (O7).
-import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import {useMemo, useState} from 'react';
+import {useQueryClient} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {TRANSITION} from '../../lib/motion/tokens';
+import {deleteRecipe} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
@@ -142,6 +144,38 @@ function Explore({recipes, active, steps}: {recipes: Recipe[]; active: Recipe | 
   );
 }
 
+// One view of Opskrifter while it comes or goes: in, it fades in after the fade's first half; out, it leaves the flow
+// (absolute, where it stood) and fades out, so the page takes the new view's height at once and nothing is cut.
+function ViewLayer({reduced, children}: {reduced: boolean; children: ReactNode}) {
+  const present = useIsPresent();
+  const fade = reduced ? TRANSITION.reduced : TRANSITION.fade;
+  return (
+    <motion.div className={cx('flex flex-col gap-5', !present && 'pointer-events-none absolute inset-x-0 top-0')}
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0, transition: fade}}
+      transition={reduced ? fade : {...fade, delay: VIEW_OVERLAP_S}}
+      {...(present ? {} : {'aria-hidden': true, inert: true})}>
+      {children}
+    </motion.div>
+  );
+}
+// The new view starts this far into the old one's fade (half the fade token).
+const VIEW_OVERLAP_S = 0.08;
+
+// Katalog's count beside the view key: it fades in after »Katalog« has begun to leave, and out of the flow (where it
+// stood) when »Katalog« slides in over its place.
+function CountLayer({reduced, children}: {reduced: boolean; children: ReactNode}) {
+  const present = useIsPresent();
+  const fade = reduced ? TRANSITION.reduced : TRANSITION.fade;
+  return (
+    <motion.span className={cx('text-base whitespace-nowrap text-pv-ink-3',
+      !present && 'pointer-events-none absolute top-1/2 left-0 -translate-y-1/2')}
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0, transition: fade}}
+      transition={reduced ? fade : {...fade, delay: VIEW_OVERLAP_S}}>
+      {children}
+    </motion.span>
+  );
+}
+
 export function RecipesScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
   const mode = useRecipeSession(state => state.mode);
@@ -170,10 +204,12 @@ export function RecipesScreen() {
           <div className="flex min-w-0 flex-1 items-center">
             {exploring ? resume('line') : <Categories recipes={recipes} />}
           </div>
-          <div className="flex shrink-0 items-center gap-4">
-            {exploring ? null : (
-              <span className="text-base text-pv-ink-3">{recipeCount(catalog(recipes, shown).length)}</span>
-            )}
+          <div className="relative flex shrink-0 items-center gap-4">
+            <AnimatePresence initial={false}>
+              {exploring ? null : (
+                <CountLayer key="count" reduced={reduced}>{recipeCount(catalog(recipes, shown).length)}</CountLayer>
+              )}
+            </AnimatePresence>
             <ViewSwitch value={exploring ? 'udforsk' : 'katalog'} onChange={setMode} />
           </div>
         </div>
@@ -192,18 +228,27 @@ export function RecipesScreen() {
         <p className="m-0 max-w-[36ch] text-[17px] leading-normal text-pv-ink-3">{EMPTY_TEXT}</p>
       ) : null}
       {recipes.length ? (
-        // Katalog ↔ Udforsk: the view that leaves is gone at once and the new one fades in over the page, so the two
-        // never stand half-visible on top of each other (no double image).
-        <AnimatePresence initial={false} mode="wait">
-          <motion.div key={exploring ? 'udforsk' : 'katalog'} className="flex flex-col gap-5"
-            initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0, transition: {duration: 0}}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
-            {exploring ? <Explore recipes={recipes} active={active} steps={steps} />
-              : <Catalogue recipes={recipes} active={active} />}
-          </motion.div>
-        </AnimatePresence>
+        // Katalog ↔ Udforsk: a cross-fade in place, never a cut. The view that leaves steps out of the flow (over the
+        // new one) and fades out on the fade token; the new one fades in 80 ms later, so the two overlap only half
+        // way and never stand as a double image.
+        <div className="relative">
+          <AnimatePresence initial={false}>
+            <ViewLayer key={exploring ? 'udforsk' : 'katalog'} reduced={reduced}>
+              {exploring ? <Explore recipes={recipes} active={active} steps={steps} />
+                : <Catalogue recipes={recipes} active={active} />}
+            </ViewLayer>
+          </AnimatePresence>
+        </div>
       ) : null}
-      {exploring ? null : <RecipeUploads />}
+      <AnimatePresence initial={false}>
+        {exploring ? null : (
+          // The page's last part: it fades in place (nothing under it to move).
+          <motion.div key="uploads" initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+            <RecipeUploads />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
@@ -317,8 +362,14 @@ function Steps({recipe, cooking, interactive, onTouch, footer}: {recipe: Recipe;
   );
 }
 
+// »Slet opskrift«'s outcomes on the page (the add-on's catalog is the truth; nothing is sent again by itself).
+export const DELETE_FAILED_TEXT = 'Opskriften blev ikke slettet. Prøv igen.';
+export const DELETE_TEXT = 'Den kan ikke gendannes.';
+export const DELETE_UNKNOWN_TEXT = 'Det er uvist, om opskriften blev slettet. Se kataloget, før I prøver igen.';
+
 export function RecipeScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
+  const client = useQueryClient();
   const openId = useRecipeSession(state => state.open);
   const start = useRecipeSession(state => state.start);
   const finish = useRecipeSession(state => state.finish);
@@ -326,13 +377,19 @@ export function RecipeScreen() {
   const setPortions = useRecipeSession(state => state.setPortions);
   const open = useOpenRecipe();
   const back = useNav(state => state.back);
-  // The one question the page may ask: reset this recipe, or end the other one to start this.
-  const [asking, setAsking] = useState<'reset' | 'replace' | null>(null);
-  const recipe = recipes.find(item => recipeId(item) === openId) ?? null;
-  const follow = useStickyFollow();
-  const {heroRef, past, main} = useStickyHero();
+  // The one question the page may ask: reset this recipe, end the other one to start this, or delete this one.
+  const [asking, setAsking] = useState<'reset' | 'replace' | 'delete' | null>(null);
+  const [deleting, setDeleting] = useState<{url: string; problem: string | null} | null>(null);
+  const found = recipes.find(item => recipeId(item) === openId) ?? null;
   // The line belongs to the recipe page: never over another screen while this one stays mounted.
   const shown = useNav(currentScreen) === 'recipe';
+  // A recipe just deleted leaves the catalog while its page goes back to Opskrifter: the page keeps drawing it until
+  // it is out of sight, never »findes ikke« mid-way.
+  const [last, setLast] = useState<Recipe | null>(found);
+  if (found && found !== last) setLast(found);
+  const recipe = found ?? (!shown && last && recipeId(last) === openId ? last : null);
+  const follow = useStickyFollow();
+  const {heroRef, past, main} = useStickyHero();
   useScreenTitle('recipe', recipe?.title ?? null);
   if (!recipe) {
     return (
@@ -384,6 +441,26 @@ export function RecipeScreen() {
       setAsking('reset');
     }}>Nulstil opskrift</RecipeTextKey>
   ) : null;
+  // Deleted (or already gone): back to Opskrifter, whose list no longer has it.
+  const toCatalogue = () => {
+    const nav = useNav.getState();
+    nav.back();
+    if (currentScreen(useNav.getState()) !== 'recipes') nav.push('recipes');
+  };
+  const remove = () => {
+    const url = id;
+    setDeleting({url, problem: null});
+    void deleteRecipe(client, url).then(result => {
+      if (result.ok || result.error === 'recipe_not_found') {
+        setDeleting(null);
+        if (useRecipeSession.getState().open === url) toCatalogue();
+        if (!result.ok) void read.refetch();
+        return;
+      }
+      setDeleting({url, problem: result.error === 'unknown' ? DELETE_UNKNOWN_TEXT : DELETE_FAILED_TEXT});
+    });
+  };
+  const deleteProblem = deleting?.url === id ? deleting.problem : null;
   return (
     <section id="recipe-view" className="flex flex-[1_0_auto] flex-col gap-4 pb-8 font-pv text-pv-ink"
       aria-labelledby="recipe-hero-title">
@@ -416,12 +493,26 @@ export function RecipeScreen() {
           interactive={interactive} onTouch={touch} />
         <Steps recipe={recipe} cooking={cooking} interactive={interactive} onTouch={touch} footer={reset} />
       </div>
+      {/* The very bottom of the page: a quiet key, and only through the kit's confirmation (never by a swipe). */}
+      <div className="mt-4 flex flex-col items-center gap-2">
+        <Notice text={deleteProblem ?? ''} />
+        <RecipeTextKey id="recipe-delete" busy={deleting?.url === id && !deleting.problem} onPress={() => {
+          setAsking('delete');
+        }}>Slet opskrift</RecipeTextKey>
+      </div>
       <Dialog isOpen={asking === 'reset'} title="Nulstil opskrift?" description={RESET_TEXT}
         cancelLabel="Fortsæt madlavning" confirmLabel="Nulstil" confirmVariant="fare" onCancel={() => {
           setAsking(null);
         }} onConfirm={() => {
           setAsking(null);
           finish();
+        }} />
+      <Dialog isOpen={asking === 'delete'} title={`Slet "${recipe.title}"?`} description={DELETE_TEXT}
+        cancelLabel="Annuller" confirmLabel="Slet" confirmVariant="fare" onCancel={() => {
+          setAsking(null);
+        }} onConfirm={() => {
+          setAsking(null);
+          remove();
         }} />
       <Dialog isOpen={asking === 'replace' && !!other} title="Afslut den aktive opskrift?"
         description={other && session ? replaceText(other, progressOf(other, session.steps).label, recipe) : ''}

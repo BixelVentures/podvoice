@@ -174,6 +174,11 @@ const TILE: Partial<Record<WidgetKind, string>> = {
   musik: 'bg-pv-music',
 };
 
+// A picture already decoded when it is mounted (cached) fires no load event: it is marked at once.
+export function markLoaded(image: HTMLImageElement | null) {
+  if (image?.complete && image.naturalWidth > 0) image.dataset.loaded = '';
+}
+
 function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind' | 'state' | 'cover' | 'logo' |
   'tile' | 'ring'>) {
   if (ring !== undefined) {
@@ -188,8 +193,11 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
     );
   }
   if (cover) {
-    return <img className="absolute top-[66px] right-5 size-16 rounded-xl object-cover
-      shadow-[0_10px_20px_-10px_rgba(23,23,26,.5)]" src={cover} alt="" decoding="async" draggable={false} />;
+    // The kit's lift only once the picture is there: a cover still loading (or one that fails) lies flat.
+    return <img className="absolute top-[66px] right-5 size-16 rounded-xl object-cover data-[loaded]:shadow-pv-lift"
+      src={cover} alt="" decoding="async" draggable={false} ref={markLoaded} onLoad={event => {
+        event.currentTarget.dataset.loaded = '';
+      }} />;
   }
   if (logo) {
     return <img className="absolute top-[66px] right-5 size-16 rounded-pv-s" src={logo} alt="" draggable={false} />;

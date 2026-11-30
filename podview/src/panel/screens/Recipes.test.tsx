@@ -10,7 +10,7 @@ import {transport} from '../../lib/ha/transport';
 import {useRecipeSession} from '../../screens/recipe/session';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
-import {ERROR_TEXT} from './Recipes';
+import {DELETE_FAILED_TEXT, DELETE_UNKNOWN_TEXT, ERROR_TEXT} from './Recipes';
 
 let fake: FakeHass;
 
@@ -54,6 +54,8 @@ describe('Opskrifter on HA', () => {
     resetNav();
     commands.store.setState({wishes: {}});
     recipesState.mode = 'ready';
+    recipesState.deleted = new Set();
+    recipesState.deleteMode = 'ok';
     Object.assign(uploadsState, {mode: 'ready', uploads: UPLOADS_SAMPLE, admin: true, codeSet: true, outdated: false});
     localStorage.clear();
     useRecipeSession.setState({open: null, category: null, session: null, portions: {}, mode: 'katalog', cover: 0});
@@ -383,4 +385,56 @@ describe('Opskrifter on HA', () => {
     expect(within(catalog).getByText(/Uploadkode: vises kun for en Home Assistant-administrator/)).toBeTruthy();
     expect(within(catalog).queryByText(UPLOAD_CODE)).toBeNull();
   });
+
+  it('»Slet opskrift«: a quiet key at the bottom, the kit\'s confirmation, then the recipe is gone and Opskrifter shows it',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const page = await openBurger(user);
+      // The last control on the page; nothing is sent before the confirmation, and »Annuller« sends nothing.
+      const keys = within(page).getAllByRole('button');
+      expect(keys.at(-1)?.textContent).toBe('Slet opskrift');
+      await user.click(within(page).getByRole('button', {name: 'Slet opskrift'}));
+      const ask = await screen.findByRole('alertdialog', {name: 'Slet "Burgerboller"?'});
+      expect(within(ask).getByText('Den kan ikke gendannes.')).toBeTruthy();
+      await user.click(within(ask).getByRole('button', {name: 'Annuller'}));
+      expect(fake.calls.filter(call => call.service === 'recipe_delete')).toEqual([]);
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('recipe');
+      await user.click(within(page).getByRole('button', {name: 'Slet opskrift'}));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Slet'}));
+      // One call, the recipe named by its link; then back to Opskrifter, whose list no longer has it.
+      await waitFor(() => {
+        expect(useNav.getState().stack.at(-1)?.screen).toBe('recipes');
+      });
+      expect(fake.calls.filter(call => call.service === 'recipe_delete').map(call => call.data)).toEqual([
+        {url: BURGER},
+      ]);
+      const catalog = view('recipes-view');
+      expect(within(catalog).queryByRole('button', {name: /^Burgerboller/})).toBeNull();
+      expect(within(catalog).getByText('7 opskrifter')).toBeTruthy();
+      // The add-on's next read agrees.
+      await waitFor(() => {
+        expect(within(catalog).getAllByRole('button', {name: /, (Meyers|Martinys|Frederikke|Emma)/}).length)
+          .toBeGreaterThan(0);
+      });
+      expect(within(catalog).queryByRole('button', {name: /^Burgerboller/})).toBeNull();
+    });
+
+  it('a delete the add-on refuses, or whose outcome is unknown, says so on the page and is never sent again',
+    async () => {
+      recipesState.deleteMode = 'unavailable';
+      const user = userEvent.setup();
+      mount();
+      const page = await openBurger(user);
+      await user.click(within(page).getByRole('button', {name: 'Slet opskrift'}));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Slet'}));
+      expect(await within(page).findByText(DELETE_FAILED_TEXT)).toBeTruthy();
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('recipe');
+      recipesState.deleteMode = 'unknown';
+      await user.click(within(page).getByRole('button', {name: 'Slet opskrift'}));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Slet'}));
+      expect(await within(page).findByText(DELETE_UNKNOWN_TEXT)).toBeTruthy();
+      expect(fake.calls.filter(call => call.service === 'recipe_delete')).toHaveLength(2);
+      expect(within(page).getByRole('heading', {name: 'Burgerboller'})).toBeTruthy();
+    });
 });

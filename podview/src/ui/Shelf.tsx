@@ -70,7 +70,7 @@ export interface ShelfTileProps {
 function PlayingMark({size}: {size: 64 | 136}) {
   return (
     <span className={cx('absolute flex items-center justify-center rounded-full bg-pv-surface',
-      'shadow-[0_4px_12px_-6px_rgba(23,23,26,.35)]', size === 136 ? 'right-2 bottom-2 size-9' : 'right-1 bottom-1 size-7')}
+      'shadow-pv-lift', size === 136 ? 'right-2 bottom-2 size-9' : 'right-1 bottom-1 size-7')}
     data-playing-mark="">
       <span className={size === 136 ? '' : 'origin-center scale-[.8]'}><QueueBars /></span>
     </span>

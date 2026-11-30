@@ -30,16 +30,15 @@ export const VOICE_LABEL: Record<VoicePhase, string> = {rest: 'Svar', ripple: 'L
 export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'ulaest' | 'fejl' | 'offline';
 export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase; key: string; dot: string}> = {
   hvile: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
-  lytter: {label: 'Lytter…', phase: 'ripple', key: 'bg-pv-listen text-pv-ink shadow-[0_2px_0_rgba(23,23,26,.10),' +
-    'inset_0_0_0_2px_var(--color-pv-listen-ring)]', dot: 'bg-pv-alert'},
+  lytter: {label: 'Lytter…', phase: 'ripple', key: 'bg-pv-listen text-pv-ink shadow-pv-key inset-ring-2 ' +
+    'inset-ring-pv-listen-ring', dot: 'bg-pv-alert'},
   taenker: {label: 'Tænker…', phase: 'sweep', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
-  svarer: {label: 'Svarer…', phase: 'voice', key: 'bg-pv-dark text-pv-on-dark shadow-[0_2px_0_rgba(23,23,26,.10)]',
-    dot: 'bg-pv-on-dark'},
+  svarer: {label: 'Svarer…', phase: 'voice', key: 'bg-pv-dark text-pv-on-dark shadow-pv-key', dot: 'bg-pv-on-dark'},
   ulaest: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
-  fejl: {label: 'Svar kom ikke', phase: 'rest', key: 'bg-pv-danger-tint text-pv-notice-error-ink ' +
-    'shadow-[0_2px_0_rgba(23,23,26,.10),inset_0_0_0_1.5px_rgba(176,38,42,.35)]', dot: 'bg-pv-danger'},
+  fejl: {label: 'Svar kom ikke', phase: 'rest', key: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-pv-key ' +
+    'inset-ring-[1.5px] inset-ring-[rgba(176,38,42,.35)]', dot: 'bg-pv-danger'},
   offline: {label: 'Forbinder til Home Assistant …', phase: 'rest',
-    key: 'bg-pv-notice-info text-pv-ink-3 shadow-[0_2px_0_rgba(23,23,26,.10)]',
+    key: 'bg-pv-notice-info text-pv-ink-3 shadow-pv-key',
     dot: 'bg-pv-grey'},
 };
 
@@ -118,7 +117,7 @@ const KEY = cx(pressable, 'flex items-center bg-pv-surface text-pv-ink data-[pre
 // alone (measured, the quick spring, centred on the key) while the label cross-fades: the bar itself never reflows
 // frame by frame. No layout projection here: measuring it would reset the moving screens' transforms on every
 // phase change. Reduced motion: the width changes at once and the label cross-fades.
-const SURFACE = /^(bg-|shadow-)/;
+const SURFACE = /^(bg-|shadow-|inset-ring-)/;
 function SvarKey({className, label, ariaLabel, current, state, phase, ink, small, onPress}: {
   className: string; label: string; ariaLabel: string; current: boolean; state: SvarPillState | undefined;
   phase: VoicePhase; ink: string; small: boolean; onPress: () => void;
@@ -221,7 +220,8 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
   const chipTransition = reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade};
   const ring = 2 * Math.PI * 9;
   const custom: PageCustom = {direction, reduced};
-  const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.nav;
+  // The sides only fade (PAGE_SIDE): a tween, never a spring's long tail on opacity.
+  const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.fade;
   const side = {variants: PAGE_SIDE, custom, initial: 'enter', animate: 'shown', exit: 'exit',
     transition: sideTransition} as const;
   return (
@@ -237,7 +237,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                 'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
                 onPress={back.onPress}>
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
-                  shadow-[0_2px_0_rgba(23,23,26,.10)]" aria-hidden="true">
+                  shadow-pv-key" aria-hidden="true">
                   <Glyph name="back" size={22} stroke={2} />
                 </span>
                 <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">

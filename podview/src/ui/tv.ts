@@ -7,7 +7,7 @@ import type {ClassNameValue} from 'tailwind-variants/config';
 const COLORS = [
   'transparent', 'current', 'white', 'black', 'pv-bg', 'pv-surface', 'pv-surface-2', 'pv-line', 'pv-ink', 'pv-ink-2',
   'pv-ink-3', 'pv-on-dark', 'pv-on-dark-2', 'pv-on-dark-3', 'pv-dark', 'pv-dark-2', 'pv-danger', 'pv-danger-tint',
-  'pv-warning', 'pv-warning-tint', 'pv-ok', 'pv-on-danger', 'pv-topbar', 'pv-music', 'pv-radio', 'pv-recipe',
+  'pv-warning', 'pv-warning-tint', 'pv-ok', 'pv-on-danger', 'pv-music', 'pv-radio', 'pv-recipe',
   'pv-recipe-ink', 'pv-recipe-meta', 'pv-recipe-ring', 'pv-recipe-now', 'pv-answer', 'pv-timer-accent', 'pv-weather',
   'pv-weather-strong', 'pv-weather-ink', 'pv-weather-deep',
   'pv-weather-soft', 'pv-robot', 'pv-robot-strong', 'pv-robot-ink', 'pv-light', 'pv-light-strong', 'pv-light-ink',
@@ -26,7 +26,7 @@ const theme = {
   'font-weight': ['pv-regular', 'pv-medium', 'pv-semibold'],
   spacing: ['pv-s1', 'pv-s2', 'pv-s3', 'pv-s4', 'pv-s5', 'pv-hit', 'pv-hit-min', 'pv-icon-s', 'pv-icon-m', 'pv-icon-l'],
   radius: ['pv-s', 'pv-l', 'pv-hero', 'pv-pill', 'pv-dialog', 'pv-widget'],
-  shadow: ['pv', 'pv-edge', 'pv-key'],
+  shadow: ['pv-lift', 'pv-float', 'pv-overlay', 'pv-edge', 'pv-key'],
   animate: ['pv-inward', 'pv-warm', 'pv-flow', 'pv-pulse', 'pv-pending'],
   ease: ['pv-out', 'pv-in', 'pv-inout', 'pv-spring-0', 'pv-spring-15'],
 };

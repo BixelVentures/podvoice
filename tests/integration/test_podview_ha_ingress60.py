@@ -174,3 +174,61 @@ async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, 
     new = {**old, "X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)}
     await ingress.client.post("/internal/recipes/submissions", headers=new, json=body)
     assert (await (await ingress.client.get(url)).json())["shortcut"]["outdated"] is None
+
+
+async def test_the_integration_deletes_one_recipe_on_loopback_and_the_catalog_shows_it(ingress):
+    # Opskrift's »Slet opskrift«: podvoice.recipe_delete relays it on loopback, as it reads the catalog.
+    ingress.peer[0] = "127.0.0.1"
+    recipes = (await (await ingress.client.get("/view/api/recipes")).json())["recipes"]
+    gone = recipes[2]["source"]["url"]
+    url = "/view/api/recipes/delete"
+    response = await ingress.client.post(
+        url, headers={"X-PodView-Request": "1"}, json={"url": gone}
+    )
+    assert response.status == 200
+    assert await response.json() == {"ok": True}
+    assert response.headers["Cache-Control"] == "no-store"
+    after = (await (await ingress.client.get("/view/api/recipes")).json())["recipes"]
+    assert [recipe["source"]["url"] for recipe in after] == [
+        recipe["source"]["url"] for recipe in recipes if recipe["source"]["url"] != gone
+    ]
+    # Once gone it stays gone (the bundled catalog is seeded once), and a second delete says so.
+    again = await ingress.client.post(url, headers={"X-PodView-Request": "1"}, json={"url": gone})
+    assert again.status == 404
+    assert (await again.json())["error"] == "recipe_not_found"
+    assert (
+        len((await (await ingress.client.get("/view/api/recipes")).json())["recipes"])
+        == len(recipes) - 1
+    )
+
+
+@pytest.mark.parametrize(
+    "peer,headers,body,status",
+    [
+        # Through HA ingress (a browser), never: only the integration deletes.
+        ("172.30.32.2", HEADERS, {"url": "https://example.org/x"}, 403),
+        # On loopback without the panel's header, or not as JSON.
+        ("127.0.0.1", {}, {"url": "https://example.org/x"}, 403),
+        (
+            "127.0.0.1",
+            {"X-PodView-Request": "1", "Sec-Fetch-Site": "cross-site"},
+            {"url": "x"},
+            403,
+        ),
+        ("127.0.0.1", {"X-PodView-Request": "1"}, {"url": "javascript:alert(1)"}, 400),
+        (
+            "127.0.0.1",
+            {"X-PodView-Request": "1"},
+            {"url": "https://example.org/x", "all": True},
+            400,
+        ),
+        ("127.0.0.1", {"X-PodView-Request": "1"}, ["https://example.org/x"], 400),
+    ],
+)
+async def test_a_recipe_delete_is_for_the_integration_only_and_names_one_recipe(
+    ingress, peer, headers, body, status
+):
+    ingress.peer[0] = peer
+    response = await ingress.client.post("/view/api/recipes/delete", headers=headers, json=body)
+    assert response.status == status
+    assert not ingress.bridge.recipe_catalog_path.exists()

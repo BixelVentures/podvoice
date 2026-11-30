@@ -32,7 +32,7 @@ export function scrollEdge(position: number, viewport: number, content: number):
   return [start ? 'start' : '', end ? 'end' : ''].filter(Boolean).join(' ');
 }
 
-/** Follows a scroller's edges into its `data-edge` (and `onEdge`, e.g. the topbar's divider while scrolled). */
+/** Follows a scroller's edges into its `data-edge` (and `onEdge`, e.g. the shell's hairline while a screen is scrolled). */
 export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void) {
   const node = useRef<HTMLElement | null>(null);
   const report = useRef(onEdge);
@@ -180,17 +180,12 @@ export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade 
 
 /** A screen's fades (stack.tsx): sticky strips in the page's colour at the top and bottom of its scroller, shown
  *  where there is more to see. They go first and last in the scroller; they take no space and no tap. They span the
- *  content, not the indicator's lane. `divider` is the hairline at the very top while the screen is scrolled: the
- *  scroller starts at the topbar's foot, so it divides the bar from the content exactly there, as wide as the column
- *  (owner, 29 Nov); it fades in on the tap token and never moves. */
-export function ScrollFades({at, divider = false}: {at: 'start' | 'end'; divider?: boolean}) {
+ *  content, not the indicator's lane. The hairline under the topbar while a screen is scrolled is not the screen's:
+ *  the shell draws one, the stage's full width (owner, 30 Nov; panel/Shell.tsx). */
+export function ScrollFades({at}: {at: 'start' | 'end'}) {
   return (
     <div aria-hidden="true" className={cx('pointer-events-none sticky z-[5] mr-3 h-0 shrink-0',
       at === 'start' ? 'top-0' : 'bottom-0')}>
-      {divider ? (
-        <i className="absolute inset-x-0 top-0 z-[1] block h-px bg-pv-ink/10 opacity-0 transition-opacity
-          duration-(--duration-pv-tap) group-data-[edge~=start]/scroll:opacity-100" data-scroll-divider="" />
-      ) : null}
       <i className={cx('absolute inset-x-0 block h-6 opacity-0 transition-opacity duration-(--duration-pv-tap)',
         at === 'start'
           ? 'top-0 bg-linear-to-b from-pv-bg group-data-[edge~=start]/scroll:opacity-100'

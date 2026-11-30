@@ -519,6 +519,14 @@ recipes_snapshot:
 recipe_uploads:
   name: Opskriftsuploads fra PodVoice
   description: Læser PodVoice-add-on'ets uploadhistorik og iPhone-genvejens oplysninger til PodView-panelet. Uploadkoden kun for en administrator.
+recipe_delete:
+  name: Slet en opskrift i PodVoice
+  description: Sletter én opskrift fra PodVoice-add-on'ets opskriftskatalog (PodView-panelets »Slet opskrift«), angivet ved opskriftens kildelink. Kun for en indlogget Home Assistant-bruger.
+  fields:
+    url:
+      required: true
+      selector:
+        text:
 weather_place:
   name: Vejrets sted
   description: Stedet Vejr viser (PodVoice-add-on'ets podview_weather_city, ellers Home Assistants placering eller hjem-zonen). Kun for en indlogget Home Assistant-bruger.

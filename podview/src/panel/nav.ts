@@ -32,6 +32,8 @@ export interface NavState {
   stack: Route[];
   // 1 = forward (push), -1 = back.
   direction: 1 | -1;
+  // The last change happened out of sight (under Ro): the stack shows it at once, with no move of its own.
+  instant: boolean;
   // The screen shown before the current one (kept mounted until forgotten).
   previous: ScreenId | null;
   // A screen built ahead of its visit (the finger is on its tile).
@@ -43,6 +45,8 @@ export interface NavState {
   push: (screen: ScreenId) => void;
   back: () => void;
   home: () => void;
+  // Ro's card opens its screen: Hjem and that screen on top, set at once under Ro (only Ro's dissolve is seen).
+  jump: (screen: ScreenId) => void;
   prewarm: (screen: ScreenId) => void;
   forget: (screen: ScreenId) => void;
   // No one touched the wall for a while: Hjem, in the URL's room.
@@ -57,6 +61,7 @@ const top = (stack: Route[]): ScreenId => stack.at(-1)?.screen ?? 'home';
 export const useNav = create<NavState>(set => ({
   stack: [HOME],
   direction: 1,
+  instant: false,
   previous: null,
   warm: null,
   room: null,
@@ -64,16 +69,27 @@ export const useNav = create<NavState>(set => ({
   push: screen => {
     set(state => {
       if (top(state.stack) === screen) return state;
-      return {stack: [...state.stack, {screen}], direction: 1, previous: top(state.stack), warm: null};
+      return {stack: [...state.stack, {screen}], direction: 1, instant: false, previous: top(state.stack),
+        warm: null};
     });
   },
   back: () => {
-    set(state =>
-      state.stack.length > 1 ? {stack: state.stack.slice(0, -1), direction: -1, previous: top(state.stack)} : state,
-    );
+    set(state => (state.stack.length > 1
+      ? {stack: state.stack.slice(0, -1), direction: -1, instant: false, previous: top(state.stack)} : state));
   },
   home: () => {
-    set(state => (state.stack.length > 1 ? {stack: [HOME], direction: -1, previous: top(state.stack)} : state));
+    set(state => (state.stack.length > 1
+      ? {stack: [HOME], direction: -1, instant: false, previous: top(state.stack)} : state));
+  },
+  jump: screen => {
+    set(state => {
+      if (screen === 'home') {
+        return state.stack.length > 1 ? {stack: [HOME], direction: -1, instant: true, previous: top(state.stack)}
+          : state;
+      }
+      if (state.stack.length === 2 && top(state.stack) === screen) return state;
+      return {stack: [HOME, {screen}], direction: 1, instant: true, previous: top(state.stack), warm: null};
+    });
   },
   prewarm: screen => {
     set(state => (state.warm === screen || top(state.stack) === screen ? state : {warm: screen}));
@@ -91,7 +107,7 @@ export const useNav = create<NavState>(set => ({
     set(state => {
       if (state.stack.length === 1 && state.room === null) return state;
       const left = state.stack.length > 1 ? top(state.stack) : state.previous;
-      return {stack: [HOME], direction: -1, previous: left, room: null};
+      return {stack: [HOME], direction: -1, instant: false, previous: left, room: null};
     });
   },
   setRoom: room => {
@@ -128,5 +144,6 @@ export function routeArea(route: unknown): string | null {
 }
 
 export function resetNav() {
-  useNav.setState({stack: [HOME], direction: 1, previous: null, warm: null, room: null, routeRoom: null});
+  useNav.setState({stack: [HOME], direction: 1, instant: false, previous: null, warm: null, room: null,
+    routeRoom: null});
 }

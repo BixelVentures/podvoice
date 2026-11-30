@@ -74,7 +74,7 @@ function Logo({station, phase, enter}: {station: NonNullable<RadioHeroProps['sta
       src={station.logo}
       alt={station.name}
       draggable={false}
-      className="size-36 flex-none rounded-pv-widget shadow-[0_16px_32px_-16px_rgba(23,23,26,.45)]"
+      className="size-36 flex-none rounded-pv-widget shadow-pv-lift"
       initial={pops ? {opacity: 0, scale: 0.6, rotate: -6} : false}
       animate={{opacity: phase === 'starter' ? 0.7 : 1, scale: 1, rotate: 0}}
       transition={{duration: 0.5, ease: [0.2, 1.3, 0.4, 1]}}
