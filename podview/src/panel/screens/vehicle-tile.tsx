@@ -9,7 +9,7 @@ import type {HassEntityState} from '../../lib/ha/hass';
 import {useEntities, useLink} from '../../lib/ha/transport';
 import {useVehicleState, vehicleConfirms, vehicleRole} from '../../lib/ha/vehicle';
 import type {VehicleAction, VehicleArgs, VehicleData, VehicleRow} from '../../lib/ha/vehicle';
-import {freshText, freshWhen, Segment, Widget} from '../../ui';
+import {freshText, freshWhen, Segment, segmentSlots, Widget} from '../../ui';
 import type {WidgetState} from '../../ui';
 import {useNav} from '../nav';
 
@@ -235,7 +235,9 @@ export const useVehicleChoice = create<{deviceId: string | null}>(() => ({device
 export function VehicleChoice({cars, shown}: {cars: VehicleRow[]; shown: string}) {
   if (cars.length < 2) return null;
   return (
-    <Segment aria-label="Tesla" value={shown} options={cars.map(car => ({id: car.deviceId, label: car.name}))}
+    // The Tesla screen's width rule: its longest row is Klima's four seat levels.
+    <Segment aria-label="Tesla" value={shown} slots={segmentSlots(cars.length, SEAT_LEVELS.length)}
+      options={cars.map(car => ({id: car.deviceId, label: car.name}))}
       onChange={deviceId => {
         useVehicleChoice.setState({deviceId});
       }} />

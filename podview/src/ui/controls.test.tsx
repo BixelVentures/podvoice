@@ -2,7 +2,10 @@
 import {fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {ChoiceTile, Dialog, IconKey, resetTapGuard, Segment, Sheet, Slider, SwitchKey, ToggleCard, wasDrag} from '.';
+import {
+  ChoiceTile, Dialog, IconKey, resetTapGuard, Segment, segmentSlots, segmentWidth, Sheet, Slider, SwitchKey, ToggleCard,
+  wasDrag,
+} from '.';
 
 describe('Kit-Kontroller', () => {
   beforeEach(() => {
@@ -20,6 +23,20 @@ describe('Kit-Kontroller', () => {
     expect(change).toHaveBeenLastCalledWith('hoej');
     await user.click(screen.getByRole('radio', {name: 'Lav'}));
     expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('Segment: one width rule on every screen: a row of N takes N/slots, left-aligned; alone it is the width', () => {
+    // Tesla's Klima card: the seats' four levels are the longest row, so Afrim's Fra/Til take half.
+    const slots = segmentSlots(4, 2);
+    render(<Segment aria-label="Afrim ruder" value="off" onChange={() => undefined} slots={slots}
+      options={[{id: 'off', label: 'Fra'}, {id: 'on', label: 'Til'}]} />);
+    const row = screen.getByRole('radiogroup', {name: 'Afrim ruder'});
+    expect(row.getAttribute('data-slots')).toBe('2/4');
+    expect(row.style.width).toBe(segmentWidth(2, 4));
+    // Half the track: two segments and their gap are two of the four equal slots.
+    const track = 310;
+    expect((track - 4) * 2 / 4 + 4).toBe(2 * ((track - 8 - 3 * 4) / 4) + 4 + 8);
+    expect(segmentWidth(3, 3)).toBe('100%');
   });
 
   it('Slider (kit): the level in mono, »—« when unknown; a key sends once', () => {

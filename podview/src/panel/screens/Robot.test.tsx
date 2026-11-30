@@ -188,10 +188,13 @@ describe('Robot on HA', () => {
     expect(await within(view()).findByRole('heading', {name: 'Rengør'})).toBeTruthy();
     expect(within(view()).getByText('Støvsugning og gulvvask')).toBeTruthy();
     expect(within(view()).getByRole('img', {name: '38 %'})).toBeTruthy();
-    // Denne tur: the newest confirmed start's rooms, while the robot's job matches it.
-    const trip = within(view()).getByRole('list', {name: 'Rum på denne tur'});
-    expect(within(trip).getByText('Køkkenalrum')).toBeTruthy();
-    expect(within(trip).getByText('Stue')).toBeTruthy();
+    // Rum while it cleans: the same room chips as when choosing, locked; the newest confirmed start's rooms are
+    // chosen while the robot's job matches it, the others cannot be chosen.
+    const trip = within(view()).getByRole('group', {name: 'Rum på denne tur'});
+    const chips = within(trip).getAllByRole('button');
+    expect(chips.map(chip => [chip.textContent, chip.getAttribute('aria-pressed'), chip.hasAttribute('disabled')]))
+      .toEqual([['Entré', 'false', true], ['Køkkenalrum', 'true', true], ['Stue', 'true', true]]);
+    expect(within(view()).queryByRole('button', {name: 'Vælg alle'})).toBeNull();
     // Docked: no progress is invented.
     act(() => {
       fake.patch('vacuum.qrevo', 'docked');

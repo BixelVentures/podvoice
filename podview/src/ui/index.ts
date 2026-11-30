@@ -6,7 +6,7 @@ export type {ActionTone} from './ActionTile';
 export {Button, IconButton, ToggleButton, button, pressable, toggleButton} from './Button';
 export type {ButtonProps, ToggleButtonProps} from './Button';
 export {Chip, Choices, chip} from './Choices';
-export {IconKey, Segment, SectionLabel, SectionTitle, SwitchKey} from './Controls';
+export {IconKey, Segment, segmentSlots, segmentWidth, SectionLabel, SectionTitle, SwitchKey} from './Controls';
 export type {IconKeyProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
 export {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial, GlowMaterial, HeroArcs, HeroCar} from './DotMaterial';
 export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroMetrics, MeterRow, MoreKey,
@@ -54,3 +54,4 @@ export {COVER_DOTS, COVER_PITCH, CheckRow, CoverFlow, PortionStepper, RecipeCard
   RecipeTextKey, ResumeBand, ResumeLine, StepRow, StepTimer, ViewSwitch, coverDots, coverPose} from './Recipe';
 export type {CheckRowProps, CoverFlowProps, CoverItem, PortionStepperProps, RecipeCardProps, RecipeHeroProps,
   ResumeBandProps, StepRowProps, StepState, StepTimerProps} from './Recipe';
+export {MotionList, MotionRow} from './MotionList';

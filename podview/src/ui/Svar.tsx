@@ -460,24 +460,21 @@ export interface SvarMiniProps {
   onPress: () => void;
 }
 
-const RowButton = motion.create(AriaButton);
-
 /**
  * One conversation in »Tidligere svar« (owner, 30 Nov: the list was bloated with text): a 56 row on one line, the
  * title 17/600 ellipsized, »· 3« when the conversation holds more than one answer, the time right-aligned in the
  * kit's meta style (15/500 grey, tabular figures). Hairlines between rows; the row being read has the kit's 3 px
- * ink ring. A row that arrives glides in on the kit's springs.
+ * ink ring. A row that arrives opens in the list's MotionRow (the kit's one list motion).
  */
 export function SvarMini({id, title, time, current, live, count = 1, onPress}: SvarMiniProps) {
-  const reduced = useReducedMotion() ?? false;
   const more = count > 1 ? String(count) : null;
   return (
-    <RowButton layout="position" initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
-      transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
+    <AriaButton
       className={cx(pressable, 'relative flex h-14 w-full shrink-0 items-center gap-3 rounded-[14px] bg-pv-entry px-4',
         'text-left font-pv text-pv-ink',
         // A hairline between rows, none at the ring.
-        'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)] last:after:hidden',
+        'after:absolute after:inset-x-4 after:-bottom-px after:h-px after:bg-[rgba(23,23,26,.08)]',
+        '[:last-child>&]:after:hidden',
         current && 'z-1 shadow-[inset_0_0_0_3px_#17171A] after:hidden')}
       data-answer-id={id} data-live={live ? 'true' : undefined} data-answer-row=""
       {...(current ? {'aria-current': 'true' as const} : {})}
@@ -488,7 +485,7 @@ export function SvarMini({id, title, time, current, live, count = 1, onPress}: S
           aria-hidden="true">{`· ${more}`}</span> : null}
       </span>
       <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>
-    </RowButton>
+    </AriaButton>
   );
 }
 

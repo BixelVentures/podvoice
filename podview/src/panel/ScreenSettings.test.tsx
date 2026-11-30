@@ -179,7 +179,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     });
     expect(within(row).getByText('HA podview')).toBeTruthy();
     photoAlbum.add('A-new');
-    // The album's name is the row's value; its link is never shown.
+    // The album's name leads the detail line; its link is never shown.
     expect(row.textContent).not.toMatch(/icloud|https?:/i);
     await user.click(within(row).getByRole('button', {name: 'Hent nu'}));
     // One line under the title: what »Hent nu« found replaces the count until the sheet closes.

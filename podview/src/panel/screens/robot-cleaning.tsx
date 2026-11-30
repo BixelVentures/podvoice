@@ -1,6 +1,7 @@
-// Robot on HA, below the hero (A-Robot): »Rum« (the floor's rooms as chips with a dot, »Vælg alle«, the plan picker)
-// or »Denne tur« while the robot works, »Rengøringsvalg« (Type as the main choice, then Sugeevne, Vandmængde, Rute and
-// Antal gange), and »Seneste hændelser« beside »Vedligehold«. The data is podvoice.robot_cleaning_state
+// Robot on HA, below the hero (A-Robot): »Rum« (the floor's rooms as chips with a dot, »Vælg alle«, the plan picker;
+// while the robot works the same chips, locked, with the trip's rooms chosen), »Rengøringsvalg« (Type as the main
+// choice, then Sugeevne, Vandmængde, Rute and Antal gange, each Type with the old screen's choices), and »Seneste
+// hændelser« beside »Vedligehold«. The data is podvoice.robot_cleaning_state
 // (lib/ha/robot.ts) and the vacuum's own HA entities. At rest the choices are the next start's draft (UI state, per
 // robot); the hero's Start sends it once to the integration, which checks rooms, settings and recipe again against
 // what HA shows, and the vacuum cleaning is its proof. While the robot works the same rows set the setting directly,
@@ -19,7 +20,8 @@ import {dateLabel, robotValue} from '../../lib/robot/observation';
 import type {TelemetryRow} from '../../lib/robot/observation';
 import {useEntities} from '../../lib/ha/transport';
 import {
-  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, SettingRow, Sheet,
+  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, segmentSlots, SettingRow,
+  Sheet,
   useEventPages,
 } from '../../ui';
 import {wishNotice} from '../ui';
@@ -30,12 +32,16 @@ const pending = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.p
 
 // ---- The draft: what the user picked for the next start, per robot (UI state only) -------------------------------
 
+type Settings = Partial<Record<SettingKey, string>>;
+
 export interface Draft {
   areaIds: string[];
   repeat: number | null;
-  settings: Partial<Record<SettingKey, string>>;
+  settings: Settings;
   // The journal entry the draft was filled from, while it is unchanged.
   recipeId: string | null;
+  // Each Type's own choices, kept when the user switches Type and back (the old screen's mode drafts).
+  types?: Partial<Record<string, {settings: Settings; repeat: number | null}>>;
 }
 const EMPTY: Draft = {areaIds: [], repeat: null, settings: {}, recipeId: null};
 
@@ -52,7 +58,7 @@ const edit = (entityId: string, next: (draft: Draft) => Draft) => {
 
 // The settings a draft starts from: what HA shows now, unless the user chose otherwise.
 function draftSettings(cleaning: RobotCleaning, live: Record<string, string | null>, draft: Draft) {
-  const result: Partial<Record<SettingKey, string>> = {};
+  const result: Settings = {};
   for (const row of cleaning.settings) {
     if (row.key === 'map') continue;
     const chosen = draft.settings[row.key] ?? live[row.key] ?? row.current;
@@ -91,6 +97,58 @@ function settingChoices(row: RobotSetting) {
   return visibleSettingChoices(d, offered).map(choice => ({id: choice.id, label: choiceLabel(d, choice)}));
 }
 
+// ---- The old screen's choices per Type (robot-control-panel.js productModeChoices, its presets and mode drafts) ----
+
+// What a Type does not offer of what the robot has: Støvsug og vask has no Maks.+, and neither it nor Støvsug has the
+// mop's Grundig and Grundig+ routes. Vask has every route; Sugeevne and Vandmængde are hidden where they do nothing.
+const NOT_IN_TYPE: Partial<Record<string, Partial<Record<string, readonly string[]>>>> = {
+  both: {suction: ['max_plus'], mop_mode: ['deep', 'deep_plus']},
+  vacuum: {mop_mode: ['deep', 'deep_plus']},
+};
+const TYPES = ['both', 'vacuum', 'mop'] as const;
+
+/** A setting's choices under a Type (its cleaning mode: both, vacuum, mop), as the old screen showed them. */
+export function typeChoices(row: RobotSetting, mode: string | null) {
+  const hidden = (mode ? NOT_IN_TYPE[mode]?.[settingConcept(descriptor(row))] : undefined) ?? [];
+  return settingChoices(row).filter(choice => !hidden.includes(choice.id));
+}
+
+// A Type chosen for the first time starts from the old screen's presets: Balanceret, Mellem and Standard.
+const PRESETS: Partial<Record<string, readonly string[]>> = {
+  suction: ['balanced'], water: ['medium', 'moderate'], mop_mode: ['standard'],
+};
+
+/** Type → another Type: this Type's choices are kept for later, the other's come back (or its presets); the settings
+ * the new Type does not use stay as they were, and Antal gange starts at 1. */
+export function switchType(cleaning: RobotCleaning, live: Record<string, string | null>, draft: Draft,
+  next: string): Draft {
+  const chosen = draftSettings(cleaning, live, draft);
+  const types = {...draft.types, ...(chosen.cleaning_mode ? {[chosen.cleaning_mode]: {settings: chosen,
+    repeat: draft.repeat}} : {})};
+  const saved = types[next];
+  if (saved) return {...draft, settings: {...saved.settings, cleaning_mode: next}, repeat: saved.repeat, types};
+  const mode = cleaningMode(next);
+  const settings: Settings = {...chosen, cleaning_mode: next};
+  for (const row of ordered(cleaning.settings)) {
+    const concept = settingConcept(descriptor(row));
+    const preset = PRESETS[concept];
+    if (!preset || irrelevantSetting(concept, mode)) continue;
+    const match = row.options.filter(option => preset.includes(option));
+    if (match.length === 1 && match[0]) settings[row.key] = match[0];
+  }
+  return {...draft, settings, repeat: 1, types};
+}
+
+/** The width rule: the longest choice row on the screen (any Type, Antal gange too) is the full width. */
+export function choiceSlots(cleaning: RobotCleaning): number {
+  const counts = ordered(cleaning.settings).flatMap(row => TYPES.map(mode => typeChoices(row, mode).length));
+  return segmentSlots(cleaning.repeat.max > 1 ? cleaning.repeat.max : 0, ...counts);
+}
+
+/** The old screen's note when HA's value is one this Type does not offer (Tilpasset, Fra, Maks.+ in Støvsug og vask). */
+const notOffered = (key: SettingKey, value: string) =>
+  `Aktuel indstilling: ${valueLabel(key, value)}. Kan ikke vælges her; vælg et andet niveau.`;
+
 const ordered = (rows: RobotSetting[]) =>
   [...rows]
     .filter(row => row.key !== 'map')
@@ -109,7 +167,9 @@ function useLiveSettings(cleaning: RobotCleaning | undefined, vacuum: HassEntity
       live[row.key] = typeof speed === 'string' ? speed : row.current;
     } else {
       const state = states[ids.indexOf(row.entityId)]?.state;
-      live[row.key] = state && row.options.includes(state) ? state : row.current;
+      // Extreme is custom water flow with the robot's own distance; the integration's read says which it is.
+      live[row.key] = state === 'custom_water_flow' && row.current === 'extreme' ? 'extreme'
+        : state && row.options.includes(state) ? state : row.current;
     }
   }
   return live;
@@ -281,74 +341,81 @@ export function RoomsSection({cleaning, live, connected, rest}: {
   );
 }
 
-// ---- Denne tur (while the robot works) -------------------------------------------------------------------------
+// ---- Rum while the robot works: the same chips, locked ----------------------------------------------------------
 
-/** The rooms of the running trip: the newest start the robot confirmed, when its job still matches it (repeat and
- * room count); otherwise nothing is claimed. */
-export function tripRooms(cleaning: RobotCleaning, row: RobotRow): string[] | null {
+/** The areas of the running trip: the newest start the robot confirmed, when its job still matches it (repeat and
+ * room count); »all« when the robot cleans the whole floor; otherwise nothing is claimed. */
+export function tripAreas(cleaning: RobotCleaning, row: RobotRow): string[] | 'all' | null {
   const job = row.job;
+  if (job?.scope === 'all') return 'all';
   const item = cleaning.journal.items.find(entry => entry.outcome === 'accepted');
-  if (!job || job.scope === 'all' || !item) return null;
+  if (!job || !item) return null;
   if (item.repeat !== job.repeat || item.areaIds.length !== job.segmentIds.length) return null;
-  const names = item.areaNames.filter((name): name is string => !!name);
-  return names.length === item.areaIds.length ? names : null;
+  return item.areaIds;
 }
 
-export function ThisTrip({cleaning, row, room}: {cleaning: RobotCleaning; row: RobotRow; room: string | null}) {
+/** »Rum« during a clean: the floor's room chips as when choosing, none can be pressed; the trip's rooms are chosen. */
+export function TripRoomsSection({cleaning, row, room}: {cleaning: RobotCleaning; row: RobotRow;
+  room: string | null}) {
   const titleId = useId();
-  const names = tripRooms(cleaning, row);
-  const all = row.job?.scope === 'all';
+  const rooms = cleaning.rooms;
+  const areas = tripAreas(cleaning, row);
+  const chosen = new Set(areas === 'all' ? rooms.map(item => item.id) : (areas ?? []));
+  const count = rooms.filter(item => chosen.has(item.id)).length;
+  const known = areas === 'all' || (areas !== null && count === areas.length && count > 0);
+  const said = !rooms.length ? '' : known ? `${String(count)} af ${String(rooms.length)} valgt`
+    : room ? `Rengør nu: ${room}` : 'Valgte rum er ikke oplyst';
+  // The trip's own repeat, as the robot's job reports it (the old screen's »Antal gange · 2 gange«).
+  const repeat = row.job ? `Antal gange · ${times(row.job.repeat)}` : '';
   return (
     <section className="flex flex-col gap-4" aria-labelledby={titleId}>
-      <div className="flex flex-col gap-0.5 px-1">
-        <SectionTitle id={titleId}>Denne tur</SectionTitle>
-        {/* The trip's own repeat, as the robot's job reports it (the old screen's »Antal gange · 2 gange«). */}
-        {cleaning.mapName || row.job ? (
-          <span className="text-base text-pv-ink-3">
-            {[cleaning.mapName ?? '', row.job ? `Antal gange · ${times(row.job.repeat)}` : ''].filter(Boolean)
-              .join(' · ')}
-          </span>
-        ) : null}
+      <div className="flex min-w-0 flex-col gap-0.5 px-1">
+        <SectionTitle id={titleId}>Rum</SectionTitle>
+        <span className="text-base text-pv-ink-3">
+          {[cleaning.mapName ?? '', said, repeat].filter(Boolean).join(' · ')}
+        </span>
       </div>
-      {names?.length ? (
-        <ul className="m-0 grid list-none grid-cols-4 gap-2.5 p-0" aria-label="Rum på denne tur">
-          {names.map(name => <li key={name}><DotChip isStatic label={name} isSelected /></li>)}
-        </ul>
-      ) : (
-        <p className="m-0 px-1 text-[15px] text-pv-ink-3">
-          {all ? 'Alle rum' : room ? `Rengør nu: ${room}` : 'Valgte rum er ikke oplyst'}
-        </p>
-      )}
+      {rooms.length ? (
+        <div className="grid grid-cols-4 gap-2.5" role="group" aria-label="Rum på denne tur">
+          {rooms.map(item => (
+            <DotChip key={item.id} label={item.name} isSelected={known && chosen.has(item.id)} isLocked
+              data-room={item.id} />
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
 
 // ---- Rengøringsvalg ----------------------------------------------------------------------------------------------
 
-function DirectRow({vacuumId, row, live, connected, mode}: {
+function DirectRow({vacuumId, row, live, connected, mode, slots}: {
   vacuumId: string;
   row: RobotSetting;
   live: string | null;
   connected: boolean;
   mode: string | null;
+  slots: number;
 }) {
   const {setting} = useRobotCleaningCommands();
   const wish = useStore(commands.store, state => state.wishes[settingWishKey(vacuumId, row.key)]);
   const wished = pending(wish) ? (wish?.value as string) : null;
   const concept = settingConcept(descriptor(row));
   const labelId = useId();
-  const main = row.key === 'cleaning_mode';
-  const choices = settingChoices(row);
+  const choices = typeChoices(row, mode);
   const failed = wishNotice(wish);
+  const shown = wished ?? live;
   return (
-    <SettingRow label={settingLabel(descriptor(row))} labelId={labelId} main={main}
+    <SettingRow label={settingLabel(descriptor(row))} labelId={labelId} main={row.key === 'cleaning_mode'}
       hidden={irrelevantSetting(concept, mode)}>
-      <Segment aria-labelledby={labelId} options={choices} value={wished ?? live} fill size={main ? 56 : 44}
-        {...(main && choices.length === 3 ? {weights: [1.6, 1, 1]} : {})} isDisabled={!connected}
-        data-busy={wished ?? undefined}
+      <Segment aria-labelledby={labelId} options={choices} value={shown} slots={slots}
+        size={row.key === 'cleaning_mode' ? 56 : 44} isDisabled={!connected} data-busy={wished ?? undefined}
         onChange={value => {
           setting(vacuumId, {...row, current: live}, value);
         }} />
+      {shown && !choices.some(choice => choice.id === shown) ? (
+        <p className="m-0 text-[15px] text-pv-ink-3" role="status">{notOffered(row.key, shown)}</p>
+      ) : null}
       {failed ? <Notice compact level="fejl" title={failed} className="self-start" /> : null}
     </SettingRow>
   );
@@ -370,6 +437,7 @@ export function OptionsSection({cleaning, live, connected, rest}: {
   const disabled = !connected || cleaning.blocked;
   const chosen = draftSettings(cleaning, live, draft);
   const mode = cleaningMode(rest ? chosen.cleaning_mode : (live.cleaning_mode ?? undefined));
+  const slots = choiceSlots(cleaning);
   return (
     <section className="flex flex-col gap-4" aria-labelledby={titleId}>
       <SectionTitle id={titleId} className="px-1">Rengøringsvalg</SectionTitle>
@@ -377,26 +445,30 @@ export function OptionsSection({cleaning, live, connected, rest}: {
         {rows.map(row => {
           if (!rest) {
             return <DirectRow key={row.key} vacuumId={entityId} row={row} live={live[row.key] ?? null}
-              connected={connected} mode={mode} />;
+              connected={connected} mode={mode} slots={slots} />;
           }
           const labelId = `${titleId}-${row.key}`;
           const main = row.key === 'cleaning_mode';
-          const choices = settingChoices(row);
+          const choices = typeChoices(row, mode);
+          const value = chosen[row.key] ?? null;
           return (
             <SettingRow key={row.key} label={settingLabel(descriptor(row))} labelId={labelId} main={main}
               hidden={irrelevantSetting(settingConcept(descriptor(row)), mode)}>
-              <Segment aria-labelledby={labelId} options={choices} value={chosen[row.key] ?? null} fill
-                size={main ? 56 : 44} {...(main && choices.length === 3 ? {weights: [1.6, 1, 1]} : {})}
+              <Segment aria-labelledby={labelId} options={choices} value={value} slots={slots} size={main ? 56 : 44}
                 isDisabled={disabled}
-                onChange={value => {
-                  edit(entityId, current => ({...current, settings: {...current.settings, [row.key]: value}}));
+                onChange={next => {
+                  edit(entityId, current => main ? switchType(cleaning, live, current, next)
+                    : {...current, settings: {...current.settings, [row.key]: next}});
                 }} />
+              {value && !choices.some(choice => choice.id === value) ? (
+                <p className="m-0 text-[15px] text-pv-ink-3" role="status">{notOffered(row.key, value)}</p>
+              ) : null}
             </SettingRow>
           );
         })}
         {rest && max > 1 ? (
           <SettingRow label="Antal gange" labelId={repeatId}>
-            <Segment aria-labelledby={repeatId} fill isDisabled={disabled}
+            <Segment aria-labelledby={repeatId} slots={slots} isDisabled={disabled}
               options={Array.from({length: max}, (_, index) => ({id: String(index + 1),
                 label: `${String(index + 1)}×`}))}
               value={String(draftRepeat(cleaning, draft))}
@@ -491,7 +563,6 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
   // At most 5 at first, »Vis flere« 5 more (the journal is one bounded read: at most 12 starts).
   const [limit, more] = useEventPages();
   const care = careRows(telemetry);
-  const due = care.filter(row => row.due).length;
   if (!events.length && !care.length && cleaning.journal.addon !== 'addon_unavailable') return null;
   const choose = (recipe: JournalItem) => {
     chooseRecipe(cleaning.entityId, recipe);
@@ -526,14 +597,8 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
       {care.length ? (
         <section className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
           aria-labelledby={careId}>
-          <div className="flex items-baseline justify-between">
-            <SectionTitle id={careId}>Vedligehold</SectionTitle>
-            {due ? (
-              <span className="text-[15px] text-pv-ink-3">
-                {`${String(due)} ${due === 1 ? 'påmindelse' : 'påmindelser'}`}
-              </span>
-            ) : null}
-          </div>
+          {/* The parts due show in red on their own bar; no count above them. */}
+          <SectionTitle id={careId}>Vedligehold</SectionTitle>
           {care.map(row => <MeterRow key={row.key} label={row.label} value={row.value} percent={row.percent}
             due={row.due} />)}
         </section>

@@ -8,7 +8,9 @@ import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
-import {enterRest, HINT_MS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
+import {SPRING, springParams} from '../lib/motion/tokens';
+import {enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound,
+  restClock, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
 
@@ -208,8 +210,8 @@ describe('Ro on the panel', () => {
 
   it('Hjem lies under Ro at .96 and scales in with the lift; a cancelled touch leaves Ro shown, never half-way',
     async () => {
-      expect([hjemScale(0), hjemScale(0.5), hjemScale(1)]).toEqual([1, 0.98, 1]);
-      expect(hjemScale(0.01)).toBeCloseTo(0.9604);
+      expect([hjemScale(0), hjemScale(HJEM_LANDS / 2), hjemScale(HJEM_LANDS), hjemScale(1)]).toEqual([1, 0.98, 1, 1]);
+      expect(hjemScale(0.009)).toBeCloseTo(0.9604);
       mount();
       await flush();
       openRest();
@@ -226,6 +228,35 @@ describe('Ro on the panel', () => {
       expect(useRest.getState().active).toBe(true);
       expect(targets()).toHaveLength(1);
     });
+
+  // »En hak til sidst« (owner, 30 Nov): Hjem's scale is sampled frame by frame (60 Hz) as Ro's exit spring
+  // (SPRING.nav, from the finger's place and velocity) carries Ro away, at Hjem's edge (590 px from its centre). No
+  // frame steps more than a pixel beyond the frame before it, and while Hjem is still scaled it never creeps by less
+  // than a quarter pixel a frame: WebKit draws scaled text off the pixel grid, and a scale that creeps out and then
+  // ends steps every glyph back onto it at rest.
+  it('Hjem scales in without a step at the end: no jump, and no sub-pixel creep before it is itself', () => {
+    const {omega} = springParams(SPRING.nav);
+    const height = 820, edge = 590;
+    const releases: [number, number][] = [[0.26, 0], [0.4, -0.6], [0.6, -1.5], [0.3, -3], [0.05, -0.6], [0.05, -3]];
+    for (const [lift, velocity] of releases) {
+      const x0 = height - lift * height, v0 = velocity * 1000;
+      const at = (t: number) => -height + (x0 + (v0 + omega * x0) * t) * Math.exp(-omega * t);
+      const scales = Array.from({length: 73}, (_, frame) => hjemScale(Math.min(1, Math.max(0, -at(frame / 60) /
+        height))));
+      const steps = scales.slice(1).map((scale, frame) => Math.abs(scale - (scales[frame] ?? 1)) * edge);
+      const where = `released at ${String(lift)} with ${String(velocity)} px/ms`;
+      steps.slice(1).forEach((step, frame) => {
+        expect(step, `a step at frame ${String(frame + 2)}, ${where}`).toBeLessThanOrEqual((steps[frame] ?? 0) + 1);
+      });
+      const scaled = scales.map(scale => scale < 1);
+      steps.forEach((step, frame) => {
+        if (scaled[frame] && scaled[frame + 1]) {
+          expect(step, `creeps at frame ${String(frame + 1)}, ${where}`).toBeGreaterThanOrEqual(0.25);
+        }
+      });
+      expect(scales.at(-1), where).toBe(1);
+    }
+  });
 
   it('a short slow swipe springs back; a short throw opens', async () => {
     mount();

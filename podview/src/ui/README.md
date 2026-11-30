@@ -41,6 +41,7 @@ The spec, the decisions and the gates are in `docs/PODVIEW-PARITY.md`.
 | `DotChip` | A-Robot rooms | A 64 room chip with its dot; chosen: the robot's tint and a 2 px ring. `isStatic` for »Denne tur«. |
 | `OptionsCard`, `SettingRow` | A-Robot »Rengøringsvalg« | The options card and its rows: `main` (Type: 20/800, Segment 56) or fine-tuning (15/600 grey, 44). |
 | `Stepper` | A-Tesla »Temperatur«, A-Opskrift | The kit's ONE −/value/+: round 48 keys (the kit's press look, dimmed at `canDecrement`/`canIncrement` false) on a quiet pill (ink 6 %, reads on white and on the recipe tint) around the number in 28 px mono that rolls up or down with each change. `value` is a number (null »—«), `format` how it reads (»21,5°«); `muted`, `isPending`. Tesla's temperature and the recipe's portions use it as it is. |
+| `MotionList`, `MotionRow` | (all lists) | The one way a list's rows come and go: a row that arrives opens from height 0 as it fades in, rows that leave fade and close together, on `SPRING.smooth` (critically damped, no overshoot); the rows that stay are carried by the flow as one block, so nothing is measured again or jumps when the move ends (no `popLayout`, no layout ids). A row keeps its element while its key stays, so a row that changes role changes in place. `onSettled` follows the last leaving row. Used by the queue, Svar's list and »Seneste hændelser« (`EventList`). |
 | `MeterRow`, `EventRow` | A-Robot »Vedligehold«, »Seneste hændelser« | A counter with its 6 px bar (`due` is red), and an event (time in mono, title, detail, an `action`). |
 | `RecipePhoto`, `ResumeBand`, `ResumeLine`, `RecipeCard`, `ViewSwitch` | A-Opskrifter | The source's photo (fades in once decoded over the light surface tone; the image carries its box's radius itself); »Fortsæt: <title> · trin n/m« pinned over the catalogue (`size` band 96 with »I gang · phase« and a dark chevron key, or line 44 in Udforsk's header; one press); the 64 line on a recipe page while another is in progress (»Gå til«); the photo card (photo 150 with the source badge and »I gang«, title at most 2 lines in a kept 44, the facts pinned to the card's foot so a row's cards are as high as the row, never cut); Katalog \| Udforsk anchored at the right (Katalog slides in to the left of Udforsk). |
 | `CoverFlow` | Opskrifter-Bog | Udforsk: the chosen cover flat (720×460), neighbours turned 55° (`coverPose`); a swipe follows the finger and settles with its momentum, a tap on a neighbour chooses it, on the chosen one opens it, arrow keys move; kicker/title/meta fixed under it (cross-fade), at most 7 dots in a sliding window (`coverDots`). |
@@ -69,6 +70,10 @@ own pictures of the same pieces are in `tests/browser/ha_panel/reference/` (G1).
 
 - Colours, radii, shadows and motion come from the tokens (`bg-pv-*`, `rounded-pv-*`, `shadow-pv-*`,
   `animate-pv-*`); a new colour is a new token named after the canvas.
+- Rows that come and go in a list move only through `MotionList`/`MotionRow`; a screen transition moves on the one
+  navigation spring, `SPRING.nav` (critically damped). A scale that follows a gesture ends while it still moves
+  (Ro → Hjem lands at 90 % lift): WebKit draws scaled text off the pixel grid, and a scale that creeps to 1 steps
+  every glyph back onto it at rest.
 - Nothing animates on first paint; a press answers at once with ONE token on every pressable (`pressable`, G7
   ruling): scale .97 and brightness .92 over 120 ms (`--duration-pv-tap`); reduced motion stills every loop and turns
   moves into fades.

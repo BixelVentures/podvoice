@@ -133,10 +133,14 @@ describe('Musik on the HA panel', () => {
     expect(musicView().innerHTML).not.toMatch(/timer-accent|#B4532A|#FF7A5C/i);
     // No drag sorting: no handle, nothing draggable.
     expect(musicView().querySelector('[draggable="true"], [data-handle]')).toBeNull();
-    // The speaker does not confirm yet: the tapped row says »Starter…«, and nothing moves under the finger.
+    // The speaker does not confirm yet: the tapped row shows the pending mark in its number's place and keeps its
+    // words (owner, 30 Nov: no »Starter…« flash), and nothing moves under the finger.
     fake.mode = 'silent';
     await user.click(view.getByRole('button', {name: /Afspil 3 · Skinny Love/}));
-    expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/}).textContent).toContain('Starter…');
+    const starting = view.getByRole('button', {name: /^Starter: 3 · Skinny Love/});
+    expect(starting.getAttribute('data-mark')).toBe('starting');
+    expect(starting.textContent).not.toContain('Starter…');
+    expect(starting.textContent).toContain('Bon Iver');
     expect(view.getByRole('button', {name: /^Afspil 2 · Re: Stacks/})).toBeTruthy();
     // Row 1 keeps its mark until the speaker confirms (G7 #4: no »1« blinking in while the tapped row starts).
     expect(view.getByRole('button', {name: /Spiller nu: Holocene/}).querySelector('[data-bars]')).toBeTruthy();
@@ -145,9 +149,10 @@ describe('Musik on the HA panel', () => {
       fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Skinny Love',
         media_content_id: `spotify:track:${'2'.padStart(22, '0')}`});
     });
-    // Confirmed: the chosen song is row 1 and the rows above it have left the queue.
+    // Confirmed: the chosen song is row 1, the same row in place (never mounted again), and the rows above it have
+    // left the queue.
     await waitFor(() => {
-      expect(view.getByRole('button', {name: /Spiller nu: Skinny Love/})).toBeTruthy();
+      expect(view.getByRole('button', {name: /Spiller nu: Skinny Love/})).toBe(starting);
     });
     await waitFor(() => {
       expect(view.queryByRole('button', {name: /Re: Stacks/})).toBeNull();

@@ -10,6 +10,7 @@ import type {ReactNode, Ref} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
+import {MotionList, MotionRow} from './MotionList';
 import {Button, pressable} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
@@ -362,12 +363,15 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
 
 /** A-Robot's room: 64 high, a dot and the name; chosen it takes the robot's tint, a 2-px ring and a red dot. Static
  * (»Denne tur«), it is the same look without a press. */
-export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, ...data}: {
+export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, isLocked = false,
+  ...data}: {
   label: string;
   isSelected: boolean;
   onPress?: () => void;
   isDisabled?: boolean;
   isStatic?: boolean;
+  /** Locked (»Rum« during a clean): not pressable; a chosen chip keeps its full look, the others are faded. */
+  isLocked?: boolean;
   [data: `data-${string}`]: string | undefined;
 }) {
   const look = cx('flex h-16 min-w-0 items-center gap-2.5 rounded-[20px] px-[18px] text-left font-pv',
@@ -383,9 +387,10 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   );
   if (isStatic) return <span {...data} className={look}>{content}</span>;
   return (
-    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled}
+    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
       {...(onPress ? {onPress: tapOnly(onPress)} : {})}
-      className={cx(pressable, look, 'data-[pressed]:brightness-[.92]')}>
+      className={cx(pressable, look, 'data-[pressed]:brightness-[.92]',
+        isLocked && isSelected && 'data-[disabled]:opacity-100')}>
       {content}
     </AriaButton>
   );
@@ -461,18 +466,16 @@ export interface StepperProps {
   canIncrement?: boolean;
   /** Asked for and on its way: the value pulses until the device shows it. */
   isPending?: boolean;
-  /** »display«: the value in 28 px mono (A-Opskrift's portions); »row«: the size and weight of a settings row's value
-   *  beside it (A-Tesla's Klima rows), so one row never shouts over the others. */
-  size?: 'display' | 'row';
 }
 
-/** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions): round 48 keys on a quiet pill (the ink at
+/** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions, Natskærm and Forstyr ikke's times), one
+ *  look everywhere: round 48 keys on a quiet pill (the ink at
  *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
  *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
 export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
-  incrementLabel, canDecrement = true, canIncrement = true, isPending = false, size = 'display'}: StepperProps) {
-  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono font-medium text-pv-ink',
-    size === 'row' ? 'text-xl' : 'text-2xl', 'shadow-pv-edge');
+  incrementLabel, canDecrement = true, canIncrement = true, isPending = false}: StepperProps) {
+  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono text-2xl font-medium text-pv-ink',
+    'shadow-pv-edge');
   const text = value === null ? '—' : format(value);
   return (
     <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
@@ -482,8 +485,7 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
           one leaves and the next comes the value still reads once). */}
       <span aria-live="polite" className="sr-only">{text}</span>
       <span aria-hidden="true" className={cx('relative block h-9 overflow-hidden text-center',
-        size === 'row' ? 'font-pv text-base leading-9 font-semibold'
-          : 'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
+        'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
         muted ? 'text-pv-ink-3' : 'text-pv-ink',
         isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
@@ -534,7 +536,8 @@ export function EventRow({time, title, detail, action}: {time: string; title: st
 // ---- »Seneste hændelser« (the owner's 27 Nov ruling for every event log) ------------------------------------------
 // At most 5 at first; the kit's »Vis flere« adds 5 at a time and hides when there is nothing more. The list lives in
 // the screen's own ScrollArea (no scroller of its own) and grows in place: the new rows open from height 0 on the
-// smooth spring while they fade in (no popLayout; what was there stays put). Leaving the screen starts it at 5 again.
+// smooth spring while they fade in (the kit's MotionList; what was there stays put). Leaving the screen starts it at
+// 5 again.
 
 export const EVENT_PAGE = 5;
 
@@ -565,22 +568,17 @@ export function EventList({rows, more, onMore, loading = false}: {
   /** The next page is being read (the key shows it; the rows already shown stay). */
   loading?: boolean;
 }) {
-  const reduced = useReducedMotion() ?? false;
   return (
     <>
       <div className="flex flex-col gap-3.5" data-event-list="">
-        <AnimatePresence initial={false}>
+        <MotionList>
           {rows.map(row => (
-            <motion.div key={row.key} className="overflow-hidden"
-              initial={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
-              animate={reduced ? {opacity: 1} : {opacity: 1, height: 'auto'}}
-              exit={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
-              transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}>
+            <MotionRow key={row.key}>
               <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
                 {...(row.action ? {action: row.action} : {})} />
-            </motion.div>
+            </MotionRow>
           ))}
-        </AnimatePresence>
+        </MotionList>
       </div>
       {more ? (
         <Button variant="kant" size={44} className="self-start" busy={loading} onPress={onMore}

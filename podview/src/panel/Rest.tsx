@@ -329,8 +329,14 @@ export const HINT_MS = 3_000;
 export const HJEM_UNDER = 0.96;
 // How far Ro is lifted (0 resting, 1 gone), for Hjem's scale under it (Shell.tsx).
 export const restLift = motionValue(0);
-/** Hjem's scale for Ro's lift: .96 → 1 while Ro is lifted, 1 when Ro rests over it (it is unseen) or is gone. */
-export const hjemScale = (lift: number) => (lift > 0 && lift < 1 ? HJEM_UNDER + (1 - HJEM_UNDER) * lift : 1);
+// Hjem is itself (scale 1, no transform) once Ro is lifted this far. Not at 1: Ro's spring creeps over its last
+// tenth for ~400 ms, and a scale that creeps with it moves Hjem's text by fractions of a pixel, after which WebKit
+// draws it pixel-snapped again the frame the transform goes; every glyph steps about a device pixel at rest (»en
+// hak til sidst«, owner, 30 Nov). Landing here, the scale ends while it still moves visibly and the step hides in it.
+export const HJEM_LANDS = 0.9;
+/** Hjem's scale for Ro's lift: .96 → 1 while Ro is lifted (1 from HJEM_LANDS), 1 when Ro rests over it (unseen). */
+export const hjemScale = (lift: number) =>
+  (lift > 0 && lift < HJEM_LANDS ? HJEM_UNDER + ((1 - HJEM_UNDER) * lift) / HJEM_LANDS : 1);
 
 // »Stryg op for at åbne« and the bar under it (the iPad's home indicator), just above the iPad's own home gesture's
 // 40 pt so the finger lands where the swipe starts. Quiet at rest; a touch brings both forward for HINT_MS.

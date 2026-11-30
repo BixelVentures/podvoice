@@ -330,6 +330,11 @@ async function compare(page, actual, expected) {
     const robot = panel.locator('[data-screen=robot]');
     await robot.getByRole('radiogroup', {name: 'Sugeevne'}).waitFor();
     await shoot('robot');
+    // 30 Nov: while it cleans, »Rum« is the same room chips as when choosing, locked, the trip's rooms chosen.
+    const top = robot.getByRole('heading', {name: 'Rengør', exact: true});
+    await robot.getByRole('group', {name: 'Rum på denne tur'}).scrollIntoViewIfNeeded();
+    await shoot('robot-rum-laast');
+    await top.scrollIntoViewIfNeeded();
     // »Mere ▾« folds out what else is possible now (A-Robot, Robot-Mere).
     await robot.getByRole('button', {name: 'Mere'}).tap();
     await robot.getByRole('button', {name: 'Kør til basen'}).waitFor();
@@ -357,6 +362,25 @@ async function compare(page, actual, expected) {
         await robot.locator('#robot-hero').getByRole('button', {name: 'Mere'}).waitFor();
       }
       await shoot(name);
+      if (state === 'docked') {
+        // 30 Nov: choosing rooms, and each Type with the pre-React screen's choices; every row's segments share
+        // one width (the longest row's options across the width).
+        const rooms = robot.getByRole('group', {name: 'Vælg rum'});
+        await rooms.getByRole('button', {name: 'Køkkenalrum'}).tap();
+        await robot.getByRole('heading', {name: 'Rengøringsvalg'}).scrollIntoViewIfNeeded();
+        await shoot('robot-valg');
+        for (const [type, shot] of [['Støvsug', 'robot-valg-stoevsug'], ['Vask', 'robot-valg-vask'],
+          ['Støvsug og vask', null]]) {
+          await robot.getByRole('radiogroup', {name: 'Type'}).getByRole('radio', {name: type, exact: true}).tap();
+          if (shot) await shoot(shot);
+          const cut = await robot.getByRole('radio').evaluateAll(radios => radios
+            .map(radio => radio.querySelector('span:last-child'))
+            .filter(span => span && span.scrollWidth > span.clientWidth + 0.5).map(span => span.textContent));
+          assert.deepEqual(cut, [], `every choice stands whole in ${type}`);
+        }
+        await rooms.getByRole('button', {name: 'Køkkenalrum'}).tap();
+        await robot.getByRole('heading', {name: title, exact: true}).scrollIntoViewIfNeeded();
+      }
     }
     await page.evaluate(() => {
       window.fakeHass.patch('vacuum.qrevo', 'cleaning');
@@ -386,6 +410,18 @@ async function compare(page, actual, expected) {
     assert.equal(await heroBox.getByRole('heading').evaluate(node => getComputedStyle(node).color),
       'rgb(23, 23, 26)');
     await shoot('bil');
+    // 30 Nov (owner): Klima on the kit's one anatomy: setting rows with their label over the control (never wrapped),
+    // the kit's stepper, and segments of one width (the seats' four levels; Afrim's Fra/Til take two of them).
+    const climate = car.getByRole('region', {name: 'Klima'});
+    await climate.getByRole('radiogroup', {name: 'Afrim ruder'}).scrollIntoViewIfNeeded();
+    const labels = await climate.locator('[id]').evaluateAll(nodes => nodes
+      .filter(node => node.closest('[role=radiogroup]') === null && node.tagName === 'SPAN')
+      .filter(node => node.getBoundingClientRect().height > 24).map(node => node.textContent));
+    assert.deepEqual(labels, [], 'Klima\'s labels stand on one line');
+    assert.deepEqual(await climate.getByRole('radiogroup').evaluateAll(groups => groups
+      .map(group => group.getAttribute('data-slots'))), ['4/4', '4/4', '2/4']);
+    await shoot('bil-klima');
+    await car.getByRole('region', {name: 'Bilens status'}).scrollIntoViewIfNeeded();
     await car.getByRole('button', {name: /^Døre: Låst/}).tap();
     const unlock = panel.getByRole('alertdialog', {name: 'Lås bilen op?'});
     await unlock.waitFor();

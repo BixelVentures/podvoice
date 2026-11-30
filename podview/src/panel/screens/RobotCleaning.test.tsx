@@ -10,7 +10,9 @@ import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {useRobotChoice} from './Robot';
-import {useRobotDraft} from './robot-cleaning';
+import type {RobotCleaning, SettingKey} from '../../lib/ha/robot';
+import {segmentWidth} from '../../ui';
+import {choiceSlots, useRobotDraft} from './robot-cleaning';
 
 let fake: FakeHass;
 
@@ -133,7 +135,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
       entity_id: 'vacuum.qrevo',
       area_ids: ['kokken', 'stue'],
       repeat: 2,
-      settings: {cleaning_mode: 'vac_and_mop', mop_intensity: 'moderate', mop_mode: 'standard', suction: 'turbo'},
+      settings: {cleaning_mode: 'vac_and_mop', mop_intensity: 'medium', mop_mode: 'standard', suction: 'turbo'},
       expected_state: 'docked',
       revision: 'a'.repeat(64),
     });
@@ -341,6 +343,71 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     await user.click(within(choice).getByRole('radio', {name: 'S8'}));
     expect(await within(view()).findByText('Ingen rum at vælge på denne etage.')).toBeTruthy();
     expect(within(view()).getByRole('region', {name: /^S8: /})).toBeTruthy();
+  });
+
+  // The pre-React screen's sub-menus, tested on the real robot: per Type the same options, labels and order, as
+  // robot-control-panel.js narrowed Green's Qrevo (productModeChoices), and »Antal gange« once or twice.
+  it('each Type shows the old screen’s choices; a Type chosen anew starts at Balanceret, Mellem and Standard', async () => {
+    const user = userEvent.setup();
+    mount();
+    await rooms();
+    const labels = (name: string) => within(rail(name)).getAllByRole('radio').map(radio => radio.textContent);
+    const shown = (name: string) =>
+      !within(view()).getByRole('radiogroup', {name, hidden: true}).closest('[hidden]');
+    expect(labels('Type')).toEqual(['Støvsug og vask', 'Støvsug', 'Vask']);
+    expect(labels('Antal gange')).toEqual(['1×', '2×']);
+    // Støvsug og vask: no Maks.+, no Grundig/Grundig+ route.
+    expect(labels('Sugeevne')).toEqual(['Stille', 'Balanceret', 'Turbo', 'Maks.']);
+    expect(labels('Vandmængde')).toEqual(['Lav', 'Mellem', 'Høj', 'Extreme']);
+    expect(labels('Rute')).toEqual(['Standard', 'Hurtig', 'Tilpasset']);
+    expect([shown('Sugeevne'), shown('Vandmængde'), shown('Rute')]).toEqual([true, true, true]);
+    await user.click(within(rail('Sugeevne')).getByRole('radio', {name: 'Turbo'}));
+    await user.click(within(rail('Antal gange')).getByRole('radio', {name: '2×'}));
+    // Støvsug: every suction level, no water.
+    await user.click(within(rail('Type')).getByRole('radio', {name: 'Støvsug'}));
+    expect(labels('Sugeevne')).toEqual(['Stille', 'Balanceret', 'Turbo', 'Maks.', 'Maks.+']);
+    expect(within(rail('Sugeevne')).getByRole('radio', {name: 'Balanceret'}).getAttribute('aria-checked'))
+      .toBe('true');
+    expect(within(rail('Antal gange')).getByRole('radio', {name: '1×'}).getAttribute('aria-checked')).toBe('true');
+    expect(labels('Rute')).toEqual(['Standard', 'Hurtig', 'Tilpasset']);
+    expect([shown('Sugeevne'), shown('Vandmængde'), shown('Rute')]).toEqual([true, false, true]);
+    // Vask: every route, no suction.
+    await user.click(within(rail('Type')).getByRole('radio', {name: 'Vask'}));
+    expect(labels('Rute')).toEqual(['Standard', 'Grundig', 'Grundig+', 'Hurtig', 'Tilpasset']);
+    expect(labels('Vandmængde')).toEqual(['Lav', 'Mellem', 'Høj', 'Extreme']);
+    expect([shown('Sugeevne'), shown('Vandmængde'), shown('Rute')]).toEqual([false, true, true]);
+    // Back to Støvsug og vask: its own choices come back.
+    await user.click(within(rail('Type')).getByRole('radio', {name: 'Støvsug og vask'}));
+    expect(within(rail('Sugeevne')).getByRole('radio', {name: 'Turbo'}).getAttribute('aria-checked')).toBe('true');
+    expect(within(rail('Antal gange')).getByRole('radio', {name: '2×'}).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('every choice row has the same segment width: N of the longest row’s slots, left-aligned', async () => {
+    mount();
+    await rooms();
+    const slots = (name: string) => within(view()).getByRole('radiogroup', {name}).getAttribute('data-slots');
+    // The longest row on the screen (Sugeevne in Støvsug, Rute in Vask) has 5 options.
+    expect(['Type', 'Sugeevne', 'Vandmængde', 'Rute', 'Antal gange'].map(slots)).toEqual(
+      ['3/5', '4/5', '4/5', '3/5', '2/5']);
+  });
+
+  it('the width rule in one helper', () => {
+    expect(segmentWidth(2, 4)).toBe('calc((100% - 4px) * 2 / 4 + 4px)');
+    expect(segmentWidth(5, 5)).toBe('100%');
+    // A 2-of-4 row is half the track: its two segments and one gap are two slots of the same width.
+    const track = 804;
+    const row = (track - 4) * 2 / 4 + 4;
+    const segment = (track - 8 - 3 * 4) / 4;
+    expect(row).toBe(2 * segment + 4 + 8);
+  });
+
+  it('the hero’s width rule takes the longest row of any Type', () => {
+    const row = (key: SettingKey, options: string[]) => ({key, entityId: `select.${key}`, options, current: null});
+    const cleaning = {repeat: {min: 1, max: 2}, settings: [
+      row('cleaning_mode', ['vacuum', 'vac_and_mop', 'mop']),
+      row('mop_intensity', ['low', 'medium', 'high', 'extreme']),
+    ]} as unknown as RobotCleaning;
+    expect(choiceSlots(cleaning)).toBe(4);
   });
 
   it('without the add-on its journal is said to be unavailable, the panel’s own still shows', async () => {
