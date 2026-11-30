@@ -423,14 +423,18 @@ describe('Musik on the HA panel', () => {
     const again = await aside.findByRole('group', {name: 'Hør igen'});
     expect(within(again).getAllByRole('button')).toHaveLength(2);
     expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
-    // One read each; opening Find musik reads nothing again (the same keys).
-    expect(called('music_shelf')).toHaveLength(1);
+    // One read each (the page keeps Find musik's reads warm from its start: FindMusicPrefetch); opening Find musik
+    // reads nothing again (the same keys).
+    const shelf = (name: string) => called('music_shelf').filter(call => call.data.shelf === name);
+    expect(shelf('recently_played')).toHaveLength(1);
+    expect(shelf('top_tracks').length).toBeLessThanOrEqual(1);
     expect(called('music_picks')).toHaveLength(1);
     act(() => {
       useNav.getState().push('find');
     });
     await within(mounted('#find-view')).findByRole('group', {name: 'Fortsæt med at lytte'});
-    expect(called('music_shelf').filter(call => call.data.shelf === 'recently_played')).toHaveLength(1);
+    expect(shelf('recently_played')).toHaveLength(1);
+    expect(shelf('top_tracks')).toHaveLength(1);
     expect(called('music_picks')).toHaveLength(1);
     // A tap starts it on the room’s speaker; a newer tap (here on Find musik) replaces it (last tap wins).
     if (suggestion) await user.click(suggestion);
@@ -461,13 +465,23 @@ describe('Musik on the HA panel', () => {
     }
   });
 
-  it('a playing player reads no »Hør igen«', async () => {
+  it('a playing player shows no »Hør igen«, and Find musik\'s reads from the start are each read once', async () => {
     queryClient.clear();
     mount();
-    await screen.findByRole('complementary', {name: 'Rummets musik'});
-    expect(called('music_shelf')).toHaveLength(0);
-    // The AI picks are Hjem's Musik widget's own read (»forslag«, the same key): read once, never twice.
-    expect(called('music_picks').length).toBeLessThanOrEqual(1);
+    const aside = within(await screen.findByRole('complementary', {name: 'Rummets musik'}));
+    // The page keeps Find musik's reads warm from its start (FindMusicPrefetch), once each, never twice; the AI picks
+    // share Hjem's Musik widget's key (»forslag«).
+    await waitFor(() => {
+      expect(called('music_shelf').filter(call => call.data.shelf === 'recently_played')).toHaveLength(1);
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    for (const service of ['music_picks', 'music_moods', 'music_recent', 'music_playlists'])
+      expect(called(service).length).toBeLessThanOrEqual(1);
+    for (const name of ['recently_played', 'top_tracks'])
+      expect(called('music_shelf').filter(call => call.data.shelf === name)).toHaveLength(1);
+    expect(aside.queryByRole('group', {name: 'Hør igen'})).toBeNull();
   });
 
   it('a choice during the warm-up waits for the room’s own state, then moves the music once', async () => {

@@ -4,8 +4,9 @@
 // sent«. HA's state is proof only once HA answered the call: a change seen while the call is still on its way (a
 // song ending by itself) is judged against the answer, never before it. Nothing is ever locked: a new tap on the
 // same control replaces the wish (last tap wins) and is sent; an older call's late answer no longer counts. Nothing
-// is resent by itself. A wish for a state the engine reports with its own observation time (play/pause) also holds
-// against history: a state the engine observed before the tap never flips the control back.
+// is resent by itself. A wish for a state the engine says it produced after a command (play/pause: PodConnect's
+// command revision) also holds against history: a state the engine produced before the tap never flips the control
+// back.
 import {create, useStore} from 'zustand';
 import type {HassEntityState} from './hass';
 import type {CallOutcome, HaTransport} from './transport';
@@ -46,11 +47,17 @@ export interface WishRequest {
   // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
   // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
   endsOnChange?: boolean;
-  // When the engine observed the entity (ms since the epoch; null when it does not say). With it, the latest explicit
-  // wish wins over history: a contradicting state observed before the tap is never shown over the wish; one observed
-  // after it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was observed
-  // after the tap; until then the wish is 'held'.
-  observedAt?: (entity: HassEntityState | null) => number | null;
+  // Whether the engine produced this state after the tap (media.ts producedAfter). With it, the latest explicit wish
+  // wins over history: a contradicting state produced before the tap is never shown over the wish; one produced after
+  // it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was produced after
+  // the tap; until then the wish is 'held'.
+  producedAfter?: (entity: HassEntityState | null, tap: Tap) => boolean;
+}
+
+// The tap a wish is judged against: when it was made and the entity as the page knew it then.
+export interface Tap {
+  at: number;
+  entity: HassEntityState | null;
 }
 
 // What an engine's move is judged by: its play state (buffering is on the way, not a state) and its track.
@@ -75,7 +82,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // The engine as it was when a wish with endsOnChange was sent (its mark).
   const baselines = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const observers = new Map<string, (entity: HassEntityState | null) => number | null>();
+  // Per key: whether a state was produced after that wish's tap.
+  const observers = new Map<string, (entity: HassEntityState | null) => boolean>();
   const contradictions = new Map<string, ReturnType<typeof setTimeout>>();
   let seq = 0;
 
@@ -129,8 +137,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // An answered wish with an observation time, judged against the entity as HA now shows it.
   const judge = (wish: Wish, entity: HassEntityState | null) => {
     const {key} = wish;
-    const observedAt = observers.get(key)?.(entity) ?? null;
-    const newer = observedAt === null || observedAt >= wish.sentAt;
+    const newer = observers.get(key)?.(entity) ?? true;
     if (confirms.get(key)?.(entity)) {
       clearContradiction(key);
       if (newer) end(key);
@@ -183,10 +190,12 @@ export function createCommandStore(source: HaTransport = appTransport) {
     confirms.set(key, request.confirm);
     baselines.delete(key);
     observers.delete(key);
-    if (request.observedAt) observers.set(key, request.observedAt);
-    if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(source.read(request.entityId)));
+    const tap: Tap = {at: Date.now(), entity: request.entityId ? source.read(request.entityId) : null};
+    const {producedAfter} = request;
+    if (producedAfter) observers.set(key, entity => producedAfter(entity, tap));
+    if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(tap.entity));
     put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0,
-      sentAt: Date.now()}, key);
+      sentAt: tap.at}, key);
     timers.set(
       key,
       setTimeout(() => {
@@ -201,7 +210,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
       }
       const entityId = request.entityId;
       const observed = request.observed ?? (entityId ? () => source.read(entityId) : null);
-      if (request.observedAt) {
+      if (producedAfter) {
         const wish = store.getState().wishes[key];
         if (!wish) return;
         const answered: Wish = {...wish, phase: 'awaiting', answeredAt: Date.now()};

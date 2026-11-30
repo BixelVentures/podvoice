@@ -129,7 +129,10 @@ async function read<T>(service: string, data: Record<string, unknown>, schema: z
 
 // Kept a while after Find musik closes (reopening it draws at once), then let go: every search is its own entry.
 export const FIND_GC_MS = 30 * 60_000;
-const options = {staleTime: STALE_MS, gcTime: FIND_GC_MS, retry: false, refetchOnWindowFocus: false} as const;
+// Read again only when Find musik opens on an answer older than staleTime, never by itself (not on a reconnect either):
+// the page keeps these reads warm from its start (FindMusicPrefetch), and that must not add Spotify calls.
+const options = {staleTime: STALE_MS, gcTime: FIND_GC_MS, retry: false, refetchOnWindowFocus: false,
+  refetchOnReconnect: false} as const;
 
 export function useMoods(enabled: boolean) {
   return useQuery({
@@ -171,16 +174,25 @@ export function useTheme(theme: string | null) {
   });
 }
 
+// The add-on's own answer that there are no AI picks now (switched off, away, refused, failed or spent): an answer,
+// kept like the picks (read again only once it is ten minutes old), so Find musik's first frame already knows whether
+// the time of day's own shelf stands in their place. A failed read stays an error.
+const NO_PICKS: ReadonlySet<FindError> = new Set<FindError>(['addon_unavailable', 'addon_refused', 'ai_unavailable',
+  'ai_failed', 'ai_spent_today', 'ai_spent_month']);
+
 export function usePicks(enabled: boolean, weatherEntity: string | null) {
   return useQuery({
     ...options,
     queryKey: findKey('picks', weatherEntity ?? ''),
     enabled,
-    queryFn: async () => {
+    queryFn: async (): Promise<{shelves: AiShelf[]; none: FindError | null}> => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
       noteWaiting('picks', value);
-      if (!value.ok) throw new FindFailure(value.error);
-      return {shelves: value.shelves};
+      if (!value.ok) {
+        if (NO_PICKS.has(value.error)) return {shelves: [], none: value.error};
+        throw new FindFailure(value.error);
+      }
+      return {shelves: value.shelves, none: null};
     },
   });
 }
@@ -315,6 +327,7 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
     queryKey: shelfKey(shelf.kind),
     staleTime: SHELF_STALE_MS,
     gcTime: Math.max(SHELF_STALE_MS, FIND_GC_MS),
+    refetchOnReconnect: false,
     enabled,
     queryFn: async (): Promise<{items: FindItem[]}> => {
       const result = await serviceResponse(

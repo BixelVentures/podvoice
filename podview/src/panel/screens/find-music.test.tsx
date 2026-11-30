@@ -19,7 +19,7 @@ import {Shell} from '../Shell';
 
 let fake: FakeHass;
 
-function mount(setup?: (own: FakeHass) => void) {
+function mountHome(setup?: (own: FakeHass) => void) {
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs: 50, onChange: hass => {
     if (!own || fake !== own) return;
@@ -37,6 +37,14 @@ function mount(setup?: (own: FakeHass) => void) {
       <Shell />
     </Providers>,
   );
+}
+
+function mount(setup?: (own: FakeHass) => void) {
+  mountHome(setup);
+  return openFind();
+}
+
+function openFind() {
   act(() => {
     useNav.getState().push('find');
   });
@@ -324,6 +332,36 @@ describe('Find musik B on the HA panel', () => {
       expect(within(shelf).getAllByRole('button')).toHaveLength(3);
     });
     expect(called('music_search').map(call => call.data)).toEqual([{theme: anchor?.id}]);
+  });
+
+  it('opened from Hjem, its first frame has the shelves (never an empty busy one) and reads nothing more', async () => {
+    // Green 30 Nov (2.1.77): »Til mandag morgen« was busy without cards, and the shelves came in after the first
+    // frame. The page reads Find musik's shelves from its start (FindMusicPrefetch), each once.
+    fakeFindMusic.addon = 'ai_unavailable';
+    mountHome();
+    const part = dayPartOf(Date.now());
+    await waitFor(() => {
+      expect(called('music_search').map(call => call.data)).toEqual([{theme: dayPartThemes(part)[0]}]);
+      expect(called('music_playlists')).toHaveLength(1);
+      expect(called('music_recent')).toHaveLength(1);
+      expect(called('music_shelf')).toHaveLength(2);
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    const reads = fake.calls.length;
+    const find = openFind();
+    // The first frame, before anything else runs.
+    const view = document.querySelector('#find-view');
+    const shelf = find.getByRole('group', {name: dayPartTitle(Date.now(), part)});
+    expect(within(shelf).getAllByRole('button')).toHaveLength(3);
+    for (const name of ['For dig', 'Fortsæt med at lytte', 'Jeres playlister'])
+      expect(within(find.getByRole('group', {name})).getAllByRole('button').length).toBeGreaterThan(0);
+    expect(view?.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(fake.calls.length).toBe(reads);
   });
 
   it('»Andre forslag« reads on request only, one theme per press, and keeps the shown ones when it fails', async () => {

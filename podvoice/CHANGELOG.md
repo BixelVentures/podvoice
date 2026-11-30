@@ -1,3 +1,11 @@
+## 2.1.78
+
+- PodView (integrationen PodVoice 0.1.65):
+  - Find musik: hylderne står der, når siden åbner. Væggen henter Find musiks forslag, så snart Hjem er oppe (de samme læsninger som før, hver én gang og stadig højst hvert 10. minut, ingen ekstra kald til Spotify), og en hylde vises aldrig tom med »henter«. Før kom »Til mandag morgen«, »Fortsæt med at lytte« og »Jeres playlister« ind efter første billede.
+  - Find musik: at AI-forslagene ikke er slået til (eller er brugt op) huskes som et svar i 10 minutter, så siden ikke spørger igen, hver gang den åbnes, og tidens egen hylde står med det samme.
+  - Afspiller: pauseknappen viser Afspil fra trykket, indtil højttaleren selv melder en tilstand, den har læst efter kommandoen. Med PodConnect Control 0.10.55 sammenlignes Controls kommandotæller (`podconnect_revision`), ikke væggens ur med Home Assistants, så et ur, der går forkert på iPad'en, ikke længere kan få knappen til at skifte tilbage.
+- Green-tjekket: »afspil fra kø« venter nu, til den valgte sang spiller og afspilleren ikke længere starter, før pausen prøves. Før kunne pausetrinnet tage starten af den forrige sang med og melde det som blink.
+
 ## 2.1.77
 
 - PodView (integrationen PodVoice 0.1.64):
