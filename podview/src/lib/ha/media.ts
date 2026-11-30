@@ -2,7 +2,7 @@
 // is the speaker's own: what HA reports for the entity, nothing derived from the page.
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import type {CommandStore, Wish} from './commands';
+import type {CommandStore, Tap, Wish} from './commands';
 import {commands as appCommands} from './commands';
 import {create} from 'zustand';
 import {callService, transport as appTransport} from './transport';
@@ -79,12 +79,31 @@ export function roomPlayer(players: (HassEntityState | null)[]): HassEntityState
 export const ENGINE_PLAYING: ReadonlySet<string> = new Set(['playing', 'buffering']);
 export const enginePlaying = (state: string | null | undefined) => ENGINE_PLAYING.has(state ?? '');
 
-// When the engine observed the play state: PodConnect's media_position_updated_at is the time it read the playback
-// (its fetch), so a read from before a tap stays old even when HA writes it later; else HA's last_updated.
-export function observedAt(entity: HassEntityState | null): number | null {
+// PodConnect Control's command revision for the room (podconnect_revision): it grows for every read of the speaker
+// that began after a command Speakers answered, and a read already on its way keeps the old count.
+export function revisionOf(entity: HassEntityState | null): number | null {
+  const revision = entity?.attributes.podconnect_revision;
+  return typeof revision === 'number' && Number.isFinite(revision) ? revision : null;
+}
+
+// When the engine observed the play state (media_position_updated_at, else HA's last_updated), on HA's clock.
+function observedAt(entity: HassEntityState | null): number | null {
   const at = entity?.attributes.media_position_updated_at;
   const parsed = Date.parse(typeof at === 'string' ? at : entity?.last_updated ?? '');
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+// Whether the speaker produced this state after the tap. With PodConnect's revision: a higher count than the page saw
+// at the tap, so no clock is compared (the wall iPad's clock and HA's are not the same clock). Without it (an older
+// Control, or another integration): observed at or after the tap.
+export function producedAfter(entity: HassEntityState | null, tap: Tap): boolean {
+  const revision = revisionOf(entity);
+  if (revision !== null) {
+    const before = revisionOf(tap.entity);
+    return before === null || revision > before;
+  }
+  const at = observedAt(entity);
+  return at === null || at >= tap.at;
 }
 
 // The play state a tap wished, while it stands (sent, awaiting the engine, or held against older reports).
@@ -136,7 +155,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
         confirm: entity => (wantPlaying ? enginePlaying(entity?.state) : entity?.state === wish),
         observed: () => store.source.read(entityId),
         // The latest explicit wish wins: a playing (or buffering) read before a pause never flips the key back.
-        observedAt,
+        producedAfter,
         call: () => callService({domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId}, store.source),
       });
     },

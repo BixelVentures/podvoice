@@ -24,7 +24,8 @@ import {
 } from '../../lib/ha/find-music';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
-import {useCatalog, useEntity} from '../../lib/ha/transport';
+import {EMPTY_CATALOG} from '../../lib/ha/catalog';
+import {useCatalog, useEntity, useLink} from '../../lib/ha/transport';
 import {Button, Chip, Choices} from '../../ui';
 import {QuickPick, SearchBox, Shelf, ShelfTile, ShelfTileSpace} from '../../ui/Shelf';
 import {ScreenHeading, useStartDestination} from './Music';
@@ -163,6 +164,8 @@ function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read
   const {data, isError, isPending, refetch} = read;
   // A failed refresh keeps the shelf it had (the page says once that it is from earlier).
   const failed = isError && !data?.items.length;
+  // Never a busy shelf without cards: it stands once its read answered (the page reads it from its start).
+  if (isPending) return null;
   return (
     <ShelfView id={shelf.kind} title={shelf.label} why={shelf.why} items={data?.items} destination={destination}
       detail={shelf.detail} busy={isPending} status={failed ? 'Forslagene kunne ikke hentes.' : ''}
@@ -176,11 +179,11 @@ function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read
 function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<typeof useRecentContexts>;
   tracks: ReturnType<typeof useLibraryShelf>; destination: string | null}) {
   const items = contexts.data?.items;
-  if (items?.length || contexts.isPending) {
-    const rows = items ? continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS) : items;
+  if (contexts.isPending) return null;
+  if (items?.length) {
     return (
-      <ShelfView id="recent-contexts" title={SHELVES[1].label} items={rows} destination={destination}
-        busy={contexts.isPending} />
+      <ShelfView id="recent-contexts" title={SHELVES[1].label} destination={destination}
+        items={continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS)} />
     );
   }
   return <LibraryShelf shelf={SHELVES[1]} read={tracks} destination={destination} />;
@@ -296,6 +299,8 @@ function DayPartShelf({part, now, title, destination, action}: {part: DayPart; n
   destination: string | null; action: ReactNode}) {
   const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
   const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
+  // Never a busy shelf without cards: the page reads this theme from its start (FindMusicPrefetch).
+  if (isFetching && !data?.length) return null;
   return (
     <ShelfView id="daypart" title={dayPartTitle(now, part)} why={title} items={data} destination={destination}
       busy={isFetching} status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
@@ -342,9 +347,10 @@ function OtherShelf({themes, destination}: {themes: readonly {id: string; title:
 function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylists>; destination: string | null}) {
   const {data, error, isError, isPending, refetch} = read;
   const failed = isError && !data?.items.length;
-  // Nothing to show: no playlists on the account, or Spotify asks us to wait (the page says so once).
-  if (!isPending && !data?.items.length && (!failed || (error instanceof FindFailure
-    && error.code === 'rate_limited'))) return null;
+  // Nothing to show yet (never a busy shelf without cards), no playlists on the account, or Spotify asks us to wait
+  // (the page says so once).
+  if (isPending || (!data?.items.length && (!failed || (error instanceof FindFailure
+    && error.code === 'rate_limited')))) return null;
   return (
     <ShelfView id="playlists" title="Jeres playlister" why="Ejet eller fulgt på Spotify" items={data?.items}
       destination={destination} busy={isPending} status={failed ? failureText(error) : ''}
@@ -353,6 +359,30 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 }
 
 // ---- The page ----------------------------------------------------------------------------------------------------
+
+// The page keeps Find musik's reads warm from its start, as it does Robot's (RobotPrefetch): the same queries with the
+// same keys and options, so Find musik's first frame has its shelves, never an empty busy one. Nothing more is read
+// than Find musik reads when it opens: each read once now, then only when Find musik opens on an answer older than
+// its staleTime (and the theme of the time of day once per session), never by itself; the integration caches them
+// too (Spotify's shared quota). It waits for HA and the room catalogue, so the AI picks are read once with the weather
+// they are read with on the page.
+export function FindMusicPrefetch() {
+  const {connected} = useLink();
+  const catalog = useCatalog();
+  const ready = connected && catalog !== EMPTY_CATALOG;
+  const picks = usePicks(ready, catalog.weather[0] ?? null);
+  const moods = useMoods(ready);
+  useLibraryShelf(SHELVES[0], ready);
+  useLibraryShelf(SHELVES[1], ready);
+  useRecentContexts(ready);
+  usePlaylists(ready);
+  const part = dayPartOf(useNow());
+  // The time of day's own shelf stands where AI-valgt has nothing (FindMusicScreen's noAi): read its theme then.
+  const noAi = !picks.isPending && !picks.data?.shelves.length;
+  const stemning = moods.data?.find(group => group.id === 'mood')?.themes.length ?? 0;
+  useTheme(ready && noAi && stemning ? DAY_PART_THEME[part] : null);
+  return null;
+}
 
 // The AI's quiet line when it has nothing to show: switched off, the add-on away, or a plan that failed. A Spotify
 // rate limit is the page's own note (EARLIER_TEXT), not the AI's.
@@ -417,7 +447,8 @@ export function FindMusicScreen() {
         {items: top.data?.items},
         {items: ai('ai_daypart')?.items, ai: 'AI-valgt'},
       ]} />
-      {picks.isError && !picks.data ? <AiStatus error={picks.error} /> : null}
+      {picks.data?.none ? <AiStatus error={new FindFailure(picks.data.none)} />
+        : picks.isError && !picks.data ? <AiStatus error={picks.error} /> : null}
       <AiShelfView shelf={ai('ai_moment')} destination={destination} action={askOther} />
       {noAi && stemning.length ? (
         <DayPartShelf part={part} now={now} title={themeTitle(DAY_PART_THEME[part])} destination={destination}

@@ -23,7 +23,7 @@ import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
 import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
-import {FindMusicScreen} from './screens/FindMusic';
+import {FindMusicPrefetch, FindMusicScreen} from './screens/FindMusic';
 import {RadioScreen} from './screens/Radio';
 import {RecipeScreen, RecipesScreen} from './screens/Recipes';
 import {RobotPrefetch, RobotScreen, useRobotWidget} from './screens/Robot';
@@ -349,6 +349,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       <SvarPresenter />
       <PhotosPrefetch />
       <RobotPrefetch />
+      <FindMusicPrefetch />
       <QueuePrefetch />
       <Rest />
       <TimerAlarm />

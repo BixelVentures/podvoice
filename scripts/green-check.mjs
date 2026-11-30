@@ -979,11 +979,19 @@ async function soundChecks(check, ha, area) {
       const before = await upcomingProblems(check);
       if (before.length) return before;
       await quiet();
-      const {result, flash} = await tapWatched(f().locator(upcoming), playing);
+      // The jump is done when the speaker plays another track than before the tap, and the player has left its
+      // »starting« state (Green 30 Nov: the old track still playing passed this step, and the next step's watch
+      // window caught the start landing as a pause-key blink).
+      const track = (await ha.state(kitchen)).attributes?.media_content_id ?? null;
+      const jumped = () => waitState(ha, kitchen,
+        s => s.state === 'playing' && s.attributes?.media_content_id !== track);
+      const {result, flash} = await tapWatched(f().locator(upcoming), jumped);
       await guard();
+      await f().locator(`${card}[data-player-state="starting"]`).waitFor({state: 'detached', timeout: 6000})
+        .catch(() => {});
       await sleep(1500);
       return [
-        ...(result.ok ? [] : [`Køkkenalrum spillede ikke efter 6 s (${result.state?.state})`]),
+        ...(result.ok ? [] : [`Køkkenalrum skiftede ikke sang efter 6 s (${result.state?.state})`]),
         ...(flash.length ? [`blink: ${describeFlashes(flash)}`] : []),
         ...(await unlocked()),
       ];
