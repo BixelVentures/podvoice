@@ -442,6 +442,9 @@ export function RoomPlayer() {
           title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
           // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
           pending playing={false} busy onToggle={null}
+          onCover={() => {
+            push('music');
+          }}
           volume={transportProps(pendingStart.to, target, !target.lastKnown).volume ?? null} />
         {sheet}
       </>
