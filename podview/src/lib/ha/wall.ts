@@ -14,8 +14,6 @@ import {callService, haKeys, serviceResponse, transport as appTransport} from '.
 import type {HaTransport} from './transport';
 import type {Hass, HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import {commands as appCommands} from './commands';
-import type {CommandStore, Wish} from './commands';
 
 export interface WallDevice {
   /** The Companion device's object id (»ipad_kokken«): its entities and notify service are named after it. */
@@ -32,18 +30,19 @@ export interface WallDevice {
 
 const KIOSK = /^sensor\.([a-z0-9_]+)_kiosk_brightness$/;
 
-/** How long the iPad has to report a new level on its kiosk brightness sensor before the sheet says it did not. */
-export const WALL_CONFIRM_MS = 10_000;
+// The level sent to the iPad, per device, with the sensor's report at that moment. The iPad acts on the command at
+// once but reports its kiosk brightness sensor only now and then (Green, 30 Nov: the screen dimmed, the sensor kept
+// its old value), so the slider shows the sent level until the sensor reports anything newer.
+export const wallSent = create<Record<string, {level: number; stamp: string; failed: boolean} | undefined>>(() => ({}));
 
-// A level the iPad never confirmed (Skærm og enhed: »iPad'en svarede ikke …«), per device: the sensor's last report
-// when the wish ran out. It stands until the sensor reports anything newer (the app answers again); never resent.
-export const wallSilence = create<Record<string, string | undefined>>(() => ({}));
-
-/** Whether the wall's last level went unanswered and the sensor has said nothing since. */
-export function useWallSilent(device: WallDevice | null, entity: HassEntityState | null): boolean {
-  const stamp = useStore(wallSilence, state => (device ? state[device.slug] : undefined));
-  return stamp !== undefined && (entity?.last_updated ?? '') === stamp;
+/** The level to show: the one sent, until the iPad's sensor reports anything after it; else the sensor's. */
+export function useWallLevel(device: WallDevice | null, entity: HassEntityState | null): {level: number | null;
+  failed: boolean} {
+  const sent = useStore(wallSent, state => (device ? state[device.slug] : undefined));
+  const stamp = entity?.last_updated ?? '';
+  return sent?.stamp === stamp ? {level: sent.level, failed: sent.failed} : {level: brightnessOf(entity), failed: false};
 }
+
 
 // The Companion devices HA has with a kiosk brightness sensor, the one in kiosk mode first.
 export function findWallDevices(hass: Hass | null): WallDevice[] {
@@ -86,39 +85,20 @@ export function wifiOf(entity: HassEntityState | null): string {
 
 export const brightnessKey = (slug: string) => `wall:${slug}:brightness`;
 
-// One drag's end → one kiosk_set_brightness; the wish ends when the kiosk sensor reports the level. HA accepting the
-// notification proves nothing (the app acts on it only in the foreground, with notifications allowed and kiosk
-// commands accepted): without the sensor's report within WALL_CONFIRM_MS the wall is marked silent (wallSilence).
-export function wallCommands(store: CommandStore = appCommands, source: HaTransport = appTransport) {
+// One drag's end → one kiosk_set_brightness, sent once. HA refusing it is the only failure the sheet can know of.
+export function wallCommands(source: HaTransport = appTransport) {
   return {
     brightness(device: WallDevice, percent: number) {
       const level = Math.round(Math.min(100, Math.max(0, percent)));
       const service = device.notify;
       if (!service) return;
-      const key = brightnessKey(device.slug);
-      const id = store.send({
-        key,
-        entityId: device.brightness,
-        value: level,
-        timeoutMs: WALL_CONFIRM_MS,
-        confirm: entity => {
-          const seen = brightnessOf(entity);
-          return seen !== null && Math.abs(seen - level) <= 1;
-        },
-        call: () => callService({domain: 'notify', service, data: {message: 'kiosk_set_brightness',
-          data: {level}}}, source),
-      });
-      const follow = (wish: Wish | undefined) => {
-        if (wish?.seq === id && (wish.phase === 'sending' || wish.phase === 'awaiting')) return false;
-        if (wish?.seq === id && wish.phase === 'unknown') {
-          wallSilence.setState({[device.slug]: source.read(device.brightness)?.last_updated ?? ''});
-        } else if (!wish) {
-          wallSilence.setState({[device.slug]: undefined});
-        }
-        return true;
-      };
-      const stop = store.store.subscribe(state => {
-        if (follow(state.wishes[key])) stop();
+      const stamp = source.read(device.brightness)?.last_updated ?? '';
+      wallSent.setState({[device.slug]: {level, stamp, failed: false}});
+      void Promise.resolve(callService({domain: 'notify', service, data: {message: 'kiosk_set_brightness',
+        data: {level}}}, source)).then(result => {
+        if (!result.ok) wallSent.setState({[device.slug]: {level, stamp, failed: true}});
+      }, () => {
+        wallSent.setState({[device.slug]: {level, stamp, failed: true}});
       });
     },
   };

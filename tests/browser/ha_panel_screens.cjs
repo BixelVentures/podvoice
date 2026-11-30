@@ -211,10 +211,27 @@ async function compare(page, actual, expected) {
     await home();
     await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
     const find = panel.locator('[data-screen=find]');
-    await find.getByRole('group', {name: 'Regnvejr og torsdag aften'}).getByRole('button').first().waitFor();
-    // The quick picks in their settled state: what was listened to as contexts has arrived (no race).
-    await find.getByRole('group', {name: 'Hurtige valg'}).getByRole('button', {name: /^Afspil Kind of Blue/}).waitFor();
+    // The AI's shelf for right now (»Til torsdag eftermiddag« with the »AI« tag), and »Mest spillet« settled: the
+    // recently played contexts and the top artists have arrived (no race).
+    await find.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
+    await find.getByRole('group', {name: 'Mest spillet'}).getByRole('button', {name: /^Afspil Sufjan Stevens/})
+      .waitFor();
     await shoot('find-musik');
+    // A row scrolled into its middle fades at both ends, on its frame that does not scroll (owner, 30 Nov: while a
+    // shelf was dragged both fades went; the fades follow the scroll position only).
+    const masks = await frame.evaluate(async () => {
+      const row = document.querySelector('[data-screen=find] [data-pv-fade] [data-pv-scroll=x]');
+      row.scrollLeft = 160;
+      for (let wait = 0; wait < 40 && row.parentElement.dataset.edge !== 'start end'; wait++)
+        await new Promise(resolve => setTimeout(resolve, 25));
+      const shown = [row.parentElement.dataset.edge, getComputedStyle(row.parentElement).maskImage,
+        getComputedStyle(row).maskImage];
+      row.scrollLeft = 0;
+      return shown;
+    });
+    assert.equal(masks[0], 'start end');
+    assert.match(masks[1], /gradient/, 'a row in its middle fades at both ends');
+    assert.equal(masks[2], 'none', 'the scroller itself carries no mask');
     await back();
     await home();
     await panel.locator('#home-view').getByRole('button', {name: /^Radio, /}).tap();
@@ -445,11 +462,11 @@ async function compare(page, actual, expected) {
       window.fakeHass.patch('sensor.podvoice_voice_phase', 'rest', {rooms: {kokken: 'rest'}});
       window.addonAnswers.forms = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.getByRole('button', {name: / · El Clásico · /}).waitFor());
+    }, () => answers.getByRole('button', {name: /^El Clásico · /}).waitFor());
     for (const [name, title] of [['resultat', 'El Clásico'], ['billede', 'En pause ved vandet'],
       ['diagram', 'Gear ændrer'], ['trin', 'Fold et papirfly'], ['tjekliste', 'Klar til at lave et kort'],
       ['tekst', 'Skal jeg tage en jakke med']]) {
-      await answers.getByRole('button', {name: new RegExp(` · ${title}`)}).tap();
+      await answers.getByRole('button', {name: new RegExp(`^${title}`)}).tap();
       await answers.locator('[data-answer-card]').filter({hasText: title}).waitFor();
       await shoot(`svar-${name}`);
     }
@@ -532,6 +549,31 @@ async function compare(page, actual, expected) {
     await panel.getByRole('button', {name: 'Opdater lys'}).waitFor();
     await shoot('lys-ikke-forbundet');
 
+    // Find musik without AI (the add-on is away): the day part's own Stemning theme under the same title, no tag;
+    // then a search with mixed results (a top result and songs, then playlists, albums and artists). A fresh page,
+    // so the AI picks are read again (they are kept per day part).
+    await page.goto(base + '/ha_panel/host.html', {waitUntil: 'load'});
+    shown = await (await page.waitForSelector('iframe')).contentFrame();
+    await home();
+    await page.evaluate(() => {
+      window.fakeFindMusic.addon = 'down';
+    });
+    await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
+    const plain = panel.locator('[data-screen=find]');
+    await plain.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
+    await plain.getByRole('group', {name: 'Mest spillet'}).getByRole('button', {name: /^Afspil Sufjan Stevens/})
+      .waitFor();
+    await page.waitForFunction(() => window.fakeHass.calls.some(call => call.service === 'music_picks'));
+    await shoot('find-musik-uden-ai');
+    const field = plain.getByRole('searchbox', {name: 'Søg efter musik'});
+    await field.tap();
+    await field.fill('bon iver');
+    await plain.getByRole('button', {name: 'Søg', exact: true}).tap();
+    await plain.getByRole('group', {name: 'Kunstnere'}).or(plain.getByRole('group', {name: 'Albums'})).first()
+      .waitFor();
+    await field.blur();
+    await shoot('find-musik-soeg');
+
     // The kit (src/ui, docs/PODVIEW-PARITY.md G1): every piece of the kit gallery at the stage's own size, without
     // safe areas, as it was laid next to the design canvas's boards (the canvas pictures are in
     // tests/browser/ha_panel/reference/). A kit piece that drifts from its baseline fails here.
@@ -564,6 +606,15 @@ async function compare(page, actual, expected) {
       .filter(node => node.scrollHeight > node.clientHeight + 0.5 || node.scrollWidth > node.clientWidth + 0.5)
       .map(node => node.textContent));
     assert.deepEqual(clipped, [], 'a wrapping widget title is never cut');
+    // A shelf heading with a key at its right is as tall as one without: the same title-to-subtitle spacing.
+    const spacing = await kitFrame.evaluate(() => [...document.querySelectorAll('[data-gallery="find-musik"] section')]
+      .map(section => {
+        const title = section.querySelector('h2').getBoundingClientRect();
+        const line = section.querySelector('h2').parentElement.nextElementSibling.getBoundingClientRect();
+        return Math.round((line.top - title.top) * 10) / 10;
+      }));
+    assert.equal(spacing.length, 2);
+    assert.equal(spacing[0], spacing[1], `a heading key adds no height (${spacing.join(' vs ')})`);
     const pieces = await kitFrame.evaluate(() => [...document.querySelectorAll('[data-gallery]')]
       .map(node => node.getAttribute('data-gallery')).filter(name => name !== 'notice-lifecycle'));
     for (const piece of pieces) {

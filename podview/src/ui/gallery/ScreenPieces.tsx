@@ -2,6 +2,7 @@
 // raadventer, regel, raadfejl, gammel, ukendt) and its days, A-Radio's hero (vaelg, starter, spiller, ikketilg) and
 // tiles, A-FotoRo's glass cards and Foto-Nat's face, and Hylder's quick picks, shelf and search field, with the design
 // canvas's own sample content, so each can be laid next to its board.
+import {Button} from '../Button';
 import {RadioHero, StationTile} from '../Radio';
 import type {RadioPhase} from '../Radio';
 import {GlassCard, NightFace, RestClock, RestWeather} from '../Rest';
@@ -107,19 +108,26 @@ export function ScreenPieces() {
         <NightFace time="23.14" sub="6° · Klart" timer="Timer · 3:42" />
       </div>
       <div className="flex w-[736px] flex-col gap-7" data-gallery="find-musik">
-        <SearchBox value="" onChange={noop} onSubmit={noop} onClear={noop} label="Søg" placeholder="Søg efter en sang" />
+        <SearchBox value="" onChange={noop} onSubmit={noop} onClear={noop} label="Søg"
+          placeholder="Søg efter sange, kunstnere, albums og playlister" />
         <div className="grid grid-cols-3 gap-2.5">
           {['Kind of Blue', 'Regnvejrs-jazz', 'Søndagsmorgen', 'Radiofortællinger', 'Stille folk', 'Fokus uden ord']
             .map((title, index) => (
-              <QuickPick key={title} title={title} badge={index === 1 || index === 5 ? 'AI-valgt' : ''} cover={COVER}
+              <QuickPick key={title} title={title} line={index % 2 ? 'Album' : 'Playliste'} cover={COVER}
                 label={title} playing={index === 2} onPress={noop} />
             ))}
         </div>
-        <Shelf id="gallery" title="Til en regnvejrs-torsdag" ai
-          why="Fordi det regner, og I hører mest rolig musik på hverdage efter kl. 14.">
+        <Shelf id="gallery" title="Til torsdag eftermiddag" ai why="Regnvejr og torsdag eftermiddag">
           {['Regnvejrs-jazz', 'Klaver og te', 'Grå dag, varm lyd', 'Bossa i regnen', 'Nordisk lys'].map(title => (
-            <ShelfTile key={title} title={title} line="AI-valgt" ai cover={COVER} label={title}
+            <ShelfTile key={title} title={title} line="Playliste" cover={COVER} label={title}
               playing={title === 'Klaver og te'} onPress={noop} />
+          ))}
+        </Shelf>
+        {/* A heading with a key at its right: the same title-to-subtitle spacing as one without (owner, 30 Nov). */}
+        <Shelf id="gallery-action" title="For dig" why="Det, I spiller mest"
+          action={<Button variant="kant" size={44}>Se alle</Button>}>
+          {['Holocene', 'Flume', 'Re: Stacks'].map(title => (
+            <ShelfTile key={title} title={title} line="Bon Iver" cover={COVER} label={title} onPress={noop} />
           ))}
         </Shelf>
       </div>

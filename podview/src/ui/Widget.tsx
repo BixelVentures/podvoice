@@ -1,9 +1,9 @@
 // K-Widget, the kit's one widget (design canvas »PodView Retninger«, K-Widget and W-*): every domain in every state
-// has the same anatomy: the head (22-px glyph, the name, a »+N« chip, the chevron), one primary line, one context
-// line, the domain's material in the middle, and for Vejr the big temperature and the hours. Sizes S 172×220,
-// M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the surface; the
-// state shows in the content, the material's intensity and its motion. Music, radio, recipes and answers are
-// entries, not states: always a white surface. The whole widget is one press target (React Aria Button).
+// has the same anatomy: the head (22-px glyph, the name, a »+N« chip; owner 30 Nov: no chevron), one primary line,
+// one context line, the domain's material in the middle, and for Vejr the big temperature and the hours. Sizes
+// S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
+// surface; the state shows in the content, the material's intensity and its motion. Music, radio, recipes and
+// answers are entries, not states: always a white surface. The whole widget is one press target (React Aria Button).
 import {Button as AriaButton} from 'react-aria-components';
 import {pressable} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
@@ -249,9 +249,6 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
           <b className="ml-auto inline-flex h-[26px] min-w-[26px] flex-none items-center justify-center rounded-pv-pill
             bg-pv-ink/8 px-2 text-[15px] font-bold tabular-nums">{`+${String(more)}`}</b>
         ) : null}
-        {/* The chevron's glyph is drawn in its middle 6 px: its empty left edge may sit under the title's end, so an S
-            title (»Opskrifter«) stands whole. */}
-        <Glyph name="chevron" size={20} stroke={2} className="-ml-1.5" />
       </span>
       {big ? (
         <span className={cx('relative z-2 mt-[22px] text-[120px] leading-[.85] font-medium tracking-[-0.06em]',
@@ -260,30 +257,36 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       {/* The fixed anatomy (K-Widget): the primary line and its context sit at the foot, over Vejr's hours, so the free
           height stands by the big number and its material, never as a hole under »Højst · lavest« (owner, 29 Nov). */}
       <span className="mt-auto flex flex-col">
-        {steps ? (
-          <span className="relative z-2 mb-3 grid gap-1" role="img"
-            style={{gridTemplateColumns: `repeat(${String(steps.total)}, minmax(0, 1fr))`}}
-            aria-label={`Trin ${String(steps.current)} af ${String(steps.total)}`}>
-            {Array.from({length: steps.total}, (_, index) => (
-              <i key={index} className={cx('block h-1.5 rounded-[3px]', index + 1 < steps.current ? 'bg-pv-recipe-ink'
-                : index + 1 === steps.current ? 'bg-pv-recipe-now' : 'bg-pv-recipe-ahead')} />
-            ))}
-          </span>
-        ) : null}
         <span className="flex items-end gap-4">
         <span className="relative z-2 flex min-w-0 flex-1 flex-col">
           <span className={cx('font-extrabold tracking-[-0.015em]',
             wrap ? 'max-h-[60px] overflow-hidden text-base leading-5 break-words'
               : cx('h-[26px] truncate leading-[26px]', small ? 'text-lg' : 'text-xl'), look.prim)}
             data-widget-prim={wrap ? 'wrap' : ''}>{prim}</span>
-          <span className={cx('mt-1 h-5 truncate text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
-            data-widget-ctx="" hidden={wrap}>
-            {alert ? (
-              <i className={cx('mr-1.5 inline-block size-2 rounded-full align-[1px]',
-                alert === 'error' ? 'bg-pv-danger' : 'bg-pv-alert')} />
-            ) : null}
-            {ctx}
-          </span>
+          {steps ? (
+            // A recipe in progress (owner, 30 Nov): its steps as a thin bar at the end of the »Trin 2 af 5« line, so
+            // nothing is jammed under the tile at S; done steps ink, the current one orange, the rest pale.
+            <span className={cx('mt-1 flex h-5 items-center gap-3 text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
+              data-widget-ctx="">
+              <span className="min-w-0 truncate">{ctx}</span>
+              <span className="ml-auto flex w-12 flex-none gap-0.5" role="img"
+                aria-label={`Trin ${String(steps.current)} af ${String(steps.total)}`}>
+                {Array.from({length: steps.total}, (_, index) => (
+                  <i key={index} className={cx('block h-1 min-w-0 flex-1 rounded-full', index + 1 < steps.current
+                    ? 'bg-pv-recipe-ink' : index + 1 === steps.current ? 'bg-pv-recipe-now' : 'bg-pv-recipe-ahead')} />
+                ))}
+              </span>
+            </span>
+          ) : (
+            <span className={cx('mt-1 h-5 truncate text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
+              data-widget-ctx="" hidden={wrap}>
+              {alert ? (
+                <i className={cx('mr-1.5 inline-block size-2 rounded-full align-[1px]',
+                  alert === 'error' ? 'bg-pv-danger' : 'bg-pv-alert')} />
+              ) : null}
+              {ctx}
+            </span>
+          )}
         </span>
         {action ? <span className={cx(ACTION, 'invisible')} aria-hidden="true">{action.label}</span> : null}
         </span>

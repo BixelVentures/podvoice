@@ -12,6 +12,8 @@ import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AnswerCard} from './AnswerCard';
+import {svarRowTime, svarThreads, svarThreadTitle} from './svar-model';
+import type {Answer} from '../../screens/answers/types';
 import {answersState, combinedAnswers, useSvarSeen} from './Answers';
 import {applyPush} from '../../lib/ha/answers';
 
@@ -56,6 +58,10 @@ const pushAnswers = () => {
   });
 };
 const svar = () => screen.getByRole('region', {name: 'Svar', hidden: true});
+// »Tidligere svar«'s rows, one per conversation.
+const answerRows = () => [...svar().querySelectorAll<HTMLElement>('[data-answer-row]')];
+// A row's time for an answer `offset` seconds from now (the fixture's times): »I dag 16.14«.
+const today = (offset: number) => svarRowTime(Math.floor(Date.now() / 1000) + offset);
 
 describe('Svar on the panel', () => {
   beforeEach(() => {
@@ -81,11 +87,12 @@ describe('Svar on the panel', () => {
     const view = within(svar());
     expect(await view.findByText('2 svar')).toBeTruthy();
     expect(subscriptions()[0]).toEqual({type: 'podvoice/answers_subscribe', room: 'kokken'});
-    expect(view.getByRole('heading', {level: 2, name: 'I dag'})).toBeTruthy();
-    const rows = view.getAllByRole('button', {name: / · .* · /});
-    expect(rows.map(row => row.getAttribute('aria-label')?.split(' · ').slice(0, 2).join(' · '))).toEqual([
-      'Fakta · Hvor langt er der til Månen?',
-      'Tidslinje · En rolig morgen',
+    expect(view.getByRole('heading', {level: 2, name: 'Tidligere svar'})).toBeTruthy();
+    // One line per conversation (owner, 30 Nov): its title and when it answered; no preview, no family label.
+    const rows = answerRows();
+    expect(rows.map(row => row.textContent)).toEqual([
+      `Hvor langt er der til Månen?${today(-600)}`,
+      `En rolig morgen${today(-1200)}`,
     ]);
     expect(rows[0]?.getAttribute('aria-current')).toBe('true');
     // The card (A-SvarKort) draws the newest answer: its conclusion as the title, what was asked under it.
@@ -110,7 +117,7 @@ describe('Svar on the panel', () => {
     const reads = new RegExp(
       '^(answers_snapshot|timer_status|speaker_rooms|robot_panel_state|vehicle_panel_state|radio_state' +
         '|robot_cleaning_state|vehicle_history|recipes_snapshot|recipe_uploads|music_queue|music_picks|weather_place' +
-        '|wall|photos|music_shelf|music_moods|music_recent|music_playlists|music_search)$',
+        '|wall|photos|music_shelf|music_moods|music_recent|music_playlists|music_search|music_top_artists)$',
     );
     expect(fake.calls.filter(call => call.domain === 'podvoice' && !reads.test(call.service))).toEqual([]);
     expect(fake.calls.filter(call => call.domain !== 'podvoice' && call.domain !== 'weather')).toEqual([]);
@@ -137,7 +144,7 @@ describe('Svar on the panel', () => {
     expect(await view.findByText('2 svar')).toBeTruthy();
     addonAnswers.state = 'unavailable';
     pushAnswers();
-    expect(view.getAllByRole('button', {name: / · .* · /})).toHaveLength(2);
+    expect(answerRows()).toHaveLength(2);
     expect(queryClient.getQueriesData({queryKey: ['ha', 'read', 'answers']}).length).toBeGreaterThan(0);
   });
 
@@ -149,7 +156,7 @@ describe('Svar on the panel', () => {
     addonAnswers.live = true;
     pushAnswers();
     expect(await view.findByText('3 svar')).toBeTruthy();
-    const rows = view.getAllByRole('button', {name: / · .* · /});
+    const rows = answerRows();
     expect(rows[0]?.getAttribute('data-live')).toBe('true');
     expect(rows[0]?.getAttribute('aria-current')).toBe('true');
     // Reading the newest, the new answer takes its place: no »nye svar« key.
@@ -170,7 +177,7 @@ describe('Svar on the panel', () => {
     expect(view.getByRole('button', {name: /En rolig morgen/}).getAttribute('aria-current')).toBe('true');
     await user.click(newer);
     await waitFor(() => {
-      expect(view.getAllByRole('button', {name: / · .* · /})[0]?.getAttribute('aria-current')).toBe('true');
+      expect(answerRows()[0]?.getAttribute('aria-current')).toBe('true');
     });
     expect(view.queryByRole('button', {name: /Vis nyeste svar/})).toBeNull();
   });
@@ -251,8 +258,10 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     const titles = [...svar().querySelectorAll('[data-answer-card] h2')].map(node => node.textContent);
     expect(titles).toEqual(['Lyset fra Månen er lidt over et sekund om at nå Jorden.',
       'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.']);
-    expect(view.getAllByRole('button', {name: / · .* · /})).toHaveLength(2);
-    expect(view.getByRole('button', {name: /^Fakta · 2 svar · Hvor lang tid tager lyset\? · /})).toBeTruthy();
+    // The conversation is one row, named by its first question, »· 2« for its two answers.
+    expect(answerRows()).toHaveLength(2);
+    expect(view.getByRole('button', {name: `Hvor langt er der til Månen? · 2 svar · ${today(-480)}`}).textContent)
+      .toBe(`Hvor langt er der til Månen?· 2${today(-480)}`);
   });
 
   // The owner's check (27 Nov): several visual answers in one session each keep their own visual.
@@ -262,7 +271,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     rereadOnWake();
     openSvar();
     const view = within(svar());
-    const row = await view.findByRole('button', {name: /^Musik · 3 svar · Hvad spiller der\? · /});
+    const row = await view.findByRole('button', {name: /^Skal jeg tage en jakke med\? · 3 svar · I dag /});
     expect(row.getAttribute('aria-current')).toBe('true');
     const stack = svar().querySelector('[data-answer-session]');
     expect(stack?.getAttribute('data-answer-session')).toBe('3');
@@ -283,7 +292,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     // A row opens its own answer: the moon answer replaces the stack, and the session's row is no longer current.
     await userEvent.click(view.getByRole('button', {name: /Hvor langt er der til Månen/}));
     await waitFor(() => {
-      expect(svar().querySelector('[data-answer-session]')).toBeNull();
+      expect(svar().querySelector('[data-answer-session]')?.getAttribute('data-answer-session')).toBe('1');
     });
     expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe('fact-card');
     expect(row.getAttribute('aria-current')).toBeNull();
@@ -407,13 +416,13 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       'Skal jeg tage en jakke med?': ['concise', 'En let jakke'],
     } as const;
     for (const [title, [family, text]] of Object.entries(expect_)) {
-      await user.click(await view.findByRole('button', {name: new RegExp(` · ${title.replace('?', '\\?')} · `)}));
+      await user.click(await view.findByRole('button', {name: new RegExp(`^${title.replace('?', '\\?')} · `)}));
       await waitFor(() => {
         expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe(family);
       });
       expect(svar().querySelector('[data-answer-card]')?.textContent).toContain(text);
     }
-    const pauses = view.getAllByRole('button', {name: / · En pause uden skærm · /});
+    const pauses = view.getAllByRole('button', {name: /^En pause uden skærm · /});
     const families = [];
     for (const row of pauses) {
       await user.click(row);
@@ -480,5 +489,28 @@ describe('Svar: reading the add-on history', () => {
       'Historikken opdateres, når forbindelsen er tilbage.',
     );
     expect(answersState(base)).toBeNull();
+  });
+});
+
+describe('»Tidligere svar« rows (svar-model)', () => {
+  const now = new Date(2026, 10, 30, 16, 24);
+  const at = (...parts: [number, number, number, number, number]) => new Date(...parts).getTime() / 1000;
+
+  it('a row says when: »I dag 14.05«, »I går«, else the date (with the year only when not this year)', () => {
+    expect(svarRowTime(at(2026, 10, 30, 14, 5), now)).toBe('I dag 14.05');
+    expect(svarRowTime(at(2026, 10, 29, 23, 50), now)).toBe('I går');
+    expect(svarRowTime(at(2026, 10, 12, 9, 0), now)).toBe('12. nov.');
+    expect(svarRowTime(at(2025, 11, 24, 9, 0), now)).toBe('24. dec. 2025');
+    expect(svarRowTime(Number.NaN, now)).toBe('');
+  });
+
+  it('a conversation is named by its first answer’s own title, else its summary', () => {
+    const answer = (id: string, observedAt: number, title: string, summary = '') =>
+      ({id, kind: 'fact-card', title, observedAt, sessionId: 's', content: {summary}}) as unknown as Answer;
+    const [thread] = svarThreads([answer('b', 20, 'Hvor lang tid tager lyset?'),
+      answer('a', 10, 'Hvor langt er der til Månen?')]);
+    expect(thread && svarThreadTitle(thread)).toBe('Hvor langt er der til Månen?');
+    const [untitled] = svarThreads([answer('c', 30, ' ', 'Det er 15° nu.')]);
+    expect(untitled && svarThreadTitle(untitled)).toBe('Det er 15° nu.');
   });
 });

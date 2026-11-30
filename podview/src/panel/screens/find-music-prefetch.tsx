@@ -8,6 +8,7 @@
 // This module is apart from Find musik's screen, so the screen's code loads only when it opens.
 import {
   DAY_PART_THEME, dayPartOf, SHELVES, useLibraryShelf, useMoods, usePlaylists, useRecentContexts, useTheme,
+  useTopArtists,
 } from '../../lib/ha/find-music';
 import {EMPTY_CATALOG} from '../../lib/ha/catalog';
 import {useNow} from '../../lib/hooks/clock';
@@ -40,6 +41,12 @@ function RecentContexts() {
   return null;
 }
 
+// »Mest spillet« fills its six with the short-term top artists.
+function TopArtists() {
+  useTopArtists(useReady());
+  return null;
+}
+
 function Playlists() {
   usePlaylists(useReady());
   return null;
@@ -57,5 +64,5 @@ function DayPartTheme() {
 }
 
 export const FIND_MUSIC_PREFETCH = [
-  Moods, RecentlyPlayed, TopTracks, RecentContexts, Playlists, DayPartTheme,
+  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, Playlists, DayPartTheme,
 ] as const;

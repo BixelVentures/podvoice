@@ -22,10 +22,9 @@ import {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {useEntities, useLink, usePanelConfig, transport} from '../lib/ha/transport';
-import {useWish} from '../lib/ha/commands';
 import {albumError, albumLine, refreshLine, usePhotoAlbum, useRefreshPhotos} from '../lib/ha/photos';
 import type {RefreshOutcome} from '../lib/ha/photos';
-import {brightnessKey, brightnessOf, clockOf, clockText, minutesOf, saveWall, useWallScreen, useWallSilent, wall,
+import {brightnessOf, clockOf, clockText, minutesOf, saveWall, useWallLevel, useWallScreen, wall,
   wallDevice, wallKey, wifiOf} from '../lib/ha/wall';
 import type {WallScreen, WallSettings} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
@@ -34,12 +33,11 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
 import {useScreenSettings} from './screen-settings';
-import {Notice, wishNotice} from './ui';
+import {Notice} from './ui';
 
 export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
 export const KIOSK_OFF_NOTE = 'Slå kiosktilstand til i Home Assistant-appen på væggen for at styre lysstyrken herfra.';
-export const NO_ANSWER_TEXT =
-  'iPad\'en svarede ikke – tjek at Home Assistant-appen må vise notifikationer og tager imod kiosk-kommandoer.';
+export const NO_ANSWER_TEXT = 'Lysstyrken kunne ikke sendes til iPad\'en. Prøv igen.';
 export const NIGHT_NOTE = 'Om natten viser Ro et ur på sort baggrund, og skærmen dæmpes.';
 export const NIGHT_NOTE_NO_KIOSK = 'Om natten viser Ro et ur på sort baggrund. Skærmen dæmpes kun, når Home ' +
   'Assistant-appen på væggen er i kiosktilstand.';
@@ -203,26 +201,24 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
   // eslint-disable-next-line react-hooks/exhaustive-deps -- generation re-reads the registries after a resync
   const device = useMemo(() => wallDevice(transport.current(), screen), [generation, screen]);
   const [brightness, kiosk, ssid] = useEntities(device ? [device.brightness, device.kioskMode, device.ssid] : []);
-  const wish = useWish(device ? brightnessKey(device.slug) : '');
-  const silent = useWallSilent(device, brightness ?? null);
+  const shown = useWallLevel(device, brightness ?? null);
   const {room} = useRoom();
   const diagnostics = useDiagnostics();
   const level = brightnessOf(brightness ?? null);
   const controllable = !!device?.notify && kiosk?.state === 'on' && level !== null;
   const [about, setAbout] = useState(false);
   const wifi = wifiOf(ssid ?? null);
-  const pending = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as number) : null;
   const name = device ? [device.model, device.name].filter((part, index, all) => part && all.indexOf(part) === index)
     .join(' · ') : '';
-  // The iPad did not report the level: say so (until it reports anything again); the slider shows the sensor.
-  const notice = silent || wish?.phase === 'unknown' ? NO_ANSWER_TEXT : wishNotice(wish);
+  // Only Home Assistant refusing the command is a failure the sheet knows of; the iPad reports its level rarely.
+  const notice = shown.failed ? NO_ANSWER_TEXT : '';
   return (
     <div className="flex flex-col gap-pv-s3" data-device={controllable ? 'kiosk' : 'unbound'}>
       <Group>
         {controllable ? (
           <ListRow tone="line" className={cx(ROW, 'flex-col items-stretch justify-center gap-0')}
-            data-brightness={silent ? 'silent' : 'kiosk'}>
-            <Slider variant="kit" showLabel label="Lysstyrke" tone="ink" value={pending ?? level}
+            data-brightness={shown.failed ? 'failed' : 'kiosk'}>
+            <Slider variant="kit" showLabel label="Lysstyrke" tone="ink" value={shown.level ?? level}
               format={value => `${String(value)} %`} onCommit={value => {
                 wall.brightness(device, value);
                 // The day level Natskærm restores in the morning (one set at night is for the night).
