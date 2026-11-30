@@ -564,6 +564,49 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  results['Ro out']=await collect(frame);
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro');
+ // »En hak til sidst« (owner, 30 Nov): a finger's swipe up (16 ms a move, not a throw), Hjem's scale sampled each
+ // frame from the release. No frame steps more than a pixel beyond the frame before it, and while Hjem is still
+ // scaled it never creeps by less than a quarter pixel a frame (WebKit draws scaled text off the pixel grid; a
+ // creep that ends steps every glyph back onto it at rest). Steps are per 16.7 ms and at Hjem's edge (590 px).
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();
+ await frame.waitForSelector('#photo-view',{state:'visible'});await sleep(800);
+ await frame.evaluate(()=>{const run={scales:[],up:null};window.liftRun=run;
+  addEventListener('pointerup',()=>{run.up=performance.now();},{capture:true,once:true});
+  const stage=document.querySelector('main').parentElement;
+  const tick=ts=>{if(run.up!==null){const tf=getComputedStyle(stage).transform;
+    run.scales.push([ts,tf==='none'?1:Number(/matrix\(([^,]+)/.exec(tf)[1])]);}
+   if(run.up===null||ts-run.up<1000)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
+ await page.mouse.move(600,560);await page.mouse.down();
+ for(let i=1;i<=18;i++){await page.mouse.move(600,560-(300*i)/18);await sleep(16);}
+ await page.mouse.up();
+ await frame.waitForFunction(()=>window.liftRun.done,null,{timeout:5000});
+ {const scales=await frame.evaluate(()=>window.liftRun.scales);
+  const steps=scales.slice(1).map(([t,s],i)=>Math.abs(s-scales[i][1])*590*16.7/Math.max(1,t-scales[i][0]));
+  steps.slice(1).forEach((step,i)=>assert(step<=steps[i]+1,
+   `Hjem steps ${step.toFixed(2)} px after ${steps[i].toFixed(2)} at frame ${i+2} of Ro's exit`));
+  steps.forEach((step,i)=>{if(scales[i][1]<1&&scales[i+1][1]<1)assert(step>=0.25,
+   `Hjem creeps ${step.toFixed(3)} px at frame ${i+1} before it is itself (a step at rest follows)`);});
+  assert.equal(scales.at(-1)[1],1,'Hjem is itself after Ro');}
+ await frame.waitForSelector('[data-rest]',{state:'detached'});
+ // Ro's photos swiped sideways (owner, 30 Nov: it »hakker«): both neighbours are decoded and on the page before the
+ // finger comes, so the swipe mounts no photo and draws no backdrop until it has landed.
+ await panel.getByRole('button',{name:'Gå til Ro'}).tap();
+ await frame.waitForFunction(()=>document.querySelectorAll('[data-photo] img').length===3,null,{timeout:5000});
+ await sleep(500);
+ await frame.evaluate(()=>{const run={mounted:[],down:null};window.pageRun=run;
+  addEventListener('pointerdown',()=>{run.down=performance.now();},{capture:true,once:true});
+  run.observer=new MutationObserver(list=>{for(const change of list)for(const node of change.addedNodes)
+   if(/^(IMG|CANVAS)$/.test(node.nodeName))run.mounted.push([performance.now(),node.nodeName]);});
+  run.observer.observe(document.querySelector('[data-photo]'),{subtree:true,childList:true});});
+ await startSampling(frame);
+ await page.mouse.move(900,420);await page.mouse.down();
+ for(let i=1;i<=20;i++){await page.mouse.move(900-25*i,420);await sleep(16);}
+ await page.mouse.up();
+ results['Ro photo swipe']=await collect(frame);
+ {const {mounted,up}=await frame.evaluate(()=>{window.pageRun.observer.disconnect();
+   return {mounted:window.pageRun.mounted,up:window.frameRun.up};});
+  assert.deepEqual(mounted.filter(([t])=>t<up+300),[],'a photo swipe mounts nothing until it has landed');}
+ await swipeUp();await frame.waitForSelector('[data-rest]',{state:'detached'});
 
  // 12. No lock (2.1.55: an invisible Ro at z 900 took every tap). By touch, as the Companion app delivers taps:
  // every interrupted path ends with the eye's screen taking the taps, and no invisible layer is ever a target.

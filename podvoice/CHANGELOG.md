@@ -1,3 +1,7 @@
+## 2.1.88
+
+- PodView, Ro: Når man stryger op fra Ro, lander Hjem uden det lille hak til sidst. Hjem er fuld størrelse, mens Ro stadig er på vej væk, i stedet for at krybe de sidste brøkdele af en pixel og så hoppe på plads. Billederne på Ro stryges til siden uden at hakke: begge nabobilleder er hentet og afkodet, før fingeren kommer, så et swipe ikke henter, afkoder eller tegner noget undervejs (højst tre billeder i hukommelsen).
+
 ## 2.1.85
 
 - Samlet udgivelse af 2.1.81, 2.1.82 og 2.1.84 (se nedenfor). Integrationen er PodVoice 0.1.72.

@@ -2,9 +2,10 @@
 // first then the rest at random without repeats; a photo added to the album comes next, a removed one leaves the
 // round, the photo on screen stays; the next photo is fetched while this one shows; offline the last photo stays.
 import {act, render} from '@testing-library/react';
+import {createRef} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {BACKDROP, CAROUSEL_MS, carouselOrder, mergeAlbum, PhotoCarousel} from './Rest';
-import type {RestPhoto} from './Rest';
+import type {CarouselPager, RestPhoto} from './Rest';
 
 const photo = (id: string, at: number, portrait = false): RestPhoto =>
   ({id, src: `/api/podvoice/photos/${id}?authSig=1`, alt: `Billede ${id}`, at, portrait});
@@ -97,10 +98,19 @@ describe('PhotoCarousel', () => {
     expect(container.innerHTML).not.toContain('blur-');
   });
 
-  it('at rest only the photo and the next one are on the page and fetched (one neighbour, not both)', () => {
-    const {container} = render(<PhotoCarousel photos={ALBUM} />);
-    expect(container.querySelectorAll('img')).toHaveLength(2);
-    expect(images.map(image => image.src)).toHaveLength(1);
+  it('both neighbours are decoded ahead and on the page, three photos at most; a swipe mounts nothing', () => {
+    // The owner's swipe »hakker« (30 Nov): the previous photo was mounted and decoded as the finger started.
+    const pager = createRef<CarouselPager>();
+    const {container} = render(<PhotoCarousel photos={ALBUM} pager={pager} />);
+    expect(container.querySelectorAll('img')).toHaveLength(3);
+    expect(images.map(image => image.src)).toHaveLength(2);
+    const before = [...container.querySelectorAll('img')];
+    act(() => {
+      pager.current?.begin();
+      pager.current?.move(-200);
+      pager.current?.move(200);
+    });
+    expect([...container.querySelectorAll('img')]).toEqual(before);
   });
 
   it('offline: a photo that cannot be fetched is skipped and the last one shown stays, with no error', () => {
