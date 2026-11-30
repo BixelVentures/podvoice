@@ -333,8 +333,11 @@ class WeatherAdviceOwner:
         source_token: Callable,
         clock=time.time,
         deadline=12,
+        on_ready: Callable[[str, str], None] | None = None,
     ):
         self.boot_id = boot_id
+        # The advice cache's hook (podview_weather_advice_cache): told each text that is made, never in the way.
+        self.on_ready = on_ready
         self.provider, self.source_is_current, self.source_token = (
             provider,
             source_is_current,
@@ -495,6 +498,11 @@ class WeatherAdviceOwner:
             ):
                 raise ValueError("unbound advice")
             record.update(status="ready", summary=summary, evidenceFactIds=ids)
+            if self.on_ready is not None:
+                try:
+                    self.on_ready(record["requestId"], summary)
+                except Exception:
+                    _LOG.warning("weather_advice_cache_store_failed")
         except (ProviderUnavailable, asyncio.CancelledError) as exc:
             record["status"] = "unavailable"
             failed(*_failure_reason(exc))

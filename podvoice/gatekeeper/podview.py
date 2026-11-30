@@ -148,6 +148,9 @@ class PodViewBridge:
                 boot_id=self.boot_id,
                 source_is_current=podview_weather.observation_is_current,
                 source_token=podview_weather_brief.token,
+                on_ready=getattr(
+                    getattr(tools, "podview_weather_advice_cache", None), "ready", None
+                ),
             )
         receipt_owner = getattr(tools, "podview_receipts", None)
         if receipt_owner is not None and hasattr(receipt_owner, "bind_history_boot"):

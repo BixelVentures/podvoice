@@ -1,7 +1,7 @@
-// A-Vejr's pieces (design canvas »PodView Retninger«, A-Vejr and Vejr-Ukendt): the full-colour hero (at least 536
-// high: the place and the freshness chip, the 150-px temperature, the condition line, »Højst · Lavest«, the advice as
-// a block of its own under it (it grows the hero, never overlaps; »AI« after its last word), a
-// compact notice when Home Assistant is away, and the hourly row with rain and wind that runs on under a fade at the
+// A-Vejr's pieces (design canvas »PodView Retninger«, A-Vejr and Vejr-Ukendt): the full-colour hero (one fixed
+// height, 555 in every state: the place and the freshness chip, the 150-px temperature, the condition line,
+// »Højst · Lavest«, the advice in a fixed two-line slot under it (»AI« after its last word; the compact notice takes
+// the same slot when Home Assistant is away), and the hourly row with rain and wind that runs on under a fade at the
 // right edge), the »De næste dage« card with range bars, and the weather-type dot art behind the hero. Presentational:
 // the screen gives the words, the kit gives the look. Nothing moves on first paint; the advice fades in over 240 ms
 // when it arrives; the art's ambient motion stills with reduced motion or while the screen waits out of sight.
@@ -109,7 +109,7 @@ export interface WeatherHeroProps {
   advice: WeatherAdvice;
   /** »Højst 5° · Lavest 4°« (or the source when nothing is known). */
   sub: string;
-  /** Home Assistant is away: the compact info notice in the hero (the hybrid rule), nothing below moves. */
+  /** Home Assistant is away: the compact info notice in the advice's slot (the hybrid rule), nothing moves. */
   notice?: string | null;
   tone: WeatherArtTone;
   hours: WeatherHourCell[];
@@ -125,12 +125,16 @@ function HourCell({hour}: {hour: WeatherHourCell}) {
   return (
     <div role="listitem" aria-label={hour.label} className="flex snap-start flex-col items-center gap-2">
       <span className="font-pv-mono text-[16px] leading-5 font-medium text-pv-weather-line">{hour.time}</span>
-      {hour.icon ? (
-        <img className="size-7" src={hour.icon} alt="" draggable={false} />
-      ) : (
-        <span className="size-7" aria-hidden="true" />
-      )}
-      <span className="text-[22px] leading-7 font-extrabold text-pv-weather-deep">{hour.temperature}</span>
+      {/* The icon and the temperature side by side on one line (owner, 30 Nov): the row stands 36 px lower. The
+          temperature in tabular figures, so the hours' numbers keep one width. */}
+      <span className="flex h-7 items-center gap-2">
+        {hour.icon ? (
+          <img className="size-7" src={hour.icon} alt="" draggable={false} />
+        ) : (
+          <span className="size-7" aria-hidden="true" />
+        )}
+        <span className="text-[22px] leading-7 font-extrabold text-pv-weather-deep tabular-nums">{hour.temperature}</span>
+      </span>
       <span className={cx(small, !hour.rain && 'invisible')}>{hour.rain}</span>
       <span className={cx(small, '-mt-1', !hour.wind && hour.windDegrees === null && 'invisible')}>
         {hour.windDegrees !== null ? (
@@ -143,18 +147,27 @@ function HourCell({hour}: {hour: WeatherHourCell}) {
   );
 }
 
-// The advice is a block of its own under »Højst · Lavest« (owner, 27 Nov): 20 px above it and 20 below, its height
-// is its text's (one line, two lines or the error), so it pushes the hours down and never overlaps a line.
-function Advice({advice}: {advice: WeatherAdvice}) {
+// The advice is a block of its own under »Højst · Lavest« (owner, 27 Nov), 20 px above it and 20 below, in a slot of
+// a fixed two lines (owner, 30 Nov: the text never changes the card's height): a longer text ends in an ellipsis, a
+// missing one keeps the slot empty, and the bars, the AI text, the plain forecast line and the notice all fit it.
+function Advice({advice, notice}: {advice: WeatherAdvice; notice?: string | null | undefined}) {
   const reduced = useReducedMotion() ?? false;
   const shown = useShown();
-  if (advice.state === 'none') return null;
+  const slot = 'relative mt-5 mb-5 h-12 w-full flex-none overflow-hidden';
+  if (notice) {
+    return (
+      <span className={cx(slot, 'flex items-center')}>
+        <Notice level="info" title={notice} compact className="w-[520px]" />
+      </span>
+    );
+  }
+  if (advice.state === 'none') return <div className={slot} aria-hidden="true" data-weather="advice" />;
   const bar = 'block h-4 rounded-[8px] bg-linear-to-r from-pv-weather-ink/10 via-pv-weather-ink/20 ' +
     'to-pv-weather-ink/10';
   const breathe = reduced || !shown ? {} : {animate: {opacity: [0.5, 1, 0.5]},
     transition: {duration: 1.6, ease: 'easeInOut' as const, repeat: Infinity}};
   return (
-    <div className="relative mt-5 mb-5 w-[540px] max-w-full flex-none" aria-live="polite" data-weather="advice">
+    <div className={slot} aria-live="polite" data-weather="advice">
       {advice.state === 'pending' ? (
         <div aria-label={advice.label} role="status" className="flex flex-col gap-2 py-1">
           <motion.i className={cx(bar, 'w-[92%]')} {...breathe} />
@@ -163,8 +176,8 @@ function Advice({advice}: {advice: WeatherAdvice}) {
       ) : (
         <motion.p
           key={advice.text}
-          className={cx('m-0 text-[17px] leading-6 text-pretty', advice.muted ? 'text-pv-weather-line'
-            : 'text-pv-ink')}
+          className={cx('m-0 line-clamp-2 text-[17px] leading-6 text-pretty', advice.muted
+            ? 'text-pv-weather-line' : 'text-pv-ink')}
           // The advice tones in when it arrives (A-Vejr advIn, on the kit's tokens); on first paint it simply stands.
           initial={reduced ? false : {opacity: 0, y: 4}}
           animate={{opacity: 1, y: 0}}
@@ -187,7 +200,7 @@ export function WeatherHero(props: WeatherHeroProps) {
     state = 'current'} = props;
   return (
     <div
-      className={cx('relative isolate flex min-h-[536px] flex-none flex-col overflow-hidden rounded-pv-widget',
+      className={cx('relative isolate flex h-[555px] flex-none flex-col overflow-hidden rounded-pv-widget',
         'bg-pv-weather p-8 text-pv-ink shadow-pv-edge')}
       data-weather-state={state}
       data-weather-tone={tone}
@@ -197,17 +210,12 @@ export function WeatherHero(props: WeatherHeroProps) {
         <h1 id={placeId} className="m-0 text-[17px] leading-[normal] font-semibold text-pv-weather-line">{place}</h1>
         {fresh ? <Fresh text={fresh} solid /> : null}
       </div>
-      {/* 128 high (150 × .85, rounded): the hero grows with its advice, and on whole pixels. */}
+      {/* 128 high (150 × .85, rounded): on whole pixels. */}
       <span className={cx('relative mt-2 h-32 text-[150px] leading-[.85] font-medium tracking-[-0.065em]',
         unknown ? 'text-pv-ink-3' : 'text-pv-weather-deep')} data-weather="temperature">{big}</span>
       <span className="relative mt-6 text-[26px] leading-8 font-extrabold" data-weather="condition">{line}</span>
       <span className="relative mt-2 text-[17px] leading-6 text-pv-weather-line" data-weather="range">{sub}</span>
-      <Advice advice={advice} />
-      {notice ? (
-        <span className="relative mt-3 block h-10">
-          <Notice level="info" title={notice} compact className="w-[520px]" />
-        </span>
-      ) : null}
+      <Advice advice={advice} notice={notice} />
       {hours.length ? (
         <ScrollArea
           axis="x"

@@ -194,11 +194,14 @@ export function useWeatherPlace(enabled = true) {
 // bound to the add-on's own current weather. Lazy: asked only while Vejr is on screen, started once per visit (the
 // add-on runs one paid request per weather and answers the same record again), then read every 1.5 s while it is
 // on its way (about 6 s on Green). Nothing is retried after a failure; `null` while unasked or unanswerable.
+// The add-on caches the text (podview_weather_advice_cache.py: one per place, day part and weather bucket), and any
+// answer may carry its last text while a new one is made; the page keeps the last text it saw (lastAdviceKey) and
+// shows it at once on the next visit (stale-while-revalidate), so the slot never blanks.
 export type WeatherAdviceStatus = 'idle' | 'pending' | 'ready' | 'error' | 'unavailable';
 export interface WeatherAdviceRead {
   status: WeatherAdviceStatus;
   summary: string | null;
-  /** Epoch seconds the advice holds until (ready only). */
+  /** Epoch seconds the text holds until (with a text only). */
   validUntil: number | null;
   /** Epoch ms of the visit's first »pending« (pending only): the bars wait ADVICE_WAIT_MS from it, never longer. */
   pendingSince?: number;
@@ -210,6 +213,7 @@ const adviceSchema = z.object({
   validUntil: z.number().nullable(),
 });
 export const adviceKey = [...haKeys.read, 'weather_advice'] as const;
+const lastAdviceKey = [...adviceKey, 'last'] as const;
 export const ADVICE_POLL_MS = 1500;
 // The add-on answers within 12 s of its start (its own deadline) after at most 8 s of weather read; past this the
 // slot gives up: the rule sentence returns and nothing is asked again this visit.
@@ -228,20 +232,30 @@ export function useWeatherAdvice(shown: boolean, current: boolean) {
     gcTime: 60_000,
     retry: false,
     refetchInterval: query => (query.state.data?.status === 'pending' ? ADVICE_POLL_MS : false),
+    // The last text this page saw stands at once while the visit's first answer is on its way.
+    placeholderData: () => client.getQueryData<WeatherAdviceRead>(lastAdviceKey),
     queryFn: async (): Promise<WeatherAdviceRead> => {
       // The visit's first read starts the advice; the reads after it only ask.
       const before = client.getQueryData<WeatherAdviceRead>(key);
       const start = before === undefined;
       const result = await serviceResponse({domain: 'podvoice', service: 'weather_advice', data: {start},
         returnResponse: true}, adviceSchema);
-      if (!result.ok) return {status: 'unavailable', summary: null, validUntil: null};
+      // The page's last text while it still holds: it stands whenever an answer brings none (never a blank slot).
+      const kept = client.getQueryData<WeatherAdviceRead>(lastAdviceKey);
+      const last = kept?.validUntil != null && Date.now() < kept.validUntil * 1000 ? kept : null;
+      if (!result.ok)
+        return {status: 'unavailable', summary: last?.summary ?? null, validUntil: last?.validUntil ?? null};
+      const fresh = result.value.summary !== null;
+      const summary = fresh ? result.value.summary : last?.summary ?? null;
+      const validUntil = fresh ? result.value.validUntil : last?.validUntil ?? null;
+      if (fresh) client.setQueryData<WeatherAdviceRead>(lastAdviceKey, {status: 'ready', summary, validUntil});
       if (result.value.status === 'pending') {
         const pendingSince = before?.pendingSince ?? Date.now();
-        // Still on its way after the wait: an unknown outcome, never a skeleton that stays.
-        if (Date.now() - pendingSince >= ADVICE_WAIT_MS) return {status: 'unavailable', summary: null, validUntil: null};
-        return {status: 'pending', summary: null, validUntil: null, pendingSince};
+        // Still on its way after the wait: an unknown outcome, never a skeleton that stays (its last text does).
+        if (Date.now() - pendingSince >= ADVICE_WAIT_MS) return {status: 'unavailable', summary, validUntil};
+        return {status: 'pending', summary, validUntil, pendingSince};
       }
-      return {status: result.value.status, summary: result.value.summary, validUntil: result.value.validUntil};
+      return {status: result.value.status, summary, validUntil};
     },
   });
 }

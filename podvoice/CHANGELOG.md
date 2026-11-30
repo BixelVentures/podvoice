@@ -1,3 +1,9 @@
+## 2.1.94
+
+- PodView, Vejr: AI-vejrteksten ændrer aldrig kortets højde. Teksten har en fast plads på to linjer (en længere tekst slutter med »…«), og pladsen står der, også før teksten kommer. Uden AI står en almindelig prognoselinje fra timerne samme sted (»Tørt de næste 12 timer, mellem 2° og 5°.«), og når Home Assistant ikke svarer, står beskeden der. Vejrkortet er nu lige højt i alle tilstande.
+- PodView, Vejr: i timelisten står ikon og temperatur på samme linje under klokkeslættet, så listen fylder 36 px mindre i højden.
+- PodVoice, vejrrådet: AI-teksten gemmes med faste regler. Én tekst pr. sted, dagsdel (nat, morgen, dag, aften) og vejrtype (nedbør ja/nej, varsel ja/nej, temperaturen). En ny tekst laves kun, når dagsdelen skifter, nedbør eller varsel skifter, eller temperaturen flytter sig 3 °C eller mere. Højst 12 kald til modellen om dagen. Teksterne gemmes i add-on'ets datamappe, så en genstart ikke laver dem igen. Mens en ny tekst laves, står den forrige, og panelet viser den sidste tekst med det samme. Integrationen er PodVoice 0.1.81.
+
 ## 2.1.93
 
 - PodView, skift: Ingen overgang skærer længere. Robottens »Mere« folder sig ud og ind, så det under den glider med i stedet for at hoppe; menuen fra den faste linje vokser frem fra sin knap. En besked, der kommer, går eller skiftes ud, åbner og lukker blødt og skifter med en overtoning på samme sted. Katalog og Udforsk i Opskrifter toner over i hinanden uden et hårdt klip, og »Katalog«-knappen forsvinder med sin egen bevægelse. En opfølgning eller besked i et svarkort får kortet til at vokse blødt. Et Ro-kort åbner sin skærm i én bevægelse (kun Ro toner væk), og en widget, der kommer tilbage på Hjem, toner ind i stedet for at poppe frem. Skærmskift lander uden det sidste lille trin. Integrationen er PodVoice 0.1.80.
