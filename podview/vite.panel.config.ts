@@ -56,6 +56,15 @@ const panelAssets: Plugin = {
   },
 };
 
+// The modules only a lazily loaded screen (or the kit gallery) uses; any other module is part of the start chunk.
+const LAZY_ONLY = [
+  /[\\/]src[\\/]panel[\\/]screens[\\/](FindMusic|Radio|Robot|robot-cleaning|robot-base|Vehicle)\.tsx$/,
+  /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeUploads)\.tsx$/,
+  /[\\/]src[\\/]ui[\\/]gallery[\\/]/,
+  /[\\/]src[\\/]ui[\\/](Shelf|Radio)\.tsx$/,
+];
+const startModule = (id: string) => !/[\\/]src[\\/]entries[\\/]/.test(id) && !LAZY_ONLY.some(lazy => lazy.test(id));
+
 export default defineConfig({
   root,
   base: './',
@@ -86,7 +95,9 @@ export default defineConfig({
       fileName: () => 'podview-panel.js',
       cssFileName: 'podview-panel',
     },
-    // Lib mode keeps an ES module's whitespace by default; the panel is an app, not a library.
-    rolldownOptions: {output: {minify: true}},
+    // Lib mode keeps an ES module's whitespace by default; the panel is an app, not a library. The screens in their
+    // own chunks (src/panel/screen-chunks.ts) and the kit gallery load when they are first built; everything the page
+    // needs at its start is one chunk next to the entry, so a wall's cold start fetches two files, not a dozen.
+    rolldownOptions: {output: {minify: true, codeSplitting: {groups: [{name: 'podview-start', test: startModule}]}}},
   },
 });

@@ -201,7 +201,9 @@ export function modalOpen(doc: Document = globalThis.document): boolean {
 // Never while someone uses the wall: the daily reload waits for `safe()` (Ro or its night face, nobody touched it for
 // 90 s, the link is there, nothing is on its way, no dialog open); a blank or silent screen waits until no finger has
 // touched it for 5 s. The daily reload runs once per day, and a recovery reload at most once per 10 minutes (both
-// kept in sessionStorage, so a reload that does not help can never loop).
+// kept in the panel's lasting storage, so a reload that does not help can never loop). `allowed()` is the panel's own
+// reload gate (reload.ts: never in the first two minutes, at most one reload of any kind every 10 minutes); a reload
+// it refuses is not marked, so it is tried again at the next check.
 export const DAILY_RELOAD_KEY = 'podview.daily-reload';
 export const RECOVERY_RELOAD_KEY = 'podview.recovery-reload';
 export const MAINTENANCE_HOUR = 4;
@@ -233,6 +235,7 @@ export function installUpkeep({
   blank,
   reload,
   storage,
+  allowed = () => true,
   now = () => Date.now(),
   visible = () => globalThis.document.visibilityState === 'visible',
   checkMs = UPKEEP_CHECK_MS,
@@ -245,6 +248,8 @@ export function installUpkeep({
   blank: () => boolean;
   reload: () => void;
   storage: Pick<Storage, 'getItem' | 'setItem'> | null;
+  /** The panel's reload gate allows a reload now. */
+  allowed?: () => boolean;
   now?: () => number;
   visible?: () => boolean;
   checkMs?: number;
@@ -273,7 +278,7 @@ export function installUpkeep({
     if (at - touchedAt() < UNTOUCHED_MS) return;
     const last = Number(read(RECOVERY_RELOAD_KEY));
     if (Number.isFinite(last) && at - last < RECOVERY_EVERY_MS) return;
-    if (mark(RECOVERY_RELOAD_KEY, String(at))) reload();
+    if (allowed() && mark(RECOVERY_RELOAD_KEY, String(at))) reload();
   };
   const check = () => {
     if (!visible()) {
@@ -291,7 +296,7 @@ export function installUpkeep({
     const {day, hour} = copenhagenClock(at);
     // Due when 04:00 has passed since the page started (a page loaded at 10.00 waits for tomorrow).
     const due = hour >= MAINTENANCE_HOUR && (day !== started.day || started.hour < MAINTENANCE_HOUR);
-    if (!due || read(DAILY_RELOAD_KEY) === day || !safe()) return;
+    if (!due || read(DAILY_RELOAD_KEY) === day || !safe() || !allowed()) return;
     if (mark(DAILY_RELOAD_KEY, day)) reload();
   };
   const handle = setInterval(check, checkMs);

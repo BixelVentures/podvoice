@@ -3,7 +3,7 @@
 // round, the photo on screen stays; the next photo is fetched while this one shows; offline the last photo stays.
 import {act, render} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {CAROUSEL_MS, carouselOrder, mergeAlbum, PhotoCarousel} from './Rest';
+import {BACKDROP, CAROUSEL_MS, carouselOrder, mergeAlbum, PhotoCarousel} from './Rest';
 import type {RestPhoto} from './Rest';
 
 const photo = (id: string, at: number, portrait = false): RestPhoto =>
@@ -88,10 +88,19 @@ describe('PhotoCarousel', () => {
     expect(shown(container)).toBe(now);
   });
 
-  it('a portrait stands on its blurred copy from the first paint', () => {
+  it('a portrait stands on its blurred copy from the first paint: a tiny canvas, never a blur on the photo', () => {
+    // The wall iPad's freeze (30 Nov): a live blur over each full photo was the heaviest layer on the page.
     const {container} = render(<PhotoCarousel photos={[photo('P-1', 1, true)]} />);
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+    const back = container.querySelector('canvas[aria-hidden=true]');
+    expect(back?.getAttribute('width')).toBe(String(BACKDROP.width));
+    expect(container.innerHTML).not.toContain('blur-');
+  });
+
+  it('at rest only the photo and the next one are on the page and fetched (one neighbour, not both)', () => {
+    const {container} = render(<PhotoCarousel photos={ALBUM} />);
     expect(container.querySelectorAll('img')).toHaveLength(2);
-    expect(container.querySelector('img[aria-hidden=true]')?.className).toContain('blur-2xl');
+    expect(images.map(image => image.src)).toHaveLength(1);
   });
 
   it('offline: a photo that cannot be fetched is skipped and the last one shown stays, with no error', () => {

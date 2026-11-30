@@ -99,3 +99,13 @@
     overscroll-behavior: none;
   }
 }
+
+/* Ro over the stage (panel/Shell.tsx: data-covered): every CSS loop under it (the dot materials, the player's lights,
+   the voice grille, the pulses) stands still until Ro leaves. */
+@layer base {
+  [data-covered] *,
+  [data-covered] *::before,
+  [data-covered] *::after {
+    animation-play-state: paused !important;
+  }
+}

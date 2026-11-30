@@ -7,6 +7,7 @@
 // the React root if it stops committing, window errors and recoveries reach HA's log (report.ts), and the wall beats
 // to HA's »PodView væg online« sensor (health.ts). HA tears a hidden panel's iframe down after five minutes, so the
 // page cold-starts often: only the last known players survive that (media.ts); the room comes from the URL.
+import {lazy, Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Root} from 'react-dom/client';
 import {Providers} from '../app/Providers';
@@ -21,8 +22,9 @@ import {runningBundleId, setRunningBundle} from './build';
 import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBundle} from './health';
 import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
-import {KitGallery} from '../ui/gallery/KitGallery';
 import {useRest} from './Rest';
+import {installHostLock} from './host-lock';
+import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
 import {Shell} from './Shell';
@@ -36,6 +38,9 @@ const DAILY_RELOAD_IDLE_MS = 90_000;
 
 // The upkeep reloaded the page from Ro: it opens on Ro again.
 const UPKEEP_REST_KEY = 'podview.upkeep-rest';
+
+// The kit gallery (/podview/_kit, the test host's) is its own chunk: never part of the wall's start.
+const KitGallery = lazy(() => import('../ui/gallery/KitGallery').then(module => ({default: module.KitGallery})));
 
 const onTheirWay = () => Object.values(commands.store.getState().wishes)
   .some(wish => wish?.phase === 'sending' || wish?.phase === 'awaiting');
@@ -129,7 +134,7 @@ export class PodViewPanel extends HTMLElement {
     this.#root.render(
       <Providers>
         <RootBoundary onReport={report}>
-          {kit ? <KitGallery /> : <Shell onReport={report} />}
+          {kit ? <Suspense fallback={null}><KitGallery /></Suspense> : <Shell onReport={report} />}
         </RootBoundary>
         <Pulse onBeat={beat} />
       </Providers>,
@@ -178,9 +183,11 @@ export class PodViewPanel extends HTMLElement {
         } catch {
           // Without storage it comes back on Hjem, and Ro follows by itself.
         }
-        win.location.reload();
+        // HA's page, never the panel's iframe (reload.ts).
+        reloadPage({win});
       },
-      storage: sessionStore(win),
+      storage: lastingStore(win),
+      allowed: () => reloadAllowed({win}),
       visible: () => doc.visibilityState === 'visible',
     });
     this.#upkeep = upkeep;
@@ -203,6 +210,7 @@ export class PodViewPanel extends HTMLElement {
         this.#upkeep = null;
       },
       installResync(),
+      installHostLock(win),
       installLastKnown(),
       installErrorReporting(reporter, win),
       installFrameReports(reporter, meter.take),
@@ -214,12 +222,11 @@ export class PodViewPanel extends HTMLElement {
           reloadForStaleBundle({
             answer,
             running: runningBundleId(),
-            idle: () =>
-              useRest.getState().active ||
-              (nav.stack.length === 1 && win.performance.now() - this.#touchedAt > STALE_RELOAD_IDLE_MS),
-            storage: sessionStore(win),
+            idle: () => reloadAllowed({win}) && (useRest.getState().active ||
+              (nav.stack.length === 1 && win.performance.now() - this.#touchedAt > STALE_RELOAD_IDLE_MS)),
+            storage: lastingStore(win),
             reload: () => {
-              win.location.reload();
+              reloadPage({win});
             },
           });
         },

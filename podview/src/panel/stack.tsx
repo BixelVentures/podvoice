@@ -25,7 +25,7 @@ import type {MotionValue} from 'motion/react';
 import type {ReactNode} from 'react';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
-import {Shown} from '../lib/motion/shown';
+import {Shown, useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {useNav} from './nav';
@@ -277,6 +277,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   layers: Map<ScreenId, Layer>;
   children: ReactNode;
 }) {
+  // Ro over the stage (the shell's Shown): no screen under it is shown, so its loops stand still.
+  const covering = useShown();
   // The screen shown on the stack's first render is simply there; every other screen starts unseen.
   const [startP] = useState(() => (role === 'center' && shown ? 1 : 0));
   const p = useMotionValue(startP);
@@ -466,7 +468,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         <ScrollFades at="start" divider />
         <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
-          <Shown value={role === 'center'}>{children}</Shown>
+          <Shown value={role === 'center' && covering}>{children}</Shown>
         </ScreenMotion>
         <ScrollFades at="end" />
       </motion.div>

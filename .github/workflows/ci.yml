@@ -219,6 +219,13 @@ jobs:
           # The journey bundles the fake `hass` with the repository's esbuild.
           for attempt in 1 2 3; do npm ci --ignore-scripts && break; sleep $((attempt * 15)); done
           node tests/browser/ha_panel_actual_e2e.cjs
+      - name: Home Assistant panel cold-start budget, fixed stage and reloads (Chromium 4x CPU, WebKit)
+        if: matrix.journey == 'ha_panel'
+        # Initial JS, startup requests and HA calls, long tasks on a throttled cold start; a drag outside the lists
+        # moves nothing; a reload reloads HA's page, never HA inside the panel's iframe (the wall's freeze, 30 Nov).
+        env:
+          PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
+        run: node tests/browser/ha_panel_perf.cjs
       - name: Home Assistant panel screens against their baselines (WebKit)
         if: matrix.journey == 'ha_panel'
         env:

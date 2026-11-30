@@ -194,6 +194,43 @@
   --animate-pv-flow: pv-flow 2s linear infinite;
   --animate-pv-pulse: pv-pulse 1.6s ease-in-out infinite;
   --animate-pv-pending: pv-pending .9s ease-in-out infinite;
+  /* Loops that used to run as JavaScript (motion/react) are CSS keyframes on transform and opacity: the compositor
+     runs them, and a covered stage (Ro over it: [data-covered], styles/app.css) pauses them all at once. */
+  --animate-pv-drift-1: pv-drift-1 18s ease-in-out infinite;
+  --animate-pv-drift-2: pv-drift-2 22s ease-in-out infinite;
+  --animate-pv-drift-3: pv-drift-3 26s ease-in-out infinite;
+  --animate-pv-grille: pv-grille 1.6s ease-in-out infinite;
+  --animate-pv-bars: pv-bars .9s ease-in-out infinite;
+  --animate-pv-sweep: pv-sweep 1.6s cubic-bezier(.4, 0, .2, 1) infinite;
+  --animate-pv-spin: pv-spin .8s linear infinite;
+  @keyframes pv-drift-1 {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(70px, 40px) scale(1.2); }
+  }
+  @keyframes pv-drift-2 {
+    0%, 100% { transform: translate(0, 0) scale(1.1); }
+    50% { transform: translate(-60px, 30px) scale(.9); }
+  }
+  @keyframes pv-drift-3 {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(30px, -50px) scale(1.25); }
+  }
+  @keyframes pv-grille {
+    0%, 100% { transform: scale(.38); }
+    50% { transform: scale(1); }
+  }
+  @keyframes pv-bars {
+    0%, 100% { transform: scaleY(.3125); }
+    50% { transform: scaleY(1); }
+  }
+  @keyframes pv-sweep {
+    0% { transform: scaleX(0); opacity: .9; }
+    80% { transform: scaleX(1); opacity: .9; }
+    100% { transform: scaleX(1); opacity: 0; }
+  }
+  @keyframes pv-spin {
+    to { transform: rotate(360deg); }
+  }
   @keyframes pv-inward {
     0%, 100% { transform: scale(.3); opacity: .3; }
     50% { transform: scale(1.1); opacity: 1; }

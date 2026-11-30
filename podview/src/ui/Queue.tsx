@@ -56,10 +56,10 @@ export function QueueBars({still = false}: {still?: boolean}) {
   return (
     <span className="flex h-5 items-end gap-[3px]" aria-hidden="true" data-bars="">
       {[0, 0.2, 0.4].map((delay, index) => (
-        <motion.i key={delay} className="block w-1 rounded-[2px] bg-pv-ink"
-          initial={{height: reduced ? ([9, 16, 12][index] ?? 9) : 5}}
-          {...(reduced ? {} : {animate: {height: [5, 16, 5]},
-            transition: {duration: 0.9, ease: 'easeInOut', repeat: Infinity, delay}})} />
+        <i key={delay} className={cx('block h-4 w-1 origin-bottom rounded-[2px] bg-pv-ink',
+          !reduced && 'animate-pv-bars')}
+          style={reduced ? {transform: `scaleY(${String(([9, 16, 12][index] ?? 9) / 16)})`}
+            : {transform: 'scaleY(.3125)', animationDelay: `${String(delay)}s`}} />
       ))}
     </span>
   );
@@ -68,9 +68,8 @@ export function QueueBars({still = false}: {still?: boolean}) {
 function Spinner() {
   const reduced = useReducedMotion() ?? false;
   return (
-    <motion.span className="block size-5 rounded-full border-[2.5px] border-pv-ink/25 border-t-pv-ink"
-      aria-hidden="true" data-spinner=""
-      {...(reduced ? {} : {animate: {rotate: 360}, transition: {duration: 0.8, ease: 'linear', repeat: Infinity}})} />
+    <span className={cx('block size-5 rounded-full border-[2.5px] border-pv-ink/25 border-t-pv-ink',
+      !reduced && 'animate-pv-spin')} aria-hidden="true" data-spinner="" />
   );
 }
 

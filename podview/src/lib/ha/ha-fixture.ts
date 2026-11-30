@@ -119,6 +119,8 @@ export function createFakeHass({
     // Subscriptions pushed again after every change of HA's state and every PodVoice service answer, as the
     // integration's panel_live.py does (podvoice/robot_subscribe, podvoice/vehicle_subscribe).
     pushOnChange: new Set<string>(),
+    // The bundle HA expects (panel_ws.py's heartbeat answer): set, the wall runs an old bundle (an update installed).
+    expectedBundle: null as string | null,
     // Push again to every open subscription of one type (a test changing what HA would send).
     pushAll(type: string) {
       const first = fake.subscribers.get(type);
@@ -324,7 +326,9 @@ export function createFakeHass({
     fake.ws.push(message);
     if (message.type === 'podvoice/timer_read') return answer(bridgeStatus(message.endpoint));
     if (message.type === 'podvoice/panel_report') return answer({logged: true});
-    if (message.type === 'podvoice/panel_heartbeat') return answer({expected_bundle: null, stale: false});
+    if (message.type === 'podvoice/panel_heartbeat') {
+      return answer({expected_bundle: fake.expectedBundle, stale: fake.expectedBundle !== null});
+    }
     throw Object.assign(new Error('Unknown command.'), {code: 'unknown_command'});
   }
 

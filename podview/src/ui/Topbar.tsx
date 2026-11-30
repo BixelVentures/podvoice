@@ -76,13 +76,12 @@ function Grille({phase, ink = 'bg-pv-ink', small = false}: {phase: VoicePhase; i
   return (
     <span className="relative block h-[22px] w-[46px]" aria-hidden="true" data-voice={phase}>
       {voiceGrid(phase).map(dot => (
-        <motion.i key={`${String(dot.x)}-${String(dot.y)}`}
-          className={cx('absolute block size-[5px] rounded-full', ink)}
-          style={{left: dot.x, top: dot.y, scale: 0.38}}
-          animate={{scale: [0.38, 1, 0.38]}}
-          transition={{duration: seconds, ease: 'easeInOut', repeat: Infinity,
+        <i key={`${String(dot.x)}-${String(dot.y)}`}
+          className={cx('absolute block size-[5px] scale-[.38] rounded-full animate-pv-grille',
+            'motion-reduce:animate-none', ink)}
+          style={{left: dot.x, top: dot.y, animationDuration: `${String(seconds)}s`,
             // The canvas starts each dot part-way through its cycle (a negative delay): the same phase, shifted.
-            delay: ((dot.delay / 1000) % seconds + seconds) % seconds}} />
+            animationDelay: `${String(-(((dot.delay / 1000) % seconds + seconds) % seconds))}s`}} />
       ))}
     </span>
   );
