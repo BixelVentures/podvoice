@@ -1,3 +1,15 @@
+## 2.1.79
+
+- PodView (integrationen PodVoice 0.1.66), vægskærmens frys:
+  - Når væggen genindlæste sig selv (efter en ny version og kl. 4 om natten), genindlæste den kun sin egen ramme. I Home Assistant-appen på iPad'en fik rammen så hele Home Assistant ind i sig, med PodView igen indeni, og appen holdt op med at svare, så den skulle tvangslukkes. Nu genindlæses Home Assistants egen side. En genindlæsning sker aldrig i de første to minutter efter start og højst én gang hvert 10. minut, også hen over en genstart af appen.
+  - Siden rundt om PodView (Home Assistants egen) kan ikke længere rulles eller trækkes ned for at genindlæse. Kun lister og sider med mere indhold ruller.
+  - Opstarten er lettere: Hjem tegnes først med sine egne data. Det, andre sider holder klar (robottens rengøring, køen, Svar, Ros album, Find musiks hylder), hentes bagefter, én ad gangen, når siden er i ro. Ros billede hentes først, når Ro kommer frem. Find musik, Radio, Robot, Tesla og Opskrifter hentes som egne filer, så den kode, væggen skal læse ved start, er mindre (1,27 MB mod 1,45 MB).
+  - Ro har højst ét billede ud over det viste klar (før tre), og et stående billedes slørede baggrund er et lille, færdigt billede i stedet for en levende sløring af hele billedet.
+  - Når Ro dækker skærmen, står alt under den stille (prikkerne, afspillerens lys, Svar-knappens prikker). Afspillerens lys, køens søjler, ventehjulet og »sender«-fejet kører nu i browserens egen animation i stedet for i JavaScript.
+  - Vågner iPad'en, læses alt én gang, ikke to. Vagthunden genopbygger aldrig siden i det første minut efter start.
+  - Lange ark kan rulles; de trækkes ned i overskriften.
+- CI: et nyt budget for opstarten (startkode, kald og lange opgaver på en neddroslet CPU), et tjek af at kun lister ruller, og et tjek af at en genindlæsning aldrig lægger Home Assistant ind i PodView.
+
 ## 2.1.78
 
 - PodView (integrationen PodVoice 0.1.65):

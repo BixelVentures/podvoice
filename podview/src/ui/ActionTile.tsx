@@ -54,9 +54,7 @@ export function ActionTile({label, value, hint = '', icon, tone, onPress, classN
       data-busy={tone === 'busy' ? 'true' : undefined} {...(onPress ? {onPress: tapOnly(onPress)} : {})}>
       {tone === 'busy' && !reduced ? (
         // Sending: the surface fills from the left, again and again, until the outcome is known (canvas 1.6 s).
-        <motion.i className="absolute inset-0 block origin-left bg-white/14" aria-hidden="true"
-          initial={{scaleX: 0, opacity: 0.9}} animate={{scaleX: [0, 1, 1], opacity: [0.9, 0.9, 0]}}
-          transition={{duration: 1.6, times: [0, 0.8, 1], ease: [0.4, 0, 0.2, 1], repeat: Infinity}} />
+        <i className="absolute inset-0 block origin-left scale-x-0 animate-pv-sweep bg-white/14" aria-hidden="true" />
       ) : null}
       <span className="relative flex w-full items-start justify-between">
         <span className={iconBox()}>
@@ -196,9 +194,7 @@ export function ActionRow({label, value, detail = '', action = null, icon, glyph
       isDisabled={isDisabled ?? false} data-tone={tone} data-busy={tone === 'busy' ? 'true' : undefined}
       {...(onPress ? {onPress: tapOnly(onPress)} : {})}>
       {tone === 'busy' && !reduced ? (
-        <motion.i className="absolute inset-0 block origin-left bg-white/14" aria-hidden="true"
-          initial={{scaleX: 0, opacity: 0.9}} animate={{scaleX: [0, 1, 1], opacity: [0.9, 0.9, 0]}}
-          transition={{duration: 1.6, times: [0, 0.8, 1], ease: [0.4, 0, 0.2, 1], repeat: Infinity}} />
+        <i className="absolute inset-0 block origin-left scale-x-0 animate-pv-sweep bg-white/14" aria-hidden="true" />
       ) : null}
       <span className={slots.icon({class: 'relative'})}>
         {tone === 'done' ? (

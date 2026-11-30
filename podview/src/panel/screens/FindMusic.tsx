@@ -24,8 +24,7 @@ import {
 } from '../../lib/ha/find-music';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {ownMusic, START_KEY, startMusic} from '../../lib/ha/podconnect';
-import {EMPTY_CATALOG} from '../../lib/ha/catalog';
-import {useCatalog, useEntity, useLink} from '../../lib/ha/transport';
+import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices} from '../../ui';
 import {QuickPick, SearchBox, Shelf, ShelfTile, ShelfTileSpace} from '../../ui/Shelf';
 import {ScreenHeading, useStartDestination} from './Music';
@@ -299,7 +298,7 @@ function DayPartShelf({part, now, title, destination, action}: {part: DayPart; n
   destination: string | null; action: ReactNode}) {
   const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
   const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
-  // Never a busy shelf without cards: the page reads this theme from its start (FindMusicPrefetch).
+  // Never a busy shelf without cards: the page reads this theme from its start (find-music-prefetch.tsx).
   if (isFetching && !data?.length) return null;
   return (
     <ShelfView id="daypart" title={dayPartTitle(now, part)} why={title} items={data} destination={destination}
@@ -359,30 +358,6 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 }
 
 // ---- The page ----------------------------------------------------------------------------------------------------
-
-// The page keeps Find musik's reads warm from its start, as it does Robot's (RobotPrefetch): the same queries with the
-// same keys and options, so Find musik's first frame has its shelves, never an empty busy one. Nothing more is read
-// than Find musik reads when it opens: each read once now, then only when Find musik opens on an answer older than
-// its staleTime (and the theme of the time of day once per session), never by itself; the integration caches them
-// too (Spotify's shared quota). It waits for HA and the room catalogue, so the AI picks are read once with the weather
-// they are read with on the page.
-export function FindMusicPrefetch() {
-  const {connected} = useLink();
-  const catalog = useCatalog();
-  const ready = connected && catalog !== EMPTY_CATALOG;
-  const picks = usePicks(ready, catalog.weather[0] ?? null);
-  const moods = useMoods(ready);
-  useLibraryShelf(SHELVES[0], ready);
-  useLibraryShelf(SHELVES[1], ready);
-  useRecentContexts(ready);
-  usePlaylists(ready);
-  const part = dayPartOf(useNow());
-  // The time of day's own shelf stands where AI-valgt has nothing (FindMusicScreen's noAi): read its theme then.
-  const noAi = !picks.isPending && !picks.data?.shelves.length;
-  const stemning = moods.data?.find(group => group.id === 'mood')?.themes.length ?? 0;
-  useTheme(ready && noAi && stemning ? DAY_PART_THEME[part] : null);
-  return null;
-}
 
 // The AI's quiet line when it has nothing to show: switched off, the add-on away, or a plan that failed. A Spotify
 // rate limit is the page's own note (EARLIER_TEXT), not the AI's.

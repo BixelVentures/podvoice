@@ -39,9 +39,9 @@ import {degrees} from './screens/Home';
 import {roomFact} from '../lib/ha/light-rooms';
 import {timerPresentation} from '../screens/timer/presentation';
 import {useLightRooms} from './screens/Lights';
-import {useRobotWidget} from './screens/Robot';
+import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
-import {useVehicleWidget} from './screens/Vehicle';
+import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {RestOffline} from './rest-offline';
 
@@ -70,8 +70,8 @@ const NO_PHOTOS: readonly RestPhoto[] = [];
 
 // Ro resumes where it was: the carousel's round (its order and the photo on screen) is kept here while Ro is away
 // (not over a reload), so Ro opens again on the photo it showed, with that photo's 20 s from zero, and goes on in
-// the same order. The photo it opens on is decoded ahead (new Image() + decode()) whenever the album changes and
-// whenever Ro closes, so it appears at once, with no hidden layer and no wait.
+// the same order. The photo it opens on is decoded (new Image() + decode()) when Ro is about to open (enter), never
+// while Hjem is in use: a decoded photo is the wall iPad's largest piece of memory.
 const opening = {photos: OWN_PHOTO as readonly RestPhoto[], round: null as CarouselRound | null,
   decoded: new Set<string>()};
 const photoKey = (photo: RestPhoto) => photo.id ?? photo.src;
@@ -105,14 +105,13 @@ function decodeOpening() {
   return photo ? decodePhoto(photo.src) : Promise.resolve();
 }
 
-// The album is read when the panel starts (and kept: Ro reads it again while it is open), and Ro's first photo is
-// decoded as soon as it is known.
+// The album is read in the page's warm-up (and kept: Ro reads it again while it is open); Ro's first photo is decoded
+// when Ro opens.
 export function PhotosPrefetch() {
   const photos = useRestPhotos();
   useAlbumPush();
   useEffect(() => {
     opening.photos = photos;
-    void decodeOpening();
   }, [photos]);
   return null;
 }
@@ -151,7 +150,7 @@ interface RestState {
   stir: () => void;
 }
 
-// The longest Ro's opening waits for its first photo to be decoded (it usually already is: PhotosPrefetch).
+// The longest Ro's opening waits for its first photo to be decoded.
 export const OPEN_WAIT_MS = 200;
 let opens = 0;
 
@@ -656,9 +655,9 @@ export function Rest() {
   const ringing = timers.some(timer => timer.status === 'done');
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
-  // Closed: the photo it showed last is decoded again for the next opening (the browser may have let it go).
+  // Closed: the browser may let the photo's pixels go; the next opening decodes it again (enter waits for that).
   useEffect(() => {
-    if (!active) void decodeOpening();
+    if (!active) opening.decoded.clear();
   }, [active]);
   return (
     <AnimatePresence>

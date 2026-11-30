@@ -9,7 +9,7 @@
 // velocity, else it springs back (motion/react drag). An alertdialog must be answered, so it never drags.
 import {AnimatePresence, motion, useDragControls, useIsPresent, useReducedMotion} from 'motion/react';
 import type {PanInfo} from 'motion/react';
-import {useId, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Dialog as AriaDialog, Heading, Modal as AriaModal, ModalOverlay} from 'react-aria-components';
 import {SPRING, springParams, TRANSITION} from '../lib/motion/tokens';
@@ -62,6 +62,25 @@ const DESCRIPTION = {
   sheet: 'text-base leading-[22px] text-pv-ink-3',
 } as const;
 
+// Whether the sheet's content is taller than the sheet (it scrolls), measured as it changes.
+function useOverflow(node: HTMLElement | null): boolean {
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      setOverflows(node.scrollHeight > node.clientHeight + 1);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    measure();
+    return () => {
+      observer.disconnect();
+    };
+  }, [node]);
+  return overflows;
+}
+
 function Overlay({onClose, title, role = 'dialog', isDismissable = true, action, description, className, children,
   variant = 'dialog', ...rest}: Omit<ModalProps, 'isOpen'>) {
   const present = useIsPresent();
@@ -70,6 +89,10 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
   const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade};
   const pullable = isDismissable && role === 'dialog';
   const drag = useDragControls();
+  // A sheet taller than the stage scrolls: then only its heading row is the pull (touch-none there), and the rest of
+  // it scrolls natively; a sheet that fits is pulled anywhere outside its controls.
+  const [head, setHead] = useState<HTMLElement | null>(null);
+  const overflows = useOverflow(head?.closest<HTMLElement>('[data-pv-sheet]') ?? null);
   // Thrown down by a finger: it leaves downwards with the finger's velocity instead of shrinking in place.
   const [thrown, setThrown] = useState(false);
   const release = (_: PointerEvent, info: PanInfo) => {
@@ -98,7 +121,8 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
         className={cx('max-h-full max-w-full overflow-y-auto overscroll-contain rounded-pv-dialog bg-pv-surface',
           'font-pv text-pv-ink outline-none',
           'shadow-[0_24px_48px_-20px_rgba(23,23,26,.55)]', SURFACE[variant],
-          pullable && 'touch-none', className)}
+          pullable && !overflows && 'touch-none', className)}
+        data-pv-sheet=""
         initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}}
         animate={reduced ? {opacity: 1} : {opacity: 1, scale: 1, y: 0}}
         exit={reduced ? {opacity: 0} : thrown ? {opacity: 0, y: 480} : {opacity: 0, scale: 0.98}}
@@ -112,7 +136,9 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
               dragElastic: {top: 0.05, bottom: 1},
               dragTransition: {bounceStiffness: FLICK.k, bounceDamping: FLICK.c},
               onPointerDown: (event: React.PointerEvent) => {
-                if (event.target instanceof Element && !event.target.closest(CONTROLS)) drag.start(event);
+                if (!(event.target instanceof Element) || event.target.closest(CONTROLS)) return;
+                if (overflows && !head?.contains(event.target)) return;
+                drag.start(event);
               },
               onDragEnd: release,
             }
@@ -124,7 +150,8 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
           {...rest}
           {...(description ? {'aria-describedby': descriptionId} : {})}
         >
-          <div className="flex items-start justify-between gap-pv-s2">
+          <div ref={setHead} className={cx('flex items-start justify-between gap-pv-s2',
+            pullable && overflows && 'touch-none')}>
             <div className="flex min-w-0 flex-col gap-1">
               <Heading slot="title" className={cx('m-0', TITLE[variant])}>{title}</Heading>
               {description && variant === 'sheet' ? (

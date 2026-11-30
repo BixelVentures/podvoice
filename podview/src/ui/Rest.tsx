@@ -99,8 +99,11 @@ export const CROSSFADE_S = 1.2;
  * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
  * beside it, and a portrait's blurred backdrop cross-fades along instead of sliding; let go past a quarter of the
  * width or thrown, it pages on the navigation spring with the finger's velocity, else it springs back. The 20 s
- * start again from the release. The photos either side are mounted (decoded and drawn at .001) so a page never
- * paints a new picture mid-move. Reduced motion: the neighbour cross-fades in place of the slide.
+ * start again from the release. The next photo is mounted (decoded and drawn at .001) so a page never paints a new
+ * picture mid-move; the previous one only while a finger pages (at most one neighbour is decoded at rest: the wall
+ * iPad's memory). A portrait's backdrop is a tiny copy of it, drawn once and scaled up (a soft blur that costs
+ * nothing), never a live blur filter on the full photo. Reduced motion: the neighbour cross-fades in place of the
+ * slide.
  */
 export interface CarouselRound {
   order: readonly RestPhoto[];
@@ -124,6 +127,36 @@ const WAITING = 0.001;
 interface Layer {
   photo: RestPhoto;
   key: string;
+}
+
+// A portrait's backdrop: the photo drawn cover-wise into a canvas of a few dozen pixels (the stage's shape) and
+// darkened, then scaled up to the stage by the compositor; the upscale is the blur. Drawn through a 128-px step so the
+// small copy averages the photo instead of sampling a few of its pixels.
+export const BACKDROP = {width: 36, height: 25, step: 128, darken: 0.25};
+
+export function drawBackdrop(canvas: HTMLCanvasElement, photo: HTMLImageElement) {
+  const {naturalWidth: width, naturalHeight: height} = photo;
+  if (!width || !height) return;
+  try {
+    const ratio = canvas.width / canvas.height;
+    const crop = width / height > ratio ? {w: height * ratio, h: height} : {w: width, h: width / ratio};
+    const sx = (width - crop.w) / 2;
+    const sy = (height - crop.h) / 2;
+    const step = canvas.ownerDocument.createElement('canvas');
+    step.width = BACKDROP.step;
+    step.height = Math.round(BACKDROP.step / ratio);
+    const middle = step.getContext('2d');
+    const target = canvas.getContext('2d');
+    if (!middle || !target) return;
+    middle.imageSmoothingQuality = 'high';
+    middle.drawImage(photo, sx, sy, crop.w, crop.h, 0, 0, step.width, step.height);
+    target.imageSmoothingQuality = 'high';
+    target.drawImage(step, 0, 0, canvas.width, canvas.height);
+    target.fillStyle = `rgba(0,0,0,${String(BACKDROP.darken)})`;
+    target.fillRect(0, 0, canvas.width, canvas.height);
+  } catch {
+    // A photo the canvas may not read: the ink stays under it.
+  }
 }
 
 function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void) {
@@ -222,8 +255,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     };
   }, [at, followingKey, usable.length, still, holding]);
   // The next photo is fetched now, so it is decoded when its turn comes; one that cannot be fetched is skipped. The
-  // previous one too (a swipe back).
-  useFetchAhead(previous, fail);
+  // previous one is fetched only when a finger starts to page (swiping).
+  const [swiping, setSwiping] = useState(false);
   useFetchAhead(next, fail);
 
   // The photo shown and the one it crossfades from (none after a page: the swipe already moved it away).
@@ -247,7 +280,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const portrait = (item: RestPhoto) => portraits.get(photoKey(item)) ?? item.portrait ?? false;
 
   const layers: Layer[] = [];
-  for (const item of [leaving, previous, next, photo]) {
+  for (const item of [leaving, swiping ? previous : undefined, next, photo]) {
     if (item && !layers.some(layer => layer.key === photoKey(item))) layers.push({photo: item, key: photoKey(item)});
   }
 
@@ -346,6 +379,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       }
       settle.current?.finish();
       setHolding(true);
+      setSwiping(true);
     },
     move: dx => {
       const width = widthOf();
@@ -370,6 +404,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
           });
         }
         paint();
+        setSwiping(false);
       };
       const controls = animate(drag.current, target, {
         ...(still ? TRANSITION.reduced : {...TRANSITION.nav, velocity: vx * 1000}),
@@ -395,6 +430,12 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     if (!entry.back && !entry.fore) nodes.current.delete(layerKey);
     else nodes.current.set(layerKey, entry);
   };
+  // A portrait's backdrop is known once its photo has loaded: drawn from the photo already on the page.
+  const backdrop = (layerKey: string) => (node: HTMLCanvasElement | null) => {
+    bind(layerKey, 'back')(node);
+    const fore = nodes.current.get(layerKey)?.fore;
+    if (node && fore instanceof HTMLImageElement && fore.complete && fore.naturalWidth > 0) drawBackdrop(node, fore);
+  };
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink"
       aria-hidden={!photo} data-photo={shownKey ?? undefined}>
@@ -402,8 +443,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
           under every photo, so a page slides the photos and cross-fades the copies. */}
       <div className="absolute inset-0">
         {layers.map(layer => (portrait(layer.photo) ? (
-          <img key={layer.key} ref={bind(layer.key, 'back')} src={layer.photo.src} alt="" aria-hidden="true"
-            decoding="async" className={image('scale-110 object-cover blur-2xl brightness-75')} />
+          <canvas key={layer.key} ref={backdrop(layer.key)} width={BACKDROP.width} height={BACKDROP.height}
+            aria-hidden="true" className={image('')} />
         ) : null))}
       </div>
       <div className="absolute inset-0">
@@ -415,6 +456,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
             className={image(cx('will-change-transform', portrait(layer.photo) ? 'object-contain' : 'object-cover'))}
             onLoad={event => {
               const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
+              const back = nodes.current.get(layer.key)?.back;
+              if (back instanceof HTMLCanvasElement) drawBackdrop(back, event.currentTarget);
               setPortraits(map => (map.get(layer.key) === height > width ? map
                 : new Map(map).set(layer.key, height > width)));
             }}

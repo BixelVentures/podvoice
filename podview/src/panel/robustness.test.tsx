@@ -8,6 +8,7 @@ import {
   reloadForStaleBundle, STALE_RELOAD_KEY,
 } from './health';
 import {attemptUrl, loadWithRetry, retryDelay} from './loader';
+import {RELOAD_EVERY_MS, RELOAD_KEY, RELOAD_STARTUP_MS, reloadAllowed, reloadPage} from './reload';
 import {createWatchdog} from './watchdog';
 import {createReporter} from './report';
 import {createFakeHass} from '../lib/ha/ha-fixture';
@@ -127,6 +128,14 @@ describe('heartbeat watchdog', () => {
     advance(25_000);
     expect(stale).toHaveBeenCalledTimes(1);
     // Once per silence: the clock restarts after a rebuild.
+    advance(10_000);
+    expect(stale).toHaveBeenCalledTimes(1);
+  });
+
+  it('never judges the first minute after start (a slow cold start is busy, not wedged)', () => {
+    const {stale, advance} = clock();
+    advance(55_000);
+    expect(stale).not.toHaveBeenCalled();
     advance(10_000);
     expect(stale).toHaveBeenCalledTimes(1);
   });
@@ -286,6 +295,72 @@ describe('the wall’s upkeep reloads', () => {
   });
 });
 
+describe('the panel reloads HA’s page, never its own iframe', () => {
+  // HA writes the panel's iframe (document.write): the iframe's URL is HA's page, and in WebKit its own reload loads
+  // all of Home Assistant into the iframe (a page in a page, the wall's freeze). Only the top window is reloaded.
+  const page = () => {
+    const values = new Map<string, string>();
+    const storage = {getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => {
+      values.set(key, value);
+    }};
+    const top = {location: {href: 'https://ha.local/podview', reload: vi.fn()}};
+    const frame = {location: {href: 'https://ha.local/podview', reload: vi.fn()}, top, localStorage: storage};
+    return {win: frame as unknown as Window, top, frame, storage};
+  };
+  const started = Date.parse('2026-11-30T07:00:00Z');
+
+  it('reloads the top window, at most once every 10 minutes, and never in the first two minutes', () => {
+    const {win, top, frame, storage} = page();
+    expect(reloadPage({win, startedAt: started, now: started + 30_000})).toBe(false);
+    expect(reloadPage({win, startedAt: started, now: started + RELOAD_STARTUP_MS - 1})).toBe(false);
+    expect(top.location.reload).not.toHaveBeenCalled();
+    const first = started + RELOAD_STARTUP_MS;
+    expect(reloadPage({win, startedAt: started, now: first})).toBe(true);
+    expect(top.location.reload).toHaveBeenCalledTimes(1);
+    expect(frame.location.reload).not.toHaveBeenCalled();
+    expect(storage.getItem(RELOAD_KEY)).toBe(String(first));
+    // The page that came back (a new start long ago) still waits for the 10 minutes since the last reload.
+    expect(reloadAllowed({win, startedAt: 0, now: first + RELOAD_EVERY_MS - 1})).toBe(false);
+    expect(reloadPage({win, startedAt: 0, now: first + RELOAD_EVERY_MS})).toBe(true);
+    expect(top.location.reload).toHaveBeenCalledTimes(2);
+    expect(frame.location.reload).not.toHaveBeenCalled();
+  });
+
+  it('without storage, or without a reachable HA page, nothing reloads', () => {
+    const {win, top} = page();
+    expect(reloadPage({win, storage: null, startedAt: 0, now: started})).toBe(false);
+    const closed = {location: {reload: vi.fn()}, get top(): never {
+      throw new Error('cross-origin');
+    }, localStorage: page().storage} as unknown as Window;
+    expect(reloadPage({win: closed, startedAt: 0, now: started})).toBe(false);
+    expect(top.location.reload).not.toHaveBeenCalled();
+  });
+
+  it('the upkeep asks the gate before it marks a reload', () => {
+    let at = Date.parse('2026-11-29T09:00:00Z');
+    let allowed = false;
+    const reload = vi.fn();
+    const values = new Map<string, string>();
+    const upkeep = installUpkeep({safe: () => false, touchedAt: () => 0, blank: () => true, reload, allowed: () => allowed,
+      storage: {getItem: key => values.get(key) ?? null, setItem: (key, value) => {
+        values.set(key, value);
+      }}, now: () => at, visible: () => true, checkMs: 1_000_000});
+    try {
+      upkeep.check();
+      at += 6000;
+      upkeep.check();
+      expect(reload).not.toHaveBeenCalled();
+      expect(values.size).toBe(0);
+      allowed = true;
+      at += 5000;
+      upkeep.check();
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      upkeep.dispose();
+    }
+  });
+});
+
 describe('loader', () => {
   it('retries a failed import with backoff and a fresh URL, until it loads', async () => {
     const urls: string[] = [];
@@ -410,4 +485,30 @@ describe('idle return to Hjem', () => {
       stop();
       vi.useRealTimers();
     });
+});
+
+describe('HA’s page around the panel', () => {
+  it('neither scrolls nor overscrolls while the panel is there, and is put back as it was', async () => {
+    const {installHostLock} = await import('./host-lock');
+    document.body.style.setProperty('overflow', 'auto');
+    try {
+      // The panel's iframe: its parent is HA's page (here the test's window).
+      const inner = {parent: window} as unknown as Window;
+      const release = installHostLock(inner);
+      expect(document.documentElement.style.getPropertyValue('overscroll-behavior')).toBe('none');
+      expect(document.body.style.getPropertyValue('overflow')).toBe('hidden');
+      const move = new Event('touchmove', {cancelable: true});
+      Object.defineProperty(move, 'touches', {value: [{}]});
+      window.dispatchEvent(move);
+      expect(move.defaultPrevented).toBe(true);
+      release();
+      expect(document.body.style.getPropertyValue('overflow')).toBe('auto');
+      expect(document.documentElement.style.getPropertyValue('overscroll-behavior')).toBe('');
+      // The panel's own page (no HA around it) is left alone.
+      installHostLock(window)();
+      expect(document.documentElement.style.getPropertyValue('overscroll-behavior')).toBe('');
+    } finally {
+      document.body.style.removeProperty('overflow');
+    }
+  });
 });

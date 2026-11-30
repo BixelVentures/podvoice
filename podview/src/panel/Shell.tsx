@@ -2,12 +2,14 @@
 // transitions are stack.tsx; Tilbage in the topbar is the way back (there is no swipe back). A tap mid-transition
 // retargets at once (the stack is already the new one).
 import {motion, useReducedMotion, useTransform} from 'motion/react';
-import {useEffect, useState} from 'react';
-import type {ReactNode} from 'react';
+import {Suspense, useEffect, useState} from 'react';
+import type {ComponentType, ReactNode} from 'react';
 import {create} from 'zustand';
+import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
-import {useLink, usePanelConfig} from '../lib/ha/transport';
+import {EMPTY_CATALOG} from '../lib/ha/catalog';
+import {useCatalog, useLink, usePanelConfig} from '../lib/ha/transport';
 import {cx, installScrollGuard, Topbar} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
@@ -23,11 +25,12 @@ import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
 import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
-import {FindMusicPrefetch, FindMusicScreen} from './screens/FindMusic';
-import {RadioScreen} from './screens/Radio';
-import {RecipeScreen, RecipesScreen} from './screens/Recipes';
-import {RobotPrefetch, RobotScreen, useRobotWidget} from './screens/Robot';
-import {VehicleScreen} from './screens/Vehicle';
+import {FIND_MUSIC_PREFETCH} from './screens/find-music-prefetch';
+import {
+  FindMusicChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
+} from './screen-chunks';
+import {Staggered} from './prefetch';
+import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
 import {LightsScreen} from './screens/Lights';
 import {MusicScreen, QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
@@ -51,7 +54,15 @@ const TITLES: Record<ScreenId, string> = {
   recipe: 'Opskrift',
 };
 
-const SCREENS: Record<ScreenId, () => React.JSX.Element> = {
+// Screens whose code is its own chunk (screen-chunks.ts).
+const FindMusicScreen = FindMusicChunk.Screen;
+const RadioScreen = RadioChunk.Screen;
+const RobotScreen = RobotChunk.Screen;
+const VehicleScreen = VehicleChunk.Screen;
+const RecipesScreen = RecipesChunk.Screen;
+const RecipeScreen = RecipeChunk.Screen;
+
+const SCREENS: Record<ScreenId, ComponentType> = {
   home: HomeScreen,
   music: MusicScreen,
   lights: LightsScreen,
@@ -258,6 +269,25 @@ function AnswersPrefetch() {
   return null;
 }
 
+// The screens in their own chunks are fetched once the reads are warm, so a first visit never waits for one.
+function ScreensPreload() {
+  useEffect(() => {
+    void preloadScreensInTurn().catch(() => undefined);
+  }, []);
+  return null;
+}
+
+// The warm-up reads other pages keep (panel/prefetch.tsx), in this order after Hjem's first paint, one at a time.
+const WARM_UP: readonly ComponentType[] = [
+  RobotPrefetch, QueuePrefetch, AnswersPrefetch, PhotosPrefetch, ...FIND_MUSIC_PREFETCH, ScreensPreload,
+];
+
+function WarmUp() {
+  const {connected} = useLink();
+  const catalog = useCatalog();
+  return <Staggered steps={WARM_UP} ready={connected && catalog !== EMPTY_CATALOG} />;
+}
+
 function useIdleHome() {
   const config = usePanelConfig();
   const raw = config?.idle_home_seconds;
@@ -303,6 +333,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   useIdleHome();
   const hjemUnder = useTransform(restLift, hjemScale);
   const resting = useRest(state => state.mounted);
+  const covered = useRest(state => state.active);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
   // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
@@ -315,8 +346,11 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       className="group/host relative flex h-full flex-col"
       data-link={connected ? 'live' : 'offline'}
     >
-      {/* Hjem under Ro: it scales in from .96 as a swipe lifts Ro away (Rest.tsx); itself (no transform) otherwise. */}
-      <motion.div className="flex min-h-0 flex-1 flex-col"
+      {/* Hjem under Ro: it scales in from .96 as a swipe lifts Ro away (Rest.tsx); itself (no transform) otherwise.
+          While Ro covers it, nothing under Ro is shown: every loop there stands still (data-covered pauses the CSS
+          ones, styles/app.css; Shown stills the rest), so the wall does no work all day for what nobody sees. */}
+      <Shown value={!covered}>
+      <motion.div className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
         <TopBar />
         {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar (the screen's own first
@@ -332,7 +366,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
               return (
                 <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
                   <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-                    <Screen />
+                    <Suspense fallback={null}>
+                      <Screen />
+                    </Suspense>
                   </ScreenBoundary>
                 </div>
               );
@@ -345,12 +381,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
           </PlayerColumn>
         </main>
       </motion.div>
-      <AnswersPrefetch />
+      </Shown>
       <SvarPresenter />
-      <PhotosPrefetch />
-      <RobotPrefetch />
-      <FindMusicPrefetch />
-      <QueuePrefetch />
+      <WarmUp />
       <Rest />
       <TimerAlarm />
     </div>
