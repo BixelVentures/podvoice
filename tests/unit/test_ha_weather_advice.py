@@ -114,7 +114,10 @@ async def test_start_posts_once_and_a_read_gets_without_credentials(rig):
     assert await handler(call("viewer", start=True)) == READY
     rig.answer["body"] = {"ok": True, "status": "pending", "summary": None, "validUntil": None}
     assert (await handler(call("viewer")))["status"] == "pending"
-    (method, body, headers), (read, _, read_headers) = rig.seen
+    # While a new text is made the add-on answers the last one with it (stale-while-revalidate).
+    rig.answer["body"] = {**READY, "status": "pending"}
+    assert await handler(call("viewer")) == {**READY, "status": "pending"}
+    (method, body, headers), (read, _, read_headers), _ = rig.seen
     assert (method, body, read) == ("POST", "{}", "GET")
     assert headers["X-PodView-Request"] == "1"
     lowered = {name.lower() for name in {**headers, **read_headers}}
@@ -140,7 +143,8 @@ async def test_only_an_active_signed_in_user_asks(rig, user_id):
         (200, {**READY, "status": "done"}, "unreadable"),
         (200, {**READY, "summary": "<b>x</b>\n"}, "unreadable"),
         (200, {**READY, "summary": ""}, "unreadable"),
-        (200, {**READY, "status": "pending"}, "unreadable"),
+        (200, {**READY, "status": "pending", "validUntil": None}, "unreadable"),
+        (200, {**READY, "summary": None}, "unreadable"),
         (200, {**READY, "validUntil": "soon"}, "unreadable"),
         (200, [1, 2], "unreadable"),
     ],

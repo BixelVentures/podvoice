@@ -50,9 +50,11 @@ describe('Vejr', () => {
       .map(node => node.getAttribute('data-weather'));
     expect(order.slice(0, 5)).toEqual(['temperature', 'condition', 'range', 'advice', 'ai']);
     const advice = hero()?.querySelector<HTMLElement>('[data-weather=advice]');
-    // Its height is its text's: no fixed slot that clips or overlaps.
-    expect(advice?.className).not.toMatch(/\bh-\d|overflow-hidden/);
+    // Owner, 30 Nov: a fixed two-line slot (48 px), the text clamped to it with an ellipsis.
+    expect(advice?.className).toMatch(/\bh-12\b/);
+    expect(advice?.className).toContain('overflow-hidden');
     const sentence = advice?.querySelector('p');
+    expect(sentence?.className).toContain('line-clamp-2');
     expect(sentence?.firstChild?.textContent).toBe(MODEL.summary);
     const tag = advice?.querySelector('[data-weather=ai]');
     expect(tag?.textContent).toBe('AI');
@@ -100,6 +102,33 @@ describe('Vejr', () => {
     render(<WeatherDetail model={{...MODEL, summary: 'Vejrrådet er ikke tilgængeligt lige nu.', summaryKind: '',
       summaryState: 'error', summaryLabel: ''}} />);
     expect(screen.getByText('Vejrrådet er ikke tilgængeligt lige nu.')).toBeTruthy();
+    expect(screen.queryByText('AI')).toBeNull();
+  });
+
+  // Owner, 30 Nov: the AI text never changes the card's height. Every state of the slot is the same 48-px box.
+  it('the advice slot is one fixed box whether the text is there, on its way, failed, missing or the notice', () => {
+    const states: [WeatherDetailModel, boolean][] = [
+      [MODEL, true],
+      [{...MODEL, summary: '', summaryState: 'pending'}, true],
+      [{...MODEL, summary: 'Vejrrådet er ikke tilgængeligt lige nu.', summaryKind: '', summaryState: 'error'}, true],
+      [{...MODEL, summary: '', summaryState: null, hours: []}, true],
+      [MODEL, false],
+    ];
+    for (const [model, connected] of states) {
+      const {unmount} = render(<WeatherDetail model={model} connected={connected} />);
+      const advice = hero()?.querySelector<HTMLElement>('[data-weather=advice]') ??
+        screen.getByText(HA_AWAY).closest<HTMLElement>('.h-12');
+      expect(advice?.className).toMatch(/\bh-12\b/);
+      unmount();
+    }
+  });
+
+  it('without an AI text the slot holds the plain forecast line from the hours, never labelled AI', () => {
+    render(<WeatherDetail model={{...MODEL, summary: '', summaryKind: '', summaryState: null,
+      hours: [{...hour('20', '', null), rainNumber: 0, temperatureNumber: 4},
+        {...hour('21', '0,4 mm', null), rainNumber: 0.4, temperatureNumber: 6}]}} />);
+    const advice = hero()?.querySelector<HTMLElement>('[data-weather=advice]');
+    expect(advice?.textContent).toBe('Regn fra kl. 21.00, mellem 4° og 6°.');
     expect(screen.queryByText('AI')).toBeNull();
   });
 

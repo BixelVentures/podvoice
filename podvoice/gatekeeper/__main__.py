@@ -473,6 +473,15 @@ async def run(cfg: Config) -> None:
         if weather_allowance is not None
         else None
     )
+    from .podview_weather_advice_cache import WeatherAdviceCache
+
+    # The advice's cache rules (podview_weather_advice_cache.py): one text per place, day part and weather bucket,
+    # at most 12 model calls a day, kept across restarts.
+    tools.podview_weather_advice_cache = (
+        WeatherAdviceCache(settings_path.parent / "podview-weather-advice-cache.json")
+        if tools.podview_weather_provider is not None
+        else None
+    )
     from .podview_enrichment import configured_robot_recipe_selector
     from .podview_mood import configured_mood_selector
     from .podview_mood_setup import setup_mood_budget

@@ -4,7 +4,8 @@ The PodView panel never talks to the add-on itself. This service asks the PodVoi
 owner (``/view/api/weather-advice`` on its PodView port, loopback like the answers read): ``start: true`` starts the
 advice once for the add-on's current weather (one paid request per weather, never replayed), ``start: false`` only
 reads it. The add-on reads the weather itself and binds the advice to it; nothing from the panel reaches the model.
-The answer is closed: ``{"ok": True, "status": …, "summary": …, "validUntil": …}``, or ``{"ok": False, "error":
+The answer is closed: ``{"ok": True, "status": …, "summary": …, "validUntil": …}`` (any status may carry the
+last text while a new one is made), or ``{"ok": False, "error":
 "addon_unavailable" | "addon_refused" | "unreadable"}`` within a few seconds. No token is sent, stored or logged.
 """
 
@@ -46,7 +47,9 @@ def _shape(value: object) -> dict[str, Any] | None:
     status, summary, until = value["status"], value["summary"], value["validUntil"]
     if value["ok"] is not True or status not in STATUSES:
         return None
-    if status == "ready":
+    # A text comes with the time it holds to: the ready one, or the last one while a new one is made
+    # (stale-while-revalidate, the add-on's advice cache); ready always has one.
+    if summary is not None or status == "ready":
         if (
             not isinstance(summary, str)
             or not 0 < len(summary.strip()) <= SUMMARY_MAX
@@ -55,7 +58,7 @@ def _shape(value: object) -> dict[str, Any] | None:
             or not math.isfinite(until)
         ):
             return None
-    elif summary is not None or until is not None:
+    elif until is not None:
         return None
     return {"ok": True, "status": status, "summary": summary, "validUntil": until}
 

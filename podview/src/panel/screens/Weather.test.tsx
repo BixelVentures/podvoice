@@ -116,6 +116,37 @@ describe('Vejr’s AI advice', () => {
     expect(advice(fake).map(call => call.data)).toEqual([{start: true}, {start: false}]);
   });
 
+  // Owner, 30 Nov: the cached text shows at once and is never blanked while a new one is made.
+  it('while a new text is made the last one stands with »AI«, no bars, then the new one replaces it', async () => {
+    Object.assign(fakeWeatherAdvice, {pendingReads: 1, last: 'Paraplyen kan blive hjemme i dag.'});
+    mount();
+    await waitFor(() => {
+      expect(screen.getByText('Paraplyen kan blive hjemme i dag.')).toBeTruthy();
+    });
+    expect(screen.queryByRole('status', {name: 'Et vejrråd er på vej'})).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    }, {timeout: 4000});
+  });
+
+  it('the next visit shows the last text at once, also while its own answer is still on its way', async () => {
+    mount();
+    await waitFor(() => {
+      expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    });
+    act(() => {
+      useNav.getState().back();
+    });
+    fakeWeatherAdvice.pendingReads = 5;
+    act(() => {
+      useNav.getState().push('weather');
+    });
+    expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    expect(screen.queryByRole('status', {name: 'Et vejrråd er på vej'})).toBeNull();
+  });
+
   it('an unknown outcome is said plainly and never retried; no AI means no AI claim', async () => {
     fakeWeatherAdvice.status = 'error';
     const fake = mount();

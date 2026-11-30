@@ -366,6 +366,8 @@ class ToolRouter:
 
     podview_radio_native: Any = None
     podview_weather_provider: FastWeatherAdviceProvider | None
+    # The Vejr advice's cache (podview_weather_advice_cache.WeatherAdviceCache), set at startup with a provider.
+    podview_weather_advice_cache: Any = None
 
     def __init__(
         self,

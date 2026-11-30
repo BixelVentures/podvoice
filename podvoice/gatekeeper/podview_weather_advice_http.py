@@ -8,6 +8,11 @@ answers read). The weather is the add-on's own bounded read of Home Assistant (`
 so the browser never supplies source data and the owner binds the advice to it. Every answer is closed:
 ``{"ok": true, "status": idle|pending|ready|error|unavailable, "summary": str|null, "validUntil": float|null}``.
 ``unavailable`` without an OpenAI key, without a current weather read or without an owner; nothing is invented.
+
+With the advice cache (``tools.podview_weather_advice_cache``, its rules in podview_weather_advice_cache.py) a
+text made for this place, day part and weather bucket is answered ``ready`` at once and nothing starts; a start
+runs only when the bucket has no text and the day's cap allows it. Any other answer may carry the place's last
+text in ``summary`` (stale-while-revalidate, with the ``validUntil`` it holds to), so the panel never blanks it.
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ import asyncio
 import time
 
 from aiohttp import web
+
+from .podview_weather_advice_cache import bucket as cache_bucket
 
 STATUSES = {"idle", "pending", "ready", "error", "unavailable"}
 READ_TIMEOUT_S = 8
@@ -94,16 +101,44 @@ async def weather_advice_http(request: web.Request) -> web.Response:
             and tools.podview_weather_available()
         )
 
+    cache = getattr(tools, "podview_weather_advice_cache", None)
+    wanted = cache_bucket(weather, time.time()) if cache is not None else None
+    if cache is not None and wanted is not None:
+        hit = cache.lookup(wanted)
+        if hit is not None:
+            # Rule 3: this place, day part and bucket has its text; no model call.
+            return _answer("ready", hit["summary"], wanted["until"])
+    last = cache.last(wanted["place"]) if cache is not None and wanted is not None else None
+
+    def stale(status: str) -> web.Response:
+        # Rule 6: the place's last text stands while a new one is made (or could not be).
+        if last is None or wanted is None:
+            return _answer(status)
+        return _answer(status, last["summary"], max(wanted["until"], last["until"]))
+
     try:
-        wire = owner.request(boot, room, weather, current=current, start=start)
+        if cache is not None and start:
+            seen = owner.request(boot, room, weather, current=current, start=False)
+            if seen.get("requestId") is None:
+                if wanted is None or not cache.may_call():
+                    # Rule 4: past the day's cap (or no bucket to file the text under) nothing starts.
+                    return stale("unavailable")
+                wire = owner.request(boot, room, weather, current=current, start=True)
+                if wire.get("requestId") is not None:
+                    cache.started(wire["requestId"], wanted)
+            else:
+                wire = seen
+        else:
+            wire = owner.request(boot, room, weather, current=current, start=start)
     except (ValueError, TypeError, KeyError):  # Weather too old, without facts or not current.
-        return _answer("unavailable")
+        return stale("unavailable")
     status = wire.get("status")
     if wire.get("requestId") is None:
         # Nothing started for this weather yet: a read says whether a start could run.
-        return _answer("idle" if not start and provider.available else "unavailable")
+        return stale("idle" if not start and provider.available else "unavailable")
     if status not in STATUSES:
-        return _answer("unavailable")
+        return stale("unavailable")
     if status != "ready":
-        return _answer(status)
-    return _answer("ready", wire.get("summary"), wire.get("validUntil"))
+        return stale(status)
+    until = wanted["until"] if wanted is not None else wire.get("validUntil")
+    return _answer("ready", wire.get("summary"), until)

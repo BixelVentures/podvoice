@@ -1,7 +1,7 @@
 // The kit gallery's screen pieces for Vejr, Radio, Ro and Find musik: every state of A-Vejr's hero (frisk,
-// raadventer, regel, raadfejl, gammel, ukendt) and its days, A-Radio's hero (vaelg, starter, spiller, ikketilg) and
-// tiles, A-FotoRo's glass cards and Foto-Nat's face, and Hylder's quick picks, shelf and search field, with the design
-// canvas's own sample content, so each can be laid next to its board.
+// raadventer, udenai, regel, raadfejl, gammel, ukendt) and its days, A-Radio's hero (vaelg, starter, spiller,
+// ikketilg) and tiles, A-FotoRo's glass cards and Foto-Nat's face, and Hylder's quick picks, shelf and search field,
+// with the design canvas's own sample content, so each can be laid next to its board.
 import {Button} from '../Button';
 import {RadioHero, StationTile} from '../Radio';
 import type {RadioPhase} from '../Radio';
@@ -28,6 +28,8 @@ const BASE: WeatherHeroProps = {place: 'Mårslet', big: '5°', line: 'Skyet', ad
 const VEJR: Record<string, Partial<WeatherHeroProps>> = {
   frisk: {},
   raadventer: {advice: {state: 'pending', label: 'Et vejrråd er på vej'}},
+  // Without an AI text: the plain forecast line from the hours in the same slot (owner, 30 Nov).
+  udenai: {advice: {state: 'text', text: 'Tørt de næste 12 timer, mellem 2° og 5°.', ai: false, muted: true}},
   regel: {advice: {state: 'none'}, line: 'Skyet · Overvej en varm jakke.'},
   raadfejl: {advice: {state: 'text', text: 'Vejrrådet er ikke tilgængeligt lige nu.', ai: false, muted: true}},
   gammel: {advice: {state: 'none'}, line: 'Skyet · Overvej en varm jakke.', fresh: 'Opdateret 11.02', state: 'stale'},

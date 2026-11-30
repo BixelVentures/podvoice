@@ -1,13 +1,15 @@
 // Vejr (the design canvas's A-Vejr and Vejr-Ukendt), composed of the kit's weather pieces (src/ui/Weather.tsx): the
-// full-colour hero with the place, the freshness chip, the temperature, the condition, the advice and the day's
-// high and low, the hours with rain and wind inside it, then »De næste dage« and the source line. The freshness rule
+// full-colour hero with the place, the freshness chip, the temperature, the condition, the day's high and low, the
+// advice (without an AI text, the plain forecast line in the same slot), the hours with rain and wind inside it, then
+// »De næste dage« and the source line. The freshness rule
 // (K-Fresh): data under 30 minutes has no chip, older data shows its time and keeps its full colour (owner 10 Nov:
 // never a weaker colour). Without any weather the temperature is »—«, the art steps back to 20 % and the hours to
-// 30 %; Home Assistant away is a compact notice in the hero (the hybrid rule). React keys keep each hour and day the
-// same element across updates (no rebuild, no blink).
+// 30 %; Home Assistant away is a compact notice in the advice's slot (the hybrid rule). React keys keep each hour and
+// day the same element across updates (no rebuild, no blink).
 import {iconUrl} from '../../ui';
 import {ColumnFade, WeatherDays, WeatherHero} from '../../ui/Weather';
 import type {WeatherAdvice, WeatherDayRow, WeatherHourCell} from '../../ui/Weather';
+import {forecastLine} from './forecast-line';
 import {windFrom} from './observation.ts';
 import {hasWeatherFacts} from './model';
 import type {WeatherDetailModel, WeatherHour} from './model';
@@ -42,7 +44,11 @@ function hourCell(hour: WeatherHour): WeatherHourCell {
 function advice(model: WeatherDetailModel): WeatherAdvice {
   const state = model.summaryState ?? null;
   if (state === 'idle' || state === 'pending') return {state: 'pending', label: 'Et vejrråd er på vej'};
-  if (!model.summary) return {state: 'none'};
+  if (!model.summary) {
+    // No AI text: the plain forecast line from the hours stands in the same slot, never labelled AI.
+    const plain = forecastLine(model.hours);
+    return plain ? {state: 'text', text: plain, ai: false, muted: true} : {state: 'none'};
+  }
   const ai = model.summaryKind === 'ai';
   return {state: 'text', text: rangeDash(model.summary), ai, muted: !ai,
     ...(model.summaryLabel ? {label: model.summaryLabel} : {})};

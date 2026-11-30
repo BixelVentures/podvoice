@@ -97,22 +97,23 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
 
 export const ADVICE_UNAVAILABLE = 'Vejrrådet er ikke tilgængeligt lige nu.';
 
-// The AI advice in A-Vejr's advice slot: on its way, the pulsing bars (and the rule sentence leaves the title, as
-// on the canvas); ready and still valid, the sentence with »AI« (it tones in over 240 ms); an unknown outcome, the
-// honest muted line. Without an AI (no key, no current weather), nothing changes: the rule sentence stays in the
-// title and nothing claims to be AI.
+// The AI advice in A-Vejr's advice slot: a text that still holds (ready, or the last one while a new one is made:
+// stale-while-revalidate) stands with »AI« (it tones in over 240 ms); on its way without any text, the pulsing bars
+// (and the rule sentence leaves the title, as on the canvas); an unknown outcome without a text, the honest muted
+// line. Without an AI (no key, no current weather), nothing changes: the slot holds the plain forecast line
+// (WeatherDetail) and nothing claims to be AI.
 export function withAdvice(model: WeatherDetailModel, advice: WeatherAdviceRead | null | undefined,
   now: number): WeatherDetailModel {
   if (!advice || !model.current || model.sourceStale) return model;
-  // The bars wait a bounded time (ADVICE_WAIT_MS), also when no read follows (the link dropped): then the rule
-  // sentence is back.
+  if (advice.summary && advice.validUntil !== null && now < advice.validUntil * 1000)
+    return {...model, summary: advice.summary, summaryKind: 'ai', summaryState: 'ready',
+      summaryLabel: 'AI-råd baseret på vejrudsigten', conditionAdvice: '', adviceUntil: advice.validUntil * 1000};
+  // The bars wait a bounded time (ADVICE_WAIT_MS), also when no read follows (the link dropped): then the slot's
+  // plain line is back.
   const waited = advice.pendingSince !== undefined && now - advice.pendingSince >= ADVICE_WAIT_MS;
   if (advice.status === 'pending' && !waited)
     return {...model, summary: '', summaryKind: '', summaryState: 'pending', summaryLabel: 'Et vejrråd er på vej',
       conditionAdvice: ''};
-  if (advice.status === 'ready' && advice.summary && advice.validUntil !== null && now < advice.validUntil * 1000)
-    return {...model, summary: advice.summary, summaryKind: 'ai', summaryState: 'ready',
-      summaryLabel: 'AI-råd baseret på vejrudsigten', conditionAdvice: '', adviceUntil: advice.validUntil * 1000};
   if (advice.status === 'error')
     return {...model, summary: ADVICE_UNAVAILABLE, summaryKind: '', summaryState: 'error', summaryLabel: ''};
   return model;
