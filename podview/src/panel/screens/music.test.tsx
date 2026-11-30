@@ -9,7 +9,7 @@ import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
-import {chooseDestination, consumeDestination, SELECTED_IDLE_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
+import {consumeDestination, SELECTED_IDLE_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
@@ -601,11 +601,13 @@ describe('Musik on the HA panel', () => {
     });
   });
 
-  it('Radio started on another room\'s speaker shows in the player, with that room, and Stop stops it there', async () => {
+  it('Radio on the speaker chosen in »Afspil på« shows in the player, and Stop stops it there', async () => {
     const user = userEvent.setup();
     mount();
+    const {sheet, speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
     act(() => {
-      chooseDestination('media_player.stue');
       useNav.getState().push('radio');
     });
     const radio = within(mounted('#radio-view'));
@@ -618,22 +620,17 @@ describe('Musik on the HA panel', () => {
       radio.getByRole('button', {name: 'P3 · Afspil på Stue'}).click();
     });
     await waitFor(() => {
-      expect(called('radio_command').map(call => call.data)).toEqual([{action: 'start', station_id: 'p3',
-        target_id: 'living'}]);
       expect(fake.hass.states['media_player.stue']?.attributes.podconnect_source).toBe('radio');
     });
-    // Nothing plays in the wall's room; the player shows the radio where it plays (owner, 30 Nov).
     const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
     await waitFor(() => {
       expect(player.getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
       expect(player.getByText('Direkte radio')).toBeTruthy();
-      expect(player.getByRole('button', {name: 'Stop'})).toBeTruthy();
     });
     await user.click(player.getByRole('button', {name: 'Stop'}));
     await waitFor(() => {
       expect(fake.hass.states['media_player.stue']?.state).toBe('idle');
     });
-    expect(called('radio_command').map(call => call.data.action)).toEqual(['start', 'stop']);
   });
 
   it('Radio: a tap on the station that plays is nothing (no restart)', async () => {

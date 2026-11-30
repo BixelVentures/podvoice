@@ -4,7 +4,7 @@
 - PodView, afspilleren og den valgte højttaler:
   - Den højttaler, der vælges under »Afspil på«, er afspillerens, indtil en anden vælges. Den bliver ikke brugt op ved én afspilning og udløber ikke efter et minut. Afspilleren viser den, uanset om musikken spiller, står på pause eller er stoppet, og uanset om det er Spotify eller radio. Når der ikke har spillet noget på den i 10 minutter, går afspilleren tilbage til væggens eget rum, Køkkenalrum.
   - Flyttes musikken til en anden højttaler, følger afspilleren med.
-  - Spiller radioen på en anden højttaler, viser afspilleren radioen og rummet, og Stop stopper den dér.
+  - Radio på den valgte højttaler vises i afspilleren med rummet, og Stop stopper den dér.
 
 ## 2.1.84
 

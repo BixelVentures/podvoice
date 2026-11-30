@@ -380,13 +380,6 @@ export function RoomPlayer() {
   const tone = useCoverTone(pendingStart ? pendingStart.artwork : (model?.title ? cover : awayCover) ?? null);
   // The radio as Speakers reports it (radio-now.ts): the station's name and logo, starting or live, and its stop.
   const radioNow = useRadioNow();
-  // The radio playing on another speaker (started there from this wall, or anywhere): the player shows it as it
-  // shows the family's music elsewhere (owner, 30 Nov: the player shows what plays, whatever the source).
-  const radioAwayEntity = radioNow.phase === 'spiller' || (radioNow.phase === 'stoppet' && radioNow.stoppedOn)
-    ? (radioNow.phase === 'spiller' ? radioNow.current?.entity_id ?? null : radioNow.stoppedOn) : null;
-  const radioAwayId = radioAwayEntity && radioAwayEntity !== current ? radioAwayEntity : null;
-  const radioAway = useControls(radioAwayId);
-  const radioAwayRoom = useRoomName(radioAwayId);
   // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
@@ -477,44 +470,6 @@ export function RoomPlayer() {
   const radio = entity?.attributes.podconnect_source === 'radio' ||
     (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
     (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
-  // Radio plays (or just stopped) on another speaker and nothing plays here: the radio player for that speaker, its
-  // room on the key, its volume, and Stop (or Afspil again on the same speaker).
-  if (idleHere && !radio && !elsewhereId && radioAwayId && radioAway.model) {
-    const station = radioNow.station;
-    const awayHere = radioNow.phase === 'spiller';
-    const awayDestination = radioNow.destination;
-    const awayLive = !radioAway.lastKnown && radioAway.model.available;
-    return (
-      <>
-        <Player
-          mode="radio"
-          picker={{...picker, label: radioAwayRoom, 'aria-label': `Højttaler: ${radioAwayRoom} · Vælg højttaler`}}
-          aria-label={`${radioAway.model.name}: ${awayHere ? 'Afspiller' : 'Stoppet'}`}
-          data-player-state={awayHere ? 'playing' : 'idle'}
-          title={radioAway.model.title}
-          artist={radioAway.model.artist}
-          cover={null}
-          tone={tone}
-          {...transportProps(radioAwayId, radioAway, awayLive)}
-          playing={awayHere}
-          busy={radioNow.stopping}
-          onToggle={awayHere ? () => {
-            radio_.stop(radioNow.current);
-          } : station && awayDestination ? () => {
-            radio_.start(station.id, awayDestination);
-          } : null}
-          onCover={() => {
-            push('music');
-          }}
-          onFindMusic={findMusic}
-          radio={{station: station?.name ?? radioAway.model.title, logo: station?.logo ?? null, line: 'Direkte radio',
-            live: awayHere ? 'direkte' : 'stoppet'}}
-          {...failed}
-        />
-        {sheet}
-      </>
-    );
-  }
   // The family's music plays on another speaker and nothing plays here: that speaker's playback, as it plays.
   if (idleHere && !radio && elsewhereId && away.model) {
     const awayLive = !away.lastKnown && away.model.available;
