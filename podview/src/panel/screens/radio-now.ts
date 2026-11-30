@@ -101,14 +101,15 @@ export function resetLastStation() {
   lastStation.setState({last: null});
 }
 
-// Where a start goes: the chosen next destination, else where radio plays, else where the kept station played, else
-// Speakers' default room.
-function destinationOf(live: LiveRadio, next: string | null, kept: string | null): RadioTarget | null {
+// Where a start goes: the room chosen in »Afspil på« for this start, else the room radio plays in right now (a new
+// station replaces the one playing there), else Speakers' default room, the wall's own room (Køkkenalrum). Never the
+// room radio played in earlier: a stopped station must not start again in a child's room by memory (30 Nov).
+export function destinationOf(live: LiveRadio, next: string | null): RadioTarget | null {
   const selectable = live.targets.filter(row => row.selectable);
+  const playing = radioPlaying(live);
   return (
     selectable.find(row => next !== null && row.entity_id === next) ??
-    selectable.find(row => row.id === live.target_id) ??
-    selectable.find(row => kept !== null && row.id === kept) ??
+    (playing ? selectable.find(row => row.id === live.target_id) : undefined) ??
     selectable.find(row => row.default) ??
     selectable[0] ??
     null
@@ -167,7 +168,7 @@ export function useRadioNow(): RadioNow {
     stations,
     live,
     current: live?.targets.find(row => row.id === live.target_id) ?? null,
-    destination: live ? destinationOf(live, next, kept?.target ?? null) : null,
+    destination: live ? destinationOf(live, next) : null,
     stopping,
     stoppedOn: phase === 'stoppet' ? live?.targets.find(row => row.id === kept?.target)?.entity_id ?? null : null,
     reason,

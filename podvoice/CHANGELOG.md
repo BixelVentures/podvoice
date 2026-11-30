@@ -1,3 +1,8 @@
+## 2.1.83
+
+- PodView (integrationen PodVoice 0.1.70), radioen på væggen:
+  - Et tryk på en station startede radioen i det rum, hvor den sidst spillede, ikke på væggens rum. 30. november startede P3 derfor på Fridas HomePod, da den blev valgt på væggen i køkkenet. Nu starter en station i det rum, der er valgt under »Afspil på«. Spiller radioen allerede et sted, skifter stationen dér. Ellers starter den i væggens eget rum, Køkkenalrum. Et tidligere rum huskes aldrig.
+
 ## 2.1.80
 
 - PodView (integrationen PodVoice 0.1.67), vægskærmens frys:
