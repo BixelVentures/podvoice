@@ -1,18 +1,18 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {albumAnswer, photoAlbum} from '../lib/ha/fixtures/photos';
-import {WALL, wallSettings} from '../lib/ha/fixtures/wall';
+import {WALL, wallApp, wallSettings} from '../lib/ha/fixtures/wall';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
-import {findWallDevices} from '../lib/ha/wall';
+import {findWallDevices, WALL_CONFIRM_MS, wallSilence} from '../lib/ha/wall';
 import {resetNav} from './nav';
 import {restClock} from './Rest';
-import {DIM_KIOSK_TEXT, DIM_NO_KIOSK_TEXT, KIOSK_OFF_NOTE, NO_ALBUM_TEXT, NO_KIOSK_TEXT}
-  from './ScreenSettings';
+import {KIOSK_OFF_NOTE, NIGHT_NOTE, NIGHT_NOTE_NO_KIOSK, NO_ALBUM_TEXT, NO_ANSWER_TEXT, NO_KIOSK_TEXT,
+  nightSummary, stepTime} from './ScreenSettings';
 import {useScreenSettings} from './screen-settings';
 import {Shell} from './Shell';
 
@@ -51,8 +51,12 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     resetNav();
     commands.store.setState({wishes: {}});
     localStorage.clear();
-    useScreenSettings.setState({autoDim: true});
+    useScreenSettings.setState({autoDim: true, nightFrom: '21:00', nightUntil: '07:00'});
+    wallSilence.setState({ipad_kokken: undefined});
     photoAlbum.reset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('opens from the topbar clock: the brightness of the wall through the Companion app\'s kiosk mode', async () => {
@@ -127,11 +131,11 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(within(sheet).queryByText('Wi-Fi')).toBeNull();
   });
 
-  it('automatic dimming is on by default; off, Ro keeps its day look at night', async () => {
+  it('Natskærm is on by default; off, Ro keeps its day look at night', async () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
-    const dim = within(sheet).getByRole('switch', {name: 'Automatisk dæmpning'});
+    const dim = within(sheet).getByRole('switch', {name: 'Natskærm'});
     expect((dim as HTMLInputElement).checked).toBe(true);
     await user.click(dim);
     expect(useScreenSettings.getState().autoDim).toBe(false);
@@ -139,6 +143,10 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       {state: {autoDim: false}});
     // Ro's clock still knows it is night; the dimming follows the setting (Rest.tsx).
     expect(restClock(new Date('2026-11-19T22:30:00+01:00')).night).toBe(true);
+    // Its night is Natskærm's hours, across midnight or within a day.
+    expect(restClock(new Date('2026-11-19T22:30:00+01:00'), '23:00', '06:00').night).toBe(false);
+    expect(restClock(new Date('2026-11-19T05:30:00+01:00'), '23:00', '06:00').night).toBe(true);
+    expect(restClock(new Date('2026-11-19T13:00:00+01:00'), '12:30', '14:00').night).toBe(true);
   });
 
   it('G3: without a link to Home Assistant »Prøv igen« reads everything again and sends nothing', async () => {
@@ -171,12 +179,13 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     });
     expect(within(row).getByText('HA podview')).toBeTruthy();
     photoAlbum.add('A-new');
+    // The album's name is the row's value; its link is never shown.
+    expect(row.textContent).not.toMatch(/icloud|https?:/i);
     await user.click(within(row).getByRole('button', {name: 'Hent nu'}));
-    await waitFor(() => {
-      expect(row.textContent).toContain('5 billeder · opdateret');
-    });
+    // One line under the title: what »Hent nu« found replaces the count until the sheet closes.
+    expect(await within(row).findByText('1 nyt billede')).toBeTruthy();
     expect(fake.calls.filter(call => call.service === 'photos_refresh')).toHaveLength(1);
-    expect(within(row).getByText('1 nyt billede')).toBeTruthy();
+    expect(row.textContent).not.toContain('4 billeder');
   });
 
   it('»Hent nu« is honest: »Henter …« with the key waiting, then »N nye«, »Ingen nye« or the error', async () => {
@@ -242,12 +251,13 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(within(sheet).queryByRole('button', {name: 'Hent nu'})).toBeNull();
   });
 
-  it('Automatisk dæmpning is kept in Home Assistant, which dims the screen; the slider sets the day level', async () => {
+  it('Natskærm is kept in Home Assistant, which dims the screen; the slider sets the day level', async () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
-    expect(await within(sheet).findByText(DIM_KIOSK_TEXT(10))).toBeTruthy();
-    await user.click(within(sheet).getByRole('switch', {name: 'Automatisk dæmpning'}));
+    expect(await within(sheet).findByText(nightSummary('21:00', '07:00', 10))).toBeTruthy();
+    expect(within(sheet).getByText('21.00–07.00 · 10 %')).toBeTruthy();
+    await user.click(within(sheet).getByRole('switch', {name: 'Natskærm'}));
     await waitFor(() => {
       expect(wallSettings.autoDim).toBe(false);
     });
@@ -260,13 +270,105 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     await waitFor(() => {
       expect(wallSettings.dayBrightness).toBe(69);
     });
-    // Without kiosk mode the row says only Ro changes.
+    // Without kiosk mode the row has no level: only Ro changes.
     act(() => {
       fake.patch(WALL.kiosk, 'off');
     });
     await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
     const again = await openSheet(user);
-    expect(await within(again).findByText(DIM_NO_KIOSK_TEXT)).toBeTruthy();
+    expect(await within(again).findByText('21.00–07.00')).toBeTruthy();
+  });
+
+  it('Natskærm opens its own view: Fra, Til and Lysstyrke om natten, saved in Home Assistant; Tilbage returns',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const sheet = await openSheet(user);
+      await within(sheet).findByText('21.00–07.00 · 10 %');
+      await user.click(within(sheet).getByRole('button', {name: 'Natskærm, 21.00–07.00 · 10 %'}));
+      const view = await screen.findByRole('dialog', {name: 'Natskærm'});
+      expect(within(view).getByText(NIGHT_NOTE)).toBeTruthy();
+      expect(within(view).getByRole('switch', {name: 'Natskærm'})).toBeTruthy();
+      // Fra 21.00 → 22.00 in two taps, saved once; Til 07.00 → 06.30.
+      await user.click(within(view).getByRole('button', {name: 'Fra en halv time senere'}));
+      await user.click(within(view).getByRole('button', {name: 'Fra en halv time senere'}));
+      await user.click(within(view).getByRole('button', {name: 'Til en halv time tidligere'}));
+      // Ro follows at once.
+      expect(useScreenSettings.getState()).toMatchObject({nightFrom: '22:00', nightUntil: '06:30'});
+      await waitFor(() => {
+        expect(wallSettings).toMatchObject({nightFrom: '22:00', nightUntil: '06:30'});
+      });
+      expect(fake.calls.filter(call => call.service === 'wall' && 'night_from' in call.data)).toHaveLength(1);
+      const level = within(view).getByRole('slider', {name: 'Lysstyrke om natten'});
+      expect((level as HTMLInputElement).value).toBe('10');
+      act(() => {
+        level.focus();
+      });
+      await user.keyboard('{ArrowRight}');
+      await waitFor(() => {
+        expect(wallSettings.nightBrightness).toBe(11);
+      });
+      await user.click(within(view).getByRole('button', {name: 'Tilbage'}));
+      const main = await screen.findByRole('dialog', {name: 'Skærm og enhed'});
+      expect(await within(main).findByText('22.00–06.30 · 11 %')).toBeTruthy();
+      // Focus is back on Natskærm's row (the sheet keeps the keyboard: Escape still closes it).
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute('data-opens')).toBe('night');
+      });
+      // Without kiosk mode the view has no night level and says the screen is not dimmed.
+      act(() => {
+        fake.patch(WALL.kiosk, 'off');
+      });
+      await user.click(within(main).getByRole('button', {name: 'Luk'}));
+      const again = await openSheet(user);
+      await user.click(await within(again).findByRole('button', {name: 'Natskærm, 22.00–06.30'}));
+      const plain = await screen.findByRole('dialog', {name: 'Natskærm'});
+      expect(within(plain).getByText(NIGHT_NOTE_NO_KIOSK)).toBeTruthy();
+      expect(within(plain).queryByRole('slider')).toBeNull();
+    });
+
+  it('a time steps by half an hour and never onto the other end of the night', () => {
+    expect(stepTime('21:00', '07:00', 30)).toBe('21:30');
+    expect(stepTime('23:30', '07:00', 30)).toBe('00:00');
+    expect(stepTime('00:00', '07:00', -30)).toBe('23:30');
+    expect(stepTime('06:30', '07:00', 30)).toBe('07:30');
+  });
+
+  it('a level the iPad never reports says so, and the slider keeps what the iPad says', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    const user = userEvent.setup({advanceTimers: vi.advanceTimersByTime.bind(vi)});
+    mount();
+    // HA takes the notification (200), but the app never acts on it: the sensor stays at 70.
+    wallApp.answers = false;
+    const sheet = await openSheet(user);
+    const slider = within(sheet).getByRole<HTMLInputElement>('slider', {name: 'Lysstyrke'});
+    act(() => {
+      slider.focus();
+    });
+    await user.keyboard('{Home}');
+    await waitFor(() => {
+      expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
+    });
+    expect(within(sheet).queryByText(NO_ANSWER_TEXT)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(WALL_CONFIRM_MS + 100);
+    });
+    expect(await within(sheet).findByText(NO_ANSWER_TEXT)).toBeTruthy();
+    expect(slider.value).toBe('70');
+    // The line stays while the iPad says nothing (not resent), also after the notice time and a new opening.
+    act(() => {
+      vi.advanceTimersByTime(8000);
+    });
+    expect(within(sheet).getByText(NO_ANSWER_TEXT)).toBeTruthy();
+    expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
+    // The app reports again: the line goes.
+    act(() => {
+      fake.patch(WALL.brightness, '90');
+    });
+    await waitFor(() => {
+      expect(within(sheet).queryByText(NO_ANSWER_TEXT)).toBeNull();
+    });
+    expect(slider.value).toBe('90');
   });
 
   it('the wall is the device Home Assistant names for this user, not the first kiosk device by name', async () => {

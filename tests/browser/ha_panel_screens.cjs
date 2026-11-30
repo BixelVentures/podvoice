@@ -496,6 +496,13 @@ async function compare(page, actual, expected) {
     await sheet.locator('[data-photo-album]').getByText(/billeder · opdateret/).waitFor();
     // »Om skærmen« is closed when the sheet opens.
     await shoot('skaerm');
+    // Natskærm's own view, pushed inside the sheet; »Tilbage« returns.
+    await sheet.getByRole('button', {name: /^Natskærm, /}).tap();
+    const nightView = panel.getByRole('dialog', {name: 'Natskærm'});
+    await nightView.getByRole('slider', {name: 'Lysstyrke om natten'}).waitFor();
+    await shoot('skaerm-natskaerm');
+    await nightView.getByRole('button', {name: 'Tilbage'}).tap();
+    await sheet.waitFor();
     await sheet.getByRole('button', {name: 'Om skærmen'}).tap();
     // G7 #23: the room row says »Rum«; the build is the labelled »Version« row.
     await sheet.getByText('Rum', {exact: true}).waitFor();
