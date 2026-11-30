@@ -1,0 +1,48 @@
+"""The wall's flight recorder: what a stall report may carry into HA's log."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(
+        "panel_stall_report", ROOT / "custom_components/podvoice/panel_stall_report.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_report_keeps_known_fields_only_and_clips_them():
+    clean = _module().clean_report
+    report = clean(
+        {
+            "kind": "stall",
+            "gapMs": 5200.7,
+            "token": "never-kept",
+            "crumb": {
+                "screen": "x" * 99,
+                "rest": True,
+                "dom": 2400,
+                "tap": "Pause",
+                "entity": "media_player.a",
+            },
+        }
+    )
+    assert report == {
+        "kind": "stall",
+        "gapMs": 5200,
+        "crumb": {"screen": "x" * 32, "rest": True, "dom": 2400, "tap": "Pause"},
+    }
+
+
+@pytest.mark.parametrize("data", [None, [], {"kind": "other"}, {"gapMs": 1}])
+def test_anything_else_is_refused(data):
+    assert _module().clean_report(data) is None

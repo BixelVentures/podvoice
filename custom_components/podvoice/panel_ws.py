@@ -64,6 +64,8 @@ class PanelHealth:
         self.room: str | None = None
         self.screen: str | None = None
         self.expected_bundle: str | None = None
+        # The wall's flight recorder (panel_stall.py): the last reports, newest first.
+        self.stalls: list[dict] = []
         self._listeners: list[Callable[[], None]] = []
 
     @property
@@ -91,6 +93,10 @@ class PanelHealth:
             self.expected_bundle = bundle
             self._changed()
 
+    def stall(self, report: dict) -> None:
+        self.stalls = [{**report, "at": utcnow().isoformat()}, *self.stalls][:5]
+        self._changed()
+
     def heartbeat(self, bundle: str, uptime_s: int, room: str | None, screen: str | None) -> None:
         self.last_heartbeat = utcnow()
         self.bundle, self.uptime_s, self.room, self.screen = bundle, uptime_s, room, screen
@@ -117,6 +123,9 @@ def async_register_panel_websocket(hass: HomeAssistant) -> None:
         return
     hass.data[_REGISTERED_KEY] = True
     panel_health(hass)
+    from .panel_stall import register_panel_stall
+
+    register_panel_stall(hass)
     for command in (ws_timer_read, ws_timer_subscribe, ws_panel_report, ws_panel_heartbeat):
         websocket_api.async_register_command(hass, command)
 

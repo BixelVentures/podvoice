@@ -5,6 +5,9 @@
   - Den højttaler, der vælges under »Afspil på«, er afspillerens, indtil en anden vælges. Den bliver ikke brugt op ved én afspilning og udløber ikke efter et minut. Afspilleren viser den, uanset om musikken spiller, står på pause eller er stoppet, og uanset om det er Spotify eller radio. Når der ikke har spillet noget på den i 10 minutter, går afspilleren tilbage til væggens eget rum, Køkkenalrum.
   - Flyttes musikken til en anden højttaler, følger afspilleren med.
   - Radio på den valgte højttaler vises i afspilleren med rummet, og Stop stopper den dér.
+- PodView, vægskærmens sorte boks (frysningen på iPad'en):
+  - En lille baggrundstråd i panelet får et spor hvert sekund: skærmen, om Ro er fremme, det sidste tryk og hvor længe siden, sidens størrelse og forbindelsen til Home Assistant. Går panelet i stå i mere end 5 sekunder, sender tråden selv sporet til Home Assistant. Kommer panelet tilbage, sendes det, hvor længe det stod stille. Blev appen lukket uden at panelet sluttede pænt, sendes det sidste spor ved næste start.
+  - Hver rapport står som én linje i Home Assistants log og som »last_stall« på »PodView væg online«. Rapporten indeholder ingen enheder eller personlige oplysninger.
 
 ## 2.1.84
 
