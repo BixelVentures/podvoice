@@ -291,22 +291,17 @@ interface Speakers {
 export const useSpeakers = create<Speakers>(() => ({nextDestination: null, queued: null, pending: null,
   failed: null, failedSpeakers: [], handover: null}));
 
-// »Afspil på« while nothing plays here picks the next start's speaker. That choice is consumed by one start and
-// expires after DESTINATION_MS: it never lingers to send a later start (or a warm-up's choice) into another room,
-// where children may sleep (function review 30 Nov §3.2).
-export const DESTINATION_MS = 60_000;
-let destinationTimer: ReturnType<typeof setTimeout> | undefined;
+// »Afspil på« picks the player's speaker (owner rule, 13 Nov: the player owns the speaker choice; the last tap wins).
+// The choice stays: starts go there and the player shows that speaker, whatever plays on it (Spotify or radio,
+// playing, paused or stopped). Once nothing has played on it for SELECTED_IDLE_MS the player goes back to the
+// wall's own room (RoomPlayer's reset), so a pause in a child's room never lingers on the wall for long.
+export const SELECTED_IDLE_MS = 10 * 60_000;
 export function chooseDestination(to: string | null) {
-  clearTimeout(destinationTimer);
   useSpeakers.setState({nextDestination: to});
-  if (!to) return;
-  destinationTimer = setTimeout(() => {
-    if (useSpeakers.getState().nextDestination === to) useSpeakers.setState({nextDestination: null});
-  }, DESTINATION_MS);
 }
-// A start was sent: the choice it used is spent (any start ends a choice for elsewhere).
+// A start was sent: the chosen speaker stays the player's (kept for the existing callers; nothing to spend).
 export function consumeDestination() {
-  if (useSpeakers.getState().nextDestination !== null) chooseDestination(null);
+  // The choice is the player's speaker, not a one-shot: a start never moves the player away from it.
 }
 
 // How long a failed start's notice stands, unless a new tap comes first.
@@ -411,13 +406,13 @@ export function speakerPicker(store: CommandStore = appCommands, commands = musi
     useSpeakers.setState(current => ({queued: null, failed: null,
       failedSpeakers: current.failedSpeakers.filter(id => id !== to)}));
     if (context.from && context.from !== to && ownMusic(context.entity)) {
-      chooseDestination(null);
+      // The music moves, and the player follows it to the speaker it moves to.
+      chooseDestination(to);
       commands.move(context.from, to);
       return 'move' as const;
     }
     if (context.from === to && ownMusic(context.entity)) {
       // The music already plays here: nothing to send.
-      chooseDestination(null);
       return 'here' as const;
     }
     chooseDestination(to);
