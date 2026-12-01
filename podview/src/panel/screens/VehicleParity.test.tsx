@@ -71,7 +71,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(document.querySelector('[data-kind=tesla]')?.textContent).not.toMatch(/Ikke opdateret/);
   });
 
-  it('a car unreachable for long is »Offline« over its last known values: one age, no live climate, controls off',
+  it('a car unreachable for long is »Offline« over its last known values: one age, no live climate, controls on',
     async () => {
     mount(fake => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
@@ -94,8 +94,9 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
     const toggle = within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
     expect(toggle.checked).toBe(false);
-    expect(toggle.disabled).toBe(true);
-    expect(within(view()).getByRole('button', {name: /^Døre: Låst/}).hasAttribute('disabled')).toBe(true);
+    // A tap may still wake it, as in the Tesla app; only a lost link greys them (the owner's rules, 30 Nov).
+    expect(toggle.disabled).toBe(false);
+    expect(within(view()).getByRole('button', {name: /^Døre: Låst/}).hasAttribute('disabled')).toBe(false);
     expect(section.getAttribute('data-car-tone')).toBe('unknown');
   });
 
@@ -322,7 +323,9 @@ describe('the Tesla widget on Hjem', () => {
     expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
     expect(vehicleFresh(offline, true, now)).toBe('Opdateret 01.00');
     expect(reportsNow(offline, true)).toBe(false);
-    expect(reachable(offline, true)).toBe(false);
+    expect(reachable(offline, true)).toBe(true);
+    expect(reachable({...offline, connection: {state: 'unavailable', since: null}}, true)).toBe(false);
+    expect(reachable(offline, false)).toBe(false);
     // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
     expect(climateWords(asleep, true)).toBe('Ukendt');

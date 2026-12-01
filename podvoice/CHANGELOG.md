@@ -1,3 +1,9 @@
+## 2.1.96
+
+- PodView, Tesla: efter en genstart af Home Assistant, mens bilen sover, er alle knapper igen aktive. Home Assistant kender ikke bilens lås, klima, sæder og afrimning, før bilen melder sig igen, og Tesla kalder en bil i dyb søvn »offline«; det gjorde før hele Adgang og Klima grå. Nu viser skærmen de sidst kendte værdier fra Home Assistants historik med den ene linje »Opdateret hh.mm«, og et tryk sender kommandoen, som kan vække bilen, ligesom i Tesla-appen. Kun når Home Assistant har mistet forbindelsen til bilen (dens status er »unavailable«) eller panelet har mistet Home Assistant, er knapperne grå.
+- PodView, Tesla: Bagagerum viser den sidst kendte tilstand i stedet for »Ukendt«. Tesla Fleet viser bagagerummet (og frunken) som åbent ved hver genstart, når bilen ikke svarer; den værdi er ingen observation og bruges aldrig, så skærmen viser det, bilen sidst meldte (»Lukket«).
+- PodView, Tesla: temperaturen viser den sidst kendte måltemperatur (fx 20,5°) i stedet for »—«, og −/+ virker. Sæder og »Afrim ruder« viser også deres sidst kendte valg. Integrationen er PodVoice 0.1.83.
+
 ## 2.1.95
 
 - PodVoice, stemme og musik: Voice PE kan igen starte musik. Home Assistant 2026.11 fjernede HassMediaSearchAndPlay fra sin MCP, så modellen havde intet værktøj til »spil Taylor Swift«. PodView har nu sit eget værktøj, podview_play_music (søgning, type og evt. rum), som altid er der, når PodViews musik er sat op. Det starter på den højttaler, afspilleren har valgt i rummet, og kun i et andet rum, når brugeren selv nævner det; uden et PodView-rum sendes intet. Radio (»spil P3«) går stadig via podview_radio, og pause, næste og lydstyrke via Home Assistants medieværktøjer. Prompten (v19) og vejledningerne nævner det nye værktøj.

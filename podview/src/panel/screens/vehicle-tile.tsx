@@ -129,11 +129,24 @@ export function reportsNow(car: VehicleRow, connected: boolean): boolean {
   return connected && car.status === 'observed' && (car.connection ? car.connection.state === 'online' : true);
 }
 
-// Commands can reach the car: not while it is offline (HA cannot wake it) or HA's link is lost. A command to an
-// asleep car, or one whose read is old, may wake it (Tesla Fleet's own services do; the dialog says so); PodView
-// never wakes it otherwise: the screen shows what Tesla Fleet knows on its own polling (the owner's ruling, 29 Nov).
+// Commands can reach the car unless HA's link is lost, the integration cannot read the car, or HA's own link to it is
+// down (Tesla Fleet's status sensor unavailable). An asleep or offline car, one HA has not heard from since a restart
+// (its entities unknown) or one whose read is old shows its last known values with the one »Opdateret« line, and a
+// tap still sends: Tesla Fleet's own services wake the car for that command, as the Tesla app does (the owner's
+// rules, 30 Nov). PodView never wakes it otherwise (the owner's ruling, 29 Nov).
 export function reachable(car: VehicleRow, connected: boolean): boolean {
-  return connected && car.status !== 'unavailable' && car.connection?.state !== 'offline';
+  return connected && car.status !== 'unavailable' && car.connection?.state !== 'unavailable';
+}
+
+// The climate's dependants (the temperature, the seats, defrost) go while the climate reports on, or while HA has not
+// heard the climate since a restart (its entity unknown): the integration admits both (vehicle_control.admit); the car
+// turns the climate on itself if it needs to. A climate the car reports off keeps them shown but disabled.
+export function climateAdmits(car: VehicleRow, connected: boolean,
+  live: Record<string, HassEntityState | null>): boolean {
+  if (!reachable(car, connected)) return false;
+  const id = car.entities.climate;
+  const state = id ? live[id]?.state : undefined;
+  return state === 'unknown' || (car.data?.climate?.status === 'heat_cool' && reportsNow(car, connected));
 }
 
 // The card's one age for a car that is away: since it went offline (the integration dates no value later), else the
@@ -198,10 +211,12 @@ export function withLiveEntities(car: VehicleRow, states: Record<string, HassEnt
   const climate = data.climate ?? {};
   const lock = live('locked')?.state;
   if (lock === 'locked' || lock === 'unlocked') data.locked = lock === 'locked';
-  // Tesla Fleet's rear cover shows a missing rt as »open«: the live cover counts only where the integration has the
-  // trunk as a fact (vehicle_control.read); otherwise the trunk stays unknown.
+  // Tesla Fleet's rear cover shows a missing rt as »open« (at every HA restart while the car is away): the live cover
+  // counts only while the car reports (online) and where the integration has the trunk as a fact
+  // (vehicle_control.read); otherwise the trunk is the integration's value: its last known one, or unknown.
   const trunk = live('trunk')?.state;
-  if (car.data.trunk !== undefined && (trunk === 'open' || trunk === 'closed')) data.trunk = trunk;
+  const reporting = !car.connection || car.connection.state === 'online';
+  if (reporting && car.data.trunk !== undefined && (trunk === 'open' || trunk === 'closed')) data.trunk = trunk;
   const cabin = live('climate');
   if (cabin?.state === 'off' || cabin?.state === 'heat_cool') climate.status = cabin.state;
   const target = cabin?.attributes.temperature;

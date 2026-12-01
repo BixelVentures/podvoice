@@ -252,7 +252,7 @@ describe('Bil on HA', () => {
     }, {timeout: 4000});
   });
 
-  it('nothing on the screen wakes the car: no »Opdater«; an offline car is dimmed in Adgang with its age', async () => {
+  it('nothing on the screen wakes the car: no »Opdater«; an offline car keeps Adgang usable, with its age', async () => {
     // The owner's ruling (29 Nov): PodView reflects Tesla Fleet's own polling with the honest age.
     mount();
     const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
@@ -264,8 +264,9 @@ describe('Bil on HA', () => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
     });
     // No time per tile: the hero's one »Opdateret« line has it.
-    const door = await within(view()).findByRole('button', {name: 'Døre: Låst.'});
-    expect(door.hasAttribute('disabled')).toBe(true);
+    // Offline is Tesla's word for a car in deep sleep too: a tap may still wake it (the owner's rules, 30 Nov).
+    const door = await within(view()).findByRole('button', {name: 'Døre: Låst. Lås op.'});
+    expect(door.hasAttribute('disabled')).toBe(false);
     expect(within(hero).queryByRole('button', {name: /Opdater|Vækker/})).toBeNull();
     expect(within(hero).getByText(/^Opdateret /)).toBeTruthy();
     expect(commandCalls()).toHaveLength(0);

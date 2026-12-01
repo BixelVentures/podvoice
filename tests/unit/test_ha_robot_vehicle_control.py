@@ -1154,11 +1154,14 @@ def offline_after_reload(monkeypatch):
 def test_an_offline_car_never_reads_the_covers_null_render_as_an_open_trunk(monkeypatch):
     hass, found, changes = offline_after_reload(monkeypatch)
     known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
-    # The recorder's newest trunk row is the same null-render: no fact, so no trunk value at all.
-    assert "trunk" not in known
+    # The recorder's newest trunk row is the reload's null-render: no fact. The trunk's last known value is the
+    # one before it (closed 17 h ago, with that time), never »open« and never no value (owner, 30 Nov).
+    assert known["trunk"]["value"] == "closed"
     row = vehicle.read(hass, found, None, known)
-    assert "trunk" not in (row["data"] or {})
-    assert "trunk" not in row["fieldObservedAt"]
+    assert row["data"]["trunk"] == "closed"
+    assert row["fieldObservedAt"]["trunk"] == pytest.approx(
+        (now() - timedelta(hours=17)).timestamp(), abs=2
+    )
 
 
 def test_a_trunk_ha_reports_now_is_never_replaced_by_a_recorded_one(monkeypatch):
@@ -1215,3 +1218,136 @@ def test_the_shift_state_is_an_optional_role(monkeypatch):
     # Without the role everything else still reads.
     del found.entities["shiftState"]
     assert "shiftState" not in vehicle.read(hass, found, None)["data"]
+
+
+# ---- Green, 30 Nov 22.15: HA restarted while the car slept ------------------------------------------------------
+
+
+def recorded(value, at, attributes=None):
+    stamp = datetime.fromtimestamp(at, UTC)
+    return NS(state=value, attributes=attributes or {}, last_changed=stamp, last_updated=stamp)
+
+
+def green_after_restart(monkeypatch):
+    """Green's live states after the 21.15 UTC restart: Tesla says »offline«, the coordinator has no vehicle data,
+    the lock, climate, defrost, seats, gear and status are unknown, the battery sensor restored 28 and the rear
+    cover renders the missing rt as »open« (the frunk too). The recorder holds the evening before it."""
+    hass, registries = vehicle_hass(climate="unknown", lock="unknown", trunk="open")
+    for eid, key in {
+        "binary_sensor.model_y_status": "state",
+        "sensor.model_y_charging": "charge_state_charging_state",
+    }.items():
+        registries[1].entities[eid] = entry_row(eid, key)
+    monkeypatch.setattr(vehicle, "_registries", lambda _hass: registries)
+    [found] = vehicle.discover(hass)
+    found.vehicle.coordinator.data = {"state": "offline"}
+    restart = now().timestamp() - 600
+    climate = hass.states["climate.model_y_climate"]
+    hass.states["climate.model_y_climate"] = state(
+        "climate.model_y_climate",
+        "unknown",
+        {**climate.attributes, "temperature": None, "current_temperature": None},
+        age=600,
+    )
+    for eid in (
+        "lock.model_y_lock",
+        "switch.model_y_defrost",
+        "select.model_y_seat_left",
+        "select.model_y_seat_right",
+        "binary_sensor.model_y_status",
+    ):
+        old = hass.states.get(eid)
+        hass.states[eid] = state(eid, "unknown", old.attributes if old else None, age=600)
+    hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk", "open", {"supported_features": 3}, age=600
+    )
+    hass.states["sensor.model_y_battery"] = state(
+        "sensor.model_y_battery", "28", {"unit_of_measurement": "%"}, age=600
+    )
+    hass.states["sensor.model_y_charging"] = state(
+        "sensor.model_y_charging", "disconnected", age=600
+    )
+    hour = 3600
+    changes = {
+        "cover.model_y_trunk": [
+            recorded(
+                "open", restart - 5 * hour
+            ),  # 16.35 a reload while away (the lock unknown with it)
+            recorded("closed", restart - 4.33 * hour),  # 16.55 the car reported
+            recorded("open", restart),  # 21.15 the restart's null-render
+        ],
+        "lock.model_y_lock": [
+            recorded("unknown", restart - 5 * hour),
+            recorded("unlocked", restart - 4.33 * hour),
+            recorded("locked", restart - 4.17 * hour),
+            recorded("unknown", restart),
+        ],
+        "climate.model_y_climate": [
+            recorded("heat_cool", restart - 4.17 * hour, {"temperature": 20.5}),
+            recorded("off", restart - 4 * hour, {"temperature": 20.5}),
+            recorded("unknown", restart, {"temperature": None}),
+        ],
+        "sensor.model_y_battery": [recorded("28", restart - 3.83 * hour), recorded("28", restart)],
+        "switch.model_y_defrost": [
+            recorded("off", restart - 4 * hour),
+            recorded("unknown", restart),
+        ],
+        "select.model_y_seat_left": [
+            recorded("low", restart - 4 * hour),
+            recorded("unknown", restart),
+        ],
+        "binary_sensor.model_y_status": [
+            recorded("on", restart - 4.33 * hour),
+            recorded("off", restart - 3.83 * hour),
+            recorded("unknown", restart),
+        ],
+    }
+    return hass, found, changes, restart
+
+
+def test_after_a_restart_the_trunk_is_its_last_known_value_never_the_covers_render(monkeypatch):
+    hass, found, changes, restart = green_after_restart(monkeypatch)
+    bare = vehicle.read(hass, found, None)
+    assert vehicle.needs_last_known(bare)
+    known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
+    assert known["trunk"] == {
+        "value": "closed",
+        "observedAt": pytest.approx(restart - 4.33 * 3600, abs=1),
+    }
+    since = vehicle.status_since(changes["binary_sensor.model_y_status"], "off")
+    row = vehicle.read(hass, found, None, known, since)
+    assert row["data"]["trunk"] == "closed"
+    assert row["data"]["locked"] is True and row["data"]["batteryPercent"] == 28
+    assert row["connection"] == {"state": "offline", "since": pytest.approx(since, abs=1)}
+
+
+def test_after_a_restart_the_climate_keeps_its_last_known_target_and_settings(monkeypatch):
+    hass, found, changes, _ = green_after_restart(monkeypatch)
+    known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
+    row = vehicle.read(hass, found, None, known)
+    climate = row["data"]["climate"]
+    assert climate["status"] == "off" and climate["targetTemperatureC"] == 20.5
+    assert climate["defrost"] is False and climate["driverSeatHeat"] == "low"
+    assert "passengerSeatHeat" not in climate  # never recorded: unknown, not guessed
+
+
+def test_after_a_restart_every_control_is_admitted_and_a_tap_may_wake_the_car(monkeypatch):
+    hass, found, _, _ = green_after_restart(monkeypatch)
+    for action in ("lock", "unlock", "climateOn", "climateOff", "temperature", "defrostOn"):
+        vehicle.admit(hass, found, action)
+    vehicle.admit(hass, found, "driverSeatHeat")
+    _, op = vehicle.admit(hass, found, "rearTrunkToggle")
+    # The trunk HA renders open without a reading: only »Åbn«, decided after a fresh read.
+    assert op.capability == ("unknown", "open") and op.service == "open_cover"
+
+
+def test_only_an_unavailable_status_sensor_marks_the_car_unreachable(monkeypatch):
+    hass, found, changes, _ = green_after_restart(monkeypatch)
+    known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
+    assert vehicle.read(hass, found, None, known)["connection"]["state"] == "offline"
+    hass.states["binary_sensor.model_y_status"] = state(
+        "binary_sensor.model_y_status", "unavailable"
+    )
+    row = vehicle.read(hass, found, None, known)
+    assert row["connection"] == {"state": "unavailable", "since": None}
+    assert row["data"]["locked"] is True  # the last known values stay shown

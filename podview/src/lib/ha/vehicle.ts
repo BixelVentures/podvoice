@@ -83,7 +83,11 @@ const vehicleRow = z.looseObject({
   // coordinator's own timestamps, never HA's optimistic write after a command (vehicle_control.read).
   reportedAt: z.record(z.string(), finiteNumber).optional(),
   connection: z
-    .looseObject({state: z.enum(['online', 'asleep', 'offline']), since: finiteNumber.nullable().optional()})
+    // »unavailable«: HA's own link to the car is down (Tesla Fleet's status sensor unavailable): nothing can reach it.
+    .looseObject({
+      state: z.enum(['online', 'asleep', 'offline', 'unavailable']),
+      since: finiteNumber.nullable().optional(),
+    })
     .optional(),
   temperatureRange: z.looseObject({min: finiteNumber, max: finiteNumber, step: finiteNumber}).optional(),
   risk: z
