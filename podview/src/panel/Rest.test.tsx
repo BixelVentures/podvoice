@@ -701,11 +701,15 @@ describe('Ro on the panel', () => {
     advance(5_000);
     // B is on screen; Ro is left for Hjem.
     fireEvent.click(openKey());
+    // Faking the timers again starts the fake clock at the real time: keep the test's own (11.04Z, daytime), or
+    // after 22.00 Copenhagen time Ro reopens as the night screen without photos.
+    const at = Date.now();
     vi.useRealTimers();
     await waitFor(() => {
       expect(restLayers()).toEqual([]);
     });
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+    vi.setSystemTime(at);
     openRest();
     // B again at once, for a full 20 s from the reopening (not the 15 s left of its old turn), then C.
     expect(shown()).toBe(b);

@@ -156,12 +156,14 @@ export function awayAt(car: VehicleRow, now: number): number | null {
   return typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : lastReported(car, now);
 }
 
-// The climate as the Tesla app says it: »Slukket«, »Tændt · 21 °C«. No time in it (the card's one »Opdateret« line
-// says how old the values are). A climate seen on by a car that does not report now is not said as on: »Ukendt«.
-export function climateWords(car: VehicleRow, connected: boolean): string {
+// The climate as the Tesla app says it: »Slukket«, »Tændt · 21 °C«. No time in it: a car that does not report now
+// shows its last known climate like its lock, trunk and temperature, and the card's one »Opdateret« line says how old
+// the values are (after an HA restart while the car sleeps, the integration's last_known fills it from HA's recorder,
+// Green 1 Dec). »Ukendt« only when no climate state is known at all.
+export function climateWords(car: VehicleRow): string {
   const climate = car.data?.climate;
   if (climate?.status === 'off') return 'Slukket';
-  if (climate?.status !== 'heat_cool' || !reportsNow(car, connected)) return 'Ukendt';
+  if (climate?.status !== 'heat_cool') return 'Ukendt';
   const target = climate.targetTemperatureC;
   return `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`;
 }

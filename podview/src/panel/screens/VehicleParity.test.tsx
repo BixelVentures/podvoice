@@ -71,7 +71,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(document.querySelector('[data-kind=tesla]')?.textContent).not.toMatch(/Ikke opdateret/);
   });
 
-  it('a car unreachable for long is »Offline« over its last known values: one age, no live climate, controls on',
+  it('a car unreachable for long is »Offline« over its last known values: one age, last known climate, controls on',
     async () => {
     mount(fake => {
       fake.patch('sensor.model_y_fleet_status', 'offline');
@@ -88,12 +88,12 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(view().textContent).not.toContain('Bagagerum åbent');
     expect(within(view()).getByRole('button', {name: /^Bagagerum: Ukendt/})).toBeTruthy();
     const climate = within(view()).getByRole('region', {name: 'Klima'});
-    // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
-    // by a car that does not report now is not said as on.
-    expect(climate.textContent).toContain('Ukendt');
-    expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
+    // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): its last known state,
+    // as the lock and the temperature are (Green, 1 Dec).
+    expect(climate.textContent).toContain('Tændt · 21 °C');
+    expect(climate.textContent).not.toMatch(/Sidst|kl\.|Ukendt/);
     const toggle = within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
-    expect(toggle.checked).toBe(false);
+    expect(toggle.checked).toBe(true);
     // A tap may still wake it, as in the Tesla app; only a lost link greys them (the owner's rules, 30 Nov).
     expect(toggle.disabled).toBe(false);
     expect(within(view()).getByRole('button', {name: /^Døre: Låst/}).hasAttribute('disabled')).toBe(false);
@@ -312,27 +312,29 @@ describe('the Tesla widget on Hjem', () => {
     expect(vehicleFresh({...base, observedAt: now / 1000 - 60}, true, now)).toBeNull();
   });
 
-  it('an offline car is last known: one age, and its climate never as on (Green, 29 Nov)', () => {
+  it('an offline car is last known: one age, and its climate as last known (Green, 1 Dec)', () => {
     const since = (now - 11 * 3_600_000) / 1000;
     const offline: VehicleRow = {...base, status: 'stale', observedAt: since,
       connection: {state: 'offline', since}, fieldObservedAt: {locked: since},
       data: {locked: true, batteryPercent: 72, charging: {status: 'disconnected'},
         climate: {status: 'heat_cool', temperatureC: 22, targetTemperatureC: 21}}};
     expect(awayAt(offline, now)).toBe(since);
-    expect(climateWords(offline, true)).toBe('Ukendt');
-    expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
+    // Its climate is its last known state, as its lock and temperature are; the »Opdateret« line dates it.
+    expect(climateWords(offline)).toBe('Tændt · 21 °C');
+    expect(climateWords({...offline, data: {climate: {status: 'off'}}})).toBe('Slukket');
+    expect(climateWords({...offline, data: {locked: true}})).toBe('Ukendt');
     expect(vehicleFresh(offline, true, now)).toBe('Opdateret 01.00');
     expect(reportsNow(offline, true)).toBe(false);
     expect(reachable(offline, true)).toBe(true);
     expect(reachable({...offline, connection: {state: 'unavailable', since: null}}, true)).toBe(false);
     expect(reachable(offline, false)).toBe(false);
-    // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
+    // An asleep car is last known too, and an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
-    expect(climateWords(asleep, true)).toBe('Ukendt');
+    expect(climateWords(asleep)).toBe('Tændt · 21 °C');
     expect(reachable(asleep, true)).toBe(true);
     // Online it is live, in the app's words: no time.
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};
-    expect(climateWords(online, true)).toBe('Tændt · 21 °C');
+    expect(climateWords(online)).toBe('Tændt · 21 °C');
     expect(widget(offline)).toMatchObject({state: 'sidstkendt', prim: '72 %', ctx: 'Offline', open: false});
   });
 });

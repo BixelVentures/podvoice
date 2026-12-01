@@ -72,7 +72,9 @@ export function patchGreenStates(fake: FakeHass) {
 
 let fake: FakeHass;
 
-function mount(connection: 'offline' | 'unavailable' = 'offline') {
+type Row = ReturnType<typeof greenAfterRestart>;
+
+function mount(connection: 'offline' | 'unavailable' = 'offline', edit: (row: Row) => Row = row => row) {
   let own: FakeHass | null = null;
   own = createFakeHass({
     confirmMs: 30,
@@ -86,7 +88,7 @@ function mount(connection: 'offline' | 'unavailable' = 'offline') {
   fake = own;
   patchGreenStates(fake);
   fake.handle('podvoice.vehicle_panel_state', () => ({
-    response: {schema: 'podvoice.vehicle_panel.v1', vehicles: [greenAfterRestart(Date.now() / 1000, connection)]},
+    response: {schema: 'podvoice.vehicle_panel.v1', vehicles: [edit(greenAfterRestart(Date.now() / 1000, connection))]},
   }));
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
@@ -139,6 +141,20 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(disabled(within(climate).getByRole('button', {name: 'Sænk temperatur'}))).toBe(false);
     for (const radio of within(climate).getAllByRole('radio')) expect(disabled(radio)).toBe(false);
     // Nothing was sent by opening the screen.
+    expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
+  });
+
+  it('the climate is its last known state too, never »Ukendt« (Green, 1 Dec 13.10)', async () => {
+    // Green's recorder after the restart: the climate last on at 22 °C with the driver's seat low, then the car slept.
+    mount('offline', row => ({...row, data: {...row.data, climate: {...row.data.climate, status: 'heat_cool',
+      targetTemperatureC: 22, driverSeatHeat: 'low'}}}));
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    expect(hero.textContent).toMatch(/Opdateret \d\d\.\d\d/);
+    expect(hero.textContent).toContain('Tændt');
+    expect(view().textContent).not.toContain('Ukendt');
+    const climate = climateCard();
+    expect(climate.textContent).toContain('Tændt · 22 °C');
+    expect(within(climate).getByRole<HTMLInputElement>('switch', {name: 'Klima'}).checked).toBe(true);
     expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
   });
 
