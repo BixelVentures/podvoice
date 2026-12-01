@@ -316,8 +316,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const climate = car.data?.climate ?? {};
   const {wish, done, sent} = useFeedback(car, 'climateOn', live);
   const can = (action: VehicleAction) => car.controls.includes(action);
-  // The toggle shows the climate's last known state, as its words do (climateWords).
-  const on = climate.status === 'heat_cool';
+  // Only a car that reports now has its climate on (climateWords).
+  const on = climate.status === 'heat_cool' && reportsNow(car, connected);
   const enabled = reachable(car, connected);
   // Temperature, seats and defrost need the climate on, or HA not yet knowing it after a restart (climateAdmits).
   const dependent = climateAdmits(car, connected, live);
@@ -366,7 +366,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const low = car.status === 'observed' && typeof battery === 'number' && battery < LOW_BATTERY_PERCENT;
   const switching = pendingAction === 'climateOn' || pendingAction === 'climateOff';
   const label = switching ? (pendingAction === 'climateOn' ? 'Tænder…' : 'Slukker…')
-    : climateWords(car);
+    : climateWords(car, connected);
   const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
     sent, battery: low ? Math.round(battery) : null});
   // The card's width rule: the seats' four levels are its longest row; Afrim's two take half of it.
@@ -540,7 +540,7 @@ function Hero458({car, connected, notice, heroRef}: {car: VehicleRow; connected:
   const lock = data.locked === true ? 'Låst' : data.locked === false ? 'Ulåst' : 'Status ukendt';
   // The Tesla app's headline: the car's last known state; how old it is is the corner's one line.
   const title = vehicleHeadline(car, now);
-  const climateShort = climateWords(car).split(' · ')[0] ?? 'Ukendt';
+  const climateShort = climateWords(car, connected).split(' · ')[0] ?? 'Ukendt';
   const sub = [range, cabin].filter(Boolean).join(' · ');
   const fresh = vehicleFresh(car, connected, now);
   const power = typeof data.charging?.powerKw === 'number' ? `${da(data.charging.powerKw)} kW` : null;

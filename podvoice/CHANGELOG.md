@@ -1,6 +1,6 @@
 ## 2.1.97
 
-- PodView, Tesla: klimaet viser også sin sidst kendte tilstand, når bilen sover eller er offline (fx »Tændt · 22 °C« eller »Slukket«), ligesom lås, bagagerum og temperatur, under den samme linje »Opdateret hh.mm«; før stod der »Ukendt« i Klima-kortet og »Ukendt klima« øverst. »Ukendt« står kun, når ingen klimatilstand kendes. Integrationen er PodVoice 0.1.84.
+- PodView, Tesla: efter en genstart af Home Assistant, mens bilen sover, viser Klima den sidst kendte tilstand: »Slukket« under linjen »Opdateret hh.mm« som de andre felter. Var klimaet sidst tændt, står der »Ikke meldt«, for en bil, der ikke melder sig nu, siges aldrig at have klimaet tændt; kontakten ser slukket ud, men et tryk sender stadig kommandoen, og temperaturen viser det sidste mål. Før stod der »Ukendt«. »Ukendt« står kun, når intet kendes. Integrationen er PodVoice 0.1.84.
 - PodView, Find musik: en række under Stemning eller Humør, der åbnes igen, står straks med sine gemte forslag. Før voksede den frem fra ingenting, så hylderne nedenfor først hoppede op og derefter forsvandt ud af billedet og kom igen.
 - PodView, kø: en sang, man vælger i køen, skifter kun tekst én gang, fra »Afspil …« til »Spiller nu …«, når højttaleren bekræfter; mens den starter, viser rækken det med sit mærke i stedet for teksten »Starter:«.
 
