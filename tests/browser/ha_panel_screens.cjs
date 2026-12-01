@@ -510,7 +510,8 @@ async function compare(page, actual, expected) {
     for (const [name, title] of [['resultat', 'El Clásico'], ['billede', 'En pause ved vandet'],
       ['diagram', 'Gear ændrer'], ['trin', 'Fold et papirfly'], ['tjekliste', 'Klar til at lave et kort'],
       ['tekst', 'Skal jeg tage en jakke med']]) {
-      await answers.getByRole('button', {name: new RegExp(`^${title}`)}).tap();
+      // The example's own row: the earlier voice session's row (»… · 3 svar · …«) can start with the same question.
+      await answers.getByRole('button', {name: new RegExp(`^${title}(?!.* svar · )`)}).tap();
       await answers.locator('[data-answer-card]').filter({hasText: title}).waitFor();
       await shoot(`svar-${name}`);
     }

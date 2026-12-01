@@ -72,7 +72,9 @@ export function patchGreenStates(fake: FakeHass) {
 
 let fake: FakeHass;
 
-function mount(connection: 'offline' | 'unavailable' = 'offline') {
+type Row = ReturnType<typeof greenAfterRestart>;
+
+function mount(connection: 'offline' | 'unavailable' = 'offline', edit: (row: Row) => Row = row => row) {
   let own: FakeHass | null = null;
   own = createFakeHass({
     confirmMs: 30,
@@ -86,7 +88,7 @@ function mount(connection: 'offline' | 'unavailable' = 'offline') {
   fake = own;
   patchGreenStates(fake);
   fake.handle('podvoice.vehicle_panel_state', () => ({
-    response: {schema: 'podvoice.vehicle_panel.v1', vehicles: [greenAfterRestart(Date.now() / 1000, connection)]},
+    response: {schema: 'podvoice.vehicle_panel.v1', vehicles: [edit(greenAfterRestart(Date.now() / 1000, connection))]},
   }));
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
@@ -141,6 +143,25 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     // Nothing was sent by opening the screen.
     expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
   });
+
+  it('a climate last on is »Ikke meldt«, never »Tændt«, while the car does not report (Green, 1 Dec 13.10)',
+    async () => {
+      // Green's recorder after the restart: the climate last on (08.25) at 22 °C, then the car went offline.
+      mount('offline', row => ({...row, data: {...row.data, climate: {...row.data.climate, status: 'heat_cool',
+        targetTemperatureC: 22, driverSeatHeat: 'low'}}}));
+      const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+      expect(hero.textContent).toMatch(/Opdateret \d\d\.\d\d/);
+      expect(hero.textContent).toContain('Ikke meldt');
+      expect(view().textContent).not.toMatch(/Ukendt|Tændt/);
+      const climate = climateCard();
+      expect(climate.textContent).toContain('Ikke meldt');
+      const toggle = within(climate).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
+      expect(toggle.checked).toBe(false);
+      expect(toggle.disabled).toBe(false);
+      // The stepper keeps the last target.
+      expect(climate.textContent).toContain('22°');
+      expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
+    });
 
   it('a tap sends the command: »Lås op« asks first and tells it may wake the car', async () => {
     const user = userEvent.setup();

@@ -89,8 +89,8 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(within(view()).getByRole('button', {name: /^Bagagerum: Ukendt/})).toBeTruthy();
     const climate = within(view()).getByRole('region', {name: 'Klima'});
     // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
-    // by a car that does not report now is not said as on.
-    expect(climate.textContent).toContain('Ukendt');
+    // by a car that does not report now is not said as on: »Ikke meldt«.
+    expect(climate.textContent).toContain('Ikke meldt');
     expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
     const toggle = within(view()).getByRole<HTMLInputElement>('switch', {name: 'Klima'});
     expect(toggle.checked).toBe(false);
@@ -319,8 +319,9 @@ describe('the Tesla widget on Hjem', () => {
       data: {locked: true, batteryPercent: 72, charging: {status: 'disconnected'},
         climate: {status: 'heat_cool', temperatureC: 22, targetTemperatureC: 21}}};
     expect(awayAt(offline, now)).toBe(since);
-    expect(climateWords(offline, true)).toBe('Ukendt');
+    expect(climateWords(offline, true)).toBe('Ikke meldt');
     expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
+    expect(climateWords({...offline, data: {locked: true}}, true)).toBe('Ukendt');
     expect(vehicleFresh(offline, true, now)).toBe('Opdateret 01.00');
     expect(reportsNow(offline, true)).toBe(false);
     expect(reachable(offline, true)).toBe(true);
@@ -328,7 +329,7 @@ describe('the Tesla widget on Hjem', () => {
     expect(reachable(offline, false)).toBe(false);
     // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
-    expect(climateWords(asleep, true)).toBe('Ukendt');
+    expect(climateWords(asleep, true)).toBe('Ikke meldt');
     expect(reachable(asleep, true)).toBe(true);
     // Online it is live, in the app's words: no time.
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};

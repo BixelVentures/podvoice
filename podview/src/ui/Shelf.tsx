@@ -130,6 +130,9 @@ export interface ShelfProps {
    *  and the row opens under the chips (height and opacity together on the kit's spring), then the page scrolls
    *  smoothly until it is fully in view. */
   bare?: boolean;
+  /** Its tiles are known when it opens (a row re-opened from the cache): it stands at once, in place, with no height
+   *  or fade, so the rows below it do not move and spring back (green-check F5). */
+  settled?: boolean;
   /** A key at the heading's right, centred on the title's line; it never adds height (owner, 30 Nov). */
   action?: ReactNode;
   /** The row's tiles; a function gets the ids that describe an AI tile (the tag and the line). */
@@ -157,8 +160,8 @@ export function ShelfHeading({id, title, why, ai = false, tagId, whyId, action, 
   );
 }
 
-export function Shelf({id, title, ai = false, why, status, retry, busy, bare = false, action, children}:
-  ShelfProps) {
+export function Shelf({id, title, ai = false, why, status, retry, busy, bare = false, settled = false, action,
+  children}: ShelfProps) {
   const reduced = useReducedMotion();
   const uid = useId();
   const node = useRef<HTMLElement>(null);
@@ -174,7 +177,7 @@ export function Shelf({id, title, ai = false, why, status, retry, busy, bare = f
       ref={node}
       className={cx('flex min-w-0 flex-col gap-2.5 [transform:translateZ(0)]', bare && 'overflow-hidden')}
       aria-labelledby={`find-${id}`}
-      initial={reduced ? false : bare ? {opacity: 0, height: 0} : {opacity: 0}}
+      initial={reduced || settled ? false : bare ? {opacity: 0, height: 0} : {opacity: 0}}
       animate={bare ? {opacity: 1, height: 'auto'} : {opacity: 1}}
       transition={bare ? TRANSITION.smooth : TRANSITION.fade}
       {...(bare ? {onAnimationComplete: reveal} : {})}

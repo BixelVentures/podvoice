@@ -137,7 +137,8 @@ describe('Musik on the HA panel', () => {
     // words (owner, 30 Nov: no »Starter…« flash), and nothing moves under the finger.
     fake.mode = 'silent';
     await user.click(view.getByRole('button', {name: /Afspil 3 · Skinny Love/}));
-    const starting = view.getByRole('button', {name: /^Starter: 3 · Skinny Love/});
+    // Its label too: one change per action, from »Afspil« straight to »Spiller nu« (owner, 1 Dec; green-check K3).
+    const starting = view.getByRole('button', {name: /^Afspil 3 · Skinny Love/});
     expect(starting.getAttribute('data-mark')).toBe('starting');
     expect(starting.textContent).not.toContain('Starter…');
     expect(starting.textContent).toContain('Bon Iver');
@@ -1220,7 +1221,7 @@ describe('the queue follows the room’s engine', () => {
       const view = await openMusic(user);
       fake.mode = 'silent';
       await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
-      expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
+      expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/}).getAttribute('data-mark')).toBe('starting');
       expect(called('music_queue_play')).toHaveLength(1);
       expect(called('play_media')).toHaveLength(0);
       expect(called('media_play')).toHaveLength(0);
@@ -1294,7 +1295,7 @@ describe('the queue follows the room’s engine', () => {
       fake.mode = 'silent';
       await user.click(row);
       // At once: the row starts, the player shows the chosen song with its loading mark.
-      expect(view.getByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeTruthy();
+      expect(row.getAttribute('data-mark')).toBe('starting');
       const player = screen.getByRole('article', {name: 'Køkkenalrum: Skinny Love · Starter afspilning'});
       expect(player.getAttribute('aria-busy')).toBe('true');
       // In place: the title's row carries the loading mark; no »Starter afspilning« line is added (owner, 30 Nov).
@@ -1329,7 +1330,7 @@ describe('the queue follows the room’s engine', () => {
       await waitFor(() => {
         expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
       });
-      expect(view.queryByRole('button', {name: /^Starter: 3 · Skinny Love/})).toBeNull();
+      expect(view.getByRole('button', {name: /^Afspil 3 · Skinny Love/}).getAttribute('data-mark')).toBe('none');
       expect(view.getByRole('button', {name: /På pause: Holocene/})).toBeTruthy();
     });
 

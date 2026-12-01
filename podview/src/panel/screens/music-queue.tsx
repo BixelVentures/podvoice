@@ -198,7 +198,9 @@ export function Queue({entityId}: {entityId: string}) {
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}
                   data-failed={failed ? 'true' : undefined} {...(failed ? {note: failed} : {})}
-                  label={`${busy ? 'Starter:' : failed ? `${failed}:` : 'Afspil'} ${copy}`}
+                  // One change per action (owner, 1 Dec): a starting row keeps its words (its mark shows the wish)
+                  // and changes once, to »Spiller nu«, when the speaker confirms.
+                  label={`${failed ? `${failed}:` : 'Afspil'} ${copy}`}
                   isDisabled={!selectable}
                   onPress={() => {
                     // Never locked: a tap on another row while one starts is the newer choice (last tap wins).

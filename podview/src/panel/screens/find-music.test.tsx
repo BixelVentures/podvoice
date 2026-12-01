@@ -215,6 +215,50 @@ describe('Find musik B on the HA panel', () => {
     expect(find.queryByRole('group', {name: 'Rolig aften'})).toBeNull();
   });
 
+  it('a row opened again stands at once with its cached tiles: no growth from nothing, no hide/show (F5)',
+    async () => {
+      const user = userEvent.setup();
+      const find = mount();
+      const stemning = await find.findByRole('radiogroup', {name: 'Stemning'});
+      const humor = find.getByRole('radiogroup', {name: 'Humør'});
+      // How each theme row's section first entered the page (its style before any frame of motion ran).
+      const entered: [string, string, number][] = [];
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            const rows = [node, ...node.querySelectorAll<HTMLElement>('section')]
+              .filter(el => el.getAttribute('aria-labelledby')?.startsWith('find-theme-'));
+            for (const row of rows) {
+              entered.push([row.getAttribute('aria-labelledby') ?? '', row.getAttribute('style') ?? '',
+                row.querySelectorAll('button[data-kind]').length]);
+            }
+          }
+        }
+      });
+      observer.observe(document.body, {childList: true, subtree: true});
+      const evening = within(stemning).getByRole('radio', {name: 'Rolig aften'});
+      await user.click(evening);
+      const first = await find.findByRole('group', {name: 'Rolig aften'});
+      await waitFor(() => {
+        expect(within(first).getAllByRole('button')).toHaveLength(3);
+      });
+      await user.click(within(humor).getByRole('radio', {name: 'Lounge'}));
+      await find.findByRole('group', {name: 'Lounge'});
+      entered.length = 0;
+      await user.click(evening);
+      await find.findByRole('group', {name: 'Rolig aften'});
+      observer.disconnect();
+      // The cached row's first frame already has its three tiles, at full height and fully shown.
+      expect(entered).toHaveLength(1);
+      const [row, style, tiles] = entered[0] ?? ['', '', 0];
+      expect(row).toBe('find-theme-evening_jazz');
+      expect(tiles).toBe(3);
+      expect(style).not.toMatch(/height:\s*0/);
+      expect(style).not.toMatch(/opacity:\s*0(?![.\d])/);
+      expect(searches()).toEqual(own([{theme: 'evening_jazz'}, {theme: 'lounge'}]));
+    });
+
   it('search shows mixed results as Spotify does; × and Escape clear it and bring the shelves back', async () => {
     const user = userEvent.setup();
     const find = mount();

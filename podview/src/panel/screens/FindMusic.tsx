@@ -84,20 +84,23 @@ interface ShelfProps {
   hold?: boolean;
   /** Opened under its chip: the chip is the title (no heading of its own). */
   bare?: boolean;
+  /** Its tiles were cached when it opened: it stands at once (the kit's Shelf `settled`). */
+  settled?: boolean;
   limit?: number;
 }
 
 const STATUS = 'text-pv-body leading-[normal] text-pv-ink-2';
 
 function ShelfView({id, title, items, destination, why, ai = false, detail, busy, status, retry, hold = false,
-  bare = false, limit = SHELF_ITEMS}: ShelfProps) {
+  bare = false, settled = false, limit = SHELF_ITEMS}: ShelfProps) {
   const starting = useStarting();
   const playing = usePlaying(destination);
   const cards = (items ?? []).slice(0, limit);
   const source = `shelf:${id}`;
   return (
     <>
-    <Shelf id={id} title={title} ai={ai} why={why} bare={bare} {...(status ? {status} : {})} retry={retry}
+    <Shelf id={id} title={title} ai={ai} why={why} bare={bare} settled={settled} {...(status ? {status} : {})}
+      retry={retry}
       {...(busy === undefined ? {} : {busy})}>
       {described => (
         <>
@@ -257,9 +260,13 @@ const GROUP_LINE: Record<MoodGroup['id'], string> = {
 function ThemeShelf({theme, destination}: {theme: {id: string; title: string}; destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(theme.id);
   const status = isError ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
+  // A row opened again shows its cached tiles in place at once: growing it from nothing would first pull the shelves
+  // below up and then push them out of view and back (green-check F5, Green 1 Dec).
+  const [settled] = useState(() => data !== undefined);
   return (
     <ShelfView id={`theme-${theme.id}`} title={theme.title} items={isError ? [] : data} destination={destination}
-      busy={isFetching} status={status} hold bare retry={isError ? () => void refetch() : undefined} />
+      busy={isFetching} status={status} hold bare settled={settled}
+      retry={isError ? () => void refetch() : undefined} />
   );
 }
 
