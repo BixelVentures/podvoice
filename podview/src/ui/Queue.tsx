@@ -9,6 +9,7 @@ import type {ReactNode, Ref} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable} from './Button';
+import {CoverPlaceholder, useCover} from './Cover';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
 
@@ -95,6 +96,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
   const current = mark === 'playing' || mark === 'paused';
   const starting = mark === 'starting';
   const reduced = useReducedMotion() ?? false;
+  const art = useCover(cover);
   return (
     <AriaButton
       {...data}
@@ -116,13 +118,11 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
           )}
       </span>
       <span className="relative size-14 overflow-hidden rounded-lg bg-pv-placeholder text-pv-grey">
-        {cover ? (
-          <motion.img className="block size-14 object-cover" src={cover} alt="" loading="lazy" decoding="async"
+        {art.src ? (
+          <motion.img className="block size-14 object-cover" src={art.src} alt="" loading="lazy" decoding="async"
             draggable={false} initial={false} animate={{scale: starting ? 0.94 : 1}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.quick} />
-        ) : (
-          <span className="flex size-full items-center justify-center"><Glyph name="music" size={24} /></span>
-        )}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.quick} onError={art.onError} />
+        ) : <CoverPlaceholder size={24} />}
       </span>
       <span className="flex min-w-0 flex-col">
         <span className={cx('truncate text-[17px]', current ? 'font-extrabold' : 'font-bold')}>{title}</span>

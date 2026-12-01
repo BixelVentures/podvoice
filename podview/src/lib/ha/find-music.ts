@@ -68,20 +68,22 @@ const mixedRows = (kind: FindItem['kind']) =>
 const mixedSchema = z.union([
   z.looseObject({ok: z.literal(true), kind: z.literal('all'), query: z.string().max(160),
     top: itemSchema.nullable(), tracks: mixedRows('track'), playlists: mixedRows('playlist'),
-    albums: mixedRows('album'), artists: mixedRows('artist')}),
+    albums: mixedRows('album'), artists: mixedRows('artist'), shows: mixedRows('show').default([])}),
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
-/** The page's own search: a top result, then songs, playlists, albums and artists (as Spotify's app shows them). */
+/** The page's own search: a top result, then songs, playlists, albums, artists and podcasts (as Spotify's app shows
+ *  them). */
 export interface MixedResults {
   top: FindItem | null;
   tracks: FindItem[];
   playlists: FindItem[];
   albums: FindItem[];
   artists: FindItem[];
+  shows: FindItem[];
 }
 export const mixedCount = (results: MixedResults | undefined) => !results ? 0
   : (results.top ? 1 : 0) + results.tracks.length + results.playlists.length + results.albums.length
-    + results.artists.length;
+    + results.artists.length + results.shows.length;
 const moodsSchema = z.looseObject({
   ok: z.literal(true),
   groups: z.array(z.object({
@@ -188,10 +190,11 @@ export function useSearch(query: string | null) {
       const value = await read('music_search', data, mixedSchema);
       noteWaiting(`search:${JSON.stringify(data)}`, value);
       if (!value.ok) throw new FindFailure(value.error);
-      const {top, tracks, playlists, albums, artists} = value;
+      const {top, tracks, playlists, albums, artists, shows} = value;
       // The top result stands once: not again in its own row.
       const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
-      return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists)};
+      return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists),
+        shows: rest(shows)};
     },
   });
 }

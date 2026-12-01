@@ -10,6 +10,7 @@ import type {MouseEvent, ReactNode} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable} from './Button';
+import {CoverPlaceholder, useCover} from './Cover';
 import {GLYPH, Glyph} from './glyphs';
 import {PendingDots} from './SheetRows';
 import type {GlyphName} from './glyphs';
@@ -111,6 +112,13 @@ const ROUND = cx(pressable, 'flex size-14 items-center justify-center rounded-fu
   'data-[pressed]:bg-pv-ink/7');
 const PLAY = cx(pressable, 'flex size-20 items-center justify-center rounded-full bg-pv-ink text-pv-on-dark',
   'data-[busy=true]:opacity-90');
+
+// A small cover (»Hør igen«'s rows, another account's cover): its picture, else the kit's CoverPlaceholder.
+function RowCover({src, size = 22}: {src: string | null; size?: number}) {
+  const art = useCover(src);
+  return art.src ? <img className="size-full object-cover" src={art.src} alt="" loading="lazy" decoding="async"
+    draggable={false} onError={art.onError} /> : <CoverPlaceholder size={size} />;
+}
 
 function Placeholder({glyph}: {glyph: 'disc' | 'offline'}) {
   return (
@@ -221,6 +229,8 @@ export function Player(props: PlayerProps) {
   // The room key is always active when it has a press (G7 ruling: also while another account plays).
   const pickable = !!picker.onPress;
   const reduce = useReducedMotion() ?? false;
+  // A cover that does not load falls back to the kit's CoverPlaceholder (never an empty cover).
+  const art = useCover(cover);
   // The cover cross-fades in place on a new track (no travel: the picture stays where it is): the new picture
   // dissolves in over the old one, which stays whole under it until it is covered.
   const fadeIn = reduce ? TRANSITION.reduced : TRANSITION.dissolve;
@@ -281,11 +291,7 @@ export function Player(props: PlayerProps) {
                     'items-center gap-3 rounded-lg text-left data-[busy=true]:opacity-60')}
                     aria-label={row.label} data-busy={row.busy ? 'true' : undefined} onPress={row.onPress}>
                     <span className="size-12 overflow-hidden rounded-lg bg-pv-placeholder text-pv-grey">
-                      {row.cover ? <img className="size-full object-cover" src={row.cover} alt="" loading="lazy"
-                        decoding="async" draggable={false} /> : (
-                        <span className="flex size-full items-center justify-center"><Glyph name="music" size={22} />
-                        </span>
-                      )}
+                      <RowCover src={row.cover ?? null} />
                     </span>
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate text-base font-bold">{row.title}</span>
@@ -314,7 +320,7 @@ export function Player(props: PlayerProps) {
         <>
           <div className="mt-5 size-[196px] self-center overflow-hidden rounded-pv-s bg-pv-placeholder opacity-55
             grayscale-[.6]" role="img" aria-label="Deres cover">
-            {cover ? <img className="size-full object-cover" src={cover} alt="" decoding="async" /> : null}
+            <RowCover src={cover ?? null} size={64} />
           </div>
           <Track title={title} artist={artist} />
           <div className="mt-[22px] flex h-11 items-center gap-2 self-start rounded-pv-pill bg-pv-placeholder px-4
@@ -367,18 +373,18 @@ export function Player(props: PlayerProps) {
           <AriaButton
               // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
               className={cx(pressable, 'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
-                'size-[252px]', cover && 'shadow-pv-lift')}
+                'size-[252px]', art.src && 'shadow-pv-lift')}
               aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
               data-opens="music"
               {...(onCover ? {onPress: onCover} : {})}
             >
               <AnimatePresence initial={false}>
-                {cover ? (
-                  <motion.img key={cover} {...coverSwap} className="absolute inset-0 size-full object-cover"
-                    src={cover} alt="" decoding="async" draggable={false} />
+                {art.src ? (
+                  <motion.img key={art.src} {...coverSwap} className="absolute inset-0 size-full object-cover"
+                    src={art.src} alt="" decoding="async" draggable={false} onError={art.onError} />
                 ) : (
-                  <motion.span key="none" {...coverSwap} className="flex size-full items-center justify-center">
-                    <Glyph name="disc" size={88} stroke={1.3} />
+                  <motion.span key="none" {...coverSwap} className="flex size-full">
+                    <CoverPlaceholder size={88} />
                   </motion.span>
                 )}
               </AnimatePresence>

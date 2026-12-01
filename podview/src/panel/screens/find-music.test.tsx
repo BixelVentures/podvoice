@@ -78,6 +78,7 @@ describe('Find musik B on the HA panel', () => {
     fakeFindMusic.contexts = true;
     fakeFindMusic.stale = false;
     fakeFindMusic.playlists = true;
+    fakeFindMusic.themeDelayMs = 0;
   });
 
   it('the AI’s shelf for right now: the moment as its title, the »AI« tag, its short why and 8-10 playlists',
@@ -259,6 +260,56 @@ describe('Find musik B on the HA panel', () => {
       expect(searches()).toEqual(own([{theme: 'evening_jazz'}, {theme: 'lounge'}]));
     });
 
+  it('a row opened the first time stands at its final height at once: skeleton tiles, then its tiles in place (F5)',
+    async () => {
+      const user = userEvent.setup();
+      fakeFindMusic.themeDelayMs = 300;
+      const find = mount();
+      const stemning = await find.findByRole('radiogroup', {name: 'Stemning'});
+      const entered: string[] = [];
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            for (const row of [node, ...node.querySelectorAll<HTMLElement>('section')]) {
+              if (row.getAttribute('aria-labelledby')?.startsWith('find-theme-')) entered.push(row.outerHTML);
+            }
+          }
+        }
+      });
+      observer.observe(document.body, {childList: true, subtree: true});
+      await user.click(within(stemning).getByRole('radio', {name: 'Rolig aften'}));
+      const row = await find.findByRole('group', {name: 'Rolig aften'});
+      // The first frame: the kit's skeleton tiles (no text), never a row growing from nothing.
+      expect(entered).toHaveLength(1);
+      expect(entered[0]).not.toMatch(/height:\s*0/);
+      expect(entered[0]?.match(/data-placeholder="true"/g)).toHaveLength(6);
+      expect(entered[0]).not.toMatch(/data-kind=/);
+      // Then its tiles fill the same row in place (the section is not mounted again).
+      await waitFor(() => {
+        expect(within(row).getAllByRole('button')).toHaveLength(3);
+      });
+      observer.disconnect();
+      expect(entered).toHaveLength(1);
+      expect(row.querySelectorAll('[data-placeholder="true"]')).toHaveLength(0);
+    });
+
+  it('a row whose read fails keeps its height: the status stands in the row’s place (F5)', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    const humor = await find.findByRole('radiogroup', {name: 'Humør'});
+    fakeFindMusic.rateLimited = true;
+    await user.click(within(humor).getByRole('radio', {name: 'Lounge'}));
+    const row = await find.findByRole('group', {name: 'Lounge'});
+    const section = row.closest('section');
+    await waitFor(() => {
+      expect(section?.querySelector('[role="status"]')).toBeTruthy();
+    });
+    // One tile's space under the status (invisible): the row is as tall as with its tiles.
+    expect(row.querySelectorAll('.invisible')).toHaveLength(1);
+    expect(section?.querySelector('[role="status"]')?.className).toMatch(/absolute/);
+  });
+
   it('search shows mixed results as Spotify does; × and Escape clear it and bring the shelves back', async () => {
     const user = userEvent.setup();
     const find = mount();
@@ -267,7 +318,7 @@ describe('Find musik B on the HA panel', () => {
     await user.type(field, 'bon iver{Enter}');
     const results = await find.findByRole('group', {name: 'Søgeresultater'});
     expect(searches()).toEqual([{query: 'bon iver', kind: 'all'}]);
-    // The top result (the artist named as searched), four songs, then playlists, albums and artists.
+    // The top result (the artist named as searched), four songs, then playlists, albums, artists and podcasts.
     const top = await within(results).findByRole('button', {name: 'Afspil Bon Iver · Kunstner'});
     expect(top.closest('section')?.querySelector('h2')?.textContent).toBe('Topresultat');
     expect(within(within(results).getByRole('group', {name: 'Sange'})).getAllByRole('button')).toHaveLength(4);
@@ -276,7 +327,7 @@ describe('Find musik B on the HA panel', () => {
     // The top result stands once, not again under Kunstnere.
     expect(within(results).queryByRole('group', {name: 'Kunstnere'})).toBeNull();
     expect([...results.querySelectorAll('h2')].map(node => node.textContent)).toEqual(
-      ['Topresultat', 'Sange', 'Playlister', 'Albums']);
+      ['Topresultat', 'Sange', 'Playlister', 'Albums', 'Podcasts']);
     // While a search stands, the shelves step aside.
     expect(find.queryByRole('group', {name: 'For dig'})).toBeNull();
     // An artist and an album play as contexts on the player's speaker.
@@ -286,9 +337,15 @@ describe('Find musik B on the HA panel', () => {
     await user.click(top);
     const album = within(within(results).getByRole('group', {name: 'Albums'})).getAllByRole('button')[0];
     if (album) await user.click(album);
+    // A podcast is its show, started as a context too (»Podcast« is what it is).
+    const show = within(within(results).getByRole('group', {name: 'Podcasts'}))
+      .getByRole('button', {name: 'Afspil Bon Iver Sessions · Podcast'});
+    await user.click(show);
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
       ['media_player.kokkenalrum', {media_content_id: FAKE_TOP_ARTISTS[0]?.uri, media_content_type: 'playlist'}],
       ['media_player.kokkenalrum', {media_content_id: `spotify:album:${'1'.padStart(22, 'L')}`,
+        media_content_type: 'playlist'}],
+      ['media_player.kokkenalrum', {media_content_id: `spotify:show:${'1'.padStart(22, 'S')}`,
         media_content_type: 'playlist'}],
     ]);
     // The × clears the text and the results; the shelves come back.
@@ -355,7 +412,7 @@ describe('Find musik B on the HA panel', () => {
     const find = mount();
     const row = {kind: 'track', uri: FAKE_TRACKS[0]?.uri, name: 'x', byline: null, artwork: null};
     fake.handle('podvoice.music_search', () => ({response: {ok: true, kind: 'all', query: 'many', top: null,
-      tracks: Array.from({length: 9}, () => row), playlists: [], albums: [], artists: []}}));
+      tracks: Array.from({length: 9}, () => row), playlists: [], albums: [], artists: [], shows: []}}));
     await user.type(find.getByRole('searchbox', {name: 'Søg efter musik'}), 'many{Enter}');
     expect(await find.findByText('Svaret kunne ikke læses. Prøv igen.')).toBeTruthy();
     expect(find.queryByRole('button', {name: /^Afspil x/})).toBeNull();

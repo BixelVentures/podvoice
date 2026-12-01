@@ -479,6 +479,7 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         speaker = "media_player.podconnect_kokken"
         album = "spotify:album:" + "L" * 22
         artist = "spotify:artist:" + "x" * 22
+        show = "spotify:show:" + "S" * 22
         asked = []
 
         async def search_media(call):
@@ -492,6 +493,11 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
                 {"title": "Bon Iver", "media_content_id": artist, "thumbnail": None},
                 {"title": "For Emma, Forever Ago", "media_content_id": album},
                 {"title": "Bon Iver Radio", "media_content_id": playlist(1)},
+                {
+                    "title": "Bon Iver-podcasten",
+                    "media_content_id": show,
+                    "thumbnail": COVER["url"],
+                },
                 {"title": "Et afsnit", "media_content_id": "spotify:episode:" + "E" * 22},
             ]
             return {speaker: {"result": rows}}
@@ -506,7 +512,8 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
         result = await self.call("music_search", {"query": "Bon Iver", "kind": "all"})
         self.assertTrue(result["ok"])
-        # The artist named as searched leads; each type its own row; an episode is not shown.
+        # The artist named as searched leads; each type its own row (a podcast is its show); an episode alone is not
+        # shown.
         self.assertEqual(result["top"]["uri"], artist)
         self.assertEqual(
             result["tracks"],
@@ -524,12 +531,24 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["uri"] for item in result["playlists"]], [playlist(1)])
         self.assertEqual([item["kind"] for item in result["artists"]], ["artist"])
         self.assertEqual(
+            result["shows"],
+            [
+                {
+                    "kind": "show",
+                    "uri": show,
+                    "name": "Bon Iver-podcasten",
+                    "byline": None,
+                    "artwork": "https://i.scdn.co/image/abc",
+                }
+            ],
+        )
+        self.assertEqual(
             asked,
             [
                 {
                     "entity_id": speaker,
                     "search_query": "Bon Iver",
-                    "media_filter_classes": ["track", "playlist", "album", "artist"],
+                    "media_filter_classes": ["track", "playlist", "album", "artist", "podcast"],
                 }
             ],
         )
