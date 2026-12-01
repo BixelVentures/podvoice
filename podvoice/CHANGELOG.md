@@ -1,3 +1,9 @@
+## 2.1.98
+
+- PodView, Find musik: en række under Stemning eller Humør, der åbnes første gang, står straks i sin fulde højde med stille pladsholdere (uden tekst), og forslagene fylder den samme plads, når de kommer. Siden ruller rækken helt frem i ét skridt i samme billede, så hylderne nedenfor (»Jeres playlister«) aldrig først forsvinder og så kommer igen. En række, der ikke kunne hentes, beholder sin højde med beskeden og »Prøv igen« på rækkens plads.
+- PodView, Find musik: søgningen finder også podcasts i den samme ene Spotify-søgning; de står i en række »Podcasts«, og et tryk starter podcasten på den valgte højttaler. Integrationen er PodVoice 0.1.85.
+- PodView: et cover er aldrig tomt. Mangler billedet, eller kan det ikke indlæses, står den samme grå plade-pladsholder i Find musik, køen, afspilleren og på Svars albumcover.
+
 ## 2.1.97
 
 - PodView, Tesla: efter en genstart af Home Assistant, mens bilen sover, viser Klima den sidst kendte tilstand: »Slukket« under linjen »Opdateret hh.mm« som de andre felter. Var klimaet sidst tændt, står der »Ikke meldt«, for en bil, der ikke melder sig nu, siges aldrig at have klimaet tændt; kontakten ser slukket ud, men et tryk sender stadig kommandoen, og temperaturen viser det sidste mål. Før stod der »Ukendt«. »Ukendt« står kun, når intet kendes. Integrationen er PodVoice 0.1.84.

@@ -44,6 +44,7 @@ export {SVAR_TONE, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, 
   from './Svar';
 export type {SvarCardProps, SvarChoice, SvarEvent, SvarFact, SvarFollowUp, SvarMiniProps, SvarNode,
   SvarTone} from './Svar';
+export {CoverPlaceholder, useCover} from './Cover';
 export {QueueBars, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from './Queue';
 export type {QueueMark, QueueRowProps} from './Queue';
 export {SheetBody, SheetChoice, SheetRow, SheetSection} from './SheetRows';

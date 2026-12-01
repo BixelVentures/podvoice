@@ -40,8 +40,10 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
 // answers its last good shelves after a failed read (a rate limit).
 export const fakeFindMusic: {addon: 'up' | 'down' | 'ai_unavailable' | 'ai_failed' | 'ai_spent_today'
     | 'ai_spent_month'; rateLimited: boolean; contexts: boolean;
-  stale: boolean; playlists: boolean} = {
+  stale: boolean; playlists: boolean; themeDelayMs: number} = {
   addon: 'up', rateLimited: false, contexts: true, stale: false, playlists: true,
+  // A Stemning/Humør row's read takes this long (Green's own reads take about a second).
+  themeDelayMs: 0,
 };
 
 // The account's own or followed playlists (»Jeres playlister«), as podvoice.music_playlists answers them.
@@ -88,14 +90,20 @@ export const FAKE_TOP_ARTISTS = ['Bon Iver', 'Phoebe Bridgers', 'Agnes Obel', 'S
   artwork: `https://i.scdn.co/image/artist${String(index + 1)}`,
 }));
 
+// Podcasts (shows) the fake mixed search finds by name.
+export const FAKE_SHOWS = ['Bon Iver Sessions', 'Song Exploder'].map((name, index) => ({
+  kind: 'show', uri: `spotify:show:${String(index + 1).padStart(22, 'S')}`, name, byline: null,
+  artwork: `https://i.scdn.co/image/show${String(index + 1)}`,
+}));
+
 // The fake mixed search (kind all): songs whose title or artist match, the artist named exactly as searched first,
-// then playlists, albums and artists.
+// then playlists, albums, artists and podcasts.
 export function fakeMixed(query: string) {
   const needle = query.toLocaleLowerCase('da');
   const tracks = FAKE_TRACKS.filter(row => `${row.title} ${row.artist}`.toLocaleLowerCase('da').includes(needle))
     .map((row, index) => ({kind: 'track', uri: row.uri, name: row.title, byline: row.artist,
       artwork: cover(index + 1)}));
-  if (!tracks.length) return {top: null, tracks: [], playlists: [], albums: [], artists: []};
+  if (!tracks.length) return {top: null, tracks: [], playlists: [], albums: [], artists: [], shows: []};
   const artists = FAKE_TOP_ARTISTS.filter(row => row.name.toLocaleLowerCase('da').includes(needle)
     || tracks.some(track => track.byline === row.name));
   const albums = ['For Emma, Forever Ago', 'Bon Iver, Bon Iver', '22, A Million', 'i,i'].map((name, index) => ({
@@ -103,8 +111,9 @@ export function fakeMixed(query: string) {
     artwork: cover(index + 4)}));
   const playlists = FAKE_PLAYLISTS.slice(0, 6).map(row => ({kind: 'playlist', uri: row.uri, name: row.name,
     byline: null, artwork: row.artwork}));
+  const shows = FAKE_SHOWS.filter(row => row.name.toLocaleLowerCase('da').includes(needle));
   const top = artists.find(row => row.name.toLocaleLowerCase('da') === needle) ?? tracks[0] ?? null;
-  return {top, tracks, playlists, albums, artists};
+  return {top, tracks, playlists, albums, artists, shows};
 }
 
 // Playlists the fake Spotify search finds: three per query.
@@ -129,6 +138,10 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     const base = {kind, query, ...(theme ? {theme: theme.id} : {})};
     if (fakeFindMusic.rateLimited) return answer({ok: false, error: 'rate_limited', ...base, items: []});
     if (kind === 'all') return answer({ok: true, ...base, ...fakeMixed(query)});
+    if (theme && fakeFindMusic.themeDelayMs > 0) {
+      const delayed = answer({ok: true, ...base, items: playlistsFor(query)});
+      return new Promise(resolve => setTimeout(() => { resolve(delayed); }, fakeFindMusic.themeDelayMs));
+    }
     if (kind === 'playlist') return answer({ok: true, ...base, items: playlistsFor(query)});
     const needle = query.toLocaleLowerCase('da');
     const items = FAKE_TRACKS.filter(row => `${row.title} ${row.artist}`.toLocaleLowerCase('da').includes(needle))

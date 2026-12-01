@@ -4,32 +4,34 @@
 // itself, the search's top result, and the 56-px search field above the shelves (PARITY decision 5) with its clear
 // key. Presentational: the screen gives the items and presses.
 import {motion, useReducedMotion} from 'motion/react';
-import {useId, useRef, useState} from 'react';
+import {useId, useState} from 'react';
 import type {ReactNode, SyntheticEvent} from 'react';
 import {Button as AriaButton, Input, SearchField} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {AiTag} from './AiTag';
 import {Button, pressable} from './Button';
 import {IconKey} from './Controls';
-import {Glyph} from './glyphs';
+import {CoverPlaceholder, useCover} from './Cover';
 import {QueueBars} from './Queue';
 import {ScrollArea} from './ScrollArea';
 import {tapOnly} from './tap';
 import {cx} from './tv';
 
-/** A cover that fades in (opacity only) once decoded; until then the tile's own surface shows. */
+/** A cover that fades in (opacity only) once decoded; until then the tile's own surface shows. Without a picture, or
+ *  when it does not load, the kit's CoverPlaceholder stands there. */
 export function ShelfCover({src, size = 136, round = false, className}: {src: string | null; size?: 64 | 136;
   round?: boolean; className?: string}) {
   const [ready, setReady] = useState(false);
   const reduced = useReducedMotion();
+  const cover = useCover(src);
   return (
     <span className={cx('relative block flex-none overflow-hidden bg-pv-surface-2 [transform:translateZ(0)]',
       size === 136 ? 'size-[136px]' : 'size-16', round ? 'rounded-full' : size === 136 ? 'rounded-[16px]' : '',
       className)}>
-      {src ? (
+      {cover.src ? (
         <motion.img
           className="pointer-events-none block size-full object-cover"
-          src={src}
+          src={cover.src}
           alt=""
           loading="lazy"
           decoding="async"
@@ -39,13 +41,9 @@ export function ShelfCover({src, size = 136, round = false, className}: {src: st
           onLoad={() => {
             setReady(true);
           }}
+          onError={cover.onError}
         />
-      ) : (
-        // No cover: a calm grey note on the tile's own surface (as the player's empty cover).
-        <span className="flex size-full items-center justify-center text-pv-grey" aria-hidden="true">
-          <Glyph name="disc" size={size === 136 ? 48 : 28} stroke={1.4} />
-        </span>
-      )}
+      ) : <CoverPlaceholder size={size === 136 ? 48 : 28} />}
     </span>
   );
 }
@@ -115,6 +113,30 @@ export function ShelfTileSpace() {
   );
 }
 
+/** A tile's place while its row is read for the first time: the tile's own size and shape (the cover square, a title
+ *  and a line as quiet bars, no text), breathing softly like the queue's placeholder rows. */
+export function ShelfTileSkeleton() {
+  const reduced = useReducedMotion() ?? false;
+  const breathe = reduced ? {} : {animate: {opacity: [0.6, 1, 0.6]}, transition: TRANSITION.ambient()};
+  return (
+    <span className="flex w-[136px] flex-none flex-col gap-2" data-placeholder="true" aria-hidden="true">
+      <motion.span className="block size-[136px] rounded-[16px] bg-pv-surface-2" initial={{opacity: 0.6}}
+        {...breathe} />
+      <strong className="relative text-[16px] leading-[1.2]">
+        &nbsp;<motion.i className="absolute inset-y-[3px] left-0 w-24 rounded bg-pv-surface-2" initial={{opacity: 0.6}}
+          {...breathe} />
+      </strong>
+      <span className="relative -mt-1 text-[14px] leading-[normal]">
+        &nbsp;<motion.i className="absolute inset-y-[3px] left-0 w-16 rounded bg-pv-surface-2" initial={{opacity: 0.6}}
+          {...breathe} />
+      </span>
+    </span>
+  );
+}
+
+/** A first-read row's skeleton: enough tiles to fill the row's width. */
+export const SHELF_SKELETON_TILES = 6;
+
 export interface ShelfProps {
   id: string;
   title: string;
@@ -126,12 +148,12 @@ export interface ShelfProps {
   status?: string;
   retry?: (() => void) | undefined;
   busy?: boolean;
-  /** Opened under a chip (Stemning/Humør): the chip is its title, so the heading is for assistive technology only,
-   *  and the row opens under the chips (height and opacity together on the kit's spring), then the page scrolls
-   *  smoothly until it is fully in view. */
+  /** Opened under a chip (Stemning/Humør): the chip is its title, so the heading is for assistive technology only.
+   *  The row stands at its final height from its first frame (its tiles, or the kit's skeleton tiles while it is read
+   *  for the first time; a status keeps that height too), so nothing below it moves twice; whoever opens it brings it
+   *  into view (FindMusic's Moods). It fades in (opacity only). */
   bare?: boolean;
-  /** Its tiles are known when it opens (a row re-opened from the cache): it stands at once, in place, with no height
-   *  or fade, so the rows below it do not move and spring back (green-check F5). */
+  /** Its tiles are known when it opens (a row re-opened from the cache): it stands at once, with no fade either. */
   settled?: boolean;
   /** A key at the heading's right, centred on the title's line; it never adds height (owner, 30 Nov). */
   action?: ReactNode;
@@ -164,37 +186,34 @@ export function Shelf({id, title, ai = false, why, status, retry, busy, bare = f
   children}: ShelfProps) {
   const reduced = useReducedMotion();
   const uid = useId();
-  const node = useRef<HTMLElement>(null);
   const described = ai && why ? `${uid}-badge ${uid}-why` : undefined;
-  // A row opened under its chip that lands below the fold: the page scrolls smoothly until it is all in view.
-  const reveal = () => {
-    // A test's DOM (jsdom) has no scrollIntoView.
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    node.current?.scrollIntoView?.({block: 'nearest', behavior: reduced ? 'auto' : 'smooth'});
-  };
+  const line = status ? (
+    <p className={cx('text-pv-body leading-[normal] text-pv-ink-2', bare && 'absolute inset-x-0 top-0')}
+      role="status">
+      {status}{' '}
+      {retry ? <Button variant="sekundaer" size={44} onPress={retry}>Prøv igen</Button> : null}
+    </p>
+  ) : null;
+  // The kit's row scroller: snaps tile by tile and fades at an edge with more to see (owner, 27 Nov).
+  const row = (
+    <ScrollArea axis="x" snap bare className="flex gap-pv-s2 empty:hidden" role="group" aria-label={title}
+      aria-busy={busy}>
+      {typeof children === 'function' ? children(described) : children}
+    </ScrollArea>
+  );
   return (
     <motion.section
-      ref={node}
-      className={cx('flex min-w-0 flex-col gap-2.5 [transform:translateZ(0)]', bare && 'overflow-hidden')}
+      className="flex min-w-0 flex-col gap-2.5 [transform:translateZ(0)]"
       aria-labelledby={`find-${id}`}
-      initial={reduced || settled ? false : bare ? {opacity: 0, height: 0} : {opacity: 0}}
-      animate={bare ? {opacity: 1, height: 'auto'} : {opacity: 1}}
-      transition={bare ? TRANSITION.smooth : TRANSITION.fade}
-      {...(bare ? {onAnimationComplete: reveal} : {})}
+      initial={reduced || settled ? false : {opacity: 0}}
+      animate={{opacity: 1}}
+      transition={TRANSITION.fade}
+      {...(bare ? {'data-bare-row': ''} : {})}
     >
       <ShelfHeading id={`find-${id}`} title={title} why={why} ai={ai} tagId={`${uid}-badge`} whyId={`${uid}-why`}
         action={action} className={bare ? 'sr-only' : ''} />
-      {status ? (
-        <p className="text-pv-body leading-[normal] text-pv-ink-2" role="status">
-          {status}{' '}
-          {retry ? <Button variant="sekundaer" size={44} onPress={retry}>Prøv igen</Button> : null}
-        </p>
-      ) : null}
-      {/* The kit's row scroller: snaps tile by tile and fades at an edge with more to see (owner, 27 Nov). */}
-      <ScrollArea axis="x" snap bare className="flex gap-pv-s2 empty:hidden" role="group" aria-label={title}
-        aria-busy={busy}>
-        {typeof children === 'function' ? children(described) : children}
-      </ScrollArea>
+      {/* Under a chip a status stands in the row's own place (its height is kept by the caller's ShelfTileSpace). */}
+      {bare ? <div className="relative">{line}{row}</div> : <>{line}{row}</>}
     </motion.section>
   );
 }

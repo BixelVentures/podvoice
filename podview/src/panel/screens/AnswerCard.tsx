@@ -11,8 +11,8 @@ import {isTypedFamily, isVisualFamily, validateTypedAnswerContent, validateVisua
 import type {Source, TypedContent, VisualContent} from '../../lib/answers/content';
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
-import {Notice, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome,
-  SvarImage, ScrollArea, SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
+import {CoverPlaceholder, cx, Notice, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison,
+  SvarFacts, SvarHome, SvarImage, ScrollArea, SvarMedia, SvarNodes, SvarScore, SvarSteps, SvarTimeline} from '../../ui';
 import {svarClock, svarGlyph, svarHomeDomain, svarKind, svarTitle, svarTone} from './svar-model';
 import type {HomeDomain} from './svar-model';
 
@@ -55,7 +55,11 @@ function Picture({picture, historical}: {picture: NonNullable<VisualContent['ima
             if (event.currentTarget.naturalWidth > 0) setFailed(false);
           }} />
       )}
-      <p className="flex size-full items-center p-6 text-[17px] leading-6 text-pv-ink-2" hidden={shown && !failed}>
+      {/* An album's cover is never empty: the kit's CoverPlaceholder stands in its place, the reason for the eye
+          of assistive technology. */}
+      {picture.kind === 'album_cover' && !(shown && !failed) ? <CoverPlaceholder size={88} /> : null}
+      <p className={cx('flex size-full items-center p-6 text-[17px] leading-6 text-pv-ink-2',
+        picture.kind === 'album_cover' && 'sr-only')} hidden={shown && !failed}>
         {shown ? 'Billedet kunne ikke indlæses.' : 'Billedet hentes ikke igen i historikken.'}
       </p>
     </>

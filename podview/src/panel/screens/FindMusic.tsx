@@ -3,8 +3,8 @@
 // »Mest spillet« (six tiles), the AI's shelf for right now, »For dig«, »Fortsæt med at lytte«, Stemning, Humør and
 // »Jeres playlister«. Every shelf has one subtitle line under its title.
 // - Search (podvoice.music_search, kind all): one Spotify search, shown as Spotify's app shows it: a top result and
-//   four songs, then rows of playlists, albums and artists. While a search stands, the shelves step aside; the ×
-//   (or Escape) clears it and brings them back.
+//   four songs, then rows of playlists, albums, artists and podcasts (shows). While a search stands, the shelves
+//   step aside; the × (or Escape) clears it and brings them back.
 // - »Mest spillet«: Spotify's account-wide data only (every device): the recently played window's contexts, most
 //   plays first, then the short-term top artists to fill the six (find-music.ts mostPlayed). No AI.
 // - The AI's shelf: the PodVoice add-on's plan for the day part (podvoice.music_picks), 8-10 real playlists, titled
@@ -33,7 +33,10 @@ import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Chip, Choices} from '../../ui';
-import {QuickPick, SearchBox, Shelf, ShelfHeading, ShelfTile, ShelfTileSpace, TopResult} from '../../ui/Shelf';
+import {
+  QuickPick, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton, ShelfTileSpace,
+  TopResult,
+} from '../../ui/Shelf';
 import {ScreenHeading, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
 
@@ -112,7 +115,12 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
               disabled={!destination}
               onPress={() => { startItem(destination, item, source); }} />
           ))}
-          {hold && busy && !cards.length ? <ShelfTileSpace /> : null}
+          {cards.length ? null : bare ? (
+            // Under its chip the row has its final height from the first frame: the kit's skeleton tiles while it is
+            // read, the space of one tile behind a status (green-check F5: nothing below moves twice).
+            busy ? Array.from({length: SHELF_SKELETON_TILES}, (_, index) => <ShelfTileSkeleton key={index} />)
+              : <ShelfTileSpace />
+          ) : hold && busy ? <ShelfTileSpace /> : null}
         </>
       )}
     </Shelf>
@@ -177,7 +185,7 @@ function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<ty
 
 const SONGS = 4;
 
-// Spotify's own order: the top result beside four songs, then rows of playlists, albums and artists.
+// Spotify's own order: the top result beside four songs, then rows of playlists, albums, artists and podcasts.
 function SearchResults({results, destination, busy, status}: {results: MixedResults | undefined;
   destination: string | null; busy: boolean; status: string}) {
   const starting = useStarting();
@@ -224,6 +232,10 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
       {results?.artists.length ? (
         <ShelfView id="search-artists" title="Kunstnere" items={results.artists} destination={destination} />
       ) : null}
+      {/* A podcast is its show: a tap starts it as a context on the speaker (PodConnect's play_context). */}
+      {results?.shows.length ? (
+        <ShelfView id="search-shows" title="Podcasts" items={results.shows} destination={destination} />
+      ) : null}
     </div>
   );
 }
@@ -238,7 +250,7 @@ function SearchField() {
         setText('');
         clear();
       }}
-      label="Søg efter musik" placeholder="Søg efter sange, kunstnere, albums og playlister" />
+      label="Søg efter musik" placeholder="Søg efter sange, kunstnere, albums, playlister og podcasts" />
   );
 }
 
@@ -259,9 +271,9 @@ const GROUP_LINE: Record<MoodGroup['id'], string> = {
 
 function ThemeShelf({theme, destination}: {theme: {id: string; title: string}; destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(theme.id);
-  const status = isError ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
-  // A row opened again shows its cached tiles in place at once: growing it from nothing would first pull the shelves
-  // below up and then push them out of view and back (green-check F5, Green 1 Dec).
+  // While it is read (again, after a failure) the skeleton tiles stand in the row's place, without the old status.
+  const status = isFetching ? '' : isError ? failureText(error) : data?.length === 0 ? EMPTY : '';
+  // A row opened again shows its cached tiles at once, without a fade.
   const [settled] = useState(() => data !== undefined);
   return (
     <ShelfView id={`theme-${theme.id}`} title={theme.title} items={isError ? [] : data} destination={destination}
@@ -295,13 +307,23 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
     anchor.current = node ? {node, top: node.getBoundingClientRect().top} : null;
     choose(id);
   };
+  // In the same frame, the row the chip opened (at its final height from its first frame: its tiles or the kit's
+  // skeleton tiles) is brought fully into view, in one move. A smooth scroll after the row stood would first push the
+  // shelves below out of view and then bring them back (green-check F5, Green 1 Dec); one move never does.
   useLayoutEffect(() => {
     const held = anchor.current;
     anchor.current = null;
     if (!held?.node.isConnected) return;
-    const shift = held.node.getBoundingClientRect().top - held.top;
     const scroller = scrollParent(held.node);
-    if (shift && scroller) scroller.scrollTop += shift;
+    if (!scroller) return;
+    const shift = held.node.getBoundingClientRect().top - held.top;
+    const row = held.node.querySelector<HTMLElement>('[data-bare-row]');
+    const view = scroller.getBoundingClientRect();
+    const box = row?.getBoundingClientRect();
+    // The row's bottom where it will be once the anchor holds the group still; never past the row's own top.
+    const below = box ? Math.min(box.bottom - shift - view.bottom, box.top - shift - view.top) : 0;
+    const move = shift + Math.max(0, below);
+    if (move) scroller.scrollTop += move;
   }, [shown]);
   return groups.map(group => {
     // Stemning follows the time of day (the old Find musik's rule), with or without AI; Humør keeps its order.

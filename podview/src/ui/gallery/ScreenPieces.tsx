@@ -111,7 +111,7 @@ export function ScreenPieces() {
       </div>
       <div className="flex w-[736px] flex-col gap-7" data-gallery="find-musik">
         <SearchBox value="" onChange={noop} onSubmit={noop} onClear={noop} label="Søg"
-          placeholder="Søg efter sange, kunstnere, albums og playlister" />
+          placeholder="Søg efter sange, kunstnere, albums, playlister og podcasts" />
         <div className="grid grid-cols-3 gap-2.5">
           {['Kind of Blue', 'Regnvejrs-jazz', 'Søndagsmorgen', 'Radiofortællinger', 'Stille folk', 'Fokus uden ord']
             .map((title, index) => (

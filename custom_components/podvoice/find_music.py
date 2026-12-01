@@ -8,10 +8,10 @@ minutes and top artists for six hours (the account's quota is shared with PodCon
 equal reads share one call, and a rate limit pauses this module's Spotify reads for two minutes instead of retrying.
 
 - ``podvoice.music_search``: a free-text search (tracks or playlists) or one Stemning/Humør theme (playlists).
-  ``kind: all`` is Find musik's mixed search (a top result, then songs, playlists, albums and artists, as Spotify's
-  own app shows them): one Spotify search for the four types through HA's ``media_player.search_media`` on the
-  account's PodConnect speaker (PodConnect's ``async_search_media``), each row a real Spotify object it can play
-  (a track as itself; a playlist, an album or an artist as a context).
+  ``kind: all`` is Find musik's mixed search (a top result, then songs, playlists, albums, artists and podcasts, as
+  Spotify's own app shows them): one Spotify search for the five types through HA's ``media_player.search_media`` on
+  the account's PodConnect speaker (PodConnect's ``async_search_media``), each row a real Spotify object it can play
+  (a track as itself; a playlist, an album, an artist or a podcast show as a context).
 - ``podvoice.music_moods``: the Stemning and Humør themes, the add-on's own tables (podview_mood.THEMES and
   podview_feeling.THEMES, kept equal by tests/unit/test_podview_find_music.py). No Spotify call.
 - ``podvoice.music_recent``: »Fortsæt med at lytte«: what was listened to as contexts (playlists, albums, artists,
@@ -82,8 +82,10 @@ QUERIES_PER_SHELF = 2
 # part's own Stemning query), searched one after the other only until the row is full.
 MOMENT_ITEMS = 10
 MOMENT_QUERIES = 6
-# The mixed search: the four types Find musik shows, each row at most this many (one Spotify call in all).
-MIXED_KINDS = ("track", "playlist", "album", "artist")
+# The mixed search: the five types Find musik shows, each row at most this many (one Spotify call in all). A podcast
+# is its show (PodConnect's room players start it as a context); an episode alone is left out (Spotify's search
+# names no show for it).
+MIXED_KINDS = ("track", "playlist", "album", "artist", "show")
 MIXED_ROWS = 8
 # HA's MediaPlayerEntityFeature.SEARCH_MEDIA (2025.5+).
 SEARCH_MEDIA_FEATURE = 4194304
@@ -91,9 +93,15 @@ SEARCH_MEDIA_FEATURE = 4194304
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _PLAYLIST = re.compile(r"^spotify:playlist:[A-Za-z0-9]{22}$")
 _CONTEXT = re.compile(r"^spotify:(playlist|album|artist|show):[A-Za-z0-9]{22}$")
-_MIXED = re.compile(r"^spotify:(track|playlist|album|artist):[A-Za-z0-9]{22}$")
-# HA's media classes for the mixed search's four types.
-_MEDIA_CLASS = {"track": "track", "playlist": "playlist", "album": "album", "artist": "artist"}
+_MIXED = re.compile(r"^spotify:(track|playlist|album|artist|show):[A-Za-z0-9]{22}$")
+# HA's media classes for the mixed search's five types (a show is HA's »podcast«).
+_MEDIA_CLASS = {
+    "track": "track",
+    "playlist": "playlist",
+    "album": "album",
+    "artist": "artist",
+    "show": "podcast",
+}
 _PLAYED_AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
 _IMAGE = re.compile(
     r"^https://(?:i\.scdn\.co|image-cdn-fa\.spotifycdn\.com|image-cdn-ak\.spotifycdn\.com)"
@@ -252,7 +260,7 @@ def project_mixed(value: Any, entity_id: str) -> dict[str, list[dict]]:
     """Closed rows per type from HA's search_media answer of a PodConnect speaker, in Spotify's order.
 
     PodConnect names a track »Title — Artist, Artist« and gives its album's cover; a context its own name and cover.
-    Anything else (an episode, a show, an unreadable row) is left out.
+    Anything else (an episode, an audiobook, an unreadable row) is left out.
     """
     answer = value.get(entity_id) if isinstance(value, dict) else None
     if answer is not None and not isinstance(answer, dict) and hasattr(answer, "as_dict"):
@@ -295,13 +303,13 @@ def project_mixed(value: Any, entity_id: str) -> dict[str, list[dict]]:
 
 def top_result(query: str, found: dict[str, list[dict]]) -> dict | None:
     """Spotify's app leads with its best match; the Web API has none, so: the artist, song, album or playlist named
-    exactly as searched (in that order), else the first song, else the first of anything."""
+    exactly as searched (in that order, then a podcast), else the first song, else the first of anything."""
     wanted = " ".join(query.split()).casefold()
-    for kind in ("artist", "track", "album", "playlist"):
+    for kind in ("artist", "track", "album", "playlist", "show"):
         for item in found[kind]:
             if item["name"].casefold() == wanted:
                 return item
-    for kind in ("track", "artist", "album", "playlist"):
+    for kind in ("track", "artist", "album", "playlist", "show"):
         if found[kind]:
             return found[kind][0]
     return None
@@ -481,7 +489,7 @@ class FindMusic:
         return sorted(found)[0] if found else None
 
     async def mixed_items(self, account: str, query: str) -> dict:
-        """One Spotify search for songs, playlists, albums and artists (cached like every search)."""
+        """One Spotify search for songs, playlists, albums, artists and podcasts (cached like every search)."""
 
         async def read() -> dict:
             speaker = self._search_speaker(account)
