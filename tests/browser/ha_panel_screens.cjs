@@ -411,13 +411,13 @@ async function compare(page, actual, expected) {
     await robot.getByRole('heading', {name: 'Rengør', exact: true}).waitFor();
     await back();
     await home();
-    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader; the redesign v3, 2 Dec).
+    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader; the redesign v4, 2 Dec: Robot's L anatomy).
     await panel.locator('#home-vehicle').tap();
     const car = panel.locator('[data-screen=vehicle]');
     const heroBox = car.getByRole('region', {name: 'Bilens status'});
     await heroBox.locator('[data-car-key=door]').waitFor();
-    // The hero's foot: one key per thing (the compact ActionRow), side by side; every word stands whole and the car
-    // rides above them (no key on a wheel). Its words are black.
+    // The hero's foot as Robot's: the facts at the left, two K-Btn 56 at the right (the primary last, 32 from the
+    // edge); every word stands whole and the car rides above them (no key on a wheel). Its words are black.
     const cutKeys = await heroBox.locator('[data-car-key]').evaluateAll(keys => keys
       .flatMap(key => [...key.querySelectorAll('span')])
       .filter(span => !span.children.length && span.scrollWidth > span.clientWidth + 0.5)
@@ -426,6 +426,11 @@ async function compare(page, actual, expected) {
     const [keys, art] = await Promise.all([heroBox.locator('[data-hero-footer]').boundingBox(),
       heroBox.locator('svg[viewBox="0 0 540 168"]').boundingBox()]);
     assert.ok(keys.y >= art.y + art.height - 1, 'the car rides above the hero\'s keys');
+    const [hero, lock, trunkKey] = await Promise.all([heroBox.boundingBox(),
+      heroBox.locator('[data-car-key=door]').boundingBox(), heroBox.locator('[data-car-key=trunk]').boundingBox()]);
+    assert.ok(Math.abs(hero.x + hero.width - 32 - (lock.x + lock.width)) < 0.5 && lock.height === 56
+      && trunkKey.x + trunkKey.width + 12 <= lock.x + 0.5,
+    'the lock\'s key last, 32 from the edge, 12 after the trunk\'s');
     assert.equal(await heroBox.getByRole('heading').evaluate(node => getComputedStyle(node).color),
       'rgb(23, 23, 26)');
     await shoot('bil');

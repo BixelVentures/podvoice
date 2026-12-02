@@ -9,7 +9,7 @@ import type {HassEntityState} from '../../lib/ha/hass';
 import {useEntities, useLink} from '../../lib/ha/transport';
 import {useVehicleState, vehicleConfirms, vehicleRole} from '../../lib/ha/vehicle';
 import type {VehicleAction, VehicleArgs, VehicleData, VehicleRow} from '../../lib/ha/vehicle';
-import {freshText, freshWhen, Segment, segmentSlots, Widget} from '../../ui';
+import {freshAgo, freshText, Segment, segmentSlots, Widget} from '../../ui';
 import type {WidgetState} from '../../ui';
 import {useNav} from '../nav';
 
@@ -17,7 +17,10 @@ export const SEAT_NAMES: Record<string, string> = {off: 'Fra', low: 'Lav', mediu
 export const SEAT_LEVELS = ['off', 'low', 'medium', 'high'] as const;
 export const UNLOCK_TITLE = 'Lås bilen op?';
 export const UNLOCK_CONSEQUENCE = 'Den låses ikke automatisk igen herfra.';
-export const LOW_BATTERY_PERCENT = 15;
+// A low battery (the owner, 2 Dec v4: one threshold for the hero and Klima) and a critical one, on the shown
+// (rounded) percent.
+export const LOW_BATTERY_PERCENT = 20;
+export const CRITICAL_BATTERY_PERCENT = 10;
 export const DONE_MS = 3000;
 // What the car did not do (the old Bil screen's vehicleNotDone): only on HA's refusal or a fresh observation that
 // contradicts the command. Otherwise the outcome is unknown (UNKNOWN_OUTCOME).
@@ -174,12 +177,14 @@ export function climateWords(car: VehicleRow, connected: boolean): string {
   return `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`;
 }
 
-// The card's one age line: »Opdateret 10.23« whenever the car does not report now; otherwise K-Fresh's (only after
-// 30 minutes). Null: nothing to say.
+// The card's one age line, its age in hours from an hour on (freshAgo, the owner 2 Dec v4: »Opdateret 16.23«,
+// »Opdateret for 2 timer siden«, »Opdateret i går 11.02«) whenever the car does not report now; a car that reports
+// now only after K-Fresh's 30 minutes. Null: nothing to say.
 export function vehicleFresh(car: VehicleRow, connected: boolean, now: number): string | null {
   const at = car.connection?.state === 'offline' ? awayAt(car, now) : lastReported(car, now);
   if (at === null) return null;
-  return reportsNow(car, connected) ? freshText(at * 1000, now) : `Opdateret ${freshWhen(at * 1000, now).join(' ')}`;
+  if (reportsNow(car, connected) && freshText(at * 1000, now) === null) return null;
+  return freshAgo(at * 1000, now);
 }
 
 // The status line (Hjem widget, the sticky line): the headline. `short` is kept for the callers' one signature.

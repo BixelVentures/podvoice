@@ -3,8 +3,8 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  Button, ChoiceTile, Dialog, HeroCar, HeroFooter, HeroMetrics, IconKey, resetTapGuard, Segment, segmentSlots,
-  segmentWidth, Sheet, Slider, StatusHero, Stepper, SwitchKey, ToggleCard, wasDrag,
+  Button, ChoiceTile, Dialog, freshAgo, freshText, HeroBig, HeroCar, HeroFooter, HeroMetrics, IconKey, resetTapGuard,
+  Segment, segmentSlots, segmentWidth, Sheet, Slider, StatusHero, Stepper, SwitchKey, ToggleCard, wasDrag,
 } from '.';
 
 describe('Kit-Kontroller', () => {
@@ -191,5 +191,64 @@ describe('Tesla v2 kit extensions', () => {
   it('HeroCar clearFoot rides above the hero foot’s keys', () => {
     const {container} = render(<HeroCar level={0.5} tone="parked" clearFoot />);
     expect((container.firstElementChild as HTMLElement).className).toContain('bottom-24');
+  });
+});
+
+// The Tesla redesign v4's kit extensions: additive, each default renders as before.
+describe('Tesla v4 kit extensions', () => {
+  const dots = (container: HTMLElement) => [...container.querySelectorAll('circle')];
+  const classes = (container: HTMLElement) => dots(container).map(dot => (dot.getAttribute('class') ?? '')
+    + `@${dot.getAttribute('r') ?? ''}`);
+
+  it('HeroBig: S and ink by default (as before); L stands on the robot L anatomy, danger is red', () => {
+    const plain = render(<HeroBig value="71" />).container.firstElementChild as HTMLElement;
+    expect(plain.className).toContain('top-[60px]');
+    expect(plain.className).toContain('right-7');
+    expect(plain.className).toContain('text-pv-ink');
+    expect(plain.getAttribute('data-hero-big')).toBe('S');
+    const large = render(<HeroBig value="7" size="L" tone="danger" />).container.firstElementChild as HTMLElement;
+    expect(large.className).toContain('top-[117px]');
+    expect(large.className).toContain('right-8');
+    expect(large.className).toContain('text-pv-danger');
+    expect(large.className).not.toContain('top-[60px]');
+    expect(large.textContent).toBe('7 %');
+  });
+
+  it('HeroCar: no silhouette by default (the drawing as before); a silhouette is whole at any level', () => {
+    const before = render(<HeroCar level={0.07} tone="parked" />).container;
+    const empty = dots(before).filter(dot => dot.getAttribute('class')?.includes('fill-pv-ink/10'));
+    expect(empty.length).toBeGreaterThan(0);
+    expect(empty.every(dot => dot.getAttribute('r') === '2.75')).toBe(true);
+    // The same level, as a silhouette: the empty body in full-size dots at ink 20 %.
+    const shape = render(<HeroCar level={0.07} tone="critical" silhouette />).container;
+    const hollow = dots(shape).filter(dot => dot.getAttribute('class')?.includes('fill-pv-ink/20'));
+    expect(hollow.length).toBeGreaterThan(0);
+    expect(hollow.every(dot => dot.getAttribute('r') === '3.5')).toBe(true);
+    expect(dots(shape).length).toBe(dots(before).length);
+    // Any level above 0 fills at least the body's first two columns; 0 fills none.
+    const columns = (container: HTMLElement, fill: string) => new Set(dots(container)
+      .filter(dot => dot.getAttribute('class')?.includes(fill)).map(dot => dot.getAttribute('cx'))).size;
+    expect(columns(render(<HeroCar level={0.01} tone="critical" silhouette />).container, 'fill-pv-danger'))
+      .toBeGreaterThanOrEqual(2);
+    expect(columns(render(<HeroCar level={0} tone="critical" silhouette />).container, 'fill-pv-danger')).toBe(0);
+    // The two new tones: amber low, red critical; the old ones unchanged.
+    expect(classes(render(<HeroCar level={0.5} tone="low" />).container).some(item => item.includes('fill-pv-alert')))
+      .toBe(true);
+    expect(classes(render(<HeroCar level={0.5} tone="parked" />).container)
+      .some(item => item.includes('fill-pv-car-parked'))).toBe(true);
+  });
+
+  it('freshAgo: the time under an hour, then the hours the same day, another day as freshText; freshText as '
+    + 'before', () => {
+    const at = Date.parse('2026-11-19T14:24:00+01:00');
+    expect(freshAgo(at, at + 10 * 60_000)).toBe('Opdateret 14.24');
+    expect(freshAgo(at, at + 59 * 60_000)).toBe('Opdateret 14.24');
+    expect(freshAgo(at, at + 60 * 60_000)).toBe('Opdateret for 1 time siden');
+    expect(freshAgo(at, at + 2 * 3_600_000)).toBe('Opdateret for 2 timer siden');
+    expect(freshAgo(at, at + 9.5 * 3_600_000)).toBe('Opdateret for 9 timer siden');
+    expect(freshAgo(at, at + 24 * 3_600_000)).toBe('Opdateret i går 14.24');
+    expect(freshAgo(at, at + 72 * 3_600_000)).toBe('Opdateret 19. nov. 14.24');
+    expect(freshText(at, at + 2 * 3_600_000)).toBe('Opdateret 14.24');
+    expect(freshText(at, at + 10 * 60_000)).toBeNull();
   });
 });

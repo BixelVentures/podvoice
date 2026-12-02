@@ -34,3 +34,15 @@ export function freshWhen(at: number, now: number): string[] {
   return dayKey(at) === dayKey(now) ? [time] : dayKey(at) === dayKey(now - 86_400_000) ? ['i går', time]
     : [day, time];
 }
+
+const HOUR_MS = 3_600_000;
+
+/** The chip's words with the age said in hours (Tesla, the owner 2 Dec): under an hour »Opdateret 16.23«, from an
+ *  hour on the same day »Opdateret for 1 time siden« / »Opdateret for 2 timer siden«, another day as freshText
+ *  (»Opdateret i går 11.02«). Always words, also under 30 minutes: the caller decides when there is a chip. */
+export function freshAgo(at: number, now: number): string {
+  const when = freshWhen(at, now);
+  const hours = Math.floor((now - at) / HOUR_MS);
+  if (when.length > 1 || hours < 1) return `Opdateret ${when.join(' ')}`;
+  return `Opdateret for ${String(hours)} ${hours === 1 ? 'time' : 'timer'} siden`;
+}

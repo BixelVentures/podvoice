@@ -11,7 +11,7 @@ import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  accessLine, awayAt, carState, chargeLine, climateNotice, climateWords, eventText, heroLines, reachable, reportsNow,
+  accessLine, awayAt, carState, chargeLine, climateNotice, climateWords, eventText, reachable, reportsNow,
   useVehicleChoice, vehicleFresh, vehicleHeadline, vehicleStatus, vehicleWidgetContent, wishOutcome,
 } from './Vehicle';
 import type {Wish} from '../../lib/ha/commands';
@@ -83,11 +83,12 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     await waitFor(() => {
       expect(within(section).getByRole('heading', {name: 'Offline'})).toBeTruthy();
     });
-    expect(section.textContent).toMatch(/Opdateret (i går )?\d\d\.\d\d/);
+    // The age in hours (the owner, 2 Dec v4), or the day before's time.
+    expect(section.textContent).toMatch(/Opdateret (for \d+ timer siden|i går \d\d\.\d\d)/);
     expect(section.textContent).toContain('71');
     expect(view().textContent).not.toMatch(/bagagerum åbent/i);
-    expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('aria-label')).toBe(
-      'Bagagerum: Ikke meldt. Åbn.');
+    expect(section.querySelector('[data-metric=Bagagerum]')?.getAttribute('data-value')).toBe('Ikke meldt');
+    expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('data-label')).toBe('Åbn bagagerum');
     const climate = within(view()).getByRole('region', {name: 'Klima'});
     // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
     // by a car that does not report now is not said as on: »Ikke meldt«, the switch off.
@@ -321,7 +322,14 @@ describe('the Tesla widget on Hjem', () => {
     const stale: VehicleRow = {...base, status: 'stale', observedAt: at, connection: {state: 'asleep', since: at},
       fieldObservedAt: {'charging.status': at}, data: {locked: true, charging: {status: 'stopped'}}};
     expect(vehicleHeadline(stale, now)).toBe('Tilsluttet');
-    expect(vehicleFresh(stale, true, now)).toBe('Opdateret 08.10');
+    // The age in hours from an hour on (the owner, 2 Dec v4); under an hour its time; another day as K-Fresh.
+    expect(vehicleFresh(stale, true, now)).toBe('Opdateret for 3 timer siden');
+    expect(vehicleFresh({...stale, observedAt: now / 1000 - 40 * 60, fieldObservedAt: {}}, true, now))
+      .toMatch(/^Opdateret \d\d\.\d\d$/);
+    expect(vehicleFresh({...stale, observedAt: now / 1000 - 70 * 60, fieldObservedAt: {}}, true, now))
+      .toBe('Opdateret for 1 time siden');
+    expect(vehicleFresh({...stale, observedAt: now / 1000 - 30 * 3600, fieldObservedAt: {}}, true, now))
+      .toMatch(/^Opdateret i går \d\d\.\d\d$/);
     // A car reporting now carries no age line (K-Fresh: only after 30 minutes).
     expect(vehicleFresh({...base, observedAt: now / 1000 - 60}, true, now)).toBeNull();
   });
@@ -336,7 +344,7 @@ describe('the Tesla widget on Hjem', () => {
     expect(climateWords(offline, true)).toBe('Ikke meldt');
     expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
     expect(climateWords({...offline, data: {locked: true}}, true)).toBe('Ukendt');
-    expect(vehicleFresh(offline, true, now)).toBe('Opdateret 01.00');
+    expect(vehicleFresh(offline, true, now)).toBe('Opdateret for 11 timer siden');
     expect(reportsNow(offline, true)).toBe(false);
     expect(reachable(offline, true)).toBe(true);
     expect(reachable({...offline, connection: {state: 'unavailable', since: null}}, true)).toBe(false);
@@ -380,7 +388,7 @@ describe('what the car did not do (the old Bil screen’s vehicleNotDone)', () =
       connection: {state: 'asleep'}, entities: {locked: 'lock.y', trunk: 'cover.y'},
       fieldObservedAt: {locked: now / 1000 - 3 * 3600}, data: {locked: true, rangeKm: 320.4}};
     // The lock and the trunk are their keys', never said twice; no value carries a time of its own.
-    expect(heroLines(sleeping)).toEqual(['320 km rækkevidde']);
+    expect(chargeLine(sleeping)).toBe('320 km rækkevidde');
     expect(accessLine(sleeping)).toBe('Låst · bagagerum ikke meldt');
     const withTrunk = (data: VehicleRow['data']): VehicleRow => ({...sleeping, data});
     expect(accessLine(withTrunk({locked: false, trunk: 'open'}))).toBe('Ulåst · bagagerum åbent');
