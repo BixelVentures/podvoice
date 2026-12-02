@@ -1,3 +1,12 @@
+## 2.1.100
+
+- PodView, Musik: at rulle i køen vælger aldrig en sang. En række vælges kun ved et rigtigt tryk: fingeren flytter sig højst 10 px, og et tryk, der standser en liste i fart, tæller ikke (som på iPhone). Reglen sidder ét sted i UI-kittets knapper og gælder alle rækker og knapper i panelet.
+- PodView, Musik: lydstyrken følger fingeren, mens den trækker, i stedet for først at skifte, når man slipper. Den sender det nyeste niveau højst hvert 0,2 sekund og det præcise niveau, når man slipper; knoppen bliver, hvor fingeren er. Lys og skærmens lysstyrke skifter stadig, når man slipper (Hue tåler ikke et skridt pr. bevægelse).
+- PodView, Ro: baggrunden bag et billede, der ikke fylder skærmen, er blød igen som før 2.1.79 (en lille sløret kopi i stedet for grove pixelblokke). Billedet og dets baggrund glider og toner sammen, når I stryger til siden eller skifter billede, så der ikke er noget hop, når billedet lander. Ro holder højst tre billeder ad gangen og slipper et billede, så snart det forlader skærmen. Før hentede den det forrige billede ind igen efter hvert stryg, sandsynligvis årsagen til, at HA-appen døde på Ro i morges.
+- PodView, Vejr: AI-rådet vises kun, når det er fra i dag og stadig gælder for den del af dagen. Gårsdagens råd står aldrig, mens et nyt laves; pladsen venter på det nye.
+- PodView, Tesla: »Åbn bagagerum« virker igen efter en genstart af Home Assistant, mens bilen sover. Det bekræftede tryk vækker bilen, læser bagagerummet og sender kun, hvis det står modsat. »Luk« på et bagagerum, hvis tilstand ikke kendes, virker efter samme regel. Intet andet vækker bilen.
+- PodView, Tesla: bekræftelsen er kort: et spørgsmål og højst én linje. »Lås op« og »Åbn bagagerum« bruger kittets røde fare-knap. Integrationen er PodVoice 0.1.87.
+
 ## 2.1.99
 
 - PodView, Timer: en færdig timer kan læses. Ordene står i lys tekst på det mørke kort (før stod »Tiden er gået« orange oven på de orange prikker), og koral er kun ringen, prikkerne og knappen »Stop alarm«, der er koral med mørk tekst. Det samme gælder Hjem-kortet og alarmen over hele skærmen. Den færdige tilstand siges ét sted med én ordlyd, »Tiden er gået«, også på alarmen (før »Timeren er færdig«); linjen under er »Timeren ringede 16.24«. Der er én knap, der afslutter timeren: »Annuller«, mens den kører eller står på pause, og »Stop alarm«, når den er færdig.
