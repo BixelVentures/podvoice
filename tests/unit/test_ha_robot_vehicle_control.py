@@ -473,9 +473,14 @@ def test_seat_heat_also_risks_climate_on(car):
     assert send(car, "driverSeatHeat", args={"option": "max"})["reason"] == "invalid_arguments"
 
 
-def test_trunk_direction_must_match_observed_state(car):
-    assert send(car, "rearTrunkToggle", args={"direction": "close"})["reason"] == (
-        "invalid_arguments"
+def test_closing_a_trunk_the_car_reports_closed_sends_nothing_and_opening_sends_one_command(car):
+    # The fixture car reports the trunk closed: »Luk« is already as wished, nothing reaches the car.
+    token = send(car, "rearTrunkToggle", args={"direction": "close"})["confirmation"]["token"]
+    closed = send(car, "rearTrunkToggle", args={"direction": "close"}, confirmation=token)
+    assert (
+        closed["outcome"] == "accepted"
+        and closed.get("alreadyAsWished")
+        and car.hass.services.calls == []
     )
     result = send(car, "rearTrunkToggle", args={"direction": "open"})
     assert result["confirmation"]["label"] == "Åbn bagagerum"
@@ -489,6 +494,27 @@ def test_trunk_direction_must_match_observed_state(car):
     # Any earlier trunk actuation is unresolved: the next one is an override.
     assert send(car, "rearTrunkToggle", args={"direction": "open"})["confirmation"][
         "requiresOverride"
+    ]
+
+
+def test_green_2_dec_ha_renders_open_but_the_car_reports_closed_and_aabn_opens_it(car):
+    """Green, 2 Dec 12.48: after a restart HA's cover still rendered the closed trunk »open« while the car (online)
+    reported it closed. The integration refused at once on the disagreement (»Bagagerummet åbnede ikke«) and nothing
+    reached the car. The car's reading decides; Tesla Fleet acts on close_cover while it renders open, so that is
+    the one command that opens the closed trunk."""
+    # HA's render is ten minutes older than the car's reading (rt 0, closed), as on Green (11.38 vs 11.48).
+    car.hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk", "open", {"supported_features": 3}, age=600
+    )
+    [found] = vehicle.discover(car.hass)
+    found.vehicle.coordinator.data.update(
+        vehicle_state_rt=0, vehicle_state_timestamp=(now().timestamp() - 5) * 1000
+    )
+    token = send(car, "rearTrunkToggle", args={"direction": "open"})["confirmation"]["token"]
+    result = send(car, "rearTrunkToggle", args={"direction": "open"}, confirmation=token)
+    assert result["outcome"] == "accepted" and not result.get("alreadyAsWished"), result
+    assert car.hass.services.calls == [
+        ("cover", "close_cover", {"entity_id": "cover.model_y_trunk"})
     ]
 
 
@@ -1425,8 +1451,8 @@ def test_after_a_restart_every_control_is_admitted_and_a_tap_may_wake_the_car(mo
         vehicle.admit(hass, found, action)
     vehicle.admit(hass, found, "driverSeatHeat")
     _, op = vehicle.admit(hass, found, "rearTrunkToggle")
-    # The trunk HA renders open without a reading: decided after a fresh read on the confirmed send.
-    assert op.capability == ("unknown", "open", "close") and op.service == "after_fresh_read"
+    # The trunk is decided by the car's own reading on the confirmed send, never by HA's render.
+    assert op.capability == ("trunk", "open", "close") and op.service == "after_car_read"
 
 
 def test_only_an_unavailable_status_sensor_marks_the_car_unreachable(monkeypatch):

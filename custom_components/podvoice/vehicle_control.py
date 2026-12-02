@@ -853,25 +853,16 @@ def admit(hass, car: Vehicle, action: str, registry=None) -> tuple[tuple, Operat
     elif role == "defrost" and state not in {"on", "off", "unknown"}:
         raise ValueError("defrost unavailable")
     elif role == "trunk":
+        # One rule (owner 2 Dec: »Åbn bagagerum« refused at once): the car's own reading decides, on the confirmed
+        # send (_move_trunk). HA's cover render is never the truth: after a restart it says »open« for a closed
+        # trunk until the car reports again, and refusing on that disagreement sent nothing at all.
         features = attrs.get("supported_features")
-        if state not in {"open", "closed"} or type(features) is not int:
+        if type(features) is not int:
             raise ValueError("trunk capability unavailable")
-        evidence = _trunk_evidence(hass, car, eid)
-        if evidence is None:
-            # Unknown: decided after a fresh read on the confirmed send (_move_unknown_trunk). Tesla Fleet's
-            # open_cover skips a cover it renders open and close_cover toggles, so neither is sent blind.
-            directions = tuple(d for d, bit in (("open", 1), ("close", 2)) if features & bit)
-            if not directions:
-                raise ValueError("trunk capability unavailable")
-            capability, service = ("unknown", *directions), "after_fresh_read"
-        else:
-            direction = "open" if state == "closed" else "close"
-            if not features & (1 if direction == "open" else 2):
-                raise ValueError("trunk capability unavailable")
-            if evidence != state:
-                raise ValueError("trunk direction lacks current native evidence")
-            capability = (state, direction)
-            service = f"{direction}_cover"
+        directions = tuple(d for d, bit in (("open", 1), ("close", 2)) if features & bit)
+        if not directions:
+            raise ValueError("trunk capability unavailable")
+        capability, service = ("trunk", *directions), "after_car_read"
     if _identity(registry, car) != identity:
         raise ValueError("vehicle registry changed")
     return identity, Operation(action, eid, domain, service, capability)
@@ -903,11 +894,8 @@ def proposal(op: Operation, action: str, args: dict, unresolved: dict, revision:
         data = {"option": option}
         desired = option
     elif action == "rearTrunkToggle":
-        if op.capability[0] == "unknown":
-            if set(args) != {"direction"} or args["direction"] not in op.capability[1:]:
-                raise ValueError("trunk direction unavailable")
-        elif args != {"direction": op.capability[1]}:
-            raise ValueError("trunk direction differs from observed state")
+        if set(args) != {"direction"} or args["direction"] not in op.capability[1:]:
+            raise ValueError("trunk direction unavailable")
     elif args:
         raise ValueError("unexpected arguments")
     effects = [[family, desired]]
@@ -1175,8 +1163,8 @@ class VehicleCommands:
             sent = True
             try:
                 async with asyncio.timeout(SEND_SECONDS):
-                    if op.capability[:1] == ("unknown",):
-                        sent = await _move_unknown_trunk(
+                    if op.capability[:1] == ("trunk",):
+                        sent = await _move_trunk(
                             self.hass, car, op, offer.args["direction"], context
                         )
                     else:
@@ -1228,35 +1216,39 @@ class TrunkUnknownError(Exception):
         super().__init__(code)
 
 
-async def _move_unknown_trunk(hass, car: Vehicle, op: Operation, direction: str, context) -> bool:
-    """The user's confirmed »Åbn«/»Luk« for a trunk whose state is unknown. This tap may wake the car (the owner's
-    rule: only a user's tap wakes it, as in the Tesla app): a car that is not online is woken with Tesla Fleet's own
-    wake button, read once, and only a trunk the car reports in the other state is moved. True when the open or
-    close was sent, False when the car reports it as wished already."""
-    coordinator = getattr(car.vehicle, "coordinator", None)
-    data = getattr(coordinator, "data", None)
-    wake = car.entities.get("wake")
-    if wake and (type(data) is not dict or data.get("state") != "online"):
-        from homeassistant.exceptions import HomeAssistantError, Unauthorized
-
-        try:
-            await hass.services.async_call(
-                "button", "press", {"entity_id": wake}, blocking=True, context=context
-            )
-        except Unauthorized:
-            raise
-        except HomeAssistantError:
-            raise TrunkUnknownError("wake_failed") from None
-    refresh = getattr(coordinator, "async_refresh", None)
-    if refresh is not None:
-        await refresh()
+async def _move_trunk(hass, car: Vehicle, op: Operation, direction: str, context) -> bool:
+    """The user's confirmed »Åbn«/»Luk«. The car's own reading decides: a car that has no reading of the trunk is
+    woken (only this tap may wake it) and read once. A trunk already as wished gets nothing; otherwise Tesla's one
+    rear-trunk command is sent. Tesla Fleet acts on open_cover only while its entity renders the trunk closed, and
+    on close_cover only while it does not, so the service is chosen from that render, never from the wish: after a
+    restart the entity can render a closed trunk »open«. True when sent, False when already as wished."""
     evidence = _trunk_evidence(hass, car, op.entity_id)
-    wished = "open" if direction == "open" else "closed"
-    if evidence == wished:
-        return False
+    if evidence not in {"open", "closed"}:
+        coordinator = getattr(car.vehicle, "coordinator", None)
+        data = getattr(coordinator, "data", None)
+        wake = car.entities.get("wake")
+        if wake and (type(data) is not dict or data.get("state") != "online"):
+            from homeassistant.exceptions import HomeAssistantError, Unauthorized
+
+            try:
+                await hass.services.async_call(
+                    "button", "press", {"entity_id": wake}, blocking=True, context=context
+                )
+            except Unauthorized:
+                raise
+            except HomeAssistantError:
+                raise TrunkUnknownError("wake_failed") from None
+        refresh = getattr(coordinator, "async_refresh", None)
+        if refresh is not None:
+            await refresh()
+        evidence = _trunk_evidence(hass, car, op.entity_id)
     if evidence not in {"open", "closed"}:
         raise TrunkUnknownError
+    if evidence == ("open" if direction == "open" else "closed"):
+        return False
+    row = hass.states.get(op.entity_id)
+    service = "open_cover" if row is not None and row.state == "closed" else "close_cover"
     await hass.services.async_call(
-        "cover", f"{direction}_cover", {"entity_id": op.entity_id}, blocking=True, context=context
+        "cover", service, {"entity_id": op.entity_id}, blocking=True, context=context
     )
     return True
