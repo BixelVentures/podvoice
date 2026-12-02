@@ -52,7 +52,9 @@ def test_a_report_keeps_what_held_memory_and_the_frame_wait():
         "storageKb": 78,
         "frameWaitMs": 6000,
     }
-    report = _module().clean_report({"kind": "died", "ageMs": 9000, "crumb": {**counts, "src": "x"}})
+    report = _module().clean_report(
+        {"kind": "died", "ageMs": 9000, "crumb": {**counts, "src": "x"}}
+    )
     assert report == {"kind": "died", "ageMs": 9000, "crumb": counts}
 
 
