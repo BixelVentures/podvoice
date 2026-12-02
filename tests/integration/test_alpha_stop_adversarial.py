@@ -75,6 +75,8 @@ async def test_delayed_native_admission_cannot_publish_into_replaced_thin_epoch(
         await session.aclose()
 
 
+# Transcript deltas are word fragments: a stop word or goodbye counts only once the
+# utterance is whole (voice_window.py debounce), never on the delta itself.
 @pytest.mark.parametrize("text", ["stop", "stop musik", "tak for det"])
 async def test_live_input_words_alone_neither_close_nor_dispatch(text):
     session, sdk, _, tools, _ = build()

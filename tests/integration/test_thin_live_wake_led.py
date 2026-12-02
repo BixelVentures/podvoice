@@ -12,7 +12,7 @@ from unit.test_voicepe_contract import LightInfo, _StubClient
 from gatekeeper.openai_live import LiveAudioChunk
 from gatekeeper.voicepe import VoicePELink
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 class AnimatedDevice(Device):

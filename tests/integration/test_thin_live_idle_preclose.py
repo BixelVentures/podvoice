@@ -15,7 +15,7 @@ import gatekeeper.thin as thin_module
 from gatekeeper.events import State
 from gatekeeper.openai_live import LiveAudioChunk, LiveBackendStarted, LiveTranscript
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 def install_led(link, *, hold_ack=False):

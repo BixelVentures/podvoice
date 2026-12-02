@@ -16,7 +16,7 @@ from gatekeeper.hub import StatusHub
 from gatekeeper.openai_live import LiveTranscript
 from gatekeeper.web import _status, create_app
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 @pytest.mark.asyncio

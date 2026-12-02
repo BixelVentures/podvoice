@@ -447,3 +447,13 @@ def test_primary_preserves_explicit_answer_depth_without_changing_short_default(
     assert "brug højst to" not in primary
     assert "Følg brugerens udtrykkelige svarformat og omfang" in primary
     assert "Efter en enkel handling er en kort, sand kvittering nok" in primary
+
+
+def test_follow_up_window_rules_are_in_the_backend_tool_declarations():
+    """Owner spec 2 Dec: side talk -> wait_for_user silently; whole goodbyes end at once."""
+    from gatekeeper.thin import LIVE_END_CONVERSATION_DECLARATION, LIVE_WAIT_FOR_USER_DECLARATION
+
+    wait = LIVE_WAIT_FOR_USER_DECLARATION["description"]
+    assert "sidesamtale" in wait and "sig intet" in wait and "5 sekunder" in wait
+    end = LIVE_END_CONVERSATION_DECLARATION["description"]
+    assert "»jeg er færdig«" in end and "»nej tak« et svar" in end

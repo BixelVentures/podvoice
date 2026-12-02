@@ -18,7 +18,7 @@ from test_thin_live_ten_cycles import (
 
 from gatekeeper.openai_live import _load_live_sdk
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 @pytest.mark.asyncio
