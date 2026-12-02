@@ -167,8 +167,10 @@ async function vehicleSteps(page, {sleep, assert}) {
   const from = await page.evaluate(() => window.fakeHass.hass.states['climate.model_y_climate'].attributes.temperature);
   const shows = value => frame.waitForFunction(text => [...document.querySelectorAll('#vehicle-view [aria-live]')]
     .some(node => node.textContent === text), `${String(value).replace('.', ',')}°`, {timeout: 100});
+  // A quick run of taps: the finger lands on + again and again where it stands (no checks between the taps).
+  const key = await raise.boundingBox();
   for (let i = 1; i <= 3; i++) {
-    await raise.tap();
+    await page.touchscreen.tap(key.x + key.width / 2, key.y + key.height / 2);
     await shows(from + i * 0.5);
   }
   await page.waitForFunction(t => window.fakeHass.hass.states['climate.model_y_climate'].attributes.temperature === t,
