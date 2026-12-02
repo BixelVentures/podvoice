@@ -821,6 +821,39 @@ async def test_provider_finalization_waits_for_matching_physical_finish(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("silent", [False, True])
+async def test_end_conversation_closes_without_an_idle_wait(monkeypatch, silent):
+    """Owner spec 2 Dec: end_conversation closes once a goodbye could have played;
+    the old path waited the full idle window (4 s) of native quiet first."""
+    monkeypatch.setattr("gatekeeper.thin.LIVE_CLOSE_GRACE_S", 0)
+    session, sdk, _, _, _link = build()
+    quiet_policy_fixture(session, monkeypatch)
+    await session.start()
+    try:
+        await session.wake()
+        generation = session.brain._connection_generation
+        await session._on_live_event(LiveAudioChunk(b"\x01\x00" * 1920, generation))
+        await until(lambda: session._device_playing)
+        await emit(
+            sdk,
+            created(),
+            call(name="end_conversation", arguments='{"silent":true}' if silent else "{}"),
+            terminal(),
+        )
+        await until(lambda: sdk.response.create.await_count == 1)
+        loop = asyncio.get_running_loop()
+        settled = loop.time()
+        await emit(sdk, created("r2"), terminal("r2"))
+        await asyncio.wait_for(session._live_provider_closed.wait(), 3)
+        elapsed = loop.time() - settled
+        # Silent: at once; with a possible goodbye: at most its 1 s start + 150 ms settle.
+        assert elapsed < (0.3 if silent else 1.4)
+        assert session._voice_end_marks["ring_off"] is not None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_typed_live_receipt_is_submitted_and_idempotent():
     session, sdk, _, _, _ = build()
     await session.start()
