@@ -887,6 +887,27 @@ def lifecycle_projection(timeline):
     ]
 
 
+def _final_message(text: object) -> dict | None:
+    """Recorded runs: the retired spoken+presentation envelope, or plain spoken text.
+
+    The add-on no longer asks the backend for this envelope (the answer card model makes
+    cards from the spoken answer); old recordings keep grading the same way.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return (
+            None if text.lstrip().startswith(("{", "[")) else {"spoken": text, "presentation": None}
+        )
+    if not isinstance(value, dict) or set(value) != {"spoken", "presentation"}:
+        return None
+    if not isinstance(value["spoken"], str):
+        return None
+    return value
+
+
 def assess_presentation(rows, *, clean, usage_complete):
     """Actual completed backend/Thin receipt; transcript timing is not an audio ACK."""
     inputs, outputs = transcripts(rows, "in"), transcripts(rows, "out")
@@ -901,10 +922,8 @@ def assess_presentation(rows, *, clean, usage_complete):
     valid = False
     if len(started) == len(completed) == len(receipts) == 1 and inputs and finished:
         begin, done, observed = started[0], completed[0], receipts[0]
-        from gatekeeper.podview_presentation import final_message
-
         item = observed["item"]
-        parsed = final_message(done.get("final_message", ""))
+        parsed = _final_message(done.get("final_message", ""))
         presentation = parsed.get("presentation") if parsed else None
         valid = bool(
             isinstance(presentation, dict)
@@ -958,10 +977,8 @@ def f17_completion(rows):
     section = [r for r in rows if step["seq"] <= r["seq"] < close]
     if assess_presentation(section, clean=True, usage_complete=True)["verdict"] != "OBSERVED_PASS":
         return False
-    from gatekeeper.podview_presentation import final_message
-
     done = next(r for r in section if r["kind"] == "LiveBackendComplete")
-    spoken = final_message(done["final_message"])["spoken"]
+    spoken = (_final_message(done["final_message"]) or {}).get("spoken", "")
     text = fixture_output_text(section)
     return bool(
         fixture_transcript(spoken) == fixture_transcript(text)

@@ -14,7 +14,7 @@ from integration.test_presentation_live_pipeline import assistant_item
 from integration.test_thin import LiveFake, _build, _build_talk_session, _wait_until
 from integration.test_thin_live import build, emit, until
 from unit.test_openai_live import call, created, terminal
-from unit.test_podview_presentation import message
+from unit.test_podview_presentation import CardModel, presentation, settle
 from unit.test_podview_receipts import offer, selected_store
 
 from gatekeeper.hub import StatusHub
@@ -24,6 +24,15 @@ from gatekeeper.podview_receipts import VisualReceiptOwner
 from gatekeeper.provider_budget import ProviderBudgetCoordinator
 from gatekeeper.voice import ToolCall, ToolRoundComplete, UserSpeechStopped
 from gatekeeper.web import create_app
+
+ANSWER_CARD = {
+    "family": "key-points",
+    "title": "Svaret",
+    "summary": "Svaret er 2004",
+    "origin": "ai_explanation",
+    "content": {"points": ["2004"]},
+    "sourceCalls": [],
+}
 
 
 @pytest.mark.parametrize("surface", ["voicepe", "talk", "live"])
@@ -126,26 +135,15 @@ async def test_receipts_follow_actual_successful_current_submission(surface, out
             "error_close",
             "next_input",
         }:
-            # Accepted delegated tools retain sources; only their normal final owns
-            # presentation. Keep every original source/close assertion below.
+            # A delegated search is a source; the card comes from the final answer, made
+            # by the answer card model. Keep every original source/close assertion below.
             assert store._selection is None
-            data = message("fact-card")
-            data["presentation"].update(
-                origin="owner_sources",
-                sourceCalls=["c1"],
-                content={
-                    "facts": [
-                        {
-                            "callId": "c1",
-                            "field": "excerpt:0" if store.research_enabled else "answer",
-                        }
-                    ]
-                },
-            )
-            await emit(sdk, created("r2"), assistant_item(json.dumps(data)), terminal("r2"))
+            store.configure_card_summarizer(CardModel(ANSWER_CARD))
+            await emit(sdk, created("r2"), assistant_item("Svaret er 2004."), terminal("r2"))
             await until(
                 lambda: session.brain.backend_sequence >= 2 and not session.brain._responses
             )
+            await settle(store)
         if store._selection is not None:
             await store._selection
         items = store.snapshot("kitchen")["items"]
@@ -153,7 +151,9 @@ async def test_receipts_follow_actual_successful_current_submission(surface, out
             outcome in {"current", "normal_close", "privacy_close", "error_close", "next_input"}
         ), getattr(provider, "sent_tool_results", "live")
         if items:
-            assert items[0]["content"]["facts"][0]["value"] == "2004"
+            content = items[0]["content"]
+            value = (content.get("facts") or [{}])[0].get("value") or content["points"][0]["text"]
+            assert value == "2004"
             assert items[0]["sessionId"] == session._history_session
             if outcome == "next_input":
                 if surface == "live":
@@ -372,7 +372,9 @@ async def test_ingress_does_not_export_unselected_answers_or_sources(decision):
         assert snapshot["answers"]["sessionId"] is None
 
 
-@pytest.mark.parametrize("surface", ["direct", "delegated"])
+# A delegated answer's card is the answer card model's (one AI per job); the research
+# selector only covers direct, non-delegated lookups.
+@pytest.mark.parametrize("surface", ["direct"])
 async def test_actual_completed_query_selects_exact_whole_source_unit_and_renders(
     tmp_path, surface
 ):
@@ -476,19 +478,6 @@ async def test_actual_completed_query_selects_exact_whole_source_unit_and_render
                 )
             await asyncio.wait_for(dispatched_event.wait(), 2)
             await until(lambda: not session._tool_tasks)
-            if surface == "delegated":
-                assert store._selection is None
-                data = message("fact-card")
-                data["presentation"].update(
-                    origin="owner_sources",
-                    sourceCalls=["c1"],
-                    summary=query,
-                    content={"facts": [{"callId": "c1", "field": "excerpt:1"}]},
-                )
-                await emit(sdk, created("r2"), assistant_item(json.dumps(data)), terminal("r2"))
-                await until(
-                    lambda: session.brain.backend_sequence >= 2 and not session.brain._responses
-                )
             if store._selection is not None:
                 await store._selection
             assert dispatched == [("google_web_sogning", {"query": query})]
@@ -607,7 +596,8 @@ async def test_actual_completed_visual_survives_history_restart_and_authorized_j
     try:
         await session.wake()
         await session.submit_text("Hvordan folder jeg en papirflyver?", command_id="archive-input")
-        await emit(sdk, created(), assistant_item(json.dumps(message("steps"))), terminal())
+        sink.configure_card_summarizer(CardModel(presentation("steps")))
+        await emit(sdk, created(), assistant_item("Fold papiret på midten."), terminal())
         await until(lambda: bool(sink.snapshot(session.room, session)["items"]))
         admitted = sink.history(session.room, session)["items"][0]
         assert not tools.calls

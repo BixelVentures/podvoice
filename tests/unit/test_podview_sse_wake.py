@@ -2,15 +2,13 @@
 
 import asyncio
 
-from unit.test_podview_presentation import context
 from unit.test_weather_result import weather_payload
 
 from gatekeeper.podview_receipts import VisualReceiptOwner
 
 
-def publish(sink, room="kitchen", typed=True):
-    if typed:
-        return sink.offer_completed_answer(**context(object(), room_id=room))
+def publish(sink, room="kitchen"):
+    """A data-only weather card: published synchronously, without a card model."""
     weather = weather_payload()
     return sink.offer(
         object(),
@@ -29,7 +27,12 @@ def publish(sink, room="kitchen", typed=True):
     )
 
 
-async def test_loop_thread_dispatch_and_broken_observer_do_not_change_acceptance():
+async def test_loop_thread_dispatch_and_broken_observer_do_not_change_acceptance(monkeypatch):
+    import time
+    from datetime import datetime
+
+    stamp = weather_payload()["data"]["result"]["retrieved_at"]
+    monkeypatch.setattr(time, "time", lambda: datetime.fromisoformat(stamp).timestamp())
     sink = VisualReceiptOwner()
     event = sink.subscribe("kitchen")
     await asyncio.to_thread(sink._notify, "kitchen")
