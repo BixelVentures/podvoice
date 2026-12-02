@@ -141,7 +141,7 @@ async function vehicleSteps(page, {sleep, assert}) {
   await hero.getByText(/^Låst · bekræftet af bilen|^Sendt · venter på bilen/).waitFor();
 
   // Klima, last (the owner's rulings): off, nothing depends on it; »Til« asks first (the kit dialog).
-  const klima = car.getByRole('radiogroup', {name: 'Klima'});
+  const klima = car.getByRole('radiogroup', {name: 'Til og fra'});
   const on = klima.getByRole('radio', {name: 'Til'});
   if ((await on.getAttribute('aria-checked')) !== 'true') {
     assert.equal(await car.getByRole('button', {name: 'Hæv temperatur'}).count(), 0, '−/+ waits for the climate');

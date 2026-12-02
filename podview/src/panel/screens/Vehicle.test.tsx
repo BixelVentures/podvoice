@@ -90,7 +90,7 @@ describe('Bil on HA', () => {
     expect(within(view()).queryByRole('region', {name: 'Adgang'})).toBeNull();
     const sections = [...view().querySelectorAll('section[aria-labelledby], section[aria-label]')];
     expect(sections.at(-1)?.textContent).toMatch(/^Klima/);
-    const klima = within(climateCard()).getByRole('radiogroup', {name: 'Klima'});
+    const klima = within(climateCard()).getByRole('radiogroup', {name: 'Til og fra'});
     expect(within(klima).getByRole('radio', {name: 'Fra'}).getAttribute('aria-checked')).toBe('true');
     expect(within(climateCard()).queryByRole('button', {name: 'Hæv temperatur'})).toBeNull();
     expect(within(climateCard()).queryByRole('radiogroup', {name: 'Førersæde'})).toBeNull();
@@ -397,7 +397,7 @@ describe('Bil on HA', () => {
     const user = userEvent.setup();
     mount();
     await hero();
-    const klima = () => within(climateCard()).getByRole('radiogroup', {name: 'Klima'});
+    const klima = () => within(climateCard()).getByRole('radiogroup', {name: 'Til og fra'});
     // Turning it on asks first (the owner's rule); the pill moves only when the car shows it.
     await user.click(within(klima()).getByRole('radio', {name: 'Til'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Tænd klima?'});

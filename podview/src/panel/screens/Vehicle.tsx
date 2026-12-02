@@ -449,7 +449,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby={titleId}>
       <SectionTitle id={titleId} className="px-1">Klima</SectionTitle>
       <OptionsCard role="group" aria-label="Klimaindstillinger">
-        <SettingRow label="Klima" labelId={mainId} main>
+        <SettingRow label="Til og fra" labelId={mainId} main>
           {can('climateOn') && climate.status ? (
             <Segment aria-labelledby={mainId} size={56} slots={slots} isDisabled={!enabled} isPending={switching}
               value={climate.status === 'off' ? 'off' : on ? 'on' : null}

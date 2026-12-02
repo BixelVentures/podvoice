@@ -141,7 +141,7 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     // Klima: »Fra«, and (HA not yet knowing the climate after the restart) the last known target 20,5° with −/+,
     // the seats and »Afrim ruder«.
     const climate = climateCard();
-    const klima = within(climate).getByRole('radiogroup', {name: 'Klima'});
+    const klima = within(climate).getByRole('radiogroup', {name: 'Til og fra'});
     expect(within(klima).getByRole('radio', {name: 'Fra'}).getAttribute('aria-checked')).toBe('true');
     expect(disabled(within(klima).getByRole('radio', {name: 'Til'}))).toBe(false);
     expect(climate.textContent).toContain('20,5°');
@@ -163,7 +163,7 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
       expect(view().textContent).not.toMatch(/Ukendt|Tændt|Klima tændt/);
       const climate = climateCard();
       expect(climate.textContent).toContain('Ikke meldt');
-      const klima = within(climate).getByRole('radiogroup', {name: 'Klima'});
+      const klima = within(climate).getByRole('radiogroup', {name: 'Til og fra'});
       expect(within(klima).getAllByRole('radio').map(radio => radio.getAttribute('aria-checked')))
         .toEqual(['false', 'false']);
       expect(disabled(within(klima).getByRole('radio', {name: 'Til'}))).toBe(false);
@@ -203,7 +203,7 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
         expect(key(id).className).toContain('data-[disabled]:bg-pv-surface-2');
       }
       expect(metric('adgang')).toMatch(/^Låst/);
-      expect(disabled(within(within(climateCard()).getByRole('radiogroup', {name: 'Klima'}))
+      expect(disabled(within(within(climateCard()).getByRole('radiogroup', {name: 'Til og fra'}))
         .getByRole('radio', {name: 'Til'}))).toBe(true);
     });
 
