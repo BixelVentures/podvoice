@@ -15,15 +15,8 @@ import {useNav} from '../nav';
 
 export const SEAT_NAMES: Record<string, string> = {off: 'Fra', low: 'Lav', medium: 'Mellem', high: 'Høj'};
 export const SEAT_LEVELS = ['off', 'low', 'medium', 'high'] as const;
-export const PRIOR_NAMES: Record<string, string> = {
-  temperature: 'ændre temperaturen',
-  defrost: 'betjene afrimningen',
-  driverSeat: 'ændre førersædevarmen',
-  passengerSeat: 'ændre passagersædevarmen',
-  trunk: 'betjene bagagerummet',
-};
 export const UNLOCK_TITLE = 'Lås bilen op?';
-export const UNLOCK_CONSEQUENCE = 'Bilen låses op. Den låses ikke automatisk igen herfra.';
+export const UNLOCK_CONSEQUENCE = 'Den låses ikke automatisk igen herfra.';
 export const LOW_BATTERY_PERCENT = 15;
 export const DONE_MS = 3000;
 // What the car did not do (the old Bil screen's vehicleNotDone): only on HA's refusal or a fresh observation that

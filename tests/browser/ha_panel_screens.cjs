@@ -470,6 +470,13 @@ async function compare(page, actual, expected) {
       window.fakeHass.patch('vacuum.qrevo', 'cleaning');
     });
     await panel.getByRole('button', {name: 'Robotfejl. Gå til Robotstøvsuger'}).waitFor({state: 'detached'});
+    // The trunk asks in the unlock dialog's words: the question and the action, red because it opens the car.
+    await car.getByRole('button', {name: /^Bagagerum: Lukket/}).tap();
+    const trunk = panel.getByRole('alertdialog', {name: 'Åbn bagagerum?'});
+    await trunk.waitFor();
+    await shoot('bil-bagagerum-bekraeft');
+    await trunk.getByRole('button', {name: 'Annuller'}).tap();
+    await trunk.waitFor({state: 'detached'});
     await back();
     // Svar.
     await panel.getByRole('button', {name: 'Se tidligere svar'}).tap();

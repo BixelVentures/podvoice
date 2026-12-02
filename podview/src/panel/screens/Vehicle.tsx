@@ -6,9 +6,9 @@
 // −/+ temperature, the seats and »Afrim ruder« as segments. Every control sends podvoice.vehicle_command: the
 // integration keeps the add-on's risk model. Lock and, once the climate is on, the reversible, low-risk climate
 // controls (off, the temperature, the seats, defrost) go at once (the owner's rulings; −/+ is debounced into one
-// command); unlock, the trunk and turning the climate on come back as a confirmation the kit's dialog shows (wake,
-// earlier unresolved requests, override) before they are sent once. While the climate is off, what depends on it is
-// shown but disabled. The car's own HA entity is the proof; an answer that never came is »Udfald ukendt · kontrollér bilen.«,
+// command); unlock, the trunk and turning the climate on come back as a confirmation the kit's dialog shows (the
+// question, at most one short line, the action; red when it opens the car) before they are sent once. While the
+// climate is off, what depends on it is shown but disabled. The car's own HA entity is the proof; an answer that never came is »Udfald ukendt · kontrollér bilen.«,
 // never resent. A field the car has not reported is »Ukendt«, never guessed. Nothing here wakes the car by itself
 // (only the user's own tap may, as in the Tesla app): the screen shows what Tesla Fleet knows on its own polling,
 // with its age (the owner's ruling, 29 Nov: no »Opdater«).
@@ -36,7 +36,7 @@ import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {REJECTED_TEXT} from '../ui';
 import {
-  CHARGE_STATUS, CLIMATE_NOT_DONE, climateAdmits, DONE_MS, LOW_BATTERY_PERCENT, PRIOR_NAMES, SEAT_LEVELS, SEAT_NAMES,
+  CHARGE_STATUS, CLIMATE_NOT_DONE, climateAdmits, DONE_MS, LOW_BATTERY_PERCENT, SEAT_LEVELS, SEAT_NAMES,
   TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, VehicleChoice, climateDone, climateWords, da,
   heroStatus, reachable, reportsNow, useVehicle, vehicleFresh, vehicleHeadline, waiting, wishEntity,
   wishOutcome, wishedAction,
@@ -47,13 +47,20 @@ export interface ConfirmContent {
   description: string;
   cancelLabel: string;
   acceptLabel: string;
+  acceptVariant: 'primaer' | 'fare';
   acceptDisabled: boolean;
 }
 
-// The dialog's words for the integration's confirmation (the old screen's propose()).
+// The actions the integration always asks about (vehicle_control.CONFIRM); any other asks only for an earlier
+// request the car has not confirmed (requiresOverride).
+const ALWAYS_CONFIRMED: ReadonlySet<string> = new Set(['unlock', 'rearTrunkToggle', 'climateOn']);
+export const PRIOR_TEXT = 'En tidligere anmodning er endnu ikke bekræftet af bilen.';
+
+// The dialog's words for the integration's confirmation, one rule for all: the question as the title, at most one
+// short line (unlocking's consequence, or why a usually direct action asks), and the action as the key. The key is
+// the kit's warning colour (fare) when the action opens the car to others (unlock, the trunk open); else primaer.
 export function confirmContent(pending: PendingConfirmation, canSend: boolean): ConfirmContent {
   const c = pending.confirmation;
-  const unlocking = c.action === 'unlock';
   const args = pending.args;
   const requested =
     c.action === 'temperature'
@@ -61,33 +68,15 @@ export function confirmContent(pending: PendingConfirmation, canSend: boolean): 
       : ['driverSeatHeat', 'passengerSeatHeat'].includes(c.action)
         ? `${c.label}: ${SEAT_NAMES[String(args.option)] ?? ''}`
         : c.label;
-  const unresolved = c.priorUnresolved;
-  const prior = [
-    ...Object.entries(unresolved)
-      .filter(([key, values]) => !['access', 'climate'].includes(key) && values.length)
-      .map(([key]) => PRIOR_NAMES[key])
-      .filter((name): name is string => !!name),
-    ...(unresolved.access ?? []).map(value => (value === 'locked' ? 'låse bilen' : 'låse bilen op')),
-    ...(unresolved.climate ?? []).map(value => (value === 'on' ? 'tænde klimaet' : 'slukke klimaet')),
-  ];
-  const priorText = prior.length > 1 ? `${prior.slice(0, -1).join(', ')} og ${prior.at(-1) ?? ''}` : prior[0];
-  const effect = (value: string) => c.effects.some(([family, v]) => family === 'climate' && v === value);
-  const description = [
-    unlocking ? UNLOCK_CONSEQUENCE : '',
-    c.nativeWakePossible ? 'Handlingen kan vække bilen.' : '',
-    effect('on') && ['driverSeatHeat', 'passengerSeatHeat', 'defrostOn'].includes(c.action)
-      ? 'Handlingen kan tænde klimaet.'
-      : '',
-    effect('off') && c.action === 'defrostOff' ? 'Handlingen kan slukke klimaet.' : '',
-    prior.length ? `Tidligere anmodninger om at ${priorText ?? ''} kan stadig blive udført senere.` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const unlocking = c.action === 'unlock';
+  const opens = unlocking || (c.action === 'rearTrunkToggle' && args.direction === 'open');
   return {
     title: unlocking ? UNLOCK_TITLE : `${requested}?`,
-    description,
+    description: unlocking ? UNLOCK_CONSEQUENCE
+      : !ALWAYS_CONFIRMED.has(c.action) && c.requiresOverride ? PRIOR_TEXT : '',
     cancelLabel: 'Annuller',
     acceptLabel: c.label,
+    acceptVariant: opens ? 'fare' : 'primaer',
     // The user's explicit confirm may wake an asleep or offline car, or one whose read is old (the integration's
     // admit() checks HA's state again); only a lost link to HA or to the car cannot be reached (reachable).
     acceptDisabled: !canSend,
@@ -252,11 +241,12 @@ function TrunkTile({car, connected, live}: {car: VehicleRow; connected: boolean;
   const {wish, done, sent} = useFeedback(car, 'rearTrunkToggle', live);
   const trunk = car.data?.trunk;
   // The trunk is the car's last report, or after an HA restart the last value HA's recorder holds (never the cover's
-  // »open« render of a missing reading). An unknown trunk (no value at all) offers »Åbn« only while the car is
-  // online: the integration reads it once and opens only a trunk the car reports closed; it never closes blind and
-  // never wakes the car to find out. Asleep or away, an unknown trunk offers nothing.
+  // »open« render of a missing reading); an unknown one offers »Åbn«. Like every control it goes while HA can reach
+  // the car, asleep or not: the user's confirmed tap may wake it (the owner's rule), and when Tesla Fleet has no
+  // current reading the integration wakes the car, reads it once and moves only a trunk the car reports in the
+  // other state (vehicle_control._move_unknown_trunk); it never actuates blind.
   const can = car.controls.includes('rearTrunkToggle');
-  const enabled = can && reachable(car, connected) && (!!trunk || car.connection?.state === 'online');
+  const enabled = can && reachable(car, connected);
   const direction = trunk === 'open' ? 'close' : 'open';
   const shown = accessShown({observed: trunk === undefined ? null : trunk === 'open', wish, done: !!done,
     sent: !!sent, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected),
@@ -467,7 +457,7 @@ function Confirmation({car, connected}: {car: VehicleRow | null; connected: bool
   return (
     <Dialog isOpen={content !== null} title={words?.title ?? ''} description={words?.description ?? ''}
       cancelLabel={words?.cancelLabel ?? 'Annuller'} confirmLabel={words?.acceptLabel ?? ''}
-      confirmDisabled={words?.acceptDisabled ?? true}
+      confirmVariant={words?.acceptVariant ?? 'primaer'} confirmDisabled={words?.acceptDisabled ?? true}
       onCancel={close}
       onConfirm={() => {
         if (!shown || !car) return;

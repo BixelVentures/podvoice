@@ -136,7 +136,7 @@ async function vehicleSteps(page, {sleep, assert}) {
   const lockedNow = () => page.evaluate(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
   for (let i = 0; i < 100 && !(await ask.count()) && !(await lockedNow()); i++) await sleep(50);
   if (await ask.count()) {
-    await ask.getByText(/Tidligere anmodninger om at/).waitFor();
+    await ask.getByText('En tidligere anmodning er endnu ikke bekræftet af bilen.').waitFor();
     await ask.getByRole('button', {name: 'Lås bilen'}).tap();
   }
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
