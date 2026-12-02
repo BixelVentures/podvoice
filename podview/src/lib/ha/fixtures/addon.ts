@@ -181,25 +181,28 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
 
 // `live`: GPT-Live is giving an answer right now (not saved yet). Its row is the wall page's own live-answer test
 // shape (screens/answers/history-hydration.test.js: a tool result's »Temperatur 12 °C · Aktuel måling«).
+// `liveTurn`: the add-on's live turn; the next one is a new answer (a new receipt and revision: the wall opens Svar for
+// an answer it has not seen, never again for the same one).
 export const addonAnswers = {state: 'ready' as AddonState, live: false, followUp: false, forms: false,
-  pending: false, session: false, saved: false};
-const LIVE_RECEIPT = 'e'.repeat(32);
+  pending: false, session: false, saved: false, liveTurn: 1};
 
 export function liveAnswerPush(now = Date.now()) {
   const state = addonAnswers.state;
   if (state === 'unavailable') return {ok: false, error: 'addon_unavailable'};
   if (state === 'unknown_room') return {ok: false, error: 'unknown_room'};
   const history = addonHistory(now, state);
-  const revision = addonAnswers.live ? 2 : 1;
+  const revision = addonAnswers.live ? 1 + addonAnswers.liveTurn : 1;
   const turn = {sessionId: 'session-live', turnId: 'turn-live', taskId: 'task-live', inputRevision: 1};
+  const liveReceipt = addonAnswers.liveTurn === 1 ? 'e'.repeat(32)
+    : addonAnswers.liveTurn.toString(16).padStart(32, 'f');
   const items = addonAnswers.live
     ? [{
-        receiptId: LIVE_RECEIPT, ...turn, observedAt: now / 1000, provenance: {kind: 'tool_result'},
+        receiptId: liveReceipt, ...turn, observedAt: now / 1000, provenance: {kind: 'tool_result'},
         family: 'fact-card', displaySuggested: true,
         content: {
           summary: 'Observeret svar',
           facts: [{id: 'fact', label: 'Temperatur', value: '12 °C', detail: 'Aktuel måling', sourceId: 'source'}],
-          sources: [{id: 'source', kind: 'owner_receipt', receiptId: LIVE_RECEIPT, label: 'Værktøjsresultat',
+          sources: [{id: 'source', kind: 'owner_receipt', receiptId: liveReceipt, label: 'Værktøjsresultat',
             scope: 'tool_result'}],
         },
       }]
@@ -254,6 +257,7 @@ export function installAddonFake(fake: FakeHass): void {
   addonAnswers.followUp = false;
   addonAnswers.forms = false;
   addonAnswers.pending = false;
+  addonAnswers.liveTurn = 1;
   fake.subscribers.set('podvoice/answers_subscribe', () => liveAnswerPush());
   fake.handle('podvoice.answers_snapshot', () => {
     const state = addonAnswers.state;

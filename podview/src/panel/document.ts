@@ -1,7 +1,8 @@
 // The panel's iframe document. HA writes it with only its loader script, so relative asset URLs (icons in the
 // screens, fonts and images in the stylesheet) resolve against the bundle's own directory through <base>, and the
-// stylesheet Vite emits next to the bundle is linked here.
-export function installPanelDocument(moduleUrl: string, doc: Document = globalThis.document) {
+// stylesheet Vite emits next to the bundle is linked here. The promise settles once the stylesheet applies (or failed
+// to load): the panel draws nothing before it, so no frame is laid out without its styles.
+export function installPanelDocument(moduleUrl: string, doc: Document = globalThis.document): Promise<void> {
   const directory = new URL('./', moduleUrl).href;
   doc.documentElement.dataset.panel = 'ha';
   doc.documentElement.lang = 'da';
@@ -11,6 +12,7 @@ export function installPanelDocument(moduleUrl: string, doc: Document = globalTh
     base.dataset.podview = '';
     doc.head.prepend(base);
   }
+  let stylesheet = Promise.resolve();
   if (!doc.querySelector('link[data-podview]')) {
     const link = doc.createElement('link');
     link.rel = 'stylesheet';
@@ -22,6 +24,14 @@ export function installPanelDocument(moduleUrl: string, doc: Document = globalTh
     link.addEventListener('load', () => {
       doc.defaultView?.dispatchEvent(new Event('pv-safe-area'));
     });
+    stylesheet = new Promise(resolve => {
+      link.addEventListener('load', () => {
+        resolve();
+      });
+      link.addEventListener('error', () => {
+        resolve();
+      });
+    });
     doc.head.append(link);
   }
   if (!doc.querySelector('meta[name=viewport]')) {
@@ -30,6 +40,7 @@ export function installPanelDocument(moduleUrl: string, doc: Document = globalTh
     meta.content = 'width=device-width,initial-scale=1,viewport-fit=cover';
     doc.head.append(meta);
   }
+  return stylesheet;
 }
 
 // The digest directory the running bundle came from (/podvoice_static/frontend/<digest>/), or '' outside HA.

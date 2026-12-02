@@ -1,3 +1,8 @@
+## 2.1.105
+
+- PodView: panelet tegnes først, når dets udseende er indlæst. Før blev én ramme tegnet uden stylesheet, så afspilleren stod langt nede og hoppede op på plads ved indlæsning (det lodrette hop).
+- Test: den natlige test er grøn igen. Tryk venter i testen på, at en liste står stille, som en finger gør (panelets egen regel om, at et tryk på en liste i bevægelse stopper den), og to forældede kontroller er rettet. Integrationen er PodVoice 0.1.91.
+
 ## 2.1.104
 
 - Stemme: Voice PE forstår bedre, når samtalen er slut. Efter et svar lytter den videre i et vindue, der regnes fra det øjeblik, stemmen er færdig med at tale: 8 s efter et svar, 4 s efter en musik- eller smart-home-kommando og 12 s, når den selv har stillet et spørgsmål. Snak i rummet, der ikke er til den, forlænger aldrig vinduet: første gang forkorter det vinduet til højst 4 s mere, anden gang lukker samtalen. »Tak«, »det var det« og »farvel« lukker inden for et sekund; »stop«, »vent« og »stille« lukker, når sætningen er færdig (»stop musikken« er en kommando, ikke en afslutning). Den gamle regel, hvor al snak startede 12 s forfra, er væk; en samtale lukker senest efter 30 s, også ved en fejlagtig vækning ved et tændt tv.
