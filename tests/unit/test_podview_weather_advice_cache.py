@@ -156,14 +156,15 @@ def test_a_restart_reads_the_texts_and_the_count(tmp_path):
     assert WeatherAdviceCache(path, clock=clock).entries == []
 
 
-def test_the_last_text_stands_for_twelve_hours_while_a_new_one_is_made():
-    clock = Clock(AFTERNOON)
+def test_the_last_text_stands_only_the_same_day_while_a_new_one_is_made():
+    # Owner, 2 Dec: yesterday's note stood when Vejr opened. A text from an earlier day is never carried.
+    clock = Clock(AFTERNOON)  # 14.00 in Copenhagen
     cache = WeatherAdviceCache(None, clock=clock)
     cache.started("c" * 32, bucket(weather(AFTERNOON), AFTERNOON))
     cache.ready("c" * 32, "Tag en trøje med.")
-    clock.now = AFTERNOON + 11 * 3600
+    clock.now = AFTERNOON + 9 * 3600  # 23.00, the same day
     assert cache.last("Mårslet")["summary"] == "Tag en trøje med."
-    clock.now = AFTERNOON + 13 * 3600
+    clock.now = AFTERNOON + 11 * 3600  # 01.00, the next day
     assert cache.last("Mårslet") is None
     assert cache.last("Aarhus") is None
 

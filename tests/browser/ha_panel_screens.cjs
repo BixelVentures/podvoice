@@ -408,41 +408,55 @@ async function compare(page, actual, expected) {
     await robot.getByRole('heading', {name: 'Rengør', exact: true}).waitFor();
     await back();
     await home();
-    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader).
+    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader; the redesign v2, 2 Dec).
     await panel.locator('#home-vehicle').tap();
     const car = panel.locator('[data-screen=vehicle]');
-    await car.getByRole('button', {name: /^Døre: Låst/}).waitFor();
-    // G7 #18/#7/#22: the seats' words stand whole (never »Mell…«), the hero's metrics are not under the car, and
-    // its words are black.
-    const cutSeats = await car.getByRole('radio').evaluateAll(radios => radios.map(radio => radio.querySelector('span'))
-      .filter(span => span && span.scrollWidth > span.clientWidth + 0.5).map(span => span.textContent));
-    assert.deepEqual(cutSeats, [], 'seat levels are not ellipsised');
-    // Adgang's stacked surfaces (the owner's 27 Nov ruling): every word stands whole at 1180×820.
-    const cutAccess = await car.locator('[data-tone]').evaluateAll(tiles => tiles.flatMap(tile =>
-      [...tile.querySelectorAll('span')].filter(span => !span.children.length
-        && (span.scrollWidth > span.clientWidth + 0.5 || span.getBoundingClientRect().right
-          > tile.getBoundingClientRect().right + 0.5)).map(span => span.textContent)));
-    assert.deepEqual(cutAccess, [], 'Adgang\'s words are not cut');
     const heroBox = car.getByRole('region', {name: 'Bilens status'});
-    const [metrics, art] = await Promise.all([heroBox.locator('dl').boundingBox(),
+    await heroBox.locator('[data-car-key=door]').waitFor();
+    // The hero's foot: the access state and the two keys; every word stands whole, nothing under the keys, and the
+    // car rides above them (no key on a wheel). Its words are black.
+    const foot = await heroBox.locator('[data-hero-footer]').evaluate(node => {
+      const keys = node.lastElementChild.getBoundingClientRect();
+      const cut = [...node.querySelectorAll('button, dd, dt')].filter(item => item.scrollWidth > item.clientWidth + 0.5)
+        .map(item => item.textContent);
+      const words = [...node.querySelectorAll('dl > div')].map(item => item.getBoundingClientRect().right);
+      return {cut, overlap: Math.max(...words) > keys.left + 0.5};
+    });
+    assert.deepEqual(foot.cut, [], 'the hero foot\'s words are not cut');
+    assert.equal(foot.overlap, false, 'the access state does not run under the keys');
+    const [keys, art] = await Promise.all([heroBox.locator('[data-hero-footer] > :last-child').boundingBox(),
       heroBox.locator('svg[viewBox="0 0 540 168"]').boundingBox()]);
-    assert.ok(metrics.y >= art.y + art.height - 1, 'the hero metrics stand below the car');
+    assert.ok(keys.y >= art.y + art.height - 1, 'the car rides above the hero\'s keys');
     assert.equal(await heroBox.getByRole('heading').evaluate(node => getComputedStyle(node).color),
       'rgb(23, 23, 26)');
     await shoot('bil');
-    // 30 Nov (owner): Klima on the kit's one anatomy: setting rows with their label over the control (never wrapped),
-    // the kit's stepper, and segments of one width (the seats' four levels; Afrim's Fra/Til take two of them).
-    const climate = car.getByRole('region', {name: 'Klima'});
+    // Klima, last (the owner, 2 Dec): Fra/Til as a 56 segment; while it is on, the kit's stepper and segments of one
+    // width (the seats' four levels; Fra/Til take two of them), labels on one line, the seats' words whole.
+    await page.evaluate(() => {
+      window.fakeHass.patch('climate.model_y_climate', 'heat_cool');
+    });
+    await car.getByRole('heading', {name: 'Klima tændt', exact: true}).waitFor();
+    const climate = car.getByRole('region', {name: 'Klima', exact: true});
     await climate.getByRole('radiogroup', {name: 'Afrim ruder'}).scrollIntoViewIfNeeded();
+    const cutSeats = await climate.getByRole('radio').evaluateAll(radios => radios
+      .map(radio => radio.querySelector('span'))
+      .filter(span => span && span.scrollWidth > span.clientWidth + 0.5).map(span => span.textContent));
+    assert.deepEqual(cutSeats, [], 'seat levels are not ellipsised');
     const labels = await climate.locator('[id]').evaluateAll(nodes => nodes
       .filter(node => node.closest('[role=radiogroup]') === null && node.tagName === 'SPAN')
-      .filter(node => node.getBoundingClientRect().height > 24).map(node => node.textContent));
+      .filter(node => node.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(node).lineHeight))
+      .map(node => node.textContent));
     assert.deepEqual(labels, [], 'Klima\'s labels stand on one line');
     assert.deepEqual(await climate.getByRole('radiogroup').evaluateAll(groups => groups
-      .map(group => group.getAttribute('data-slots'))), ['4/4', '4/4', '2/4']);
+      .map(group => group.getAttribute('data-slots'))), ['2/4', '4/4', '4/4', '2/4']);
     await shoot('bil-klima');
-    await car.getByRole('region', {name: 'Bilens status'}).scrollIntoViewIfNeeded();
-    await car.getByRole('button', {name: /^Døre: Låst/}).tap();
+    await page.evaluate(() => {
+      window.fakeHass.patch('climate.model_y_climate', 'off');
+    });
+    await car.getByRole('heading', {name: 'Sover', exact: true}).waitFor();
+    await heroBox.scrollIntoViewIfNeeded();
+    await sleep(300);
+    await heroBox.locator('[data-car-key=door]').tap();
     const unlock = panel.getByRole('alertdialog', {name: 'Lås bilen op?'});
     await unlock.waitFor();
     await shoot('bil-bekraeft');
@@ -470,6 +484,14 @@ async function compare(page, actual, expected) {
       window.fakeHass.patch('vacuum.qrevo', 'cleaning');
     });
     await panel.getByRole('button', {name: 'Robotfejl. Gå til Robotstøvsuger'}).waitFor({state: 'detached'});
+    // The trunk asks in the unlock dialog's words: the question and the action, the outline red key because it opens
+    // the car.
+    await heroBox.locator('[data-car-key=trunk]').tap();
+    const trunk = panel.getByRole('alertdialog', {name: 'Åbn bagagerummet?'});
+    await trunk.waitFor();
+    await shoot('bil-bagagerum-bekraeft');
+    await trunk.getByRole('button', {name: 'Annuller'}).tap();
+    await trunk.waitFor({state: 'detached'});
     await back();
     // Svar.
     await panel.getByRole('button', {name: 'Se tidligere svar'}).tap();

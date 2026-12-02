@@ -6,8 +6,8 @@ import {AccessGlyph, ActionRow} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
-  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroMetrics, MeterRow, MoreKey, OptionsCard, ProgressCells,
-  SettingRow, StatusHero, Stepper, StickyLine,
+  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow, MoreKey, OptionsCard,
+  ProgressCells, SettingRow, StatusHero, Stepper, StickyLine,
 } from '../Domain';
 import type {MenuGroup} from '../Domain';
 import {HeroArcs, HeroCar} from '../DotMaterial';
@@ -37,13 +37,14 @@ export function DomainGallery() {
         <StatusHero variant="robot" surface="robotActive" eyebrow="Støvsugning og gulvvask" title="Rengør"
           sub="Stueplan (2025) · 6 områder" art={<HeroArcs running className="fill-pv-robot-dot" />}
           footer={(
-            <div className="flex flex-row-reverse items-center gap-3">
-              <Button variant="primaer" size={56}>Pause</Button>
-              <MoreKey isExpanded={open} controls="gallery-more" onPress={() => {
-                setOpen(value => !value);
-              }} />
-              <div className="ml-3"><ProgressCells percent={38} label="38 %" /></div>
-            </div>
+            <HeroFooter lead={<ProgressCells percent={38} label="38 %" />} actions={(
+              <>
+                <MoreKey isExpanded={open} controls="gallery-more" onPress={() => {
+                  setOpen(value => !value);
+                }} />
+                <Button variant="primaer" size={56}>Pause</Button>
+              </>
+            )} />
           )} />
         <ActionDrawer id="gallery-more" groups={GROUPS} isOpen={open} />
       </div>
@@ -52,7 +53,7 @@ export function DomainGallery() {
           titleTone="danger" notice={{id: 'f', level: 'fejl', title: 'Sluk robotten før du fjerner hår og genstande.'}}
           corner={<Fresh text="Opdateret 9. nov., 11.02" />}
           art={<HeroArcs broken className="fill-pv-grey opacity-45" />}
-          footer={<div className="flex flex-row-reverse"><Button variant="primaer" size={56}>Fortsæt</Button></div>} />
+          footer={<HeroFooter actions={<Button variant="primaer" size={56}>Fortsæt</Button>} />} />
       </div>
       <div className="relative h-[280px]" data-gallery="sticky-line">
         <StickyLine isShown surface="robot" dot="robot" title="Rengør" label="Robotstøvsuger, handlinger"
@@ -93,12 +94,22 @@ export function DomainGallery() {
         </div>
       </div>
       <div data-gallery="tesla-hero">
-        <StatusHero variant="tesla" size="L" surface="teslaLive" eyebrow="Ikke tilsluttet" title="Klimaet kører"
-          titleTone="teslaOn" sub="Varmer kabinen til 21 °C"
-          corner={<span className="text-[15px] font-semibold text-pv-ink-3">Model Y</span>}
-          big={<HeroBig value="64" tone="teslaOn" />} art={<HeroCar level={0.64} tone="climate" warm />}
-          footer={<HeroMetrics items={[{value: '14 °C', label: 'inde nu'}, {value: '21 °C', label: 'mål'},
-            {value: 'Høj', label: 'førersæde'}]} />} />
+        {/* Proposal v2: the foot is the access state and the two keys; the open trunk promotes »Luk bagagerum«. */}
+        <StatusHero variant="tesla" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
+          sub="320 km rækkevidde · kabine 14° · mål 21°"
+          notice={{id: 'trunk', level: 'handling', title: 'Bagagerum åbent'}}
+          big={<HeroBig value="64" />} art={<HeroCar level={0.64} tone="climate" warm clearFoot />}
+          footer={(
+            <HeroFooter
+              lead={<HeroMetrics stacked items={[{value: 'Låst', label: 'adgang', rolling: true},
+                {value: 'Åbent', label: 'bagagerum', rolling: true, alert: true}]} />}
+              actions={(
+                <>
+                  <Button variant="lys" size={56} icon="unlock">Lås op</Button>
+                  <Button variant="primaer" size={56} icon="trunk">Luk bagagerum</Button>
+                </>
+              )} />
+          )} />
       </div>
       {/* A-Tesla »Adgang«: the stacked surfaces at the card's width (312), in every state. */}
       <div className="grid grid-cols-[repeat(2,312px)] gap-3" data-gallery="access-tiles">

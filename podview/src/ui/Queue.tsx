@@ -3,12 +3,11 @@
 // bars (owner decision 25 Nov: no coral, coral is the timer's), or a pause mark while paused. A tapped row is pressed
 // at once (grey surface, a small press) and shows a spinner in its number's place (its words stay) until the player
 // confirms; only then does the caller reorder (nothing moves under the finger). No drag sorting, no handle (16 Nov). Presentational: every
-// press is the caller's.
+// press is the caller's. A row is chosen by a tap only: scrolling the queue never starts a song (TapButton).
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {CoverPlaceholder, useCover} from './Cover';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
@@ -40,8 +39,9 @@ export function QueueCard({heading, meta = '', status = 'ready', busy = false, a
         {action}
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-[24px] bg-pv-surface">
+        {/* A kit scroller (data-pv-scroll): a row shows its press only once the finger rests, as in every list. */}
         <div id="queue" className="h-full overflow-y-auto overscroll-contain px-5 pt-2 pb-12" role="group"
-          aria-label={heading} aria-busy={busy} data-status={status}>
+          aria-label={heading} aria-busy={busy} data-status={status} data-pv-scroll="y">
           {children}
         </div>
         <i className="pointer-events-none absolute inset-x-0 bottom-0 block h-12
@@ -98,7 +98,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
   const reduced = useReducedMotion() ?? false;
   const art = useCover(cover);
   return (
-    <AriaButton
+    <TapButton
       {...data}
       ref={ref}
       className={cx(pressable, '-mx-3 grid h-[72px] w-[calc(100%+24px)] grid-cols-[32px_56px_minmax(0,1fr)]',
@@ -131,7 +131,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
         <span className={cx('truncate text-[15px]', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
           {starting ? artist : note ?? artist}</span>
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 

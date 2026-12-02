@@ -5,10 +5,11 @@
 // segmented control does (in place with reduced motion).
 import {LayoutGroup, motion} from 'motion/react';
 import {useId} from 'react';
-import {ToggleButton as AriaToggleButton, ToggleButtonGroup as AriaToggleButtonGroup} from 'react-aria-components';
+import {ToggleButtonGroup as AriaToggleButtonGroup} from 'react-aria-components';
 import type {Key, ToggleButtonGroupProps, ToggleButtonProps} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapToggle} from './Button';
+import {tapOnly} from './tap';
 import {tv} from './tv';
 
 export const chip = tv({
@@ -49,11 +50,12 @@ export function Choices<K extends Key>({className, value, onChange, onClear, ...
         // A press on the chosen chip keeps it chosen, unless the group can be cleared.
         disallowEmptySelection={!onClear}
         selectedKeys={value === null ? [] : [value]}
-        onSelectionChange={keys => {
+        // A chip is chosen by a tap only, never by a scroll's or a drag's release (tap.ts).
+        onSelectionChange={tapOnly(keys => {
           const [next] = keys;
           if (next !== undefined) onChange(next as K);
           else onClear?.();
-        }}
+        })}
       />
     </LayoutGroup>
   );
@@ -68,7 +70,7 @@ export interface ChipProps extends Omit<ToggleButtonProps, 'className' | 'id'> {
 
 export function Chip({className, size, children, ...props}: ChipProps) {
   return (
-    <AriaToggleButton {...props} className={chip({size, className})}>
+    <TapToggle {...props} className={chip({size, className})}>
       {values => (
         <>
           {values.isSelected ? (
@@ -82,6 +84,6 @@ export function Chip({className, size, children, ...props}: ChipProps) {
           {typeof children === 'function' ? children(values) : children}
         </>
       )}
-    </AriaToggleButton>
+    </TapToggle>
   );
 }

@@ -6,12 +6,11 @@
 // playing radio. The room's media_player confirms each; an unreachable radio is said so with the reason, never
 // guessed (the hybrid rule: the reason is the hero's sub line, no extra notice).
 import {useCallback, useEffect, useState} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import {chooseDestination} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
-import {Button, cx, pressable, SectionTitle, Sheet, SheetRow, tapOnly} from '../../ui';
+import {Button, cx, pressable, SectionTitle, Sheet, SheetRow, TapButton} from '../../ui';
 import {RadioHero, StationTile} from '../../ui/Radio';
 import {Notice, wishNotice} from '../ui';
 import {ScreenHeading} from './Music';
@@ -81,7 +80,7 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
               detail={row.available ? '' : 'Ikke tilgængelig'} {...(status ? {status} : {})}
               pending={flying} done={confirmed} chosen={chosen || confirmed}
               isDisabled={!usable || actual}
-              onPress={tapOnly(() => {
+              onPress={() => {
                 if (playing) {
                   radio.move(row);
                   setFlight({to: row.id, moved: true});
@@ -89,7 +88,7 @@ function TargetSheet({now, isOpen, onClose}: {now: RadioNow; isOpen: boolean; on
                 }
                 chooseDestination(row.entity_id);
                 setFlight({to: row.id, moved: false});
-              })} />
+              }} />
           );
         })}
       </div>
@@ -142,10 +141,10 @@ export function RadioScreen() {
           {retry ? (
             <Button variant="sekundaer" size={44} onPress={retry}>Prøv igen</Button>
           ) : where && !off ? (
-            <AriaButton className={cx(pressable, 'min-h-11 rounded-pv-pill px-2 text-[15px] text-pv-ink-3')}
-              aria-haspopup="dialog" onPress={tapOnly(() => { setSheet(true); })}>
+            <TapButton className={cx(pressable, 'min-h-11 rounded-pv-pill px-2 text-[15px] text-pv-ink-3')}
+              aria-haspopup="dialog" onPress={() => { setSheet(true); }}>
               {`${radioLive ? 'Spiller på' : 'Afspil på'} ${whereRoom}`}
-            </AriaButton>
+            </TapButton>
           ) : null}
         </div>
         <div className="grid flex-1 grid-cols-5 gap-4" role="group" aria-label="Stationer">

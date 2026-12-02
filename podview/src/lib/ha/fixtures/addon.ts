@@ -225,14 +225,15 @@ export const fakeWeatherPlace = {name: 'Mårslet', source: 'configured_label'};
 // with `pendingReads` set, a start answers »pending« and the advice is ready on that many reads later; `last` is the
 // add-on's cached last text that a pending answer carries (stale-while-revalidate).
 export const fakeWeatherAdvice: {status: 'ready' | 'pending' | 'error' | 'unavailable'; summary: string;
-  pendingReads: number; last: string | null} = {
+  pendingReads: number; last: string | null; validFor: number} = {
   status: 'ready',
   summary: 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.',
   pendingReads: 0,
   last: null,
+  validFor: 900,
 };
 export const resetFakeWeatherAdvice = () => {
-  Object.assign(fakeWeatherAdvice, {status: 'ready', pendingReads: 0, last: null,
+  Object.assign(fakeWeatherAdvice, {status: 'ready', pendingReads: 0, last: null, validFor: 900,
     summary: 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.'});
 };
 
@@ -246,7 +247,7 @@ export function installAddonFake(fake: FakeHass): void {
     const status = waiting ? 'pending' : fakeWeatherAdvice.status;
     const summary = status === 'ready' ? fakeWeatherAdvice.summary : status === 'pending' ? fakeWeatherAdvice.last
       : null;
-    return {response: {ok: true, status, summary, validUntil: summary ? Math.floor(Date.now() / 1000) + 900 : null}};
+    return {response: {ok: true, status, summary, validUntil: summary ? Math.floor(Date.now() / 1000) + fakeWeatherAdvice.validFor : null}};
   });
   addonAnswers.state = 'ready';
   addonAnswers.live = false;

@@ -1,0 +1,102 @@
+// A level that follows the finger (owner, 2 Dec: the volume must change while dragging, as on iOS, AirPlay and
+// Spotify): sent live during a drag at most every LIVE_MS, the newest value only, and exactly once more on release.
+import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {LIVE_MS, Slider} from './Slider';
+
+// happy-dom has no layout: the track is 100 px wide from x = 0, so a finger at x is level x.
+function layout() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    {x: 0, y: 0, left: 0, top: 0, width: 100, height: 44, right: 100, bottom: 44, toJSON: () => ({})});
+}
+
+// A touch on the thumb that moves to x and lifts there (happy-dom leaves pageX, which React Aria reads, at 0).
+function pointer(type: 'pointerDown' | 'pointerMove' | 'pointerUp', target: Element | Window, x: number) {
+  const event = createEvent[type](target, {pointerId: 7, pointerType: 'touch', clientX: x, clientY: 20, button: 0,
+    isPrimary: true, bubbles: true, cancelable: true});
+  Object.defineProperties(event, {pageX: {value: x}, pageY: {value: 20}});
+  fireEvent(target, event);
+}
+
+function thumbOf(input: HTMLElement): HTMLElement {
+  const thumb = input.parentElement;
+  if (!thumb) throw Error('no thumb');
+  return thumb;
+}
+
+function drag(thumb: HTMLElement) {
+  pointer('pointerDown', thumb, 30);
+  return {
+    to(x: number) {
+      pointer('pointerMove', window, x);
+    },
+    up(x: number) {
+      pointer('pointerUp', window, x);
+    },
+  };
+}
+
+describe('a live level', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    layout();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends the newest level while the finger moves, at most every LIVE_MS, and the exact level on release', () => {
+    const commit = vi.fn();
+    const shown = (props: {value: number}) => (
+      <Slider variant="player" live label="Lydstyrke" format={v => `${String(v)} %`} onCommit={commit} {...props} />);
+    const {rerender} = render(shown({value: 30}));
+    const input = screen.getByRole('slider', {name: 'Lydstyrke'});
+    const finger = drag(thumbOf(input));
+    // The first move is heard at once.
+    finger.to(40);
+    expect(commit.mock.calls).toEqual([[40]]);
+    // Within LIVE_MS only the newest level waits; 45 is never sent (no stale level is queued).
+    finger.to(45);
+    finger.to(50);
+    expect(commit).toHaveBeenCalledTimes(1);
+    act(() => {
+      vi.advanceTimersByTime(LIVE_MS);
+    });
+    expect(commit.mock.calls).toEqual([[40], [50]]);
+    // Home Assistant's state is still catching up (an older level): the knob stays under the finger.
+    rerender(shown({value: 41}));
+    expect((input as HTMLInputElement).value).toBe('50');
+    finger.to(62);
+    finger.up(62);
+    // The finger lifted before the next slot: the exact level goes at once, and nothing older follows it.
+    expect(commit.mock.calls).toEqual([[40], [50], [62]]);
+    act(() => {
+      vi.advanceTimersByTime(LIVE_MS * 3);
+    });
+    expect(commit).toHaveBeenCalledTimes(3);
+  });
+
+  it('a level already sent is not sent again on release', () => {
+    const commit = vi.fn();
+    render(<Slider variant="player" live label="Lydstyrke" value={30} format={v => `${String(v)} %`}
+      onCommit={commit} />);
+    const finger = drag(thumbOf(screen.getByRole('slider', {name: 'Lydstyrke'})));
+    finger.to(55);
+    finger.up(55);
+    expect(commit.mock.calls).toEqual([[55]]);
+  });
+
+  it('a level that is not live is sent once, when the finger lifts', () => {
+    const commit = vi.fn();
+    render(<Slider variant="kit" label="Lysstyrke" value={30} format={v => `${String(v)} %`} onCommit={commit} />);
+    const finger = drag(thumbOf(screen.getByRole('slider', {name: 'Lysstyrke'})));
+    finger.to(40);
+    act(() => {
+      vi.advanceTimersByTime(LIVE_MS * 2);
+    });
+    finger.to(70);
+    expect(commit).not.toHaveBeenCalled();
+    finger.up(70);
+    expect(commit.mock.calls).toEqual([[70]]);
+  });
+});

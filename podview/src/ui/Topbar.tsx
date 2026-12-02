@@ -4,9 +4,8 @@
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
 import {useLayoutEffect, useRef} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx} from './tv';
@@ -148,7 +147,7 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
   const surface = classes.filter(name => SURFACE.test(name)).join(' ');
   const text = classes.filter(name => !SURFACE.test(name)).join(' ');
   return (
-    <AriaButton ref={key} id="open-history" className={cx(pressable, 'group/svar relative flex h-12 items-center gap-3',
+    <TapButton ref={key} id="open-history" className={cx(pressable, 'group/svar relative flex h-12 items-center gap-3',
       'rounded-3xl pr-[22px] pl-4', text)}
       aria-label={ariaLabel} aria-current={current ? 'page' : false} data-opens="answers" data-svar-state={state}
       onPress={onPress}>
@@ -170,7 +169,7 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
         <i className="absolute -top-0.5 -right-0.5 block size-3.5 rounded-full bg-pv-live
           shadow-[0_0_0_3px_var(--color-pv-bg)]" aria-hidden="true" />
       ) : null}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -233,7 +232,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
             // The whole left side is one back key (arrow and title): as wide as the player column under the right
             // side (372), the bar's full height less 8, so it is never a small target.
             <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
-              <AriaButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
+              <TapButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
                 'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
                 onPress={back.onPress}>
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
@@ -246,15 +245,15 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                       tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
                   </AnimatePresence>
                 </span>
-              </AriaButton>
+              </TapButton>
             </Leaving>
           ) : (
             <Leaving key="rest" centred {...side} className="flex shrink-0">
-              <AriaButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
+              <TapButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
                 'shadow-pv-key')} aria-label="Gå til Ro" data-navigation="rest" onPress={onRest}>
                 <Glyph name="moon" size={24} />
                 <span className="text-lg font-semibold">Ro</span>
-              </AriaButton>
+              </TapButton>
             </Leaving>
           )}
         </AnimatePresence>
@@ -273,17 +272,17 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
           <AnimatePresence initial={false}>
             {alert ? (
               <motion.span key="alert" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
-                <AriaButton className={cx(KEY, 'h-11 gap-1.5 rounded-[22px] bg-pv-danger-tint pr-3 pl-2',
+                <TapButton className={cx(KEY, 'h-11 gap-1.5 rounded-[22px] bg-pv-danger-tint pr-3 pl-2',
                   'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
                   aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
                   <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
                     font-extrabold text-white">!</span>
                   <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
-                </AriaButton>
+                </TapButton>
               </motion.span>
             ) : timer ? (
               <motion.span key="timer" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
-                <AriaButton className={cx(KEY, 'h-11 gap-2 rounded-[22px] bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
+                <TapButton className={cx(KEY, 'h-11 gap-2 rounded-[22px] bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
                   aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
                   <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
@@ -293,7 +292,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                         ring.toFixed(1)} />
                   </svg>
                   <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
-                </AriaButton>
+                </TapButton>
               </motion.span>
             ) : null}
           </AnimatePresence>
@@ -303,12 +302,12 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
         </div>
         <div className="flex min-w-0 justify-end">
           {onClock ? (
-            <AriaButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
+            <TapButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
               'leading-[1.1] whitespace-nowrap')}
               aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
               <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
               <span className="text-[15px] text-pv-ink-3">{date}</span>
-            </AriaButton>
+            </TapButton>
           ) : (
             <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
               <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
@@ -344,9 +343,9 @@ function TopbarWeather({weather, onPress}: {
   );
   if (!onPress) return <div className="flex items-center gap-2" data-topbar="weather">{content}</div>;
   return (
-    <AriaButton className={cx(pressable, '-m-2 flex items-center gap-2 rounded-pv-s p-2')} data-topbar="weather"
+    <TapButton className={cx(pressable, '-m-2 flex items-center gap-2 rounded-pv-s p-2')} data-topbar="weather"
       data-opens="weather" aria-label={`Vejr: ${weather.temperature}, ${weather.condition}`} onPress={onPress}>
       {content}
-    </AriaButton>
+    </TapButton>
   );
 }

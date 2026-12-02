@@ -7,16 +7,15 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import type {ReactNode, Ref} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {MotionList, MotionRow} from './MotionList';
-import {Button, pressable} from './Button';
+import {RollingText} from './ActionTile';
+import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {NoticeSlot} from './Notice';
 import type {ShownNotice} from './Notice';
-import {tapOnly} from './tap';
 import {cx, tv} from './tv';
 
 // ---- Status hero -------------------------------------------------------------------------------------------------
@@ -142,18 +141,46 @@ export function HeroBig({value, unit = ' %', tone = 'ink'}: {value: string; unit
   );
 }
 
-/** A-Tesla's metrics at the hero's foot: the value in mono, its name quiet beside it. */
-export function HeroMetrics({items}: {items: readonly {value: string; label: string}[]}) {
+/** One metric at the hero's foot: `rolling` rolls a changed value in (A-Tesla's access words, »Låst« → »Låser op…»);
+ *  `alert` puts the amber dot before a value that asks for something (unlocked, the trunk open). */
+export interface HeroMetric {
+  value: string;
+  label: string;
+  rolling?: boolean;
+  alert?: boolean;
+}
+
+/** A-Tesla's metrics at the hero's foot: the value in mono, its name quiet beside it. `stacked` puts them one under
+ *  the other (two fit the 56 of the keys beside them), so the hero's keys keep their room whatever the words. */
+export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetric[]; stacked?: boolean}) {
   if (!items.length) return null;
   return (
-    <dl className="m-0 flex gap-7">
+    <dl className={cx('m-0 flex min-w-0', stacked ? 'flex-col gap-0.5' : 'gap-7')}>
       {items.map(item => (
-        <div key={item.label} className="flex items-baseline gap-2">
-          <dd className="m-0 font-pv-mono text-[22px] font-medium tracking-[-0.04em] whitespace-nowrap">{item.value}</dd>
-          <dt className="order-1 text-[15px] text-pv-ink-3">{item.label}</dt>
+        <div key={item.label} className="flex min-w-0 items-baseline gap-2" data-metric={item.label}>
+          <dd className={cx('m-0 flex items-baseline gap-2 font-pv-mono text-[22px] font-medium',
+            'tracking-[-0.04em] whitespace-nowrap', stacked && 'leading-[26px]')}>
+            {item.alert ? (
+              <i className="block size-2.5 flex-none self-center rounded-full bg-pv-warning" data-alert=""
+                aria-hidden="true" />
+            ) : null}
+            {item.rolling ? <RollingText text={item.value} /> : item.value}
+          </dd>
+          <dt className="order-1 text-[15px] whitespace-nowrap text-pv-ink-3">{item.label}</dt>
         </div>
       ))}
     </dl>
+  );
+}
+
+/** A domain hero's foot (A-Robot, A-Tesla): what it says at the left (`lead`: the progress, the metrics) and its
+ *  keys at the right (`actions`, 12 apart, the primary last). One row, centred on the keys' line. */
+export function HeroFooter({lead, actions}: {lead?: ReactNode; actions?: ReactNode}) {
+  return (
+    <div className="flex items-center gap-3" data-hero-footer="">
+      <div className="flex min-w-0 flex-1 items-center">{lead}</div>
+      {actions ? <div className="flex shrink-0 items-center gap-3">{actions}</div> : null}
+    </div>
   );
 }
 
@@ -189,7 +216,7 @@ export interface MoreKeyProps {
 export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere'}: MoreKeyProps) {
   const reduced = useReducedMotion() ?? false;
   return (
-    <AriaButton onPress={tapOnly(onPress)} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
+    <TapButton onPress={onPress} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
       className={cx(pressable, 'inline-flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
         'text-pv-ink data-[pressed]:brightness-[.92]',
         size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]'
@@ -200,7 +227,7 @@ export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere
         transition={reduced ? {duration: 0} : {type: 'tween', duration: 0.24, ease: 'easeOut'}}>
         <Glyph name="chevronDown" size={18} stroke={2.2} />
       </motion.span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -254,12 +281,12 @@ export function ActionDrawer({id, groups, isOpen}: {id: string; groups: readonly
                 <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
                 <div className="flex flex-wrap gap-2">
                   {group.actions.map(action => (
-                    <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
+                    <TapButton key={action.id} onPress={action.onPress} data-action-id={action.id}
                       isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
                       className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
                       {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
                       {action.label}
-                    </AriaButton>
+                    </TapButton>
                   ))}
                 </div>
               </div>
@@ -313,10 +340,10 @@ export interface StickyLineProps {
   /** The domain's tint. */
   surface: 'robot' | 'tesla' | 'recipe';
   /** The status dot's colour (the domain's dot, red on a fault, grey when unknown). */
-  dot: 'robot' | 'danger' | 'grey' | 'ok' | 'recipe';
+  dot: 'robot' | 'danger' | 'grey' | 'ok' | 'amber' | 'recipe';
   title: string;
   sub?: string;
-  /** The hero's primary action, as K-Btn 44. */
+  /** The hero's primary action, as K-Btn 44 (Tesla: its two keys). */
   primary?: ReactNode;
   /** »Mere ▾« and what it opens (an ActionMenu, placed under the line by the caller). */
   more?: ReactNode;
@@ -325,7 +352,7 @@ export interface StickyLineProps {
 }
 
 const DOTS = {robot: 'bg-pv-robot-dot', danger: 'bg-pv-danger', grey: 'bg-pv-grey', ok: 'bg-pv-ok',
-  recipe: 'bg-pv-recipe-ring'} as const;
+  amber: 'bg-pv-warning', recipe: 'bg-pv-recipe-ring'} as const;
 const SURFACES = {robot: 'bg-pv-robot', tesla: 'bg-pv-tesla', recipe: 'bg-pv-recipe'} as const;
 
 /** Robot-Sticky: a 72-px line under the topbar (radius 0 above, 20 below) that slides down over 240 ms when the hero
@@ -384,12 +411,12 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   );
   if (isStatic) return <span {...data} className={look}>{content}</span>;
   return (
-    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
-      {...(onPress ? {onPress: tapOnly(onPress)} : {})}
+    <TapButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
+      {...(onPress ? {onPress} : {})}
       className={cx(pressable, look, 'data-[pressed]:brightness-[.92]',
         isLocked && isSelected && 'data-[disabled]:opacity-100')}>
       {content}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -476,8 +503,8 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
   const text = value === null ? '—' : format(value);
   return (
     <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
-      <AriaButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
-        onPress={tapOnly(onDecrement)}>−</AriaButton>
+      <TapButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
+        onPress={onDecrement}>−</TapButton>
       {/* The value as text, announced; the rolling numbers draw it (their own text is a pseudo-element, so while
           one leaves and the next comes the value still reads once). */}
       <span aria-live="polite" className="sr-only">{text}</span>
@@ -487,8 +514,8 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
         isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
       </span>
-      <AriaButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}
-        onPress={tapOnly(onIncrement)}>+</AriaButton>
+      <TapButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}
+        onPress={onIncrement}>+</TapButton>
     </div>
   );
 }

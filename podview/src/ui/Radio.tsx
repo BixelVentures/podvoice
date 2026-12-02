@@ -6,10 +6,8 @@
 // into the station's colour (500 ms). The first pick animates: the logo pops in (500 ms, a slight overshoot) and the
 // needle grows from the scale; nothing animates on first paint, and reduced motion keeps only fades.
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
-import {pressable} from './Button';
-import {tapOnly} from './tap';
+import {pressable, TapButton} from './Button';
 import {cx} from './tv';
 
 // The canvas's tint recipe: the station colour mixed toward the paper surface (#F7F6F3).
@@ -143,7 +141,7 @@ export interface StationTileProps {
 /** One station on the canvas's grid: the 56-px logo and the name; the chosen one is ringed in its colour. */
 export function StationTile({name, logo, colour, selected, disabled = false, label, onPress, id}: StationTileProps) {
   return (
-    <AriaButton
+    <TapButton
       className={cx(pressable, 'flex min-w-0 flex-col items-start gap-2 rounded-pv-widget bg-pv-surface p-4',
         'text-left font-pv text-pv-ink data-[pressed]:scale-[.97] data-[pressed]:brightness-[.92]',
         'data-[disabled]:opacity-45 transition-[box-shadow] duration-300')}
@@ -151,11 +149,11 @@ export function StationTile({name, logo, colour, selected, disabled = false, lab
       aria-pressed={selected}
       aria-label={label}
       isDisabled={disabled}
-      onPress={tapOnly(onPress)}
+      onPress={onPress}
       {...(id ? {'data-station': id} : {})}
     >
       <img src={logo} alt="" draggable={false} className={cx('size-14 rounded-2xl', disabled && 'grayscale')} />
       <span className="text-[17px] leading-[normal] font-extrabold">{name}</span>
-    </AriaButton>
+    </TapButton>
   );
 }

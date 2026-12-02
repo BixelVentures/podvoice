@@ -5,13 +5,10 @@
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
 import {useId} from 'react';
 import type {ComponentPropsWithoutRef, ReactNode} from 'react';
-import {
-  Button as AriaButton, SwitchButton, SwitchField, ToggleButton as AriaToggleButton,
-  ToggleButtonGroup as AriaToggleButtonGroup,
-} from 'react-aria-components';
+import {SwitchButton, SwitchField, ToggleButtonGroup as AriaToggleButtonGroup} from 'react-aria-components';
 import type {Key} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton, TapToggle} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {SwitchMark} from './Switch';
@@ -38,6 +35,8 @@ interface SegmentBase<K extends Key> {
    *  out (the only row: the full width). */
   slots?: number;
   isDisabled?: boolean;
+  /** Asked for and on its way (a choice the device confirms before the pill moves): the chosen pill pulses. */
+  isPending?: boolean;
   className?: string;
   [data: `data-${string}`]: string | undefined;
 }
@@ -67,8 +66,8 @@ const segmentItem = tv({
 
 /** One choice among a few, as a radiogroup: arrow keys move, the dark pill glides to the new choice (quick spring).
  *  Every Segment follows the one width rule (`slots`): equal segments, options/slots of the width, left-aligned. */
-export function Segment<K extends Key>({options, value, onChange, size = 44, slots, isDisabled, className,
-  ...rest}: SegmentProps<K>) {
+export function Segment<K extends Key>({options, value, onChange, size = 44, slots, isDisabled, isPending = false,
+  className, ...rest}: SegmentProps<K>) {
   const reduced = useReducedMotion() ?? false;
   const of = Math.max(options.length, slots ?? 0);
   return (
@@ -84,23 +83,25 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
           if (next !== undefined && next !== value) onChange(next as K);
         })}
         data-slots={`${String(options.length)}/${String(of)}`}
+        data-pending={isPending ? 'true' : undefined}
         style={{width: segmentWidth(options.length, of)}}
         className={cx('flex max-w-full gap-1 rounded-pv-pill bg-pv-line p-1', className)}
       >
         {options.map(option => (
-          <AriaToggleButton key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
+          <TapToggle key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
             className={segmentItem({size})}>
             {({isSelected}) => (
               <>
                 {isSelected ? (
                   <motion.span layoutId="segment" aria-hidden="true"
-                    className="absolute inset-0 -z-1 rounded-[inherit] bg-pv-ink"
+                    className={cx('absolute inset-0 -z-1 rounded-[inherit] bg-pv-ink',
+                      isPending && 'animate-pv-pulse motion-reduce:animate-none')}
                     transition={reduced ? {duration: 0} : TRANSITION.quick} />
                 ) : null}
                 <span className="truncate">{option.label}</span>
               </>
             )}
-          </AriaToggleButton>
+          </TapToggle>
         ))}
       </AriaToggleButtonGroup>
     </LayoutGroup>
@@ -135,11 +136,11 @@ export interface IconKeyProps {
 /** A round 44 key with one glyph (a sheet's »Luk«, a list's menu). It names itself. */
 export function IconKey({icon, onPress, className, ...props}: IconKeyProps) {
   return (
-    <AriaButton {...props} {...(onPress ? {onPress: tapOnly(onPress)} : {})}
+    <TapButton {...props} {...(onPress ? {onPress} : {})}
       className={cx(pressable, 'inline-flex size-11 shrink-0 items-center justify-center rounded-pv-pill',
         'bg-pv-surface-2 text-pv-ink data-[pressed]:brightness-[.92]', className)}>
       <Glyph name={icon} size={20} stroke={icon === 'close' ? 2.2 : 1.8} />
-    </AriaButton>
+    </TapButton>
   );
 }
 

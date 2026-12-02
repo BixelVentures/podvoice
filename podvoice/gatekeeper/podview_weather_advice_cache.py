@@ -16,7 +16,8 @@ THE RULES (each one is proven in tests/unit/test_podview_weather_advice_cache.py
    event loop), so a restart reads the texts and makes nothing again. At most MAX_ENTRIES entries; entries
    older than KEEP_S (24 h) are dropped.
 6. Stale-while-revalidate: while a new text is made, after a failed one or past the cap, the answer carries
-   the place's last text from the last LAST_TEXT_S (12 h), so the panel never blanks it. Without any text
+   the place's last text from TODAY (Copenhagen day), so the panel never blanks it. A text from an earlier
+   day is never carried (owner 2 Dec: yesterday's note stood when Vejr opened); the panel then waits. Without any text
    the panel shows its plain forecast line in the same slot.
 7. A text holds until its day part ends (validUntil); then rule 3 asks for the next one.
 """
@@ -38,7 +39,6 @@ _LOG = logging.getLogger(__name__)
 MAX_CALLS_PER_DAY = 12
 MAX_ENTRIES = 16
 KEEP_S = 24 * 3600
-LAST_TEXT_S = 12 * 3600
 TEMPERATURE_STEP_C = 3.0
 WIND_WARNING_MS = 15.0
 AHEAD_S = 6 * 3600
@@ -248,10 +248,10 @@ class WeatherAdviceCache:
         return None
 
     def last(self, place: str) -> dict | None:
-        """Rule 6: the place's last text from the last 12 hours, for while a new one is made."""
-        now = self.clock()
+        """Rule 6: the place's last text from today, for while a new one is made."""
+        today = day_part(self.clock())[0]
         for entry in reversed(self.entries):
-            if entry["place"] == place and now - entry["created"] < LAST_TEXT_S:
+            if entry["place"] == place and entry["day"] == today:
                 return entry
         return None
 

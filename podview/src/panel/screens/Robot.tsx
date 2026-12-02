@@ -27,8 +27,8 @@ import {
 import type {RobotAction, RobotRow} from '../../lib/ha/robot';
 import type {useLink} from '../../lib/ha/transport';
 import {
-  ActionDrawer, ActionMenu, Button, Dialog, Fresh, freshText, Hero, HeroArcs, MoreKey, ProgressCells, Segment,
-  StatusHero, StickyLine,
+  ActionDrawer, ActionMenu, Button, Dialog, Fresh, freshText, Hero, HeroArcs, HeroFooter, MoreKey, ProgressCells,
+  Segment, StatusHero, StickyLine,
 } from '../../ui';
 import type {HeroTitleTone, MenuGroup, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
@@ -238,16 +238,19 @@ function RobotView({row, vacuum, robots, link}: {
         eyebrow={model.eyebrow} corner={model.fresh ? <Fresh text={model.fresh} /> : null}
         title={model.title} titleTone={model.titleTone} sub={model.sub} notice={notice}
         footer={(
-          <div className="flex flex-row-reverse items-center justify-start gap-3">
-            {primaryKey(56)}
-            {groups.length ? <MoreKey isExpanded={moreOpen} controls="robot-more" onPress={() => {
-              setMoreOpen(open => !open);
-            }} /> : null}
-            {model.progress !== null ? (
-              <div className="ml-3"><ProgressCells percent={model.progress}
-                label={`${model.progress.toLocaleString('da-DK', {maximumFractionDigits: 1})} %`} /></div>
+          <HeroFooter
+            lead={model.progress !== null ? (
+              <ProgressCells percent={model.progress}
+                label={`${model.progress.toLocaleString('da-DK', {maximumFractionDigits: 1})} %`} />
             ) : null}
-          </div>
+            actions={(
+              <>
+                {groups.length ? <MoreKey isExpanded={moreOpen} controls="robot-more" onPress={() => {
+                  setMoreOpen(open => !open);
+                }} /> : null}
+                {primaryKey(56)}
+              </>
+            )} />
         )} />
       <ActionDrawer id="robot-more" groups={groups} isOpen={moreOpen && groups.length > 0} />
       {cleaning ? (

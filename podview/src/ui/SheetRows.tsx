@@ -4,9 +4,8 @@
 // `SheetRow` is an action row (aria-pressed marks the chosen one).
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {DUR, TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {Chip, Choices} from './Choices';
 import type {ChoicesProps} from './Choices';
 import {Glyph} from './glyphs';
@@ -130,7 +129,7 @@ export interface SheetRowProps {
 export function SheetRow({icon = 'speaker', name, detail, status, chosen = false, pending = false, done = false,
   isDisabled = false, onPress, label, ...data}: SheetRowProps) {
   return (
-    <AriaButton {...data}
+    <TapButton {...data}
       className={cx(pressable, 'flex items-center bg-pv-surface-2 font-pv text-pv-ink', ROW,
         'aria-pressed:bg-pv-dark aria-pressed:text-pv-on-dark')}
       aria-pressed={chosen}
@@ -138,6 +137,6 @@ export function SheetRow({icon = 'speaker', name, detail, status, chosen = false
       isDisabled={isDisabled}
       onPress={onPress}>
       <Copy icon={icon} name={name} detail={detail} pending={pending} done={done} {...(status ? {status} : {})} />
-    </AriaButton>
+    </TapButton>
   );
 }

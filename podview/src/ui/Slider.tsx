@@ -1,8 +1,11 @@
-// A level (volume, brightness) on React Aria Components' Slider. It follows the finger locally and sends once when
-// the gesture ends (onChangeEnd, also when the gesture is cancelled); a change without a gesture (assistive
-// technology setting the value) sends at once. So a draft never outlives its gesture; while no gesture runs the
-// slider shows `value` (the wish, else what Home Assistant reports). `null` is a level HA does not report.
-import {useContext, useLayoutEffect, useRef, useState} from 'react';
+// A level (volume, brightness) on React Aria Components' Slider. The knob follows the finger locally. A `live` level
+// (the player's volume: owner, 2 Dec, »like iOS, AirPlay and Spotify«) also acts while the finger moves: the newest
+// level is sent at most every LIVE_MS during the drag (one still waiting is replaced, never queued) and the exact
+// level when the finger lifts. Any other level is sent once, when the gesture ends (onChangeEnd, also when the gesture
+// is cancelled). A change without a gesture (assistive technology setting the value) sends at once. So a draft never
+// outlives its gesture; while no gesture runs the slider shows `value` (the wish, else what Home Assistant reports).
+// `null` is a level HA does not report.
+import {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {RefObject} from 'react';
 import {
   Label, Slider as AriaSlider, SliderOutput, SliderStateContext, SliderThumb, SliderTrack,
@@ -19,6 +22,8 @@ export interface SliderProps {
   isDisabled?: boolean;
   format: (value: number) => string;
   onCommit: (value: number) => void;
+  /** The level acts while the finger moves (sent at most every LIVE_MS during a drag, and exactly on release). */
+  live?: boolean;
   className?: string;
   /** `player`: A-Player's volume (no visible label or value; a 4-px rail, an 18-px knob ringed in the surface).
    * `kit`: Kit-Kontroller's slider (an 8-px track in the domain's `tone`, a white 28 knob, the level in mono). */
@@ -50,6 +55,70 @@ function DragProbe({draggingRef}: {draggingRef: Dragging}) {
   return null;
 }
 
+// At most one live send per this many ms while a drag runs.
+export const LIVE_MS = 200;
+
+// The slider's one sending rule (both looks): the draft the knob shows during a gesture, and what is sent when.
+function useLevel(onCommit: (value: number) => void, live: boolean) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const draggingRef: Dragging = useRef(null);
+  const commitRef = useRef(onCommit);
+  useLayoutEffect(() => {
+    commitRef.current = onCommit;
+  });
+  // The gesture's last sent level and when (a level already sent is not sent again as the gesture ends).
+  const gestureRef = useRef(false);
+  const sentRef = useRef<{value: number; at: number} | null>(null);
+  const waitingRef = useRef<{value: number; timer: ReturnType<typeof setTimeout>} | null>(null);
+  useEffect(() => () => {
+    if (waitingRef.current) clearTimeout(waitingRef.current.timer);
+  }, []);
+  const stopWaiting = () => {
+    if (waitingRef.current) clearTimeout(waitingRef.current.timer);
+    waitingRef.current = null;
+  };
+  const send = (value: number) => {
+    stopWaiting();
+    sentRef.current = {value, at: performance.now()};
+    commitRef.current(value);
+  };
+  const onChange = (next: number) => {
+    if (draggingRef.current?.() === false) {
+      setDraft(null);
+      send(next);
+      return;
+    }
+    if (!gestureRef.current) {
+      gestureRef.current = true;
+      sentRef.current = null;
+    }
+    setDraft(next);
+    if (!live) return;
+    const wait = sentRef.current ? sentRef.current.at + LIVE_MS - performance.now() : 0;
+    if (wait <= 0) {
+      send(next);
+      return;
+    }
+    if (waitingRef.current) {
+      waitingRef.current.value = next;
+      return;
+    }
+    const waiting = {value: next, timer: setTimeout(() => {
+      if (waitingRef.current === waiting) send(waiting.value);
+    }, wait)};
+    waitingRef.current = waiting;
+  };
+  const onChangeEnd = (next: number) => {
+    stopWaiting();
+    setDraft(null);
+    const sent = sentRef.current;
+    gestureRef.current = false;
+    sentRef.current = null;
+    if (sent?.value !== next) commitRef.current(next);
+  };
+  return {draft, draggingRef, onChange, onChangeEnd};
+}
+
 type PlainProps = Omit<SliderProps, 'tone' | 'showLabel' | 'compact'>;
 type KitProps = Omit<SliderProps, 'variant'>;
 
@@ -61,11 +130,10 @@ export function Slider({variant, tone, showLabel, compact, ...props}: SliderProp
   return <PlainSlider {...props} {...(variant ? {variant} : {})} />;
 }
 
-function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, format, onCommit, className,
-  variant = 'default', ...data}: PlainProps) {
+function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, format, onCommit, live = false,
+  className, variant = 'default', ...data}: PlainProps) {
   const player = variant === 'player';
-  const [draft, setDraft] = useState<number | null>(null);
-  const draggingRef: Dragging = useRef(null);
+  const {draft, draggingRef, onChange, onChangeEnd} = useLevel(onCommit, live);
   const known = value !== null || draft !== null;
   const shown = draft ?? value ?? min;
   return (
@@ -78,16 +146,8 @@ function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, form
       value={shown}
       isDisabled={isDisabled}
       data-known={known ? 'true' : 'false'}
-      onChange={next => {
-        if (draggingRef.current?.() === false) {
-          setDraft(null);
-          onCommit(next);
-        } else setDraft(next);
-      }}
-      onChangeEnd={next => {
-        setDraft(null);
-        onCommit(next);
-      }}
+      onChange={onChange}
+      onChangeEnd={onChangeEnd}
     >
       <DragProbe draggingRef={draggingRef} />
       <Label className={player ? 'sr-only' : 'min-w-0 truncate font-medium text-pv-ink-2'}>{label}</Label>
@@ -140,13 +200,11 @@ function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, form
 // Kit-Kontroller's slider. A drag moves the knob 1:1 with the finger; a change from outside (HA's state, a scene, the
 // room's switch) glides the knob and the fill there on the quick spring (in place with reduced motion). RAC's own
 // thumb is the invisible hit and focus target; the drawn knob follows one motion value.
-function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format, onCommit, className,
-  tone = 'ink', showLabel = false, compact = false, ...data}: KitProps) {
-  const [draft, setDraft] = useState<number | null>(null);
-  const draggingRef: Dragging = useRef(null);
+function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format, onCommit, live = false,
+  className, tone = 'ink', showLabel = false, compact = false, ...data}: KitProps) {
   // A change without a gesture (a key) is sent at once; React Aria ends it with onChangeEnd for the same value,
-  // which must not send it twice.
-  const sentRef = useRef<number | null>(null);
+  // which does not send it twice (useLevel).
+  const {draft, draggingRef, onChange, onChangeEnd} = useLevel(onCommit, live);
   const reduced = useReducedMotion() ?? false;
   const known = value !== null || draft !== null;
   const shown = draft ?? value ?? min;
@@ -176,19 +234,8 @@ function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format
       value={shown}
       isDisabled={isDisabled}
       data-known={known ? 'true' : 'false'}
-      onChange={next => {
-        if (draggingRef.current?.() === false) {
-          setDraft(null);
-          sentRef.current = next;
-          onCommit(next);
-        } else setDraft(next);
-      }}
-      onChangeEnd={next => {
-        setDraft(null);
-        const sent = sentRef.current;
-        sentRef.current = null;
-        if (sent !== next) onCommit(next);
-      }}
+      onChange={onChange}
+      onChangeEnd={onChangeEnd}
     >
       <DragProbe draggingRef={draggingRef} />
       <Label className={showLabel ? 'w-24 shrink-0 text-[17px] leading-6 font-semibold text-pv-ink' : 'sr-only'}>

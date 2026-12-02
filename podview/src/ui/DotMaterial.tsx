@@ -389,14 +389,18 @@ const HERO_FILL: Record<CarTone, string> = {
  * A-Tesla's hero car (540×168, scaled from its bottom right): the body is the battery, filled from the left to the
  * level; charging, the filled dots flow (and only then); while the climate heats, the cabin glows orange and pulses.
  */
-export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale = 1, className}: {
-  level: number; tone: CarTone; warm?: boolean; scale?: number; className?: string;
+export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale = 1, clearFoot = false, className}: {
+  level: number; tone: CarTone; warm?: boolean; scale?: number;
+  /** The hero's foot holds its keys (HeroFooter, 56 high): the car rides above them, so no key sits on a wheel. */
+  clearFoot?: boolean;
+  className?: string;
 }) {
   const fill = Math.max(0, Math.min(1, level));
   const empty = tone === 'unknown' ? 'fill-pv-ink/8' : tone === 'parked' ? 'fill-pv-ink/10' : 'fill-pv-ink/12';
   return (
-    <div className={cx('pointer-events-none absolute right-5 bottom-4 h-[168px] w-[540px] origin-bottom-right',
-      className)} style={scale === 1 ? undefined : {scale: String(scale)}} aria-hidden="true">
+    <div className={cx('pointer-events-none absolute right-5 h-[168px] w-[540px] origin-bottom-right',
+      clearFoot ? 'bottom-24' : 'bottom-4', className)} style={scale === 1 ? undefined : {scale: String(scale)}}
+      aria-hidden="true">
       <svg width={540} height={168} viewBox="0 0 540 168" className="block overflow-visible">
         {HERO_CAR.map(dot => {
           const on = (dot.gx - 30) / 958 <= fill;
