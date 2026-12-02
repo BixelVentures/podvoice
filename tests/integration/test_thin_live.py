@@ -8,7 +8,7 @@ import pytest
 from fakes.fake_attention import FakeAttention
 from fakes.fake_brain import FakeBrainSession
 from fakes.fake_voicepe import FakeVoicePELink
-from unit.test_openai_live import SDK, call, created, terminal
+from unit.test_openai_live import SDK, call, created, delegated, terminal
 
 from gatekeeper.heartbeat import Heartbeat
 from gatekeeper.live_audio import LiveAudioError, LiveAudioStreams
@@ -742,6 +742,51 @@ async def test_change_during_target_preparation_prevents_side_effect(interrupt):
         release.set()
         await asyncio.sleep(0.02)
         assert effects == []
+    finally:
+        release.set()
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("end_ms", "executes"), [(1400, True), (1600, False)])
+async def test_late_transcript_of_the_delegated_request_does_not_cancel_its_start(end_ms, executes):
+    """Green 2 Dec: »spil Taylor Swift« was transcribed while its own START was in
+    flight; the guard counted that late transcript as new input and cancelled the
+    start (owner_replaced), while radio, two calls later, worked. Audio that ended
+    before the delegation's timeline offset was already heard; later audio still stops.
+    """
+    session, sdk, _, tools, _ = build()
+    entered, release = asyncio.Event(), asyncio.Event()
+    effects = []
+
+    async def prepare_then_send(name, args, *, execution_guard, **kwargs):
+        entered.set()
+        await release.wait()
+        if not execution_guard():
+            return {"ok": False, "error_kind": "stale_execution"}
+        effects.append(name)
+        return {"ok": True}
+
+    tools.dispatch = prepare_then_send
+    await session.start()
+    try:
+        await session.wake()
+        await emit(sdk, delegated("d1", 1500), created(), call(arguments="{}"), terminal())
+        await asyncio.wait_for(entered.wait(), 1)
+        await emit(
+            sdk,
+            {
+                "type": "session.input_transcript.delta",
+                "delta": "spil Taylor Swift",
+                "start_ms": 600,
+                "end_ms": end_ms,
+            },
+        )
+        await until(lambda: session._last_user_utterance == "spil Taylor Swift")
+        release.set()
+        await until(lambda: sdk.response.create.await_count == 1)
+        assert effects == (["status"] if executes else [])
+        assert session._live_input_revision == (0 if executes else 1)
     finally:
         release.set()
         await session.aclose()
