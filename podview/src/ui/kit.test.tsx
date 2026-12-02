@@ -161,17 +161,17 @@ describe('the kit', () => {
     expect(press).toHaveBeenCalledTimes(1);
   });
 
-  it('Kit-SvarKnap: the Svar key\'s seven states, each with its own label; unread adds the red dot', async () => {
+  it('Kit-SvarKnap: the Svar key\'s seven states, each with its own label; only »stum« has a dot (red)', async () => {
     const svar = vi.fn();
     const labels: Record<string, string> = {hvile: 'Svar', lytter: 'Lytter…', taenker: 'Tænker…', svarer: 'Svarer…',
-      ulaest: 'Svar', fejl: 'Svar kom ikke',
-      offline: 'Forbinder til Home Assistant …'};
+      fejl: 'Svar kom ikke', stum: 'Svar', offline: 'Forbinder til Home Assistant …'};
     for (const [state, label] of Object.entries(labels)) {
       const {unmount} = render(<Topbar heading="Hjem" onRest={() => undefined} svar={{onPress: svar, current: false}}
         svarState={state as keyof typeof SVAR_PILL} clock="14.30" date="Man. 9. nov." />);
       const key = screen.getByRole('button', {name: /^Se tidligere svar/});
       expect([key.dataset.svarState, key.textContent]).toEqual([state, label]);
-      expect(!!key.querySelector('i.bg-pv-live')).toBe(state === 'ulaest');
+      expect(key.querySelector('[data-svar-dot]')?.classList.contains('bg-pv-danger') ?? false).toBe(state === 'stum');
+      expect(key.querySelectorAll('[data-svar-dot]')).toHaveLength(state === 'stum' ? 1 : 0);
       await userEvent.click(key);
       unmount();
     }

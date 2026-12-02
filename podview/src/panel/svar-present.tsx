@@ -1,13 +1,12 @@
 // A voice answer on the wall (the old wall page's LiveAnswerView present-answer and answer-auto-return.js):
 // - A new live answer (GPT-Live's current turn, lib/ha/answers.ts) opens Svar by itself over whatever is shown, Ro and
 //   the night screen too (Ro gives way), once nobody has touched the wall for PRESENT_QUIET_MS. The answers already
-//   there when the page starts never open it. While a dialog or sheet is open, or the page is hidden, it does not open
-//   (the Svar key's red dot says a new answer is there); a finger that keeps touching gets PRESENT_WAIT_MS before the
-//   answer gives up and waits on the key. Already on Svar, the card itself shows it (Answers.tsx).
-// - Svar then goes back by itself AUTO_RETURN_MS after the conversation is over (the add-on's voice phase at rest, no
-//   visual answer being built): to Ro if it was shown over Ro (at night the night screen), else to the screen under it.
-//   A touch on the wall keeps Svar until the user leaves it; Ro then comes on its own clock (Rest.tsx), never held back
-//   by Svar. A Svar the user opened never goes back by itself.
+//   there when the page starts never open it. While the wall is busy (a dialog or sheet, a hidden page, a finger on
+//   it) the answer waits and opens as soon as the wall is free, while it is PRESENT_FRESH_MS fresh; older, it simply
+//   stays in »Tidligere svar«. There is no unread dot (owner 2 Dec). Already on Svar, the card shows it (Answers.tsx).
+// - Svar then always goes back by itself AUTO_RETURN_MS (20 s) after the conversation is over (the add-on's voice
+//   phase at rest, no visual answer being built): to Ro if it was shown over Ro (at night the night screen), else to
+//   the screen under it. A touch only restarts the 20 s (owner 2 Dec). A Svar the user opened never goes back by itself.
 import {useEffect, useRef, useState} from 'react';
 import {create} from 'zustand';
 import {useAnswers} from '../lib/ha/answers';
@@ -19,9 +18,10 @@ import {enterRest, useRest} from './Rest';
 import {useAnswerRoom, VOICE_PHASE_ENTITY} from './screens/Answers';
 import {voicePhase} from './screens/svar-model';
 
-export const AUTO_RETURN_MS = 30_000;
+export const AUTO_RETURN_MS = 20_000;
 export const PRESENT_QUIET_MS = 1_000;
-export const PRESENT_WAIT_MS = 10_000;
+// A held-back answer opens when the wall is free, while it is this fresh (owner 2 Dec: no unread dot).
+export const PRESENT_FRESH_MS = 120_000;
 // The answers remembered as seen (the old page's CANCELLED_LIMIT): the set never grows for the life of the wall.
 export const SEEN_LIMIT = 32;
 
@@ -36,7 +36,7 @@ export interface SvarPresented {
   at: number;
 }
 
-/** The answer the wall opened Svar for, until a touch, leaving Svar or its own return ends it. */
+/** The answer the wall opened Svar for, until leaving Svar or its own return ends it (a touch restarts the 20 s). */
 export const useSvarPresented = create<{shown: SvarPresented | null}>(() => ({shown: null}));
 
 const TALKING = new Set(['listening', 'thinking', 'answering', 'followup']);
@@ -58,7 +58,7 @@ function present(answer: string) {
   const shown = useSvarPresented.getState().shown;
   rest.stir();
   if (!rest.active && currentScreen(nav) === 'answers') {
-    // Already on Svar: the card shows it; a conversation the wall opened goes back 30 s after this answer.
+    // Already on Svar: the card shows it; a conversation the wall opened goes back 20 s after this answer.
     if (shown) useSvarPresented.setState({shown: {...shown, answer, at: Date.now()}});
     return;
   }
@@ -72,14 +72,16 @@ function present(answer: string) {
   useSvarPresented.setState({shown: {answer, over, at: Date.now()}});
 }
 
-// A touch (finger, key, wheel) is noted for the quiet rule and ends a presentation: Svar stays until the user leaves.
+// A touch (finger, key, wheel) is noted for the quiet rule and restarts a presentation's countdown.
 function useTouches() {
   useEffect(() => {
     const touched = (event: Event) => {
       touch.at = Date.now();
       const id = (event as {pointerId?: unknown}).pointerId;
       if (event.type === 'pointerdown' && typeof id === 'number') touch.down.add(id);
-      if (useSvarPresented.getState().shown) useSvarPresented.setState({shown: null});
+      // A touch restarts the presentation's countdown (owner 2 Dec): Svar always goes back by itself.
+      const shown = useSvarPresented.getState().shown;
+      if (shown) useSvarPresented.setState({shown: {...shown, at: Date.now()}});
     };
     const lifted = (event: Event) => {
       const id = (event as {pointerId?: unknown}).pointerId;
@@ -126,19 +128,21 @@ export function SvarPresenter() {
   const data = read.data?.ok ? read.data : null;
   useTouches();
   const [fresh, setFresh] = useNewAnswer(data?.answers ?? null, data?.live ?? NONE);
-  // Opened once the wall is quiet; given up behind a dialog, on a hidden page or after PRESENT_WAIT_MS of touches.
+  // Opened once the wall is free and quiet, while the answer is PRESENT_FRESH_MS fresh.
   useEffect(() => {
     if (!fresh) return;
     let handle = 0;
     const attempt = () => {
       const now = Date.now();
-      if (document.visibilityState === 'hidden' || modalOpen() || now - fresh.since > PRESENT_WAIT_MS) {
+      // Too old to open now (the wall was busy the whole time): it waits in »Tidligere svar«, no unread dot.
+      if (now - fresh.since > PRESENT_FRESH_MS) {
         setFresh(null);
         return;
       }
       const quiet = now - touch.at;
-      if (touch.down.size > 0 || quiet < PRESENT_QUIET_MS) {
-        handle = window.setTimeout(attempt, Math.max(50, PRESENT_QUIET_MS - quiet));
+      // Busy (a dialog, a hidden page or a finger on the wall): it opens as soon as the wall is free.
+      if (document.visibilityState === 'hidden' || modalOpen() || touch.down.size > 0 || quiet < PRESENT_QUIET_MS) {
+        handle = window.setTimeout(attempt, Math.max(250, PRESENT_QUIET_MS - quiet));
         return;
       }
       setFresh(null);
@@ -157,13 +161,16 @@ export function SvarPresenter() {
   useEffect(() => {
     if (shown && (!onSvar || resting)) useSvarPresented.setState({shown: null});
   }, [shown, onSvar, resting]);
-  // Back by itself 30 s after the conversation is over (each answer of it starts the 30 s again).
+  // Back by itself 20 s after the conversation is over; each answer and each touch starts the 20 s again.
   useEffect(() => {
     if (!shown || !onSvar || resting || talking) return;
     const handle = window.setTimeout(() => {
+      // An alarm or a dialog is up, or the page is hidden: the 20 s start again (Svar always goes back).
+      if (modalOpen() || document.visibilityState === 'hidden') {
+        useSvarPresented.setState({shown: {...shown, at: Date.now()}});
+        return;
+      }
       useSvarPresented.setState({shown: null});
-      // An alarm or a dialog is up: Svar stays under it, and Ro comes on its own clock.
-      if (modalOpen() || document.visibilityState === 'hidden') return;
       useRest.getState().stir();
       if (shown.over === 'rest') enterRest();
       else useNav.getState().back();

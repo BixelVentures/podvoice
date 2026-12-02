@@ -9,11 +9,9 @@
 // PodView's own words, keeps the answers already read, and touches nothing else on the panel.
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useReducedMotion} from 'motion/react';
-import {create} from 'zustand';
 import {useAnswers} from '../../lib/ha/answers';
 import {panelEndpoints} from '../../lib/ha/timers';
 import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/transport';
-import {useShown} from '../../lib/motion/shown';
 import {svarNewLabel, svarUnseenCount} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
 import {MotionList, MotionRow, Notice, SvarCard, SvarMini, SvarStack, SvarToday} from '../../ui';
@@ -106,25 +104,12 @@ function useKnownAnswers() {
     buildingSession: data?.ok ? data.buildingSession ?? null : null};
 }
 
-// When the newest answer the user has seen on Svar was given (Kit-SvarKnap »Nyt svar ulæst«: a red dot until the
-// card is seen). The answers already there when the panel starts count as seen; an answer leaving the list never
-// makes an older one new.
-export const useSvarSeen = create<{seen: number | null}>(() => ({seen: null}));
-const newestAt = (answers: readonly Answer[]) =>
-  answers.length ? Math.max(...answers.map(answer => (Number.isFinite(answer.observedAt) ? answer.observedAt ?? 0
-    : 0))) : null;
-
-/** The Svar key's state: the add-on's voice phase for this room, and whether a newer answer is unread. */
+/** The Svar key's state: the add-on's voice phase for this room (no unread state: answers open Svar by themselves). */
 export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase} {
-  const {answers, room} = useKnownAnswers();
+  const {room} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const {connected} = useLink();
-  const newest = newestAt(answers);
-  const seen = useSvarSeen(state => state.seen);
-  useEffect(() => {
-    if (newest !== null && useSvarSeen.getState().seen === null) useSvarSeen.setState({seen: newest});
-  }, [newest]);
-  return svarPill(phase, newest !== null && seen !== null && newest > seen, connected);
+  return svarPill(phase, connected);
 }
 
 // The »↑ N nye svar« key (svar-today's): threads that were not on the list when the user last saw its top, or the
@@ -273,13 +258,6 @@ export function AnswersScreen() {
     setLastCard(card);
     setChanged(true);
   }
-  // The newest answer is seen once it is on the card while Svar is shown (the key's red dot goes).
-  const shown = useShown();
-  const newest = newestAt(answers);
-  const onCard = thread?.observedAt === newest ? newest : null;
-  useEffect(() => {
-    if (shown && onCard !== null && onCard > (useSvarSeen.getState().seen ?? -1)) useSvarSeen.setState({seen: onCard});
-  }, [shown, onCard]);
   return (
     <section id="answers-view" data-screen-body="answers" className="flex min-h-0 flex-[1_1_0px] items-start gap-6"
       aria-labelledby="answers-title">
