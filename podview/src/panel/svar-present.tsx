@@ -36,7 +36,7 @@ export interface SvarPresented {
   at: number;
 }
 
-/** The answer the wall opened Svar for, until a touch, leaving Svar or its own return ends it. */
+/** The answer the wall opened Svar for, until leaving Svar or its own return ends it (a touch restarts the 20 s). */
 export const useSvarPresented = create<{shown: SvarPresented | null}>(() => ({shown: null}));
 
 const TALKING = new Set(['listening', 'thinking', 'answering', 'followup']);
@@ -128,7 +128,7 @@ export function SvarPresenter() {
   const data = read.data?.ok ? read.data : null;
   useTouches();
   const [fresh, setFresh] = useNewAnswer(data?.answers ?? null, data?.live ?? NONE);
-  // Opened once the wall is quiet; given up behind a dialog, on a hidden page or after PRESENT_WAIT_MS of touches.
+  // Opened once the wall is free and quiet, while the answer is PRESENT_FRESH_MS fresh.
   useEffect(() => {
     if (!fresh) return;
     let handle = 0;
@@ -165,9 +165,12 @@ export function SvarPresenter() {
   useEffect(() => {
     if (!shown || !onSvar || resting || talking) return;
     const handle = window.setTimeout(() => {
+      // An alarm or a dialog is up, or the page is hidden: the 20 s start again (Svar always goes back).
+      if (modalOpen() || document.visibilityState === 'hidden') {
+        useSvarPresented.setState({shown: {...shown, at: Date.now()}});
+        return;
+      }
       useSvarPresented.setState({shown: null});
-      // An alarm or a dialog is up: Svar stays under it, and Ro comes on its own clock.
-      if (modalOpen() || document.visibilityState === 'hidden') return;
       useRest.getState().stir();
       if (shown.over === 'rest') enterRest();
       else useNav.getState().back();

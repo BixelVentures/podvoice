@@ -34,7 +34,7 @@ export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase;
   taenker: {label: 'Tænker…', phase: 'sweep', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   svarer: {label: 'Svarer…', phase: 'voice', key: 'bg-pv-dark text-pv-on-dark shadow-pv-key', dot: 'bg-pv-on-dark'},
   // The room's Voice PE is not connected (owner 2 Dec): the key rests and opens the answers; a red dot says voice
-  // can't be used now (the unread dot's place, in the danger colour).
+  // can't be used now (the key's only dot, in the danger colour).
   stum: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   fejl: {label: 'Svar kom ikke', phase: 'rest', key: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-pv-key ' +
     'inset-ring-[1.5px] inset-ring-[rgba(176,38,42,.35)]', dot: 'bg-pv-danger'},
@@ -168,9 +168,8 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
         </AnimatePresence>
       </span>
       {state === 'stum' ? (
-        <i className={cx('absolute -top-0.5 -right-0.5 block size-3.5 rounded-full',
-          'shadow-[0_0_0_3px_var(--color-pv-bg)] bg-pv-danger')}
-          aria-hidden="true" data-svar-dot={state} />
+        <i className="absolute -top-0.5 -right-0.5 block size-3.5 rounded-full bg-pv-danger
+          shadow-[0_0_0_3px_var(--color-pv-bg)]" aria-hidden="true" data-svar-dot={state} />
       ) : null}
     </TapButton>
   );
