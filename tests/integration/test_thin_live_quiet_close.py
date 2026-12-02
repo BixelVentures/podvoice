@@ -21,7 +21,7 @@ from unit.test_voicepe_activity import fixture as activity_fixture
 import gatekeeper.voicepe as voicepe_module
 from gatekeeper.openai_live import LiveAudioChunk, LiveTranscript
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 async def setup(**kwargs):

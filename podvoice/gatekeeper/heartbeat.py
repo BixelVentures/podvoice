@@ -101,6 +101,21 @@ class Heartbeat:
                 self._retired_beats.remove(task)
         self._beat_task = asyncio.ensure_future(self._beat_once(self._target))
 
+    async def pause(self, room: str) -> None:
+        """Stop beating and release the duck now with an explicit POST.
+
+        The spent lease is forgotten first, so a later close owes no second release;
+        ``start`` opens a fresh lease for the next duck. A release that never lands
+        is still bounded by the server TTL.
+        """
+        await self.stop()
+        lease = self.lease
+        self._lease = None
+        self._begin_expected = None
+        self._admitted = False
+        if lease is not None:
+            await self._att.release(room, lease=lease)
+
     @property
     def lease(self) -> dict | None:
         if self._lease is None:

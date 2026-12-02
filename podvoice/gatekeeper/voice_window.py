@@ -19,10 +19,26 @@ answer cannot extend it, and the first wait_for_user caps it at now + ``wait_cap
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from . import constants as C
-from .watchdog import normalize
+
+_FOLD = {"å": "a", "æ": "ae", "ø": "oe"}
+
+
+def normalize(text: str) -> str:
+    """Lowercase, fold Danish letters, punctuation to spaces (as the old watchdog did)."""
+    out = []
+    for ch in unicodedata.normalize("NFKD", text).lower():
+        if ch in _FOLD:
+            out.append(_FOLD[ch])
+        elif unicodedata.combining(ch):
+            continue
+        else:
+            out.append(ch if ch.isalnum() or ch.isspace() else " ")
+    return "".join(out)
+
 
 REPLY, WINDOW, HEARING, DECIDING, CLOSING = "REPLY", "WINDOW", "HEARING", "DECIDING", "CLOSING"
 ANSWER, MEDIA, QUESTION, LAST = "answer", "media", "question", "last"
@@ -101,23 +117,39 @@ class VoiceWindow:
     _closer_at: float | None = None
     _no_reduck: bool = False
     _turn_waits: int = 0
+    _suspended: float | None = None
+    _heard: bool = False  # this window re-ducked for speech
 
     # ------------------------------------------------------------------ facts
     @property
     def music_ducked(self) -> bool:
-        """REPLY and HEARING hold the duck; the window and DECIDING let music back up."""
-        return self.state in (REPLY, HEARING)
+        """REPLY and HEARING hold the duck; the window and DECIDING let music back up.
+
+        The window right after the wake word (no reply yet) keeps the music down: the
+        room just asked for attention and the request is still coming.
+        """
+        return self.state in (REPLY, HEARING) or (
+            self.state != CLOSING and self.t_end_source == "wake"
+        )
 
     @property
     def ring_bright(self) -> bool:
         return self.state == HEARING
 
-    def reply_started(self, now: float) -> None:
-        """Live answers (audio) or works (a delegation/tool): the deadline is cancelled."""
+    def reply_started(self, now: float, *, work: bool = False) -> None:
+        """Live answers (audio) or works (a delegation/tool): the deadline is cancelled.
+
+        Work alone keeps the old deadline aside: if it ends in wait_for_user (speech
+        not addressed), the window resumes from it and is never extended.
+        """
         if self.state == CLOSING:
             return
         if self.state in (HEARING, DECIDING, WINDOW) and self.t_end is not None:
             self.window_turns += 1
+        if work and self.deadline is not None:
+            self._suspended = self.deadline
+        elif not work:
+            self._suspended = None
         self.state = REPLY
         self.deadline = None
         self._heard_at = self._decide_at = None
@@ -134,6 +166,8 @@ class VoiceWindow:
         self.state = WINDOW
         self._no_reduck = False
         self._turn_waits = 0
+        self._suspended = None
+        self._heard = False
         self._heard_at = self._decide_at = None
 
     def speech(self, now: float, active: bool) -> None:
@@ -164,6 +198,7 @@ class VoiceWindow:
     def _hear(self, now: float) -> None:
         if self.state == WINDOW:
             self.reducks += 1
+            self._heard = True
         self.state = HEARING
         self._heard_at = now
         self._decide_at = None
@@ -174,14 +209,17 @@ class VoiceWindow:
             return
         self.waits += 1
         self._turn_waits += 1
-        if self.state in (HEARING, DECIDING) and self._heard_at is not None:
+        if self._heard:
             self.false_reducks += 1
+            self._heard = False
         if self._turn_waits >= 2:
             self._close("not_addressed")
             return
-        if self.deadline is not None:
-            self.deadline = min(self.deadline, now + self.knobs.wait_cap_s)
-        self.state = WINDOW if self.t_end is not None else REPLY
+        deadline = self.deadline if self.deadline is not None else self._suspended
+        self._suspended = None
+        if deadline is not None:
+            self.deadline = min(deadline, now + self.knobs.wait_cap_s)
+        self.state = WINDOW if self.deadline is not None else REPLY
         self._no_reduck = True
         self._heard_at = self._decide_at = None
 

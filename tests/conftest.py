@@ -62,3 +62,16 @@ def pytest_asyncio_loop_factories(config: pytest.Config, item: pytest.Item):
 
     virtual_time.install()
     return {"virtual_time": virtual_time.VirtualTimeEventLoop}
+
+
+@pytest.fixture
+def legacy_live_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build sessions without the follow-up window (voice_window.py, owner spec 2 Dec).
+
+    These tests prove the pre-window close (4 s native idle, LED-ack preclose, semantic
+    end on idle quiet), which remains the path for sessions built without the window.
+    The window's own rules live in test_thin_live_voice_window.py.
+    """
+    import gatekeeper.thin as thin_module
+
+    monkeypatch.setattr(thin_module, "LIVE_VOICE_WINDOW", False)
