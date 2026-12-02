@@ -410,7 +410,12 @@ LIVE_END_CONVERSATION_DECLARATION = {
         "choose silent=true while a useful answer, action receipt or error is owed.",
     )
     + " Music controls, including pause and stop, keep the conversation open after the "
-    "truthful result unless the user also explicitly asks to end the conversation.",
+    "truthful result unless the user also explicitly asks to end the conversation."
+    # Explicit closers end at once (owner spec 2 Dec); after a question they are answers.
+     + " En hel ytring som »tak«, »mange tak«, »det var det«, »jeg er færdig« eller "
+    "»farvel« er en tydelig afslutning: kald dette værktøj med det samme, uden et "
+    "nyt spørgsmål eller tilbud. Efter dit eget spørgsmål eller en afventende "
+    "bekræftelse er »ja tak« og »nej tak« et svar, ikke en afslutning.",
 }
 WAIT_FOR_USER_DECLARATION: dict[str, Any] = {
     "name": WAIT_FOR_USER_TOOL,
@@ -442,7 +447,13 @@ LIVE_WAIT_FOR_USER_DECLARATION = {
         "to end. A pure acknowledgement without a new request, question or ending intent "
         "needs no tool: let Live listen silently. Clear ending intent requires "
         "end_conversation, even when accompanied by thanks. ",
-    ),
+    )
+    # Follow-up window (owner spec 2 Dec): non-addressed speech is ignored silently
+    # and never extends the window; the application caps it after this call.
+    + " Tale, der ikke er rettet til assistenten (en sidesamtale, folk der taler "
+    "sammen, tv eller radio): kald dette værktøj og sig intet. Rettet til dig er "
+    "derimod en gentagelse inden for 5 sekunder af en ytring, du ignorerede, en "
+    "tiltale af dig ved navn, og en bydeform, der matcher en funktion, du har.",
 }
 APPROVE_ACTION_DECLARATION = {
     "name": APPROVE_ACTION_TOOL,
