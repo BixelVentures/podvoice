@@ -151,6 +151,8 @@ export function mediaCommands(store: CommandStore = appCommands) {
       store.send({
         key: playKey(entityId),
         entityId,
+        // The player shows the speaker's answer (commands.ts WishRequest.visible).
+        visible: true,
         value: wish,
         confirm: entity => (wantPlaying ? enginePlaying(entity?.state) : entity?.state === wish),
         observed: () => store.source.read(entityId),
@@ -159,13 +161,15 @@ export function mediaCommands(store: CommandStore = appCommands) {
         call: () => callService({domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId}, store.source),
       });
     },
-    // Proof is a track other than the one shown at the tap, seen once HA answered the call (commands.ts): a song that
-    // ends by itself while the call is refused or lost never reads as this skip.
+    // Proof is a track other than the one shown at the tap: the new track the player shows is the answer, also while
+    // the call is still on its way (PodConnect answers a skip only after its own admission and read, often after the
+    // track has changed). No answer in time is never told; HA's refusal is.
     skip(entityId: string, direction: 'next' | 'previous') {
       const before = trackOf(store.source.read(entityId));
       store.send({
         key: skipKey(entityId),
         entityId,
+        visible: true,
         value: direction,
         confirm: entity => trackOf(entity) !== before,
         call: () =>
@@ -186,6 +190,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
       store.send({
         key: volumeKey(entityId),
         entityId,
+        visible: true,
         value,
         confirm: entity => {
           const seen = entity?.attributes.volume_level;
@@ -203,6 +208,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
       store.send({
         key: seekKey(entityId),
         entityId,
+        visible: true,
         value: at,
         confirm: entity => {
           const seen = entity?.attributes.media_position;
@@ -221,6 +227,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
         store.send({
           key: muteKey(entityId),
           entityId,
+          visible: true,
           value: mute,
           confirm: seen => seen?.attributes.is_volume_muted === mute,
           observed: () => store.source.read(entityId),

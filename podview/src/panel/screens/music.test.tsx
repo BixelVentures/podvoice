@@ -16,7 +16,8 @@ import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
-import {nextAnchor, nextSecondIn, positionAt} from './Music';
+import {mixTone} from '../../ui/Player';
+import {HANDOVER, NEUTRAL_TONE, nextAnchor, nextSecondIn, positionAt} from './Music';
 import {QUEUE_FAILED_TEXT, QUEUE_LATER_TEXT, QUEUE_NONE_TEXT, resetQueueNames} from './music-queue';
 import {resetLastStation} from './radio-now';
 
@@ -394,7 +395,9 @@ describe('Musik on the HA panel', () => {
         media_content_id: undefined});
     });
     const article = screen.getByRole('article', {name: /^Køkkenalrum/});
-    expect(within(article).queryByText('Holocene')).toBeNull();
+    // The kitchen's own track dissolves out in place (the kit's source cross-fade: hidden and inert while it goes);
+    // Stue's paused track never comes in.
+    expect(within(article).queryByText('Holocene', {ignore: '[aria-hidden="true"] *'})).toBeNull();
     expect(within(article).queryByRole('button', {name: 'Afspil'})).toBeNull();
     expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
@@ -832,6 +835,182 @@ describe('the speaker picker’s lifecycle', () => {
       expect(useSpeakers.getState().queued).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('the player: one source, its own place, never empty in a hand-over (owner, 2 Dec)', () => {
+  beforeEach(() => {
+    resetNav();
+    resetSpeakers();
+    resetLastStation();
+    commands.store.setState({wishes: {}});
+    lastKnownPlayers.setState({models: {}});
+    fakeSpeakerRooms.speakers = [];
+  });
+  const card = () => {
+    const article = within(screen.getByRole('complementary', {name: 'Rummets musik'})).queryByRole('article');
+    if (!article) throw new Error('no player card');
+    return article;
+  };
+  const startRadio = async () => {
+    // Voice (not the wall) starts P3 in the kitchen: Speakers plays it and pushes its state.
+    await act(async () => {
+      await fake.hass.callService('podvoice', 'radio_command', {action: 'start', station_id: 'p3',
+        target_id: 'kitchen'}, undefined, false, true);
+    });
+    await waitFor(() => {
+      expect(card().textContent).toContain('Direkte radio');
+    });
+  };
+
+  it('a skip settles on the new track and never says its outcome is unknown, however late HA answers', async () => {
+    const user = userEvent.setup();
+    mount();
+    // PodConnect answers a skip only after its own admission and read: here, never within the wish's time.
+    fake.mode = 'silent';
+    await user.click(within(card()).getByRole('button', {name: 'Næste'}));
+    expect(called('media_next_track')).toHaveLength(1);
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Next song', media_artist: 'Someone',
+        media_content_id: 'spotify:track:next'});
+    });
+    expect(within(card()).getByText('Next song')).toBeTruthy();
+    // The new track is the answer: the wish ended with it, so no timeout can turn it into a notice later.
+    expect(commands.store.getState().wishes).toEqual({});
+    expect(card().textContent).not.toMatch(/Udfald ukendt|gentages ikke/);
+  });
+
+  it('a skip HA never answers ends quietly: the player shows the speaker as it is, no text', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      mount();
+      fake.mode = 'silent';
+      act(() => {
+        within(card()).getByRole('button', {name: 'Forrige'}).click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(called('media_previous_track')).toHaveLength(1);
+      expect(card().textContent).not.toMatch(/Udfald ukendt|gentages ikke/);
+      expect(commands.store.getState().wishes).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the cover opens the source\'s own place: the queue for Spotify, Radio for the radio', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(within(card()).getByRole('button', {name: /^Vis kø/}));
+    await waitFor(() => {
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('music');
+    });
+    act(() => {
+      useNav.getState().home();
+    });
+    await startRadio();
+    // The station's logo and name are the radio's cover: a press on the card opens Radio, never the queue.
+    await user.click(within(card()).getByRole('img', {name: 'P3'}));
+    await waitFor(() => {
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('radio');
+    });
+    expect(useNav.getState().stack.map(route => route.screen)).not.toContain('music');
+  });
+
+  it('the light behind the player is read from the shown artwork, the station\'s logo too', async () => {
+    const read: string[] = [];
+    const RealImage = globalThis.Image;
+    globalThis.Image = class extends RealImage {
+      override set src(value: string) {
+        read.push(value);
+      }
+    };
+    try {
+      mount();
+      await startRadio();
+      await waitFor(() => {
+        expect(read.some(src => src.endsWith('radio-p3.svg'))).toBe(true);
+      });
+    } finally {
+      globalThis.Image = RealImage;
+    }
+  });
+
+  it('a source without artwork lights the player with the kit\'s neutral', () => {
+    mount();
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {entity_picture: undefined});
+    });
+    const lights = [...card().querySelectorAll<HTMLElement>('i.blur-\\[44px\\]')];
+    expect(lights).toHaveLength(3);
+    // The neutral's own light (mixed with white as the kit mixes a cover's tone).
+    expect(lights[0]?.style.backgroundColor.replaceAll(' ', '')).toBe(mixTone(NEUTRAL_TONE, '#FFFFFF', 0.25));
+  });
+
+  it('Spotify to radio: the player keeps the music (pending) until the radio reports, never the empty player',
+    async () => {
+      HANDOVER.ms = 8000;
+      try {
+        mount();
+        const seen: string[] = [];
+        const observer = new MutationObserver(() => {
+          seen.push(card().getAttribute('data-player-state') ?? '');
+        });
+        observer.observe(screen.getByRole('complementary', {name: 'Rummets musik'}),
+          {subtree: true, attributes: true, childList: true});
+        const playing = fake.hass.states['media_player.kokkenalrum']?.attributes.media_title as string;
+        // PodConnect stops Spotify first: for a moment the speaker reports nothing.
+        act(() => {
+          fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+            media_content_id: undefined});
+        });
+        expect(card().getAttribute('data-player-state')).toBe('handover');
+        expect(card().getAttribute('aria-busy')).toBe('true');
+        expect(within(card()).getByText(playing)).toBeTruthy();
+        expect(within(card()).queryByText('Vælg musik')).toBeNull();
+        await startRadio();
+        observer.disconnect();
+        expect(seen).not.toContain('idle');
+        expect(card().getAttribute('data-player-state')).not.toBe('handover');
+      } finally {
+        HANDOVER.ms = 0;
+      }
+    });
+
+  it('a hand-over that brings nothing ends in the honest empty player after the hold', async () => {
+    HANDOVER.ms = 200;
+    try {
+      mount();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+          media_content_id: undefined});
+      });
+      expect(card().getAttribute('data-player-state')).toBe('handover');
+      await waitFor(() => {
+        expect(card().getAttribute('data-player-state')).toBe('idle');
+      });
+      expect(within(card()).getByText('Vælg musik')).toBeTruthy();
+    } finally {
+      HANDOVER.ms = 0;
+    }
+  });
+
+  it('a pause is not a hand-over: paused, then stopped, shows the empty player at once', () => {
+    HANDOVER.ms = 8000;
+    try {
+      mount();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'paused', {});
+      });
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
+          media_content_id: undefined});
+      });
+      expect(card().getAttribute('data-player-state')).toBe('idle');
+    } finally {
+      HANDOVER.ms = 0;
     }
   });
 });

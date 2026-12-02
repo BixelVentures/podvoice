@@ -179,6 +179,14 @@ function Leaving({className, ...props}: HTMLMotionProps<'div'>) {
     aria-hidden={present ? undefined : true} />;
 }
 
+// One source's content in the player's one cell: the source that leaves dissolves under the new one in the same place
+// (nothing moves), and is out of reach while it goes (no press, not read).
+function SourceLayer(props: HTMLMotionProps<'div'>) {
+  const present = useIsPresent();
+  return <motion.div {...props} className="col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col"
+    aria-hidden={present ? undefined : true} inert={!present} />;
+}
+
 // A start on its way (pending) is a small loading mark on the title's own row: no line is added, nothing moves
 // (owner, 30 Nov: »Starter afspilning« as a new line made the card pop).
 function Track({title, artist, status, pending = false}: {title: string; artist: string; status?: string;
@@ -267,173 +275,187 @@ export function Player(props: PlayerProps) {
         {pickable ? <Glyph name="chevronDown" size={12} stroke={2.4} /> : null}
       </TapButton>
 
-      {mode === 'idle' || mode === 'offline' ? (
-        <>
-          <Placeholder glyph={mode === 'idle' ? 'disc' : 'offline'} />
-          <span className="mt-4 text-[22px] font-extrabold tracking-[-0.02em]">
-            {mode === 'idle' ? 'Vælg musik' : 'Forbindelsen mangler'}
-          </span>
-          {mode === 'offline' && offline ? (
-            <span className="mt-1.5 text-[15px] text-pv-ink-3">{offline.note}</span>
-          ) : null}
-          {status ? <span className="mt-1.5 text-[15px] text-pv-ink-3">{status}</span> : null}
-          {/* A group that arrives later (its rows read while the panel was elsewhere, often during a screen change)
-              fades in, never cuts in; what is there on first paint simply is. */}
-          <AnimatePresence initial={false}>
-          {mode === 'idle' ? (idleRows ?? []).filter(group => group.rows.length).map((group, index) => (
-            <motion.div key={group.label} className={cx('flex flex-col', index ? 'mt-2.5' : 'mt-3')} role="group"
-              aria-label={group.label} initial={{opacity: 0}} animate={{opacity: 1}}
-              transition={reduce ? TRANSITION.reduced : TRANSITION.fade}>
-              <span className="text-[15px] font-semibold text-pv-ink-3">{group.label}</span>
-              <div className="mt-1.5 flex flex-col gap-1">
-                {group.rows.map(row => (
-                  <TapButton key={row.label} className={cx(pressable, 'grid h-14 grid-cols-[48px_minmax(0,1fr)]',
-                    'items-center gap-3 rounded-lg text-left data-[busy=true]:opacity-60')}
-                    aria-label={row.label} data-busy={row.busy ? 'true' : undefined} onPress={row.onPress}>
-                    <span className="size-12 overflow-hidden rounded-lg bg-pv-placeholder text-pv-grey">
-                      <RowCover src={row.cover ?? null} />
-                    </span>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-base font-bold">{row.title}</span>
-                      <span className="truncate text-[15px] text-pv-ink-3">{row.sub}</span>
-                    </span>
-                  </TapButton>
-                ))}
-              </div>
-            </motion.div>
-          )) : null}
-          </AnimatePresence>
-          <div className="mt-auto flex flex-col">
-            {mode === 'offline' && offline ? (
-              <Button variant="primaer" size={56} className="w-full" onPress={offline.onRetry}>
-                {offline.retryLabel}
-              </Button>
-            ) : (
-              <Button variant="primaer" size={56} className="w-full" data-opens="find"
-                {...(onFindMusic ? {onPress: onFindMusic} : {})}>Find musik</Button>
-            )}
-          </div>
-        </>
-      ) : null}
+      {/* A new source cross-fades in place (owner, 2 Dec): both contents share one cell, the old dissolving under the
+          new, so nothing cuts and nothing moves; a new track in the same source only swaps its cover (coverSwap). */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
+        <AnimatePresence initial={false}>
+          <SourceLayer key={mode} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+            transition={fadeIn}>
+            {mode === 'idle' || mode === 'offline' ? (
+              <>
+                <Placeholder glyph={mode === 'idle' ? 'disc' : 'offline'} />
+                <span className="mt-4 text-[22px] font-extrabold tracking-[-0.02em]">
+                  {mode === 'idle' ? 'Vælg musik' : 'Forbindelsen mangler'}
+                </span>
+                {mode === 'offline' && offline ? (
+                  <span className="mt-1.5 text-[15px] text-pv-ink-3">{offline.note}</span>
+                ) : null}
+                {status ? <span className="mt-1.5 text-[15px] text-pv-ink-3">{status}</span> : null}
+                {/* A group that arrives later (its rows read while the panel was elsewhere, often during a screen
+                    change) fades in, never cuts in; what is there on first paint simply is. */}
+                <AnimatePresence initial={false}>
+                {mode === 'idle' ? (idleRows ?? []).filter(group => group.rows.length).map((group, index) => (
+                  <motion.div key={group.label} className={cx('flex flex-col', index ? 'mt-2.5' : 'mt-3')} role="group"
+                    aria-label={group.label} initial={{opacity: 0}} animate={{opacity: 1}}
+                    transition={reduce ? TRANSITION.reduced : TRANSITION.fade}>
+                    <span className="text-[15px] font-semibold text-pv-ink-3">{group.label}</span>
+                    <div className="mt-1.5 flex flex-col gap-1">
+                      {group.rows.map(row => (
+                        <TapButton key={row.label} className={cx(pressable, 'grid h-14 grid-cols-[48px_minmax(0,1fr)]',
+                          'items-center gap-3 rounded-lg text-left data-[busy=true]:opacity-60')}
+                          aria-label={row.label} data-busy={row.busy ? 'true' : undefined} onPress={row.onPress}>
+                          <span className="size-12 overflow-hidden rounded-lg bg-pv-placeholder text-pv-grey">
+                            <RowCover src={row.cover ?? null} />
+                          </span>
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate text-base font-bold">{row.title}</span>
+                            <span className="truncate text-[15px] text-pv-ink-3">{row.sub}</span>
+                          </span>
+                        </TapButton>
+                      ))}
+                    </div>
+                  </motion.div>
+                )) : null}
+                </AnimatePresence>
+                <div className="mt-auto flex flex-col">
+                  {mode === 'offline' && offline ? (
+                    <Button variant="primaer" size={56} className="w-full" onPress={offline.onRetry}>
+                      {offline.retryLabel}
+                    </Button>
+                  ) : (
+                    <Button variant="primaer" size={56} className="w-full" data-opens="find"
+                      {...(onFindMusic ? {onPress: onFindMusic} : {})}>Find musik</Button>
+                  )}
+                </div>
+              </>
+            ) : null}
 
-      {mode === 'other' ? (
-        <>
-          <div className="mt-5 size-[196px] self-center overflow-hidden rounded-pv-s bg-pv-placeholder opacity-55
-            grayscale-[.6]" role="img" aria-label="Deres cover">
-            <RowCover src={cover ?? null} size={64} />
-          </div>
-          <Track title={title} artist={artist} />
-          <div className="mt-[22px] flex h-11 items-center gap-2 self-start rounded-pv-pill bg-pv-placeholder px-4
-            text-[15px] font-semibold text-pv-ink-2">
-            <Glyph name="lock" size={18} />
-            Bruges af en anden
-          </div>
-          <div className="mt-auto mb-2 flex flex-col">
-            <Button variant="primaer" size={56} icon="disc" className="w-full" data-opens="find"
-              {...(onFindMusic ? {onPress: onFindMusic} : {})}>Vælg musik</Button>
-          </div>
-        </>
-      ) : null}
+            {mode === 'other' ? (
+              <>
+                <div className="mt-5 size-[196px] self-center overflow-hidden rounded-pv-s bg-pv-placeholder opacity-55
+                  grayscale-[.6]" role="img" aria-label="Deres cover">
+                  <RowCover src={cover ?? null} size={64} />
+                </div>
+                <Track title={title} artist={artist} />
+                <div className="mt-[22px] flex h-11 items-center gap-2 self-start rounded-pv-pill bg-pv-placeholder px-4
+                  text-[15px] font-semibold text-pv-ink-2">
+                  <Glyph name="lock" size={18} />
+                  Bruges af en anden
+                </div>
+                <div className="mt-auto mb-2 flex flex-col">
+                  <Button variant="primaer" size={56} icon="disc" className="w-full" data-opens="find"
+                    {...(onFindMusic ? {onPress: onFindMusic} : {})}>Vælg musik</Button>
+                </div>
+              </>
+            ) : null}
 
-      {mode === 'radio' && radio ? (
-        <>
-          {radio.logo ? (
-            <img className="relative mt-5 size-[252px] self-center rounded-pv-widget data-[loaded]:shadow-pv-lift"
-              src={radio.logo} alt={radio.station} ref={markLoaded} onLoad={event => {
-                event.currentTarget.dataset.loaded = '';
-              }} />
-          ) : (
-            <div className="mt-5 flex size-[252px] items-center justify-center self-center rounded-pv-widget
-              bg-pv-radio text-pv-ink" aria-hidden="true"><Glyph name="radio" size={88} stroke={1.3} /></div>
-          )}
-          <Track title={radio.station} artist={radio.line} />
-          <div className="relative mt-[22px] flex h-11 items-center justify-center gap-2.5">
-            <i className={cx('block size-2.5 rounded-full', radio.live === 'stoppet' ? 'bg-pv-grey'
-              : radio.live === 'forbinder' ? 'bg-pv-starting' : 'bg-pv-live',
-            radio.live !== 'stoppet' && 'animate-pv-pending motion-reduce:animate-none')} />
-            <span className="text-[15px] font-semibold tracking-[.12em] text-pv-ink-2 uppercase">
-              {radio.live === 'forbinder' ? 'Forbinder' : radio.live === 'stoppet' ? 'Stoppet' : 'Direkte'}
-            </span>
-          </div>
-          <div className="relative mt-3.5 flex justify-center">
-            <TapButton className={PLAY} aria-label={playing ? 'Stop' : 'Afspil'} isDisabled={disabled || !onToggle}
-              data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
-              <Mark name={playing ? 'stop' : 'play'} />
-            </TapButton>
-          </div>
-          <div className="mt-auto mb-2">{volume ? <Volume volume={volume} /> : null}</div>
-        </>
-      ) : null}
-
-      {mode === 'mine' ? (
-        <>
-          {/* Paused, the cover steps back a little (canvas .95) on the smooth spring; playing, it is full size. */}
-          <motion.div className="mt-5 shrink-0 self-center" initial={false} animate={{scale: playing ? 1 : 0.95}}
-            transition={reduce ? TRANSITION.reduced : TRANSITION.smooth}>
-          <TapButton
-              // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
-              className={cx(pressable, 'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
-                'size-[252px]', art.src && 'shadow-pv-lift')}
-              aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
-              data-opens="music"
-              {...(onCover ? {onPress: onCover} : {})}
-            >
-              <AnimatePresence initial={false}>
-                {art.src ? (
-                  <motion.img key={art.src} {...coverSwap} className="absolute inset-0 size-full object-cover"
-                    src={art.src} alt="" decoding="async" draggable={false} onError={art.onError} />
+            {mode === 'radio' && radio ? (
+              <>
+                {radio.logo ? (
+                  <img className="relative mt-5 size-[252px] self-center rounded-pv-widget data-[loaded]:shadow-pv-lift"
+                    src={radio.logo} alt={radio.station} ref={markLoaded} onLoad={event => {
+                      event.currentTarget.dataset.loaded = '';
+                    }} />
                 ) : (
-                  <motion.span key="none" {...coverSwap} className="flex size-full">
-                    <CoverPlaceholder size={88} />
-                  </motion.span>
+                  <div className="mt-5 flex size-[252px] items-center justify-center self-center rounded-pv-widget
+                    bg-pv-radio text-pv-ink" aria-hidden="true"><Glyph name="radio" size={88} stroke={1.3} /></div>
                 )}
-              </AnimatePresence>
-            </TapButton>
-          </motion.div>
-          <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
-          <div className="mt-[22px] flex flex-col gap-2.5"
-            style={{visibility: progress ? 'visible' : 'hidden'}}>
-            {seek && progress ? (
-              // The 44-px hit area around the 4-px rail, without moving the layout.
-              <Slider className="-my-5" variant="player" label="Tidslinje" value={Math.round(seek.value)} min={0}
-                max={Math.max(1, Math.round(seek.max))} isDisabled={seek.disabled}
-                format={value => `${String(Math.floor(value / 60))}:${String(value % 60).padStart(2, '0')}`}
-                onCommit={seek.onCommit} />
-            ) : (
-              <div className="relative h-1 rounded-xs bg-pv-ink/14" role="img"
-                aria-label={progress ? `Spillet ${progress.position} af ${progress.duration}` : 'Ingen tid'}>
-                <div className="absolute inset-y-0 left-0 rounded-xs bg-pv-ink"
-                  style={{width: `${String((progress?.fraction ?? 0) * 100)}%`}} />
-                <div className="absolute -top-[7px] size-[18px] rounded-full bg-pv-ink"
-                  style={{left: `calc(${String((progress?.fraction ?? 0) * 100)}% - 9px)`}} />
-              </div>
-            )}
-            {/* Fixed line heights (the web font's own, 21 and 19): the column keeps its layout from the first frame, before
-                the font has loaded (owner, 30 Nov: »vertikal hop«). */}
-            <div className="flex justify-between text-[15px] leading-[19px] font-medium text-pv-ink-3 tabular-nums">
-              <span>{progress?.position ?? '0:00'}</span>
-              <span>{progress?.duration ?? '0:00'}</span>
-            </div>
-          </div>
-          <div className="mt-3.5 flex items-center justify-between px-3" role="group" aria-label="Afspilning">
-            <TapButton className={ROUND} aria-label="Forrige" isDisabled={disabled || !onPrevious}
-              {...(onPrevious ? {onPress: onPrevious} : {})}>
-              <Glyph name="prev" size={28} />
-            </TapButton>
-            <TapButton className={PLAY} aria-label={playing ? 'Pause' : 'Afspil'} isDisabled={disabled || !onToggle}
-              data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
-              <Mark name={playing ? 'pause' : 'play'} />
-            </TapButton>
-            <TapButton className={ROUND} aria-label="Næste" isDisabled={disabled || !onNext}
-              {...(onNext ? {onPress: onNext} : {})}>
-              <Glyph name="next" size={28} />
-            </TapButton>
-          </div>
-          <div className="mt-auto mb-2 flex flex-col gap-3">
-            {volume ? <Volume volume={volume} /> : null}
-          </div>
-        </>
-      ) : null}
+                <Track title={radio.station} artist={radio.line} />
+                <div className="relative mt-[22px] flex h-11 items-center justify-center gap-2.5">
+                  <i className={cx('block size-2.5 rounded-full', radio.live === 'stoppet' ? 'bg-pv-grey'
+                    : radio.live === 'forbinder' ? 'bg-pv-starting' : 'bg-pv-live',
+                  radio.live !== 'stoppet' && 'animate-pv-pending motion-reduce:animate-none')} />
+                  <span className="text-[15px] font-semibold tracking-[.12em] text-pv-ink-2 uppercase">
+                    {radio.live === 'forbinder' ? 'Forbinder' : radio.live === 'stoppet' ? 'Stoppet' : 'Direkte'}
+                  </span>
+                </div>
+                <div className="relative mt-3.5 flex justify-center">
+                  <TapButton className={PLAY} aria-label={playing ? 'Stop' : 'Afspil'}
+                    isDisabled={disabled || !onToggle}
+                    data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
+                    <Mark name={playing ? 'stop' : 'play'} />
+                  </TapButton>
+                </div>
+                <div className="mt-auto mb-2">{volume ? <Volume volume={volume} /> : null}</div>
+              </>
+            ) : null}
+
+            {mode === 'mine' ? (
+              <>
+                {/* Paused, the cover steps back a little (canvas .95) on the smooth spring; playing, it is full
+                    size. */}
+                <motion.div className="mt-5 shrink-0 self-center" initial={false} animate={{scale: playing ? 1 : 0.95}}
+                  transition={reduce ? TRANSITION.reduced : TRANSITION.smooth}>
+                <TapButton
+                    // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
+                    className={cx(pressable,
+                      'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
+                      'size-[252px]', art.src && 'shadow-pv-lift')}
+                    aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
+                    data-opens="music"
+                    {...(onCover ? {onPress: onCover} : {})}
+                  >
+                    <AnimatePresence initial={false}>
+                      {art.src ? (
+                        <motion.img key={art.src} {...coverSwap} className="absolute inset-0 size-full object-cover"
+                          src={art.src} alt="" decoding="async" draggable={false} onError={art.onError} />
+                      ) : (
+                        <motion.span key="none" {...coverSwap} className="flex size-full">
+                          <CoverPlaceholder size={88} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                  </TapButton>
+                </motion.div>
+                <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
+                <div className="mt-[22px] flex flex-col gap-2.5"
+                  style={{visibility: progress ? 'visible' : 'hidden'}}>
+                  {seek && progress ? (
+                    // The 44-px hit area around the 4-px rail, without moving the layout.
+                    <Slider className="-my-5" variant="player" label="Tidslinje" value={Math.round(seek.value)} min={0}
+                      max={Math.max(1, Math.round(seek.max))} isDisabled={seek.disabled}
+                      format={value => `${String(Math.floor(value / 60))}:${String(value % 60).padStart(2, '0')}`}
+                      onCommit={seek.onCommit} />
+                  ) : (
+                    <div className="relative h-1 rounded-xs bg-pv-ink/14" role="img"
+                      aria-label={progress ? `Spillet ${progress.position} af ${progress.duration}` : 'Ingen tid'}>
+                      <div className="absolute inset-y-0 left-0 rounded-xs bg-pv-ink"
+                        style={{width: `${String((progress?.fraction ?? 0) * 100)}%`}} />
+                      <div className="absolute -top-[7px] size-[18px] rounded-full bg-pv-ink"
+                        style={{left: `calc(${String((progress?.fraction ?? 0) * 100)}% - 9px)`}} />
+                    </div>
+                  )}
+                  {/* Fixed line heights (the web font's own, 21 and 19): the column keeps its layout from the first
+                      frame, before the font has loaded (owner, 30 Nov: »vertikal hop«). */}
+                  <div className={cx('flex justify-between text-[15px] leading-[19px] font-medium text-pv-ink-3',
+                    'tabular-nums')}>
+                    <span>{progress?.position ?? '0:00'}</span>
+                    <span>{progress?.duration ?? '0:00'}</span>
+                  </div>
+                </div>
+                <div className="mt-3.5 flex items-center justify-between px-3" role="group" aria-label="Afspilning">
+                  <TapButton className={ROUND} aria-label="Forrige" isDisabled={disabled || !onPrevious}
+                    {...(onPrevious ? {onPress: onPrevious} : {})}>
+                    <Glyph name="prev" size={28} />
+                  </TapButton>
+                  <TapButton className={PLAY} aria-label={playing ? 'Pause' : 'Afspil'}
+                    isDisabled={disabled || !onToggle}
+                    data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
+                    <Mark name={playing ? 'pause' : 'play'} />
+                  </TapButton>
+                  <TapButton className={ROUND} aria-label="Næste" isDisabled={disabled || !onNext}
+                    {...(onNext ? {onPress: onNext} : {})}>
+                    <Glyph name="next" size={28} />
+                  </TapButton>
+                </div>
+                <div className="mt-auto mb-2 flex flex-col gap-3">
+                  {volume ? <Volume volume={volume} /> : null}
+                </div>
+              </>
+            ) : null}
+          </SourceLayer>
+        </AnimatePresence>
+      </div>
       {notice ? <div className="absolute inset-x-6 bottom-[84px] text-center text-[15px] text-pv-ink-2">{notice}</div>
         : null}
     </article>

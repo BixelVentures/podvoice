@@ -1,6 +1,7 @@
 // The room's music player: a PodConnect media_player in the room (HA area). Status is the speaker's own state as HA
 // reports it; play/pause, next, previous, volume and mute are media_player.* on that entity. A tap shows its wish at
-// once and never locks the controls; the speaker's next state confirms it, else the outcome is shown as unknown.
+// once and never locks the controls; the speaker's state is the answer (commands.ts `visible`): only HA's refusal is
+// told, never an unknown outcome.
 // While HA briefly has no state for the player (a restart, a resync) the last known track stays, marked as such.
 // Another Spotify login playing in the room is shown, never controlled (the add-on's rule).
 // Afspiller (design canvas Musik-Koe): the room's queue in the column, the player beside it. The room key on the
@@ -37,6 +38,9 @@ import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, usePickerContext, use
 import {radio as radio_} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
+
+// The kit's neutral (--color-pv-grey): the light behind a player whose source has no artwork.
+export const NEUTRAL_TONE = '#8C8A85';
 
 export const STATE_LABEL: Record<PlayState, string> = {
   playing: 'Spiller',
@@ -321,11 +325,11 @@ function transportProps(entityId: string, c: ReturnType<typeof useControls>, liv
 // keys and options: one cache, one call for both), and only while it is shown. Without AI picks (the add-on is
 // down or has no AI, as on HA Green) the suggestion row is left out; »Hør igen« and Find musik stand. A tap starts it
 // where the next start goes (Afspil på), as on Find musik, and the last tap wins; the AI never plays by itself.
-function useIdleRows(destination: string | null): {label: string; rows: IdleRow[]}[] {
+function useIdleRows(destination: string | null, shown: boolean): {label: string; rows: IdleRow[]}[] {
   const {weather} = useCatalog();
   const now = useNow();
-  const recent = useLibraryShelf(SHELVES[1]);
-  const picks = usePicks(true, weather[0] ?? null);
+  const recent = useLibraryShelf(SHELVES[1], shown);
+  const picks = usePicks(shown, weather[0] ?? null);
   const start = useStore(commands.store, state => state.wishes[START_KEY]);
   const starting = start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
   const shelf = picks.data?.shelves.find(item => item.id === 'ai_daypart')
@@ -341,12 +345,6 @@ function useIdleRows(destination: string | null): {label: string; rows: IdleRow[
       ? item.byline ?? '' : 'Spotify-playliste')) ?? []},
     {label: 'Hør igen', rows: (recent.data?.items ?? []).slice(0, 2).map(item => row(item, item.byline ?? ''))},
   ];
-}
-
-// The empty player with its own rows: a component of its own, so the rows are read only while it is shown.
-function IdlePlayer({destination, ...props}: PlayerProps & {destination: string | null}) {
-  const idleRows = useIdleRows(destination);
-  return <Player {...props} idleRows={idleRows} />;
 }
 
 // The radio plays on this speaker (Speakers says so, the stop not yet asked).
@@ -387,9 +385,20 @@ export function RoomPlayer() {
   // The tapped cover stays through the hand-over (the same art, no second picture fading in).
   const cover = handoverCover(handover, entity, model?.artwork ?? null);
   const awayCover = handoverCover(handover, elsewhereEntity, away.model?.artwork ?? null);
-  const tone = useCoverTone(pendingStart ? pendingStart.artwork : (model?.title ? cover : awayCover) ?? null);
   // The radio as Speakers reports it (radio-now.ts): the station's name and logo, starting or live, and its stop.
   const radioNow = useRadioNow();
+  // Radio plays here (the speaker says so), or a start is on its way to this speaker. After a stop the station that
+  // played here stays in the player (Stoppet) while nothing else plays here.
+  const idleHere = !isActive(entity) && !lastKnown;
+  const radio = entity?.attributes.podconnect_source === 'radio' ||
+    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
+    (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
+  // One rule for every source (owner, 2 Dec): the light behind the player is the colour of the artwork it shows (the
+  // tapped item's cover, the track's cover, the station's logo); a source without artwork has the kit's neutral.
+  const artwork = pendingStart ? pendingStart.artwork : radio ? radioNow.station?.logo ?? null
+    : model?.title ? cover : awayCover;
+  const coverTone = useCoverTone(artwork);
+  const tone = artwork ? coverTone : NEUTRAL_TONE;
   // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
@@ -429,7 +438,7 @@ export function RoomPlayer() {
   if ((!room || !current) && !roomsKnown) {
     return (
       <>
-        <Player mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
+        <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
           aria-busy="true" data-player-state="connecting" status="Forbinder…" />
         {sheet}
       </>
@@ -438,7 +447,8 @@ export function RoomPlayer() {
   if (!room || !current) {
     return (
       <>
-        <Player mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Ingen højttaler i rummet" {...failed}
+        <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Ingen højttaler i rummet"
+          {...failed}
           status="Ingen højttaler i rummet." />
         {sheet}
       </>
@@ -450,7 +460,8 @@ export function RoomPlayer() {
     const where = pendingRoom ?? target.model?.name ?? pendingStart.to;
     return (
       <>
-        <Player mode="mine" picker={{...picker, label: where, 'aria-label': `Højttaler: ${where} · Vælg højttaler`}}
+        <ShownPlayer mode="mine"
+          picker={{...picker, label: where, 'aria-label': `Højttaler: ${where} · Vælg højttaler`}}
           // Its name keeps the room first, as every player state does (the room never leaves the player).
           aria-label={`${where}: ${pendingStart.title} · Starter afspilning`} aria-busy="true"
           data-player-state="starting"
@@ -471,7 +482,7 @@ export function RoomPlayer() {
   if (!model) {
     return (
       <>
-        <Player mode="offline" picker={picker} aria-label={`${current}: Ikke tilgængelig`}
+        <ShownPlayer mode="offline" picker={picker} aria-label={`${current}: Ikke tilgængelig`}
           offline={{note: 'Højttaleren svarer ikke lige nu.', retryLabel: 'Prøv igen',
             onRetry: () => {
               transport.resync();
@@ -485,18 +496,12 @@ export function RoomPlayer() {
   // Never »Sidst kendt« (G7 ruling): the speaker's last report stays shown and the line says what is true now.
   const status = lastKnown ? 'Ikke tilgængelig lige nu' : other ? OTHER_ACCOUNT
     : STATE_LABEL[model.state];
-  // Radio plays here (the speaker says so), or a start is on its way to this speaker.
-  const idleHere = !isActive(entity) && !lastKnown;
-  // After a stop the station that played here stays in the player (Stoppet) while nothing else plays here.
-  const radio = entity?.attributes.podconnect_source === 'radio' ||
-    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
-    (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
   // The family's music plays on another speaker and nothing plays here: that speaker's playback, as it plays.
   if (idleHere && !radio && elsewhereId && away.model) {
     const awayLive = !away.lastKnown && away.model.available;
     return (
       <>
-        <Player
+        <ShownPlayer
           mode="mine"
           picker={{...picker, label: elsewhereRoom, 'aria-label': `Højttaler: ${elsewhereRoom} · Vælg højttaler`}}
           aria-label={`${away.model.name}: ${STATE_LABEL[away.model.state]}`}
@@ -541,8 +546,9 @@ export function RoomPlayer() {
         radio_.start(station.id, destination);
       } : null,
     } : {}),
+    // The cover opens the source's own place: Spotify's queue (Afspiller), the radio's stations (Radio).
     onCover: () => {
-      push('music');
+      push(mode === 'radio' ? 'radio' : 'music');
     },
     onFindMusic: findMusic,
     radio: {station: station?.name ?? model.title, logo: station?.logo ?? null, line: 'Direkte radio',
@@ -551,10 +557,51 @@ export function RoomPlayer() {
   };
   return (
     <>
-      {mode === 'idle' ? <IdlePlayer {...shown} {...dom} destination={next ?? current} /> : <Player {...shown} {...dom} />}
+      <ShownPlayer {...shown} {...dom} entityId={current} destination={next ?? current} />
       {sheet}
     </>
   );
+}
+
+// The one player every state of RoomPlayer renders (one element, so a change of source or state is a change in place:
+// the kit cross-fades it, never a new card). The empty player with a `destination` reads its own rows, and only while
+// it is shown.
+// A source hand-over (owner, 2 Dec: voice started P3 while Spotify played, and the player went empty first): a speaker
+// that played reports nothing for a moment while the next source starts. The player keeps what played, with the
+// kit's pending look (as a tapped start), until the speaker reports the new source (the content cross-fades to it),
+// or for HANDOVER.ms; then it shows the speaker as it is. Never the empty player in between. Only what played on the
+// same speaker: a pause, another login or another speaker ends the hold at once.
+export const HANDOVER = {ms: 8000};
+interface Held {
+  entityId: string;
+  key: string;
+  shown: PlayerProps;
+}
+function ShownPlayer({entityId = null, destination, ...shown}: PlayerProps & {entityId?: string | null;
+  destination?: string | null}) {
+  const rows = shown.mode === 'idle' && destination !== undefined;
+  const idleRows = useIdleRows(destination ?? null, rows);
+  const [held, setHeld] = useState<Held | null>(null);
+  const plays = !!entityId && (shown.mode === 'mine' || shown.mode === 'radio') && shown.playing === true;
+  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.cover, shown.radio?.station]);
+  // What plays is kept while it plays (state from the previous render, as useProgress's anchor).
+  if (plays && (held?.key !== key || held.entityId !== entityId)) setHeld({entityId, key, shown});
+  else if (!plays && shown.mode !== 'idle' && held) setHeld(null);
+  const holding = HANDOVER.ms > 0 && shown.mode === 'idle' && !!entityId && held?.entityId === entityId;
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setTimeout(() => {
+      setHeld(null);
+    }, HANDOVER.ms);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [holding]);
+  if (holding) {
+    return <Player {...held.shown} aria-busy="true" data-player-state="handover" pending busy progress={null}
+      seek={null} />;
+  }
+  return <Player {...shown} {...(rows ? {idleRows} : {})} />;
 }
 
 // A music screen's column (Musik, Find musik, Radio) and its heading: the title and one line under it.
