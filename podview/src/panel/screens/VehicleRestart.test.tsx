@@ -110,7 +110,9 @@ const key = (id: 'door' | 'trunk') => {
   if (!found) throw new Error(`no ${id} key`);
   return found;
 };
-const metric = (label: string) => view().querySelector(`[data-metric="${label}"] dd`)?.textContent ?? '';
+// A key as VoiceOver says it: its name, state and action (»Døre: Låst. Lås op.«).
+const said = (id: 'door' | 'trunk') => key(id).getAttribute('aria-label') ?? '';
+const power = () => within(climateCard()).getByRole('switch');
 const disabled = (element: HTMLElement) =>
   element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
 
@@ -128,22 +130,19 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(within(hero).getByRole('heading', {name: 'Parkeret'})).toBeTruthy();
     expect(hero.textContent).toContain('28');
     expect(hero.textContent).toMatch(/Opdateret \d\d\.\d\d/);
-    // The foot: the doors' and the trunk's last known state, never the cover's »open« render, never »Ukendt«; each
-    // older than the corner's »Opdateret« line carries its own time (Proposal v2).
-    expect(metric('adgang')).toMatch(/^Låst · \d\d\.\d\d$/);
-    expect(metric('bagagerum')).toMatch(/^Lukket · \d\d\.\d\d$/);
-    expect(key('door').textContent).toBe('Lås op');
-    expect(key('trunk').textContent).toBe('Åbn bagagerum');
+    // The keys: the doors' and the trunk's last known state, never the cover's »open« render, never »Ukendt«, and
+    // no time of their own (the owner, 2 Dec v3: the corner's one »Opdateret« says how old).
+    expect(said('door')).toBe('Døre: Låst. Lås op.');
+    expect(said('trunk')).toBe('Bagagerum: Lukket. Åbn.');
     expect(disabled(key('door'))).toBe(false);
     expect(disabled(key('trunk'))).toBe(false);
     expect(view().textContent).not.toContain('Ukendt');
-    expect(view().textContent).not.toContain('Bagagerum åbent');
-    // Klima: »Fra«, and (HA not yet knowing the climate after the restart) the last known target 20,5° with −/+,
-    // the seats and »Afrim ruder«.
+    expect(view().textContent).not.toMatch(/bagagerum åbent/i);
+    // Klima: the switch off, and (HA not yet knowing the climate after the restart) the last known target 20,5°
+    // with −/+, the seats and »Afrim ruder«.
     const climate = climateCard();
-    const klima = within(climate).getByRole('radiogroup', {name: 'Til og fra'});
-    expect(within(klima).getByRole('radio', {name: 'Fra'}).getAttribute('aria-checked')).toBe('true');
-    expect(disabled(within(klima).getByRole('radio', {name: 'Til'}))).toBe(false);
+    expect((power() as HTMLInputElement).checked).toBe(false);
+    expect(disabled(power())).toBe(false);
     expect(climate.textContent).toContain('20,5°');
     expect(climate.textContent).not.toContain('—');
     expect(disabled(within(climate).getByRole('button', {name: 'Hæv temperatur'}))).toBe(false);
@@ -163,10 +162,8 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
       expect(view().textContent).not.toMatch(/Ukendt|Tændt|Klima tændt/);
       const climate = climateCard();
       expect(climate.textContent).toContain('Ikke meldt');
-      const klima = within(climate).getByRole('radiogroup', {name: 'Til og fra'});
-      expect(within(klima).getAllByRole('radio').map(radio => radio.getAttribute('aria-checked')))
-        .toEqual(['false', 'false']);
-      expect(disabled(within(klima).getByRole('radio', {name: 'Til'}))).toBe(false);
+      expect((power() as HTMLInputElement).checked).toBe(false);
+      expect(disabled(power())).toBe(false);
       // The stepper keeps the last target.
       expect(climate.textContent).toContain('22°');
       expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
@@ -193,18 +190,17 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     }, {timeout: 3000});
   });
 
-  it('only HA losing the car (its status sensor unavailable) greys the controls: solid keys, over the same values',
+  it('only HA losing the car (its status sensor unavailable) takes the keys’ actions, over the same values',
     async () => {
       mount('unavailable');
       await within(view()).findByRole('region', {name: 'Bilens status'});
       for (const id of ['door', 'trunk'] as const) {
         expect(disabled(key(id))).toBe(true);
-        // A solid grey key (never the .4 fade), its words readable.
-        expect(key(id).className).toContain('data-[disabled]:bg-pv-surface-2');
+        // The same surface over the same state, with no action to offer (never the .4 fade).
+        expect(key(id).querySelector('[data-action-key]')).toBeNull();
       }
-      expect(metric('adgang')).toMatch(/^Låst/);
-      expect(disabled(within(within(climateCard()).getByRole('radiogroup', {name: 'Til og fra'}))
-        .getByRole('radio', {name: 'Til'}))).toBe(true);
+      expect(said('door')).toBe('Døre: Låst.');
+      expect(disabled(power())).toBe(true);
     });
 
   it('driving (a gear while online): no keys, the foot says why', async () => {
@@ -216,6 +212,6 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     });
     expect(hero.querySelector('[data-car-key]')).toBeNull();
     expect(within(hero).getByText('Kan ikke betjenes mens bilen kører.')).toBeTruthy();
-    expect(metric('adgang')).toMatch(/^Låst/);
+    expect(hero.textContent).toMatch(/Ikke tilsluttet|km/);
   });
 });

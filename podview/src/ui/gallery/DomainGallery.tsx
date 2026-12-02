@@ -6,7 +6,7 @@ import {AccessGlyph, ActionRow} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
-  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow, MoreKey, OptionsCard,
+  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, MeterRow, MoreKey, OptionsCard,
   ProgressCells, SettingRow, StatusHero, Stepper, StickyLine,
 } from '../Domain';
 import type {MenuGroup} from '../Domain';
@@ -94,20 +94,25 @@ export function DomainGallery() {
         </div>
       </div>
       <div data-gallery="tesla-hero">
-        {/* Proposal v2: the foot is the access state and the two keys; the open trunk promotes »Luk bagagerum«. */}
+        {/* The redesign v3: the title is the car's state, the charge and the range under it; the foot is one key per
+            thing (the compact ActionRow: its state and its action), the lock's action the primary, the trunk's the
+            outline secondary; the lock on its way sweeps with a spinner. */}
         <StatusHero variant="tesla" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
-          sub="320 km rækkevidde · kabine 14° · mål 21°"
-          notice={{id: 'trunk', level: 'handling', title: 'Bagagerum åbent'}}
+          sub={['Ikke tilsluttet · 320 km']}
           big={<HeroBig value="64" />} art={<HeroCar level={0.64} tone="climate" warm clearFoot />}
           footer={(
             <HeroFooter
-              lead={<HeroMetrics stacked items={[{value: 'Låst', label: 'adgang', rolling: true},
-                {value: 'Åbent', label: 'bagagerum', rolling: true, alert: true}]} />}
-              actions={(
-                <>
-                  <Button variant="lys" size={56} icon="unlock">Lås op</Button>
-                  <Button variant="primaer" size={56} icon="trunk">Luk bagagerum</Button>
-                </>
+              lead={(
+                <div className="flex min-w-0 flex-1 gap-3">
+                  <div className="flex min-w-0 flex-1">
+                    <ActionRow size="compact" label="Døre" value="Låser op…" detail="Venter på bilen" tone="busy"
+                      glyph={<AccessGlyph kind="lock" open />} />
+                  </div>
+                  <div className="flex min-w-0 flex-1">
+                    <ActionRow size="compact" label="Bagagerum" value="Åbent" action="Luk" tone="calm"
+                      keyVariant="kant" glyph={<AccessGlyph kind="trunk" open />} />
+                  </div>
+                </div>
               )} />
           )} />
       </div>

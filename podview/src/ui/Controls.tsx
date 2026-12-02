@@ -154,17 +154,21 @@ export interface SwitchKeyProps {
   isDisabled?: boolean;
   /** On, but the source is not current: the track greys (K-Switch »dim«). */
   dim?: boolean;
+  /** Asked for and on its way (a switch the device confirms before the knob moves, as Segment's): the mark pulses. */
+  isPending?: boolean;
   className?: string;
   [data: `data-${string}`]: string | undefined;
 }
 
 /** K-Switch as a control of its own: the 56×34 mark in a 44+ hit area with 5 px of air (K-Kit »Kontakt«). */
-export function SwitchKey({isSelected, onChange, isDisabled = false, dim = false, className, ...props}:
-  SwitchKeyProps) {
+export function SwitchKey({isSelected, onChange, isDisabled = false, dim = false, isPending = false, className,
+  ...props}: SwitchKeyProps) {
   return (
     <SwitchField {...props} isSelected={isSelected} isDisabled={isDisabled} onChange={tapOnly(onChange)}
       className="contents">
-      <SwitchButton className={cx(pressable, 'inline-flex shrink-0 rounded-pv-pill px-1.5', className)}>
+      <SwitchButton data-pending={isPending ? 'true' : undefined} className={cx(pressable,
+        'inline-flex shrink-0 rounded-pv-pill px-1.5', isPending && 'animate-pv-pulse motion-reduce:animate-none',
+        className)}>
         <SwitchMark on={isSelected} dim={dim || isDisabled} />
       </SwitchButton>
     </SwitchField>

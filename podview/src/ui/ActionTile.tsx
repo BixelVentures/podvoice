@@ -153,7 +153,21 @@ const row = tv({
       error: {root: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
         icon: 'bg-pv-entry text-pv-danger', key: 'bg-pv-danger text-pv-on-danger'},
     },
+    // The action's key at rest: the dark primary (the default), or K-Btn's outline secondary (kant) for the
+    // surface's lesser action beside a primary one (the Tesla hero's trunk beside its lock).
+    keyVariant: {primaer: {}, kant: {}},
+    // regular: the 104 surface; compact: a 72 one (a hero's foot): the name, or the quiet line when there is one,
+    // over the state in 20/800, no line of its own under them.
+    size: {
+      regular: {},
+      compact: {root: 'min-h-[72px] grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 px-3.5 py-2.5'},
+    },
   },
+  compoundVariants: [
+    {tone: 'calm', keyVariant: 'kant',
+      class: {key: 'bg-transparent text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)]'}},
+  ],
+  defaultVariants: {keyVariant: 'primaer', size: 'regular'},
 });
 
 /** The spinner of a pending action: a quarter arc turning (stilled to a ring by reduced motion). */
@@ -168,7 +182,7 @@ export function Spinner({size = 22}: {size?: number}) {
 }
 
 export function ActionRow({label, value, detail = '', action = null, icon, glyph, tone, onPress, isDisabled,
-  ...data}: {
+  keyVariant = 'primaer', size = 'regular', ...data}: {
   label: string;
   /** The observed state (»Låst«), or the action on its way (»Låser…«). */
   value: string;
@@ -182,9 +196,14 @@ export function ActionRow({label, value, detail = '', action = null, icon, glyph
   tone: ActionTone;
   onPress?: () => void;
   isDisabled?: boolean;
+  /** The action key's look at rest: primaer (dark) or kant (outline); the feedback tones are the same for both. */
+  keyVariant?: 'primaer' | 'kant';
+  /** regular 104, or compact 72 (a hero's foot): the quiet line takes the name's place over the state. */
+  size?: 'regular' | 'compact';
   [data: `data-${string}`]: string | undefined;
 }) {
-  const slots = row({tone});
+  const slots = row({tone, keyVariant, size});
+  const compact = size === 'compact';
   const reduced = useReducedMotion() ?? false;
   const said = [`${label}: ${value}.`, detail ? `${detail}.` : '', action && tone !== 'busy' ? `${action}.` : ''];
   return (
@@ -203,16 +222,22 @@ export function ActionRow({label, value, detail = '', action = null, icon, glyph
         ) : (glyph ?? (icon ? <Glyph name={icon} size={24} stroke={1.8} /> : null))}
       </span>
       <span className="relative col-start-2 row-start-1 flex min-w-0 flex-col">
-        <span className="text-[15px] leading-5 opacity-80">{label}</span>
-        <RollingText text={value} className="text-2xl leading-[30px] font-extrabold tracking-[-0.01em]" />
+        {compact ? (
+          <RollingText text={detail || label}
+            className={cx('text-[15px] leading-5', detail ? 'font-semibold opacity-85' : 'opacity-80')} />
+        ) : <span className="text-[15px] leading-5 opacity-80">{label}</span>}
+        <RollingText text={value} className={compact ? 'text-xl leading-[26px] font-extrabold tracking-[-0.01em]'
+          : 'text-2xl leading-[30px] font-extrabold tracking-[-0.01em]'} />
       </span>
       {tone === 'busy' ? (
         <span className={slots.key({class: 'relative'})} data-action-key="pending"><Spinner /></span>
       ) : action && tone !== 'done' ? (
         <span className={slots.key({class: 'relative'})} data-action-key="">{action}</span>
       ) : null}
-      <RollingText text={detail || ' '}
-        className="relative col-start-2 col-end-4 row-start-2 text-[15px] leading-5 font-semibold opacity-85" />
+      {compact ? null : (
+        <RollingText text={detail || ' '}
+          className="relative col-start-2 col-end-4 row-start-2 text-[15px] leading-5 font-semibold opacity-85" />
+      )}
     </TapButton>
   );
 }

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   Button, ChoiceTile, Dialog, HeroCar, HeroFooter, HeroMetrics, IconKey, resetTapGuard, Segment, segmentSlots,
-  segmentWidth, Sheet, Slider, SwitchKey, ToggleCard, wasDrag,
+  segmentWidth, Sheet, Slider, StatusHero, Stepper, SwitchKey, ToggleCard, wasDrag,
 } from '.';
 
 describe('Kit-Kontroller', () => {
@@ -147,6 +147,45 @@ describe('Tesla v2 kit extensions', () => {
     expect(document.querySelector('[data-metric=adgang] [data-alert]')).toBeTruthy();
     expect(document.querySelector('[data-metric=bagagerum] [data-alert]')).toBeNull();
     expect(document.querySelector('[data-metric=adgang] dd')?.textContent).toBe('Ulåst');
+  });
+
+  it('Stepper 44 is a Segment 44\'s twin: its track, 44 keys, the words\' 16/600 and two of the card\'s slots', () => {
+    render(
+      <>
+        <Stepper size={44} slots={4} value={19.5} format={value => `${String(value).replace('.', ',')}°`}
+          decrementLabel="Sænk" incrementLabel="Hæv" onDecrement={() => undefined} onIncrement={() => undefined} />
+        <Segment aria-label="Afrim ruder" slots={4} value="off" onChange={() => undefined}
+          options={[{id: 'off', label: 'Fra'}, {id: 'on', label: 'Til'}]} />
+      </>,
+    );
+    const stepper = document.querySelector<HTMLElement>('[data-stepper-size="44"]');
+    const segment = screen.getByRole('radiogroup', {name: 'Afrim ruder'});
+    // One width rule: the same calc as the two-option segment in four slots, on the same grey track.
+    expect(stepper?.style.width).toBe(segment.style.width);
+    expect(stepper?.className).toContain('bg-pv-line');
+    expect(stepper?.className).toContain('p-1');
+    for (const key of [screen.getByRole('button', {name: 'Sænk'}), screen.getByRole('button', {name: 'Hæv'})]) {
+      expect(key.className).toContain('size-11');
+    }
+    const value = stepper?.querySelector('[aria-hidden="true"]');
+    expect(value?.className).toContain('text-base');
+    expect(value?.className).toContain('font-semibold');
+    expect(value?.className).toContain('h-11');
+    expect(screen.getByText('19,5°', {selector: '.sr-only'})).toBeTruthy();
+  });
+
+  it('SwitchKey isPending pulses the mark while the device has not shown it', () => {
+    render(<SwitchKey aria-label="Tænd klima" isSelected={false} isPending onChange={() => undefined} />);
+    const pulsing = document.querySelector('[data-pending="true"]');
+    expect(pulsing?.className).toContain('animate-pv-pulse');
+    expect(screen.getByRole<HTMLInputElement>('switch').checked).toBe(false);
+  });
+
+  it('StatusHero says Tesla\'s status lines one under the other', () => {
+    render(<StatusHero variant="tesla" surface="tesla" eyebrow="Model Y" title="Parkeret"
+      sub={['Låst · bagagerum lukket', 'Ikke tilsluttet · 320 km']} />);
+    expect([...document.querySelectorAll('[data-hero-sub]')].map(line => line.textContent)).toEqual([
+      'Låst · bagagerum lukket', 'Ikke tilsluttet · 320 km']);
   });
 
   it('HeroCar clearFoot rides above the hero foot’s keys', () => {

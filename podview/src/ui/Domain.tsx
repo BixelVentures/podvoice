@@ -16,6 +16,7 @@ import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {NoticeSlot} from './Notice';
 import type {ShownNotice} from './Notice';
+import {segmentWidth} from './Controls';
 import {cx, tv} from './tv';
 
 // ---- Status hero -------------------------------------------------------------------------------------------------
@@ -74,8 +75,9 @@ export interface StatusHeroProps {
   corner?: ReactNode;
   title: string;
   titleTone?: HeroTitleTone;
-  /** The line under the title (battery, area, time; range and cabin). */
-  sub?: string;
+  /** The line under the title (battery, area, time). Tesla: its status lines, one under the other (the access, the
+   *  charge and the range). */
+  sub?: string | readonly string[];
   /** Tesla: a key under the sub line (»Opdater« for a car that sleeps or is away). */
   action?: ReactNode;
   /** A compact K-Notice in the sub line's place (Robot) or under it (Tesla). */
@@ -95,7 +97,16 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
   action, notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
   const slots = hero({variant, size});
   const height = size === 'S' ? 221 : 458;
-  const subLine = sub ? <p className={slots.sub()}>{sub}</p> : null;
+  // One line as it always was; Tesla's lines one under the other (each a line of its own).
+  const lines = typeof sub === 'string' ? [] : (sub ?? []).filter(Boolean);
+  const subLine = typeof sub === 'string' ? (sub ? <p className={slots.sub()} data-hero-sub="">{sub}</p> : null)
+    : lines.length ? (
+      <div className="flex flex-col">
+        {lines.map((line, index) => (
+          <p key={index} className={slots.sub({class: index > 0 ? 'mt-0' : ''})} data-hero-sub="">{line}</p>
+        ))}
+      </div>
+    ) : null;
   const noticeLine = notice ? (
     <div className={cx('relative h-10', variant === 'robot' ? 'mt-1.5' : 'z-1 mt-3')}>
       <NoticeSlot compact notice={notice} />
@@ -490,6 +501,12 @@ export interface StepperProps {
   canIncrement?: boolean;
   /** Asked for and on its way: the value pulses until the device shows it. */
   isPending?: boolean;
+  /** 48 (the default: 48 keys, the value in 28 px mono) or 44: a Segment 44's twin among a card's segments, so they
+   *  line up (Tesla's Klima): its track, 44 keys, the value in the segment's 16/600 words, and two of the card's
+   *  `slots` wide (segmentWidth), as wide as a Fra/Til segment in the same rule. */
+  size?: 48 | 44;
+  /** Size 44: the card's segment slots (segmentSlots); the stepper takes two of them. */
+  slots?: number;
 }
 
 /** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions, Natskærm and Forstyr ikke's times), one
@@ -497,21 +514,26 @@ export interface StepperProps {
  *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
  *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
 export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
-  incrementLabel, canDecrement = true, canIncrement = true, isPending = false}: StepperProps) {
-  const key = cx(pressable, 'size-12 rounded-full bg-pv-surface font-pv-mono text-2xl font-medium text-pv-ink',
-    'shadow-pv-edge');
+  incrementLabel, canDecrement = true, canIncrement = true, isPending = false, size = 48, slots = 2}: StepperProps) {
+  const small = size === 44;
+  const key = cx(pressable, 'rounded-full bg-pv-surface font-pv-mono font-medium text-pv-ink shadow-pv-edge',
+    small ? 'size-11 text-xl' : 'size-12 text-2xl');
   const text = value === null ? '—' : format(value);
   return (
-    <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
+    <div className={cx('grid items-center rounded-pv-pill p-1', small
+      ? 'max-w-full grid-cols-[44px_minmax(0,1fr)_44px] gap-1 bg-pv-line'
+      : 'w-fit grid-cols-[48px_92px_48px] bg-pv-ink/6')}
+      style={small ? {width: segmentWidth(2, slots)} : undefined} data-stepper-size={String(size)}>
       <TapButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
         onPress={onDecrement}>−</TapButton>
       {/* The value as text, announced; the rolling numbers draw it (their own text is a pseudo-element, so while
           one leaves and the next comes the value still reads once). */}
       <span aria-live="polite" className="sr-only">{text}</span>
-      <span aria-hidden="true" className={cx('relative block h-9 overflow-hidden text-center',
-        'font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
-        muted ? 'text-pv-ink-3' : 'text-pv-ink',
-        isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
+      <span aria-hidden="true" className={cx('relative block overflow-hidden text-center', small
+        ? 'h-11 font-pv text-base leading-11 font-semibold'
+        : 'h-9 font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
+      muted ? 'text-pv-ink-3' : 'text-pv-ink',
+      isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
       </span>
       <TapButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}

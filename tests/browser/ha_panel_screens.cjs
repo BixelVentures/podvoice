@@ -408,30 +408,27 @@ async function compare(page, actual, expected) {
     await robot.getByRole('heading', {name: 'Rengør', exact: true}).waitFor();
     await back();
     await home();
-    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader; the redesign v2, 2 Dec).
+    // Tesla (A-Tesla, Tesla-Handling, Tesla-Lader; the redesign v3, 2 Dec).
     await panel.locator('#home-vehicle').tap();
     const car = panel.locator('[data-screen=vehicle]');
     const heroBox = car.getByRole('region', {name: 'Bilens status'});
     await heroBox.locator('[data-car-key=door]').waitFor();
-    // The hero's foot: the access state and the two keys; every word stands whole, nothing under the keys, and the
-    // car rides above them (no key on a wheel). Its words are black.
-    const foot = await heroBox.locator('[data-hero-footer]').evaluate(node => {
-      const keys = node.lastElementChild.getBoundingClientRect();
-      const cut = [...node.querySelectorAll('button, dd, dt')].filter(item => item.scrollWidth > item.clientWidth + 0.5)
-        .map(item => item.textContent);
-      const words = [...node.querySelectorAll('dl > div')].map(item => item.getBoundingClientRect().right);
-      return {cut, overlap: Math.max(...words) > keys.left + 0.5};
-    });
-    assert.deepEqual(foot.cut, [], 'the hero foot\'s words are not cut');
-    assert.equal(foot.overlap, false, 'the access state does not run under the keys');
-    const [keys, art] = await Promise.all([heroBox.locator('[data-hero-footer] > :last-child').boundingBox(),
+    // The hero's foot: one key per thing (the compact ActionRow), side by side; every word stands whole and the car
+    // rides above them (no key on a wheel). Its words are black.
+    const cutKeys = await heroBox.locator('[data-car-key]').evaluateAll(keys => keys
+      .flatMap(key => [...key.querySelectorAll('span')])
+      .filter(span => !span.children.length && span.scrollWidth > span.clientWidth + 0.5)
+      .map(span => span.textContent));
+    assert.deepEqual(cutKeys, [], 'the hero keys\' words are not cut');
+    const [keys, art] = await Promise.all([heroBox.locator('[data-hero-footer]').boundingBox(),
       heroBox.locator('svg[viewBox="0 0 540 168"]').boundingBox()]);
     assert.ok(keys.y >= art.y + art.height - 1, 'the car rides above the hero\'s keys');
     assert.equal(await heroBox.getByRole('heading').evaluate(node => getComputedStyle(node).color),
       'rgb(23, 23, 26)');
     await shoot('bil');
-    // Klima, last (the owner, 2 Dec): Fra/Til as a 56 segment; while it is on, the kit's stepper and segments of one
-    // width (the seats' four levels; Fra/Til take two of them), labels on one line, the seats' words whole.
+    // Klima (the owner, 2 Dec v3: before the events): its switch in the head; while it is on, the kit's 44 stepper
+    // and segments of one width (the seats' four levels; Fra/Til and the stepper take two of them), labels on one
+    // line, the seats' words whole.
     await page.evaluate(() => {
       window.fakeHass.patch('climate.model_y_climate', 'heat_cool');
     });
@@ -448,7 +445,12 @@ async function compare(page, actual, expected) {
       .map(node => node.textContent));
     assert.deepEqual(labels, [], 'Klima\'s labels stand on one line');
     assert.deepEqual(await climate.getByRole('radiogroup').evaluateAll(groups => groups
-      .map(group => group.getAttribute('data-slots'))), ['2/4', '4/4', '4/4', '2/4']);
+      .map(group => group.getAttribute('data-slots'))), ['4/4', '4/4', '2/4']);
+    // The stepper is »Afrim ruder«'s twin: as wide and as high, on one left edge.
+    const [stepper, defrost] = await Promise.all([climate.locator('[data-stepper-size="44"]').boundingBox(),
+      climate.getByRole('radiogroup', {name: 'Afrim ruder'}).boundingBox()]);
+    assert.ok(Math.abs(stepper.width - defrost.width) < 0.5 && Math.abs(stepper.height - defrost.height) < 0.5
+      && Math.abs(stepper.x - defrost.x) < 0.5, 'the stepper lines up with »Afrim ruder«');
     await shoot('bil-klima');
     await page.evaluate(() => {
       window.fakeHass.patch('climate.model_y_climate', 'off');
@@ -462,10 +464,12 @@ async function compare(page, actual, expected) {
     await shoot('bil-bekraeft');
     await unlock.getByRole('button', {name: 'Annuller'}).tap();
     await unlock.waitFor({state: 'detached'});
+    // Charging is the status line under the car's own state (the owner, 2 Dec v3), never the title.
     await page.evaluate(() => {
       window.fakeHass.patch('sensor.model_y_charging', 'charging');
     });
-    await car.getByRole('heading', {name: 'Lader', exact: true}).waitFor();
+    await heroBox.getByText(/^Lader · 11 kW/).waitFor();
+    await car.getByRole('heading', {name: 'Parkeret', exact: true}).waitFor();
     await sleep(300);
     await shoot('bil-lader');
     await page.evaluate(() => {
