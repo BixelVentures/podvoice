@@ -101,7 +101,8 @@ export function DomainGallery() {
         <StatusHero variant="robot" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
           sub="Ikke tilsluttet · 320 km"
           big={<HeroBig size="L" value="64" />}
-          art={<HeroCar level={0.64} tone="climate" warm clearFoot silhouette className="bottom-[104px]" />}
+          art={<HeroCar level={0.64} tone="climate" warm clearFoot silhouette scale={0.92}
+            className="bottom-[126px]" />}
           footer={(
             <HeroFooter
               lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},
@@ -127,7 +128,8 @@ export function DomainGallery() {
           corner={<Fresh text="Opdateret for 2 timer siden" />}
           notice={{id: 'battery', level: 'fejl', title: 'Meget lavt batteri · 26 km · ikke tilsluttet'}}
           big={<HeroBig size="L" value="7" tone="danger" />}
-          art={<HeroCar level={0.07} tone="critical" clearFoot silhouette className="bottom-[104px]" />}
+          art={<HeroCar level={0.07} tone="critical" clearFoot silhouette scale={0.92}
+            className="bottom-[126px]" />}
           footer={(
             <HeroFooter
               lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},

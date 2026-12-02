@@ -228,6 +228,8 @@ export interface CarKey {
   // The other key's command is on its way: a press does nothing (one command at a time), but the key looks as it
   // is, so nothing but the running key changes.
   waits: boolean;
+  // The ended command the key says »did not« for (its wish), so the red shows once, for DONE_MS.
+  failId: string | null;
 }
 
 export interface Family {
@@ -312,6 +314,7 @@ export function carKeys(car: VehicleRow, connected: boolean, door: Family, trunk
     keyVariant: 'primaer',
     disabled: !doorAction,
     waits: !!trunkShown?.busy,
+    failId: doorShown.tone === 'error' && door.wish ? `${door.wish.key}:${String(door.wish.seq)}` : null,
   });
   if (trunkShown) {
     const open = car.data?.trunk === 'open';
@@ -334,6 +337,7 @@ export function carKeys(car: VehicleRow, connected: boolean, door: Family, trunk
       keyVariant: 'kant',
       disabled: !can,
       waits: doorShown.busy,
+      failId: trunkShown.tone === 'error' && trunk.wish ? `${trunk.wish.key}:${String(trunk.wish.seq)}` : null,
     });
   }
   return keys;
@@ -400,33 +404,64 @@ export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow
 }
 
 // One car key, as K-Btn: 56 in the hero's foot (fixed widths, so a changing word never moves the other key), 44 on
-// the sticky line (its status line is plain text, as its key's words). The glyph is the lock or the trunk as it is; on its way the kit's spinner, and a ✓ that pops once
-// the car confirmed. No pulse.
+// the sticky line (its status line is plain text, as its key's words). At rest it keeps its one look (the lock the
+// dark primary, the trunk the outline). While its own command runs it takes the old Adgang card's tones (the kit's
+// ActionRow tokens; the lead, 2 Dec): dark with the spinner and »Låser op…«, green with a ✓ and the state
+// the car confirmed for DONE_MS, red with the short word for DONE_MS when it did not happen (the notice says it
+// whole); then its resting look again. The other key is untouched. No pulse.
 const HERO_KEY_WIDTH: Record<CarKeyId, string> = {door: 'w-[168px]', trunk: 'w-[208px]'};
-function carKey(key: CarKey, size: 56 | 44, press: (key: CarKey) => void, reduced: boolean) {
-  const done = key.tone === 'done';
+const KEY_TONE = {
+  busy: 'bg-pv-ink text-pv-on-dark shadow-none',
+  done: 'bg-pv-ok text-white shadow-none',
+  error: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
+} as const;
+
+// True for DONE_MS after `id` first shows (null: nothing to show).
+function useShownFor(id: string | null, ms: number): boolean {
+  const [over, setOver] = useState<string | null>(null);
+  useEffect(() => {
+    if (id === null) return;
+    const timer = setTimeout(() => {
+      setOver(id);
+    }, ms);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [id, ms]);
+  return id !== null && over !== id;
+}
+
+function CarKeyButton({carKey: key, size, press}: {carKey: CarKey; size: 56 | 44; press: (key: CarKey) => void}) {
+  const reduced = useReducedMotion() ?? false;
+  const failing = useShownFor(key.failId, DONE_MS);
+  const look = key.tone === 'busy' || key.tone === 'done' ? key.tone : failing ? 'error' : 'rest';
   const glyph = size === 56 ? 20 : 18;
+  const words = look === 'error' ? key.detail : size === 56 ? key.label : key.sticky;
+  const classes = cx(size === 56 && HERO_KEY_WIDTH[key.id], look !== 'rest' && KEY_TONE[look]);
   return (
-    <Button key={key.id} variant={key.keyVariant} size={size} disabledLook="solid"
-      {...(size === 56 ? {className: HERO_KEY_WIDTH[key.id]} : {})}
-      isDisabled={key.disabled || !key.action} data-car-key={key.id} data-tone={key.tone}
-      data-label={size === 56 ? key.label : key.sticky}
-      data-vehicle-action={key.action ?? undefined}
+    <Button variant={key.keyVariant} size={size} disabledLook="solid" {...(classes ? {className: classes} : {})}
+      isDisabled={key.disabled || !key.action} data-car-key={key.id} data-tone={key.tone} data-look={look}
+      data-label={words} data-vehicle-action={key.action ?? undefined}
       onPress={() => {
         if (key.tone !== 'busy' && !key.waits) press(key);
       }}>
-      <motion.span key={done ? 'done' : 'glyph'} className="inline-flex" aria-hidden="true"
-        initial={done ? {scale: 0.6, opacity: 0} : false} animate={{scale: 1, opacity: 1}}
-        transition={reduced ? TRANSITION.reduced : TRANSITION.snappy}>
-        {key.tone === 'busy' ? <Spinner size={glyph} />
-          : done ? <Glyph name="check" size={glyph} stroke={2.6} />
-            : <AccessGlyph kind={key.id === 'door' ? 'lock' : 'trunk'} open={key.open} size={glyph} />}
-      </motion.span>
+      {look === 'error' ? null : (
+        <motion.span key={look === 'done' ? 'done' : 'glyph'} className="inline-flex" aria-hidden="true"
+          initial={look === 'done' ? {scale: 0.6, opacity: 0} : false} animate={{scale: 1, opacity: 1}}
+          transition={reduced ? TRANSITION.reduced : TRANSITION.snappy}>
+          {look === 'busy' ? <Spinner size={glyph} />
+            : look === 'done' ? <Glyph name="check" size={glyph} stroke={2.6} />
+              : <AccessGlyph kind={key.id === 'door' ? 'lock' : 'trunk'} open={key.open} size={glyph} />}
+        </motion.span>
+      )}
       {/* In the hero the words roll as the metric beside them does, in the same transition: while a change rolls
           in, the fact and the action leave and arrive together, so they never disagree on screen. */}
-      {size === 56 ? <RollingText text={key.label} /> : key.sticky}
+      {size === 56 ? <RollingText text={words} /> : words}
     </Button>
   );
+}
+function carKey(key: CarKey, size: 56 | 44, press: (key: CarKey) => void) {
+  return <CarKeyButton key={key.id} carKey={key} size={size} press={press} />;
 }
 
 // ---- Klima -------------------------------------------------------------------------------------------------------
@@ -734,14 +769,14 @@ export function batteryNotice(car: VehicleRow, connected: boolean, now: number =
 // The hero (A-Robot's L anatomy, the kit's hero rules; the Tesla redesign v4): the eyebrow is the car's model, K-Fresh
 // at the right (»Opdateret for 2 timer siden«); the title what the car is doing (carState: »Parkeret«, »Sover«; the
 // charge is a status, not the title); under it the charge and the range, or the one notice in its place (a failed
-// command beats the battery); the battery in mono at the right on the sub's baseline (red when critical); the car as
-// a silhouette above the foot, filled to the level (amber when low, red when critical); the foot the metrics and the
-// two keys (HeroFooter). Nothing in it moves while a command runs but the key that runs it.
+// command beats the battery); the battery in mono on the title's line, 32 from the right (red when critical); the
+// car as a silhouette (the kit's scale .92) with at least 40 px of air above the foot's keys and clear of the notice,
+// filled to the level (amber when low, red when critical); the foot the metrics and the two keys (HeroFooter).
+// Nothing in it moves while a command runs but the key that runs it.
 function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRow; connected: boolean;
   notice: ShownNotice | null; keys: CarKey[]; press: (key: CarKey) => void;
   heroRef: (node: HTMLElement | null) => void}) {
   const now = useNow();
-  const reduced = useReducedMotion() ?? false;
   const data = car.data ?? {};
   const look = carLook(car, connected, now);
   const quiet = look === 'ukendt';
@@ -754,7 +789,7 @@ function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRo
       : 'tesla'} aria-label="Bilens status" data-car-tone={tone}
       data-car-level={String(battery === null ? 0 : battery / 100)}
       art={<HeroCar level={battery === null ? 0 : battery / 100} tone={tone} warm={look === 'klima'} clearFoot
-        silhouette className="bottom-[104px]" />}
+        silhouette scale={0.92} className="bottom-[126px]" />}
       eyebrow={car.modelName ?? car.name}
       corner={fresh ? <Fresh text={fresh} /> : null}
       // Black text everywhere (G7 ruling): the live states are carried by the surface and the car, not green ink.
@@ -769,7 +804,7 @@ function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRo
               <HeroMetrics stacked items={keys.map(key => ({label: key.name, value: key.state, rolling: true,
                 alert: key.alert && !quiet}))} />
             )}
-          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, press, reduced))}</> : null} />
+          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, press))}</> : null} />
       )} />
   );
 }
@@ -779,7 +814,6 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   const send = useVehicleCommands();
   const follow = useStickyFollow();
   const shown = useShown();
-  const reduced = useReducedMotion() ?? false;
   const {heroRef, past, main} = useStickyHero();
   const now = useNow();
   const door = useFeedback(car, 'lock', live);
@@ -822,7 +856,7 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
               ? `${String(Math.round(car.data.batteryPercent))} %` : ''].filter(Boolean).join(' · ')}
             primary={keys.length ? (
               <div className="flex shrink-0 items-center gap-3">
-                {keys.map(key => carKey(key, 44, press, reduced))}
+                {[...keys].reverse().map(key => carKey(key, 44, press))}
               </div>
             ) : null} />
         </motion.div>, main) : null}

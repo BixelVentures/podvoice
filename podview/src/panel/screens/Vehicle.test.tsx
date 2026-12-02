@@ -69,6 +69,8 @@ const metric = (id: 'door' | 'trunk') =>
 const said = (id: 'door' | 'trunk') => `${metric(id)} · ${key(id).getAttribute('data-label') ?? ''}`;
 const dot = (id: 'door' | 'trunk') => !!heroSection()?.querySelector(`[data-metric=${NAME[id]}] [data-alert]`);
 const tone = (id: 'door' | 'trunk') => key(id).getAttribute('data-tone');
+// What the key looks like: rest (its one variant), busy (dark), done (green), error (red).
+const look = (id: 'door' | 'trunk') => key(id).getAttribute('data-look');
 const glyph = (id: 'door' | 'trunk') => key(id).querySelector('[data-glyph]')?.getAttribute('data-glyph');
 const climateCard = () => within(view()).getByRole('region', {name: 'Klima'});
 const climateSwitch = () => within(climateCard()).getByRole('switch');
@@ -154,6 +156,8 @@ describe('Bil on HA', () => {
       expect(said('door')).toBe('Låst · Låser op…');
     });
     expect(tone('door')).toBe('busy');
+    expect(look('door')).toBe('busy');
+    expect(key('door').className).toContain('bg-pv-ink');
     expect(key('door').querySelector('[data-spinner]')).toBeTruthy();
     expect(key('door').hasAttribute('data-busy')).toBe(false);
     // One command at a time: the trunk key waits, unchanged (a press does nothing); the hero says nothing else.
@@ -172,6 +176,10 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(said('door')).toBe('Ulåst · Ulåst');
     });
+    // Done: green with the ✓; the trunk key untouched.
+    expect(look('door')).toBe('done');
+    expect(key('door').className).toContain('bg-pv-ok');
+    expect(look('trunk')).toBe('rest');
     expect(tone('door')).toBe('done');
     expect(key('door').querySelector('svg path')?.getAttribute('d')).toBe('M5 12.5l4.5 4.5L19 7.5');
     expect(key('trunk').hasAttribute('disabled')).toBe(false);
@@ -183,7 +191,9 @@ describe('Bil on HA', () => {
       expect(said('door')).toBe('Ulåst · Lås');
     }, {timeout: 4000});
     expect(tone('door')).toBe('calm');
+    expect(look('door')).toBe('rest');
     expect(key('door').className).toContain('bg-pv-ink');
+    expect(key('door').className).not.toContain('bg-pv-ok');
     expect(glyph('door')).toBe('lock-open');
     expect(dot('door')).toBe(true);
     expect(dot('trunk')).toBe(false);
@@ -258,11 +268,20 @@ describe('Bil on HA', () => {
     const section = await hero();
     expect(await within(section).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
     expect(section.textContent).toContain('Bilen kunne ikke vækkes.');
-    // Unknown is not »did not«: the notice says it; the key offers its action again, live.
+    // Unknown is not »did not«: the notice says it whole; the key says it short in red for DONE_MS, live, then
+    // offers its action again in its resting look.
     expect(within(view()).queryByText(/låste ikke/i)).toBeNull();
-    expect(said('door')).toBe('Låst · Lås op');
-    expect(tone('door')).toBe('error');
+    expect(said('door')).toBe('Låst · Udfald ukendt');
+    expect(look('door')).toBe('error');
+    expect(key('door').className).toContain('bg-pv-danger-tint');
     expect(key('door').hasAttribute('disabled')).toBe(false);
+    expect(look('trunk')).toBe('rest');
+    await waitFor(() => {
+      expect(said('door')).toBe('Låst · Lås op');
+    }, {timeout: 4000});
+    expect(look('door')).toBe('rest');
+    expect(key('door').className).toContain('bg-pv-ink');
+    expect(key('door').className).not.toContain('bg-pv-danger-tint');
     expect(key('door').hasAttribute('data-busy')).toBe(false);
     expect(commandCalls()).toHaveLength(2);
   });
@@ -294,6 +313,10 @@ describe('Bil on HA', () => {
       expect(said('trunk')).toBe('Åbent · Åbent');
     });
     expect(tone('trunk')).toBe('done');
+    expect(key('trunk').className).toContain('bg-pv-ok');
+    // The lock's key never changes while only the trunk does.
+    expect(look('door')).toBe('rest');
+    expect(key('door').className).toContain('bg-pv-ink');
     expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('open');
     await waitFor(() => {
       expect(said('trunk')).toBe('Åbent · Luk bagagerum');
@@ -359,10 +382,14 @@ describe('Bil on HA', () => {
     await user.click(key('door'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     expect(await within(await hero()).findByText(/^Bilen låste ikke op/)).toBeTruthy();
-    expect(said('door')).toBe('Låst · Lås op');
-    expect(tone('door')).toBe('error');
+    expect(said('door')).toBe('Låst · Låste ikke op');
+    expect(look('door')).toBe('error');
+    await waitFor(() => {
+      expect(said('door')).toBe('Låst · Lås op');
+    }, {timeout: 4000});
+    expect(look('door')).toBe('rest');
     expect(commandCalls()).toHaveLength(2);
-  });
+  }, 10_000);
 
   it('Klima: a refusal says »Bilen tændte ikke klimaet«', async () => {
     const user = userEvent.setup();

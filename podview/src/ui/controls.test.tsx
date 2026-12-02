@@ -207,7 +207,7 @@ describe('Tesla v4 kit extensions', () => {
     expect(plain.className).toContain('text-pv-ink');
     expect(plain.getAttribute('data-hero-big')).toBe('S');
     const large = render(<HeroBig value="7" size="L" tone="danger" />).container.firstElementChild as HTMLElement;
-    expect(large.className).toContain('top-[117px]');
+    expect(large.className).toContain('top-[70px]');
     expect(large.className).toContain('right-8');
     expect(large.className).toContain('text-pv-danger');
     expect(large.className).not.toContain('top-[60px]');
