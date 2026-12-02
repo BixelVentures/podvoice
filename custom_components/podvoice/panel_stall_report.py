@@ -20,6 +20,12 @@ _CRUMB = {
     "wishes": 12,
     "heapMb": 12,
     "longTaskMs": 12,
+    "imgSrc": 12,
+    "canvases": 12,
+    "canvasKpx": 12,
+    "anims": 12,
+    "storageKb": 12,
+    "frameWaitMs": 12,
 }
 
 
