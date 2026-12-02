@@ -194,7 +194,8 @@ describe('Timer on the kit', () => {
         fake.pauseTimers(true);
       });
       const paused = await view.findByRole('article', {name: /På pause|Ringen står stille/});
-      expect(within(paused).getByText('Timer på pause')).toBeTruthy();
+      expect(within(paused).getByText('Timer · 10 min')).toBeTruthy();
+      expect(within(paused).getByText('Ringen står stille, til I fortsætter.')).toBeTruthy();
       expect(paused.getAttribute('data-tone')).toBe('pause');
       act(() => {
         fake.finishTimers();
@@ -212,6 +213,61 @@ describe('Timer on the kit', () => {
           {action: 'start', seconds: 600}]);
       });
     });
+
+  it('the heading follows the state: »Aktuel timer«, »Timer på pause«, »Afsluttet timer«; »Timer« without one',
+    async () => {
+      const user = userEvent.setup();
+      const view = mountPlain();
+      const heading = () => document.querySelector('#header-title')?.textContent;
+      await view.findByRole('button', {name: 'Start timer'});
+      expect(heading()).toBe('Timer');
+      await user.click(view.getByRole('button', {name: 'Start timer'}));
+      await view.findByRole('article', {name: /^Timer · /});
+      await waitFor(() => {
+        expect(heading()).toBe('Aktuel timer');
+      });
+      act(() => {
+        fake.pauseTimers(true);
+      });
+      await waitFor(() => {
+        expect(heading()).toBe('Timer på pause');
+      });
+      act(() => {
+        fake.finishTimers();
+      });
+      await waitFor(() => {
+        expect(heading()).toBe('Afsluttet timer');
+      });
+      // No second wording of the state on the face: the kicker says which timer, the title says it once.
+      await user.click(await screen.findByRole('button', {name: 'Luk visning'}));
+      const done = await view.findByRole('article', {name: /Tiden er gået/});
+      expect(within(done).getAllByText('Tiden er gået')).toHaveLength(1);
+      expect(within(done).getByText('Timer · 5 min')).toBeTruthy();
+      expect(done.textContent).not.toMatch(/Afsluttet timer|Timeren er færdig|Alarmen ringer| du /);
+    });
+
+  it('exactly one key ends the timer in every state: Annuller running and paused, Stop alarm when done', async () => {
+    const user = userEvent.setup();
+    const view = mountPlain();
+    const ending = (face: HTMLElement) => within(within(face).getByRole('group', {name: 'Betjen timer'}))
+      .getAllByRole('button').map(key => key.getAttribute('aria-label') ?? '')
+      .filter(name => /Annuller|Stop alarm|Færdig/.test(name));
+    await user.click(await view.findByRole('button', {name: 'Start timer'}));
+    expect(ending(await view.findByRole('article', {name: /^Timer · /}))).toEqual(['Annuller timer']);
+    act(() => {
+      fake.pauseTimers(true);
+    });
+    expect(ending(await view.findByRole('article', {name: /På pause|Ringen står stille/}))).toEqual(['Annuller timer']);
+    act(() => {
+      fake.finishTimers();
+    });
+    await user.click(await screen.findByRole('button', {name: 'Luk visning'}));
+    const done = await view.findByRole('article', {name: /Tiden er gået/});
+    expect(ending(done)).toEqual(['Stop alarm timer']);
+    expect(within(done).queryByRole('button', {name: /Annuller/})).toBeNull();
+    // Across the whole page there is never a second »Annuller«.
+    expect(view.queryAllByRole('button', {name: /Annuller/})).toHaveLength(0);
+  });
 
   it('Hjem’s Timer: »Senest brugt« for six hours after the last timer, then an empty line', async () => {
     const user = userEvent.setup();

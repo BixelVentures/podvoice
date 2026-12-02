@@ -264,6 +264,18 @@ async function compare(page, actual, expected) {
     // At the top, the hairline under the topbar is not there (owner, 30 Nov: only while content scrolls under it).
     assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('[data-scroll-divider]')).opacity),
       '0', 'no hairline while the screen is at its top');
+    // Owner, 30 Nov: no hour is ever cut (»21.«): every hour the row shows lies whole inside the hero's content box.
+    const hours = await frame.evaluate(() => {
+      const row = document.querySelector('[data-screen=weather] [role=list]');
+      const hero = row.closest('[data-weather-state]').getBoundingClientRect();
+      const inside = {left: hero.left + 32, right: hero.right - 32};
+      const frame = row.getBoundingClientRect();
+      return [...row.querySelectorAll('[role=listitem]')].map(cell => cell.getBoundingClientRect())
+        .filter(cell => cell.right > frame.left + 0.5 && cell.left < frame.right - 0.5)
+        .map(cell => ({left: cell.left - inside.left, right: inside.right - cell.right}));
+    });
+    assert.equal(hours.length, 5, 'five whole hours show');
+    for (const cell of hours) assert(cell.left >= -0.5 && cell.right >= -0.5, `an hour is cut: ${JSON.stringify(cell)}`);
     await shoot('vejr');
     // The rest of Vejr under the fold: »De næste dage« and the source.
     await frame.evaluate(() => {
@@ -313,7 +325,7 @@ async function compare(page, actual, expected) {
     await page.evaluate(() => {
       window.fakeHass.finishTimers();
     });
-    const alarm = panel.getByRole('alertdialog', {name: 'Timeren er færdig'});
+    const alarm = panel.getByRole('alertdialog', {name: 'Tiden er gået'});
     await alarm.waitFor();
     await shoot('timer-alarm');
     await alarm.getByRole('button', {name: 'Luk visning'}).tap();

@@ -418,7 +418,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await face.getByRole('button',{name:'1 minut mere'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='timer_command_v2'&&c.data.action==='adjust'));
  await page.evaluate(()=>window.fakeHass.finishTimers());
- const alarm=panel.getByRole('alertdialog',{name:'Timeren er færdig'});
+ const alarm=panel.getByRole('alertdialog',{name:'Tiden er gået'});
  await alarm.waitFor();
  assert.match(await alarm.locator('#timer-alert-kicker').textContent(),/^Timer · \d+ min · ringede \d\d\.\d\d$/);
  await alarm.getByRole('button',{name:'1 minut mere'}).tap();

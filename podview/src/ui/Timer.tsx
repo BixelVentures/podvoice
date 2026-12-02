@@ -4,7 +4,9 @@
 // dark card a new timer is chosen on (−/+ a minute around the dial, four presets, »Start timer«), and `RecentTimers`
 // is the light card »Tidligere timere« (»Justér før start«: a tap fills the draft). Material: running pulses
 // inwards, paused stands still and faint, done is full and the ring blinks; still with reduced motion and while the
-// screen waits out of sight. Presentational: every press is the caller's.
+// screen waits out of sight. Coral is the ring, the material and the alarm key's filled surface (with ink on it, the
+// kit's contrast pair); words on the dark card are always on-dark, so no state puts coral text on coral cells.
+// Presentational: every press is the caller's.
 import {motion, useReducedMotion, useTransform} from 'motion/react';
 import type {MotionValue} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
@@ -107,8 +109,8 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       </div>
       <div className="relative z-[1] flex min-w-0 flex-col gap-3">
         <span className="text-[17px] font-semibold wrap-anywhere text-pv-on-dark-3">{kicker}</span>
-        <span className={cx('text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] whitespace-nowrap',
-          done ? 'text-pv-timer-accent' : 'text-pv-on-dark')}>{title}</span>
+        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] whitespace-nowrap
+          text-pv-on-dark">{title}</span>
         {sub ? <span className={cx('text-[18px] text-pv-on-dark-2', sub === title && 'invisible')}>{sub}</span>
           : null}
         {actions ? <div className="mt-5 flex flex-wrap gap-2.5" role="group" aria-label="Betjen timer">{actions}</div>
@@ -201,20 +203,19 @@ export interface RecentTimersProps {
   className?: string;
 }
 
-/** »Tidligere timere«: the product's own history, newest first (»Seneste«, »Tidligere«); a tap fills the draft. */
+/** »Tidligere timere«: the product's own history, newest first (»Seneste«, »Tidligere«); a tap fills the draft.
+ *  The card follows its content (never an empty lower half), and its chips keep full contrast while a timer runs:
+ *  they wait (no press), they are not greyed out. */
 export function RecentTimers({choices, isDisabled = false, onChoose, className}: RecentTimersProps) {
   return (
-    <section className={cx('flex min-h-0 flex-1 flex-col gap-3.5 rounded-[24px] bg-pv-surface p-6 font-pv',
+    <section className={cx('flex shrink-0 flex-col gap-3.5 rounded-[24px] bg-pv-surface p-6 font-pv',
       'text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', className)} aria-labelledby="timer-recent-title">
-      <div className="flex items-baseline justify-between">
-        <h2 id="timer-recent-title" className="text-2xl font-extrabold">Tidligere timere</h2>
-        <span className="text-[15px] text-pv-ink-3">Justér før start</span>
-      </div>
+      <h2 id="timer-recent-title" className="text-2xl font-extrabold">Tidligere timere</h2>
       <div className="flex flex-wrap gap-2.5" role="group" aria-label="Tidligere timere">
         {choices.map(choice => (
           <AriaButton key={choice.seconds}
             className={cx(pressable, 'flex h-14 flex-col items-start justify-center rounded-pv-pill bg-pv-surface-2',
-              'px-[22px] data-[pressed]:brightness-[.92]')}
+              'px-[22px] data-[pressed]:brightness-[.92] data-[disabled]:opacity-100')}
             data-recent-seconds={String(choice.seconds)}
             aria-label={`${choice.time}, ${choice.label}. Justér før start`}
             isDisabled={isDisabled}
@@ -222,7 +223,7 @@ export function RecentTimers({choices, isDisabled = false, onChoose, className}:
               onChoose(choice.seconds);
             }}>
             <span className="font-pv-mono text-[18px] leading-tight font-semibold">{choice.time}</span>
-            <span className="text-[15px] leading-tight font-medium text-pv-ink-3">{choice.label}</span>
+            <span className="text-[15px] leading-tight font-medium text-pv-ink-2">{choice.label}</span>
           </AriaButton>
         ))}
       </div>

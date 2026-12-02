@@ -1,6 +1,6 @@
 // The full-screen timer alarm over the panel (lærred »Timer-Alarm«): when the PodVoice
 // integration's timer bridge reports a finished timer (podvoice.timer_status `finished`), the page is covered by the
-// alarm with »Timeren er færdig«, and Stop acknowledges it once (podvoice.timer_command_v2 acknowledge_finished). It
+// alarm with »Tiden er gået« (the done state's one wording, as on the timer's face, Hjem and Ro), and Stop acknowledges it once (podvoice.timer_command_v2 acknowledge_finished). It
 // needs no add-on. The bridge's next read is the proof: the row leaves and the alarm goes. »Luk visning« only hides
 // this view; it never claims to stop the alarm on the device. Not modal: React Aria's FocusScope
 // owns focus (into Stop, back where it was) and the page under it is never made inert. Motion: in from .94 on the
@@ -223,9 +223,9 @@ function AlarmView({
         </small>
         <span
           id="timer-alert-name"
-          className="text-[88px] leading-none font-[800] tracking-[-0.04em] text-pv-timer-accent"
+          className="text-[88px] leading-none font-[800] tracking-[-0.04em] text-pv-on-dark"
         >
-          Timeren er færdig
+          Tiden er gået
         </span>
         <strong className="mt-2 font-pv-mono text-[64px] leading-none font-medium tracking-[-0.04em]">0:00</strong>
       </div>

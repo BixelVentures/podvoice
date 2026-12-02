@@ -86,32 +86,27 @@ export function cardContent(
   // Ringing: the native alarm (timerFinishLabel), or in the local preview the bell inside its own five minutes.
   const localRinging = !live && !t.ownerBootId && t.status === 'done' && !!completion && !completion.exhausted;
   const ringing = t.status === 'done' && (timerFinishLabel(t) === 'Stop alarm' || localRinging);
-  // Lærred »Timer-faerdig«: »Timeren ringede 14.30« from the real finish time (the bell's record, else the deadline).
+  // Lærred »Timer-faerdig«: »Timeren ringede 14.30« from the real finish time (the bell's record, else the deadline),
+  // once it rang (it rings now, or the device's own record says it did).
   const rangAt = finite(completion?.at) ? completion.at : t.deadline;
-  const rang = ringing && finite(rangAt) ? `Timeren ringede ${clockTime(rangAt)}` : '';
+  const rang = (ringing || completion?.played === true) && finite(rangAt) ? `Timeren ringede ${clockTime(rangAt)}`
+    : '';
+  // One anatomy in every state: the kicker says which timer (»Timer · 10 min«), the title its state (»Tæller ned«,
+  // »På pause«, »Tiden er gået«) and the line under it the time that belongs to that state. The state's heading
+  // (»Aktuel timer«, »Timer på pause«, »Afsluttet timer«) is the screen's own title (runningLabel).
   const kicker = !detail
     ? t.status === 'done'
       ? ''
       : 'Timer'
-    : t.stale
-      ? 'Timer'
-      : t.status === 'paused'
-        ? 'Timer på pause'
-        : t.status === 'done' && completedNote
-          ? completedNote
-          : t.status === 'done' && rang
-            ? rang
-            : duration !== null
-              ? `Timer · ${timerDurationLabel(duration)}`
-              : 'Timer';
+    : !t.stale && duration !== null
+      ? `Timer · ${timerDurationLabel(duration)}`
+      : 'Timer';
   const detailStatus = running
     ? `Færdig kl. ${clock}`
     : t.status === 'paused'
-      ? 'Ringen står stille, til du fortsætter.'
+      ? 'Ringen står stille, til I fortsætter.'
       : t.status === 'done'
-        ? ringing
-          ? 'Alarmen ringer, til du stopper den.'
-          : ''
+        ? completedNote || rang
         : timerStateLabel(t);
   const rawStatus =
     detail && !t.stale

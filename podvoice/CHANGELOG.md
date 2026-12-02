@@ -1,3 +1,10 @@
+## 2.1.99
+
+- PodView, Timer: en færdig timer kan læses. Ordene står i lys tekst på det mørke kort (før stod »Tiden er gået« orange oven på de orange prikker), og koral er kun ringen, prikkerne og knappen »Stop alarm«, der er koral med mørk tekst. Det samme gælder Hjem-kortet og alarmen over hele skærmen. Den færdige tilstand siges ét sted med én ordlyd, »Tiden er gået«, også på alarmen (før »Timeren er færdig«); linjen under er »Timeren ringede 16.24«. Der er én knap, der afslutter timeren: »Annuller«, mens den kører eller står på pause, og »Stop alarm«, når den er færdig.
+- PodView, Timer: overskriften øverst følger timeren: »Aktuel timer«, mens den kører, »Timer på pause« og »Afsluttet timer«; uden timer står der »Timer«. Kortets lille linje over titlen er altid timerens længde (»Timer · 10 min«).
+- PodView, Timer: »Tidligere timere« står i fuld kontrast, også mens en timer kører, og kortet er kun så højt som sine valg, så der ikke er en tom nederste halvdel. Den løse »Justér før start« er væk.
+- PodView, Vejr: timerækken viser fem hele timer ad gangen og ruller time for time, så ingen time klippes i højre side (før stod »21.« halvt). Integrationen er PodVoice 0.1.86.
+
 ## 2.1.98
 
 - PodView, Find musik: en række under Stemning eller Humør, der åbnes første gang, står straks i sin fulde højde med stille pladsholdere (uden tekst), og forslagene fylder den samme plads, når de kommer. Siden ruller rækken helt frem i ét skridt i samme billede, så hylderne nedenfor (»Jeres playlister«) aldrig først forsvinder og så kommer igen. En række, der ikke kunne hentes, beholder sin højde med beskeden og »Prøv igen« på rækkens plads.

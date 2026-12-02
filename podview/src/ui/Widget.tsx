@@ -103,7 +103,8 @@ const LOOK: {[K in WidgetKind]: Record<WidgetState<K>, Look>} = {
     startTom: {},
     koerer: {animate: 'animate-pv-inward', opacity: 'opacity-60'},
     pause: {},
-    faerdig: {animate: 'animate-pv-pulse', opacity: 'opacity-90', prim: 'text-pv-timer-accent'},
+    // Done: the words stay on-dark over the full coral cells (never coral on coral); the ring and cells blink.
+    faerdig: {animate: 'animate-pv-pulse', opacity: 'opacity-90'},
   },
   svar: {seneste: {}, tom: {prim: 'text-pv-ink-3'}},
 };
