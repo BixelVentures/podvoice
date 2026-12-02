@@ -132,10 +132,11 @@ function MusicWidget({players}: {players: string[]}) {
 
 // Radio (K-Widget radio): what the radio does now (radio-now.ts): »Vælg station« with the stations, the station
 // starting or playing with its logo and where, or »Ikke tilgængelig«. Always the white entry surface.
-// »P1 · P3 · P4 · P6«: the first four distinct marks, the line the S widget holds whole (never an ellipsis).
-const RADIO_MARKS = 4;
+// »P1 · P3 · P4 · P6 · P8«: every station's mark (owner 2 Dec: P8 must be there), whole on the context line's two
+// lines (`ctxLines`); a dot stays with the mark before it, so a line never starts with one.
+const RADIO_MARKS = 8;
 const stationMarks = (marks: readonly string[]) =>
-  [...new Set(marks.filter(Boolean))].slice(0, RADIO_MARKS).join(' · ');
+  [...new Set(marks.filter(Boolean))].slice(0, RADIO_MARKS).join('\u00a0· ');
 
 function RadioWidget() {
   const push = useNav(state => state.push);
@@ -155,6 +156,7 @@ function RadioWidget() {
       {...(station && phase !== 'ikketilg' ? {logo: station.logo} : {tile: 'radio' as const})}
       prim={lines.prim}
       ctx={lines.ctx}
+      ctxLines={2}
       onPress={() => {
         push('radio');
       }}

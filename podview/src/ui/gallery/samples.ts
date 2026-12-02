@@ -46,10 +46,11 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     forslag: {prim: 'Regn i aften', ctx: 'Dagens AI-valg', primLines: 3, tile: 'disc'},
   },
   radio: {
-    vaelg: {prim: 'Vælg station', ctx: 'P1 · P3 · P4 · P6 · P8', tile: 'radio'},
-    spiller: {prim: 'P8 Jazz', ctx: 'Køkkenalrum HomePod', logo: 'assets/radio-p8-jazz.svg'},
-    starter: {prim: 'P8 Jazz', ctx: 'Starter P8 Jazz…', logo: 'assets/radio-p8-jazz.svg'},
-    ikketilg: {prim: 'Ikke tilgængelig', ctx: 'Home Assistant svarer ikke', tile: 'radio'},
+    // Radio's context line may take two lines (`ctxLines`): every station mark and the whole speaker name stand.
+    vaelg: {prim: 'Vælg station', ctx: 'P1\u00a0· P3\u00a0· P4\u00a0· P6\u00a0· P8', tile: 'radio', ctxLines: 2},
+    spiller: {prim: 'P8 Jazz', ctx: 'Køkkenalrum HomePod', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
+    starter: {prim: 'P8 Jazz', ctx: 'Starter P8 Jazz…', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
+    ikketilg: {prim: 'Ikke tilgængelig', ctx: 'Home Assistant svarer ikke', tile: 'radio', ctxLines: 2},
   },
   opskrift: {
     igang: {label: 'Opskrift', prim: 'Burgerboller', ctx: 'Trin 2 af 5', tile: 'recipe', steps: {total: 5, current: 2}},

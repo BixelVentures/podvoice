@@ -7,6 +7,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {currentScreen, useNav, resetNav, routeArea} from './nav';
+import {AUTO_RETURN_MS} from './svar-present';
 import {PREVIOUS_KEEP_MS, Shell, OFFLINE_TEXT, WARM_KEEP_MS} from './Shell';
 
 let fake: FakeHass;
@@ -225,11 +226,23 @@ describe('PodView HA panel', () => {
     }
   });
 
-  it('Svar, an open recipe and Find musik stay where they are when the idle time runs out', () => {
+  it('an open recipe and Find musik stay where they are when the idle time runs out; Svar goes back by itself', () => {
     vi.useFakeTimers();
     try {
       mount({idle_home_seconds: 30});
-      for (const kept of ['answers', 'recipe', 'find'] as const) {
+      // Svar is not held by the idle time: it always goes back to the screen under it 20 s after the last touch
+      // (svar-present.tsx, owner 2 Dec »Ja, altid 20 s«).
+      act(() => {
+        useNav.getState().push('weather');
+        useNav.getState().push('answers');
+      });
+      fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      act(() => {
+        vi.advanceTimersByTime(AUTO_RETURN_MS + 100);
+      });
+      expect(currentScreen(useNav.getState())).toBe('weather');
+      for (const kept of ['recipe', 'find'] as const) {
         act(() => {
           useNav.getState().home();
           useNav.getState().push(kept);
