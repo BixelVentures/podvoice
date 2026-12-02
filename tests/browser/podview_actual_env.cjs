@@ -78,5 +78,39 @@ async function touchScroll(page,locator,{dy=400}={}){
   stable=Math.abs(current-previous)<0.5?stable+1:0;previous=current;
  }
 }
+// A finger taps what it sees, on a list at rest. Playwright's tap scrolls its target into view right before the
+// touch, and the panel (tap.ts, as iOS) takes a touch on a list that scrolled in the last 100 ms as stopping the list,
+// never as a tap. Every Locator.tap on this page runs Playwright's checks first (a trial tap: visible, enabled,
+// stable, not covered, scrolled into view), waits until nothing has scrolled for RESTING_MS and the target stands
+// still (at most 3 s), then touches the target's middle. RESTING_MS is three times the panel's 100 ms: a fold opening
+// around a target the trial scrolled into view unscrolls it frame by frame, and a shared runner can skip 200 ms
+// between two frames. Call it once for the page.
+const RESTING_MS=300;
+async function restingTaps(page){
+ const proto=Object.getPrototypeOf(page.locator('html'));
+ if(proto.__pvResting)return;
+ proto.__pvResting=true;
+ const tap=proto.tap;
+ const same=(a,b)=>a&&b&&['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<0.5);
+ proto.tap=async function(options={}){
+  if(options.force||options.position||options.trial||options.modifiers)return tap.call(this,options);
+  // The target's own window hears every scroll from here on (HA writes the panel's iframe itself: no init script).
+  await this.evaluate(node=>{const win=node.ownerDocument.defaultView;if(win.__pvScrolls)return;win.__pvScrolls=true;
+   win.addEventListener('scroll',()=>{win.__pvScrolledAt=win.performance.now();},{capture:true,passive:true});},
+  undefined,options.timeout===undefined?{}:{timeout:options.timeout});
+  await tap.call(this,{...options,trial:true});
+  let box=await this.boundingBox();
+  for(let waited=0;waited<3000;waited+=50){
+   await new Promise(resolve=>setTimeout(resolve,50));
+   const ago=await this.evaluate(node=>{const win=node.ownerDocument.defaultView;
+    return win.performance.now()-(win.__pvScrolledAt??-1e9);});
+   const next=await this.boundingBox();
+   if(ago>=RESTING_MS&&same(box,next))break;
+   box=next;
+  }
+  if(!box)return tap.call(this,options);
+  await this.page().touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+ };
+}
 module.exports={root,runtimeRoot,python,pythonEnv,browserOptions,webkit,artifactDir,touchDrag,touchRange,
- touchScroll};
+ touchScroll,restingTaps};

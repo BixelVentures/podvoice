@@ -1,1 +1,1 @@
-import{Ea as e,Ta as t,l as n,u as r}from"./podview-start-C0tiPW9J.js";n(),t(import.meta.url),r(`podview-panel`,e(import.meta.url));
+import{Ea as e,Ta as t,l as n,u as r}from"./podview-start-BtjJtI9y.js";n(),await t(import.meta.url),r(`podview-panel`,e(import.meta.url));

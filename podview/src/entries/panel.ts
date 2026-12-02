@@ -7,5 +7,6 @@ import {definePanel} from '../panel/element';
 import {installStage} from '../lib/ui/stage';
 
 installStage();
-installPanelDocument(import.meta.url);
+// HA creates the element once this module has loaded: it waits for the stylesheet, so the first frame is styled.
+await installPanelDocument(import.meta.url);
 definePanel('podview-panel', runningBundle(import.meta.url));
