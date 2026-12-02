@@ -11,8 +11,8 @@ import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  accessMetrics, awayAt, climateNotice, climateWords, eventText, heroSub, reachable, reportsNow, useVehicleChoice,
-  vehicleFresh, vehicleHeadline, vehicleStatus, vehicleWidgetContent, wishOutcome,
+  accessLine, awayAt, carState, chargeLine, climateNotice, climateWords, eventText, heroLines, reachable, reportsNow,
+  useVehicleChoice, vehicleFresh, vehicleHeadline, vehicleStatus, vehicleWidgetContent, wishOutcome,
 } from './Vehicle';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
@@ -85,17 +85,18 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     });
     expect(section.textContent).toMatch(/Opdateret (i går )?\d\d\.\d\d/);
     expect(section.textContent).toContain('71');
-    expect(view().textContent).not.toContain('Bagagerum åbent');
-    expect(section.querySelector('[data-metric=bagagerum] dd')?.textContent).toBe('Ikke meldt');
+    expect(view().textContent).not.toMatch(/bagagerum åbent/i);
+    expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('aria-label')).toBe(
+      'Bagagerum: Ikke meldt. Åbn.');
     const climate = within(view()).getByRole('region', {name: 'Klima'});
     // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
-    // by a car that does not report now is not said as on: »Ikke meldt«, no pill.
+    // by a car that does not report now is not said as on: »Ikke meldt«, the switch off.
     expect(climate.textContent).toContain('Ikke meldt');
     expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
-    const radios = within(climate).getAllByRole('radio').slice(0, 2);
-    expect(radios.map(radio => radio.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+    const power = within(climate).getByRole('switch');
+    expect((power as HTMLInputElement).checked).toBe(false);
     // A tap may still wake it, as in the Tesla app; only a lost link greys them (the owner's rules, 30 Nov).
-    expect(radios.every(radio => !radio.hasAttribute('disabled'))).toBe(true);
+    expect(power.hasAttribute('disabled')).toBe(false);
     for (const key of section.querySelectorAll('[data-car-key]')) expect(key.hasAttribute('disabled')).toBe(false);
     expect(section.getAttribute('data-car-tone')).toBe('unknown');
   });
@@ -129,10 +130,10 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     const section = await hero();
     expect(section.querySelectorAll('.animate-pv-flow').length).toBeGreaterThan(0);
     expect(section.querySelectorAll('.animate-pv-warm')).toHaveLength(0);
-    expect(within(section).getByRole('heading', {name: 'Lader'})).toBeTruthy();
-    // Charging is the title and the line under it (Proposal v2); the foot stays the access state.
-    expect(within(section).getByText(/^11 kW · færdig \d\d\.\d\d · 320 km$/)).toBeTruthy();
-    expect(section.querySelector('[data-metric=adgang] dd')?.textContent).toBe('Låst');
+    // Charging is a status under the title, never the title (the owner, 2 Dec v3): the car itself is parked.
+    expect(within(section).getByRole('heading', {name: 'Parkeret'})).toBeTruthy();
+    expect([...section.querySelectorAll('[data-hero-sub]')].map(line => line.textContent)).toEqual([
+      expect.stringMatching(/^Lader · 11 kW · færdig \d\d\.\d\d · 320 km$/)]);
   });
 
   it('with two cars a segmented choice shows the chosen one', async () => {
@@ -144,8 +145,8 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     // Sorted by name as the integration does: Model 3 first.
     expect(within(choice).getByRole('radio', {name: 'Model 3'}).getAttribute('aria-checked')).toBe('true');
     expect((await hero()).getAttribute('data-car-tone')).toBe('charging');
-    expect(within(await hero()).getByRole('heading', {name: 'Lader'})).toBeTruthy();
-    expect(within(await hero()).getByText('11 kW · 210 km')).toBeTruthy();
+    expect(within(await hero()).getByRole('heading', {name: 'Parkeret'})).toBeTruthy();
+    expect(within(await hero()).getByText('Lader · 11 kW · 210 km')).toBeTruthy();
     await user.click(within(choice).getByRole('radio', {name: 'Model Y'}));
     await waitFor(async () => {
       expect((await hero()).getAttribute('data-car-tone')).toBe('parked');
@@ -304,6 +305,13 @@ describe('the Tesla widget on Hjem', () => {
       now)).toBe('Lader');
     expect(vehicleHeadline(car({connection: {state: 'offline', since: (now - 7 * 3_600_000) / 1000}, data}), now))
       .toBe('Offline');
+    // The Tesla screen's title is the car's own state: charging is its status line, never the title (owner, v3).
+    expect(carState(car({data: {...data, charging: {status: 'charging'}}}))).toBe('Parkeret');
+    expect(carState(car({connection: {state: 'asleep'}, data: {...data, charging: {status: 'stopped'}}})))
+      .toBe('Sover');
+    expect(carState(car({data: {...data, charging: {status: 'charging'}, climate: {status: 'heat_cool'}}})))
+      .toBe('Klima tændt');
+    expect(carState(car({data: {...data, shiftState: 'd', charging: {status: 'charging'}}}))).toBe('Kører');
     // Charging, the widget's ctx says so beside the battery.
     expect(widget({data: {...data, charging: {status: 'charging'}}})).toMatchObject({prim: '72 %', ctx: 'Lader'});
   });
@@ -366,21 +374,30 @@ describe('what the car did not do (the old Bil screen’s vehicleNotDone)', () =
     expect(wishOutcome(undefined, null, car, true)).toBeNull();
   });
 
-  it('the hero foot says the access state: pending words, »Ikke meldt«, and the time of a value older than the '
-    + 'corner', () => {
+  it('the hero\'s status line is the charge and the range; the sticky line\'s access words; no time', () => {
     const now = Date.parse('2026-11-29T12:00:00Z');
     const sleeping: VehicleRow = {...car, status: 'stale', observedAt: now / 1000 - 3600,
       connection: {state: 'asleep'}, entities: {locked: 'lock.y', trunk: 'cover.y'},
-      fieldObservedAt: {locked: now / 1000 - 3 * 3600}, data: {locked: true}};
-    const items = accessMetrics(sleeping, true, undefined, undefined, now);
-    expect(items.map(item => item.value)).toEqual([`Låst · ${new Date(now - 3 * 3_600_000)
-      .toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Copenhagen'})}`,
-    'Ikke meldt']);
-    expect(items.every(item => item.rolling)).toBe(true);
-    const unlocking = {...wish('awaiting'), value: {action: 'unlock', args: {}}};
-    expect(accessMetrics({...car, data: {locked: false}}, true, unlocking, undefined, now)[0])
-      .toMatchObject({value: 'Låser op…', alert: true});
-    expect(heroSub({...car, data: {rangeKm: 320, charging: {status: 'stopped'}}}, true)).toBe('Lader ikke · 320 km');
+      fieldObservedAt: {locked: now / 1000 - 3 * 3600}, data: {locked: true, rangeKm: 320.4}};
+    // The lock and the trunk are their keys', never said twice; no value carries a time of its own.
+    expect(heroLines(sleeping)).toEqual(['320 km rækkevidde']);
+    expect(accessLine(sleeping)).toBe('Låst · bagagerum ikke meldt');
+    const withTrunk = (data: VehicleRow['data']): VehicleRow => ({...sleeping, data});
+    expect(accessLine(withTrunk({locked: false, trunk: 'open'}))).toBe('Ulåst · bagagerum åbent');
+    expect(accessLine(withTrunk({locked: true, trunk: 'closed'}))).toBe('Låst · bagagerum lukket');
+    expect(accessLine(withTrunk({trunk: 'closed'}))).toBe('Lås ukendt · bagagerum lukket');
+    expect(accessLine({...car, entities: {locked: 'lock.y'}, data: {locked: true}})).toBe('Låst');
+    // The integration's charge states (vehicle_snapshot.py), never the cabin.
+    const charge = (charging: NonNullable<VehicleRow['data']>['charging']) =>
+      chargeLine(withTrunk({rangeKm: 320.4, charging, climate: {temperatureC: 9.5}}));
+    const ends = new Date(now + 2 * 3_600_000);
+    expect(charge({status: 'charging', powerKw: 11, endsAt: ends.getTime() / 1000})).toBe(
+      `Lader · 11 kW · færdig ${ends.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'})} · 320 km`);
+    expect(charge({status: 'starting'})).toBe('Starter opladning · 320 km');
+    expect(charge({status: 'stopped'})).toBe('Tilsluttet · lader ikke · 320 km');
+    expect(charge({status: 'complete'})).toBe('Opladet · 320 km');
+    expect(charge({status: 'disconnected'})).toBe('Ikke tilsluttet · 320 km');
+    expect(charge(undefined)).toBe('320 km rækkevidde');
   });
 
   it('Klima: the old texts, the battery beside a refusal, and the ✓ confirmation', () => {

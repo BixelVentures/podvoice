@@ -1,3 +1,10 @@
+## 2.1.102
+
+- PodView, Tesla: toppen er én mental model. To knapper side om side viser hver sin tilstand og handling, »Døre · Låst · Lås op« og »Bagagerum · Lukket · Åbn«. Låseknappen er altid hovedknappen, bagagerummet altid den sekundære, og ingen knap skifter farve af tilstanden. Mens en kommando kører, står forløbet i knappen selv (»Vækker bilen… · Låser op…«, så ✓ »Bekræftet af bilen«), og intet andet i toppen bevæger sig. Linjen under titlen er kun opladning og rækkevidde (»Tilsluttet · lader ikke · 320 km«). Klima kommer før »Seneste hændelser«, har sin kontakt tilbage, og temperaturen har samme størrelse og bredde som »Afrim ruder«.
+- PodView, afspilleren: intet »Udfald ukendt« efter skip, lydstyrke eller spol; det nye nummer er beviset. Radioens cover åbner Radio, og radio får farvelys fra stationens logo. Når kilden skifter (fx stemmen sætter P3 på), står det gamle nummer dæmpet, til den nye kilde melder sig (højst 8 s), og glider så over; aldrig den tomme afspiller midt i et skift.
+- PodView, Ro: aldrig sort. Et billede vises først, når det er klar, og en lille sløret kopi står i mellemtiden; de næste billeder gøres klar på forhånd, så man kan bladre hurtigt. Det første billede får sin slørede kopi, så snart albummet er hentet.
+- PodView, Svar: går altid tilbage af sig selv 20 s efter samtalen; et tryk starter blot de 20 s forfra. Der er ingen ulæst-prik længere: et svar, der ikke kunne åbne, fordi væggen var optaget, åbner, så snart den er fri. Integrationen er PodVoice 0.1.89.
+
 ## 2.1.101
 
 - PodView, Tesla: »Åbn bagagerum« virker. Efter en genstart sagde Home Assistant stadig »åbent« om et lukket bagagerum, mens bilen selv meldte det lukket. Integrationen afviste på den uenighed, så intet nåede bilen (»Bagagerummet åbnede ikke«). Nu bestemmer bilens egen aflæsning ved det bekræftede tryk (en bil uden aflæsning vækkes og læses én gang). Står bagagerummet allerede som ønsket, sendes intet; ellers sendes Teslas ene bagagerumskommando gennem den af Tesla Fleets to knapper, der faktisk virker for det, Home Assistant viser.

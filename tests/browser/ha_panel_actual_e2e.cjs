@@ -552,13 +552,12 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.evaluate(()=>{window.addonAnswers.pending=false;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
- // A new answer while away from Svar puts the red dot on the key; seeing its card takes it away. (The fixture's live
- // answer is given anew at each push.)
+ // A new answer while away from Svar opens Svar by itself once the wall is quiet; the key never gets a dot (owner
+ // 2 Dec: no unread state). (The fixture's live answer is given anew at each push.)
  await sleep(50);
  await page.evaluate(()=>{window.fakeHass.pushAll('podvoice/answers_subscribe');});
- await panel.locator('#open-history[data-svar-state=ulaest]').waitFor({timeout:1000});
- await panel.locator('#open-history').tap();
- await panel.locator('#open-history[data-svar-state=hvile]').waitFor({timeout:1000});
+ await frame.waitForSelector('[data-screen="answers"][data-place="center"]',{timeout:3000});
+ assert.equal(await panel.locator('#open-history [data-svar-dot]').count(),0,'the Svar key has no unread dot');
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // Ro's music button: the room's track with play/pause (the wish at once, Ro stays); the card wakes to Musik.

@@ -159,19 +159,49 @@ describe('HA command lifecycle', () => {
     expect(readFailure({code: 3, message: 'Connection lost'})).toEqual({outcome: 'unknown', reason: 'Connection lost'});
   });
 
-  it('skip: a song ending by itself while the call is on its way never confirms a refused skip', async () => {
+  it('skip: the new track the player shows is the answer, also while the call is on its way', async () => {
     const {fake, store, transport} = setup();
-    let refuse: (error: unknown) => void = () => undefined;
-    fake.hass.callService = () => new Promise((_, reject) => { refuse = reject; });
+    let answer: (value: unknown) => void = () => undefined;
+    fake.hass.callService = () => new Promise(resolve => { answer = resolve; });
     transport.setHass(fake.hass);
     mediaCommands(store).skip('media_player.kokkenalrum', 'next');
-    // The track changes naturally before HA answers.
-    fake.hass.callService = createFakeHass().hass.callService;
-    fake.patch('media_player.kokkenalrum', null, {media_title: 'Something else', media_content_id: 'x'});
-    expect(store.store.getState().wishes[skipKey('media_player.kokkenalrum')]?.phase).toBe('sending');
-    refuse(Object.assign(new Error('Service not allowed'), {code: 'not_allowed'}));
+    // PodConnect has not answered yet, but the speaker already plays the next track.
+    fake.patch('media_player.kokkenalrum', null, {media_title: 'Next song', media_content_id: 'spotify:track:next'});
+    expect(store.store.getState().wishes[skipKey('media_player.kokkenalrum')]).toBeUndefined();
+    answer({});
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + NOTICE_MS);
+    expect(store.store.getState().wishes[skipKey('media_player.kokkenalrum')]).toBeUndefined();
+  });
+
+  it('skip: an answer that never comes ends quietly, never as an unknown outcome', async () => {
+    const {fake, store} = setup();
+    fake.mode = 'silent';
+    mediaCommands(store).skip('media_player.kokkenalrum', 'next');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().wishes[skipKey('media_player.kokkenalrum')]).toBeUndefined();
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it('transport, volume and mute: no answer in time is never told; HA\'s refusal is', async () => {
+    const {fake, store, transport} = setup();
+    const media = mediaCommands(store);
+    const id = 'media_player.kokkenalrum';
+    fake.hass.callService = () => new Promise(() => undefined);
+    transport.setHass(fake.hass);
+    media.playPause(id, false);
+    media.skip(id, 'previous');
+    media.volume(id, 0.7);
+    media.seek(id, 42);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    for (const phase of Object.values(store.store.getState().wishes).map(wish => wish?.phase))
+      expect(phase).not.toBe('unknown');
+    expect(store.store.getState().wishes).toEqual({});
+    fake.hass.callService = () =>
+      Promise.reject(Object.assign(new Error('Service not allowed'), {code: 'not_allowed'}));
+    transport.setHass(fake.hass);
+    media.skip(id, 'next');
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.store.getState().wishes[skipKey('media_player.kokkenalrum')]?.phase).toBe('rejected');
+    expect(store.store.getState().wishes[skipKey(id)]?.phase).toBe('rejected');
   });
 
   it('skip: confirmed by a new track once HA answered', async () => {

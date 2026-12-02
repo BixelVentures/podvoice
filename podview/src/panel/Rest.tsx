@@ -27,7 +27,8 @@ import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
-import {GlassCard, NightFace, PhotoCarousel, RestClock, Ripples, RestWeather, useRipples} from '../ui/Rest';
+import {GlassCard, NightFace, PhotoCarousel, rememberPhoto, RestClock, Ripples, RestWeather, seenTone, useRipples}
+  from '../ui/Rest';
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
 import type {Axis} from '../ui/rest-gesture';
@@ -71,8 +72,9 @@ const NO_PHOTOS: readonly RestPhoto[] = [];
 
 // Ro resumes where it was: the carousel's round (its order and the photo on screen) is kept here while Ro is away
 // (not over a reload), so Ro opens again on the photo it showed, with that photo's 20 s from zero, and goes on in
-// the same order. The photo it opens on is decoded (new Image() + decode()) when Ro is about to open (enter), never
-// while Hjem is in use: a decoded photo is the wall iPad's largest piece of memory.
+// the same order. The photo it opens on is decoded (new Image() + decode()) when Ro is about to open (enter, and
+// PREWARM_MS before the idle wait ends), never while Hjem is in use: a decoded photo is the wall iPad's largest piece
+// of memory.
 const opening = {photos: OWN_PHOTO as readonly RestPhoto[], round: null as CarouselRound | null,
   decoded: new Set<string>()};
 const photoKey = (photo: RestPhoto) => photo.id ?? photo.src;
@@ -88,7 +90,9 @@ export const restRound = () => opening.round;
 export function resetRestRound() {
   opening.round = null;
 }
-export function decodePhoto(src: string): Promise<void> {
+// Decoded, the photo's tone and blurred copy are remembered (ui/Rest.tsx `seen`): they stand in from Ro's first frame
+// while the carousel's own <img> decodes it, never the ink.
+export function decodePhoto(src: string, key?: string): Promise<void> {
   if (opening.decoded.has(src) || typeof Image === 'undefined') return Promise.resolve();
   const image = new Image();
   image.decoding = 'async';
@@ -99,20 +103,29 @@ export function decodePhoto(src: string): Promise<void> {
   });
   return done.then(() => {
     opening.decoded.add(src);
+    if (key) rememberPhoto(key, image);
   }, () => undefined);
 }
 function decodeOpening() {
   const photo = openingPhoto();
-  return photo ? decodePhoto(photo.src) : Promise.resolve();
+  return photo ? decodePhoto(photo.src, photoKey(photo)) : Promise.resolve();
 }
 
 // The album is read in the page's warm-up (and kept: Ro reads it again while it is open); Ro's first photo is decoded
-// when Ro opens.
+// when Ro opens. A first photo Ro has never shown is decoded once here, only so its tone and small blurred copy are
+// remembered: Ro then opens on that copy at once, also by the moon key on a slow net, and never on the ink (owner
+// 2 Dec). The full photo itself is not kept while Hjem is in use.
 export function PhotosPrefetch() {
   const photos = useRestPhotos();
   useAlbumPush();
   useEffect(() => {
     opening.photos = photos;
+    const first = openingPhoto(photos);
+    if (first && seenTone(photoKey(first)) === undefined) {
+      void decodePhoto(first.src, photoKey(first)).then(() => {
+        if (!useRest.getState().active) opening.decoded.delete(first.src);
+      });
+    }
   }, [photos]);
   return null;
 }
@@ -225,6 +238,10 @@ function useMinute(): Date {
   return now;
 }
 
+// Ro's first photo is decoded this long before the idle wait ends (no one has touched Hjem for minutes), so Ro opens
+// on it, never on the ink.
+export const PREWARM_MS = 5_000;
+
 // Rest after `wait` (IDLE_MS) without activity, unless the page is busy; any activity starts the wait again.
 function useIdle(busy: boolean, wait: number) {
   const enter = useRest(state => state.enter);
@@ -234,9 +251,14 @@ function useIdle(busy: boolean, wait: number) {
     if (busy || active) return;
     const doc = document;
     let handle = 0;
+    let prewarm = 0;
     const arm = () => {
       window.clearTimeout(handle);
+      window.clearTimeout(prewarm);
       if (doc.visibilityState === 'hidden') return;
+      prewarm = window.setTimeout(() => {
+        void decodeOpening();
+      }, Math.max(0, wait - PREWARM_MS));
       handle = window.setTimeout(() => {
         const typing = doc.activeElement?.matches('input,textarea,select,[contenteditable=true]') === true;
         if (doc.visibilityState === 'hidden' || typing) arm();
@@ -248,6 +270,7 @@ function useIdle(busy: boolean, wait: number) {
     arm();
     return () => {
       window.clearTimeout(handle);
+      window.clearTimeout(prewarm);
       for (const type of ACTIVITY) doc.removeEventListener(type, arm, {capture: true});
       doc.removeEventListener('visibilitychange', arm);
     };

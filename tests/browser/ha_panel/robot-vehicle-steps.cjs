@@ -120,7 +120,9 @@ async function vehicleSteps(page, {sleep, assert}) {
 
   // Locking needs no confirmation (the owner's rule): one press, one lock, and the hero confirms it.
   const door = hero.locator('[data-car-key=door]');
-  await frame.waitForFunction(() => document.querySelector('#vehicle-view [data-car-key=door]')?.textContent === 'Lås');
+  // One key per thing (the redesign v3): the door key says its state and its action, »Døre: Ulåst. Lås.«.
+  await frame.waitForFunction(() => document.querySelector('#vehicle-view [data-car-key=door]')
+    ?.getAttribute('aria-label') === 'Døre: Ulåst. Lås.', null, {timeout: 6000});
   const unlocked = door;
   const sent = (await calls(page, 'vehicle_command')).length;
   await unlocked.tap();
@@ -138,15 +140,18 @@ async function vehicleSteps(page, {sleep, assert}) {
     await ask.getByRole('button', {name: 'Lås bilen'}).tap();
   }
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
-  await hero.getByText(/^Låst · bekræftet af bilen|^Sendt · venter på bilen/).waitFor();
+  // The key itself carries it until the car confirms (no notice in the hero).
+  await frame.waitForFunction(() => /^Døre: (Låser…\. Venter på bilen|Låst\. Bekræftet af bilen)/
+    .test(document.querySelector('#vehicle-view [data-car-key=door]')?.getAttribute('aria-label') ?? ''));
 
-  // Klima, last (the owner's rulings): off, nothing depends on it; »Til« asks first (the kit dialog).
-  const klima = car.getByRole('radiogroup', {name: 'Til og fra'});
-  const on = klima.getByRole('radio', {name: 'Til'});
-  if ((await on.getAttribute('aria-checked')) !== 'true') {
+  // Klima (the owner's rulings): off, nothing depends on it; its switch on asks first (the kit dialog).
+  const on = car.getByRole('region', {name: 'Klima', exact: true}).getByRole('switch');
+  if (!(await on.isChecked())) {
+    // A finger taps the switch's label (its checkbox is visually hidden).
+    const tapOn = on.locator('xpath=ancestor::label[1]');
     assert.equal(await car.getByRole('button', {name: 'Hæv temperatur'}).count(), 0, '−/+ waits for the climate');
-    await on.scrollIntoViewIfNeeded();
-    await on.tap();
+    await tapOn.scrollIntoViewIfNeeded();
+    await tapOn.tap();
     const ask = panel.getByRole('alertdialog', {name: 'Tænd klima?'});
     await ask.waitFor();
     await ask.getByRole('button', {name: 'Tænd klima'}).tap();
@@ -158,8 +163,8 @@ async function vehicleSteps(page, {sleep, assert}) {
   const raise = car.getByRole('button', {name: 'Hæv temperatur'});
   await frame.waitForFunction(() => !document.querySelector('#vehicle-view [aria-label="Hæv temperatur"]')
     ?.hasAttribute('disabled'));
-  // Klima is last on the screen (the redesign v2): its ✓ notice under the card closes after 3 s, and at the page's
-  // foot that moves the card; wait for it, then bring −/+ to the middle, so no tap lands on a page that moves.
+  // Klima's ✓ notice under the card closes after 3 s and moves what is under it; wait for it, then bring −/+ to the
+  // middle, so no tap lands on a page that moves.
   await car.getByText('Klimaet er tændt.').waitFor({state: 'detached', timeout: 5000}).catch(() => {});
   await raise.evaluate(node => {
     node.scrollIntoView({block: 'center'});

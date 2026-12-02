@@ -14,7 +14,7 @@ import {Shell} from '../Shell';
 import {AnswerCard} from './AnswerCard';
 import {svarRowTime, svarThreads, svarThreadTitle} from './svar-model';
 import type {Answer} from '../../screens/answers/types';
-import {answersState, combinedAnswers, useSvarSeen} from './Answers';
+import {answersState, combinedAnswers} from './Answers';
 import {applyPush} from '../../lib/ha/answers';
 
 let fake: FakeHass;
@@ -206,7 +206,6 @@ describe('Svar on the canvas (A-SvarKort)', () => {
   beforeEach(() => {
     resetNav();
     commands.store.setState({wishes: {}});
-    useSvarSeen.setState({seen: null});
   });
   afterEach(() => {
     Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false,
@@ -421,7 +420,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     });
   });
 
-  it('a new answer behind an open sheet does not open Svar: it puts the red dot on the key until its card is seen',
+  it('a new answer behind an open sheet waits, then opens Svar when the sheet closes; the key never gets a dot',
     async () => {
       const user = userEvent.setup();
       mount();
@@ -436,19 +435,19 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       addonAnswers.live = true;
       pushAnswers();
       await new Promise(resolve => setTimeout(resolve, 1200));
+      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
+      // Owner 2 Dec: no unread state, no dot.
+      expect(key().getAttribute('data-svar-state')).toBe('hvile');
+      expect(key().querySelector('[data-svar-dot]')).toBeNull();
       await user.keyboard('{Escape}');
       await waitFor(() => {
         expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull();
       });
-      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
       await waitFor(() => {
-        expect(key().getAttribute('data-svar-state')).toBe('ulaest');
-      });
-      expect(key().getAttribute('aria-label')).toBe('Se tidligere svar · nyt svar');
-      openSvar();
-      await waitFor(() => {
-        expect(key().getAttribute('data-svar-state')).toBe('hvile');
-      });
+        expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
+      }, {timeout: 3000});
+      expect(key().querySelector('[data-svar-dot]')).toBeNull();
+      expect(key().getAttribute('aria-label')).toBe('Se tidligere svar');
     });
 
   it('every answer form opens on its own card with its own media', async () => {

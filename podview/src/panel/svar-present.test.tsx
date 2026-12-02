@@ -10,9 +10,8 @@ import {transport} from '../lib/ha/transport';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {enterRest, IDLE_MS, OPEN_WAIT_MS, resetRestRound, useRest} from './Rest';
-import {useSvarSeen} from './screens/Answers';
 import {Shell} from './Shell';
-import {AUTO_RETURN_MS, PRESENT_QUIET_MS, PRESENT_WAIT_MS, resetSvarPresent} from './svar-present';
+import {AUTO_RETURN_MS, PRESENT_FRESH_MS, PRESENT_QUIET_MS, resetSvarPresent} from './svar-present';
 
 let fake: FakeHass;
 
@@ -49,6 +48,12 @@ const advance = (ms: number) => {
   });
 };
 const shown = () => currentScreen(useNav.getState());
+// A dialog or sheet on the wall (svar-present asks health.modalOpen).
+const opened = () => {
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  return document.body.appendChild(dialog);
+};
 const resting = () => useRest.getState().active;
 // GPT-Live gives an answer now (the fixture's live answer, a new one each time its receipt is new).
 const answer = async () => {
@@ -82,7 +87,6 @@ describe('a voice answer on the wall', () => {
     resetRestRound();
     resetTapGuard();
     commands.store.setState({wishes: {}});
-    useSvarSeen.setState({seen: null});
     photoAlbum.reset();
   });
   afterEach(() => {
@@ -94,11 +98,11 @@ describe('a voice answer on the wall', () => {
   it('the answers there at the start never open Svar', async () => {
     addonAnswers.live = true;
     await start();
-    advance(PRESENT_WAIT_MS);
+    advance(PRESENT_FRESH_MS);
     expect(shown()).toBe('home');
   });
 
-  it('a new answer opens Svar by itself over the screen shown; 30 s after the conversation it goes back', async () => {
+  it('a new answer opens Svar by itself over the screen shown; 20 s after the conversation it goes back', async () => {
     await start();
     act(() => {
       useNav.getState().push('weather');
@@ -123,22 +127,43 @@ describe('a voice answer on the wall', () => {
     expect(shown()).toBe('answers');
   });
 
-  it('a finger that keeps touching gets 10 s, then the answer waits on the Svar key', async () => {
+  it('a finger that keeps touching holds the answer back; it opens as soon as the finger leaves', async () => {
     await start();
     fireEvent.pointerDown(document.body, {pointerId: 1});
-    fireEvent.pointerUp(document.body, {pointerId: 1});
     await answer();
-    for (let at = 0; at < PRESENT_WAIT_MS + 1000; at += 500) {
-      fireEvent.pointerDown(document.body, {pointerId: 1});
-      fireEvent.pointerUp(document.body, {pointerId: 1});
-      advance(500);
-    }
-    advance(PRESENT_QUIET_MS * 3);
+    advance(30_000);
     expect(shown()).toBe('home');
-    expect(screen.getByRole('button', {name: /^Se tidligere svar/}).getAttribute('data-svar-state')).toBe('ulaest');
+    fireEvent.pointerUp(document.body, {pointerId: 1});
+    advance(PRESENT_QUIET_MS + 300);
+    expect(shown()).toBe('answers');
   });
 
-  it('Ro gives way to it; it goes back to Ro 30 s later (the night screen at night)', async () => {
+  it('an answer held back by an open dialog opens when the dialog closes', async () => {
+    await start();
+    const dialog = opened();
+    await answer();
+    advance(60_000);
+    expect(shown()).toBe('home');
+    dialog.remove();
+    advance(PRESENT_QUIET_MS);
+    expect(shown()).toBe('answers');
+  });
+
+  it('an answer older than 2 min never opens, and the Svar key never gets a dot', async () => {
+    await start();
+    const dialog = opened();
+    await answer();
+    advance(PRESENT_FRESH_MS + 1000);
+    dialog.remove();
+    advance(AUTO_RETURN_MS);
+    expect(shown()).toBe('home');
+    const key = screen.getByRole('button', {name: /^Se tidligere svar/});
+    expect(key.getAttribute('data-svar-state')).toBe('hvile');
+    expect(key.querySelector('[data-svar-dot]')).toBeNull();
+    expect(key.getAttribute('aria-label')).toBe('Se tidligere svar');
+  });
+
+  it('Ro gives way to it; it goes back to Ro 20 s later (the night screen at night)', async () => {
     await start();
     act(() => {
       enterRest();
@@ -152,7 +177,7 @@ describe('a voice answer on the wall', () => {
     expect(resting()).toBe(true);
   });
 
-  it('waits while the voice talks: the 30 s start when the conversation is over', async () => {
+  it('waits while the voice talks: the 20 s start when the conversation is over', async () => {
     await start();
     phase('answering');
     await answer();
@@ -169,17 +194,28 @@ describe('a voice answer on the wall', () => {
     expect(shown()).toBe('home');
   });
 
-  it('a touch keeps Svar until the user leaves it, and Ro still comes over it three minutes later', async () => {
+  it('a touch during the 20 s starts them again, and Svar still goes back by itself', async () => {
     await start();
     await answer();
     expect(shown()).toBe('answers');
+    advance(AUTO_RETURN_MS - 5000);
     fireEvent.pointerDown(document.body, {pointerId: 1});
     fireEvent.pointerUp(document.body, {pointerId: 1});
-    advance(AUTO_RETURN_MS * 2);
+    advance(AUTO_RETURN_MS - 100);
     expect(shown()).toBe('answers');
-    expect(resting()).toBe(false);
-    advance(IDLE_MS + OPEN_WAIT_MS);
-    expect(resting()).toBe(true);
+    advance(200);
+    expect(shown()).toBe('home');
+  });
+
+  it('a dialog up when the 20 s end holds Svar; it goes back 20 s after the dialog is gone', async () => {
+    await start();
+    await answer();
+    const dialog = opened();
+    advance(AUTO_RETURN_MS * 3);
+    expect(shown()).toBe('answers');
+    dialog.remove();
+    advance(AUTO_RETURN_MS + 100);
+    expect(shown()).toBe('home');
   });
 
   it('a Svar the user opened never goes back by itself, and never holds Ro back', async () => {
