@@ -43,6 +43,19 @@ def test_a_report_keeps_known_fields_only_and_clips_them():
     }
 
 
+def test_a_report_keeps_what_held_memory_and_the_frame_wait():
+    counts = {
+        "imgSrc": 3,
+        "canvases": 3,
+        "canvasKpx": 46,
+        "anims": 4,
+        "storageKb": 78,
+        "frameWaitMs": 6000,
+    }
+    report = _module().clean_report({"kind": "died", "ageMs": 9000, "crumb": {**counts, "src": "x"}})
+    assert report == {"kind": "died", "ageMs": 9000, "crumb": counts}
+
+
 @pytest.mark.parametrize("data", [None, [], {"kind": "other"}, {"gapMs": 1}])
 def test_anything_else_is_refused(data):
     assert _module().clean_report(data) is None

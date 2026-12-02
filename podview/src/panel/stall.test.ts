@@ -41,4 +41,102 @@ describe('the wall flight recorder', () => {
     expect(storage.getItem(ALIVE_KEY)).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('each beat says what holds memory: canvases and their pixels, pictures with a source, storage, a frame wait',
+    () => {
+      vi.useFakeTimers();
+      vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new Response('{}')));
+      const frames: FrameRequestCallback[] = [];
+      let drawing = false;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+        if (drawing) callback(0);
+        else frames.push(callback);
+        return frames.length;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = 148;
+      canvas.height = 103;
+      const image = document.createElement('img');
+      image.src = 'photo.jpg';
+      document.body.append(canvas, image, document.createElement('img'));
+      const storage = memory();
+      storage.setItem('podview.ro.seen', 'x'.repeat(2048));
+      Object.defineProperty(storage, 'length', {get: () => storage.data.size});
+      Object.defineProperty(storage, 'key', {value: (index: number) => [...storage.data.keys()][index] ?? null});
+      const stop = installStallRecorder({win: window, storage, source,
+        crumb: () => ({screen: 'home', rest: true, bundle: 'b', wishes: 0})});
+      vi.advanceTimersByTime(6000);
+      const alive = () => (JSON.parse(storage.getItem(ALIVE_KEY) ?? '{}') as {crumb: Record<string, unknown>}).crumb;
+      expect(alive()).toMatchObject({imgs: 2, imgSrc: 1, canvases: 1, canvasKpx: 15});
+      expect(alive().storageKb).toBeGreaterThanOrEqual(4);
+      // One frame asked for, never drawn: the wait grows with each beat.
+      expect(frames).toHaveLength(1);
+      expect(alive().frameWaitMs).toBe(5000);
+      drawing = true;
+      frames[0]?.(0);
+      vi.advanceTimersByTime(5000);
+      expect(alive().frameWaitMs).toBe(0);
+      stop();
+      canvas.remove();
+      image.remove();
+      document.body.querySelector('img')?.remove();
+    });
+});
+
+describe('the flight recorder token', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('is renewed ahead of its end (HA renews it only on demand), at most once a minute', () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new Response('{}')));
+    const auth = {data: {access_token: 'old', expires: Date.now() + 10 * 60_000},
+      refreshAccessToken: vi.fn(() => {
+        auth.data = {access_token: 'new', expires: Date.now() + 30 * 60_000};
+        return Promise.resolve();
+      })};
+    const live = {current: () => ({auth}), connected: () => true} as never;
+    const stop = installStallRecorder({win: window, storage: memory(), source: live,
+      crumb: () => ({screen: 'home', rest: true, bundle: 'b', wishes: 0})});
+    vi.advanceTimersByTime(7 * 60_000);
+    expect(auth.refreshAccessToken).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(auth.refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(auth.data.access_token).toBe('new');
+    stop();
+  });
+});
+
+describe('the flight recorder worker', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it('a page that beats but draws no frame for 5 s is reported as a stall once, and its recovery after', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      () => Promise.resolve(new Response('{}')));
+    vi.stubGlobal('fetch', fetch);
+    await import('./stall-worker');
+    const beat = (frameWaitMs: number) => {
+      self.onmessage?.(new MessageEvent('message', {data: {type: 'beat', token: 'token',
+        crumb: {screen: 'home', visible: true, frameWaitMs}}}));
+    };
+    beat(0);
+    beat(2000);
+    expect(fetch).not.toHaveBeenCalled();
+    beat(5000);
+    beat(6000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const body = (call: number) => JSON.parse(fetch.mock.calls[call]?.[1]?.body as string) as
+      {kind: string; gapMs?: number; crumb: {frameWaitMs: number}};
+    expect(body(0)).toMatchObject({kind: 'stall', gapMs: 5000, crumb: {frameWaitMs: 5000}});
+    beat(0);
+    expect(body(1).kind).toBe('recovered');
+    vi.unstubAllGlobals();
+  });
 });
