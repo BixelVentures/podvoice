@@ -195,8 +195,9 @@ export function useWeatherPlace(enabled = true) {
 // add-on runs one paid request per weather and answers the same record again), then read every 1.5 s while it is
 // on its way (about 6 s on Green). Nothing is retried after a failure; `null` while unasked or unanswerable.
 // The add-on caches the text (podview_weather_advice_cache.py: one per place, day part and weather bucket), and any
-// answer may carry its last text while a new one is made; the page keeps the last text it saw (lastAdviceKey) and
-// shows it at once on the next visit (stale-while-revalidate), so the slot never blanks.
+// answer may carry its last text while a new one is made; the page keeps the last text it saw (lastAdviceKey).
+// One rule before any text is shown (adviceHolds): it is shown only while its validUntil (the end of its day part)
+// has not passed. Yesterday's text never stands; the slot waits for the new one instead.
 export type WeatherAdviceStatus = 'idle' | 'pending' | 'ready' | 'error' | 'unavailable';
 export interface WeatherAdviceRead {
   status: WeatherAdviceStatus;
@@ -213,6 +214,12 @@ const adviceSchema = z.object({
   validUntil: z.number().nullable(),
 });
 export const adviceKey = [...haKeys.read, 'weather_advice'] as const;
+
+/** The one rule before a text is shown: a text that still holds (its day part has not ended). */
+export function adviceHolds(read: Pick<WeatherAdviceRead, 'summary' | 'validUntil'> | null | undefined,
+  now = Date.now()): boolean {
+  return !!read?.summary && read.validUntil != null && now < read.validUntil * 1000;
+}
 const lastAdviceKey = [...adviceKey, 'last'] as const;
 export const ADVICE_POLL_MS = 1500;
 // The add-on answers within 12 s of its start (its own deadline) after at most 8 s of weather read; past this the
@@ -233,7 +240,10 @@ export function useWeatherAdvice(shown: boolean, current: boolean) {
     retry: false,
     refetchInterval: query => (query.state.data?.status === 'pending' ? ADVICE_POLL_MS : false),
     // The last text this page saw stands at once while the visit's first answer is on its way.
-    placeholderData: () => client.getQueryData<WeatherAdviceRead>(lastAdviceKey),
+    placeholderData: () => {
+      const kept = client.getQueryData<WeatherAdviceRead>(lastAdviceKey);
+      return adviceHolds(kept) ? kept : undefined;
+    },
     queryFn: async (): Promise<WeatherAdviceRead> => {
       // The visit's first read starts the advice; the reads after it only ask.
       const before = client.getQueryData<WeatherAdviceRead>(key);
@@ -242,10 +252,10 @@ export function useWeatherAdvice(shown: boolean, current: boolean) {
         returnResponse: true}, adviceSchema);
       // The page's last text while it still holds: it stands whenever an answer brings none (never a blank slot).
       const kept = client.getQueryData<WeatherAdviceRead>(lastAdviceKey);
-      const last = kept?.validUntil != null && Date.now() < kept.validUntil * 1000 ? kept : null;
+      const last = adviceHolds(kept) ? kept : null;
       if (!result.ok)
         return {status: 'unavailable', summary: last?.summary ?? null, validUntil: last?.validUntil ?? null};
-      const fresh = result.value.summary !== null;
+      const fresh = adviceHolds(result.value);
       const summary = fresh ? result.value.summary : last?.summary ?? null;
       const validUntil = fresh ? result.value.validUntil : last?.validUntil ?? null;
       if (fresh) client.setQueryData<WeatherAdviceRead>(lastAdviceKey, {status: 'ready', summary, validUntil});

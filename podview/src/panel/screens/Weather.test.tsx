@@ -147,6 +147,36 @@ describe('Vejr’s AI advice', () => {
     expect(screen.queryByRole('status', {name: 'Et vejrråd er på vej'})).toBeNull();
   });
 
+  // Owner, 2 Dec: yesterday's note stood when Vejr opened. A text past its day part is never shown: the slot waits.
+  it('a text whose day part has ended is not shown on the next visit; the slot waits for the new one', async () => {
+    fakeWeatherAdvice.validFor = 1;
+    mount();
+    await waitFor(() => {
+      expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    });
+    act(() => {
+      useNav.getState().back();
+    });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    Object.assign(fakeWeatherAdvice, {pendingReads: 5, validFor: 900});
+    act(() => {
+      useNav.getState().push('weather');
+    });
+    expect(screen.queryByText(fakeWeatherAdvice.summary)).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole('status', {name: 'Et vejrråd er på vej'})).toBeTruthy();
+    });
+  });
+
+  it('an expired text the add-on carries while it makes a new one is not shown either', async () => {
+    Object.assign(fakeWeatherAdvice, {pendingReads: 5, last: 'Gårsdagens råd.', validFor: -60});
+    mount();
+    await waitFor(() => {
+      expect(screen.getByRole('status', {name: 'Et vejrråd er på vej'})).toBeTruthy();
+    });
+    expect(screen.queryByText('Gårsdagens råd.')).toBeNull();
+  });
+
   it('an unknown outcome is said plainly and never retried; no AI means no AI claim', async () => {
     fakeWeatherAdvice.status = 'error';
     const fake = mount();
