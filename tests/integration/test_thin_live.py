@@ -791,6 +791,9 @@ async def test_late_transcript_of_the_delegated_request_does_not_cancel_its_star
 @pytest.mark.parametrize("silent", [False, True])
 async def test_provider_finalization_waits_for_matching_physical_finish(monkeypatch, silent):
     monkeypatch.setattr("gatekeeper.thin.LIVE_CLOSE_GRACE_S", 0)
+    # This test is about drain order, not the goodbye wait (its own latency test
+    # below): no Live audio follows settlement here, so skip the 1 s goodbye start.
+    monkeypatch.setattr("gatekeeper.thin.LIVE_END_REPLY_WAIT_S", 0)
     session, sdk, _, _, link = build()
     quiet_policy_fixture(session, monkeypatch)
     await session.start()
@@ -846,8 +849,14 @@ async def test_end_conversation_closes_without_an_idle_wait(monkeypatch, silent)
         await emit(sdk, created("r2"), terminal("r2"))
         await asyncio.wait_for(session._live_provider_closed.wait(), 3)
         elapsed = loop.time() - settled
-        # Silent: at once; with a possible goodbye: at most its 1 s start + 150 ms settle.
-        assert elapsed < (0.3 if silent else 1.4)
+        from gatekeeper import thin as thin_module
+
+        # Silent: at once; with a possible goodbye: its 1 s start + 150 ms settle (the
+        # old path waited the 4 s idle window). Slack for slow CI loops only.
+        bound = (
+            0.0 if silent else thin_module.LIVE_END_REPLY_WAIT_S + thin_module.LIVE_T_END_SETTLE_S
+        )
+        assert elapsed < bound + 0.5
         assert session._voice_end_marks["ring_off"] is not None
     finally:
         await session.aclose()

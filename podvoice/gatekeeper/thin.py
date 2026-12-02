@@ -5353,6 +5353,9 @@ class ThinSession:
             # no idle wait (spec: silent <=300 ms, goodbye T_end + 150 ms).
             brain, settled_at = self.brain, time.monotonic()
             generation = brain._connection_generation
+            # New Live audio after settlement is counted, not timed: one counter, no
+            # comparison between clocks.
+            output_revision = self._live_close_output_revision
             self._live_end_window.reset("backend_settled")
             loop = asyncio.get_running_loop()
             waited_from, quiet_from = loop.time(), None
@@ -5372,7 +5375,7 @@ class ThinSession:
                     self._cancel_live_end()
                     return
                 now = time.monotonic()
-                spoke = self._live_output_at is not None and self._live_output_at >= settled_at
+                spoke = self._live_close_output_revision != output_revision
                 # This wait has its own settle on the loop clock (not the window's field).
                 if not self._live_playback_quiet():
                     quiet_from = None
