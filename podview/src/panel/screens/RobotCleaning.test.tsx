@@ -267,7 +267,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     const start = within(view()).getByRole('button', {name: 'Start i Stue'});
     await user.click(start);
     expect(
-      await within(view()).findByText('Home Assistant afviste handlingen: Du kan ikke ændre rengøringen her lige nu.'),
+      await within(view()).findByText('Du kan ikke ændre rengøringen her lige nu.'),
     ).toBeTruthy();
     expect(calls('robot_start')).toHaveLength(1);
     expect(start.hasAttribute('disabled')).toBe(false);

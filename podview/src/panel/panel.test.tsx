@@ -113,7 +113,7 @@ describe('PodView HA panel', () => {
     fake.mode = 'refuse';
     const aside = screen.getByRole('complementary', {name: 'Rummets musik'});
     await user.click(within(aside).getByRole('button', {name: 'Pause'}));
-    expect(await within(aside).findByText(/Home Assistant afviste handlingen/)).toBeTruthy();
+    expect(await within(aside).findByText('Home Assistant tillader ikke handlingen')).toBeTruthy();
     expect(fake.calls.filter(call => call.domain === 'media_player')).toHaveLength(1);
   });
 

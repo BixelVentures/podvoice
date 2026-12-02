@@ -240,7 +240,7 @@ describe('Robot on HA', () => {
     const pause = await within(view()).findByRole('button', {name: 'Pause'});
     fake.mode = 'refuse';
     await user.click(pause);
-    expect(await within(view()).findByText(/Home Assistant afviste handlingen/)).toBeTruthy();
+    expect(await within(view()).findByText('Home Assistant tillader ikke handlingen')).toBeTruthy();
     expect(robotCalls()).toHaveLength(1);
     // Never locked: the next tap is its own command.
     expect(pause.hasAttribute('disabled')).toBe(false);

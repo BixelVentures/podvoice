@@ -136,7 +136,7 @@ describe('Robot: the dock’s actions (Basen)', () => {
     const user = await openMore();
     fake.mode = 'refuse';
     await user.click(await within(drawer()).findByRole('button', {name: 'Tøm støvbeholder'}));
-    expect(await within(view()).findByText(/Home Assistant afviste handlingen/)).toBeTruthy();
+    expect(await within(view()).findByText('Home Assistant tillader ikke handlingen')).toBeTruthy();
     expect(calls('robot_dock')).toHaveLength(1);
   });
 });

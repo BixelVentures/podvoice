@@ -7,11 +7,17 @@ export const UNKNOWN_TEXT = 'Udfald ukendt · handlingen gentages ikke';
 export const REJECTED_TEXT = 'Home Assistant afviste handlingen';
 export const NOT_SENT_TEXT = 'Ikke sendt – ingen forbindelse';
 
-// The honest end of a wish that HA did not confirm. A call that never left the page is not an unknown outcome.
+// The reason HA (or the integration) gave for refusing a wish, in short Danish (lib/ha/errors.ts); '' without one.
+export function refusalReason(wish: Wish | undefined): string {
+  return wish?.phase === 'rejected' && wish.reason && wish.reason !== 'rejected' ? wish.reason : '';
+}
+
+// The honest end of a wish that HA did not confirm. A call that never left the page is not an unknown outcome; a
+// refusal says HA's own reason when it gave one.
 export function wishNotice(wish: Wish | undefined): string {
   if (wish?.phase === 'not_sent') return NOT_SENT_TEXT;
   if (wish?.phase === 'unknown') return UNKNOWN_TEXT;
-  if (wish?.phase === 'rejected') return wish.reason && wish.reason !== 'rejected' ? `${REJECTED_TEXT}: ${wish.reason}` : REJECTED_TEXT;
+  if (wish?.phase === 'rejected') return refusalReason(wish) || REJECTED_TEXT;
   return '';
 }
 
