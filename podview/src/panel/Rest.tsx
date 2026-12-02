@@ -2,7 +2,7 @@
 // touch, key or scroll the panel rests in Ro: the photo carousel (the shared iCloud album) with the 168-px clock and
 // the date over it, the weather at the top right, »Stryg op for at åbne« over its bar, and the glass cards: what is
 // going on at the left, at most three, one card each (Activities: the timers, the robot at work, paused or busy at its
-// base, this room's lights on, the car charging; the arrow opens its page) and the music always on the right
+// base, the car charging; the arrow opens its page) and the music always on the right
 // (rest-music.tsx: a pause/play or stop key for music and radio only).
 // Leaving is a swipe up, as an iPad unlocks (owner, 28 Nov): Ro follows the finger and Hjem scales in under it; a
 // sideways swipe pages the photos; a tap only brings the hint forward for 3 s (a tap never leaves: it left by
@@ -25,7 +25,8 @@ import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
-import {minutesOf, useWallScreen} from '../lib/ha/wall';
+import {useLink} from '../lib/ha/transport';
+import {minutesOf, syncWall, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, rememberPhoto, RestClock, Ripples, RestWeather, seenTone, useRipples}
   from '../ui/Rest';
@@ -37,9 +38,7 @@ import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
 import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
-import {roomFact} from '../lib/ha/light-rooms';
 import {timerPresentation} from '../screens/timer/presentation';
-import {useLightRooms} from './screens/Lights';
 import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
@@ -142,6 +141,25 @@ function useWallSettingsSync() {
     if (from && until && (local.nightFrom !== from || local.nightUntil !== until)) local.setNight(from, until);
   }, [serverDim, from, until]);
 }
+// The wall's brightness (the integration's one rule, lib/ha/wall.ts syncWall): sent again when the page loads, when
+// HA's link comes back, and when the page comes back to the foreground; Rested asks too when the night screen opens.
+function useWallBrightnessSync() {
+  const client = useQueryClient();
+  const {connected, generation} = useLink();
+  useEffect(() => {
+    if (connected) syncWall(client);
+  }, [client, connected, generation]);
+  useEffect(() => {
+    const shown = () => {
+      if (document.visibilityState === 'visible') syncWall(client);
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [client]);
+}
+
 const ACTIVITY = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll'] as const;
 const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
 
@@ -279,9 +297,9 @@ function useIdle(busy: boolean, wait: number) {
 
 // Ro's activity cards (A-FotoRo; the old wall page's resource rail, widget-view.js renderResourceRail): one glass card
 // for each thing going on now, in the old order: the timers (the one ending first, then a second one), the robot at
-// work, on its way home, paused, in fault or busy at its base (emptying, washing or drying the mop), this room's
-// lights on, the car charging. At most ACTIVITY_CAP, so Ro stays calm; only what HA reports now (nothing while the link
-// is down or a room's lights are not resolved). A tap opens its page; a card has no key of its own (owner, 13 Nov).
+// work, on its way home, paused, in fault or busy at its base (emptying, washing or drying the mop), the car charging.
+// No lights card (owner, 2 Dec: not needed on Ro; Lys is on Hjem). At most ACTIVITY_CAP, so Ro stays calm; only what HA
+// reports now (nothing while the link is down). A tap opens its page; a card has no key of its own (owner, 13 Nov).
 export const ACTIVITY_CAP = 3;
 // The robot's base work (lib/robot/observation.ts robotExperience's activity), as the old rail admitted it.
 const DOCK_WORK: ReadonlySet<string> = new Set(['Vasker moppe', 'På vej til moppevask', 'Tømmer støvbeholder',
@@ -293,7 +311,6 @@ function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
   const timer = useTimerWidget();
   const {timers} = useBridgeTimers();
   const robot = useRobotWidget();
-  const {models, own, stale} = useLightRooms(false);
   const car = useVehicleWidget();
   const cards: ReactElement[] = [];
   if (timer.state === 'koerer' || timer.state === 'pause' || timer.state === 'faerdig') {
@@ -325,15 +342,6 @@ function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
       <GlassCard key="robot" data-rest-activity="robot" chip={{glyph: 'robot', surface: 'bg-pv-robot'}}
         prim={robot.prim} ctx={['Robotstøvsuger', robot.battery].filter(Boolean).join(' · ')}
         label={`Åbn Robotstøvsuger · ${robot.prim}`} opens="robot" onOpen={() => { onOpen('robot'); }} />,
-    );
-  }
-  // The wall is this room's: the card never names it (its fact is Hjem's Lys widget's: a scene, a count, a level).
-  if (own?.on && own.resolved && !stale) {
-    const fact = roomFact(own, models.filter(model => !model.own));
-    cards.push(
-      <GlassCard key="lights" data-rest-activity="lights" chip={{glyph: 'bulb', surface: 'bg-pv-light'}}
-        prim="Tændt" ctx={['Lys', fact === 'Tændt' ? '' : fact].filter(Boolean).join(' · ')}
-        label="Åbn Lys · Tændt" opens="lights" onOpen={() => { onOpen('lights'); }} />,
     );
   }
   if (car?.state === 'lader') {
@@ -601,6 +609,10 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   useEffect(() => {
     void photosOpened(client);
   }, [client]);
+  // The night screen (re)opening: the wall's night level once more (syncWall; Natskærm's own rule decides the level).
+  useEffect(() => {
+    if (showNight) syncWall(client);
+  }, [client, showNight]);
   // A tap brings the hint forward for HINT_MS.
   const [hint, setHint] = useState(false);
   const hintTimer = useRef(0);
@@ -694,6 +706,7 @@ export function Rest() {
   const ringing = timers.some(timer => timer.status === 'done');
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
+  useWallBrightnessSync();
   // Closed: the browser may let the photo's pixels go; the next opening decodes it again (enter waits for that).
   useEffect(() => {
     if (!active) opening.decoded.clear();

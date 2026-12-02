@@ -6,6 +6,7 @@ import {photoAlbum} from '../lib/ha/fixtures/photos';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
+import {SYNC_MS, wallSync} from '../lib/ha/wall';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
@@ -110,6 +111,7 @@ describe('Ro on the panel', () => {
     resetTapGuard();
     commands.store.setState({wishes: {}});
     photoAlbum.reset();
+    wallSync.last = -Infinity;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -476,7 +478,7 @@ describe('Ro on the panel', () => {
     });
   };
 
-  it('shows what is going on, at most three cards: the timers first, then the robot, the room\'s lights, the car',
+  it('shows what is going on, at most three cards: the timers first, then the robot, the car',
     async () => {
       mount([], [
         {id: 'pasta', name: 'Pasta', seconds_left: 222, state: 'active', duration_seconds: 300},
@@ -488,7 +490,7 @@ describe('Ro on the panel', () => {
       await settle();
       openRest();
       await settle();
-      // The kitchen's ceiling light is on too: the fourth card waits.
+      // The timers first, then the robot (the room's lights are no card on Ro).
       expect(activities()).toEqual(['timer', 'timer-2', 'robot']);
       expect(card('timer').textContent).toContain('Pasta · tæller ned');
       expect(card('timer-2').textContent).toContain('6:40');
@@ -498,30 +500,19 @@ describe('Ro on the panel', () => {
       expect(currentScreen(useNav.getState())).toBe('timers');
     });
 
-  it('this room\'s lights on is a card that opens Lys; it never names the room, and goes when they go off',
-    async () => {
-      mount();
-      advance(10);
-      await settle();
-      openRest();
-      await settle();
-      expect(activities()).toEqual(['lights']);
-      expect(card('lights').textContent).toContain('Tændt');
-      // Its fact is Hjem's Lys widget's (the active scene here).
-      expect(card('lights').textContent).toContain('Lys · Natlys');
-      expect(card('lights').textContent).not.toContain('Køkkenalrum');
-      act(() => {
-        lastFake?.patch('light.kokken_loft', 'off', {brightness: null});
-      });
-      await settle();
-      expect(activities()).toEqual([]);
-      act(() => {
-        lastFake?.patch('light.kokken_loft', 'on', {brightness: 128});
-      });
-      await settle();
-      fireEvent.click(within(card('lights')).getByRole('button'));
-      expect(currentScreen(useNav.getState())).toBe('lights');
-    });
+  it('this room\'s lights on are no card on Ro (owner, 2 Dec: Lys is on Hjem); the other cards stay', async () => {
+    mount();
+    advance(10);
+    await settle();
+    openRest();
+    await settle();
+    // The kitchen's ceiling light is on (the fixture): no »Lys« widget on Ro.
+    expect(activities()).toEqual([]);
+    expect(document.querySelector('[data-rest-activity=lights]')).toBeNull();
+    robotState('paused');
+    await settle();
+    expect(activities()).toEqual(['robot']);
+  });
 
   it('the robot busy at its base (washing the mop) is a card; docked and charging is not', async () => {
     mount();
@@ -737,5 +728,61 @@ describe('Ro on the panel', () => {
     expect(shown()).toBe(b);
     advance(1_000);
     expect(shown()).toBe(c);
+  });
+
+  // The wall's brightness has one rule in the integration (wall_screen.py); the panel asks it to send the level the
+  // wall should have now whenever the iPad may have dropped it: load, reconnect, foreground, the night screen opening.
+  describe('the wall\'s brightness', () => {
+    const syncs = () => (lastFake?.calls ?? []).filter(call => call.domain === 'podvoice' && call.service === 'wall' &&
+      call.data.sync === true).length;
+
+    it('is sent again when the page loads, and not twice within SYNC_MS', async () => {
+      mount();
+      await settle();
+      expect(syncs()).toBe(1);
+      act(() => {
+        transport.resync();
+      });
+      await settle();
+      expect(syncs()).toBe(1);
+    });
+
+    it('is sent again when HA reconnects (after a restart) and when the page comes back to the foreground',
+      async () => {
+        mount();
+        await settle();
+        advance(SYNC_MS);
+        act(() => {
+          lastFake?.setConnected(false);
+        });
+        act(() => {
+          lastFake?.setConnected(true);
+        });
+        await settle();
+        expect(syncs()).toBe(2);
+        advance(SYNC_MS);
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await settle();
+        expect(syncs()).toBe(3);
+      });
+
+    it('is sent again each time the night screen opens, also after Foto-Ro was woken', async () => {
+      vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+      mount();
+      await settle();
+      advance(SYNC_MS);
+      openRest();
+      await settle();
+      expect(document.querySelector('[data-rest=night]')).not.toBeNull();
+      expect(syncs()).toBe(2);
+      tap(600, 400);
+      expect(document.querySelector('[data-rest=day]')).not.toBeNull();
+      advance(NIGHT_WAKE_MS);
+      await settle();
+      expect(document.querySelector('[data-rest=night]')).not.toBeNull();
+      expect(syncs()).toBe(3);
+    });
   });
 });

@@ -127,6 +127,22 @@ describe('PhotoCarousel', () => {
       expect(shown(container)).toBe(now);
     });
 
+  it('before any photo is known the stand-in is the calm grey, never the ink; the photo fades in over it', async () => {
+    // A moon press right after a reload (owner, 2 Dec): nothing seen, nothing decoded yet.
+    instant = false;
+    const {container} = render(<PhotoCarousel photos={ALBUM} />);
+    const root = container.querySelector<HTMLElement>('[data-photo]');
+    expect(root?.className).toContain('bg-pv-ink-3');
+    expect(root?.className.split(' ')).not.toContain('bg-pv-ink');
+    // No tone of its own yet: the slide is transparent over the grey, its photo hidden until decoded.
+    expect(slide(container, 'A-4')?.style.backgroundColor).toBe('');
+    expect(picture(container, 'A-4')?.style.opacity).toBe('0');
+    await decode('A-4');
+    await flush();
+    expect(picture(container, 'A-4')?.style.opacity).toBe('1');
+    expect(picture(container, 'A-4')?.className).toContain('transition-opacity');
+  });
+
   it('a portrait stands on its blurred copy from the first paint: a small canvas, never a blur on the photo', () => {
     // The wall iPad's freeze (30 Nov): a live blur over each full photo was the heaviest layer on the page.
     const {container} = render(<PhotoCarousel photos={[photo('P-1', 1, true)]} />);

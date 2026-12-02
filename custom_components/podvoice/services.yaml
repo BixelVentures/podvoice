@@ -576,6 +576,12 @@ wall:
       example: "07:00"
       selector:
         text:
+    sync:
+      name: Send lysstyrken igen
+      description: Sender den lysstyrke, væggen skal have nu (natten eller dagens), én gang til; panelet beder om det, når det indlæses, kommer frem igen eller forbinder igen.
+      required: false
+      selector:
+        boolean:
 
 integration_health:
   name: Integrationernes helbred
