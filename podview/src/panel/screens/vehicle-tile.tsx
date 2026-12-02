@@ -99,8 +99,22 @@ export const OFFLINE_AFTER_S = 6 * 3600;
 // 2 Dec): »Kører« (a gear while online), »Lader«, »Tilsluttet« (the cable in, not charging), »Opladet« (the cable in,
 // full), »Klima tændt« (reported now), »Sover« (Tesla's own sleep), »Parkeret«. Connectivity is never the headline:
 // a car without fresh data keeps its last known state, and the card's one »Opdateret 10.23« line says how old it is.
-// Only a car unreachable for OFFLINE_AFTER_S is »Offline«. The lock is the hero foot's fact, never this.
+// Only a car unreachable for OFFLINE_AFTER_S is »Offline«. The lock is the hero foot's fact, never this. Hjem's tile
+// says it; the Tesla screen's title is carState (the charge is its status line there).
 export function vehicleHeadline(car: VehicleRow, now: number = Date.now()): string {
+  const plug = car.data?.charging?.status;
+  const state = carState(car, now);
+  if (!['Parkeret', 'Sover', 'Klima tændt'].includes(state)) return state;
+  if (plug === 'charging' || plug === 'starting') return 'Lader';
+  if (plug === 'stopped') return 'Tilsluttet';
+  if (plug === 'complete') return 'Opladet';
+  return state;
+}
+
+// The Tesla screen's title (the owner, 2 Dec: »Parkeret« stays the title; the charge is said under it, in the status
+// lines): what the car itself is doing, never the cable. »Status ukendt«, »Offline« (away for OFFLINE_AFTER_S),
+// »Kører«, »Klima tændt« (reported now), »Sover«, »Parkeret«.
+export function carState(car: VehicleRow, now: number = Date.now()): string {
   const data = car.data;
   if (car.status === 'unavailable' || !data) return 'Status ukendt';
   const state = car.connection?.state;
@@ -109,10 +123,6 @@ export function vehicleHeadline(car: VehicleRow, now: number = Date.now()): stri
     if (since === null || now / 1000 - since > OFFLINE_AFTER_S) return 'Offline';
   }
   if (driving(car)) return 'Kører';
-  const plug = data.charging?.status;
-  if (plug === 'charging' || plug === 'starting') return 'Lader';
-  if (plug === 'stopped') return 'Tilsluttet';
-  if (plug === 'complete') return 'Opladet';
   if (state === 'online' && car.status === 'observed' && data.climate?.status === 'heat_cool') return 'Klima tændt';
   if (state === 'asleep') return 'Sover';
   return 'Parkeret';
@@ -177,10 +187,9 @@ export function vehicleStatus(car: VehicleRow, {now}: {short?: boolean; now: num
   return vehicleHeadline(car, now);
 }
 
-// The sticky line's title: the status, and an open trunk beside it.
+// The sticky line's title: the hero's title (carState); what is open is its sub line's.
 export function heroStatus(car: VehicleRow, now: number): string {
-  const status = vehicleStatus(car, {now});
-  return car.data?.trunk === 'open' ? `${status} · Bagagerum åbent` : status;
+  return carState(car, now);
 }
 
 // When the shown values were last reported by the car: »Opdateret: 17.40« (vehicle-model.js vehicleUpdatedLabel).
