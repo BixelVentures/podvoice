@@ -1545,7 +1545,7 @@ describe('the queue follows the room’s engine', () => {
         ({response: {ok: false, outcome: 'rejected', reason: 'unavailable'}}));
       const view = await openMusic(user);
       await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
-      const row = await view.findByRole('button', {name: /^Kunne ikke afspilles: 3 · Skinny Love/});
+      const row = await view.findByRole('button', {name: /^Kunne ikke afspilles · PodConnect kan ikke nås lige nu: 3 · Skinny Love/});
       expect(row.textContent).toContain('Kunne ikke afspilles');
       expect(row.getAttribute('data-failed')).toBe('true');
       // The current song stays, in the player and as row 1; no start notice for the speaker.
@@ -1742,10 +1742,10 @@ describe('starts that wait, confirm or fail', () => {
     if (card) await user.click(card);
     expect(called('play_media').map(call => call.entityId)).toEqual(['media_player.stue']);
     await waitFor(() => {
-      expect(player().getByText('Kunne ikke starte på Stue')).toBeTruthy();
+      expect(player().getByText('Kunne ikke starte på Stue · Højttaleren startede ikke')).toBeTruthy();
     });
     // The shelf that was tapped says it too; nothing else on the page does.
-    expect(find.getAllByText('Kunne ikke starte på Stue')).toHaveLength(1);
+    expect(find.getAllByText('Kunne ikke starte på Stue · Højttaleren startede ikke')).toHaveLength(1);
     // The chosen speaker stays the player's (owner rule 6: the last tap wins); nothing spins and nothing is locked.
     expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
     expect(useSpeakers.getState().pending).toBeNull();
@@ -1809,7 +1809,7 @@ describe('starts that wait, confirm or fail', () => {
     const [third] = shelf.getAllByRole('button');
     if (third) await user.click(third);
     await waitFor(() => {
-      expect(player().getByText('Kunne ikke starte på Køkkenalrum')).toBeTruthy();
+      expect(player().getByText('Kunne ikke starte på Køkkenalrum · Højttaleren startede ikke')).toBeTruthy();
     });
     expect(player().getByRole('article', {name: 'Køkkenalrum: Spiller'}).textContent).toContain('Holocene');
     expect(useSpeakers.getState().pending).toBeNull();

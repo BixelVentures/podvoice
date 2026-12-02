@@ -156,7 +156,7 @@ describe('HA command lifecycle', () => {
   it('reads the websocket library\'s numeric connection-lost error as not sent, an in-flight loss as unknown', () => {
     expect(readFailure(3)).toEqual({outcome: 'not_sent', reason: 'not_connected'});
     expect(readFailure(1)).toEqual({outcome: 'not_sent', reason: 'not_connected'});
-    expect(readFailure({code: 3, message: 'Connection lost'})).toEqual({outcome: 'unknown', reason: 'Connection lost'});
+    expect(readFailure({code: 3, message: 'Connection lost'})).toEqual({outcome: 'unknown', reason: 'timeout'});
   });
 
   it('skip: the new track the player shows is the answer, also while the call is on its way', async () => {

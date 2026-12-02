@@ -11,6 +11,7 @@ import {useEffect} from 'react';
 import {z} from 'zod';
 import {queryClient as appClient} from '../query/client';
 import {buildCatalog, catalogKey, EMPTY_CATALOG} from './catalog';
+import {readHaError} from './errors';
 import type {Catalog} from './catalog';
 import type {Hass, HassEntityState, HassPanel} from './hass';
 import {domainOf, readEntity} from './hass';
@@ -216,24 +217,14 @@ export function usePanelConfig(): Record<string, unknown> | null {
 
 // ---- Commands --------------------------------------------------------------------------------------------------
 
-// What a failed call means. HA's own refusals (a service that does not exist, invalid data, no permission) are a
-// clear »no«. A call the websocket library never sent (it throws its bare numeric ERR_CONNECTION_LOST = 3 while the
-// socket is down, and rejects queued messages with it) is »not sent«. Anything else (the socket dropped with the call
-// in flight, which the library reports as {code: 3, message: 'Connection lost'}, or a timeout) leaves it unknown.
+// What a failed call means: one rule for every screen (errors.ts). An error HA sent is its answer: the call was
+// refused, with HA's reason in short Danish. A call the websocket library never sent is »not sent«. Only a call with no
+// answer (the socket dropped with it in flight, a timeout, a message saying the outcome is not known) is unknown.
 export type FailedOutcome = 'rejected' | 'unknown' | 'not_sent';
 export type CallOutcome = {ok: true; response: unknown} | {ok: false; outcome: FailedOutcome; reason: string};
 
-const REFUSALS = new Set(['not_found', 'invalid_format', 'unauthorized', 'service_validation_error', 'not_allowed']);
-
-// home-assistant-js-websocket's ERR_CANNOT_CONNECT and ERR_CONNECTION_LOST, thrown as bare numbers before sending.
-const NOT_SENT_CODES = new Set([1, 3]);
-
 export function readFailure(error: unknown): {outcome: FailedOutcome; reason: string} {
-  if (typeof error === 'number' && NOT_SENT_CODES.has(error)) return {outcome: 'not_sent', reason: 'not_connected'};
-  const code = (error as {code?: unknown} | null)?.code;
-  const message = (error as {message?: unknown} | null)?.message;
-  const reason = typeof message === 'string' ? message.slice(0, 160) : '';
-  return typeof code === 'string' && REFUSALS.has(code) ? {outcome: 'rejected', reason} : {outcome: 'unknown', reason};
+  return readHaError(error);
 }
 
 // Service data: JSON values only (PodVoice's services take nested arguments, e.g. a car action's args). PodConnect is
