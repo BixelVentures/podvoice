@@ -14,6 +14,7 @@ export {addonAnswers} from './fixtures/addon';
 export {fakeFindMusic, fakeSpeakers} from './fixtures/music';
 import {installMusicFake} from './fixtures/music';
 import {installRobotVehicleFake} from './fixtures/robot-vehicle';
+export {robotVehicleFake} from './fixtures/robot-vehicle';
 import type {Hass, HassEntityState} from './hass';
 
 export type FakeMode = 'confirm' | 'silent' | 'refuse' | 'drop';

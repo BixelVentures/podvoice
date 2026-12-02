@@ -120,9 +120,14 @@ async function vehicleSteps(page, {sleep, assert}) {
 
   // Locking needs no confirmation (the owner's rule): one press, one lock, and the hero confirms it.
   const door = hero.locator('[data-car-key=door]');
-  // One key per thing (the redesign v3): the door key says its state and its action, »Døre: Ulåst. Lås.«.
-  await frame.waitForFunction(() => document.querySelector('#vehicle-view [data-car-key=door]')
-    ?.getAttribute('aria-label') === 'Døre: Ulåst. Lås.', null, {timeout: 6000});
+  // Robot's foot (the redesign v4): the fact at the left, »Ulåst« with its amber dot, and the key's action »Lås«.
+  const said = () => {
+    const fact = document.querySelector('#vehicle-view [data-metric=Døre]');
+    const key = document.querySelector('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]');
+    return `${fact?.getAttribute('data-value') ?? ''}${fact?.querySelector('[data-alert]') ? ' •' : ''} · `
+      + `${key?.getAttribute('data-label') ?? ''}`;
+  };
+  await frame.waitForFunction(`(${said.toString()})() === 'Ulåst • · Lås'`, null, {timeout: 6000});
   const unlocked = door;
   const sent = (await calls(page, 'vehicle_command')).length;
   await unlocked.tap();
@@ -135,8 +140,7 @@ async function vehicleSteps(page, {sleep, assert}) {
   assert.equal(await panel.getByRole('alertdialog').count(), 0, 'a lock never asks');
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
   // The key itself carries it until the car confirms (no notice in the hero).
-  await frame.waitForFunction(() => /^Døre: (Låser…\. Venter på bilen|Låst\. Bekræftet af bilen)/
-    .test(document.querySelector('#vehicle-view [data-car-key=door]')?.getAttribute('aria-label') ?? ''));
+  await frame.waitForFunction(`/^(Låst|Ulåst •) · (Låser…|Låst)$/.test((${said.toString()})())`);
 
   // Klima (the owner's rulings): off, nothing depends on it; its switch on asks first (the kit dialog).
   const on = car.getByRole('region', {name: 'Klima', exact: true}).getByRole('switch');

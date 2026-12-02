@@ -202,13 +202,17 @@ const CAR: CarDot[] = (() => {
   return dots;
 })();
 
-export type CarTone = 'parked' | 'charging' | 'climate' | 'unknown';
+/** The car's colour: parked, charging, the climate on, unknown; low and critical are the Tesla hero's battery
+ *  (under 20 and 10 %; the Hjem widget never passes them). */
+export type CarTone = 'parked' | 'charging' | 'climate' | 'unknown' | 'low' | 'critical';
 
 const CAR_FILL: Record<CarTone, string> = {
   parked: 'fill-pv-car-parked',
   charging: 'fill-pv-ok',
   climate: 'fill-pv-ok',
   unknown: 'fill-pv-car-unknown',
+  low: 'fill-pv-alert',
+  critical: 'fill-pv-danger',
 };
 
 /**
@@ -383,20 +387,34 @@ const HERO_FILL: Record<CarTone, string> = {
   charging: 'fill-pv-ok',
   climate: 'fill-pv-ok',
   unknown: 'fill-pv-car-unknown',
+  low: 'fill-pv-alert',
+  critical: 'fill-pv-danger',
 };
+
+// The level that fills the body's first two columns: a battery above 0 never reads as empty (silhouette).
+const HERO_MIN_FILL = (() => {
+  const columns = [...new Set(HERO_CAR.filter(dot => dot.part === 'body').map(dot => dot.gx))].sort((a, b) => a - b);
+  return ((columns[1] ?? columns[0] ?? 30) - 30) / 958;
+})();
 
 /**
  * A-Tesla's hero car (540×168, scaled from its bottom right): the body is the battery, filled from the left to the
  * level; charging, the filled dots flow (and only then); while the climate heats, the cabin glows orange and pulses.
  */
-export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale = 1, clearFoot = false, className}: {
+export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale = 1, clearFoot = false,
+  silhouette = false, className}: {
   level: number; tone: CarTone; warm?: boolean; scale?: number;
   /** The hero's foot holds its keys (HeroFooter, 56 high): the car rides above them, so no key sits on a wheel. */
   clearFoot?: boolean;
+  /** The whole car reads at any level (the Tesla hero, v4): the empty body in full-size dots at ink 20 %, and a
+   *  level above 0 fills at least the body's first two columns. */
+  silhouette?: boolean;
   className?: string;
 }) {
-  const fill = Math.max(0, Math.min(1, level));
-  const empty = tone === 'unknown' ? 'fill-pv-ink/8' : tone === 'parked' ? 'fill-pv-ink/10' : 'fill-pv-ink/12';
+  const clamped = Math.max(0, Math.min(1, level));
+  const fill = silhouette && clamped > 0 ? Math.max(clamped, HERO_MIN_FILL) : clamped;
+  const empty = silhouette ? 'fill-pv-ink/20' : tone === 'unknown' ? 'fill-pv-ink/8' : tone === 'parked'
+    ? 'fill-pv-ink/10' : 'fill-pv-ink/12';
   return (
     <div className={cx('pointer-events-none absolute right-5 h-[168px] w-[540px] origin-bottom-right',
       clearFoot ? 'bottom-24' : 'bottom-4', className)} style={scale === 1 ? undefined : {scale: String(scale)}}
@@ -405,7 +423,7 @@ export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale =
         {HERO_CAR.map(dot => {
           const on = (dot.gx - 30) / 958 <= fill;
           const glow = warm && dot.part === 'cabin';
-          const w = dot.part === 'tire' ? 6.5 : dot.part === 'cabin' ? (glow ? 6 : 3.5) : on ? 7 : 5.5;
+          const w = dot.part === 'tire' ? 6.5 : dot.part === 'cabin' ? (glow ? 6 : 3.5) : on || silhouette ? 7 : 5.5;
           const color = dot.part === 'tire' ? 'fill-pv-ink' : dot.part === 'cabin'
             ? (glow ? 'fill-pv-timer-accent' : 'fill-pv-ink/16') : on ? HERO_FILL[tone] : empty;
           const flow = tone === 'charging' && on && dot.part === 'body';

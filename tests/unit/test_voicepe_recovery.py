@@ -97,7 +97,7 @@ def native_generations(monkeypatch):
     )
     monkeypatch.setattr(VoicePELink, "_host_resolves", lambda self: True)
     monkeypatch.setattr(VoicePELink, "_load_cached_ip", lambda self: "")
-    monkeypatch.setattr(VoicePELink, "_RECOVERY_BACKOFF_S", (0.0,))
+    monkeypatch.setattr(VoicePELink, "_BACKOFF_BASE_S", 0.0)
     return owners
 
 
@@ -146,7 +146,13 @@ async def test_close_cleans_up_even_when_native_unsubscribe_raises():
 
 
 @pytest.mark.parametrize("phase", ["stop", "backoff"])
-async def test_close_takes_over_retired_owner_during_recovery(native_generations, phase):
+async def test_close_takes_over_retired_owner_during_recovery(
+    native_generations, monkeypatch, phase
+):
+    # Discovery only runs for a numeric (cached) target; a .local target is already
+    # re-resolved by ReconnectLogic on every attempt.
+    monkeypatch.setattr(VoicePELink, "_host_resolves", lambda self: False)
+    monkeypatch.setattr(VoicePELink, "_load_cached_ip", lambda self: "192.0.2.1")
     link = VoicePELink("pv.local", "psk", room="test")
     await link.start()
     old = native_generations[0]
@@ -170,7 +176,7 @@ async def test_close_takes_over_retired_owner_during_recovery(native_generations
                 raise
 
         link._finish_retiring_generation = failing_finish
-        link._RECOVERY_BACKOFF_S = (0.0, 60.0)
+        link._backoff.base_s = 60.0  # the rotation retry now waits the shared backoff
     error = type("SocketAPIError", (Exception,), {})("offline")
     await old.callbacks["on_connect_error"](error)
     async with asyncio.timeout(3):

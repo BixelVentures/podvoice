@@ -373,11 +373,13 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       });
       expect(keyLabel()).toBe(label);
     }
-    // Owner 2 Dec: the room's Voice PE offline is a red dot on the resting key, said to VoiceOver.
+    // Owner 2 Dec: the room's Voice PE offline is a dimmed, slashed grille on the resting key (no dot), said to
+    // VoiceOver.
     phase('offline');
     await waitFor(() => {
-      expect(key().querySelector('[data-svar-dot="stum"]')).toBeTruthy();
+      expect(key().querySelector('[data-svar-slash="stum"]')).toBeTruthy();
     });
+    expect(key().querySelector('[data-svar-dot]')).toBeNull();
     expect(key().getAttribute('aria-label')).toContain('stemmen er ikke forbundet');
     // Another room's conversation does not light this room's key.
     phase('answering', {kokken: 'rest', stue: 'answering'});

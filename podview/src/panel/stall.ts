@@ -17,13 +17,32 @@ export interface Crumb {
 }
 
 interface Auth {
-  data?: {access_token?: string};
+  data?: {access_token?: string; expires?: number};
   accessToken?: string;
+  refreshAccessToken?: () => Promise<unknown>;
 }
+const authOf = (source: HaTransport) => (source.current() as {auth?: Auth} | null)?.auth;
 const tokenOf = (source: HaTransport) => {
-  const auth = (source.current() as {auth?: Auth} | null)?.auth;
+  const auth = authOf(source);
   return auth?.data?.access_token ?? auth?.accessToken ?? '';
 };
+// HA's access token lasts 30 minutes and the frontend renews it only when it needs it (a reconnect, a fetch); the
+// wall's websocket stays open for hours, so the worker's report would carry a dead token and HA would refuse it (only
+// the »died« report, sent right after a fresh load, ever got through). The token is renewed ahead of its end, at most
+// once a minute.
+export const TOKEN_AHEAD_MS = 120_000;
+function renewer(source: HaTransport) {
+  let asked = -Infinity;
+  return () => {
+    const auth = authOf(source);
+    const expires = auth?.data?.expires;
+    if (typeof expires !== 'number' || typeof auth?.refreshAccessToken !== 'function') return;
+    const now = Date.now();
+    if (expires - TOKEN_AHEAD_MS > now || now - asked < 60_000) return;
+    asked = now;
+    auth.refreshAccessToken().catch(() => undefined);
+  };
+}
 
 export function installStallRecorder({
   win,
@@ -55,16 +74,55 @@ export function installStallRecorder({
   } catch {
     // WebKit has no long-task timing: the worker's gap is the measure there.
   }
+  // A frame asked for at a beat and still not drawn: the page runs but paints nothing (a frozen screen). One request
+  // per beat, never a running loop.
+  let frameAsked = 0;
+  const askFrame = () => {
+    if (frameAsked || typeof win.requestAnimationFrame !== 'function') return;
+    frameAsked = win.performance.now();
+    win.requestAnimationFrame(() => {
+      frameAsked = 0;
+    });
+  };
+  // Counted every 30 s at most: the strings it reads are the page's largest.
+  let stored = {at: -Infinity, kb: 0};
+  const storageKb = () => {
+    const now = win.performance.now();
+    if (now - stored.at < 30_000) return stored.kb;
+    stored = {at: now, kb: countStorage()};
+    return stored.kb;
+  };
+  const countStorage = () => {
+    try {
+      let chars = 0;
+      for (let i = 0; i < (storage?.length ?? 0); i++) {
+        const key = storage?.key(i) ?? '';
+        chars += key.length + (storage?.getItem(key)?.length ?? 0);
+      }
+      return Math.round((chars * 2) / 1024);
+    } catch {
+      return -1;
+    }
+  };
   const breadcrumb = () => {
     const now = win.performance.now();
     const doc = win.document;
     const memory = (win.performance as {memory?: {usedJSHeapSize?: number}}).memory;
+    // What holds memory on the wall (2 Dec, a WebView killed on Ro): canvases and their pixels, pictures with a
+    // source, running animations (each a layer), and what the page keeps in localStorage.
+    const canvases = Array.from(doc.getElementsByTagName('canvas'));
     return {
       ...crumb(),
       tap,
       tapAgoS: tapAt ? Math.round((now - tapAt) / 1000) : -1,
       dom: doc.getElementsByTagName('*').length,
       imgs: doc.querySelectorAll('img').length,
+      imgSrc: doc.querySelectorAll('img[src]').length,
+      canvases: canvases.length,
+      canvasKpx: Math.round(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0) / 1000),
+      anims: typeof doc.getAnimations === 'function' ? doc.getAnimations().length : -1,
+      storageKb: storageKb(),
+      frameWaitMs: frameAsked ? Math.round(now - frameAsked) : 0,
       connected: source.connected(),
       uptimeS: Math.round((now - started) / 1000),
       visible: doc.visibilityState === 'visible',
@@ -108,8 +166,11 @@ export function installStallRecorder({
     worker = null;
   }
   let lastAlive = 0;
+  const renew = renewer(source);
   const beat = win.setInterval(() => {
+    renew();
     const current = breadcrumb();
+    askFrame();
     worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: current});
     longTaskMs = 0;
     if (Date.now() - lastAlive >= ALIVE_MS) {

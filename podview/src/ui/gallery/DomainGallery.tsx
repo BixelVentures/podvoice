@@ -2,11 +2,11 @@
 // hero (Robot S with its arcs, Tesla L with the car), »Mere ▾« with its fold and its menu, the sticky line, the room
 // chips, the options card, the −/+ stepper, the maintenance meters, an event row and Tesla's Adgang surfaces.
 import {useState} from 'react';
-import {AccessGlyph, ActionRow} from '../ActionTile';
+import {AccessGlyph, ActionRow, Spinner} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
-  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, MeterRow, MoreKey, OptionsCard,
+  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow, MoreKey, OptionsCard,
   ProgressCells, SettingRow, StatusHero, Stepper, StickyLine,
 } from '../Domain';
 import type {MenuGroup} from '../Domain';
@@ -94,25 +94,59 @@ export function DomainGallery() {
         </div>
       </div>
       <div data-gallery="tesla-hero">
-        {/* The redesign v3: the title is the car's state, the charge and the range under it; the foot is one key per
-            thing (the compact ActionRow: its state and its action), the lock's action the primary, the trunk's the
-            outline secondary; the lock on its way sweeps with a spinner. */}
-        <StatusHero variant="tesla" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
-          sub={['Ikke tilsluttet · 320 km']}
-          big={<HeroBig value="64" />} art={<HeroCar level={0.64} tone="climate" warm clearFoot />}
+        {/* The redesign v4: Robot's L anatomy. The title is the car's state, the charge and the range under it, the
+            battery on the sub's baseline; the car a silhouette above the foot; the foot the access metrics (the amber
+            dot on what is open) and two K-Btn 56, the trunk's outline key and the lock's primary last; the lock on
+            its way: the spinner and its word in the key. */}
+        <StatusHero variant="robot" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
+          sub="Ikke tilsluttet · 320 km"
+          big={<HeroBig size="L" value="64" />}
+          art={<HeroCar level={0.64} tone="climate" warm clearFoot silhouette scale={0.92}
+            className="bottom-[126px]" />}
           footer={(
             <HeroFooter
-              lead={(
-                <div className="flex min-w-0 flex-1 gap-3">
-                  <div className="flex min-w-0 flex-1">
-                    <ActionRow size="compact" label="Døre" value="Låser op…" detail="Venter på bilen" tone="busy"
-                      glyph={<AccessGlyph kind="lock" open />} />
-                  </div>
-                  <div className="flex min-w-0 flex-1">
-                    <ActionRow size="compact" label="Bagagerum" value="Åbent" action="Luk" tone="calm"
-                      keyVariant="kant" glyph={<AccessGlyph kind="trunk" open />} />
-                  </div>
-                </div>
+              lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},
+                {label: 'Bagagerum', value: 'Åbent', rolling: true, alert: true}]} />}
+              actions={(
+                <>
+                  <Button variant="kant" size={56} disabledLook="solid" className="w-[208px]">
+                    <span className="inline-flex" aria-hidden="true"><AccessGlyph kind="trunk" open size={20} /></span>
+                    Luk bagagerum
+                  </Button>
+                  <Button variant="primaer" size={56} disabledLook="solid" className="w-[168px]">
+                    <span className="inline-flex" aria-hidden="true"><Spinner size={20} /></span>
+                    Låser op…
+                  </Button>
+                </>
+              )} />
+          )} />
+      </div>
+      <div data-gallery="tesla-hero-lavt">
+        {/* The battery under 10 % (the owner's photo, 2 Dec): asleep, the age in hours, the red notice in the sub's
+            place, the red figure and the car's two red columns. */}
+        <StatusHero variant="robot" size="L" surface="tesla" eyebrow="Model Y" title="Sover"
+          corner={<Fresh text="Opdateret for 2 timer siden" />}
+          notice={{id: 'battery', level: 'fejl', title: 'Meget lavt batteri · 26 km · ikke tilsluttet'}}
+          big={<HeroBig size="L" value="7" tone="danger" />}
+          art={<HeroCar level={0.07} tone="critical" clearFoot silhouette scale={0.92}
+            className="bottom-[126px]" />}
+          footer={(
+            <HeroFooter
+              lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},
+                {label: 'Bagagerum', value: 'Lukket', rolling: true}]} />}
+              actions={(
+                <>
+                  <Button variant="kant" size={56} disabledLook="solid" className="w-[208px]">
+                    <span className="inline-flex" aria-hidden="true">
+                      <AccessGlyph kind="trunk" open={false} size={20} />
+                    </span>
+                    Åbn bagagerum
+                  </Button>
+                  <Button variant="primaer" size={56} disabledLook="solid" className="w-[168px]">
+                    <span className="inline-flex" aria-hidden="true"><AccessGlyph kind="lock" open={false} size={20} /></span>
+                    Lås op
+                  </Button>
+                </>
               )} />
           )} />
       </div>

@@ -140,13 +140,16 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
   );
 }
 
-/** A-Tesla's big number at the hero's top right (»81 %«), in mono. */
-export function HeroBig({value, unit = ' %', tone = 'ink'}: {value: string; unit?: string;
-  tone?: 'ink' | 'muted' | 'teslaOn'}) {
+/** A-Tesla's big number at the hero's top right (»81 %«), in mono. `size` S (the default) sits under the tesla
+ *  anatomy's corner; L is the robot L anatomy's (the kit's hero rules): on the title's line, its baseline on the
+ *  title's (121), 32 from the right. `tone` danger is a battery that is nearly empty. */
+export function HeroBig({value, unit = ' %', tone = 'ink', size = 'S'}: {value: string; unit?: string;
+  tone?: 'ink' | 'muted' | 'teslaOn' | 'danger'; size?: 'S' | 'L'}) {
   return (
-    <span className={cx('absolute top-[60px] right-7 font-pv-mono text-[64px] leading-[0.85] font-medium',
+    <span className={cx('absolute font-pv-mono text-[64px] leading-[0.85] font-medium',
+      size === 'L' ? 'top-[70px] right-8' : 'top-[60px] right-7',
       'tracking-[-0.07em] whitespace-nowrap', tone === 'ink' ? 'text-pv-ink' : tone === 'muted' ? 'text-pv-ink-3'
-        : 'text-pv-tesla-on')}>
+        : tone === 'danger' ? 'text-pv-danger' : 'text-pv-tesla-on')} data-hero-big={size}>
       {value}<span className="text-[32px]">{unit}</span>
     </span>
   );
@@ -168,7 +171,8 @@ export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetri
   return (
     <dl className={cx('m-0 flex min-w-0', stacked ? 'flex-col gap-0.5' : 'gap-7')}>
       {items.map(item => (
-        <div key={item.label} className="flex min-w-0 items-baseline gap-2" data-metric={item.label}>
+        <div key={item.label} className="flex min-w-0 items-baseline gap-2" data-metric={item.label}
+          data-value={item.value}>
           <dd className={cx('m-0 flex items-baseline gap-2 font-pv-mono text-[22px] font-medium',
             'tracking-[-0.04em] whitespace-nowrap', stacked && 'leading-[26px]')}>
             {item.alert ? (

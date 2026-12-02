@@ -14,7 +14,7 @@ export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, Hero
 export type {EventItem, HeroMetric, HeroSurface, HeroTitleTone, MenuAction, MenuGroup, MoreKeyProps, StatusHeroProps,
   StickyLineProps} from './Domain';
 export type {CarTone} from './DotMaterial';
-export {Fresh, freshText, freshWhen} from './Fresh';
+export {Fresh, freshAgo, freshText, freshWhen} from './Fresh';
 export {FILLED, GLYPH, Glyph} from './glyphs';
 export type {FilledName, GlyphName} from './glyphs';
 export {Icon, iconUrl} from './Icon';
