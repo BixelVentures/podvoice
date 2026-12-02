@@ -1,3 +1,10 @@
+## 2.1.107
+
+- PodView, Tesla: toppen følger samme regler som robottens. Titel, statuslinje og det store batterital står på de faste pladser; bilen vises altid hel med batteriet som en farvet fyldning; nederst står »Døre« og »Bagagerum« med deres status til venstre og to rigtige knapper til højre (»Åbn bagagerum«, »Lås op« sidst). Lavt batteri advarer: under 20 % en orange besked »Lavt batteri · 26 km · ikke tilsluttet«, under 10 % rød besked, rødt tal og rød bil. Aldrig mens bilen lader. Hjørnet siger »Opdateret for 2 timer siden«, når bildata er over en time gamle. Klima siger »Slukket · kabine 9,5°«.
+- PodView, Svar: når rummets Voice PE ikke er forbundet, er prikkerne ved »Svar« nedtonet med en tynd skråstreg over (som en mikrofon med streg) i stedet for en rød prik.
+- Stemme: når Voice PE er væk, prøver tilføjelsen igen med stigende mellemrum (5 s op til 5 min) i stedet for hele tiden, og forbinder med det samme, når den melder sig på netværket igen. Én loglinje når den forsvinder, og én når den er tilbage (ca. 30 forsøg på 2 timer i stedet for 1.500).
+- PodView: fryseoptageren sender nu også sine »hænger«-rapporter (dens adgangsnøgle udløb efter 30 min, så de blev afvist), melder en skærm, der ikke tegner, og fortæller i hver rapport, hvor mange billeder, lærreder og animationer der var. Integrationen er PodVoice 0.1.93.
+
 ## 2.1.106
 
 - PodView, Tesla: bagagerum og klima virker. Home Assistant gemmer bilens egenskaber som sin egen taltype, og integrationen krævede et almindeligt tal, så »Åbn bagagerum« og »Tænd klima« blev afvist med det samme (siden integrationen overtog bilen 23. november). Lås og oplås var ikke ramt.
