@@ -9,7 +9,7 @@ import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
-import {enterRest, IDLE_MS, OPEN_WAIT_MS, resetRestRound, useRest} from './Rest';
+import {enterRest, OPEN_WAIT_MS, resetRestRound, useRest} from './Rest';
 import {Shell} from './Shell';
 import {AUTO_RETURN_MS, PRESENT_FRESH_MS, PRESENT_QUIET_MS, resetSvarPresent} from './svar-present';
 
@@ -218,14 +218,48 @@ describe('a voice answer on the wall', () => {
     expect(shown()).toBe('home');
   });
 
-  it('a Svar the user opened never goes back by itself, and never holds Ro back', async () => {
+  it('a Svar the user opened goes back to the screen under it 20 s after the last touch', async () => {
+    await start();
+    act(() => {
+      useNav.getState().push('weather');
+      useNav.getState().push('answers');
+    });
+    await flush();
+    advance(AUTO_RETURN_MS - 100);
+    expect(shown()).toBe('answers');
+    advance(200);
+    expect(shown()).toBe('weather');
+    expect(resting()).toBe(false);
+  });
+
+  it('a touch on a Svar the user opened starts the 20 s again', async () => {
     await start();
     act(() => {
       useNav.getState().push('answers');
     });
-    advance(AUTO_RETURN_MS * 2);
+    await flush();
+    advance(AUTO_RETURN_MS - 5000);
+    fireEvent.pointerDown(document.body, {pointerId: 1});
+    fireEvent.pointerUp(document.body, {pointerId: 1});
+    advance(AUTO_RETURN_MS - 100);
     expect(shown()).toBe('answers');
-    advance(IDLE_MS + OPEN_WAIT_MS);
-    expect(resting()).toBe(true);
+    advance(200);
+    expect(shown()).toBe('home');
+  });
+
+  it('a running conversation holds a Svar the user opened; the 20 s start when it is over', async () => {
+    await start();
+    act(() => {
+      useNav.getState().push('answers');
+    });
+    await flush();
+    phase('listening');
+    advance(AUTO_RETURN_MS * 3);
+    expect(shown()).toBe('answers');
+    phase('rest');
+    advance(AUTO_RETURN_MS - 100);
+    expect(shown()).toBe('answers');
+    advance(200);
+    expect(shown()).toBe('home');
   });
 });
