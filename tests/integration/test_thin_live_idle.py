@@ -11,7 +11,7 @@ from unit.test_live_idle import observation
 import gatekeeper.thin as thin_module
 from gatekeeper.openai_live import LiveAudioChunk, LiveTranscript
 
-pytestmark = pytest.mark.virtual_time
+pytestmark = [pytest.mark.virtual_time, pytest.mark.usefixtures("legacy_live_close")]
 
 
 async def setup(*, output=True):

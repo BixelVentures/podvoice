@@ -104,13 +104,14 @@ async def test_unanswered_speech_never_extends_the_window(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_tv_all_the_time_closes_at_the_hard_cap(monkeypatch):
+async def test_tv_without_a_pause_closes_at_the_ceiling(monkeypatch):
+    """A segment is never cut before it ends, except by the 30 s ceiling."""
     session, _sdk, link, clock, closes = await answered(monkeypatch)
     try:
         await feed(session, link, clock, 0, 3, closes=closes)
-        index = await feed(session, link, clock, 3, 300, active=True, closes=closes)
+        index = await feed(session, link, clock, 3, 400, active=True, closes=closes)
         assert session._voice_window.reason == "hard_cap"
-        assert at(index) == pytest.approx(14.0, abs=0.35)
+        assert at(index) == pytest.approx(30.0, abs=0.35)
     finally:
         await session.aclose()
 
@@ -131,21 +132,13 @@ async def test_wait_for_user_caps_the_deadline_and_the_second_closes(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("word", ["stop", "Vent!", "stille"])
-async def test_stop_words_close_at_once(monkeypatch, word):
+async def test_a_whole_stop_word_closes_within_half_a_second(monkeypatch, word):
     session, _sdk, link, clock, closes = await answered(monkeypatch)
     try:
         await feed(session, link, clock, 0, 5, closes=closes)
-        await session._on_live_event(
-            LiveTranscript(
-                generation=session.brain._connection_generation,
-                direction="in",
-                text=word,
-                start_ms=0,
-                end_ms=300,
-                input_index=1,
-            )
-        )
-        assert closes == ["stop"]
+        await said(session, word)
+        index = await feed(session, link, clock, 5, 20, closes=closes)
+        assert closes == ["stop"] and at(index) - 0.4 <= 0.5
     finally:
         await session.aclose()
 
@@ -170,12 +163,12 @@ async def test_a_goodbye_closes_after_the_debounce_with_the_end_cue(monkeypatch)
     monkeypatch.setattr(session, "_queue_end_cue", lambda: cues.append(clock[0]))
     try:
         await feed(session, link, clock, 0, 10, closes=closes)
+        said_at = clock[0]
         await said(session, "Tak.")
-        index = await feed(session, link, clock, 10, 40, closes=closes)
-        await until(lambda: closes)
+        await feed(session, link, clock, 10, 40, closes=closes)
         assert closes == ["model-close"] and session._voice_window.reason == "closer"
         # 600 ms debounce plus the 300 ms end cue, then the close (spec: <= 1.0 s).
-        assert at(index) - 0.9 <= 1.0
+        assert clock[0] - said_at <= 1.0
         assert cues and session._voice_end_marks["ring_off"] <= cues[0]
     finally:
         await session.aclose()
@@ -207,7 +200,8 @@ async def test_ja_tak_after_a_question_is_an_answer(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_music_comes_back_in_the_window_and_ducks_again_for_speech(monkeypatch):
+async def test_music_comes_back_in_the_window_and_the_duck_holds_after_speech(monkeypatch):
+    """B1: re-ducked for speech, the music stays down until a reply or the close."""
     session, _sdk, link, clock, closes = await answered(monkeypatch)
     attention = session.heartbeat._att
     try:
@@ -220,9 +214,10 @@ async def test_music_comes_back_in_the_window_and_ducks_again_for_speech(monkeyp
         await until(lambda: len(attention.engage_calls) > engaged)
         assert session._live_duck_on and session._voice_window.reducks == 1
         released = len(attention.release_calls)
-        await feed(session, link, clock, 10, 30, closes=closes)  # speech ended, no reply
-        await until(lambda: len(attention.release_calls) > released)
-        assert not session._live_duck_on
+        await feed(session, link, clock, 10, 200, closes=closes)  # speech ended, no reply
+        assert closes == ["app-idle-timeout"]
+        assert session._voice_window.reason == "not_addressed"
+        assert session._live_duck_on and len(attention.release_calls) == released
     finally:
         await session.aclose()
 
