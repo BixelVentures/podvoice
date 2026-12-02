@@ -63,3 +63,15 @@ describe('the kit\'s transitions', () => {
     expect(owners).toEqual(['panel/Shell.tsx']);
   });
 });
+
+describe('the kit\'s press rule', () => {
+  it('only a tap presses: React Aria\'s Button and ToggleButton are used through TapButton and TapToggle alone', () => {
+    // Owner, 2 Dec: scrolling the queue started songs (its rows used React Aria's Button directly, which presses on
+    // a release however far the finger travelled). One rule in the kit (Button.tsx), so no list can miss it again.
+    const direct = FILES.filter(({file, text}) => file !== 'ui/Button.tsx' &&
+      [...text.matchAll(/import\s*\{([^}]*)\}\s*from\s*'react-aria-components'/g)]
+        .some(match => /(^|[\s,])(Button|ToggleButton)(\s+as\s+\w+)?\s*(,|$)/.test(match[1] ?? '')))
+      .map(({file}) => file);
+    expect(direct).toEqual([]);
+  });
+});

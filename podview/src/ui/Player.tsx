@@ -7,9 +7,8 @@
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
 import type {MouseEvent, ReactNode} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button, pressable} from './Button';
+import {Button, pressable, TapButton} from './Button';
 import {CoverPlaceholder, useCover} from './Cover';
 import {GLYPH, Glyph} from './glyphs';
 import {PendingDots} from './SheetRows';
@@ -137,7 +136,7 @@ function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
     <div className="flex items-center gap-1">
       {/* The speaker is a 44×44 key (A-Player, comment 1117fa77): muted shows a cross, the rail dims to 0 and the
           level is the caller's to remember. Without onMute it is the plain mark it was. */}
-      <AriaButton
+      <TapButton
         className={cx(pressable, '-ml-2.5 flex size-11 items-center justify-center rounded-full',
           muted ? 'text-pv-ink' : 'text-pv-ink-3', 'data-[disabled]:opacity-100')}
         aria-label={muted ? 'Slå lyd til' : 'Slå lyd fra'}
@@ -150,8 +149,9 @@ function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
           <path d={GLYPH.volume} />
           <path d={wave} />
         </svg>
-      </AriaButton>
-      <Slider className={cx('flex-1 transition-opacity duration-200', muted && 'opacity-45')} variant="player"
+      </TapButton>
+      {/* A volume follows the finger (iOS, AirPlay, Spotify): it is heard while the drag runs, not only after it. */}
+      <Slider className={cx('flex-1 transition-opacity duration-200', muted && 'opacity-45')} variant="player" live
         label="Lydstyrke" value={muted ? 0 : volume.value === null ? null : Math.round(volume.value)}
         isDisabled={volume.disabled} format={value => `${String(value)} %`} onCommit={volume.onCommit} />
     </div>
@@ -254,7 +254,7 @@ export function Player(props: PlayerProps) {
         'pb-6 font-pv text-pv-ink shadow-pv-edge group-data-[link=offline]/host:opacity-55', className)}
     >
       {mood ? <Mood tone={shownTone} still={!playing} /> : null}
-      <AriaButton
+      <TapButton
         className={cx(pressable, 'relative flex h-11 items-center gap-2 self-center rounded-pv-pill px-3.5 text-lg',
           'font-bold data-[disabled]:opacity-100')}
         aria-label={picker['aria-label']}
@@ -265,7 +265,7 @@ export function Player(props: PlayerProps) {
         <Glyph name={picker.icon ?? 'speaker'} size={16} />
         <span className="max-w-[260px] truncate">{picker.label}</span>
         {pickable ? <Glyph name="chevronDown" size={12} stroke={2.4} /> : null}
-      </AriaButton>
+      </TapButton>
 
       {mode === 'idle' || mode === 'offline' ? (
         <>
@@ -287,7 +287,7 @@ export function Player(props: PlayerProps) {
               <span className="text-[15px] font-semibold text-pv-ink-3">{group.label}</span>
               <div className="mt-1.5 flex flex-col gap-1">
                 {group.rows.map(row => (
-                  <AriaButton key={row.label} className={cx(pressable, 'grid h-14 grid-cols-[48px_minmax(0,1fr)]',
+                  <TapButton key={row.label} className={cx(pressable, 'grid h-14 grid-cols-[48px_minmax(0,1fr)]',
                     'items-center gap-3 rounded-lg text-left data-[busy=true]:opacity-60')}
                     aria-label={row.label} data-busy={row.busy ? 'true' : undefined} onPress={row.onPress}>
                     <span className="size-12 overflow-hidden rounded-lg bg-pv-placeholder text-pv-grey">
@@ -297,7 +297,7 @@ export function Player(props: PlayerProps) {
                       <span className="truncate text-base font-bold">{row.title}</span>
                       <span className="truncate text-[15px] text-pv-ink-3">{row.sub}</span>
                     </span>
-                  </AriaButton>
+                  </TapButton>
                 ))}
               </div>
             </motion.div>
@@ -356,10 +356,10 @@ export function Player(props: PlayerProps) {
             </span>
           </div>
           <div className="relative mt-3.5 flex justify-center">
-            <AriaButton className={PLAY} aria-label={playing ? 'Stop' : 'Afspil'} isDisabled={disabled || !onToggle}
+            <TapButton className={PLAY} aria-label={playing ? 'Stop' : 'Afspil'} isDisabled={disabled || !onToggle}
               data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
               <Mark name={playing ? 'stop' : 'play'} />
-            </AriaButton>
+            </TapButton>
           </div>
           <div className="mt-auto mb-2">{volume ? <Volume volume={volume} /> : null}</div>
         </>
@@ -370,7 +370,7 @@ export function Player(props: PlayerProps) {
           {/* Paused, the cover steps back a little (canvas .95) on the smooth spring; playing, it is full size. */}
           <motion.div className="mt-5 shrink-0 self-center" initial={false} animate={{scale: playing ? 1 : 0.95}}
             transition={reduce ? TRANSITION.reduced : TRANSITION.smooth}>
-          <AriaButton
+          <TapButton
               // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
               className={cx(pressable, 'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
                 'size-[252px]', art.src && 'shadow-pv-lift')}
@@ -388,7 +388,7 @@ export function Player(props: PlayerProps) {
                   </motion.span>
                 )}
               </AnimatePresence>
-            </AriaButton>
+            </TapButton>
           </motion.div>
           <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
           <div className="mt-[22px] flex flex-col gap-2.5"
@@ -416,18 +416,18 @@ export function Player(props: PlayerProps) {
             </div>
           </div>
           <div className="mt-3.5 flex items-center justify-between px-3" role="group" aria-label="Afspilning">
-            <AriaButton className={ROUND} aria-label="Forrige" isDisabled={disabled || !onPrevious}
+            <TapButton className={ROUND} aria-label="Forrige" isDisabled={disabled || !onPrevious}
               {...(onPrevious ? {onPress: onPrevious} : {})}>
               <Glyph name="prev" size={28} />
-            </AriaButton>
-            <AriaButton className={PLAY} aria-label={playing ? 'Pause' : 'Afspil'} isDisabled={disabled || !onToggle}
+            </TapButton>
+            <TapButton className={PLAY} aria-label={playing ? 'Pause' : 'Afspil'} isDisabled={disabled || !onToggle}
               data-busy={busy ? 'true' : undefined} {...(onToggle ? {onPress: onToggle} : {})}>
               <Mark name={playing ? 'pause' : 'play'} />
-            </AriaButton>
-            <AriaButton className={ROUND} aria-label="Næste" isDisabled={disabled || !onNext}
+            </TapButton>
+            <TapButton className={ROUND} aria-label="Næste" isDisabled={disabled || !onNext}
               {...(onNext ? {onPress: onNext} : {})}>
               <Glyph name="next" size={28} />
-            </AriaButton>
+            </TapButton>
           </div>
           <div className="mt-auto mb-2 flex flex-col gap-3">
             {volume ? <Volume volume={volume} /> : null}

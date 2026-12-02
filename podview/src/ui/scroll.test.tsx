@@ -5,7 +5,8 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {Button} from './Button';
 import {ScrollArea, scrollEdge} from './ScrollArea';
 import {canScroll, takesMove} from './scroll-guard';
-import {resetTapGuard, tapOnly} from './tap';
+import {QueueCard, QueueRow} from './Queue';
+import {MOVING_MS, resetTapGuard, tapOnly} from './tap';
 
 // jsdom has no layout: a scroller's sizes are given by hand.
 function sized(node: HTMLElement, {top = 0, client = 300, content = 900, left = 0, width = 300, scrollWidth = 300}) {
@@ -70,6 +71,73 @@ describe('ScrollArea', () => {
     fireEvent.pointerUp(row, {pointerId: 2, clientX: 11, clientY: 12, pointerType: 'touch'});
     fireEvent.click(row);
     expect(press).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Owner, 2 Dec: scrolling the music queue started songs. A row is chosen by a tap only, as on iOS: never by a
+// scroll's release, a touch the browser cancelled for its scroll, or a touch that stops a gliding list.
+describe('the queue: a scroll is never a choice', () => {
+  afterEach(() => {
+    resetTapGuard();
+    vi.useRealTimers();
+  });
+
+  const touch = (clientY: number, pointerId: number) => ({pointerId, clientX: 40, clientY, pointerType: 'touch'});
+
+  function queue() {
+    const press = vi.fn();
+    render(<QueueCard heading="Kø"><QueueRow index={2} title="Sang" artist="Kunstner" label="Afspil Sang"
+      onPress={press} /></QueueCard>);
+    return {press, row: screen.getByRole('button', {name: 'Afspil Sang'})};
+  }
+
+  it('a finger that scrolls 30 px and lifts on the row does not start it', () => {
+    const {press, row} = queue();
+    fireEvent.pointerDown(row, touch(100, 1));
+    fireEvent.pointerMove(row, touch(130, 1));
+    fireEvent.pointerUp(row, touch(130, 1));
+    fireEvent.click(row);
+    expect(press).not.toHaveBeenCalled();
+  });
+
+  it('a touch the browser cancelled (it took it as a scroll) does not start it', () => {
+    const {press, row} = queue();
+    fireEvent.pointerDown(row, touch(100, 2));
+    fireEvent.pointerCancel(row, touch(104, 2));
+    fireEvent.pointerUp(row, touch(104, 2));
+    expect(press).not.toHaveBeenCalled();
+  });
+
+  it('a touch that stops the gliding queue does not start a row; a tap on the still queue does', () => {
+    vi.useFakeTimers({toFake: ['performance', 'Date', 'setTimeout', 'clearTimeout']});
+    const {press, row} = queue();
+    const list = document.getElementById('queue');
+    if (!list) throw Error('no queue');
+    // The queue glides after a flick (it scrolls every frame) when the finger comes down.
+    fireEvent.scroll(list);
+    fireEvent.pointerDown(row, touch(100, 3));
+    fireEvent.pointerUp(row, touch(100, 3));
+    fireEvent.click(row);
+    expect(press).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(MOVING_MS + 50);
+    fireEvent.pointerDown(row, touch(100, 4));
+    fireEvent.pointerUp(row, touch(102, 4));
+    fireEvent.click(row);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  it('a still tap (inside the 10 px slop) starts the row once', () => {
+    const {press, row} = queue();
+    fireEvent.pointerDown(row, touch(100, 5));
+    fireEvent.pointerMove(row, touch(106, 5));
+    fireEvent.pointerUp(row, touch(106, 5));
+    fireEvent.click(row);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  it('the queue is a kit scroller: its rows show a press only once the finger rests', () => {
+    queue();
+    expect(document.getElementById('queue')?.dataset.pvScroll).toBe('y');
   });
 });
 

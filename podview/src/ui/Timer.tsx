@@ -10,11 +10,10 @@
 import {motion, useReducedMotion, useTransform} from 'motion/react';
 import type {MotionValue} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {RollingDigits} from '../lib/motion/value';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
 
@@ -163,33 +162,33 @@ export function TimerDraft({time, unit, long = false, presets, onMinus, onPlus, 
       }}
     >
       <div className="flex h-[200px] items-center justify-center gap-6">
-        <AriaButton className={ROUND} aria-label="1 minut mindre" isDisabled={minusDisabled} onPress={onMinus}>
+        <TapButton className={ROUND} aria-label="1 minut mindre" isDisabled={minusDisabled} onPress={onMinus}>
           <Glyph name="minus" size={30} stroke={1.6} />
-        </AriaButton>
+        </TapButton>
         <div className="flex size-[200px] flex-col items-center justify-center rounded-full
           shadow-[inset_0_0_0_3px_var(--color-pv-ink-2)]">
           <output className={cx('font-pv-mono leading-none font-medium tracking-[-0.04em]',
             long ? 'text-[44px]' : 'text-[64px]')} aria-live="polite" aria-label="Valgt tid">{time}</output>
           <span className="mt-2 text-[15px]">{unit}</span>
         </div>
-        <AriaButton className={ROUND} aria-label="1 minut mere" isDisabled={plusDisabled} onPress={onPlus}>
+        <TapButton className={ROUND} aria-label="1 minut mere" isDisabled={plusDisabled} onPress={onPlus}>
           <Glyph name="plus" size={30} stroke={1.6} />
-        </AriaButton>
+        </TapButton>
       </div>
       <div className="flex gap-4" role="group" aria-label="Faste tider">
         {presets.map(preset => (
-          <AriaButton key={preset.minutes} className={PRESET} aria-pressed={preset.chosen}
+          <TapButton key={preset.minutes} className={PRESET} aria-pressed={preset.chosen}
             data-minutes={String(preset.minutes)} isDisabled={draftDisabled} onPress={preset.onPress}>
             {`${String(preset.minutes)} min`}
-          </AriaButton>
+          </TapButton>
         ))}
       </div>
-      <AriaButton type="submit" className={cx(pressable, 'flex h-16 items-center justify-center gap-3 rounded-pv-pill',
+      <TapButton type="submit" className={cx(pressable, 'flex h-16 items-center justify-center gap-3 rounded-pv-pill',
         'bg-pv-surface text-[20px] font-semibold text-pv-ink data-[pressed]:brightness-[.92]')}
         isDisabled={startDisabled} data-busy={busy ? 'true' : undefined}>
         <Glyph name="play" size={22} />
         Start timer
-      </AriaButton>
+      </TapButton>
       {/* The outcome line sits in the card's foot, so the card keeps its L height. */}
       {note ? <div className="absolute inset-x-8 bottom-1">{note}</div> : null}
     </form>
@@ -213,7 +212,7 @@ export function RecentTimers({choices, isDisabled = false, onChoose, className}:
       <h2 id="timer-recent-title" className="text-2xl font-extrabold">Tidligere timere</h2>
       <div className="flex flex-wrap gap-2.5" role="group" aria-label="Tidligere timere">
         {choices.map(choice => (
-          <AriaButton key={choice.seconds}
+          <TapButton key={choice.seconds}
             className={cx(pressable, 'flex h-14 flex-col items-start justify-center rounded-pv-pill bg-pv-surface-2',
               'px-[22px] data-[pressed]:brightness-[.92] data-[disabled]:opacity-100')}
             data-recent-seconds={String(choice.seconds)}
@@ -224,7 +223,7 @@ export function RecentTimers({choices, isDisabled = false, onChoose, className}:
             }}>
             <span className="font-pv-mono text-[18px] leading-tight font-semibold">{choice.time}</span>
             <span className="text-[15px] leading-tight font-medium text-pv-ink-2">{choice.label}</span>
-          </AriaButton>
+          </TapButton>
         ))}
       </div>
     </section>

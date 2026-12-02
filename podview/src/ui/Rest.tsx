@@ -9,12 +9,10 @@ import {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import type {PointerEvent as ReactPointerEvent, ReactNode, Ref} from 'react';
 import {flushSync} from 'react-dom';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button as AriaButton} from 'react-aria-components';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {pageStep} from './rest-gesture';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
-import {tapOnly} from './tap';
 import {cx} from './tv';
 
 // The canvas's text shadow on the photo.
@@ -539,12 +537,12 @@ export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, class
       // Ro moving (its dissolve in or out, panel/Rest.tsx): no live blur on a moving layer; at rest it is there.
       'group-data-[moving]/rest:backdrop-blur-none',
       className)}>
-      <AriaButton
+      <TapButton
         className={cx(pressable, 'flex h-20 min-w-0 flex-1 items-center gap-4 text-left text-pv-ink',
           'data-[pressed]:scale-[.97] data-[pressed]:brightness-[.92]')}
         aria-label={label}
         {...(opens ? {'data-opens': opens} : {})}
-        onPress={tapOnly(onOpen)}
+        onPress={onOpen}
       >
         {'picture' in chip ? (
           <img className="size-12 flex-none rounded-[14px] object-cover" src={chip.picture} alt="" decoding="async"
@@ -559,18 +557,18 @@ export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, class
           <span className="truncate text-[20px] leading-[26px] font-extrabold tabular-nums">{prim}</span>
           <span className="truncate text-[15px] leading-5 text-pv-ink-2">{ctx}</span>
         </span>
-      </AriaButton>
+      </TapButton>
       {control ? (
-        <AriaButton
+        <TapButton
           className={cx(pressable, 'grid size-[52px] flex-none place-items-center rounded-full bg-pv-ink',
             'text-pv-on-dark data-[pressed]:scale-[.97] data-[pressed]:brightness-[.92] data-[disabled]:opacity-45')}
           aria-label={control.label}
           isDisabled={control.disabled ?? false}
           data-busy={control.busy ? 'true' : undefined}
-          onPress={tapOnly(control.onPress)}
+          onPress={control.onPress}
         >
           <Glyph name={control.icon} size={20} />
-        </AriaButton>
+        </TapButton>
       ) : (
         <Glyph name="chevron" size={18} stroke={2.2} className="flex-none" />
       )}

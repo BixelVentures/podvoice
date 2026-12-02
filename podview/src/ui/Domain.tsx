@@ -7,16 +7,14 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import type {ReactNode, Ref} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {MotionList, MotionRow} from './MotionList';
-import {Button, pressable} from './Button';
+import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {NoticeSlot} from './Notice';
 import type {ShownNotice} from './Notice';
-import {tapOnly} from './tap';
 import {cx, tv} from './tv';
 
 // ---- Status hero -------------------------------------------------------------------------------------------------
@@ -189,7 +187,7 @@ export interface MoreKeyProps {
 export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere'}: MoreKeyProps) {
   const reduced = useReducedMotion() ?? false;
   return (
-    <AriaButton onPress={tapOnly(onPress)} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
+    <TapButton onPress={onPress} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
       className={cx(pressable, 'inline-flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
         'text-pv-ink data-[pressed]:brightness-[.92]',
         size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]'
@@ -200,7 +198,7 @@ export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere
         transition={reduced ? {duration: 0} : {type: 'tween', duration: 0.24, ease: 'easeOut'}}>
         <Glyph name="chevronDown" size={18} stroke={2.2} />
       </motion.span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -254,12 +252,12 @@ export function ActionDrawer({id, groups, isOpen}: {id: string; groups: readonly
                 <span className="text-[15px] font-semibold text-pv-ink-3">{group.title}</span>
                 <div className="flex flex-wrap gap-2">
                   {group.actions.map(action => (
-                    <AriaButton key={action.id} onPress={tapOnly(action.onPress)} data-action-id={action.id}
+                    <TapButton key={action.id} onPress={action.onPress} data-action-id={action.id}
                       isDisabled={action.isDisabled ?? false} data-busy={action.busy ? 'true' : undefined}
                       className={drawerAction({tone: action.tone ?? 'plain', icon: !!action.icon})}>
                       {action.icon ? <Glyph name={action.icon} size={22} stroke={1.8} /> : null}
                       {action.label}
-                    </AriaButton>
+                    </TapButton>
                   ))}
                 </div>
               </div>
@@ -384,12 +382,12 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   );
   if (isStatic) return <span {...data} className={look}>{content}</span>;
   return (
-    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
-      {...(onPress ? {onPress: tapOnly(onPress)} : {})}
+    <TapButton {...data} aria-pressed={isSelected} isDisabled={isDisabled || isLocked}
+      {...(onPress ? {onPress} : {})}
       className={cx(pressable, look, 'data-[pressed]:brightness-[.92]',
         isLocked && isSelected && 'data-[disabled]:opacity-100')}>
       {content}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -476,8 +474,8 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
   const text = value === null ? '—' : format(value);
   return (
     <div className="grid w-fit grid-cols-[48px_92px_48px] items-center rounded-pv-pill bg-pv-ink/6 p-1">
-      <AriaButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
-        onPress={tapOnly(onDecrement)}>−</AriaButton>
+      <TapButton className={key} aria-label={decrementLabel} isDisabled={!canDecrement}
+        onPress={onDecrement}>−</TapButton>
       {/* The value as text, announced; the rolling numbers draw it (their own text is a pseudo-element, so while
           one leaves and the next comes the value still reads once). */}
       <span aria-live="polite" className="sr-only">{text}</span>
@@ -487,8 +485,8 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
         isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
       </span>
-      <AriaButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}
-        onPress={tapOnly(onIncrement)}>+</AriaButton>
+      <TapButton className={key} aria-label={incrementLabel} isDisabled={!canIncrement}
+        onPress={onIncrement}>+</TapButton>
     </div>
   );
 }

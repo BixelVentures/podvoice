@@ -5,15 +5,14 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useId} from 'react';
-import {Button as AriaButton, Heading} from 'react-aria-components';
+import {Heading} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {SwitchKey} from './Controls';
 import type {SwitchKeyProps} from './Controls';
 import {GlowMaterial} from './DotMaterial';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
-import {tapOnly} from './tap';
 import {cx, tv} from './tv';
 
 /** The domains whose pages tint their surfaces (K-Widget: only the state domains are tinted). */
@@ -90,12 +89,12 @@ export function ToggleCard({tone, tag, name, status, on, isSelected, onSelect, p
         'transition-[background-color,box-shadow] duration-500',
         on ? TONE[tone].surface : 'bg-pv-surface',
         isSelected ? 'shadow-[inset_0_0_0_3px_var(--color-pv-ink)]' : 'shadow-pv-edge')}>
-      <AriaButton aria-pressed={isSelected} onPress={tapOnly(onSelect)}
+      <TapButton aria-pressed={isSelected} onPress={onSelect}
         className={cx(pressable, 'absolute inset-0 flex flex-col items-start rounded-[inherit] p-6 text-left')}>
         <span className={cx('text-[15px] leading-5 font-semibold', on ? TONE[tone].on : 'text-pv-muted')}>{tag}</span>
         <span className="max-w-full truncate text-[26px] leading-8 font-extrabold tracking-[-0.015em]">{name}</span>
         <span className={cx('mt-auto text-base leading-[22px]', on ? TONE[tone].on : 'text-pv-ink-3')}>{status}</span>
-      </AriaButton>
+      </TapButton>
       <SwitchKey {...power} className="absolute right-3 bottom-3.5" />
     </div>
   );
@@ -128,7 +127,7 @@ const choiceTile = tv({
 export function ChoiceTile({tone, title, meta = null, isSelected, isPending = false, isDisabled = false, onPress,
   ...data}: ChoiceTileProps) {
   return (
-    <AriaButton {...data} aria-pressed={isSelected} isDisabled={isDisabled} onPress={tapOnly(onPress)}
+    <TapButton {...data} aria-pressed={isSelected} isDisabled={isDisabled} onPress={onPress}
       data-sending={isPending ? 'true' : undefined}
       className={cx(choiceTile(), isSelected ? 'bg-pv-ink text-pv-on-dark' : cx(TONE[tone].surface, 'text-pv-ink',
         TONE[tone].ring))}>
@@ -137,7 +136,7 @@ export function ChoiceTile({tone, title, meta = null, isSelected, isPending = fa
         <span className={cx('font-pv-mono text-[15px] leading-5 font-medium opacity-75',
           isPending && 'animate-pv-pulse motion-reduce:animate-none')}>{meta}</span>
       ) : null}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -198,14 +197,14 @@ export interface FoldRowProps {
 export function FoldRow({title, icon, count, isExpanded, onExpandedChange, children, className}: FoldRowProps) {
   const reduced = useReducedMotion() ?? false;
   const panel = useId();
-  const toggle = tapOnly(() => {
+  const toggle = () => {
     onExpandedChange(!isExpanded);
-  });
+  };
   const closed = reduced ? {opacity: 0} : {height: 0, opacity: 0, overflow: 'hidden'};
   return (
     <div className={cx('flex min-w-0 flex-col', className)} data-expanded={isExpanded || undefined}>
       <Heading className="m-0">
-        <AriaButton className={cx(pressable, 'flex h-14 w-full items-center gap-3 border-t',
+        <TapButton className={cx(pressable, 'flex h-14 w-full items-center gap-3 border-t',
           'border-pv-ink/7 text-left font-pv text-[17px] leading-6 font-semibold text-pv-ink')}
           aria-expanded={isExpanded} {...(isExpanded ? {'aria-controls': panel} : {})} onPress={toggle}>
           {icon ? <Glyph name={icon} size={22} stroke={1.6} /> : null}
@@ -215,7 +214,7 @@ export function FoldRow({title, icon, count, isExpanded, onExpandedChange, child
             transition={reduced ? {duration: 0} : {type: 'tween', duration: 0.2, ease: 'easeOut'}}>
             <Glyph name="chevronDown" size={20} stroke={2} />
           </motion.span>
-        </AriaButton>
+        </TapButton>
       </Heading>
       <AnimatePresence initial={false}>
         {isExpanded ? (

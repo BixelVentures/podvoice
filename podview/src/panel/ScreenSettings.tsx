@@ -20,7 +20,6 @@ import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {useEntities, useLink, usePanelConfig, transport} from '../lib/ha/transport';
 import {albumError, albumLine, refreshLine, usePhotoAlbum, useRefreshPhotos} from '../lib/ha/photos';
 import type {RefreshOutcome} from '../lib/ha/photos';
@@ -28,8 +27,8 @@ import {brightnessOf, clockOf, clockText, minutesOf, saveWall, useWallLevel, use
   wallDevice, wallKey, wifiOf} from '../lib/ha/wall';
 import type {WallScreen, WallSettings} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper, SwitchKey, cx, pressable}
-  from '../ui';
+import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper, SwitchKey, TapButton, cx,
+  pressable} from '../ui';
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
 import {useScreenSettings} from './screen-settings';
@@ -180,14 +179,14 @@ function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; 
   const summary = nightSummary(night.from, night.until, night.dims ? night.level : null);
   return (
     <ListRow tone="line" className={ROW} data-night={night.on ? 'on' : 'off'}>
-      <AriaButton className={cx(pressable, 'flex min-h-14 min-w-0 flex-1 items-center gap-pv-s2 text-left')}
+      <TapButton className={cx(pressable, 'flex min-h-14 min-w-0 flex-1 items-center gap-pv-s2 text-left')}
         aria-label={`Natskærm, ${summary}`} onPress={onOpen} data-opens="night" autoFocus={returned}>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={TITLE}>Natskærm</span>
           <span className={DETAIL} data-dims={night.dims ? 'screen' : 'ro'}>{summary}</span>
         </span>
         <Glyph name="chevron" size={20} stroke={2} className="shrink-0 text-pv-ink-3" />
-      </AriaButton>
+      </TapButton>
       <SwitchKey aria-label="Natskærm" isSelected={night.on} onChange={on => { night.change({auto_dim: on}); }} />
     </ListRow>
   );

@@ -7,9 +7,8 @@
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef} from 'react';
 import type {ReactNode} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {cx, tv} from './tv';
 
@@ -62,10 +61,10 @@ export function Notice({level, title, text = '', compact = false, onClose, class
         {text ? <span className="text-[15px] leading-5 font-medium">{text}</span> : null}
       </span>
       {level === 'info' && onClose ? (
-        <AriaButton aria-label="Luk besked" onPress={onClose}
+        <TapButton aria-label="Luk besked" onPress={onClose}
           className={cx(pressable, 'ml-auto flex size-11 flex-none items-center justify-center rounded-pv-pill')}>
           <Glyph name="close" size={18} stroke={2.2} />
-        </AriaButton>
+        </TapButton>
       ) : null}
     </div>
   );

@@ -5,7 +5,9 @@
 // finger lifts over the control it went down on, however far it travelled in between; on the wall a horizontal drag
 // that starts on a lamp row (a swipe back, a scroll that the browser did not take) must never switch the lamp.
 // One listener per window follows each pointer from down to up; `wasDrag()` says whether the pointer that just
-// lifted moved further than a tap's slop. The kit's presses ask it before they act (`tapOnly`).
+// lifted moved further than a tap's slop, was cancelled (the browser took it as a scroll), or went down on a list that
+// was still moving (iOS: a touch on a gliding list only stops it, it never chooses a row). The kit's presses ask it
+// before they act (`tapOnly`, built into TapButton and TapToggle in Button.tsx).
 
 // How far (px) a finger may wander and still tap: Apple's own tap slop is about 10 pt.
 export const TAP_SLOP = 10;
@@ -14,6 +16,8 @@ const RELEASE_MS = 600;
 
 // iOS shows a press inside a scroller after ~100 ms at rest (owner, 27 Nov: »≈ 80–100 ms«).
 export const PRESS_DELAY_MS = 100;
+// A scroller that scrolled this recently is still moving (a glide after a flick scrolls every frame).
+export const MOVING_MS = 100;
 
 interface Track {
   x: number;
@@ -42,14 +46,32 @@ function flash(control: HTMLElement) {
 const tracks = new Map<number, Track>();
 let last: {far: boolean; at: number} | null = null;
 const installed = new WeakSet<Window>();
+// When each scroller last scrolled.
+const scrolled = new WeakMap<EventTarget, number>();
+
+// Whether the finger went down on a list that is still moving (it stops the list; it is no tap).
+function onMovingList(target: EventTarget | null, now: number): boolean {
+  for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
+    const at = scrolled.get(node);
+    if (at !== undefined && now - at < MOVING_MS) return true;
+  }
+  return false;
+}
 
 function install(win: Window) {
   if (installed.has(win)) return;
   installed.add(win);
   const options = {capture: true, passive: true};
+  // A scroll does not bubble; the window still hears it on the way down.
+  win.addEventListener('scroll', event => {
+    if (event.target) scrolled.set(event.target, performance.now());
+  }, options);
   win.addEventListener('pointerdown', event => {
-    tracks.set(event.pointerId, {x: event.clientX, y: event.clientY, far: false, at: performance.now(),
-      control: scrollControl(event.target)});
+    const now = performance.now();
+    const control = scrollControl(event.target);
+    const stops = onMovingList(event.target, now);
+    if (stops) control?.setAttribute('data-pv-moved', '');
+    tracks.set(event.pointerId, {x: event.clientX, y: event.clientY, far: stops, at: now, control});
   }, options);
   win.addEventListener('pointermove', event => {
     const track = tracks.get(event.pointerId);

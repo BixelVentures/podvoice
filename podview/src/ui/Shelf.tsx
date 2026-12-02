@@ -6,15 +6,14 @@
 import {motion, useReducedMotion} from 'motion/react';
 import {useId, useState} from 'react';
 import type {ReactNode, SyntheticEvent} from 'react';
-import {Button as AriaButton, Input, SearchField} from 'react-aria-components';
+import {Input, SearchField} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {AiTag} from './AiTag';
-import {Button, pressable} from './Button';
+import {Button, pressable, TapButton} from './Button';
 import {IconKey} from './Controls';
 import {CoverPlaceholder, useCover} from './Cover';
 import {QueueBars} from './Queue';
 import {ScrollArea} from './ScrollArea';
-import {tapOnly} from './tap';
 import {cx} from './tv';
 
 /** A cover that fades in (opacity only) once decoded; until then the tile's own surface shows. Without a picture, or
@@ -79,7 +78,7 @@ function PlayingMark({size}: {size: 64 | 136}) {
 export function ShelfTile({title, line, cover, label, describedBy, busy = false, playing = false,
   disabled = false, kind, round = false, onPress}: ShelfTileProps) {
   return (
-    <AriaButton
+    <TapButton
       className={cx(pressable, 'group/tile flex w-[136px] flex-none snap-start flex-col gap-2 text-left text-pv-ink')}
       data-kind={kind}
       data-busy={busy ? 'true' : undefined}
@@ -87,7 +86,7 @@ export function ShelfTile({title, line, cover, label, describedBy, busy = false,
       aria-label={label}
       {...(describedBy ? {'aria-describedby': describedBy} : {})}
       isDisabled={disabled}
-      onPress={tapOnly(onPress)}
+      onPress={onPress}
     >
       <span className="relative">
         <ShelfCover src={cover} round={round} className="group-data-[busy]/tile:opacity-60" />
@@ -98,7 +97,7 @@ export function ShelfTile({title, line, cover, label, describedBy, busy = false,
         playing && 'font-bold text-pv-ink')}>
         {playing ? 'Spiller' : line}
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -235,14 +234,14 @@ export interface QuickPickProps {
 export function QuickPick({title, line, cover, label, busy = false, playing = false, disabled = false, onPress}:
   QuickPickProps) {
   return (
-    <AriaButton
+    <TapButton
       className={cx(pressable, 'group/tile flex h-16 min-w-0 items-center gap-3 overflow-hidden rounded-[14px]',
         'bg-pv-surface pr-3 text-left text-pv-ink')}
       data-busy={busy ? 'true' : undefined}
       data-playing={playing ? 'true' : undefined}
       aria-label={label}
       isDisabled={disabled}
-      onPress={tapOnly(onPress)}
+      onPress={onPress}
     >
       <span className="relative flex-none">
         <ShelfCover src={cover} size={64} className="group-data-[busy]/tile:opacity-60" />
@@ -254,7 +253,7 @@ export function QuickPick({title, line, cover, label, busy = false, playing = fa
         {playing ? <span className="truncate text-[13px] leading-4 font-bold">Spiller</span>
           : line ? <span className="truncate text-[13px] leading-4 text-pv-ink-3">{line}</span> : null}
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -263,14 +262,14 @@ export function TopResult({title, line, cover, round = false, label, busy = fals
   onPress}: {title: string; line: string; cover: string | null; round?: boolean; label: string; busy?: boolean;
   playing?: boolean; disabled?: boolean; onPress: () => void}) {
   return (
-    <AriaButton
+    <TapButton
       className={cx(pressable, 'group/tile flex h-[138px] min-w-0 items-center gap-5 rounded-[16px] bg-pv-surface',
         'pr-5 pl-[13px] text-left text-pv-ink')}
       data-busy={busy ? 'true' : undefined}
       data-playing={playing ? 'true' : undefined}
       aria-label={label}
       isDisabled={disabled}
-      onPress={tapOnly(onPress)}
+      onPress={onPress}
     >
       <span className="relative flex-none">
         <ShelfCover src={cover} round={round} className={cx('size-28 group-data-[busy]/tile:opacity-60',
@@ -285,7 +284,7 @@ export function TopResult({title, line, cover, round = false, label, busy = fals
           {playing ? 'Spiller' : line}
         </span>
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
