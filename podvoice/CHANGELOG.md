@@ -1,3 +1,9 @@
+## 2.1.106
+
+- PodView, Tesla: bagagerum og klima virker. Home Assistant gemmer bilens egenskaber som sin egen taltype, og integrationen krævede et almindeligt tal, så »Åbn bagagerum« og »Tænd klima« blev afvist med det samme (siden integrationen overtog bilen 23. november). Lås og oplås var ikke ramt.
+- PodView, robot: samme fejl. Panelet tilbød ingen pause, stop eller »til basen«, robotkommandoer blev afvist, og sugestyrken forsvandt fra valgene. Det virker nu.
+- Hver afvisning fra bil og robot skriver nu én linje i Home Assistants log med handling og grund, så en tavs fejl ikke kan gemme sig igen. Integrationen er PodVoice 0.1.92.
+
 ## 2.1.105
 
 - PodView: panelet tegnes først, når dets udseende er indlæst. Før blev én ramme tegnet uden stylesheet, så afspilleren stod langt nede og hoppede op på plads ved indlæsning (det lodrette hop).
