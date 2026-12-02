@@ -149,7 +149,8 @@ export function voicePhase(entity: {state: string; attributes: Record<string, un
 /** The Svar key's state (Kit-SvarKnap's seven) and its grille from the phase, whether a new answer is unread and
  *  whether the panel has its link to Home Assistant: without it the key says »Forbinder til Home Assistant …«
  *  (G7 #5), whatever the sensor's last phase was. The add-on's own »offline« only means the room's voice satellite
- *  (the Voice PE, voice_phase.py) is not connected: the key still opens the answers, so it rests and says nothing. */
+ *  (the Voice PE, voice_phase.py) is not connected: the key still opens the answers and rests, with a red dot that
+ *  says voice can't be used now (owner 2 Dec); it outranks the unread dot. */
 export function svarPill(phase: VoicePhaseValue, unread: boolean, linked = true):
   {state: SvarPillState; voice?: VoicePhase} {
   if (!linked) return {state: 'offline'};
@@ -165,6 +166,8 @@ export function svarPill(phase: VoicePhaseValue, unread: boolean, linked = true)
       return {state: 'svarer'};
     case 'error':
       return {state: 'fejl'};
+    case 'offline':
+      return {state: 'stum'};
     default:
       return {state: unread ? 'ulaest' : 'hvile'};
   }
