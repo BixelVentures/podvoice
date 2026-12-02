@@ -76,7 +76,9 @@ export interface RobotVehicleFake {
   // The car's recorded changes (podvoice.vehicle_history); null: no recorder.
   history: {at: number; field: string; value: string}[] | null;
   // Every confirmed vehicle_command answer from now on (an integration error or an answer that never came).
-  vehicleOutcome: null | {outcome: 'rejected' | 'unknown'; reason?: string; vehicleError?: string};
+  // `accepted` with alreadyAsWished: the integration's fresh read found the trunk as wished, nothing was moved.
+  vehicleOutcome: null | {outcome: 'rejected' | 'unknown' | 'accepted'; reason?: string; vehicleError?: string;
+    alreadyAsWished?: boolean};
   unresolved: Record<string, string[]>;
   offers: Map<string, Offer>;
   // When the car itself last reported (vehicle_control.read's reportedAt). null: the fake car reports every change HA

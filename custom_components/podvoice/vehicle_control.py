@@ -1172,6 +1172,7 @@ class VehicleCommands:
             op = offer.operation
             # From here the send may reach the car: anything but an explicit refusal is unknown.
             settlement, outcome = "unknown", "unknown"
+            sent = True
             try:
                 async with asyncio.timeout(SEND_SECONDS):
                     if op.capability[:1] == ("unknown",):
@@ -1213,6 +1214,8 @@ class VehicleCommands:
             **result,
             "outcome": outcome,
             **({"vehicleError": vehicle_error} if vehicle_error else {}),
+            # The trunk the fresh read showed as wished already: the panel says so (»… var allerede åbent«).
+            **({"alreadyAsWished": True} if outcome == "accepted" and not sent else {}),
         }
 
 

@@ -188,6 +188,12 @@ describe('Robot on HA', () => {
     expect(await within(view()).findByRole('heading', {name: 'Rengør'})).toBeTruthy();
     expect(within(view()).getByText('Støvsugning og gulvvask')).toBeTruthy();
     expect(within(view()).getByRole('img', {name: '38 %'})).toBeTruthy();
+    // The hero's foot is the kit's HeroFooter (shared with Tesla): the progress leads at the left, the keys stand at
+    // the right with the primary last.
+    const foot = document.querySelector('#robot-hero [data-hero-footer]');
+    expect(foot?.firstElementChild?.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('38 %');
+    expect([...(foot?.lastElementChild?.querySelectorAll('button') ?? [])].map(button => button.textContent))
+      .toEqual(['Mere', 'Pause']);
     // Rum while it cleans: the same room chips as when choosing, locked; the newest confirmed start's rooms are
     // chosen while the robot's job matches it, the others cannot be chosen.
     const trip = within(view()).getByRole('group', {name: 'Rum på denne tur'});

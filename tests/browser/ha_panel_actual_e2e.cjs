@@ -499,8 +499,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // Bil: a risky action asks for the integration's confirmation, then sends the token once.
  await transition('Bil (cold)',panel.locator('#home-vehicle'),false,{hold:true});
- // Adgang's Døre surface (K-ActionTile): status and action in one press; unlocking asks first.
- await panel.locator('#vehicle-view').getByRole('button',{name:/^Døre: Låst/}).tap();
+ // The hero's door key (the Tesla redesign v2): unlocking asks first.
+ await panel.locator('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]').tap();
  const ask=panel.getByRole('alertdialog',{name:'Lås bilen op?'});
  await ask.waitFor();
  await ask.getByRole('button',{name:'Lås op'}).tap();

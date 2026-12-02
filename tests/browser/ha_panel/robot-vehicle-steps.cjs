@@ -4,7 +4,7 @@
 // - Robot, while it cleans: a setting rail is one podvoice.robot_setting, shown at once, confirmed by HA.
 // - Robot, at rest: rooms, Antal gange and the hero's Start are one podvoice.robot_start from the offer the user
 //   saw; »Vælg igen« in »Seneste hændelser« fills the draft from the journal and the next start names that recipe.
-// - Tesla: the hero's dot car filled to the battery (its tone), »Seneste hændelser«, a lock sent at once, Klima on
+// - Tesla: the hero's dot car filled to the battery (its tone), the hero's lock key sent at once, Klima »Til«
 //   through the dialog, then −/+ without one (a quick run of taps is one temperature command).
 // Nothing is inert (but the stack's hidden screens and Ro waiting unseen) or modal afterwards, and no tap waits for an earlier one.
 
@@ -118,12 +118,10 @@ async function vehicleSteps(page, {sleep, assert}) {
   assert.ok(drawn.dots > 100, 'the dot car is drawn');
   assert.ok(['parked', 'climate', 'unknown'].includes(drawn.tone));
 
-  // Seneste hændelser: HA's recorded changes, or the old empty text.
-  await car.getByRole('region', {name: 'Seneste hændelser'}).waitFor();
-
-  // Locking needs no confirmation (the owner's rule): one press, one lock, and the surface confirms it.
-  const unlocked = car.getByRole('button', {name: /^Døre: Ulåst/});
-  await unlocked.waitFor();
+  // Locking needs no confirmation (the owner's rule): one press, one lock, and the hero confirms it.
+  const door = hero.locator('[data-car-key=door]');
+  await frame.waitForFunction(() => document.querySelector('#vehicle-view [data-car-key=door]')?.textContent === 'Lås');
+  const unlocked = door;
   const sent = (await calls(page, 'vehicle_command')).length;
   await unlocked.tap();
   await page.waitForFunction(n => window.fakeHass.calls.filter(c => c.service === 'vehicle_command').length > n, sent);
@@ -140,13 +138,15 @@ async function vehicleSteps(page, {sleep, assert}) {
     await ask.getByRole('button', {name: 'Lås bilen'}).tap();
   }
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
-  await car.getByRole('button', {name: 'Døre: Låst. Bekræftet af bilen.'}).waitFor();
+  await hero.getByText(/^Låst · bekræftet af bilen|^Sendt · venter på bilen/).waitFor();
 
-  // Klima (the owner's rulings): off, −/+ is disabled; turning it on asks first (the kit dialog).
-  const climate = car.getByRole('switch', {name: 'Klima'});
-  if (!(await climate.isChecked())) {
-    assert.ok(await car.getByRole('button', {name: 'Hæv temperatur'}).isDisabled(), '−/+ waits for the climate');
-    await climate.locator('xpath=ancestor::label[1]').tap();
+  // Klima, last (the owner's rulings): off, nothing depends on it; »Til« asks first (the kit dialog).
+  const klima = car.getByRole('radiogroup', {name: 'Klima'});
+  const on = klima.getByRole('radio', {name: 'Til'});
+  if ((await on.getAttribute('aria-checked')) !== 'true') {
+    assert.equal(await car.getByRole('button', {name: 'Hæv temperatur'}).count(), 0, '−/+ waits for the climate');
+    await on.scrollIntoViewIfNeeded();
+    await on.tap();
     const ask = panel.getByRole('alertdialog', {name: 'Tænd klima?'});
     await ask.waitFor();
     await ask.getByRole('button', {name: 'Tænd klima'}).tap();
@@ -158,6 +158,13 @@ async function vehicleSteps(page, {sleep, assert}) {
   const raise = car.getByRole('button', {name: 'Hæv temperatur'});
   await frame.waitForFunction(() => !document.querySelector('#vehicle-view [aria-label="Hæv temperatur"]')
     ?.hasAttribute('disabled'));
+  // Klima is last on the screen (the redesign v2): its ✓ notice under the card closes after 3 s, and at the page's
+  // foot that moves the card; wait for it, then bring −/+ to the middle, so no tap lands on a page that moves.
+  await car.getByText('Klimaet er tændt.').waitFor({state: 'detached', timeout: 5000}).catch(() => {});
+  await raise.evaluate(node => {
+    node.scrollIntoView({block: 'center'});
+  });
+  await sleep(800);
   const from = await page.evaluate(() => window.fakeHass.hass.states['climate.model_y_climate'].attributes.temperature);
   const shows = value => frame.waitForFunction(text => [...document.querySelectorAll('#vehicle-view [aria-live]')]
     .some(node => node.textContent === text), `${String(value).replace('.', ',')}°`, {timeout: 100});

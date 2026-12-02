@@ -3,8 +3,8 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  ChoiceTile, Dialog, IconKey, resetTapGuard, Segment, segmentSlots, segmentWidth, Sheet, Slider, SwitchKey, ToggleCard,
-  wasDrag,
+  Button, ChoiceTile, Dialog, HeroCar, HeroFooter, HeroMetrics, IconKey, resetTapGuard, Segment, segmentSlots,
+  segmentWidth, Sheet, Slider, SwitchKey, ToggleCard, wasDrag,
 } from '.';
 
 describe('Kit-Kontroller', () => {
@@ -114,5 +114,43 @@ describe('Kit-Kontroller', () => {
     expect(power).toHaveBeenCalledWith(true);
     expect(select).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', {name: /Morgen/}).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+// The Tesla redesign v2's kit extensions (2 Dec): the key's busy pulse, a pending segment, the hero's foot, its
+// metrics that roll and carry the amber dot, and the car that rides above the foot's keys.
+describe('Tesla v2 kit extensions', () => {
+  it('a busy key breathes (the kit pulse, still under reduced motion) and stays a key', () => {
+    render(<Button variant="lys" size={56} busy>Låser op…</Button>);
+    const key = screen.getByRole('button', {name: 'Låser op…'});
+    expect(key.getAttribute('data-busy')).toBe('true');
+    expect(key.className).toContain('data-[busy]:animate-pv-pulse');
+    expect(key.className).toContain('motion-reduce:data-[busy]:animate-none');
+    expect(key.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('Segment isPending: the chosen pill pulses while the device has not shown the choice', () => {
+    render(<Segment aria-label="Klima" value="off" isPending onChange={() => undefined}
+      options={[{id: 'off', label: 'Fra'}, {id: 'on', label: 'Til'}]} />);
+    const group = screen.getByRole('radiogroup', {name: 'Klima'});
+    expect(group.getAttribute('data-pending')).toBe('true');
+    expect(group.querySelector('.animate-pv-pulse')).toBeTruthy();
+  });
+
+  it('HeroFooter: the lead at the left, the keys at the right; HeroMetrics roll and carry the amber dot', () => {
+    render(<HeroFooter lead={<HeroMetrics stacked items={[{value: 'Ulåst', label: 'adgang', rolling: true,
+      alert: true}, {value: 'Lukket', label: 'bagagerum'}]} />}
+    actions={<Button variant="primaer" size={56}>Lås</Button>} />);
+    const foot = document.querySelector('[data-hero-footer]');
+    expect(foot?.firstElementChild?.querySelector('dl')?.className).toContain('flex-col');
+    expect(foot?.lastElementChild?.textContent).toBe('Lås');
+    expect(document.querySelector('[data-metric=adgang] [data-alert]')).toBeTruthy();
+    expect(document.querySelector('[data-metric=bagagerum] [data-alert]')).toBeNull();
+    expect(document.querySelector('[data-metric=adgang] dd')?.textContent).toBe('Ulåst');
+  });
+
+  it('HeroCar clearFoot rides above the hero foot’s keys', () => {
+    const {container} = render(<HeroCar level={0.5} tone="parked" clearFoot />);
+    expect((container.firstElementChild as HTMLElement).className).toContain('bottom-24');
   });
 });

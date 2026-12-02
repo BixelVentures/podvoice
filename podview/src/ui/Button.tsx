@@ -24,6 +24,8 @@ export const button = tv({
     pressable,
     'inline-flex min-w-0 max-w-full shrink-0 items-center justify-center gap-pv-s1 overflow-hidden rounded-pv-pill',
     'font-pv text-pv-label leading-6 font-semibold text-ellipsis whitespace-nowrap',
+    // A command in flight: the key breathes (the kit's pulse) until its outcome is known; still under reduced motion.
+    'data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none',
   ],
   variants: {
     variant: {

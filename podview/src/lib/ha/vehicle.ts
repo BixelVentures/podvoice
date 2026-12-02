@@ -178,6 +178,8 @@ const commandReply = z.looseObject({
   reason: z.string().max(64).optional(),
   vehicleError: z.string().max(32).optional(),
   confirmation: confirmationSchema.optional(),
+  // The trunk the integration's fresh read showed as wished already: nothing was moved (vehicle_control._execute).
+  alreadyAsWished: z.boolean().optional(),
 });
 
 export interface PendingConfirmation {
@@ -190,6 +192,16 @@ export interface PendingConfirmation {
 }
 
 export const useVehicleConfirm = create<{pending: PendingConfirmation | null}>(() => ({pending: null}));
+
+// The last command the car did not need: the trunk was as wished already when the integration read it (»Bagagerummet
+// var allerede åbent«). `at` is Date.now() when it was answered.
+export interface VehicleAlready {
+  deviceId: string;
+  action: VehicleAction;
+  args: VehicleArgs;
+  at: number;
+}
+export const useVehicleAlready = create<{last: VehicleAlready | null}>(() => ({last: null}));
 export const CONFIRM_WINDOW_MS = 14_000;
 
 // HA's explicit service error (the integration's closed code) in the old Bil screen's words.
@@ -267,7 +279,8 @@ const reasonText = (reason: string | undefined, vehicleError: string | undefined
       : SETUP_FAILED;
 
 export interface VehicleSend {
-  car: Pick<VehicleRow, 'deviceId' | 'entities'>;
+  // `connection`: a car that is not online at the tap is woken by this command (»Vækker bilen…« until it is).
+  car: Pick<VehicleRow, 'deviceId' | 'entities'> & Partial<Pick<VehicleRow, 'connection'>>;
   action: VehicleAction;
   args?: VehicleArgs;
   confirmation?: VehicleConfirmation;
@@ -290,10 +303,12 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
       data.acknowledge_prior_unresolved = confirmation.requiresOverride;
     }
     const confirm = vehicleConfirms(action, args);
+    // Only a confirmed send (or lock, which needs none) reaches the car; a first tap that only asks wakes nothing.
+    const waking = !!car.connection && car.connection.state !== 'online';
     store.send({
       key,
       entityId,
-      value: {action, args},
+      value: {action, args, waking},
       timeoutMs: 60_000,
       confirm,
       ...(entityId ? {observed: () => store.source.read(entityId)} : {}),
@@ -317,6 +332,12 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
             },
           });
           // Nothing reached the car: the tap's wish ends here; the dialog is the next step.
+          store.settle(key, true);
+          return {ok: true, response: reply};
+        }
+        if (reply.outcome === 'accepted' && reply.alreadyAsWished) {
+          useVehicleAlready.setState({last: {deviceId: car.deviceId, action, args, at: Date.now()}});
+          // Nothing was moved: no effect to wait for.
           store.settle(key, true);
           return {ok: true, response: reply};
         }

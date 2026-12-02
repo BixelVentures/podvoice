@@ -87,16 +87,19 @@ export const CHARGE_STATUS: Record<string, string> = {
   complete: 'Opladet',
 };
 const DRIVING = new Set(['d', 'r', 'n']);
+// The car is driving (a gear while online, when HA has Tesla Fleet's gear): nothing on the screen may act on it.
+export const driving = (car: VehicleRow) =>
+  car.connection?.state === 'online' && DRIVING.has(car.data?.shiftState ?? '');
 
 // How long an offline car is said as its last known state (with the one »Opdateret« line) before the headline is
 // »Offline«, as the Tesla app says it.
 export const OFFLINE_AFTER_S = 6 * 3600;
 
-// The headline in the Tesla app's words for what the car IS (the owner's rulings, 29–30 Nov): »Kører« (a gear while
-// online), »Lader«, »Tilsluttet« (the cable in, not charging), »Klimaet er tændt« (reported now), »Sover« (Tesla's
-// own sleep), »Parkeret«. Connectivity is never the headline: a car without fresh data keeps its last known state,
-// and the card's one »Opdateret 10.23« line says how old it is. Only a car unreachable for OFFLINE_AFTER_S is
-// »Offline«. The lock is the Adgang tile's fact, never this.
+// The headline in the Tesla app's words for what the car IS (the owner's rulings, 29–30 Nov; the Tesla redesign v2,
+// 2 Dec): »Kører« (a gear while online), »Lader«, »Tilsluttet« (the cable in, not charging), »Opladet« (the cable in,
+// full), »Klima tændt« (reported now), »Sover« (Tesla's own sleep), »Parkeret«. Connectivity is never the headline:
+// a car without fresh data keeps its last known state, and the card's one »Opdateret 10.23« line says how old it is.
+// Only a car unreachable for OFFLINE_AFTER_S is »Offline«. The lock is the hero foot's fact, never this.
 export function vehicleHeadline(car: VehicleRow, now: number = Date.now()): string {
   const data = car.data;
   if (car.status === 'unavailable' || !data) return 'Status ukendt';
@@ -105,13 +108,12 @@ export function vehicleHeadline(car: VehicleRow, now: number = Date.now()): stri
     const since = awayAt(car, now);
     if (since === null || now / 1000 - since > OFFLINE_AFTER_S) return 'Offline';
   }
-  if (state === 'online' && DRIVING.has(data.shiftState ?? '')) return 'Kører';
+  if (driving(car)) return 'Kører';
   const plug = data.charging?.status;
   if (plug === 'charging' || plug === 'starting') return 'Lader';
-  if (plug === 'stopped' || plug === 'complete') return 'Tilsluttet';
-  if (state === 'online' && car.status === 'observed' && data.climate?.status === 'heat_cool') {
-    return 'Klimaet er tændt';
-  }
+  if (plug === 'stopped') return 'Tilsluttet';
+  if (plug === 'complete') return 'Opladet';
+  if (state === 'online' && car.status === 'observed' && data.climate?.status === 'heat_cool') return 'Klima tændt';
   if (state === 'asleep') return 'Sover';
   return 'Parkeret';
 }

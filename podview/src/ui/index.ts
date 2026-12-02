@@ -9,9 +9,9 @@ export {Chip, Choices, chip} from './Choices';
 export {IconKey, Segment, segmentSlots, segmentWidth, SectionLabel, SectionTitle, SwitchKey} from './Controls';
 export type {IconKeyProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
 export {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial, GlowMaterial, HeroArcs, HeroCar} from './DotMaterial';
-export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroMetrics, MeterRow, MoreKey,
-  OptionsCard, ProgressCells, SettingRow, StatusHero, Stepper, StickyLine, useEventPages} from './Domain';
-export type {EventItem, HeroSurface, HeroTitleTone, MenuAction, MenuGroup, MoreKeyProps, StatusHeroProps,
+export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow,
+  MoreKey, OptionsCard, ProgressCells, SettingRow, StatusHero, Stepper, StickyLine, useEventPages} from './Domain';
+export type {EventItem, HeroMetric, HeroSurface, HeroTitleTone, MenuAction, MenuGroup, MoreKeyProps, StatusHeroProps,
   StickyLineProps} from './Domain';
 export type {CarTone} from './DotMaterial';
 export {Fresh, freshText, freshWhen} from './Fresh';

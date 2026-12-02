@@ -530,12 +530,12 @@ def test_an_unknown_trunk_is_never_a_blind_toggle(car):
     # Closing an unknown trunk the fresh read shows closed: nothing is sent (Tesla Fleet's close would toggle).
     result = send(car, "rearTrunkToggle", args={"direction": "close"})
     token = result["confirmation"]["token"]
-    assert send(car, "rearTrunkToggle", args={"direction": "close"}, confirmation=token)[
-        "outcome"
-    ] == ("accepted")
+    closed = send(car, "rearTrunkToggle", args={"direction": "close"}, confirmation=token)
+    assert (closed["outcome"], closed["alreadyAsWished"]) == ("accepted", True)
     assert car.hass.services.calls == []
     # One fresh read shows it closed, then one open.
-    assert open_unknown(car)["outcome"] == "accepted"
+    opened = open_unknown(car)
+    assert opened["outcome"] == "accepted" and "alreadyAsWished" not in opened
     assert car.hass.services.calls == [
         ("cover", "open_cover", {"entity_id": "cover.model_y_trunk"})
     ]
@@ -584,7 +584,9 @@ def test_an_unknown_trunk_the_car_reports_open_is_closed_only_after_the_fresh_re
 
 def test_an_unknown_trunk_the_car_reports_open_is_left_as_it_is(car):
     unknown_trunk(car, after=1)
-    assert open_unknown(car)["outcome"] == "accepted"
+    result = open_unknown(car)
+    # The panel says »Bagagerummet var allerede åbent«: the answer says nothing was moved.
+    assert (result["outcome"], result["alreadyAsWished"]) == ("accepted", True)
     assert car.hass.services.calls == []
     risk = run(car.commands.risk.risk(vehicle.device_key("tesla", "car")))
     assert risk["pending"] is False and not risk["unresolved"].get("trunk")
