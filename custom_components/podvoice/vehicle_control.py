@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import re
 import secrets
@@ -50,6 +51,8 @@ from dataclasses import dataclass, field
 
 from . import vehicle_snapshot as snapshot
 from .registries import device_entries
+
+_LOGGER = logging.getLogger(__name__)
 
 ROLES = {
     "lock": ("lock", "vehicle_state_locked"),
@@ -119,6 +122,12 @@ EFFECTS = {
     "trunk": {"actuate"},
 }
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+
+
+def _features(value) -> int | None:
+    """An entity's supported_features as a plain int. HA writes the entity's own IntFlag (CoverEntityFeature,
+    ClimateEntityFeature) into the live state: an int, but never ``type(...) is int``. Only JSON gives a bare int."""
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def label(action: str, args: dict) -> str:
@@ -830,13 +839,13 @@ def admit(hass, car: Vehicle, action: str, registry=None) -> tuple[tuple, Operat
     if role == "lock" and state not in {"locked", "unlocked", "unknown"}:
         raise ValueError("vehicle state unknown")
     if role == "climate":
-        modes, features = attrs.get("hvac_modes"), attrs.get("supported_features")
+        modes, features = attrs.get("hvac_modes"), _features(attrs.get("supported_features"))
         required = 1 if action == "temperature" else (256 if action == "climateOn" else 128)
         if (
             state not in {"off", "heat_cool", "unknown"}
             or not isinstance(modes, list)
             or not {"off", "heat_cool"} <= set(modes)
-            or type(features) is not int
+            or features is None
             or not features & required
         ):
             raise ValueError("native climate capability unavailable")
@@ -868,8 +877,8 @@ def admit(hass, car: Vehicle, action: str, registry=None) -> tuple[tuple, Operat
         # One rule (owner 2 Dec: »Åbn bagagerum« refused at once): the car's own reading decides, on the confirmed
         # send (_move_trunk). HA's cover render is never the truth: after a restart it says »open« for a closed
         # trunk until the car reports again, and refusing on that disagreement sent nothing at all.
-        features = attrs.get("supported_features")
-        if type(features) is not int:
+        features = _features(attrs.get("supported_features"))
+        if features is None:
             raise ValueError("trunk capability unavailable")
         directions = tuple(d for d, bit in (("open", 1), ("close", 2)) if features & bit)
         if not directions:
@@ -1112,13 +1121,25 @@ class VehicleCommands:
             raise ValueError("too many open confirmations")
         self._offers[offer.token] = offer
 
+    @staticmethod
+    def _refused(action: str, reason: str, error: Exception | None = None) -> dict:
+        """A refusal, with one INFO line in HA's log (the action and why; never a token)."""
+        _LOGGER.info(
+            "Vehicle command %s refused: %s%s", action, reason, f" ({error})" if error else ""
+        )
+        return {
+            "outcome": "rejected",
+            "retryAllowed": False,
+            "physicalResultVerified": False,
+            "reason": reason,
+        }
+
     async def command(self, actor: str, request: dict, context=None) -> dict:
-        rejected = {"outcome": "rejected", "retryAllowed": False, "physicalResultVerified": False}
         action, args = request["action"], request.get("args") or {}
         token = request.get("confirmation")
         car = self.car(request["device_id"])
         if car is None:
-            return {**rejected, "reason": "vehicle_unavailable"}
+            return self._refused(action, "vehicle_unavailable")
         key = device_key(car.config_entry_id, car.device_id)
         if token:
             # Consumed before any await: a token is never usable twice.
@@ -1130,24 +1151,24 @@ class VehicleCommands:
                 or offer.action != action
                 or offer.args != args
             ):
-                return {**rejected, "reason": "confirmation_unknown"}
+                return self._refused(action, "confirmation_unknown")
             if self.clock() > offer.expires_at:
-                return {**rejected, "reason": "confirmation_expired"}
+                return self._refused(action, "confirmation_expired")
             acknowledge = request.get("acknowledge_prior_unresolved", False)
             if acknowledge is not offer.proposal["requiresOverride"]:
-                return {**rejected, "reason": "acknowledgement_required"}
+                return self._refused(action, "acknowledgement_required")
             return await self._execute(car, key, actor, offer, acknowledge, context)
         risk = await self.risk.risk(key, reported_at(car))
         if risk["pending"]:
-            return {**rejected, "reason": "command_pending"}
+            return self._refused(action, "command_pending")
         try:
             identity, op = admit(self.hass, car, action)
-        except (ValueError, TypeError, KeyError, AttributeError):
-            return {**rejected, "reason": "setup_unavailable"}
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            return self._refused(action, "setup_unavailable", error)
         try:
             proposed = proposal(op, action, args, risk["unresolved"], risk["revision"])
-        except (ValueError, TypeError, IndexError):
-            return {**rejected, "reason": "invalid_arguments"}
+        except (ValueError, TypeError, IndexError) as error:
+            return self._refused(action, "invalid_arguments", error)
         offer = Offer(
             secrets.token_hex(16),
             actor,
@@ -1164,7 +1185,7 @@ class VehicleCommands:
         try:
             self._store_offer(offer)
         except ValueError:
-            return {**rejected, "reason": "too_many_confirmations"}
+            return self._refused(action, "too_many_confirmations")
         return {
             "outcome": "confirmation_required",
             "confirmation": {
@@ -1216,15 +1237,15 @@ class VehicleCommands:
 
         result = {"outcome": "rejected", "retryAllowed": False, "physicalResultVerified": False}
         if self.risk.lock.locked():
-            return {**result, "reason": "command_pending"}
-        vehicle_error = None
+            return self._refused(offer.action, "command_pending")
+        vehicle_error = detail = None
         async with self.risk.lock:
             try:
                 reservation = await self._preflight(car, key, actor, offer, acknowledge)
-            except (ValueError, TypeError, KeyError, AttributeError, OSError):
-                reservation = None
+            except (ValueError, TypeError, KeyError, AttributeError, OSError) as error:
+                reservation, detail = None, error
             if reservation is None:
-                return {**result, "reason": "preflight_failed"}
+                return self._refused(offer.action, "preflight_failed", detail)
             op = offer.operation
             # From here the send may reach the car: anything but an explicit refusal is unknown.
             settlement, outcome = "unknown", "unknown"
@@ -1248,24 +1269,33 @@ class VehicleCommands:
                 settlement, outcome = ("accepted" if sent else "no_effect"), "accepted"
             except TrunkUnknownError as error:
                 vehicle_error, settlement, outcome = error.code, "no_effect", "rejected"
-            except Unauthorized:
+            except Unauthorized as error:
                 vehicle_error, settlement, outcome = "access_denied", "no_effect", "rejected"
+                detail = error
             except ServiceValidationError as error:
                 # Refused before any effect (the add-on's HTTP 4xx).
                 vehicle_error = vehicle_error_code(400, str(error))
-                settlement, outcome = "no_effect", "rejected"
+                settlement, outcome, detail = "no_effect", "rejected", error
             except HomeAssistantError as error:
                 # The integration answered with an error: its effect stays unknown (HTTP 5xx).
                 vehicle_error = vehicle_error_code(500, str(error))
-                settlement, outcome = "unknown", "unknown"
-            except Exception:
-                settlement, outcome = "unknown", "unknown"
+                settlement, outcome, detail = "unknown", "unknown", error
+            except Exception as error:
+                settlement, outcome, detail = "unknown", "unknown", error
             finally:
                 try:
                     await self.risk.settle(reservation, settlement, reported_at(car))
                 except Exception:
                     # Never apparent success when completion persistence failed.
                     outcome = "unknown"
+        if outcome != "accepted":
+            _LOGGER.info(
+                "Vehicle command %s %s: %s%s",
+                offer.action,
+                "refused" if outcome == "rejected" else "outcome unknown",
+                vehicle_error or "no error code",
+                f" ({type(detail).__name__}: {detail})" if detail else "",
+            )
         return {
             **result,
             "outcome": outcome,

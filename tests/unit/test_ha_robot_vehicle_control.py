@@ -2,7 +2,9 @@
 vehicle_control.py), each rule ported from the add-on, against inert HA-shaped fakes."""
 
 import asyncio
+import enum
 import importlib
+import logging
 import sys
 import time
 import types
@@ -1586,3 +1588,99 @@ def test_only_an_unavailable_status_sensor_marks_the_car_unreachable(monkeypatch
     row = vehicle.read(hass, found, None, known)
     assert row["connection"] == {"state": "unavailable", "since": None}
     assert row["data"]["locked"] is True  # the last known values stay shown
+
+
+# ---- Green, 2 Dec 2.1.105: every confirmed control refused at once as setup_unavailable ---------------------------
+
+
+class CoverEntityFeature(enum.IntFlag):
+    """HA's own flag type: Tesla Fleet's entities write it, not a bare int, into the live state's attributes."""
+
+    OPEN = 1
+    CLOSE = 2
+
+
+class ClimateEntityFeature(enum.IntFlag):
+    TARGET_TEMPERATURE = 1
+    PRESET_MODE = 16
+    TURN_OFF = 128
+    TURN_ON = 256
+
+
+def green_asleep_live_flags(monkeypatch):
+    """Green's states after the 16.17 UTC restart with the car asleep (Tesla Fleet »offline«, no vehicle data), as
+    HA holds them in memory: the cover's and the climate's supported_features are HA's IntFlags (JSON shows 3 and
+    401). The add-on read the same states as JSON ints, so the rule ported from it never met a flag in a test."""
+    hass, registries = vehicle_hass(climate="off", lock="locked", trunk="closed")
+    monkeypatch.setattr(vehicle, "_registries", lambda _hass: registries)
+    [found] = vehicle.discover(hass)
+    found.vehicle.coordinator.data = {"state": "offline"}
+    hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk",
+        "closed",
+        {
+            "is_closed": True,
+            "device_class": "door",
+            "supported_features": CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE,
+        },
+    )
+    hass.states["climate.model_y_climate"] = state(
+        "climate.model_y_climate",
+        "off",
+        {
+            "hvac_modes": ["heat_cool", "off"],
+            "min_temp": 15,
+            "max_temp": 28,
+            "preset_modes": ["off", "keep", "dog", "camp"],
+            "temperature": 21,
+            "supported_features": ClimateEntityFeature(401),
+        },
+    )
+    return hass, found
+
+
+@pytest.mark.parametrize(
+    ("action", "args"),
+    [
+        ("rearTrunkToggle", {"direction": "open"}),
+        ("rearTrunkToggle", {"direction": "close"}),
+        ("unlock", {}),
+        ("climateOn", {}),
+    ],
+)
+def test_ha_feature_flags_admit_the_offer_the_car_asleep(monkeypatch, action, args):
+    """Green, 2 Dec: »Åbn bagagerum« failed at once with setup_unavailable. admit required
+    ``type(supported_features) is int``, which HA's CoverEntityFeature/ClimateEntityFeature never is."""
+    hass, _found = green_asleep_live_flags(monkeypatch)
+    commands = vehicle.VehicleCommands(hass, vehicle.RiskStore(Store()), clock=Clock())
+    ask = run(commands.command("user-1", {"device_id": "car", "action": action, "args": args}))
+    assert ask["outcome"] == "confirmation_required", ask
+    assert hass.services.calls == []  # an offer sends nothing
+
+
+def test_ha_feature_flags_admit_every_control(monkeypatch):
+    hass, found = green_asleep_live_flags(monkeypatch)
+    for action in ("lock", "unlock", "climateOn", "climateOff"):
+        vehicle.admit(hass, found, action)
+    _, op = vehicle.admit(hass, found, "rearTrunkToggle")
+    assert op.capability == ("trunk", "open", "close") and op.service == "after_car_read"
+
+
+def test_a_refusal_logs_the_action_and_why(monkeypatch, caplog):
+    hass, _found = green_asleep_live_flags(monkeypatch)
+    hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk", "closed", {"supported_features": "3"}
+    )
+    commands = vehicle.VehicleCommands(hass, vehicle.RiskStore(Store()), clock=Clock())
+    with caplog.at_level(logging.INFO, logger=vehicle.__name__):
+        result = run(
+            commands.command(
+                "user-1",
+                {"device_id": "car", "action": "rearTrunkToggle", "args": {"direction": "open"}},
+            )
+        )
+    assert result["reason"] == "setup_unavailable"
+    [line] = [r.getMessage() for r in caplog.records if r.name == vehicle.__name__]
+    assert line == (
+        "Vehicle command rearTrunkToggle refused: setup_unavailable (trunk capability unavailable)"
+    )
