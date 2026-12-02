@@ -157,10 +157,14 @@ describe('Ro on the panel', () => {
     });
     mount();
     await flush();
+    // A first photo Ro has never shown is decoded once when the album arrives, so its blurred copy is remembered and
+    // Ro opens on it at once, also by the moon key on a slow net (owner, 2 Dec).
+    const photos = () => decoded.filter(src => src.includes('/photos/'));
+    expect(photos()).toHaveLength(1);
     advance(IDLE_MS - PREWARM_MS - 10);
-    expect(decoded).toEqual([]);
+    expect(photos()).toHaveLength(1);
     advance(20);
-    expect(decoded.filter(src => src.includes('/photos/'))).toHaveLength(1);
+    expect(photos()).toHaveLength(2);
     expect(photo()).toBeNull();
   });
 

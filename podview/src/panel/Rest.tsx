@@ -27,7 +27,7 @@ import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
-import {GlassCard, NightFace, PhotoCarousel, rememberPhoto, RestClock, Ripples, RestWeather, useRipples}
+import {GlassCard, NightFace, PhotoCarousel, rememberPhoto, RestClock, Ripples, RestWeather, seenTone, useRipples}
   from '../ui/Rest';
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
@@ -112,12 +112,20 @@ function decodeOpening() {
 }
 
 // The album is read in the page's warm-up (and kept: Ro reads it again while it is open); Ro's first photo is decoded
-// when Ro opens.
+// when Ro opens. A first photo Ro has never shown is decoded once here, only so its tone and small blurred copy are
+// remembered: Ro then opens on that copy at once, also by the moon key on a slow net, and never on the ink (owner
+// 2 Dec). The full photo itself is not kept while Hjem is in use.
 export function PhotosPrefetch() {
   const photos = useRestPhotos();
   useAlbumPush();
   useEffect(() => {
     opening.photos = photos;
+    const first = openingPhoto(photos);
+    if (first && seenTone(photoKey(first)) === undefined) {
+      void decodePhoto(first.src, photoKey(first)).then(() => {
+        if (!useRest.getState().active) opening.decoded.delete(first.src);
+      });
+    }
   }, [photos]);
   return null;
 }
