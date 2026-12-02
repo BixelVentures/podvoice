@@ -123,7 +123,7 @@ function TopBar() {
   // A running timer is a chip on every page but Timer; a robot fault is a badge on every page but Robot.
   const timer = useTimerWidget();
   const robot = useRobotWidget();
-  // The Svar key shows the voice's phase (the add-on's sensor) and the red »stum« dot (Kit-SvarKnap).
+  // The Svar key shows the voice's phase (the add-on's sensor) and the slashed »stum« grille (Kit-SvarKnap).
   const pill = useSvarPill();
   const link = useLinkState();
   return (
