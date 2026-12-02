@@ -1,6 +1,6 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {robotVehicleFake} from '../../lib/ha/fixtures/robot-vehicle';
@@ -11,7 +11,8 @@ import {useVehicleAlready, useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  carKeys, confirmContent, DRIVING_TEXT, OFFLINE_LINE, PRIOR_TEXT, TEMPERATURE_SETTLE_MS, TRUNK_CLOSE_LINE, VehicleTile,
+  batteryNotice, batteryWarning, carKeys, confirmContent, DRIVING_TEXT, LOW_CLIMATE_TEXT, OFFLINE_LINE, PRIOR_TEXT,
+  TEMPERATURE_SETTLE_MS, TRUNK_CLOSE_LINE, VehicleTile,
 } from './Vehicle';
 import type {VehicleRow} from '../../lib/ha/vehicle';
 import type {PendingConfirmation, VehicleAction, VehicleArgs} from '../../lib/ha/vehicle';
@@ -51,18 +52,23 @@ const view = () => document.getElementById('vehicle-view') ?? document.body;
 const commandCalls = () => fake.calls.filter(call => call.service === 'vehicle_command');
 const hero = () => within(view()).findByRole('region', {name: 'Bilens status'});
 // The hero's two keys (the sticky line repeats them only once the hero has scrolled away).
+const heroSection = () => view().querySelector<HTMLElement>('section[aria-label="Bilens status"]');
 const key = (id: 'door' | 'trunk') => {
-  const found = view().querySelector<HTMLElement>(`section[aria-label="Bilens status"] [data-car-key=${id}]`);
+  const found = heroSection()?.querySelector<HTMLElement>(`[data-car-key=${id}]`);
   if (!found) throw new Error(`no ${id} key`);
   return found;
 };
-// The hero's status line under its title: the charge and the range (the lock and the trunk are their keys').
+// The hero's status line under its title: the charge and the range (the lock and the trunk are the foot's).
 const lines = () => [...view().querySelectorAll('section[aria-label="Bilens status"] [data-hero-sub]')]
   .map(line => line.textContent);
-// A key as VoiceOver says it (»Døre: Låst. Lås op.«), its tone, its action key and its glyph.
-const said = (id: 'door' | 'trunk') => key(id).getAttribute('aria-label') ?? '';
+// The foot as the eye reads it: the fact at the left and the key's words beside it (»Låst · Lås op«), the key's tone,
+// and its glyph.
+const NAME = {door: 'Døre', trunk: 'Bagagerum'} as const;
+const metric = (id: 'door' | 'trunk') =>
+  heroSection()?.querySelector(`[data-metric=${NAME[id]}]`)?.getAttribute('data-value') ?? '';
+const said = (id: 'door' | 'trunk') => `${metric(id)} · ${key(id).getAttribute('data-label') ?? ''}`;
+const dot = (id: 'door' | 'trunk') => !!heroSection()?.querySelector(`[data-metric=${NAME[id]}] [data-alert]`);
 const tone = (id: 'door' | 'trunk') => key(id).getAttribute('data-tone');
-const actionKey = (id: 'door' | 'trunk') => key(id).querySelector<HTMLElement>('[data-action-key]');
 const glyph = (id: 'door' | 'trunk') => key(id).querySelector('[data-glyph]')?.getAttribute('data-glyph');
 const climateCard = () => within(view()).getByRole('region', {name: 'Klima'});
 const climateSwitch = () => within(climateCard()).getByRole('switch');
@@ -75,7 +81,7 @@ describe('Bil on HA', () => {
     useVehicleAlready.setState({last: null});
   });
 
-  it('the hero: the car\'s state, the charge line, one key per thing (its state and its action); Klima before '
+  it('the hero: the car\'s state, the charge line; the foot the facts and two keys (Robot\'s); Klima before '
     + 'the events', async () => {
     mount();
     const section = await hero();
@@ -83,43 +89,49 @@ describe('Bil on HA', () => {
     expect(within(section).getByRole('heading', {name: 'Sover'})).toBeTruthy();
     expect(within(section).getByText('Model Y')).toBeTruthy();
     // The status line under the title is the charge and the range only (the owner, 2 Dec v3): no cabin, no access
-    // said twice, no per-value time, no metrics.
+    // said twice, no per-value time.
     expect(lines()).toEqual(['Ikke tilsluttet · 320 km']);
     expect(section.textContent).not.toContain('kabine');
-    expect(section.querySelector('[data-metric]')).toBeNull();
     expect(section.textContent).toContain('71 %');
     expect(section.textContent).not.toContain('kW');
-    // One thing, one key (the kit's compact ActionRow, as the old Adgang card): its name, state and action. The
-    // lock's action is the dark primary, the trunk's the outline secondary.
-    expect(said('door')).toBe('Døre: Låst. Lås op.');
+    // Robot's foot (v4): the facts at the left, Døre and Bagagerum as the car reports them; the keys at the right,
+    // K-Btn 56, the trunk's outline key first and the lock's primary last.
+    expect([...section.querySelectorAll('[data-metric]')].map(item => item.getAttribute('data-metric')))
+      .toEqual(['Døre', 'Bagagerum']);
+    expect([...section.querySelectorAll('[data-car-key]')].map(item => item.getAttribute('data-car-key')))
+      .toEqual(['trunk', 'door']);
+    expect(said('door')).toBe('Låst · Lås op');
     expect(tone('door')).toBe('calm');
-    expect(actionKey('door')?.className).toContain('bg-pv-ink');
+    expect(key('door').className).toContain('bg-pv-ink');
+    expect(key('door').className).toContain('w-[168px]');
     expect(glyph('door')).toBe('lock-closed');
-    expect(said('trunk')).toBe('Bagagerum: Lukket. Åbn.');
+    expect(said('trunk')).toBe('Lukket · Åbn bagagerum');
     expect(tone('trunk')).toBe('calm');
-    expect(actionKey('trunk')?.className).toContain('bg-transparent');
-    expect(actionKey('trunk')?.className).toContain('shadow-[inset_0_0_0_1.5px');
+    expect(key('trunk').className).toContain('bg-transparent');
+    expect(key('trunk').className).toContain('shadow-[inset_0_0_0_1.5px');
+    expect(key('trunk').className).toContain('w-[208px]');
     expect(glyph('trunk')).toBe('trunk-closed');
+    expect(dot('door') || dot('trunk')).toBe(false);
     for (const id of ['door', 'trunk'] as const) expect(key(id).hasAttribute('disabled')).toBe(false);
     // No Adgang card; Klima comes before »Seneste hændelser«. Its head: the title, the state and the switch; while
     // off nothing depends on it.
     expect(within(view()).queryByRole('region', {name: 'Adgang'})).toBeNull();
     expect(within(climateCard()).queryByRole('radiogroup', {name: 'Til og fra'})).toBeNull();
     expect(within(climateCard()).getByRole('heading', {name: 'Klima'})).toBeTruthy();
-    expect(within(climateCard()).getByRole('status').textContent).toBe('Slukket');
+    expect(within(climateCard()).getByRole('status').textContent).toBe('Slukket · kabine 9,5°');
     expect(climateSwitch().getAttribute('aria-label')).toBe('Tænd klima');
     expect((climateSwitch() as HTMLInputElement).checked).toBe(false);
     expect(within(climateCard()).queryByRole('button', {name: 'Hæv temperatur'})).toBeNull();
     expect(within(climateCard()).queryByRole('radiogroup', {name: 'Førersæde'})).toBeNull();
   });
 
-  it('Lås op asks first, then the key itself carries it: »Vækker bilen…«, »Låser op…«, ✓, then »Ulåst · Lås«; '
+  it('Lås op asks first, then the key itself carries it: »Låser op…«, ✓ »Ulåst«, then »Ulåst · Lås«; '
     + 'nothing else in the hero moves', async () => {
     const user = userEvent.setup();
     mount();
     const section = await hero();
     const still = () => ({title: within(section).getByRole('heading').textContent, lines: lines(),
-      trunk: said('trunk'), trunkKey: actionKey('trunk')?.className, notice: section.querySelector('[role=alert]')});
+      trunk: said('trunk'), trunkKey: key('trunk').className, notice: section.querySelector('[role=alert]')});
     const before = still();
     await user.click(key('door'));
     const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
@@ -136,14 +148,14 @@ describe('Bil on HA', () => {
     expect(commandCalls()).toHaveLength(2);
     expect(commandCalls()[1]?.data).toMatchObject({action: 'unlock', confirmation: '1'.padStart(32, '0'),
       acknowledge_prior_unresolved: false});
-    // The car slept: the confirmed tap wakes it. The key sweeps, a spinner in its action's place; no pulse.
+    // The car slept: the confirmed tap wakes it. The key carries it: the spinner and »Låser op…«; the fact beside it
+    // stays what the car reports; no pulse.
     await waitFor(() => {
-      expect(key('door').textContent).toContain('Vækker bilen…');
+      expect(said('door')).toBe('Låst · Låser op…');
     });
-    expect(key('door').textContent).toContain('Låser op…');
     expect(tone('door')).toBe('busy');
-    expect(actionKey('door')?.getAttribute('data-action-key')).toBe('pending');
-    expect(key('door').className).not.toContain('animate-pv-pulse');
+    expect(key('door').querySelector('[data-spinner]')).toBeTruthy();
+    expect(key('door').hasAttribute('data-busy')).toBe(false);
     // One command at a time: the trunk key waits, unchanged (a press does nothing); the hero says nothing else.
     expect(key('trunk').hasAttribute('disabled')).toBe(false);
     await user.click(key('trunk'));
@@ -153,27 +165,28 @@ describe('Bil on HA', () => {
     act(() => {
       fake.patch('sensor.model_y_fleet_status', 'online');
     });
-    await waitFor(() => {
-      expect(key('door').textContent).toContain('Venter på bilen');
-    });
+    expect(said('door')).toBe('Låst · Låser op…');
     act(() => {
       fake.patch('lock.model_y_lock', 'unlocked');
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Ulåst. Bekræftet af bilen.');
+      expect(said('door')).toBe('Ulåst · Ulåst');
     });
     expect(tone('door')).toBe('done');
     expect(key('door').querySelector('svg path')?.getAttribute('d')).toBe('M5 12.5l4.5 4.5L19 7.5');
     expect(key('trunk').hasAttribute('disabled')).toBe(false);
     // Hidden stack screens are inert (G7 #19); nothing else is.
     expect([...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center]))')]).toEqual([]);
-    // After the ✓: the new state and its action, the same look (no amber, no notice; the trunk untouched).
+    // After the ✓: the new state and its action, the same key look (the amber dot on the fact only, no notice; the
+    // trunk untouched).
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Ulåst. Lås.');
+      expect(said('door')).toBe('Ulåst · Lås');
     }, {timeout: 4000});
     expect(tone('door')).toBe('calm');
-    expect(actionKey('door')?.className).toContain('bg-pv-ink');
+    expect(key('door').className).toContain('bg-pv-ink');
     expect(glyph('door')).toBe('lock-open');
+    expect(dot('door')).toBe(true);
+    expect(dot('trunk')).toBe(false);
     expect(within(section).queryByText(/Bilen er ulåst|Sendt/)).toBeNull();
     expect(still()).toEqual({...before, title: within(section).getByRole('heading').textContent});
     expect(commandCalls()).toHaveLength(2);
@@ -200,7 +213,7 @@ describe('Bil on HA', () => {
     });
     await hero();
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Ulåst. Lås.');
+      expect(said('door')).toBe('Ulåst · Lås');
     });
     await user.click(key('door'));
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -211,7 +224,7 @@ describe('Bil on HA', () => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Låst. Bekræftet af bilen.');
+      expect(said('door')).toBe('Låst · Låst');
     });
     // Green 2 Dec: unlock (confirmed), the car reports it, and lock again: the lock asks nothing (it used to ask
     // for an override forever, since the unlock never stopped counting as unresolved).
@@ -221,7 +234,7 @@ describe('Bil on HA', () => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('unlocked');
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Ulåst. Lås.');
+      expect(said('door')).toBe('Ulåst · Lås');
     }, {timeout: 4000});
     await user.click(key('door'));
     await waitFor(() => {
@@ -245,10 +258,11 @@ describe('Bil on HA', () => {
     const section = await hero();
     expect(await within(section).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
     expect(section.textContent).toContain('Bilen kunne ikke vækkes.');
-    // Unknown is not »did not«: the key says it short, red, and offers its action again.
+    // Unknown is not »did not«: the notice says it; the key offers its action again, live.
     expect(within(view()).queryByText(/låste ikke/i)).toBeNull();
-    expect(said('door')).toBe('Døre: Låst. Udfald ukendt. Lås op.');
+    expect(said('door')).toBe('Låst · Lås op');
     expect(tone('door')).toBe('error');
+    expect(key('door').hasAttribute('disabled')).toBe(false);
     expect(key('door').hasAttribute('data-busy')).toBe(false);
     expect(commandCalls()).toHaveLength(2);
   });
@@ -277,16 +291,18 @@ describe('Bil on HA', () => {
     await user.click(within(ask).getByRole('button', {name: 'Åbn bagagerum'}));
     expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
     await waitFor(() => {
-      expect(said('trunk')).toBe('Bagagerum: Åbent. Bekræftet af bilen.');
+      expect(said('trunk')).toBe('Åbent · Åbent');
     });
+    expect(tone('trunk')).toBe('done');
     expect(fake.hass.states['cover.model_y_trunk']?.state).toBe('open');
     await waitFor(() => {
-      expect(said('trunk')).toBe('Bagagerum: Åbent. Luk.');
+      expect(said('trunk')).toBe('Åbent · Luk bagagerum');
     }, {timeout: 4000});
-    expect(actionKey('trunk')?.className).toContain('bg-transparent');
+    expect(key('trunk').className).toContain('bg-transparent');
     expect(glyph('trunk')).toBe('trunk-open');
-    expect(said('door')).toBe('Døre: Låst. Lås op.');
-    expect(actionKey('door')?.className).toContain('bg-pv-ink');
+    expect(dot('trunk')).toBe(true);
+    expect(said('door')).toBe('Låst · Lås op');
+    expect(key('door').className).toContain('bg-pv-ink');
     expect(within(section).queryByText(/Bagagerum åbent/)).toBeNull();
     await user.click(key('trunk'));
     const close = await screen.findByRole('alertdialog', {name: 'Luk bagagerummet?'});
@@ -306,13 +322,13 @@ describe('Bil on HA', () => {
       hass.patch('cover.model_y_trunk', 'unknown');
     });
     await hero();
-    expect(said('trunk')).toBe('Bagagerum: Ikke meldt. Åbn.');
+    expect(said('trunk')).toBe('Ikke meldt · Åbn bagagerum');
     await user.click(key('trunk'));
     const dialog = await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'});
     await user.click(within(dialog).getByRole('button', {name: 'Åbn bagagerum'}));
     expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
     await waitFor(() => {
-      expect(key('trunk').textContent).toContain('Åbent');
+      expect(metric('trunk')).toBe('Åbent');
     });
   });
 
@@ -326,9 +342,11 @@ describe('Bil on HA', () => {
     await user.click(key('trunk'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Åbn bagagerum'}));
     await waitFor(() => {
-      expect(said('trunk')).toBe('Bagagerum: Åbent. Var allerede åbent.');
+      expect(said('trunk')).toBe('Åbent · Åbent');
     });
-    expect(key('trunk').hasAttribute('data-busy')).toBe(false);
+    // The ✓ and the state the integration found, in the key; nothing waits.
+    expect(tone('trunk')).toBe('done');
+    expect(key('trunk').querySelector('[data-spinner]')).toBeNull();
     expect(key('door').hasAttribute('disabled')).toBe(false);
   });
 
@@ -341,7 +359,8 @@ describe('Bil on HA', () => {
     await user.click(key('door'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     expect(await within(await hero()).findByText(/^Bilen låste ikke op/)).toBeTruthy();
-    expect(said('door')).toBe('Døre: Låst. Låste ikke op. Lås op.');
+    expect(said('door')).toBe('Låst · Lås op');
+    expect(tone('door')).toBe('error');
     expect(commandCalls()).toHaveLength(2);
   });
 
@@ -406,7 +425,7 @@ describe('Bil on HA', () => {
     });
     await hero();
     await waitFor(() => {
-      expect(said('trunk')).toMatch(/Åbn\.$/);
+      expect(said('trunk')).toMatch(/Åbn bagagerum$/);
     });
     await user.click(key('trunk'));
     const dialog = await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'});
@@ -547,14 +566,14 @@ describe('Bil on HA', () => {
     });
     const section = await hero();
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Ulåst. Lås.');
+      expect(said('door')).toBe('Ulåst · Lås');
     });
     await user.click(key('door'));
     await waitFor(() => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Låser…. Venter på bilen.');
+      expect(said('door')).toBe('Låst · Låser…');
     });
     expect(tone('door')).toBe('busy');
     expect(within(section).queryByText(/Sendt|bekræftet/i)).toBeNull();
@@ -563,7 +582,7 @@ describe('Bil on HA', () => {
       fake.publish();
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Døre: Låst. Bekræftet af bilen.');
+      expect(said('door')).toBe('Låst · Låst');
     });
   });
 
@@ -583,6 +602,172 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(document.getElementById('home-vehicle')?.textContent).toContain('71 %Sover');
     });
+  });
+});
+
+// The hero's states (the Tesla redesign v4), each as the wall shows it: the title, the line under it (the sub, or the
+// one notice in its place), the battery figure's colour, the car's tone, the age chip, the facts and the keys.
+describe('the hero in every state (v4)', () => {
+  const NOW = new Date('2026-11-19T16:24:00+01:00');
+  beforeEach(() => {
+    vi.useFakeTimers({toFake: ['Date'], now: NOW});
+    resetNav();
+    commands.store.setState({wishes: {}});
+    useVehicleConfirm.setState({pending: null});
+    useVehicleAlready.setState({last: null});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  interface Row {
+    name: string;
+    fleet: string;
+    charge?: string;
+    lock?: string;
+    trunk?: string;
+    override?: Record<string, unknown>;
+    title: string;
+    line: string | RegExp;
+    level: 'fejl' | 'handling' | null;
+    big: string;
+    bigTone: string;
+    car: string;
+    fresh: string | null;
+    facts: string[];
+    keys: string[];
+    dots: boolean[];
+  }
+  const PARKED = {title: 'Parkeret', level: null, big: '71 %', bigTone: 'text-pv-ink', car: 'parked', fresh: null,
+    facts: ['Låst', 'Lukket'], keys: ['Åbn bagagerum', 'Lås op'], dots: [false, false]} as const;
+  const LOW = {batteryPercent: 15, rangeKm: 68};
+  const STATES: Row[] = [
+    {...PARKED, name: 'parked', fleet: 'online', line: 'Ikke tilsluttet · 320 km', facts: [...PARKED.facts],
+      keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'low (under 20 %)', fleet: 'online', override: LOW, line: 'Lavt batteri · 68 km · ikke tilsluttet',
+      level: 'handling', big: '15 %', car: 'low', facts: [...PARKED.facts], keys: [...PARKED.keys],
+      dots: [...PARKED.dots]},
+    {...PARKED, name: 'critical (under 10 %)', fleet: 'online', override: {batteryPercent: 7, rangeKm: 26},
+      line: 'Meget lavt batteri · 26 km · ikke tilsluttet', level: 'fejl', big: '7 %', bigTone: 'text-pv-danger',
+      car: 'critical', facts: [...PARKED.facts], keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'asleep, read 2 h ago', fleet: 'stale', title: 'Sover', line: 'Ikke tilsluttet · 320 km',
+      fresh: 'Opdateret for 2 timer siden', facts: [...PARKED.facts], keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'the owner\'s photo: asleep 2 h, 7 %, 26 km, not plugged', fleet: 'stale',
+      override: {batteryPercent: 7, rangeKm: 26}, title: 'Sover', line: 'Meget lavt batteri · 26 km · ikke tilsluttet',
+      level: 'fejl', big: '7 %', bigTone: 'text-pv-danger', car: 'critical', fresh: 'Opdateret for 2 timer siden',
+      facts: [...PARKED.facts], keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'charging (no warning, also at 15 %)', fleet: 'online', charge: 'charging', override: LOW,
+      line: /^Lader · 11 kW · færdig \d\d\.\d\d · 68 km$/, big: '15 %', car: 'charging', facts: [...PARKED.facts],
+      keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'plugged, not charging', fleet: 'online', charge: 'stopped', override: LOW,
+      line: 'Lavt batteri · 68 km · lader ikke', level: 'handling', big: '15 %', car: 'low', facts: [...PARKED.facts],
+      keys: [...PARKED.keys], dots: [...PARKED.dots]},
+    {...PARKED, name: 'plugged, not charging, enough battery', fleet: 'online', charge: 'stopped',
+      line: 'Tilsluttet · lader ikke · 320 km', facts: [...PARKED.facts], keys: [...PARKED.keys],
+      dots: [...PARKED.dots]},
+    {...PARKED, name: 'unlocked, the trunk open', fleet: 'online', lock: 'unlocked', trunk: 'open',
+      line: 'Ikke tilsluttet · 320 km', facts: ['Ulåst', 'Åbent'], keys: ['Luk bagagerum', 'Lås'], dots: [true, true]},
+    {...PARKED, name: 'driving', fleet: 'online', override: {shiftState: 'd'}, title: 'Kører',
+      line: 'Ikke tilsluttet · 320 km', facts: [], keys: [], dots: []},
+    {name: 'unknown (offline for 11 h)', fleet: 'offline', title: 'Offline', line: 'Ikke tilsluttet · 320 km',
+      level: null, big: '71 %', bigTone: 'text-pv-ink-3', car: 'unknown', fresh: 'Opdateret for 11 timer siden',
+      facts: ['Låst', 'Ikke meldt'], keys: ['Åbn bagagerum', 'Lås op'], dots: [false, false]},
+  ];
+
+  it.each(STATES)('$name', async row => {
+    mount(hass => {
+      robotVehicleFake(hass).carOverride = row.override ?? {};
+      hass.patch('sensor.model_y_fleet_status', row.fleet);
+      hass.patch('sensor.model_y_charging', row.charge ?? 'disconnected');
+      hass.patch('lock.model_y_lock', row.lock ?? 'locked');
+      hass.patch('cover.model_y_trunk', row.trunk ?? 'closed');
+    });
+    const section = await hero();
+    await waitFor(() => {
+      expect(within(section).getByRole('heading').textContent).toBe(row.title);
+      expect(section.getAttribute('data-car-tone')).toBe(row.car);
+    });
+    const notice = section.querySelector('[role=status] b');
+    const line = row.level ? notice?.textContent : lines()[0];
+    if (typeof row.line === 'string') expect(line).toBe(row.line);
+    else expect(line).toMatch(row.line);
+    // One line: the notice takes the sub's place.
+    expect(row.level ? lines() : [notice]).toEqual(row.level ? [] : [null]);
+    if (row.level) {
+      expect(notice?.closest('[role=status]')?.className)
+        .toContain(row.level === 'fejl' ? 'bg-pv-danger-tint' : 'bg-pv-notice-action');
+    }
+    const big = section.querySelector('[data-hero-big]');
+    expect(big?.textContent).toBe(row.big);
+    expect(big?.className).toContain(row.bigTone);
+    expect(big?.getAttribute('data-hero-big')).toBe('L');
+    const chip = [...section.querySelectorAll('span')].find(span => span.textContent.startsWith('Opdateret'));
+    expect(chip?.textContent ?? null).toBe(row.fresh);
+    expect([...section.querySelectorAll('[data-metric]')].map(item => item.getAttribute('data-value')))
+      .toEqual(row.facts);
+    expect([...section.querySelectorAll('[data-metric]')].map(item => !!item.querySelector('[data-alert]')))
+      .toEqual(row.dots);
+    expect([...section.querySelectorAll('[data-car-key]')].map(item => item.getAttribute('data-label')))
+      .toEqual(row.keys);
+    // Driving: no keys, the foot says why and keeps its 56.
+    const foot = section.querySelector('[data-hero-footer]');
+    if (!row.keys.length) expect(foot?.querySelector('p.h-14')?.textContent).toBe(DRIVING_TEXT);
+  });
+
+  it('one notice: a failed command beats the battery', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).carOverride = {batteryPercent: 7, rangeKm: 26};
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'refused'};
+    });
+    const section = await hero();
+    await within(section).findByText('Meget lavt batteri · 26 km · ikke tilsluttet');
+    await user.click(key('door'));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
+    expect(await within(section).findByText(/^Bilen låste ikke op/)).toBeTruthy();
+    expect(within(section).queryByText(/lavt batteri/)).toBeNull();
+    expect(section.querySelectorAll('[role=status] b')).toHaveLength(1);
+    // The battery is still said by its red figure and the car.
+    expect(section.querySelector('[data-hero-big]')?.className).toContain('text-pv-danger');
+    expect(section.getAttribute('data-car-tone')).toBe('critical');
+  });
+
+  it('Klima says the cabin while off, and that a low battery may keep the climate off', async () => {
+    mount(hass => {
+      robotVehicleFake(hass).carOverride = LOW;
+      hass.patch('sensor.model_y_fleet_status', 'online');
+    });
+    await hero();
+    expect(within(climateCard()).getAllByRole('status')[0]?.textContent).toBe('Slukket · kabine 9,5°');
+    expect(await within(climateCard().parentElement ?? view()).findByText(LOW_CLIMATE_TEXT)).toBeTruthy();
+  });
+});
+
+describe('the battery thresholds (the shown, rounded percent)', () => {
+  const car = (batteryPercent: number, status?: string, connection = 'asleep'): VehicleRow => ({deviceId: 'car',
+    name: 'Model Y', status: 'observed', entities: {}, fieldObservedAt: {}, controls: [],
+    connection: {state: connection as 'asleep'}, observedAt: Date.now() / 1000 - 60,
+    data: {batteryPercent, rangeKm: 26, ...(status ? {charging: {status: status as 'stopped'}} : {})}});
+
+  it('low under 20, critical under 10, as the figure reads; never while it charges or starts to', () => {
+    expect([19.6, 19.4, 10, 9.6, 9.4, 0].map(level => batteryWarning(car(level), true)))
+      .toEqual([null, 'low', 'low', 'low', 'critical', 'critical']);
+    expect(batteryWarning(car(7, 'charging'), true)).toBeNull();
+    expect(batteryWarning(car(7, 'starting'), true)).toBeNull();
+    expect(batteryWarning(car(7, 'stopped'), true)).toBe('critical');
+    // Nothing is claimed in colour for a car HA cannot reach.
+    expect(batteryWarning(car(7, undefined, 'unavailable'), true)).toBeNull();
+    expect(batteryWarning(car(7), false)).toBeNull();
+  });
+
+  it('the notice\'s words: the range, then the cable as the car reports it', () => {
+    expect(batteryNotice(car(15, 'disconnected'), true)).toMatchObject({level: 'handling',
+      title: 'Lavt batteri · 26 km · ikke tilsluttet'});
+    expect(batteryNotice(car(15, 'stopped'), true)?.title).toBe('Lavt batteri · 26 km · lader ikke');
+    expect(batteryNotice(car(15), true)?.title).toBe('Lavt batteri · 26 km');
+    expect(batteryNotice(car(4, 'disconnected'), true)).toMatchObject({level: 'fejl',
+      title: 'Meget lavt batteri · 26 km · ikke tilsluttet'});
+    expect(batteryNotice(car(20), true)).toBeNull();
   });
 });
 
@@ -611,6 +796,21 @@ describe('the two keys’ one state rule', () => {
     // A gear from a car that is not online is no drive.
     expect(carKeys(car({data: {locked: true, shiftState: 'd'}}), true, idle, idle)).toHaveLength(2);
     expect(DRIVING_TEXT).toBe('Kan ikke betjenes mens bilen kører.');
+  });
+
+  it('a fact and the key beside it come from one observation: »Ulåst« never stands with »Lås op«, »Åbent« never '
+    + 'with »Åbn«', () => {
+    const allowed = new Set(['Låst|Lås op', 'Ulåst|Lås', 'Ukendt|Lås', 'Lukket|Åbn bagagerum',
+      'Åbent|Luk bagagerum', 'Ikke meldt|Åbn bagagerum']);
+    for (const locked of [true, false, undefined]) {
+      for (const trunk of ['open', 'closed', undefined] as const) {
+        for (const connection of ['asleep', 'online', 'offline', 'unavailable'] as const) {
+          const keys = carKeys(car({connection: {state: connection}, data: {
+            ...(locked === undefined ? {} : {locked}), ...(trunk ? {trunk} : {})}}), true, idle, idle);
+          for (const item of keys) expect(allowed.has(`${item.state}|${item.label}`)).toBe(true);
+        }
+      }
+    }
   });
 
 });

@@ -111,7 +111,12 @@ const key = (id: 'door' | 'trunk') => {
   return found;
 };
 // A key as VoiceOver says it: its name, state and action (»Døre: Låst. Lås op.«).
-const said = (id: 'door' | 'trunk') => key(id).getAttribute('aria-label') ?? '';
+// The foot as the eye reads it: the fact and the key's words beside it (»Låst · Lås op«).
+const said = (id: 'door' | 'trunk') => {
+  const fact = view().querySelector(`section[aria-label="Bilens status"] [data-metric=${id === 'door' ? 'Døre'
+    : 'Bagagerum'}]`)?.getAttribute('data-value') ?? '';
+  return `${fact} · ${key(id).getAttribute('data-label') ?? ''}`;
+};
 const power = () => within(climateCard()).getByRole('switch');
 const disabled = (element: HTMLElement) =>
   element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
@@ -129,11 +134,11 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
     expect(within(hero).getByRole('heading', {name: 'Parkeret'})).toBeTruthy();
     expect(hero.textContent).toContain('28');
-    expect(hero.textContent).toMatch(/Opdateret \d\d\.\d\d/);
+    expect(hero.textContent).toMatch(/Opdateret (\d\d\.\d\d|for \d+ timer? siden|i går \d\d\.\d\d)/);
     // The keys: the doors' and the trunk's last known state, never the cover's »open« render, never »Ukendt«, and
     // no time of their own (the owner, 2 Dec v3: the corner's one »Opdateret« says how old).
-    expect(said('door')).toBe('Døre: Låst. Lås op.');
-    expect(said('trunk')).toBe('Bagagerum: Lukket. Åbn.');
+    expect(said('door')).toBe('Låst · Lås op');
+    expect(said('trunk')).toBe('Lukket · Åbn bagagerum');
     expect(disabled(key('door'))).toBe(false);
     expect(disabled(key('trunk'))).toBe(false);
     expect(view().textContent).not.toContain('Ukendt');
@@ -158,7 +163,7 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
       mount('offline', row => ({...row, data: {...row.data, climate: {...row.data.climate, status: 'heat_cool',
         targetTemperatureC: 22, driverSeatHeat: 'low'}}}));
       const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
-      expect(hero.textContent).toMatch(/Opdateret \d\d\.\d\d/);
+      expect(hero.textContent).toMatch(/Opdateret (\d\d\.\d\d|for \d+ timer? siden|i går \d\d\.\d\d)/);
       expect(view().textContent).not.toMatch(/Ukendt|Tændt|Klima tændt/);
       const climate = climateCard();
       expect(climate.textContent).toContain('Ikke meldt');
@@ -196,10 +201,10 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
       await within(view()).findByRole('region', {name: 'Bilens status'});
       for (const id of ['door', 'trunk'] as const) {
         expect(disabled(key(id))).toBe(true);
-        // The same surface over the same state, with no action to offer (never the .4 fade).
-        expect(key(id).querySelector('[data-action-key]')).toBeNull();
+        // The same key over the same state, a solid grey key (never the .4 fade).
+        expect(key(id).className).toContain('data-[disabled]:opacity-100');
       }
-      expect(said('door')).toBe('Døre: Låst.');
+      expect(said('door')).toBe('Låst · Lås op');
       expect(disabled(power())).toBe(true);
     });
 

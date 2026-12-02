@@ -86,6 +86,8 @@ export interface RobotVehicleFake {
   // When the car itself last reported (vehicle_control.read's reportedAt). null: the fake car reports every change HA
   // shows; a number (seconds): HA's changes are Tesla Fleet's optimistic writes and the car last reported then.
   carReportedAt: number | null;
+  // Values the car reports over the fake's own (battery, range, gear): the screens draw a low battery and a drive.
+  carOverride: Record<string, unknown>;
   // HA has the dock switches and the DND entities (false: an older HA or a dock without them).
   dock: boolean;
   dnd: boolean;
@@ -158,6 +160,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     vehicle: true,
     vehicleOutcome: null,
     carReportedAt: null,
+    carOverride: {},
     unresolved: {access: [], climate: []},
     since: {},
     offers: new Map(),
@@ -500,7 +503,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     const value = current(id)?.state;
     return value && SEATS.includes(value) ? {value} : {};
   };
-  const carData = () => {
+  const carData = () => ({...ownCarData(), ...state.carOverride});
+  const ownCarData = () => {
     const lock = current(CAR.locked)?.state;
     const climate = current(CAR.climate);
     const trunk = current(CAR.trunk)?.state;
