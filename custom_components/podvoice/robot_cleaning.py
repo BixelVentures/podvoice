@@ -35,6 +35,7 @@ import time
 from collections.abc import Mapping
 
 from . import robot_control
+from .ha_features import features as _features
 from .robot_snapshot import _integer
 
 _LOGGER = logging.getLogger(__name__)
@@ -159,9 +160,9 @@ def settings(hass, robot) -> list[dict]:
     for role in SETTINGS:
         if role == "suction":
             attrs = vacuum.attributes if vacuum is not None else {}
-            features = attrs.get("supported_features")
+            features = _features(attrs.get("supported_features"))
             options = _options(attrs.get("fan_speed_list"))
-            if type(features) is not int or not features & FAN_SPEED or options is None:
+            if features is None or not features & FAN_SPEED or options is None:
                 continue
             current = attrs.get("fan_speed")
             entity_id = robot["entity"].entity_id
@@ -258,7 +259,8 @@ def _method(robot, room_rows, features) -> str | None:
         and len({_SEGMENT.fullmatch(s).group(1) for s in segments}) == 1
     ):
         return "segment_clean"
-    if type(features) is int and features & CLEAN_AREA:
+    features = _features(features)
+    if features is not None and features & CLEAN_AREA:
         return "clean_area"
     return None
 
@@ -582,6 +584,19 @@ def _reply(outcome: str, reason: str | None = None, **extra) -> dict:
     return {"outcome": outcome, **({"reason": reason} if reason else {}), **extra}
 
 
+def _logged(kind: str, request: dict, result: dict) -> dict:
+    """One INFO line in HA's log for every refused or unknown setting/start: what, on which robot, and why."""
+    if result["outcome"] != "accepted":
+        _LOGGER.info(
+            "Robot %s on %s %s: %s",
+            kind,
+            request.get("entity_id"),
+            "refused" if result["outcome"] == "rejected" else "outcome unknown",
+            result.get("reason"),
+        )
+    return result
+
+
 async def _send(hass, domain, service, data, context) -> None:
     async with asyncio.timeout(SEND_SECONDS):
         await hass.services.async_call(domain, service, data, blocking=True, context=context)
@@ -608,6 +623,10 @@ def _setting_calls(row: dict, value: str, vacuum: str) -> list[tuple[str, str, d
 
 async def setting(hass, request: dict, context=None) -> dict:
     """podvoice.robot_setting: one cleaning setting, from the value the user saw."""
+    return _logged(f"setting {request.get('key')}", request, await _setting(hass, request, context))
+
+
+async def _setting(hass, request: dict, context=None) -> dict:
     robot = _robot(hass, request["entity_id"])
     vacuum = hass.states.get(request["entity_id"])
     if robot is None or vacuum is None or vacuum.state not in robot_control.OBSERVABLE:
@@ -635,10 +654,10 @@ async def start(hass, journal: Journal, request: dict, context=None) -> dict:
     """podvoice.robot_start: rooms, repeat and settings from the offer the user saw, sent once."""
     entity_id = request["entity_id"]
     if entity_id in _STARTING:
-        return _reply("rejected", "not_ready")
+        return _logged("start", request, _reply("rejected", "not_ready"))
     _STARTING.add(entity_id)
     try:
-        return await _start(hass, journal, request, context)
+        return _logged("start", request, await _start(hass, journal, request, context))
     finally:
         _STARTING.discard(entity_id)
 

@@ -14,11 +14,15 @@ with the same field projection as robot_observation_snapshot.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 from . import robot_observation_snapshot as observation
 from . import robot_snapshot
+from .ha_features import features as _features
 from .registries import device_entries
+
+_LOGGER = logging.getLogger(__name__)
 
 # action -> (VacuumEntityFeature bit, vacuum service), exactly the add-on's table.
 SERVICES = {
@@ -73,7 +77,8 @@ CONTROLS = {
 
 def transport_actions(state, features) -> list[str]:
     """Readonly capabilities from this same HA state's actual feature bits."""
-    if type(features) is not int or not 0 <= features <= 2**31:
+    features = _features(features)
+    if features is None or not 0 <= features <= 2**31:
         return []
     return [
         action
@@ -241,7 +246,7 @@ def read(hass, robot) -> dict:
         "state": state.state if state is not None else "unavailable",
         "observedAt": state.last_updated.timestamp() if state is not None else None,
         "reportedAt": reported,
-        "supportedFeatures": features if type(features) is int else None,
+        "supportedFeatures": _features(features),
         "actions": transport_actions(state.state if state else None, features),
         "telemetry": telemetry,
     }
@@ -268,10 +273,10 @@ def _observe(hass, entity_id: str) -> dict:
     if not isinstance(row.unique_id, str) or not row.unique_id:
         raise ValueError("missing registry identity")
     state = hass.states.get(entity_id)
-    features = state.attributes.get("supported_features") if state is not None else None
+    features = _features(state.attributes.get("supported_features")) if state is not None else None
     if (
         state is None
-        or type(features) is not int
+        or features is None
         or not 0 <= features <= 2**31
         or state.state not in OBSERVABLE
     ):
@@ -289,11 +294,27 @@ async def command(hass, request: dict, context=None) -> dict:
     The offer is the user's own read: expected_state and expected_features. It is sent
     only if HA still shows exactly that, and the action is still admitted by it.
     """
+    result = await _command(hass, request, context)
+    detail = result.pop("detail", None)  # for the log only, never in the answer
+    if result["outcome"] != "accepted":
+        # One line in HA's log for every refusal or unknown answer: the action and why.
+        _LOGGER.info(
+            "Robot command %s on %s %s: %s%s",
+            request.get("action"),
+            request.get("entity_id"),
+            "refused" if result["outcome"] == "rejected" else "outcome unknown",
+            result.get("reason"),
+            f" ({detail})" if detail else "",
+        )
+    return result
+
+
+async def _command(hass, request: dict, context=None) -> dict:
     entity_id, action = request["entity_id"], request["action"]
     try:
         offered = _observe(hass, entity_id)
-    except (ValueError, AttributeError, TypeError):
-        return {"outcome": "rejected", "reason": "state_unavailable"}
+    except (ValueError, AttributeError, TypeError) as error:
+        return {"outcome": "rejected", "reason": "state_unavailable", "detail": str(error)}
     if (
         offered["state"] != request["expected_state"]
         or offered["features"] != request["expected_features"]
