@@ -50,6 +50,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import vehicle_snapshot as snapshot
+from .ha_features import features as _features
 from .registries import device_entries
 
 _LOGGER = logging.getLogger(__name__)
@@ -122,12 +123,6 @@ EFFECTS = {
     "trunk": {"actuate"},
 }
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
-
-
-def _features(value) -> int | None:
-    """An entity's supported_features as a plain int. HA writes the entity's own IntFlag (CoverEntityFeature,
-    ClimateEntityFeature) into the live state: an int, but never ``type(...) is int``. Only JSON gives a bare int."""
-    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def label(action: str, args: dict) -> str:

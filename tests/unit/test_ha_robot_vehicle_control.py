@@ -1684,3 +1684,38 @@ def test_a_refusal_logs_the_action_and_why(monkeypatch, caplog):
     assert line == (
         "Vehicle command rearTrunkToggle refused: setup_unavailable (trunk capability unavailable)"
     )
+
+
+class VacuumEntityFeature(enum.IntFlag):
+    """HA's own flag type: the vacuum entity writes it, not a bare int, into the live state's attributes."""
+
+    PAUSE = 4
+    STOP = 8
+    RETURN_HOME = 16
+    START = 8192
+
+
+def test_ha_vacuum_flags_offer_and_send_the_robots_transport(monkeypatch):
+    """The same blind spot as the car's: ``type(features) is int`` never holds for HA's VacuumEntityFeature, so
+    the panel offered no transport action and every robot_command was refused as state_unavailable."""
+    flags = VacuumEntityFeature(4 | 8 | 16 | 8192)
+    hass, registries = robot_hass(features=flags)
+    monkeypatch.setattr(robot, "_registries", lambda _hass: registries)
+    monkeypatch.setattr(robot, "_job", lambda _hass, _robot: None)
+    [row] = robot.panel_state(hass)["robots"]
+    assert row["actions"] == ["pause", "stop", "return"]
+    assert row["supportedFeatures"] == 8220 and type(row["supportedFeatures"]) is int
+    # The panel sends back the number it read.
+    assert robot_send(hass, "pause", features=row["supportedFeatures"]) == {"outcome": "accepted"}
+    assert hass.services.calls == [("vacuum", "pause", {"entity_id": "vacuum.qrevo"})]
+
+
+def test_a_robot_refusal_logs_the_action_and_why(vac, caplog):
+    vac.states["vacuum.qrevo"] = state("vacuum.qrevo", "error", {"supported_features": 28})
+    with caplog.at_level(logging.INFO, logger=robot.__name__):
+        result = robot_send(vac, "stop")
+    assert result == {"outcome": "rejected", "reason": "state_unavailable"}
+    [line] = [r.getMessage() for r in caplog.records if r.name == robot.__name__]
+    assert line == (
+        "Robot command stop on vacuum.qrevo refused: state_unavailable (unavailable state)"
+    )

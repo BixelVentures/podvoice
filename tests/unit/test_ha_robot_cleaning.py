@@ -2,7 +2,9 @@
 recent events (vehicle_control.history_events), against inert HA-shaped fakes."""
 
 import asyncio
+import enum
 import importlib
+import logging
 import sys
 import types
 from datetime import UTC, datetime, timedelta
@@ -616,3 +618,38 @@ def test_a_restart_with_the_car_asleep_is_dated_by_the_recorder_run():
     assert [
         e["value"] for e in vehicle.history_events(awake, entities, now, starts=[now - 600])
     ] == ["heat_cool", "open"]
+
+
+class VacuumEntityFeature(enum.IntFlag):
+    """HA's own flag type, as the vacuum entity writes it into the live state (never ``type(...) is int``)."""
+
+    PAUSE = 4
+    STOP = 8
+    RETURN_HOME = 16
+    FAN_SPEED = 32
+    START = 8192
+    CLEAN_AREA = 16384
+
+
+def test_ha_vacuum_flags_offer_suction_and_start_with_it(home):
+    """With HA's VacuumEntityFeature the suction setting vanished from the offer, and a start naming it was
+    refused as unsupported_setting."""
+    attrs = dict(home.states["vacuum.qrevo"].attributes)
+    attrs["supported_features"] = VacuumEntityFeature(ROBOROCK)
+    home.states["vacuum.qrevo"] = state("vacuum.qrevo", "docked", attrs)
+    assert "suction" in [r["key"] for r in offer(home)["settings"]]
+    answer = start(home, settings={"suction": "turbo"})
+    assert answer["outcome"] == "accepted" and answer["applied"] == ["suction"]
+
+
+def test_ha_vacuum_flags_choose_clean_area():
+    other = {"entity": NS(platform="other")}
+    flags = VacuumEntityFeature.START | VacuumEntityFeature.CLEAN_AREA
+    assert cleaning._method(other, [], flags) == "clean_area"
+
+
+def test_a_cleaning_refusal_logs_what_and_why(home, caplog):
+    with caplog.at_level(logging.INFO, logger=cleaning.__name__):
+        answer = start(home, area_ids=["nowhere"])
+    lines = [r.getMessage() for r in caplog.records if r.name == cleaning.__name__]
+    assert lines == [f"Robot start on vacuum.qrevo refused: {answer['reason']}"]
