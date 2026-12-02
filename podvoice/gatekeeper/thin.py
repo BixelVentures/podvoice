@@ -7515,7 +7515,10 @@ class ThinSession:
             pass  # Optional presentation must not alter speech or tool lifecycle.
 
     def _offer_completed_presentation(self, event) -> None:
-        """Optional data-only observer; never sends a provider event or waits for audio."""
+        """The delegation's final answer exists (Live speaks it next): start its answer card now.
+
+        Optional observer; never sends a provider event or waits for audio.
+        """
         sink = getattr(self.tools, "podview_receipts", None)
         message = getattr(event, "final_message", None)
         if (

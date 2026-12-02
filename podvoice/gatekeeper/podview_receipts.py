@@ -28,6 +28,8 @@ from .podview_enrichment import AnswerCardSummarizer, VisualSelector
 from .podview_weather import MAX_CURRENT_AGE_S, MAX_RETRIEVAL_AGE_S, weather_projection
 
 _LOG = logging.getLogger("podvoice.podview")
+# How long Svar may show »Svarer…« for a card on its way before giving up on it.
+CARD_BUILDING_S = 15.0
 
 
 def _text(value: object, maximum: int) -> bool:
@@ -833,107 +835,235 @@ class VisualReceiptOwner:
         self._selector = selector
 
     def configure_card_summarizer(self, summarizer: AnswerCardSummarizer | None) -> None:
-        """Sport and fact cards: one quick model call in parallel with speech."""
+        """The answer card: one quick model call per delegated answer, in parallel with speech."""
         self._summarizer = summarizer
 
-    def _queue_web_card(
+    def _note_card_source(
         self,
-        owner: object,
         key: tuple,
         *,
         room_id: str,
-        delegation_id: str | None,
+        tool_name: str,
         result: object,
         question: str | None,
         current: Callable[[], bool],
         read_current: Callable[[bool], bool] | None,
     ) -> None:
-        """Every web result starts the card call; all results of one answer give one card."""
+        """Remember what one question's delegation looked up; the card starts with its answer.
+
+        All tool results of one question (also across several delegations) share one record:
+        the web excerpts become the card model's sources, any other tool marks a data answer
+        that has its own data-only card (weather, music, home) or none at all.
+        """
+        pending = self._card_sources.get(room_id)
+        if pending is None or not _same_answer(pending["key"], key):
+            prior = self._card_tasks.pop(room_id, None)
+            if prior is not None and not prior.done():
+                prior.cancel()  # A new question: the previous question's card is stale.
+            pending = {
+                "key": key,
+                "current": current,
+                "read_current": read_current,
+                "question": question,
+                "texts": [],
+                "tools": set(),
+                "building_until": 0.0,
+            }
+            self._card_sources[room_id] = pending
+        pending["tools"].add(tool_name)
+        if tool_name != "google_web_sogning":
+            return
+        text = _web_text(result)
+        if text is not None and len(pending["texts"]) < 4:
+            pending["texts"].append(text)
+        if self._summarizer is not None and self._summarizer.available:
+            # Svar shows one calm »Svarer…« card while the answer, and then its card, is on its way.
+            pending["building_until"] = self._clock() + CARD_BUILDING_S
+            self._notify(room_id)
+
+    def _start_answer_card(
+        self,
+        owner: object,
+        *,
+        room_id: str,
+        session_id: str,
+        session_epoch: float,
+        turn_id: str,
+        provider_generation: int,
+        task_id: str,
+        input_revision: int,
+        delegation_id: str,
+        response_id: str,
+        message: str,
+        current: Callable[[], bool],
+        read_current: Callable[[bool], bool],
+        question_context: str | None = None,
+    ) -> bool:
+        """The delegation's final answer exists (before Live speaks it): start its card now."""
+        started = self._clock()
+        if (
+            self._closed
+            or not all(
+                _text(v, 160)
+                for v in (room_id, session_id, turn_id, task_id, delegation_id, response_id)
+            )
+            or task_id != "answer:" + delegation_id
+            or not isinstance(message, str)
+            or not message.strip()
+            or type(provider_generation) is not int
+            or type(input_revision) is not int
+            or not current()
+        ):
+            return False
         summarizer = self._summarizer
         if summarizer is None or not summarizer.available:
             _LOG.info("podview card stage=skip room=%s reason=no_summarizer", room_id)
-            return
-        text = _web_text(result)
-        if text is None:
-            _LOG.info("podview card stage=skip room=%s reason=empty_result", room_id)
-            return
+            return False
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             _LOG.info("podview card stage=skip room=%s reason=no_loop", room_id)
-            return
+            return False
+        key = (
+            owner,
+            session_id,
+            session_epoch,
+            turn_id,
+            provider_generation,
+            task_id,
+            input_revision,
+        )
         pending = self._card_sources.get(room_id)
         if pending is None or not _same_answer(pending["key"], key):
-            pending = {
-                "key": key,
-                "delegation_id": delegation_id,
-                "current": current,
-                "read_current": read_current,
-                "texts": [],
-            }
+            prior = self._card_tasks.pop(room_id, None)
+            if prior is not None and not prior.done():
+                prior.cancel()
+            pending = {"key": key, "texts": [], "tools": set(), "question": None}
             self._card_sources[room_id] = pending
-        if len(pending["texts"]) < 4:
-            pending["texts"].append(text)
+        if pending["tools"] - {"google_web_sogning"}:
+            # Weather, music and home answers keep their own data-only card (or none).
+            pending["building_until"] = 0.0
+            self._notify(room_id)
+            _LOG.info("podview card stage=skip room=%s reason=data_answer", room_id)
+            return False
+        # The answer's own owner decides currency from here; a tool batch may be over already.
+        pending.update(current=current, read_current=read_current)
+        pending["building_until"] = self._clock() + CARD_BUILDING_S
         prior = self._card_tasks.get(room_id)
         if prior is not None and not prior.done():
-            prior.cancel()  # Several searches in one answer give one card from all of them.
-        _LOG.info("podview card stage=start room=%s sources=%d", room_id, len(pending["texts"]))
-        self._card_tasks[room_id] = loop.create_task(self._card(room_id, pending, question))
+            prior.cancel()  # A later answer to the same question replaces the card being made.
+        question = question_context or pending.get("question")
+        _LOG.info(
+            "podview card stage=start path=answer_summarizer room=%s sources=%d",
+            room_id,
+            len(pending["texts"]),
+        )
+        self._card_tasks[room_id] = loop.create_task(
+            self._card(room_id, pending, question, message, started)
+        )
+        self._notify(room_id)
+        return True
 
-    async def _card(self, room_id: str, pending: dict, question: str | None) -> None:
-        from .podview_presentation import FAMILIES, explanation_content, key_points_fallback
+    def _card_over(self, room_id: str, pending: dict, reason: str) -> None:
+        if self._card_sources.get(room_id) is pending:
+            pending["building_until"] = 0.0
+            self._notify(room_id)
+        _LOG.info(
+            "podview card stage=skip path=answer_summarizer room=%s reason=%s", room_id, reason
+        )
+
+    async def _card(
+        self, room_id: str, pending: dict, question: str | None, answer: str, started: float
+    ) -> None:
+        from .podview_enrichment import ungrounded_field
+        from .podview_presentation import (
+            FAMILIES,
+            bicycle_context,
+            explanation_content,
+            owned_image_sources,
+        )
 
         try:
-            await asyncio.sleep(0.15)
             summarizer = self._summarizer
             if summarizer is None:
                 return
-            presentation = await summarizer.summarize(
-                question, [{"uddrag": text} for text in pending["texts"]]
-            )
+            sources = list(pending["texts"])
+            presentation = await summarizer.summarize(question, answer, sources)
             if presentation is None:
-                _LOG.info("podview card stage=skip room=%s reason=no_basis", room_id)
+                self._card_over(room_id, pending, "no_card")
                 return
             if self._closed or self._card_sources.get(room_id) is not pending:
                 _LOG.info("podview card stage=skip room=%s reason=superseded", room_id)
                 return
             if not pending["current"]():
-                _LOG.info("podview card stage=skip room=%s reason=stale_turn", room_id)
+                self._card_over(room_id, pending, "stale_turn")
+                return
+            family = presentation.get("family")
+            family = family if family in FAMILIES else "other"
+            ungrounded = ungrounded_field(presentation, answer, sources)
+            if ungrounded is not None:
+                # Field name only: never names, scores or text from the card or the answer.
+                _LOG.info(
+                    "podview card stage=invalid path=answer_summarizer room=%s family=%s "
+                    "field=%s rule=not_in_answer",
+                    room_id,
+                    family,
+                    ungrounded,
+                )
+                self._card_over(room_id, pending, "ungrounded")
+                return
+            receipt_id = pending.get("receipt") or secrets.token_hex(16)
+            label = (
+                "Google-søgning, opsummeret af PodVoice"
+                if pending["texts"]
+                else "AI-forklaring fra PodVoice"
+            )
+            image = bicycle_context(question)
+            if not image and "ownedImage" in presentation["content"]:
+                if presentation["family"] != "simple-diagram":
+                    self._card_over(room_id, pending, "image_context")
+                    return
+                # The owned drivetrain sketch only illustrates the user's own bicycle question.
+                presentation["content"] = {
+                    k: v for k, v in presentation["content"].items() if k != "ownedImage"
+                }
+            try:
+                content = explanation_content(
+                    presentation,
+                    receipt_id,
+                    owned_images=owned_image_sources() if image else {},
+                    source_label=label,
+                )
+            except ValueError as error:
+                # Field and rule names only: never names, scores or text from the card.
+                _LOG.info(
+                    "podview card stage=invalid path=answer_summarizer room=%s family=%s "
+                    "field=%s rule=%s",
+                    room_id,
+                    family,
+                    getattr(error, "field", "unknown"),
+                    getattr(error, "rule", "unknown"),
+                )
+                self._card_over(room_id, pending, "invalid")
                 return
             key = pending["key"]
             state = self._rooms.get(room_id)
             if state is None or not _same_answer(state["key"], key):
+                if state is None and len(self._rooms) >= 12:
+                    self._card_over(room_id, pending, "room_limit")
+                    return
                 state = {
                     "key": key,
-                    "delegation_id": pending["delegation_id"],
                     "current": pending["current"],
                     "read_current": pending["read_current"],
                     "completed": False,
                     "seen": set(),
                     "items": [],
                     "revision": (state["revision"] if state else 0) + 1,
-                    "source_registry": {},
                 }
                 self._rooms[room_id] = state
-            receipt_id = pending.get("receipt") or secrets.token_hex(16)
-            label = "Google-søgning, opsummeret af PodVoice"
-            try:
-                content = explanation_content(presentation, receipt_id, source_label=label)
-            except ValueError as error:
-                # Field and rule names only: never names, scores or text from the card.
-                family = presentation.get("family")
-                _LOG.info(
-                    "podview card stage=invalid room=%s family=%s field=%s rule=%s",
-                    room_id,
-                    family if family in FAMILIES else "other",
-                    getattr(error, "field", "unknown"),
-                    getattr(error, "rule", "unknown"),
-                )
-                fallback = key_points_fallback(presentation)
-                if fallback is None:
-                    raise
-                presentation = fallback
-                content = explanation_content(presentation, receipt_id, source_label=label)
+            else:
+                state.update(current=pending["current"], read_current=pending["read_current"])
             now = time.time()
             item = {
                 "schema": "podview.presentation.v1",
@@ -963,19 +1093,22 @@ class VisualReceiptOwner:
             )
             del state["items"][3:]
             pending["receipt"] = receipt_id
+            pending["building_until"] = 0.0
             state["revision"] += 1
             self._archive_display(room_id, state, item, replace_existing=replacing)
             self._notify(room_id)
             _LOG.info(
-                "podview card stage=publish room=%s family=%s archived=%s",
-                room_id,
+                "podview card stage=publish path=answer_summarizer family=%s room=%s "
+                "latency_ms=%d archived=%s",
                 presentation["family"],
+                room_id,
+                round((self._clock() - started) * 1000),
                 self.history_persistence_status(),
             )
         except asyncio.CancelledError:
             raise
         except (ValueError, TypeError, KeyError) as error:
-            _LOG.info("podview card stage=skip room=%s reason=%s", room_id, type(error).__name__)
+            self._card_over(room_id, pending, type(error).__name__)
 
     def configure_research_mode(self, policy: str = "") -> None:
         """Supervisor-only startup opt-in; empty default preserves exact26 scope.
@@ -1152,25 +1285,23 @@ class VisualReceiptOwner:
         try:
             if not current():
                 return False
-            if tool_name == "google_web_sogning":
-                self._queue_web_card(
+            self._note_card_source(
+                (
                     owner,
-                    (
-                        owner,
-                        session_id,
-                        session_epoch,
-                        turn_id,
-                        provider_generation,
-                        task_id,
-                        input_revision,
-                    ),
-                    room_id=room_id,
-                    delegation_id=delegation_id,
-                    result=result,
-                    question=question,
-                    current=current,
-                    read_current=read_current,
-                )
+                    session_id,
+                    session_epoch,
+                    turn_id,
+                    provider_generation,
+                    task_id,
+                    input_revision,
+                ),
+                room_id=room_id,
+                tool_name=tool_name,
+                result=result,
+                question=question,
+                current=current,
+                read_current=read_current,
+            )
             research = None
             if self.research_enabled and provider_generation is not None:
                 from .podview_research import extract
@@ -1191,26 +1322,7 @@ class VisualReceiptOwner:
                 _facts(tool_name, result, question) if research is None and action is None else None
             )
             if projected is None and research is None and action is None:
-                from .podview_presentation import remember_source
-
-                remembered = remember_source(
-                    self,
-                    owner,
-                    room_id=room_id,
-                    session_id=session_id,
-                    session_epoch=session_epoch,
-                    turn_id=turn_id,
-                    provider_generation=provider_generation,
-                    task_id=task_id,
-                    input_revision=input_revision,
-                    delegation_id=delegation_id,
-                    call_id=call_id,
-                    tool_name=tool_name,
-                    result=result,
-                    current=current,
-                    read_current=read_current,
-                )
-                return remembered
+                return False  # A web excerpt is the answer card's source, never a card itself.
             if research is not None:
                 summary, provenance = research["summary"], research["provenance"]
                 if research["family"] == "answer-timeline":
@@ -1268,9 +1380,6 @@ class VisualReceiptOwner:
             )
             state: dict = {
                 "delegation_id": delegation_id,
-                "source_registry": related.get("source_registry", {})
-                if related is not None
-                else {},
                 "selection_offered": related.get("selection_offered", False)
                 if related is not None
                 else False,
@@ -1279,9 +1388,6 @@ class VisualReceiptOwner:
                 "read_current": read_current,
                 "completed": False,
                 "seen": set(related.get("seen", set())) if related is not None else set(),
-                "presentation_responses": set(related.get("presentation_responses", set()))
-                if related is not None
-                else set(),
                 "items": [],
                 "revision": (previous["revision"] if previous else 0) + 1,
             }
@@ -1379,16 +1485,20 @@ class VisualReceiptOwner:
             and (self._selection is None or self._selection.done())
         ):
             item["displaySuggested"] = True
-            _LOG.info("podview card stage=publish room=%s family=weather", room_id)
+            _LOG.info("podview card stage=publish path=data room=%s family=weather", room_id)
         if action is not None:
-            _LOG.info("podview card stage=publish room=%s family=%s", room_id, provenance["kind"])
+            _LOG.info(
+                "podview card stage=publish path=data room=%s family=%s",
+                room_id,
+                provenance["kind"],
+            )
         state["items"].insert(0, row)
         self._archive_display(room_id, state, item)
         del state["items"][3:]
         state["revision"] += 1
         self._notify(room_id)
-        # Thin's accepted delegated tool results feed the normal final-answer
-        # presentation owner. An optional fact selector must not reserve that answer.
+        # A delegated answer gets its card from the answer card summarizer, made from the
+        # final answer. An optional fact selector must not reserve that answer.
         delegated_answer = (
             isinstance(delegation_id, str)
             and _text(delegation_id, 160)
@@ -1410,61 +1520,14 @@ class VisualReceiptOwner:
                 state["pending_row"] = row
                 state["pending_task"] = self._selection
                 state["pending_deadline"] = self._clock() + 5
-        if (
-            isinstance(delegation_id, str)
-            and _text(delegation_id, 160)
-            and task_id == "answer:" + delegation_id
-        ):
-            registry = state.setdefault("source_registry", {})
-            registry = {
-                call: record
-                for call, record in registry.items()
-                if self._clock() < record["deadline"]
-            }
-            if len(registry) < 32:
-                registry[call_id] = {
-                    "key": key,
-                    "delegation_id": delegation_id,
-                    "deadline": row["deadline"],
-                    "item": item,
-                    "weather": row.get("weather"),
-                    "selection_offered": bool(state.get("selection_offered")),
-                }
-            state["source_registry"] = registry
         return True
 
     def offer_completed_answer(self, owner: object, **binding) -> bool:
-        from .podview_presentation import offer_completed
-
-        accepted = offer_completed(self, owner, **binding)
-        if accepted:
-            room_id = binding["room_id"]
-            state = self._rooms[room_id]
-            row = state["items"][0]
-            item = row["item"]
-            self._archive_display(room_id, state, item)
-            self._notify(room_id)
-            # First display is already admitted. Optional simplification must not
-            # reserve/suppress the primary answer or become a voice dependency.
-            if (
-                self.selection_enabled
-                and item["family"] == "fact-card"
-                and item["provenance"].get("kind") == "owner_sources"
-                and len(item["content"].get("facts", [])) >= 2
-                and not state.get("enrichment_offered")
-                and (self._selection is None or self._selection.done())
-            ):
-                try:
-                    loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    return accepted
-                state["enrichment_offered"] = True
-                self._selection = loop.create_task(
-                    self._select(
-                        room_id, state, row, published=(state["revision"], copy.deepcopy(item))
-                    )
-                )
-        return accepted
+        """A delegation's final answer: the one moment an answer card is made, from that answer."""
+        try:
+            return self._start_answer_card(owner, **binding)
+        except Exception:
+            return False  # Optional display cannot change speech, tool completion or close.
 
     def revoke(self, room_id: str, owner: object, session_id: str, epoch: float) -> None:
         """Revoke this exact owner's reads synchronously, including sealed normal-close reads."""
@@ -1586,6 +1649,8 @@ class VisualReceiptOwner:
                     },
                 }
             }
+        if not pending_payload:
+            pending_payload = self._card_building(room_id, owner, state)
         return {
             **pending_payload,
             "schema": "podview.answers.v1",
@@ -1597,6 +1662,34 @@ class VisualReceiptOwner:
                 if state and state.get("completed") is True and items
                 else {}
             ),
+        }
+
+    def _card_building(self, room_id: str, owner: object | None, state: dict | None) -> dict:
+        """»Svarkort · bygges« while this question's answer card is on its way (one calm placeholder).
+
+        The pending turn is the turn the card will carry, so the placeholder gives way to the card
+        in the same push; when no card comes it simply ends.
+        """
+        pending = self._card_sources.get(room_id)
+        if self._closed or pending is None or self._clock() >= pending.get("building_until", 0.0):
+            return {}
+        key = pending["key"]
+        if owner is not None and key[0] is not owner:
+            return {}
+        try:
+            if not pending["current"]():
+                return {}
+        except Exception:
+            return {}
+        return {
+            "pending": {
+                "roomId": room_id,
+                "revision": state["revision"] if state else 0,
+                "sessionId": key[1],
+                "turnId": key[3],
+                "taskId": key[5],
+                "inputRevision": key[6],
+            }
         }
 
     def read_weather_brief(self, room_id: str, owner: object | None = None) -> dict | None:

@@ -560,13 +560,9 @@ class OpenAILiveSession:
             validators[name] = Draft202012Validator(schema, format_checker=FormatChecker())
             wire.append({**realtime_function_tool(declaration), "strict": False})
         self._validators = validators
-        from .podview_presentation import (
-            BACKEND_PRESENTATION_INSTRUCTIONS,
-            PRIMARY_PRESENTATION_INSTRUCTIONS,
-        )
-
-        instructions = self.instructions + PRIMARY_PRESENTATION_INSTRUCTIONS
-        backend_instructions = self.backend_instructions + BACKEND_PRESENTATION_INSTRUCTIONS
+        # The conversation models only answer; the answer card is the card summarizer's job.
+        instructions = self.instructions
+        backend_instructions = self.backend_instructions
         if confirmation is not None:
             instructions, backend_instructions = live_confirmation_instructions(
                 instructions, backend_instructions, confirmation, has_prior_text=bool(prior_text)

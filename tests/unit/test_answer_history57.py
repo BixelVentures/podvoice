@@ -118,48 +118,24 @@ async def test_existing_route_history_boundary_and_source_stays_expired():
         "concise",
         "comparison",
         "choices",
-        "chart",
         "steps",
         "checklist",
-        "fact-card",
         "answer-timeline",
         "simple-diagram",
         "sourced-image",
+        "sport-result",
+        "key-points",
     ],
 )
-def test_all10_final_typed_answers_keep_exact_content_after_owner_expiry(family, monkeypatch):
-    import json
-    import time
-    from datetime import datetime
-
-    from unit.test_podview_presentation import context, message
-    from unit.test_weather_result import weather_payload
+async def test_every_answer_card_family_keeps_exact_content_after_owner_expiry(family):
+    from unit.test_podview_presentation import presentation, publish
 
     from gatekeeper.podview_receipts import VisualReceiptOwner
 
     now = [0.0]
     sink = VisualReceiptOwner(clock=lambda: now[0])
     owner = object()
-    payload = message(family)
-    if family in {"fact-card", "chart"}:
-        weather = weather_payload()
-        stamp = datetime.fromisoformat(weather["data"]["result"]["retrieved_at"]).timestamp()
-        monkeypatch.setattr(time, "time", lambda: stamp)
-        args = context(owner)
-        args.pop("message")
-        args.pop("response_id")
-        args.pop("question_context")
-        assert sink.offer(**args, call_id="weather", tool_name="weather_forecast", result=weather)
-        payload["presentation"].update(
-            origin="owner_sources",
-            sourceCalls=["weather"],
-            content={
-                "facts" if family == "fact-card" else "items": [
-                    {"callId": "weather", "field": "temperature"}
-                ]
-            },
-        )
-    assert sink.offer_completed_answer(**context(owner, message=json.dumps(payload)))
+    assert await publish(sink, owner, presentation(family))
     row = sink.snapshot("kitchen", owner)["items"][0]
     now[0] = 121
     assert sink.source("kitchen", row["receiptId"], owner) is None

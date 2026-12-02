@@ -1,53 +1,81 @@
-"""Sport and fact cards from one parallel model call; never a transcript, never a delay."""
+"""One AI per job: the answer card is made only by the card model, from the spoken answer.
+
+The delegation's final answer (the text GPT-Live is about to speak) starts one card call in
+parallel with speech; the search results of that question are its sources. No provider calls
+here: a fake card model or an httpx mock transport stands in for gpt-6-luna.
+"""
 
 import asyncio
+import copy
+import json
 
+import httpx
 import pytest
 from unit.test_podview_presentation import context
 
-from gatekeeper.podview_enrichment import card_presentation
+from gatekeeper.podview_enrichment import (
+    MODEL,
+    AnswerCardSummarizer,
+    card_presentation,
+    ungrounded_field,
+)
 from gatekeeper.podview_receipts import VisualReceiptOwner
+from gatekeeper.provider_budget import ProviderBudgetCoordinator
 
-SPORT = {
-    "kind": "sport",
-    "title": "FC Barcelona mod Sevilla",
-    "summary": "Barcelona vandt 3-1 hjemme",
+QUESTION = "Hvordan gik Real Madrids kamp i går?"
+# Realistic Green case: the raw search result abbreviates the club ("REA", as on a live
+# score widget); the spoken answer names the club. The card must agree with the answer.
+SOURCE = "REA 2 - 1 GIR · LaLiga · Slut. Mål: Vinícius Jr. 23', Bellingham 77'; Miguel 64'."
+SPOKEN = (
+    "Real Madrid vandt 2-1 over Girona i La Liga i går. Vinícius Jr. scorede i 23. minut, "
+    "Miguel udlignede, og Bellingham afgjorde kampen i 77. minut."
+)
+CARD = {
+    "family": "sport-result",
+    "title": "Real Madrid mod Girona",
+    "summary": "Real Madrid vandt 2-1 hjemme",
     "match": {
-        "home": "FC Barcelona",
-        "away": "Sevilla",
-        "homeScore": 3,
+        "home": "Real Madrid",
+        "away": "Girona",
+        "homeScore": 2,
         "awayScore": 1,
-        "date": "11. november 2026",
+        "date": "I går",
         "competition": "La Liga",
     },
     "scorers": [
-        {"team": "home", "name": "Lewandowski", "minute": "12'"},
-        {"team": "away", "name": "Lukébakio", "minute": None},
+        {"team": "home", "name": "Vinícius Jr.", "minute": "23'"},
+        {"team": "away", "name": "Miguel", "minute": "64'"},
+        {"team": "home", "name": "Bellingham", "minute": "77'"},
     ],
     "points": [],
+    "columns": [],
+    "rows": [],
+    "items": [],
+    "steps": [],
+    "events": [],
+    "nodes": [],
+    "image": "none",
 }
+SPORT = card_presentation(CARD)
+
+
+def card(**changes):
+    return {**copy.deepcopy(CARD), **changes}
 
 
 class FakeSummarizer:
     available = True
 
-    def __init__(self, card):
-        self.card, self.calls = card, []
+    def __init__(self, presentation, delay=0.0):
+        self.presentation, self.delay, self.calls = presentation, delay, []
 
-    async def summarize(self, question, sources):
-        self.calls.append((question, sources))
-        await asyncio.sleep(0)
-        return card_presentation(self.card)
+    async def summarize(self, question, answer, sources):
+        self.calls.append((question, answer, list(sources)))
+        await asyncio.sleep(self.delay)
+        return copy.deepcopy(self.presentation)
 
 
-def search(
-    owner,
-    store,
-    call_id="search-1",
-    text="Barcelona slog Sevilla 3-1. Lewandowski scorede.",
-    question="Hvem vandt FC Barcelonas kamp i går?",
-    **changes,
-):
+def search(owner, store, call_id="search-1", text=SOURCE, question=QUESTION, tool=None, **changes):
     binding = context(owner, **changes)
     return store.offer(
         owner,
@@ -59,7 +87,7 @@ def search(
         task_id=binding["task_id"],
         input_revision=binding["input_revision"],
         call_id=call_id,
-        tool_name="google_web_sogning",
+        tool_name=tool or "google_web_sogning",
         result={"ok": True, "data": {"success": True, "result": {"output": text}}},
         current=lambda: True,
         read_current=lambda completed: True,
@@ -68,227 +96,335 @@ def search(
     )
 
 
+def answer(owner, store, text=SPOKEN, **changes):
+    """The delegation's final result exists: Thin offers it before Live speaks it."""
+    return store.offer_completed_answer(
+        **context(owner, message=text, question_context=QUESTION, **changes)
+    )
+
+
 async def settle(store):
     for task in list(store._card_tasks.values()):
-        await task
+        await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_search_result_gives_a_sport_card_in_parallel_and_in_history():
+def card_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "podview card" in r.getMessage()]
+
+
+async def test_club_code_on_the_sport_card_is_the_one_in_the_spoken_answer(caplog):
+    caplog.set_level("INFO", logger="podvoice.podview")
     owner, store = object(), VisualReceiptOwner()
     fake = FakeSummarizer(SPORT)
     store.configure_card_summarizer(fake)
     search(owner, store)
+    assert not fake.calls  # A search result alone never makes a card.
+    assert answer(owner, store)
     await settle(store)
+    question, spoken, sources = fake.calls[0]
+    assert (question, spoken, sources) == (QUESTION, SPOKEN, [SOURCE])
     item = store.snapshot("kitchen", owner)["items"][0]
-    assert item["family"] == "sport-result" and item["displaySuggested"] is True
-    assert item["content"]["match"]["homeScore"] == 3
-    assert [r["team"] for r in item["content"]["scorers"]] == ["home", "away"]
+    match = item["content"]["match"]
+    assert (match["home"], match["away"], match["homeScore"], match["awayScore"]) == (
+        "Real Madrid",
+        "Girona",
+        2,
+        1,
+    )
+    assert match["home"] in SPOKEN and "REA" not in json.dumps(item)
     assert item["content"]["sources"][0]["label"] == "Google-søgning, opsummeret af PodVoice"
-    assert store._history["kitchen"]["items"][0]["display"]["family"] == "sport-result"
-    question, sources = fake.calls[0]
-    assert question == "Hvem vandt FC Barcelonas kamp i går?"
-    assert "Lewandowski" in str(sources)
+    publish = [m for m in card_lines(caplog) if "stage=publish" in m]
+    assert len(publish) == 1
+    assert publish[0].startswith(
+        "podview card stage=publish path=answer_summarizer family=sport-result room=kitchen "
+        "latency_ms="
+    )
 
 
-async def test_several_searches_in_one_answer_give_one_card():
+async def test_a_card_that_copies_the_raw_club_code_against_the_answer_gives_no_card(caplog):
+    """The Green »REA« card: the raw result's code, not the club the user heard."""
+    caplog.set_level("INFO", logger="podvoice.podview")
     owner, store = object(), VisualReceiptOwner()
-    fake = FakeSummarizer(SPORT)
-    store.configure_card_summarizer(fake)
-    for n in range(4):
-        search(owner, store, call_id=f"search-{n}", text=f"Kilde {n}: Barcelona 3-1.")
+    wrong = card(match={**CARD["match"], "home": "REA", "away": "GIR"})
+    store.configure_card_summarizer(FakeSummarizer(card_presentation(wrong)))
+    search(owner, store)
+    answer(owner, store)
     await settle(store)
-    assert len(fake.calls) == 1 and len(fake.calls[0][1]) == 4
-    assert len(store.snapshot("kitchen", owner)["items"]) == 1
-    assert len(store._history["kitchen"]["items"]) == 1
+    assert store.snapshot("kitchen", owner)["items"] == [] and store._history == {}
+    lines = card_lines(caplog)
+    assert any("field=match.home rule=not_in_answer" in m for m in lines)
+    assert not any("stage=publish" in m for m in lines)
+    assert "REA" not in " ".join(lines) and "Real" not in " ".join(lines)
 
 
 @pytest.mark.parametrize(
-    "card",
+    "change",
     [
-        {**SPORT, "kind": "ingen"},
-        {**SPORT, "kind": "fakta", "points": []},
-        {**SPORT, "kind": "sport", "match": None},
+        {"match": {**CARD["match"], "homeScore": 3}},  # A score the answer never said.
+        {"summary": "Real Madrid vandt 4-1"},  # A number in neither answer nor sources.
+        {"match": {**CARD["match"], "away": "Barcelona"}},  # A team the answer never named.
     ],
 )
-async def test_no_honest_basis_means_no_card(card):
-    owner, store = object(), VisualReceiptOwner()
-    store.configure_card_summarizer(FakeSummarizer(card))
-    search(owner, store)
-    await settle(store)
-    assert store.snapshot("kitchen", owner)["items"] == []
-    assert store._history == {}
+def test_grounding_rejects_facts_not_in_the_answer_or_sources(change):
+    assert ungrounded_field(card_presentation(card(**change)), SPOKEN, [SOURCE]) is not None
 
 
-async def test_topic_card_is_a_heading_with_keywords_not_sentences():
+def test_grounding_admits_the_card_that_agrees_with_the_answer():
+    assert ungrounded_field(SPORT, SPOKEN, [SOURCE]) is None
+    spoken_words = "FC Barcelona slog Sevilla tre-en i går."
+    words = card(match={**CARD["match"], "home": "FC Barcelona", "away": "Sevilla", "homeScore": 3})
+    words["summary"], words["title"], words["scorers"] = "Barcelona vandt", "Kampen", []
+    assert ungrounded_field(card_presentation(words), spoken_words, []) is None
+
+
+NEWS_SPOKEN = (
+    "Folketinget vedtog i går finansloven for 2027 med 95 stemmer for. Den giver 2 milliarder "
+    "ekstra til ældreplejen og sænker afgiften på el."
+)
+NEWS = card(
+    family="key-points",
+    title="Finansloven 2027 vedtaget",
+    summary="Vedtaget med 95 stemmer",
+    match=None,
+    scorers=[],
+    points=["95 stemmer for", "2 mia. ekstra til ældreplejen", "Lavere elafgift"],
+)
+COMPARE_SPOKEN = (
+    "En varmepumpe koster omkring 100.000 kroner og bruger 3 gange mindre energi, mens et "
+    "oliefyr koster omkring 40.000 kroner, men har langt højere driftsudgifter."
+)
+COMPARE = card(
+    family="comparison",
+    title="Varmepumpe mod oliefyr",
+    summary="Varmepumpen er dyrere at købe, billigere i drift",
+    match=None,
+    scorers=[],
+    columns=["Pris", "Drift"],
+    rows=[
+        {"label": "Varmepumpe", "values": ["Ca. 100.000 kr.", "3 gange mindre energi"]},
+        {"label": "Oliefyr", "values": ["Ca. 40.000 kr.", "Højere driftsudgifter"]},
+    ],
+)
+
+
+@pytest.mark.parametrize(
+    "spoken,model_card,family",
+    [(NEWS_SPOKEN, NEWS, "key-points"), (COMPARE_SPOKEN, COMPARE, "comparison")],
+)
+async def test_news_and_comparison_answers_get_the_family_the_card_model_chose(
+    spoken, model_card, family
+):
     owner, store = object(), VisualReceiptOwner()
-    topic = {**SPORT, "kind": "emne", "title": "Månelandingen", "match": None, "points": ["1969"]}
-    store.configure_card_summarizer(FakeSummarizer(topic))
-    search(owner, store)
+    store.configure_card_summarizer(FakeSummarizer(card_presentation(model_card)))
+    search(owner, store, text=spoken)
+    answer(owner, store, text=spoken)
     await settle(store)
     item = store.snapshot("kitchen", owner)["items"][0]
-    assert item["family"] == "key-points" and item["title"] == "Månelandingen"
-    assert [p["text"] for p in item["content"]["points"]] == ["1969"]
+    assert item["family"] == family and item["displaySuggested"] is True
+    assert store._history["kitchen"]["items"][0]["display"]["family"] == family
+    if family == "comparison":
+        assert [c["label"] for c in item["content"]["columns"]] == ["Pris", "Drift"]
+        assert [r["label"] for r in item["content"]["items"]] == ["Varmepumpe", "Oliefyr"]
+    else:
+        assert item["content"]["points"][0]["text"] == "95 stemmer for"
 
 
-async def test_without_a_summarizer_a_search_shows_no_card():
+async def test_card_starts_with_the_final_answer_and_publishes_while_speech_runs():
+    """Building is visible from the search and the card replaces it in one push, no gap."""
+    owner, store = object(), VisualReceiptOwner()
+    release = asyncio.Event()
+
+    class Held(FakeSummarizer):
+        async def summarize(self, question, answer, sources):
+            self.calls.append((question, answer, list(sources)))
+            await release.wait()
+            return copy.deepcopy(self.presentation)
+
+    fake = Held(SPORT)
+    store.configure_card_summarizer(fake)
+    search(owner, store)
+    pending = store.snapshot("kitchen", owner)["pending"]
+    assert pending["sessionId"] == "session" and pending["turnId"] == "live:1:response-final"
+    answer(owner, store)
+    await asyncio.sleep(0)
+    assert fake.calls  # Started at once, without waiting for speech or a debounce.
+    assert store.snapshot("kitchen", owner)["pending"] == pending  # One calm placeholder.
+    release.set()
+    await settle(store)
+    snapshot = store.snapshot("kitchen", owner)
+    assert "pending" not in snapshot
+    assert snapshot["items"][0]["turnId"] == pending["turnId"]
+
+
+@pytest.mark.parametrize("result", [None, "raise", "slow"])
+async def test_failed_or_slow_card_model_gives_no_card_and_ends_the_placeholder(result):
+    owner, store = object(), VisualReceiptOwner()
+
+    class Broken(FakeSummarizer):
+        async def summarize(self, question, answer, sources):
+            if result == "raise":
+                raise ValueError("bad output")
+            if result == "slow":
+                await asyncio.sleep(10)
+            return None
+
+    store.configure_card_summarizer(Broken(None))
+    search(owner, store)
+    assert answer(owner, store)
+    if result == "slow":
+        await asyncio.sleep(0.05)
+        store.revoke("kitchen", owner, "session", 1)
+        store._card_tasks["kitchen"].cancel()
+    await settle(store)
+    snapshot = store.snapshot("kitchen", owner)
+    assert snapshot["items"] == [] and store._history == {}
+    if result != "slow":
+        assert "pending" not in snapshot
+
+
+async def test_spoken_answer_without_a_delegation_or_summarizer_gives_no_card():
     owner, store = object(), VisualReceiptOwner()
     search(owner, store)
-    assert store._card_tasks == {}
-    assert store.snapshot("kitchen", owner)["items"] == []
+    assert not answer(owner, store)  # No card model configured.
+    assert store._card_tasks == {} and store.snapshot("kitchen", owner)["items"] == []
 
 
-async def test_long_live_web_result_still_starts_the_card_call(caplog):
-    """Green 2.0.176: Live's own google_web_sogning result was long prose; it must still card."""
+@pytest.mark.parametrize("tool", ["weather_forecast", "podconnect_play", "HassTurnOn"])
+async def test_data_answers_keep_their_own_card_and_never_call_the_card_model(tool, caplog):
     caplog.set_level("INFO", logger="podvoice.podview")
     owner, store = object(), VisualReceiptOwner()
     fake = FakeSummarizer(SPORT)
     store.configure_card_summarizer(fake)
-    long_text = (
-        "FC Barcelona besejrede Sevilla med 3-1 på Estadi Olímpic Lluís Companys i går aftes, "
-        "hvor Robert Lewandowski scorede to gange og Pedri lavede den første assist. " * 12
-    )
-    search(owner, store, text=long_text)
+    search(owner, store, call_id="data", tool=tool)
+    assert not answer(owner, store, text="Det er gjort.")
     await settle(store)
-    assert fake.calls and len(fake.calls[0][1][0]["uddrag"]) <= 4000
-    assert store.snapshot("kitchen", owner)["items"][0]["family"] == "sport-result"
-    stages = [r.getMessage() for r in caplog.records if "podview card" in r.getMessage()]
-    assert any("stage=start" in m for m in stages) and any("stage=publish" in m for m in stages)
-
-
-async def test_missing_summarizer_is_logged_as_a_skip(caplog):
-    caplog.set_level("INFO", logger="podvoice.podview")
-    owner, store = object(), VisualReceiptOwner()
-    search(owner, store)
-    assert any("reason=no_summarizer" in r.getMessage() for r in caplog.records)
-
-
-# Green 2.0.182: the follow-up "hvem scorede" logged stage=skip reason=ValueError and
-# never reached the screen. Its card names the scorers but the model marks unknown
-# fields with empty strings. A follow-up is a new section on the same card: a new
-# history entry in the same conversation, which PodView threads under the first.
-FOLLOW_UP = {
-    **SPORT,
-    "title": "Målscorere: Barcelona mod Sevilla",
-    "summary": "Lewandowski scorede to gange",
-    "match": {
-        "home": "FC Barcelona",
-        "away": "Sevilla",
-        "homeScore": None,
-        "awayScore": None,
-        "date": "11. november 2026",
-        "competition": "",
-    },
-    "scorers": [
-        {"team": "home", "name": "Lewandowski", "minute": ""},
-        {"team": "home", "name": "Pedri", "minute": "67'"},
-    ],
-}
-
-
-async def ask_and_follow_up(store, owner, follow_up):
-    store.configure_card_summarizer(FakeSummarizer(SPORT))
-    search(owner, store)
-    await settle(store)
-    store.configure_card_summarizer(FakeSummarizer(follow_up))
-    search(
-        owner,
-        store,
-        call_id="search-2",
-        text="Lewandowski scorede to gange, Pedri én.",
-        question="Hvem scorede?",
-        turn_id="live:2:response-final",
-        input_revision=2,
-        response_id="response-follow-up",
-    )
-    await settle(store)
-    return store.history("kitchen", owner)["items"]
-
-
-async def test_follow_up_extends_the_same_card_as_a_new_sport_section():
-    owner, store = object(), VisualReceiptOwner()
-    history = await ask_and_follow_up(store, owner, FOLLOW_UP)
-    assert [item["family"] for item in history] == ["sport-result", "sport-result"]
-    assert {item["sessionId"] for item in history} == {"session"}
-    newest = history[0]["content"]
-    assert [row["name"] for row in newest["scorers"]] == ["Lewandowski", "Pedri"]
-    assert newest["match"]["competition"] is None and newest["scorers"][0]["minute"] is None
-    assert store.snapshot("kitchen", owner)["items"][0]["family"] == "sport-result"
-
-
-async def test_follow_up_that_fails_validation_still_adds_a_simple_section(caplog):
-    caplog.set_level("INFO", logger="podvoice.podview")
-    owner, store = object(), VisualReceiptOwner()
-    broken = {**FOLLOW_UP, "match": {**FOLLOW_UP["match"], "date": ""}}
-    history = await ask_and_follow_up(store, owner, broken)
-    assert [item["family"] for item in history] == ["key-points", "sport-result"]
-    assert {item["sessionId"] for item in history} == {"session"}
-    section = history[0]
-    assert section["title"] == "Målscorere: Barcelona mod Sevilla"
-    points = [p["text"] for p in section["content"]["points"]]
-    assert points == ["Lewandowski", "Pedri 67'", "Lewandowski scorede to gange"]
-    assert "Lewandowski scorede to gange, Pedri én." not in str(section)  # never the source text
-    assert store.snapshot("kitchen", owner)["items"][0]["family"] == "key-points"
-    stages = [r.getMessage() for r in caplog.records if "podview card" in r.getMessage()]
-    assert not any("stage=skip" in m for m in stages)
-
-
-async def test_validation_failure_log_names_field_and_rule_but_no_content(caplog):
-    caplog.set_level("INFO", logger="podvoice.podview")
-    owner, store = object(), VisualReceiptOwner()
-    broken = {**FOLLOW_UP, "match": {**FOLLOW_UP["match"], "date": ""}}
-    await ask_and_follow_up(store, owner, broken)
-    invalid = [r.getMessage() for r in caplog.records if "stage=invalid" in r.getMessage()]
-    assert invalid == [
-        "podview card stage=invalid room=kitchen family=sport-result field=match.date rule=empty"
-    ]
-    everything = " ".join(r.getMessage() for r in caplog.records)
-    for content in ("Barcelona", "Sevilla", "Lewandowski", "Pedri", "Målscorere", "67"):
-        assert content not in everything
-
-
-async def test_card_without_any_usable_field_is_still_skipped_without_content(caplog):
-    caplog.set_level("INFO", logger="podvoice.podview")
-    owner, store = object(), VisualReceiptOwner()
-    broken = {**FOLLOW_UP, "title": "<b>", "match": {**FOLLOW_UP["match"], "date": ""}}
-    history = await ask_and_follow_up(store, owner, broken)
-    assert [item["family"] for item in history] == ["sport-result"]
-    messages = [r.getMessage() for r in caplog.records if "podview card" in r.getMessage()]
-    assert any("field=match.date rule=empty" in m for m in messages)
-    assert any("stage=skip room=kitchen reason=InvalidPresentationField" in m for m in messages)
+    assert fake.calls == []
+    assert not any("path=answer_summarizer" in m for m in card_lines(caplog))
 
 
 async def test_one_question_answered_through_several_delegations_gives_one_updated_card():
-    """Green 13 Nov (fejl 7): "Italien-Frankrig" gave 4 searches, each in its own Live
-    delegation, and two near-identical cards. One question is one card, updated."""
+    """Green 13 Nov: one question, four searches in four delegations, is one card."""
     owner, store = object(), VisualReceiptOwner()
     fake = FakeSummarizer(SPORT)
     store.configure_card_summarizer(fake)
-    for n in range(4):
-        search(
-            owner,
-            store,
-            call_id=f"search-{n}",
-            text=f"Kilde {n}: Barcelona 3-1.",
+    for n in range(3):
+        ids = dict(
             turn_id=f"live:1:response-{n}",
             task_id=f"answer:delegation-{n}",
             delegation_id=f"delegation-{n}",
         )
-        await settle(store)  # Each search lands after the previous card was published.
+        search(owner, store, call_id=f"search-{n}", text=f"{SOURCE} Kilde {n}.", **ids)
+        answer(owner, store, response_id=f"response-{n}", **ids)
+        await settle(store)
     assert len(store.snapshot("kitchen", owner)["items"]) == 1
     assert len(store._history["kitchen"]["items"]) == 1
-    assert len(fake.calls[-1][1]) == 4  # The one card is updated from all four results.
-    # The next question gets its own card, newest first: cards follow the questions.
-    store.configure_card_summarizer(FakeSummarizer(FOLLOW_UP))
-    search(
-        owner,
-        store,
-        call_id="search-next",
-        question="Hvem scorede?",
-        turn_id="live:1:response-next",
-        task_id="answer:delegation-next",
-        delegation_id="delegation-next",
-        input_revision=2,
-    )
+    assert len(fake.calls[-1][2]) == 3  # The one card is remade from all three results.
+    # The next question gets its own card, newest first.
+    follow = card_presentation(card(title="Målscorere i Real Madrid mod Girona"))
+    store.configure_card_summarizer(FakeSummarizer(follow))
+    ids = dict(turn_id="live:1:next", task_id="answer:next", delegation_id="next", input_revision=2)
+    search(owner, store, call_id="search-next", **ids)
+    answer(owner, store, response_id="next", **ids)
     await settle(store)
     titles = [item["title"] for item in store.history("kitchen", owner)["items"]]
-    assert titles == [FOLLOW_UP["title"], SPORT["title"]]
+    assert titles == [follow["title"], SPORT["title"]]
+
+
+async def test_explanation_without_search_gets_a_card_from_the_answer_alone():
+    owner, store = object(), VisualReceiptOwner()
+    steps = card(
+        family="steps",
+        title="Skift en cykelslange",
+        summary="Fire trin",
+        match=None,
+        scorers=[],
+        steps=["Tag hjulet af", "Træk slangen ud", "Læg den nye i", "Pump op"],
+    )
+    fake = FakeSummarizer(card_presentation(steps))
+    store.configure_card_summarizer(fake)
+    answer(owner, store, text="Tag hjulet af, træk slangen ud, læg den nye i og pump op.")
+    await settle(store)
+    assert fake.calls[0][2] == []
+    item = store.snapshot("kitchen", owner)["items"][0]
+    assert item["family"] == "steps"
+    assert item["content"]["sources"][0]["label"] == "AI-forklaring fra PodVoice"
+
+
+def luna_reply(payload):
+    text = json.dumps(payload, ensure_ascii=False)
+    return {
+        "status": "completed",
+        "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": text}]},
+        ],
+    }
+
+
+async def test_luna_contract_sends_answer_and_sources_and_maps_the_chosen_family():
+    seen = []
+
+    def wire(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=luna_reply(CARD))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        summarizer = AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        result = await summarizer.summarize(QUESTION, SPOKEN, [SOURCE])
+    assert result == SPORT
+    body = seen[0]
+    assert body["model"] == MODEL == "gpt-6-luna" and body["store"] is False
+    payload = json.loads(body["input"][1]["content"])
+    assert payload == {
+        "spørgsmål": QUESTION,
+        "svar": SPOKEN,
+        "søgeresultater": [{"uddrag": SOURCE}],
+    }
+    schema = body["text"]["format"]["schema"]
+    assert set(schema["properties"]["family"]["enum"]) == {
+        "concise",
+        "comparison",
+        "choices",
+        "steps",
+        "checklist",
+        "sourced-image",
+        "answer-timeline",
+        "simple-diagram",
+        "sport-result",
+        "key-points",
+        "ingen",
+    }
+    assert "præcis som i svaret" in body["input"][0]["content"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(500),
+        httpx.Response(200, json=luna_reply({**CARD, "family": "ingen"})),
+        httpx.Response(200, json={"status": "incomplete", "output": []}),
+        httpx.Response(200, text="not json"),
+    ],
+)
+async def test_luna_failure_or_no_basis_is_no_card(reply):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: reply)) as client:
+        summarizer = AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        assert await summarizer.summarize(QUESTION, SPOKEN, [SOURCE]) is None
+
+
+async def test_luna_budget_lease_is_accounted_and_released():
+    budget = ProviderBudgetCoordinator()
+    leases = []
+    original = budget.release
+
+    def release(lease):
+        leases.append(lease)
+        original(lease)
+
+    budget.release = release
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=luna_reply(CARD)))
+    ) as client:
+        await AnswerCardSummarizer(client, "inert-key", budget=budget).summarize(
+            QUESTION, SPOKEN, [SOURCE]
+        )
+    assert len(leases) == 1 and leases[0] is not None
