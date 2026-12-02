@@ -144,7 +144,7 @@ export interface WallSettings {
   night_until?: string;
 }
 
-async function readWall(data: WallSettings, source: HaTransport) {
+async function readWall(data: WallSettings & {sync?: boolean}, source: HaTransport) {
   const result = await serviceResponse({domain: 'podvoice', service: 'wall', data: {...data}, returnResponse: true},
     wallSchema, source);
   if (!result.ok) throw new Error(result.reason || result.outcome);
@@ -173,6 +173,24 @@ export async function saveWall(client: QueryClient, data: WallSettings,
   } catch {
     return false;
   }
+}
+
+// The wall's brightness has one rule, in the integration (wall_screen.py async_reconcile): the level wanted now
+// (Natskærm's hours, the clock, the levels) is sent whenever it differs from the last one sent, again when the iPad's
+// sensor does not follow, and once more on a sync. The panel asks for that sync whenever the iPad may have dropped a
+// level on its own: the page loading, coming back to the foreground, HA reconnecting, Ro's night screen opening. At
+// most one ask per SYNC_MS from here (the integration sends the same level at most once a minute).
+export const SYNC_MS = 20_000;
+export const wallSync = {last: -Infinity};
+
+/** Asks the integration to send the wall the level it should have now (an older integration refuses: nothing). */
+export function syncWall(client: QueryClient, source: HaTransport = appTransport, now = Date.now()): boolean {
+  if (now - wallSync.last < SYNC_MS) return false;
+  wallSync.last = now;
+  void readWall({sync: true}, source).then(answer => {
+    client.setQueryData(wallKey, answer);
+  }, () => undefined);
+  return true;
 }
 
 /** The wall device: the integration's choice when it answered, else the old rule (findWallDevices). */

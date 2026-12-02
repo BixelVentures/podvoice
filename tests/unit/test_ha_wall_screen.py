@@ -136,10 +136,15 @@ class States:
 
 
 class Services:
-    def __init__(self, names: set[str]) -> None:
+    """notify as the Companion app takes it: the iPad sets the level and its kiosk brightness sensor reports it, unless
+    ``follows`` is off (the app was in the background, or asleep, when the command came)."""
+
+    def __init__(self, names: set[str], states: States | None = None) -> None:
         self.names = names
+        self.states = states
         self.sent: list[tuple[str, dict]] = []
         self.fail = False
+        self.follows = True
 
     def has_service(self, domain, service):
         return domain == "notify" and service in self.names
@@ -149,6 +154,9 @@ class Services:
         if self.fail:
             raise RuntimeError("app did not answer")
         self.sent.append((service, data))
+        slug = service.removeprefix("mobile_app_")
+        if self.follows and self.states is not None:
+            self.states.values[f"sensor.{slug}_kiosk_brightness"] = str(data["data"]["level"])
 
 
 class Store:
@@ -198,7 +206,9 @@ def green():
             "binary_sensor.mads_iphone_kiosk_mode": "off",
         }
     )
-    services = Services({"mobile_app_fam_ipad", "mobile_app_anna_iphone", "mobile_app_mads_iphone"})
+    services = Services(
+        {"mobile_app_fam_ipad", "mobile_app_anna_iphone", "mobile_app_mads_iphone"}, states
+    )
     return SimpleNamespace(
         states=states,
         services=services,
@@ -232,8 +242,8 @@ class Clock:
         self.at = datetime(2026, 11, day, hour, minute)
 
 
-async def _screen(hour: int):
-    hass, clock, store = green(), Clock(hour), Store()
+async def _screen(hour: int, minute: int = 0):
+    hass, clock, store = green(), Clock(hour, minute), Store()
     screen = wall_screen.WallScreen(hass, store, now=clock)
     await screen.async_load()
     screen.wall = wall_screen.wall_for_user(hass, "user-fam")
@@ -302,11 +312,11 @@ async def test_without_kiosk_nothing_is_sent_and_a_failed_send_is_tried_again():
     hass, clock, _, screen = await _screen(21)
     hass.states.values["binary_sensor.fam_ipad_kiosk_mode"] = "off"
     await screen.async_reconcile()
-    assert hass.services.sent == [] and screen.applied == "day"
+    assert hass.services.sent == [] and screen.sent is None
     hass.states.values["binary_sensor.fam_ipad_kiosk_mode"] = "on"
     hass.services.fail = True
     await screen.async_reconcile()
-    assert screen.applied == "day"
+    assert screen.sent is None
     hass.services.fail = False
     clock.set(21, 5)
     await screen.async_reconcile()
@@ -396,3 +406,104 @@ async def test_a_stored_bad_night_is_ignored():
         "07:00",
         10,
     )
+
+
+def _levels(hass) -> list[int]:
+    return [data["data"]["level"] for _, data in hass.services.sent]
+
+
+async def test_a_level_the_ipad_does_not_follow_is_sent_again_a_bounded_number_of_times():
+    hass, clock, _, screen = await _screen(20, 59)
+    hass.services.follows = (
+        False  # The Companion app is in the background at 21:00: the command is lost.
+    )
+    clock.set(21)
+    await screen.async_reconcile()
+    clock.set(21, 1)
+    await screen.async_reconcile()  # Within FOLLOW: not yet.
+    assert _levels(hass) == [10]
+    for minute in (3, 6, 9, 12, 15, 30, 45):
+        clock.set(21, minute)
+        await screen.async_reconcile()
+    # Sent again RESENDS times, FOLLOW apart, and then never again: no loop.
+    assert _levels(hass) == [10] * (1 + wall_screen.RESENDS)
+    # A level the iPad follows is confirmed and not sent again.
+    hass.services.follows = True
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "10"
+    clock.set(23)
+    await screen.async_reconcile()
+    assert len(hass.services.sent) == 1 + wall_screen.RESENDS and screen.sent["confirmed"]
+
+
+async def test_a_sync_sends_the_wanted_level_once_on_load_reconnect_and_restart():
+    hass, clock, store, screen = await _screen(22)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10] and screen.sent["confirmed"] is False
+    # The panel reloads at 23:00 (or comes back from the background, or reconnects): the night level once more.
+    clock.set(23)
+    await screen.async_update({"sync": True})
+    assert _levels(hass) == [10, 10]
+    # A second sync within SYNC_GAP (the night screen opening right after the load) sends nothing.
+    await screen.async_update({"sync": True})
+    assert _levels(hass) == [10, 10]
+    # Home Assistant restarts at 02:00: the stored state, then the start-up sync sends the night level again.
+    clock.set(2, day=27)
+    again = wall_screen.WallScreen(hass, store, now=clock)
+    await again.async_load()
+    await again.async_reconcile()
+    assert _levels(hass) == [10, 10]
+    await again.async_sync()
+    assert _levels(hass) == [10, 10, 10]
+    # By day a sync sends the day level (the wall's own 70 %).
+    clock.set(12, day=27)
+    await again.async_reconcile()
+    await again.async_sync()
+    assert _levels(hass) == [10, 10, 10, 70]
+
+
+async def test_an_older_store_without_a_sent_level_sends_the_night_level():
+    hass, clock, store = green(), Clock(23), Store()
+    store.data = {
+        "applied": "night",
+        "day_brightness": 60,
+        "wall": wall_screen.wall_for_user(green(), "user-fam"),
+    }
+    screen = wall_screen.WallScreen(hass, store, now=clock)
+    await screen.async_load()
+    await screen.async_reconcile()
+    # The old phase cache said »night« and nothing was ever sent again; now the level itself is the rule.
+    assert _levels(hass) == [10]
+
+
+async def test_the_morning_is_restored_when_kiosk_mode_comes_back_later():
+    hass, clock, _, screen = await _screen(21)
+    await screen.async_reconcile()
+    clock.set(7, day=27)
+    hass.states.values["binary_sensor.fam_ipad_kiosk_mode"] = "off"
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    hass.states.values["binary_sensor.fam_ipad_kiosk_mode"] = "on"
+    clock.set(7, 5, day=27)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 70]
+
+
+async def test_the_sliders_night_level_is_kept_until_the_morning_and_not_resent():
+    hass, clock, _, screen = await _screen(21)
+    await screen.async_reconcile()
+    clock.set(23)
+    # The panel sent 40 itself (the slider) and saves it: the night's own level, recorded as sent.
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "40"
+    await screen.async_update({"day_brightness": 40})
+    clock.set(23, 30)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10] and screen.wanted() == 40 and screen.day_brightness == 70
+    # The panel reloading keeps the slider's level for the night, not the night level.
+    await screen.async_update({"sync": True})
+    assert _levels(hass) == [10, 40]
+    # A new night level replaces it at once.
+    await screen.async_update({"night_brightness": 5})
+    assert _levels(hass) == [10, 40, 5]
+    clock.set(7, day=27)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 40, 5, 70] and screen.override is None

@@ -1,3 +1,13 @@
+## 2.1.103
+
+- PodView, natskærm: lysstyrken følger indstillingerne hver gang. Før blev niveauet regnet som sendt, så snart Home Assistant tog imod beskeden, også når iPad'en aldrig fik den, og så blev det aldrig sendt igen, heller ikke efter en genstart. Nu sendes det rigtige niveau ved sideindlæsning, genforbindelse, når siden kommer frem igen, og hver gang natskærmen åbner, og igen (højst to gange) hvis iPad'ens egen lysstyrke ikke følger med.
+- PodView, Ro: Lys-widgetten er væk fra Ro. Før første billede er kendt, står Ro på en rolig grå i stedet for sort; natskærmen er stadig helt sort.
+- PodView, Tesla: en låsning beder aldrig om ekstra bekræftelse. Oplåsning og bagagerum spørger kun, når den forrige kommando reelt ikke er bekræftet af bilen, og højst i 2 minutter. De gamle »uafklarede« rækker ryddes ved opdateringen.
+- PodView: når Home Assistant afviser noget, står den rigtige grund på kort dansk (fx »PodConnect kan ikke nå højttaleren lige nu«, »Bilen er ikke online«). »Udfald ukendt« kun når der slet ikke kom svar.
+- Svar: ét kort pr. spørgsmål, lavet af den lille model ud fra det svar, stemmen siger, og startet samtidig med talen. Den store model laver ikke længere kort. Kortet tjekkes mod svaret: står der et tal eller et hold, stemmen ikke sagde, kommer der intet kort (aldrig »REA« i stedet for Real Madrid). Vejr-, musik- og Hjem-kort er uændrede.
+- PodView, Svar: går altid tilbage 20 s efter sidste tryk, også når man selv har åbnet det.
+- PodView, Hjem: radio-widgetten viser alle stationer (»P1 P3 P4 P6 P8«) og nævner aldrig væggens eget rum (»Spiller«, »Stoppet«); spiller radioen i et andet rum, står det. Integrationen er PodVoice 0.1.90.
+
 ## 2.1.102
 
 - PodView, Tesla: toppen er én mental model. To knapper side om side viser hver sin tilstand og handling, »Døre · Låst · Lås op« og »Bagagerum · Lukket · Åbn«. Låseknappen er altid hovedknappen, bagagerummet altid den sekundære, og ingen knap skifter farve af tilstanden. Mens en kommando kører, står forløbet i knappen selv (»Vækker bilen… · Låser op…«, så ✓ »Bekræftet af bilen«), og intet andet i toppen bevæger sig. Linjen under titlen er kun opladning og rækkevidde (»Tilsluttet · lader ikke · 320 km«). Klima kommer før »Seneste hændelser«, har sin kontakt tilbage, og temperaturen har samme størrelse og bredde som »Afrim ruder«.

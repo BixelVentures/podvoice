@@ -11,12 +11,15 @@ zone; 21:00 and 07:00 by default, never the same), ``night_brightness`` (0 to 10
 ``day_brightness`` (the last level set with the slider). Asked by a user whose device is in kiosk mode, it also
 remembers that device as the wall the schedule dims.
 
-With Natskærm on, time listeners at the two hours (registered again whenever the hours change) dim the wall to the
-night level with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` and restore the day level when the night
-ends. A level set with the slider while the wall is dimmed lasts until morning and is not the day level; a new night
-level set during the night is sent at once. It is idempotent: the applied phase is stored, so a restart, the 5-minute
-check or a second listener never sends it twice, and a failed send is tried again at the next check. Without kiosk
-mode nothing is sent; only Ro's night screen changes (Rest.tsx).
+With Natskærm on, the wall's level follows one rule (``WallScreen.async_reconcile``): the wanted level is a pure
+function of the night's hours, the clock and the levels (the night level at night, or the level set with the slider
+this night; the day level by day). It is sent with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` whenever
+it differs from the last level sent, and once more on a sync (the panel loading, coming back to the foreground or
+reconnecting, Ro's night screen opening, Home Assistant starting). A sent level is confirmed by the iPad's kiosk
+brightness sensor; one the sensor does not follow within ``FOLLOW`` is sent again, at most ``RESENDS`` times, so it
+never loops. The time listeners at the two hours, the 5-minute check and a check ``FOLLOW`` after each send all run
+the same rule; a failed send is tried again at the next check. Without kiosk mode nothing is sent; only Ro's night
+screen changes (Rest.tsx).
 """
 
 from __future__ import annotations
@@ -49,6 +52,12 @@ STORE_KEY = "podvoice.wall_screen"
 NIGHT_BRIGHTNESS = 10
 NIGHT_FROM, NIGHT_UNTIL = "21:00", "07:00"
 CHECK = timedelta(minutes=5)
+# How long the iPad's sensor has to report a sent level before it is sent again, how many times, how close counts, and
+# how soon a sync may send the same level again.
+FOLLOW = timedelta(minutes=2)
+RESENDS = 2
+TOLERANCE = 2
+SYNC_GAP = timedelta(seconds=60)
 SEND_TIMEOUT_S = 20.0
 _KIOSK = re.compile(r"^sensor\.([a-z0-9_]+)_kiosk_brightness$")
 _TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
@@ -71,6 +80,17 @@ def is_night(now: datetime, start: str = NIGHT_FROM, end: str = NIGHT_UNTIL) -> 
     if first < last:
         return first <= minute < last
     return minute >= first or minute < last
+
+
+def _level(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100
+
+
+def _when(value: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
 
 
 def _device_info(hass: HomeAssistant, slug: str, device_id: str | None, source: str) -> dict:
@@ -161,7 +181,12 @@ class WallScreen:
         self.night_brightness = NIGHT_BRIGHTNESS
         self.day_brightness: int | None = None
         self.wall: dict | None = None
+        # The schedule's phase (»day«/»night«) the wall is in, and the level set with the slider this night.
         self.applied = "day"
+        self.override: int | None = None
+        # The last level sent: {"level", "at" (ISO time), "tries", "confirmed"}.
+        self.sent: dict | None = None
+        self._follow: Callable[[], None] | None = None
         self._saved: dict | None = None
         self._lock = asyncio.Lock()
         self._listeners: list[Callable[[], None]] = []
@@ -175,6 +200,8 @@ class WallScreen:
             "day_brightness": self.day_brightness,
             "wall": self.wall,
             "applied": self.applied,
+            "override": self.override,
+            "sent": dict(self.sent) if self.sent else None,
         }
 
     async def async_load(self) -> None:
@@ -195,6 +222,16 @@ class WallScreen:
                 self.night_brightness = night
             self.wall = data.get("wall") if isinstance(data.get("wall"), dict) else None
             self.applied = "night" if data.get("applied") == "night" else "day"
+            override = data.get("override")
+            self.override = override if _level(override) and self.applied == "night" else None
+            sent = data.get("sent")
+            if isinstance(sent, dict) and _level(sent.get("level")) and _when(sent.get("at")):
+                self.sent = {
+                    "level": sent["level"],
+                    "at": sent["at"],
+                    "tries": sent.get("tries") if isinstance(sent.get("tries"), int) else 1,
+                    "confirmed": sent.get("confirmed") is True,
+                }
 
     async def _async_save(self) -> None:
         data = self._data()
@@ -236,27 +273,65 @@ class WallScreen:
             return None
         return value if value is not None and 0 <= value <= 100 else None
 
-    async def async_reconcile(self, _now: Any = None) -> None:
-        """Bring the wall to the phase it should be in; nothing is sent when it is already there."""
+    def phase(self) -> str:
+        """»night« in Natskærm's hours (when it is on), else »day«."""
+        night = self.auto_dim and is_night(self._now(), self.night_from, self.night_until)
+        return "night" if night else "day"
+
+    def wanted(self) -> int | None:
+        """The level the wall should have now; None by day before any day level is known."""
+        if self.applied == "night":
+            return self.override if self.override is not None else self.night_brightness
+        return self.day_brightness
+
+    def _turn(self) -> None:
+        """Moves to the phase the clock is in: the night forgets the slider's night level, and keeps the wall's own
+        level as the day level when none was set."""
+        phase = self.phase()
+        if phase == self.applied:
+            return
+        self.applied, self.override = phase, None
+        if phase == "night" and self.day_brightness is None:
+            reading = self._reading()
+            if reading is not None and reading > self.night_brightness:
+                self.day_brightness = reading
+
+    def _need(self, level: int, now: datetime, sync: bool) -> bool:
+        sent = self.sent
+        if sent is None or sent["level"] != level:
+            return True
+        since = now - (_when(sent["at"]) or now)
+        if sync:
+            return since >= SYNC_GAP
+        reading = self._reading()
+        if reading is not None and abs(reading - level) <= TOLERANCE:
+            sent["confirmed"] = True
+        return not sent["confirmed"] and sent["tries"] <= RESENDS and since >= FOLLOW
+
+    async def async_reconcile(self, _now: Any = None, *, sync: bool = False) -> None:
+        """The one rule: send the wanted level when it differs from the last one sent, on a sync, or when the iPad's
+        sensor has not followed the last send in time (bounded by RESENDS)."""
         async with self._lock:
-            night = self.auto_dim and is_night(self._now(), self.night_from, self.night_until)
-            want = "night" if night else "day"
-            if want == self.applied:
-                return
-            if want == "night":
-                if not self.kiosk():
-                    return
-                if self.day_brightness is None:
-                    reading = self._reading()
-                    if reading is not None and reading > self.night_brightness:
-                        self.day_brightness = reading
-                if await self._send(self.night_brightness):
-                    self.applied = "night"
-            elif self.day_brightness is None or not self.kiosk():
-                self.applied = "day"  # Nothing to restore to (or no kiosk): the day simply begins.
-            elif await self._send(self.day_brightness):
-                self.applied = "day"
+            self._turn()
+            level = self.wanted()
+            if level is not None and self.kiosk():
+                now = self._now()
+                if self._need(level, now, sync) and await self._send(level):
+                    self.note_sent(level, now)
             await self._async_save()
+
+    async def async_sync(self, _now: Any = None) -> None:
+        await self.async_reconcile(sync=True)
+
+    def note_sent(self, level: int, now: datetime) -> None:
+        """Records a level the wall was sent (here or by the panel's slider), and checks on it after FOLLOW."""
+        sent = self.sent
+        again = sent is not None and sent["level"] == level and not sent["confirmed"]
+        tries = sent["tries"] + 1 if again and sent is not None else 1
+        self.sent = {"level": level, "at": now.isoformat(), "tries": tries, "confirmed": False}
+        if self._follow is not None:
+            self._follow()
+        self._follow = async_call_later(self.hass, FOLLOW.total_seconds() + 5, self.async_reconcile)
 
     def schedule(self) -> None:
         """Time listeners at the night's two hours; registered again whenever the hours change."""
@@ -273,9 +348,12 @@ class WallScreen:
         for remove in self._listeners:
             remove()
         self._listeners = []
+        if self._follow is not None:
+            self._follow()
+            self._follow = None
 
     async def async_update(self, data: dict) -> None:
-        """Takes the settings a call carries; the schedule follows new hours, a new night level is sent at night."""
+        """Takes the settings a call carries, then runs the rule (a sync when the call asks for one)."""
         start = data.get("night_from", self.night_from)
         end = data.get("night_until", self.night_until)
         if clock_time(start) is None or clock_time(end) is None or start == end:
@@ -284,7 +362,8 @@ class WallScreen:
             )
         hours = (start, end) != (self.night_from, self.night_until)
         night_level = data.get("night_brightness", self.night_brightness)
-        relevel = night_level != self.night_brightness
+        if night_level != self.night_brightness:
+            self.override = None  # A new night level is the night's level from now on.
         self.night_from, self.night_until, self.night_brightness = start, end, night_level
         if "auto_dim" in data:
             self.auto_dim = data["auto_dim"]
@@ -293,15 +372,17 @@ class WallScreen:
         await self._async_save()
         if hours:
             self.schedule()
-        if relevel and self.auto_dim and self.applied == "night" and self.kiosk():
-            async with self._lock:
-                await self._send(self.night_brightness)
+        await self.async_reconcile(sync=data.get("sync") is True)
 
     def remember_day_level(self, level: int) -> None:
-        """The slider's level is the day level 07:00 restores; one set while dimmed is for the night only."""
-        if self.auto_dim and self.applied == "night":
-            return
-        self.day_brightness = level
+        """The slider's level (the panel has sent it): the day level by day, the night's own level while dimmed."""
+        self._turn()
+        if self.applied == "night":
+            self.override = level
+        else:
+            self.day_brightness = level
+        if self.kiosk():
+            self.note_sent(level, self._now())
 
     def answer(self, device: dict | None) -> dict:
         kiosk = device is not None and _kiosk_on(self.hass, device)
@@ -327,7 +408,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     unsubscribe = [
         screen.cancel_schedule,
         async_track_time_interval(hass, screen.async_reconcile, CHECK, name="PodView wall dimming"),
-        async_call_later(hass, 30, screen.async_reconcile),
+        async_call_later(hass, 30, screen.async_sync),
     ]
     hass.data[DATA_KEY + "_unsub"] = unsubscribe
 
@@ -342,8 +423,6 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         elif screen.wall is None and device is not None and _kiosk_on(hass, device):
             screen.wall = device
         await screen.async_update(dict(call.data))
-        if {"auto_dim", "night_from", "night_until"} & set(call.data):
-            hass.async_create_task(screen.async_reconcile(), "PodView wall dimming")
         return screen.answer(device)
 
     hass.services.async_register(
@@ -357,6 +436,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
                 vol.Optional("night_brightness"): vol.All(int, vol.Range(min=0, max=100)),
                 vol.Optional("night_from"): vol.Match(_TIME.pattern),
                 vol.Optional("night_until"): vol.Match(_TIME.pattern),
+                vol.Optional("sync"): bool,
             }
         ),
         supports_response=SupportsResponse.ONLY,

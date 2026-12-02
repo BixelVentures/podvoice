@@ -4,6 +4,7 @@ vehicle_control.py), each rule ported from the add-on, against inert HA-shaped f
 import asyncio
 import importlib
 import sys
+import time
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -423,19 +424,139 @@ def test_confirmation_token_is_bound_to_user_action_and_arguments(car):
 
 
 def test_earlier_opposite_request_requires_an_acknowledged_override(car):
-    token = send(car, "unlock")["confirmation"]["token"]
-    send(car, "unlock", confirmation=token)
-    # Lock is normally direct; an unresolved unlock makes it a confirmed override.
-    result = send(car, "lock")
+    send(car, "lock")
+    # Unlock always asks; the lock the car has not reported yet makes it an override as well.
+    result = send(car, "unlock")
     confirmation = result["confirmation"]
     assert result["outcome"] == "confirmation_required"
     assert confirmation["requiresOverride"] is True
-    assert confirmation["priorUnresolved"]["access"] == ["unlocked"]
-    assert send(car, "lock", confirmation=confirmation["token"])["reason"] == (
+    assert confirmation["priorUnresolved"]["access"] == ["locked"]
+    assert send(car, "unlock", confirmation=confirmation["token"])["reason"] == (
         "acknowledgement_required"
     )
-    token = send(car, "lock")["confirmation"]["token"]
-    result = send(car, "lock", confirmation=token, acknowledge_prior_unresolved=True)
+    token = send(car, "unlock")["confirmation"]["token"]
+    result = send(car, "unlock", confirmation=token, acknowledge_prior_unresolved=True)
+    assert result["outcome"] == "accepted"
+
+
+def test_a_lock_never_asks_even_right_after_an_unresolved_unlock(car):
+    """The owner's ruling (2 Dec): Tesla »insanely easy«; locking is the securing direction."""
+    token = send(car, "unlock")["confirmation"]["token"]
+    assert send(car, "unlock", confirmation=token)["outcome"] == "accepted"
+    result = send(car, "lock")
+    assert result["outcome"] == "accepted"
+    assert car.hass.services.calls[-1] == ("lock", "lock", {"entity_id": "lock.model_y_lock"})
+
+
+class RiskClock:
+    """The risk rows' clock: real time (the car's report stamps are real), shifted by the test."""
+
+    def __init__(self):
+        self.offset = -10.0
+
+    def __call__(self):
+        return time.time() + self.offset
+
+
+@pytest.fixture
+def resolving(car):
+    clock = RiskClock()
+    car.commands.risk = vehicle.RiskStore(Store(), clock=clock)
+    car.risk_clock = clock
+    return car
+
+
+def car_reports(car):
+    """The car itself reports its vehicle_state now (Tesla Fleet's next poll)."""
+    data = (
+        car.hass.config_entries.async_entries("tesla_fleet")[0]
+        .runtime_data.vehicles[0]
+        .coordinator.data
+    )
+    data["vehicle_state_timestamp"] = time.time() * 1000
+
+
+def risk_of(car):
+    [found] = vehicle.discover(car.hass)
+    return run(
+        car.commands.risk.risk(vehicle.device_key("tesla", "car"), vehicle.reported_at(found))
+    )
+
+
+def test_green_2_dec_after_unlock_then_lock_and_the_cars_report_the_next_lock_and_unlock_ask_nothing_extra(
+    resolving,
+):
+    car = resolving
+    token = send(car, "unlock")["confirmation"]["token"]
+    assert send(car, "unlock", confirmation=token)["outcome"] == "accepted"
+    assert send(car, "lock")["outcome"] == "accepted"
+    assert risk_of(car)["unresolved"]["access"] == ["locked", "unlocked"]
+    car_reports(car)
+    assert risk_of(car)["unresolved"]["access"] == []
+    calls = len(car.hass.services.calls)
+    assert send(car, "lock")["outcome"] == "accepted"  # No dialog, sent at once.
+    assert len(car.hass.services.calls) == calls + 1
+    car_reports(car)
+    # Unlock asks its own confirmation, never an override for requests the car has reported.
+    assert send(car, "unlock")["confirmation"]["requiresOverride"] is False
+
+
+def test_a_trunk_command_after_the_cars_report_is_no_override(resolving):
+    car = resolving
+    token = send(car, "rearTrunkToggle", args={"direction": "open"})["confirmation"]["token"]
+    assert send(car, "rearTrunkToggle", args={"direction": "open"}, confirmation=token)[
+        "outcome"
+    ] == ("accepted")
+    # Not yet reported: the next trunk command is genuinely an override.
+    assert send(car, "rearTrunkToggle", args={"direction": "close"})["confirmation"][
+        "requiresOverride"
+    ]
+    car_reports(car)
+    assert not send(car, "rearTrunkToggle", args={"direction": "close"})["confirmation"][
+        "requiresOverride"
+    ]
+
+
+def test_an_unconfirmed_request_resolves_after_its_window(resolving):
+    car = resolving
+    send(car, "lock")
+    assert send(car, "unlock")["confirmation"]["requiresOverride"] is True
+    car.risk_clock.offset += vehicle.RESOLVE_SECONDS - 5
+    assert send(car, "unlock")["confirmation"]["requiresOverride"] is True
+    car.risk_clock.offset += 10
+    assert send(car, "unlock")["confirmation"]["requiresOverride"] is False
+    assert risk_of(car)["unresolved"]["access"] == []
+
+
+def test_green_rows_from_before_the_rule_never_ask_again():
+    """Green 2 Dec: access ["locked", "unlocked"] and a trunk actuation stayed unresolved forever."""
+    key = vehicle.device_key("tesla", "car")
+    store = Store(
+        {
+            key: {
+                "revision": 31,
+                "unresolved": {
+                    "access": ["locked", "unlocked"],
+                    "climate": ["on"],
+                    "trunk": ["actuate"],
+                },
+                "pending": None,
+            }
+        }
+    )
+    risk = run(vehicle.RiskStore(store).risk(key))
+    assert risk["unresolved"] == {"access": [], "climate": [], "trunk": []}
+
+
+def test_a_late_acknowledgement_is_accepted_when_the_car_reported_in_between(resolving):
+    car = resolving
+    send(car, "lock")
+    confirmation = send(car, "unlock")["confirmation"]
+    assert confirmation["requiresOverride"] is True
+    car_reports(car)
+    result = send(
+        car, "unlock", confirmation=confirmation["token"], acknowledge_prior_unresolved=True
+    )
     assert result["outcome"] == "accepted"
 
 

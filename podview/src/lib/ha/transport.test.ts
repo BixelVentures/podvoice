@@ -135,7 +135,7 @@ describe('HA transport', () => {
       expect(attempts).toBe(3);
       expect(pushed).toEqual([{ok: true}]);
       // The first failure only: a fallback read runs once.
-      expect(errors).toEqual(['not ready']);
+      expect(errors).toEqual(['Home Assistant afviste: not ready']);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(attempts).toBe(3);
       stop();
@@ -189,7 +189,8 @@ describe('HA transport', () => {
     expect(await callService({domain: 'light', service: 'turn_on', entityId: 'light.kokken_o'}, transport)).toMatchObject(
       {ok: true});
     expect(fake.calls.at(-1)).toMatchObject({domain: 'light', service: 'turn_on', entityId: 'light.kokken_o'});
-    expect(readFailure({code: 'not_found', message: 'x'})).toEqual({outcome: 'rejected', reason: 'x'});
-    expect(readFailure({code: 3})).toEqual({outcome: 'unknown', reason: ''});
+    expect(readFailure({code: 'not_found', message: 'x'})).toEqual(
+      {outcome: 'rejected', reason: 'Funktionen findes ikke i Home Assistant'});
+    expect(readFailure({code: 3})).toEqual({outcome: 'unknown', reason: 'timeout'});
   });
 });

@@ -20,7 +20,7 @@ import {
 import type {ShownNotice} from '../../ui';
 import {useLinkState} from '../link';
 import {useRoom} from '../room';
-import {NOT_SENT_TEXT, REJECTED_TEXT, UNKNOWN_TEXT} from '../ui';
+import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
 
 interface Snapshot {
   entityId: string;
@@ -64,7 +64,7 @@ function wishLine(wish: Wish | undefined): ShownNotice | null {
   const id = `${wish.key}:${String(wish.seq)}`;
   if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
   if (wish.phase === 'unknown') return {id, level: 'info', title: UNKNOWN_TEXT};
-  if (wish.phase === 'rejected') return {id, level: 'fejl', title: REJECTED_TEXT};
+  if (wish.phase === 'rejected') return {id, level: 'fejl', title: wishNotice(wish)};
   return null;
 }
 

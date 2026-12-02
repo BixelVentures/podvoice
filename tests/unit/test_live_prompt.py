@@ -164,11 +164,9 @@ def test_startup_primary_carries_official_delegation_token_in_all_branches():
             assert "allerede\nbekræftede oplysninger" in negative
             assert "rent modtaget-signal" in negative
             assert "ingen delegation eller svar" in negative
-            assert "må ikke udløse delegation alene for at tegne et svar" in negative
-            assert (
-                "Ingen ekstra værktøjer, opslag eller modelrunde"
-                in config["delegation"]["responses"]["instructions"]
-            )
+            # One AI per job: no card contract in either conversation model's instructions.
+            assert "presentation" not in config["instructions"]
+            assert "presentation" not in config["delegation"]["responses"]["instructions"]
 
 
 def test_custom_prompt_retained_with_explicit_security_and_live_ownership():

@@ -91,8 +91,9 @@ export const CROSSFADE_S = 1.2;
 /**
  * The photo carousel: one photo every 20 s with a 1.2-s crossfade, in carouselOrder; the next photo is fetched while
  * this one shows. A photo that cannot be loaded (offline) is skipped and the last one shown stays, with no error;
- * without any photo the dark ink shows. A new album (mergeAlbum) keeps the order; a new photo in it shows at once
- * (showNew), and the round goes on after it.
+ * before any photo is known (Ro opened by the moon key right after a reload) a calm warm grey (pv-ink-3) stands in,
+ * never the ink (owner, 2 Dec), and the photo fades in over it. A new album (mergeAlbum) keeps the order; a new
+ * photo in it shows at once (showNew), and the round goes on after it.
  *
  * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
  * beside it; let go past a quarter of the width or thrown, it pages on the navigation spring with the finger's
@@ -188,13 +189,13 @@ export function drawBackdrop(canvas: HTMLCanvasElement, photo: HTMLImageElement)
     blurBackdrop(pixels);
     context.putImageData(pixels, 0, 0);
   } catch {
-    // A photo the canvas may not read: the ink stays under it.
+    // A photo the canvas may not read: the stand-in stays under it.
   }
 }
 
 // What a photo looked like, for the photos Ro showed last (also over a reload, in localStorage): its tone (the mean of
 // its backdrop) and its blurred copy (the backdrop as a small JPEG). A slide whose photo is not decoded yet shows this
-// instead of the ink; the tone of the photo on screen stands in for a photo never seen.
+// instead of the grey stand-in; the tone of the photo on screen stands in for a photo never seen.
 interface Seen {
   tone: string;
   blur: string;
@@ -214,7 +215,7 @@ function seenPhotos(): Map<string, Seen> {
       }
     }
   } catch {
-    // Nothing kept (or not readable): the tone of the photo on screen, or the ink.
+    // Nothing kept (or not readable): the tone of the photo on screen, or the grey stand-in.
   }
   return seen;
 }
@@ -486,7 +487,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const portrait = (item: RestPhoto) => portraits.get(photoKey(item)) ?? item.portrait ?? false;
   const toneOf = (layerKey: string) => tones.get(layerKey) ?? seenTone(layerKey);
   // A photo never seen stands on the tone of the photo on screen, or (that one not decoded either, a fast flip) of
-  // the last photo that was: never the ink once Ro has shown a photo.
+  // the last photo that was; before any, the grey stand-in under the slides: never the ink.
   const shownTone = shownKey ? toneOf(shownKey) : undefined;
   const [lastTone, setLastTone] = useState(shownTone);
   if (shownTone && shownTone !== lastTone) setLastTone(shownTone);
@@ -552,7 +553,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     roles.current = {current: shownKey, leaving: leavingKey, next: nextKey, previous: previousKey, reduced};
     paint();
   });
-  // A new photo crossfades in over the one it follows (1.2 s), or over the ink; a page has none.
+  // A new photo crossfades in over the one it follows (1.2 s), or over the stand-in; a page has none.
   useLayoutEffect(() => {
     if (!entering) {
       fade.current = 1;
@@ -646,7 +647,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     };
   }, []);
   return (
-    <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink"
+    <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink-3"
       aria-hidden={!photo} data-photo={shownKey ?? undefined}>
       {/* A slide per photo: a portrait stands whole on a blurred, darkened copy of itself, and the two move and fade
           as one; until the photo is decoded, the copy (or a tone) stands in. */}

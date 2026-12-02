@@ -1,8 +1,8 @@
 // Fake HA services and entities for Robot and Bil (installed by createFakeHass): a Roborock-like vacuum and a Tesla
 // Fleet car, and the PodVoice integration's podvoice.robot_* / podvoice.vehicle_* services with the same rules as
 // custom_components/podvoice/robot_control.py and vehicle_control.py (transport table, lock and the climate controls
-// but climate on direct, a confirmation token for unlock, the trunk and climate on, overrides for earlier unresolved
-// access or trunk requests).
+// but climate on direct, a confirmation token for unlock, the trunk and climate on, overrides for earlier access or
+// trunk requests the car has not reported yet (within two minutes); a lock never asks).
 // The HA entity shows the effect a little later, unless the fake is silent.
 import type {FakeHass} from '../ha-fixture';
 import {entity} from '../ha-fixture';
@@ -80,6 +80,8 @@ export interface RobotVehicleFake {
   vehicleOutcome: null | {outcome: 'rejected' | 'unknown' | 'accepted'; reason?: string; vehicleError?: string;
     alreadyAsWished?: boolean};
   unresolved: Record<string, string[]>;
+  // When each family's last send was settled (vehicle_control's since): the car's next report resolves it.
+  since: Record<string, number>;
   offers: Map<string, Offer>;
   // When the car itself last reported (vehicle_control.read's reportedAt). null: the fake car reports every change HA
   // shows; a number (seconds): HA's changes are Tesla Fleet's optimistic writes and the car last reported then.
@@ -157,6 +159,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     vehicleOutcome: null,
     carReportedAt: null,
     unresolved: {access: [], climate: []},
+    since: {},
     offers: new Map(),
     secondRobot: false,
     secondCar: false,
@@ -573,7 +576,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
                 || current(CHARGE)?.state === 'charging' ? 'online' : 'asleep', since: null},
             temperatureRange: {min: 15, max: 28, step: 0.5},
             reportedAt: reportedAt(),
-            risk: {revision: 0, unresolved: state.unresolved, pending: false},
+            risk: {revision: 0, unresolved: resolved(), pending: false},
           },
         ],
       },
@@ -590,9 +593,19 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     return {response: {status: 'observed', items: items.slice(0, limit), more: items.length > limit}};
   });
 
+  // vehicle_control._resolved: a family the car has reported since its send, or older than RESOLVE_SECONDS, is clear.
+  const resolved = (): Record<string, string[]> => {
+    const reports: Record<string, number> = reportedAt();
+    return Object.fromEntries(Object.entries(state.unresolved).map(([family, values]) => {
+      const sent = state.since[family];
+      const report = reports[family === 'access' || family === 'trunk' ? 'vehicle_state' : 'climate_state'] ?? 0;
+      return [family, sent !== undefined && now() <= sent + 120 && !(report > sent) ? values : []];
+    }));
+  };
   const remember = (family: string, desired: string) => {
-    const known = new Set([...(state.unresolved[family] ?? []), desired]);
+    const known = new Set([...(resolved()[family] ?? []), desired]);
     state.unresolved = {...state.unresolved, [family]: [...known].sort()};
+    state.since = {...state.since, [family]: now()};
   };
   const execute = (action: string, args: Record<string, unknown>, effects: [string, string][]) => {
     const answer = {retryAllowed: false, physicalResultVerified: false};
@@ -642,11 +655,12 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     if (action.endsWith('SeatHeat') && desired !== 'off') effects.push(['climate', 'on']);
     if (action === 'defrostOn') effects.push(['climate', 'on']);
     if (action === 'defrostOff') effects.push(['climate', 'on'], ['climate', 'off']);
+    const unresolved = resolved();
     const override = effects.some(
       ([name, value]) =>
-        (name === 'access' || name === 'trunk') &&
-        ((state.unresolved[name] ?? []).some(item => item !== value) || (name === 'trunk' &&
-          !!state.unresolved[name]?.length)),
+        (name === 'trunk' || (name === 'access' && value !== 'locked')) &&
+        ((unresolved[name] ?? []).some(item => item !== value) || (name === 'trunk' &&
+          !!unresolved[name]?.length)),
     );
     if (!['unlock', 'rearTrunkToggle', 'climateOn'].includes(action) && !override) return execute(action, args, effects);
     serial += 1;
@@ -667,7 +681,7 @@ export function installRobotVehicleFake(fake: FakeHass): void {
           effects,
           requiresConfirmation: true,
           nativeWakePossible: true,
-          priorUnresolved: state.unresolved,
+          priorUnresolved: unresolved,
           riskRevision: 0,
           requiresOverride: override,
         },

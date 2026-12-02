@@ -15,6 +15,7 @@ import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
+import {reasonText} from './errors';
 import type {CallOutcome, ServiceCall} from './transport';
 import {callService, haKeys, serviceResponse} from './transport';
 
@@ -155,7 +156,7 @@ export async function bridgeCall(call: ServiceCall & {returnResponse: true}, sou
   if (!result.ok) return result;
   const {outcome, reason = ''} = result.value;
   if (outcome === 'accepted') return {ok: true, response: result.value};
-  return {ok: false, outcome, reason};
+  return {ok: false, outcome, reason: reasonText(reason)};
 }
 
 // ---- Commands ---------------------------------------------------------------------------------------------------
@@ -274,6 +275,8 @@ export interface StartFailure {
   source: string;
   sent: boolean;
   seq: number;
+  // HA's reason for refusing it, in short Danish ('' when it gave none or the outcome is unknown).
+  reason: string;
 }
 
 interface Speakers {
@@ -349,7 +352,8 @@ function watchStarts(store: CommandStore) {
       const entity = store.source.read(pending.to);
       const name = typeof entity?.attributes.friendly_name === 'string' && entity.attributes.friendly_name
         ? entity.attributes.friendly_name : pending.to;
-      const failed: StartFailure = {to: pending.to, name, source: pending.source, sent, seq: pending.seq};
+      const reason = wish.phase === 'rejected' && wish.reason !== 'rejected' ? wish.reason : '';
+      const failed: StartFailure = {to: pending.to, name, source: pending.source, sent, seq: pending.seq, reason};
       useSpeakers.setState(current => ({
         pending: null,
         failed,

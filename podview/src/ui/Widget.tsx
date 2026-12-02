@@ -147,6 +147,9 @@ export interface WidgetProps<K extends WidgetKind = WidgetKind> {
   /** The most lines the primary line may take: 3 lets it wrap (Musik's AI pick, titles up to 48 characters) at 16/20
    *  in the space the context line leaves (it is left out). Never an ellipsis. */
   primLines?: 1 | 3;
+  /** Opt-in (only Radio uses it): 2 lets the context line wrap to a second line, balanced, so a list such as the
+   *  station marks »P1 P3 P4 P6 P8« or a long speaker name stands whole. The default stays one line. */
+  ctxLines?: 1 | 2;
   /** K-Fresh's words for data over 30 minutes old (»Opdateret 15.48«): a badge in the head, never inline text. */
   fresh?: string | null;
   /** A direct action beside the primary line (Robot's »Pause«/»Fortsæt«): its own press, never the widget's. */
@@ -215,7 +218,7 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
 
 export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const {kind, state, tone = 'farve', more = 0, prim, ctx = '', alert, big, hours, level = 0, steps, opens, id,
-    description, onPress, className, action, fresh, primLines = 1} = props;
+    description, onPress, className, action, fresh, primLines = 1, ctxLines = 1} = props;
   const wrap = primLines === 3;
   const meta = KIND[kind];
   const look = widgetLook(kind, state);
@@ -285,8 +288,11 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
               </span>
             </span>
           ) : (
-            <span className={cx('mt-1 h-5 truncate text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
-              data-widget-ctx="" hidden={wrap}>
+            <span className={ctxLines === 2
+              ? cx('mt-1 line-clamp-2 max-h-10 text-[15px] leading-5 text-balance break-words',
+                look.ctx ?? 'text-pv-ink-3')
+              : cx('mt-1 h-5 truncate text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
+              data-widget-ctx={ctxLines === 2 ? 'wrap' : ''} hidden={wrap}>
               {alert ? (
                 <i className={cx('mr-1.5 inline-block size-2 rounded-full align-[1px]',
                   alert === 'error' ? 'bg-pv-danger' : 'bg-pv-alert')} />

@@ -1,6 +1,6 @@
 """Svar keeps every answer card the family saw, also after an add-on restart (owner report 30 Nov)."""
 
-from unit.test_answer_card_summarizer import SPORT, FakeSummarizer, search, settle
+from unit.test_answer_card_summarizer import SPORT, FakeSummarizer, answer, search, settle
 
 from gatekeeper.history import History
 from gatekeeper.podview_receipts import VisualReceiptOwner
@@ -12,21 +12,16 @@ async def test_a_later_search_for_the_same_question_keeps_saving_cards(tmp_path)
     store.bind_history(History(path))
     store.configure_card_summarizer(FakeSummarizer(SPORT))
     # Live answers one question with two delegations (Green 13 Nov): each its own turn and task.
-    search(owner, store, call_id="a", turn_id="live:1:r1", task_id="answer:d1", delegation_id="d1")
-    await settle(store)
-    search(owner, store, call_id="b", turn_id="live:1:r2", task_id="answer:d2", delegation_id="d2")
-    await settle(store)
+    for call_id, n in (("a", "1"), ("b", "2")):
+        ids = dict(turn_id=f"live:1:r{n}", task_id=f"answer:d{n}", delegation_id=f"d{n}")
+        search(owner, store, call_id=call_id, **ids)
+        answer(owner, store, response_id=f"r{n}", **ids)
+        await settle(store)
     assert store.history_persistence_status() == "saved"
     # The next question in the same session is still saved, and both survive a restart.
-    search(
-        owner,
-        store,
-        call_id="c",
-        turn_id="live:1:r3",
-        task_id="answer:d3",
-        delegation_id="d3",
-        input_revision=2,
-    )
+    ids = dict(turn_id="live:1:r3", task_id="answer:d3", delegation_id="d3", input_revision=2)
+    search(owner, store, call_id="c", **ids)
+    answer(owner, store, response_id="r3", **ids)
     await settle(store)
     restarted = VisualReceiptOwner()
     restarted.bind_history(History(path))

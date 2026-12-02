@@ -12,7 +12,7 @@ import {useEntity, useLink} from '../../lib/ha/transport';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {Button, MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from '../../ui';
 import {useNav} from '../nav';
-import {UNKNOWN_TEXT} from '../ui';
+import {refusalReason, UNKNOWN_TEXT} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
 
 // The row last chosen per player (K6: the same song twice in the queue: the list moves at the chosen occurrence):
@@ -129,7 +129,8 @@ export function Queue({entityId}: {entityId: string}) {
   const failing = reason === QUEUE_FAILED_TEXT;
   // The row a tap did not play says so itself (and the music goes on as it was).
   const failedRow = wish && (wish.phase === 'rejected' || wish.phase === 'unknown' || wish.phase === 'not_sent')
-    ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT : 'Kunne ikke afspilles'} : null;
+    ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT
+      : ['Kunne ikke afspilles', refusalReason(wish)].filter(Boolean).join(' · ')} : null;
   const pending = transient && data?.status === 'pending';
   // The heading's line says only why the rows are missing or late (owner, 30 Nov: no »21 numre · Køkkenalrum«).
   const meta = reason || (pending ? QUEUE_PENDING_TEXT : '') || (later ? QUEUE_LATER_TEXT : '');

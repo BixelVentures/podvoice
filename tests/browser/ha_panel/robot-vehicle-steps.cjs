@@ -131,14 +131,8 @@ async function vehicleSteps(page, {sleep, assert}) {
   assert.equal(lock.length, 1, 'one press, one lock');
   assert.equal(lock[0].action, 'lock');
   assert.equal(lock[0].confirmation, undefined, 'the page itself asks nothing before a lock');
-  // The unlock just before is still unresolved, so the integration itself asks for the override (its rule).
-  const ask = panel.getByRole('alertdialog', {name: 'Lås bilen?'});
-  const lockedNow = () => page.evaluate(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
-  for (let i = 0; i < 100 && !(await ask.count()) && !(await lockedNow()); i++) await sleep(50);
-  if (await ask.count()) {
-    await ask.getByText('En tidligere anmodning er endnu ikke bekræftet af bilen.').waitFor();
-    await ask.getByRole('button', {name: 'Lås bilen'}).tap();
-  }
+  // A lock never asks (the owner's rule, 2 Dec), not even after an earlier unlock: no dialog at all.
+  assert.equal(await panel.getByRole('alertdialog').count(), 0, 'a lock never asks');
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
   // The key itself carries it until the car confirms (no notice in the hero).
   await frame.waitForFunction(() => /^Døre: (Låser…\. Venter på bilen|Låst\. Bekræftet af bilen)/

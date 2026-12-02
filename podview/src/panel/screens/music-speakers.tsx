@@ -75,7 +75,8 @@ export function useNotReady(): ReadonlySet<string> {
 export function useStartFailure(source?: string): string {
   const failed = useSpeakers(state => state.failed);
   if (!failed || (source !== undefined && failed.source !== source)) return '';
-  return failed.sent ? `Kunne ikke starte på ${failed.name}` : NOT_SENT_TEXT;
+  if (!failed.sent) return NOT_SENT_TEXT;
+  return [`Kunne ikke starte på ${failed.name}`, failed.reason].filter(Boolean).join(' · ');
 }
 
 export function StartFailed({source, className}: {source?: string; className?: string}) {
