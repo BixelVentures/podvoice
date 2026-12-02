@@ -660,7 +660,9 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await frame.evaluate(()=>{const run={mounted:[],down:null};window.pageRun=run;
   addEventListener('pointerdown',()=>{run.down=performance.now();},{capture:true,once:true});
   run.observer=new MutationObserver(list=>{for(const change of list)for(const node of change.addedNodes)
-   if(/^(IMG|CANVAS)$/.test(node.nodeName))run.mounted.push([performance.now(),node.nodeName]);});
+   // A photo comes as a slide (its <img> and backdrop <canvas> inside).
+   for(const added of [node,...(node.querySelectorAll?.('img,canvas')??[])])
+    if(/^(IMG|CANVAS)$/.test(added.nodeName))run.mounted.push([performance.now(),added.nodeName]);});
   run.observer.observe(document.querySelector('[data-photo]'),{subtree:true,childList:true});});
  await startSampling(frame);
  await page.mouse.move(900,420);await page.mouse.down();
