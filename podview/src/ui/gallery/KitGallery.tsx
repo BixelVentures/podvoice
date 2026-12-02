@@ -349,8 +349,8 @@ export function KitGallery() {
       </section>
       <section aria-label="Timer" className="flex w-[736px] flex-col gap-4">
         {([['koerer', '8:42', 87, 'Timer · 10 min', 'Tæller ned', 'Færdig kl. 14.39'],
-          ['pause', '4:10', 42, 'Timer på pause', 'På pause', 'Ringen står stille, til du fortsætter.'],
-          ['faerdig', '0:00', 100, 'Timeren ringede 14.30', 'Tiden er gået', 'Alarmen ringer, til du stopper den.'],
+          ['pause', '4:10', 42, 'Timer · 10 min', 'På pause', 'Ringen står stille, til I fortsætter.'],
+          ['faerdig', '0:00', 100, 'Timer · 10 min', 'Tiden er gået', 'Timeren ringede 14.30'],
         ] as const).map(([tone, time, progress, kicker, title, sub]) => (
           <div key={tone} data-gallery={`timer-face-${tone}`}>
             <TimerFace tone={tone} time={time} total="af 10:00" progress={progress} kicker={kicker} title={title}

@@ -1,8 +1,8 @@
 // A-Vejr's pieces (design canvas »PodView Retninger«, A-Vejr and Vejr-Ukendt): the full-colour hero (one fixed
 // height, 555 in every state: the place and the freshness chip, the 150-px temperature, the condition line,
 // »Højst · Lavest«, the advice in a fixed two-line slot under it (»AI« after its last word; the compact notice takes
-// the same slot when Home Assistant is away), and the hourly row with rain and wind that runs on under a fade at the
-// right edge), the »De næste dage« card with range bars, and the weather-type dot art behind the hero. Presentational:
+// the same slot when Home Assistant is away), and the hourly row with rain and wind, five whole hours at a time,
+// that scrolls hour by hour), the »De næste dage« card with range bars, and the weather-type dot art behind the hero. Presentational:
 // the screen gives the words, the kit gives the look. Nothing moves on first paint; the advice fades in over 240 ms
 // when it arrives; the art's ambient motion stills with reduced motion or while the screen waits out of sight.
 import {motion, useReducedMotion} from 'motion/react';
@@ -221,14 +221,15 @@ export function WeatherHero(props: WeatherHeroProps) {
           axis="x"
           snap
           bare
+          fade={false}
           role="list"
           tabIndex={0}
           aria-label={hoursLabel}
-          // It runs on to the hero's right edge, under the kit's edge fade, and snaps hour by hour.
-          frameClassName="relative -mr-8 mt-auto"
+          // Five whole hours fill the hero's content width (each a fifth of it) and it snaps hour by hour, so an
+          // hour is never cut, and nothing of the next one shows under a fade (owner, 30 Nov: »21.« was cut).
           className={cx(
-            'relative grid auto-cols-[156px] grid-flow-col',
-            'border-t border-pv-ink/10 pt-5 pr-8 pb-7',
+            'relative mt-auto grid auto-cols-[20%] grid-flow-col',
+            'border-t border-pv-ink/10 pt-5 pb-7',
             unknown && 'opacity-30',
           )}
         >

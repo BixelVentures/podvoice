@@ -26,11 +26,12 @@ import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useProgress} from '../../lib/motion/value';
 import {TRANSITION} from '../../lib/motion/tokens';
 import type {Timer, TimerAccess, TimerEvent} from '../../screens/timer/model';
-import {adjustAllowed, cancelAllowed, cardActions, cardContent, clockTime, pageModel, recentChoices,
+import {adjustAllowed, cancelAllowed, cardActions, cardContent, pageModel, recentChoices, runningLabel,
   timerPresentation} from '../../screens/timer/presentation';
 import {adjustTimerDuration, timerDurationLabel, timerTime} from '../../screens/timer/timer-model';
 import {Button, RecentTimers, SectionLabel, TimerDraft, TimerFace} from '../../ui';
 import type {WidgetState} from '../../ui';
+import {useScreenTitle} from '../titles';
 import {LastKnown, Notice, wishNotice} from '../ui';
 
 const PRESETS = [3, 5, 10, 15];
@@ -112,7 +113,8 @@ export function doneAt(timer: Timer, now: number): number {
 const DRAFT_SECONDS = 300;
 
 // One timer's face (A-Timer, Timer-pause, Timer-faerdig): ±1 min and Annuller while it runs, Annuller while it is
-// paused (the bridge has no resume: DECISIONS »no invented pause«), Stop alarm and »Start igen · 10 min« when done.
+// paused (the bridge has no resume: DECISIONS »no invented pause«). Done, the one key that ends it is »Stop alarm«
+// while it rings (»Færdig« once nothing does), never a second Annuller, with »Start igen · 10 min« beside it.
 function TimerPanel({timer, access, onCommand, now, ref}: {
   timer: Timer;
   access: TimerAccess;
@@ -134,9 +136,6 @@ function TimerPanel({timer, access, onCommand, now, ref}: {
   const duration = Number.isInteger(timer.duration) && (timer.duration ?? 0) > 0 ? timer.duration ?? 0 : null;
   const restart = done && duration !== null && !timer.stale;
   const tone = done ? 'faerdig' : timer.status === 'paused' ? 'pause' : 'koerer';
-  // Lærred »Timer-faerdig«: the kicker is »Timeren ringede 14.30« once the device rang.
-  const kicker = done && alerted && content.ringing ? `Timeren ringede ${clockTime(completion?.at ?? now)}`
-    : content.kicker;
   return (
     <TimerFace
       ref={mergeRefs(panel, ref)}
@@ -144,7 +143,7 @@ function TimerPanel({timer, access, onCommand, now, ref}: {
       time={content.time}
       total={content.total}
       progress={content.progressKnown === 'true' || done ? progress : null}
-      kicker={kicker}
+      kicker={content.kicker}
       title={content.stateLabel}
       sub={content.state}
       long={content.long === 'true'}
@@ -254,6 +253,8 @@ export function TimersScreen() {
   const recent = recentChoices(status?.ok ? status.recent : []);
   const startAccess = accessFor('start');
   const page = pageModel({current, seconds: draft, access: startAccess, recent});
+  // The screen's title follows the wall's timer: »Aktuel timer«, »Timer på pause«, »Afsluttet timer«; »Timer« without.
+  useScreenTitle('timers', current ? runningLabel(current) : null);
   const form = useRef<HTMLFormElement>(null);
   const unavailable = !endpoints.length
     ? 'Timere kræver en PodVoice-højttaler (Voice PE eller Talk).'

@@ -78,7 +78,7 @@ describe('Timer alarm on the panel', () => {
 
   it('covers the panel when the bridge reports a finished timer, without the add-on', async () => {
     mount();
-    const alarm = await screen.findByRole('alertdialog', {name: 'Timeren er færdig'});
+    const alarm = await screen.findByRole('alertdialog', {name: 'Tiden er gået'});
     expect(alarm.id).toBe('timer-alert');
     expect(alarm.querySelector('#timer-alert-kicker')?.textContent).toBe('Timer');
     expect(within(alarm).getByText('0:00')).toBeTruthy();
@@ -147,7 +147,7 @@ describe('Timer alarm on the panel', () => {
       fake.pushAll('podvoice/timer_subscribe');
     });
     transport.resync();
-    const alarm = await screen.findByRole('alertdialog', {name: 'Timeren er færdig'});
+    const alarm = await screen.findByRole('alertdialog', {name: 'Tiden er gået'});
     await waitFor(() => {
       expect(alarm.querySelector('#timer-alert-kicker')?.textContent).toMatch(/^Timer · 10 min · ringede \d\d\.\d\d$/);
     });
@@ -274,7 +274,7 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
       fake.pushAll('podvoice/timer_subscribe');
     });
     transport.resync();
-    return screen.findByRole('alertdialog', {name: 'Timeren er færdig'});
+    return screen.findByRole('alertdialog', {name: 'Tiden er gået'});
   }
 
   it('rings at a modest gain when a timer it saw running ends; »Stop alarm« silences it at once', async () => {
@@ -303,7 +303,7 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     expect(String(claims[0]?.sink_id)).toMatch(/^panel:/);
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(FakeAudioContext.rings).toHaveLength(0);
-    expect(screen.getByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+    expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
   });
 
   it('the wall rings once it holds the claim', async () => {
@@ -318,7 +318,7 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     finished = [{id: 'missed', name: 'Æg', alert_state: 'pending', physical_stopped: false, missed: true}];
     running = [];
     mount();
-    expect(await screen.findByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
     await waitFor(() => {
       expect(FakeAudioContext.rings).toHaveLength(1);
     });
@@ -328,7 +328,7 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     finished = [{id: 'old', name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];
     running = [];
     mount();
-    expect(await screen.findByRole('alertdialog', {name: 'Timeren er færdig'})).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(FakeAudioContext.rings).toHaveLength(0);
   });
