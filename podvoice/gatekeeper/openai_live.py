@@ -197,6 +197,9 @@ class LiveTranscript:
     generation: int
     event_id: str | None = None
     input_index: int = 0
+    # False: late transcription of audio the Live model had already heard when it
+    # delegated the work still in flight. That is not new input evidence.
+    fresh: bool = True
 
 
 @dataclass(frozen=True)
@@ -1142,9 +1145,12 @@ class OpenAILiveSession:
                 or (event_id is not None and (not isinstance(event_id, str) or not event_id))
             ):
                 raise LiveProtocolError("invalid_live_transcript")
+            fresh = True
             if kind.startswith("session.input") and text.strip():
-                self.input_sequence += 1
-                self._settle_terminal_receipt()
+                fresh = self._input_after_work(end)
+                if fresh:
+                    self.input_sequence += 1
+                    self._settle_terminal_receipt()
             self._emit(
                 LiveTranscript(
                     "in" if kind.startswith("session.input") else "out",
@@ -1154,6 +1160,7 @@ class OpenAILiveSession:
                     generation,
                     event_id,
                     self.input_sequence,
+                    fresh,
                 )
             )
         elif kind in {"session.usage.updated", "session.closed"}:
@@ -1213,6 +1220,26 @@ class OpenAILiveSession:
                 if type(details.get(key)) is int and details[key] >= 0
             }
         return result
+
+    def _input_after_work(self, end_ms: int) -> bool:
+        """Whether input audio ends after every in-flight delegation was created.
+
+        Input transcription can arrive seconds after the delegation it describes
+        (Green 2 Dec: the transcript of »spil Taylor Swift« landed while its own
+        START was in flight and cancelled it). Audio that ended before the oldest
+        in-flight delegation's timeline offset was heard by the Live model before
+        it delegated, so it cannot be newer evidence for that work. Unknown
+        offsets stay new input.
+        """
+        working = {
+            *self._pending_delegations,
+            *self._responses,
+            *(batch.event.delegation_id for batch in self._batches.values()),
+        }
+        offsets = [self._delegation_offsets.get(delegation) for delegation in working]
+        if not offsets or any(offset is None for offset in offsets):
+            return True
+        return end_ms > min(o for o in offsets if o is not None)
 
     def _remember_delegation(self, delegation: str) -> bool:
         if delegation in self._seen_delegations:
