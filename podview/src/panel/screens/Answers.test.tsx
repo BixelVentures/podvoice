@@ -364,7 +364,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(key().getAttribute('data-svar-state')).toBe('hvile');
     const cases: [string, string, string][] = [
       ['listening', 'lytter', 'Lytter…'], ['thinking', 'taenker', 'Tænker…'], ['answering', 'svarer', 'Svarer…'],
-      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'hvile', 'Svar'],
+      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'stum', 'Svar'],
       ['rest', 'hvile', 'Svar'],
     ];
     for (const [value, state, label] of cases) {
@@ -374,6 +374,12 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       });
       expect(keyLabel()).toBe(label);
     }
+    // Owner 2 Dec: the room's Voice PE offline is a red dot on the resting key, said to VoiceOver.
+    phase('offline');
+    await waitFor(() => {
+      expect(key().querySelector('[data-svar-dot="stum"]')).toBeTruthy();
+    });
+    expect(key().getAttribute('aria-label')).toContain('stemmen er ikke forbundet');
     // Another room's conversation does not light this room's key.
     phase('answering', {kokken: 'rest', stue: 'answering'});
     await waitFor(() => {
