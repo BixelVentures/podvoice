@@ -3,17 +3,17 @@
 // The hero (L 458, Robot's L anatomy: the kit's hero rules, v4) is the car as a dot silhouette: the body is the
 // battery, filled to the level (amber under 20 %, red under 10 %) and flowing only while it charges; the cabin glows
 // orange while the climate heats. Its title is what the car is doing (»Parkeret«), under it the charge and the range,
-// or the one notice. Lock and the trunk are used often: the foot is Robot's, the facts at the left and two K-Btn 56
-// at the right (the trunk's outline key, the lock's primary last; the command's feedback in the key), repeated on the
-// sticky line. Then Klima (its switch in the card's head; while it is on the temperature, the seats and »Afrim
-// ruder«), and »Seneste hændelser« last (only with events). Every control sends podvoice.vehicle_command: the integration keeps the add-on's risk model.
-// Lock and, once the climate is on, the reversible, low-risk climate controls go at once (the owner's rulings; −/+
-// is debounced into one command); unlock, the trunk and turning the climate on come back as a confirmation the kit's
-// dialog shows (the question, at most one short line, the action; the outline fare key when it opens the car) before
-// they are sent once. The car's own HA entity is the proof; an answer that never came is said, never resent. A field
-// the car has not reported is »Ukendt«, never guessed. Nothing here wakes the car by itself (only the user's own
-// confirmed tap may, as in the Tesla app): the screen shows what Tesla Fleet knows on its own polling, with its age
-// (the owner's ruling, 29 Nov: no »Opdater«).
+// or the one notice. Lock and the trunk are used often: the foot is two K-Btn 56 at the right (the trunk's outline key,
+// the lock's primary last), each carrying its state in its glyph and its action in its words, and the command's
+// feedback; repeated on the sticky line. Then Klima (its switch in the card's head; while it is on the temperature, the
+// seats and »Afrim ruder«), and »Seneste hændelser« last (only with events). Every control sends
+// podvoice.vehicle_command: the integration keeps the add-on's risk model. Lock and, once the climate is on, the
+// reversible, low-risk climate controls go at once (the owner's rulings; −/+ is debounced into one command); unlock,
+// the trunk and turning the climate on come back as a confirmation the kit's dialog shows (the question, at most one
+// short line, the action; the outline fare key when it opens the car) before they are sent once. The car's own HA
+// entity is the proof; an answer that never came is said, never resent. A field the car has not reported is »Ukendt«,
+// never guessed. Nothing here wakes the car by itself (only the user's own confirmed tap may, as in the Tesla app): the
+// screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
 import {commands as appCommands} from '../../lib/ha/commands';
 import {createPortal} from 'react-dom';
@@ -34,7 +34,7 @@ import type {
   PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow,
 } from '../../lib/ha/vehicle';
 import {
-  AccessGlyph, Button, cx, Dialog, EventList, Fresh, Glyph, Hero, HeroBig, HeroCar, HeroFooter, HeroMetrics,
+  AccessGlyph, Button, cx, Dialog, EventList, Fresh, Glyph, Hero, HeroBig, HeroCar, HeroFooter,
   MotionList, MotionRow, NoticeSlot, OptionsCard, RollingText, SectionTitle, Segment, segmentSlots, SettingRow,
   Spinner, StatusHero, Stepper, StickyLine, SwitchKey,
 } from '../../ui';
@@ -144,16 +144,17 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
 }
 
 // ---- The car's two keys (the hero's foot and the sticky line) ----------------------------------------------------
-// The hero's foot as Robot's (the owner, 2 Dec v4; the kit's hero rules): the facts at the left (HeroMetrics: Døre
-// and Bagagerum as the car reports them, an amber dot on what is open), the two keys at the right (K-Btn 56: the
-// trunk's outline key, then the lock's primary, the primary last). One stable look per key: the state never
-// recolours it. The feedback is in the key, as on the sticky line: while a command is on its way a spinner and
+// The hero's foot (the kit's hero rules; the lead, 2 Dec v4c): the two keys at the right (K-Btn 56: the trunk's
+// outline key, then the lock's primary, the primary last), and nothing at the left but a drive's reason. The keys
+// carry the state: the glyph is the lock or the trunk as the car reports it (the kit's amber alert dot on it when
+// open), the words the action, VoiceOver says both (»Bilen er låst. Lås op«). One stable look per key at rest. The
+// feedback is in the key, as on the sticky line: while a command is on its way a spinner and
 // »Låser op…«, then ✓ and the state the car confirmed for DONE_MS, then the new action. What the car did not do, or an
 // outcome nobody knows, is the hero's notice (never resent); the key is live again. Asleep or offline while HA
 // reaches the car, the keys are live (a tap may wake it); HA cannot reach it, a solid grey key; driving, none. One
 // command at a time: the other key waits, unchanged (a press does nothing).
-// The fact and the action are read from ONE observation (carKeys): a key never offers what the fact beside it says
-// is done (»Ulåst« never stands with »Lås op«).
+// The glyph's state and the action are read from ONE observation (carKeys): a key never offers what its glyph says
+// is done (an open padlock never stands with »Lås op«).
 
 export const KEY_TEXT = {
   unlock: 'Lås op',
@@ -343,19 +344,10 @@ export function carKeys(car: VehicleRow, connected: boolean, door: Family, trunk
   return keys;
 }
 
-// The status line on the sticky line (its keys say only the action): »Låst · bagagerum lukket«.
-export function accessLine(car: VehicleRow): string {
-  const data = car.data ?? {};
-  const lock = data.locked === true ? 'Låst' : data.locked === false ? 'Ulåst' : 'Lås ukendt';
-  if (!car.entities.trunk) return lock;
-  const trunk = data.trunk === 'open' ? 'bagagerum åbent' : data.trunk === 'closed' ? 'bagagerum lukket'
-    : 'bagagerum ikke meldt';
-  return `${lock} · ${trunk}`;
-}
-
 // The hero's status line (the owner, 2 Dec v3): the charge and the range, in the integration's own charge states
-// (vehicle_snapshot.py: starting, charging, stopped, complete, disconnected) and the Tesla app's words: »Lader · 11 kW · færdig 18.24 · 320 km«, »Tilsluttet · lader
-// ikke · 320 km« (the cable in while the charger does not charge), »Opladet · 320 km«, »Ikke tilsluttet · 320 km«.
+// (vehicle_snapshot.py: starting, charging, stopped, complete, disconnected) and the Tesla app's words:
+// »Lader · 11 kW · færdig 18.24 · 320 km«, »Tilsluttet · lader ikke · 320 km« (the cable in while the charger does
+// not charge), »Opladet · 320 km«, »Ikke tilsluttet · 320 km«.
 // A charge state the car has not reported says only the range. No cabin temperature here (the owner: it is the Klima
 // card's).
 export const CHARGE_LINE: Record<string, string> = {...CHARGE_STATUS, disconnected: 'Ikke tilsluttet'};
@@ -431,37 +423,49 @@ function useShownFor(id: string | null, ms: number): boolean {
   return id !== null && over !== id;
 }
 
-function CarKeyButton({carKey: key, size, press}: {carKey: CarKey; size: 56 | 44; press: (key: CarKey) => void}) {
+// What VoiceOver says first: the state the key's glyph shows (»Bilen er låst«), then the key's words.
+const STATE_SAID: Record<string, string> = {Låst: 'Bilen er låst', Ulåst: 'Bilen er ulåst',
+  Ukendt: 'Låsen er ukendt', Lukket: 'Bagagerummet er lukket', Åbent: 'Bagagerummet er åbent',
+  'Ikke meldt': 'Bagagerummet er ikke meldt'};
+
+function CarKeyButton({carKey: key, size, press, quiet}: {carKey: CarKey; size: 56 | 44;
+  press: (key: CarKey) => void; quiet: boolean}) {
   const reduced = useReducedMotion() ?? false;
   const failing = useShownFor(key.failId, DONE_MS);
   const look = key.tone === 'busy' || key.tone === 'done' ? key.tone : failing ? 'error' : 'rest';
   const glyph = size === 56 ? 20 : 18;
   const words = look === 'error' ? key.detail : size === 56 ? key.label : key.sticky;
   const classes = cx(size === 56 && HERO_KEY_WIDTH[key.id], look !== 'rest' && KEY_TONE[look]);
+  // A car that is open (unlocked, the trunk open): the kit's amber alert dot on the glyph, at rest.
+  const alert = key.alert && !quiet && look === 'rest';
   return (
     <Button variant={key.keyVariant} size={size} disabledLook="solid" {...(classes ? {className: classes} : {})}
       isDisabled={key.disabled || !key.action} data-car-key={key.id} data-tone={key.tone} data-look={look}
-      data-label={words} data-vehicle-action={key.action ?? undefined}
+      data-label={words} data-state={key.state} data-vehicle-action={key.action ?? undefined}
+      aria-label={`${STATE_SAID[key.state] ?? key.state}. ${words}`}
       onPress={() => {
         if (key.tone !== 'busy' && !key.waits) press(key);
       }}>
       {look === 'error' ? null : (
-        <motion.span key={look === 'done' ? 'done' : 'glyph'} className="inline-flex" aria-hidden="true"
+        <motion.span key={look === 'done' ? 'done' : 'glyph'} className="relative inline-flex" aria-hidden="true"
           initial={look === 'done' ? {scale: 0.6, opacity: 0} : false} animate={{scale: 1, opacity: 1}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.snappy}>
           {look === 'busy' ? <Spinner size={glyph} />
             : look === 'done' ? <Glyph name="check" size={glyph} stroke={2.6} />
               : <AccessGlyph kind={key.id === 'door' ? 'lock' : 'trunk'} open={key.open} size={glyph} />}
+          {alert ? (
+            <i className="absolute -top-1 -right-1.5 block size-2.5 rounded-full bg-pv-warning" data-alert="" />
+          ) : null}
         </motion.span>
       )}
-      {/* In the hero the words roll as the metric beside them does, in the same transition: while a change rolls
-          in, the fact and the action leave and arrive together, so they never disagree on screen. */}
+      {/* The glyph is the state, the words the action, both from one observation; in the hero the words roll in
+          as the glyph turns, so they never disagree on screen. */}
       {size === 56 ? <RollingText text={words} /> : words}
     </Button>
   );
 }
-function carKey(key: CarKey, size: 56 | 44, press: (key: CarKey) => void) {
-  return <CarKeyButton key={key.id} carKey={key} size={size} press={press} />;
+function carKey(key: CarKey, size: 56 | 44, press: (key: CarKey) => void, quiet = false) {
+  return <CarKeyButton key={key.id} carKey={key} size={size} press={press} quiet={quiet} />;
 }
 
 // ---- Klima -------------------------------------------------------------------------------------------------------
@@ -771,7 +775,7 @@ export function batteryNotice(car: VehicleRow, connected: boolean, now: number =
 // charge is a status, not the title); under it the charge and the range, or the one notice in its place (a failed
 // command beats the battery); the battery in mono on the title's line, 32 from the right (red when critical); the
 // car as a silhouette (the kit's scale .92) with at least 40 px of air above the foot's keys and clear of the notice,
-// filled to the level (amber when low, red when critical); the foot the metrics and the two keys (HeroFooter).
+// filled to the level (amber when low, red when critical); the foot the two keys (HeroFooter).
 // Nothing in it moves while a command runs but the key that runs it.
 function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRow; connected: boolean;
   notice: ShownNotice | null; keys: CarKey[]; press: (key: CarKey) => void;
@@ -799,12 +803,10 @@ function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRo
         tone={quiet ? 'muted' : warning === 'critical' ? 'danger' : 'ink'} />}
       footer={(
         <HeroFooter
+          // The keys carry the state (the lead, 2 Dec): only a drive says something at the left.
           lead={driving(car) ? <p className="m-0 flex h-14 items-center text-[17px] text-pv-ink-2">{DRIVING_TEXT}</p>
-            : (
-              <HeroMetrics stacked items={keys.map(key => ({label: key.name, value: key.state, rolling: true,
-                alert: key.alert && !quiet}))} />
-            )}
-          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, press))}</> : null} />
+            : null}
+          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, press, quiet))}</> : null} />
       )} />
   );
 }
@@ -852,11 +854,12 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-[736px]">
           <StickyLine isShown={past && shown} surface="tesla" label="Tesla, handlinger" className="pointer-events-auto"
             dot={open ? 'amber' : look === 'ukendt' ? 'grey' : 'ok'} title={heroStatus(car, now)}
-            sub={[car.data ? accessLine(car) : '', typeof car.data?.batteryPercent === 'number'
-              ? `${String(Math.round(car.data.batteryPercent))} %` : ''].filter(Boolean).join(' · ')}
+            // The keys carry the lock and the trunk here too (v4c): the battery and the hero's charge line.
+            sub={[typeof car.data?.batteryPercent === 'number' ? `${String(Math.round(car.data.batteryPercent))} %`
+              : '', car.data ? chargeLine(car) : ''].filter(Boolean).join(' · ')}
             primary={keys.length ? (
               <div className="flex shrink-0 items-center gap-3">
-                {[...keys].reverse().map(key => carKey(key, 44, press))}
+                {[...keys].reverse().map(key => carKey(key, 44, press, look === 'ukendt'))}
               </div>
             ) : null} />
         </motion.div>, main) : null}

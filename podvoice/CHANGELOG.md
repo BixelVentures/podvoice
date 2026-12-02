@@ -1,3 +1,7 @@
+## 2.1.108
+
+- PodView, Tesla: knapperne viser selv tilstanden. Ikonet er den aktuelle tilstand (lukket eller åben hængelås, lukket eller åbent bagagerum), teksten er handlingen (»Lås op«, »Åbn bagagerum«). Står bilen ulåst eller bagagerummet åbent, får ikonet en orange prik. Teksten »Låst · Lukket« nederst til venstre er væk; VoiceOver siger både tilstand og handling (»Bilen er låst. Lås op«). Den faste linje følger samme regel og viser batteri og opladning. Integrationen er PodVoice 0.1.94.
+
 ## 2.1.107
 
 - PodView, Tesla: toppen følger samme regler som robottens. Titel, statuslinje og det store batterital står på de faste pladser; bilen vises altid hel med batteriet som en farvet fyldning; nederst står »Døre« og »Bagagerum« med deres status til venstre og to rigtige knapper til højre (»Åbn bagagerum«, »Lås op« sidst). Lavt batteri advarer: under 20 % en orange besked »Lavt batteri · 26 km · ikke tilsluttet«, under 10 % rød besked, rødt tal og rød bil. Aldrig mens bilen lader. Hjørnet siger »Opdateret for 2 timer siden«, når bildata er over en time gamle. Klima siger »Slukket · kabine 9,5°«.

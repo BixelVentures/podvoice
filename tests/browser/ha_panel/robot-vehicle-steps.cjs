@@ -120,11 +120,10 @@ async function vehicleSteps(page, {sleep, assert}) {
 
   // Locking needs no confirmation (the owner's rule): one press, one lock, and the hero confirms it.
   const door = hero.locator('[data-car-key=door]');
-  // Robot's foot (the redesign v4): the fact at the left, »Ulåst« with its amber dot, and the key's action »Lås«.
+  // The key carries the state (the redesign v4c): its glyph »Ulåst« with the amber dot, its action »Lås«.
   const said = () => {
-    const fact = document.querySelector('#vehicle-view [data-metric=Døre]');
     const key = document.querySelector('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]');
-    return `${fact?.getAttribute('data-value') ?? ''}${fact?.querySelector('[data-alert]') ? ' •' : ''} · `
+    return `${key?.getAttribute('data-state') ?? ''}${key?.querySelector('[data-alert]') ? ' •' : ''} · `
       + `${key?.getAttribute('data-label') ?? ''}`;
   };
   await frame.waitForFunction(`(${said.toString()})() === 'Ulåst • · Lås'`, null, {timeout: 6000});
@@ -140,7 +139,7 @@ async function vehicleSteps(page, {sleep, assert}) {
   assert.equal(await panel.getByRole('alertdialog').count(), 0, 'a lock never asks');
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
   // The key itself carries it until the car confirms (no notice in the hero).
-  await frame.waitForFunction(`/^(Låst|Ulåst •) · (Låser…|Låst)$/.test((${said.toString()})())`);
+  await frame.waitForFunction(`/^(Låst|Ulåst)( •)? · (Låser…|Låst)$/.test((${said.toString()})())`);
 
   // Klima (the owner's rulings): off, nothing depends on it; its switch on asks first (the kit dialog).
   const on = car.getByRole('region', {name: 'Klima', exact: true}).getByRole('switch');
