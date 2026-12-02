@@ -46,9 +46,10 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     forslag: {prim: 'Regn i aften', ctx: 'Dagens AI-valg', primLines: 3, tile: 'disc'},
   },
   radio: {
-    // Radio's context line may take two lines (`ctxLines`): every station mark and the whole speaker name stand.
-    vaelg: {prim: 'Vælg station', ctx: 'P1\u00a0· P3\u00a0· P4\u00a0· P6\u00a0· P8', tile: 'radio', ctxLines: 2},
-    spiller: {prim: 'P8 Jazz', ctx: 'Køkkenalrum HomePod', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
+    // Radio's context line may take two lines (`ctxLines`): every station mark stands, spaced without dots; the
+    // wall's own room is never named (»Spiller«).
+    vaelg: {prim: 'Vælg station', ctx: 'P1\u2002P3\u2002P4\u2002P6\u2002P8', tile: 'radio', ctxLines: 2},
+    spiller: {prim: 'P8 Jazz', ctx: 'Spiller', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
     starter: {prim: 'P8 Jazz', ctx: 'Starter P8 Jazz…', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
     ikketilg: {prim: 'Ikke tilgængelig', ctx: 'Home Assistant svarer ikke', tile: 'radio', ctxLines: 2},
   },

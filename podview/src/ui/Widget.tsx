@@ -148,7 +148,7 @@ export interface WidgetProps<K extends WidgetKind = WidgetKind> {
    *  in the space the context line leaves (it is left out). Never an ellipsis. */
   primLines?: 1 | 3;
   /** Opt-in (only Radio uses it): 2 lets the context line wrap to a second line, balanced, so a list such as the
-   *  station marks »P1 · P3 · P4 · P6 · P8« or a long speaker name stands whole. The default stays one line. */
+   *  station marks »P1 P3 P4 P6 P8« or a long speaker name stands whole. The default stays one line. */
   ctxLines?: 1 | 2;
   /** K-Fresh's words for data over 30 minutes old (»Opdateret 15.48«): a badge in the head, never inline text. */
   fresh?: string | null;
