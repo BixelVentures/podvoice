@@ -3,7 +3,7 @@
 // styled with Tailwind on PodView's tokens (styles/tokens.css).
 export {AccessGlyph, ActionRow, ActionTile, RollingText, Spinner} from './ActionTile';
 export type {ActionTone} from './ActionTile';
-export {Button, IconButton, ToggleButton, button, pressable, toggleButton} from './Button';
+export {Button, IconButton, TapButton, TapToggle, ToggleButton, button, pressable, toggleButton} from './Button';
 export type {ButtonProps, ToggleButtonProps} from './Button';
 export {Chip, Choices, chip} from './Choices';
 export {IconKey, Segment, segmentSlots, segmentWidth, SectionLabel, SectionTitle, SwitchKey} from './Controls';

@@ -1,8 +1,8 @@
 // The panel's surfaces: a Card (a screen's block), a ListRow (one line in a list) and a Disclosure (a block that
 // opens and closes, React Aria Components). Plain elements with PodView's tokens; screens add their own layout.
 import type {ComponentPropsWithoutRef, ReactNode} from 'react';
-import {Button as AriaButton, Disclosure as AriaDisclosure, DisclosurePanel, Heading} from 'react-aria-components';
-import {pressable} from './Button';
+import {Disclosure as AriaDisclosure, DisclosurePanel, Heading} from 'react-aria-components';
+import {pressable, TapButton} from './Button';
 import {Icon} from './Icon';
 import {cx, tv} from './tv';
 
@@ -59,7 +59,7 @@ export function Disclosure({title, label, children, className, defaultExpanded =
   return (
     <AriaDisclosure defaultExpanded={defaultExpanded} className={cx('group min-w-0', className)}>
       <Heading className="m-0">
-        <AriaButton
+        <TapButton
           slot="trigger"
           {...(label ? {'aria-label': label} : {})}
           className={cx(pressable, 'flex min-h-pv-hit w-full items-center justify-between gap-pv-s2 rounded-pv-l',
@@ -67,7 +67,7 @@ export function Disclosure({title, label, children, className, defaultExpanded =
         >
           {title}
           <Icon name="chevron-down" className="group-data-[expanded]:rotate-180" />
-        </AriaButton>
+        </TapButton>
       </Heading>
       <DisclosurePanel>{children}</DisclosurePanel>
     </AriaDisclosure>

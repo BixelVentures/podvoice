@@ -4,14 +4,12 @@
 // S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
 // surface; the state shows in the content, the material's intensity and its motion. Music, radio, recipes and
 // answers are entries, not states: always a white surface. The whole widget is one press target (React Aria Button).
-import {Button as AriaButton} from 'react-aria-components';
-import {pressable} from './Button';
+import {pressable, TapButton} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
 import type {CarTone} from './DotMaterial';
 import {Fresh} from './Fresh';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
-import {tapOnly} from './tap';
 import {cx, tv} from './tv';
 
 export type WidgetKind = 'vejr' | 'robot' | 'lys' | 'tesla' | 'musik' | 'radio' | 'opskrift' | 'timer' | 'svar';
@@ -230,7 +228,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const name = [`${label}, ${prim}${moreLabel}`, description, fresh].filter(Boolean).join(' · ');
   const materialClass = cx(look.fill, look.opacity);
   const widget = (
-    <AriaButton
+    <TapButton
       {...(id ? {id} : {})}
       className={cx(surface(), white ? 'bg-pv-entry' : meta.surface,
         kind === 'timer' ? 'text-pv-on-dark' : look.muted ? 'text-pv-grey' : 'text-pv-ink', className)}
@@ -239,7 +237,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       data-state={state}
       data-opens={opens}
       {...(action ? {} : {'data-widget': ''})}
-      {...(onPress ? {onPress: tapOnly(onPress)} : {})}
+      {...(onPress ? {onPress} : {})}
     >
       {look.material === 'cloud' ? <CloudMaterial className={materialClass} /> : null}
       {look.material === 'arcs' || look.material === 'arcsBroken' ? (
@@ -311,17 +309,17 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
           ))}
         </span>
       ) : null}
-    </AriaButton>
+    </TapButton>
   );
   if (!action) return widget;
   // The action lies over the reserved place at the bottom right: a sibling of the widget's press, not inside it.
   return (
     <div className="relative grid size-full" data-widget="">
       <div className="col-start-1 row-start-1 min-h-0 min-w-0">{widget}</div>
-      <AriaButton className={cx(pressable, ACTION, 'z-3 col-start-1 row-start-1 m-5 self-end justify-self-end',
-        'data-[pressed]:brightness-[.92]')} data-widget-action="" onPress={tapOnly(action.onPress)}>
+      <TapButton className={cx(pressable, ACTION, 'z-3 col-start-1 row-start-1 m-5 self-end justify-self-end',
+        'data-[pressed]:brightness-[.92]')} data-widget-action="" onPress={action.onPress}>
         {action.label}
-      </AriaButton>
+      </TapButton>
     </div>
   );
 }

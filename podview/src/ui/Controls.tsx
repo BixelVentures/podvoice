@@ -5,13 +5,10 @@
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
 import {useId} from 'react';
 import type {ComponentPropsWithoutRef, ReactNode} from 'react';
-import {
-  Button as AriaButton, SwitchButton, SwitchField, ToggleButton as AriaToggleButton,
-  ToggleButtonGroup as AriaToggleButtonGroup,
-} from 'react-aria-components';
+import {SwitchButton, SwitchField, ToggleButtonGroup as AriaToggleButtonGroup} from 'react-aria-components';
 import type {Key} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
+import {pressable, TapButton, TapToggle} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {SwitchMark} from './Switch';
@@ -88,7 +85,7 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
         className={cx('flex max-w-full gap-1 rounded-pv-pill bg-pv-line p-1', className)}
       >
         {options.map(option => (
-          <AriaToggleButton key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
+          <TapToggle key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
             className={segmentItem({size})}>
             {({isSelected}) => (
               <>
@@ -100,7 +97,7 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
                 <span className="truncate">{option.label}</span>
               </>
             )}
-          </AriaToggleButton>
+          </TapToggle>
         ))}
       </AriaToggleButtonGroup>
     </LayoutGroup>
@@ -135,11 +132,11 @@ export interface IconKeyProps {
 /** A round 44 key with one glyph (a sheet's »Luk«, a list's menu). It names itself. */
 export function IconKey({icon, onPress, className, ...props}: IconKeyProps) {
   return (
-    <AriaButton {...props} {...(onPress ? {onPress: tapOnly(onPress)} : {})}
+    <TapButton {...props} {...(onPress ? {onPress} : {})}
       className={cx(pressable, 'inline-flex size-11 shrink-0 items-center justify-center rounded-pv-pill',
         'bg-pv-surface-2 text-pv-ink data-[pressed]:brightness-[.92]', className)}>
       <Glyph name={icon} size={20} stroke={icon === 'close' ? 2.2 : 1.8} />
-    </AriaButton>
+    </TapButton>
   );
 }
 

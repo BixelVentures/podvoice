@@ -23,7 +23,6 @@ import type {AnimationPlaybackControls} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
-import {Button} from 'react-aria-components';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
@@ -45,6 +44,7 @@ import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {RestOffline} from './rest-offline';
+import {TapButton} from '../ui';
 
 export const IDLE_MS = 180_000;
 // On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
@@ -407,7 +407,7 @@ function Night({onShow}: {onShow: () => void}) {
   const sub = current ? `${degrees(current.temperature)} · ${current.condition}` : '';
   return (
     <div className="relative size-full overflow-hidden bg-black" data-rest="night" onPointerDown={pressed}>
-      <Button className="sr-only" onPress={onShow}>Vis Foto-Ro</Button>
+      <TapButton className="sr-only" onPress={onShow}>Vis Foto-Ro</TapButton>
       <span className="pointer-events-none">
         <NightFace time={time} sub={sub}
           timer={timer.state === 'koerer' || timer.state === 'pause' ? `${timer.name ?? 'Timer'} · ${timer.prim}`
@@ -656,7 +656,7 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
           : <Day onOpen={onOpen} hint={hint} pager={pager} />}
       </motion.div>
       {/* For a screen reader and a keyboard: the swipe's own key. */}
-      <Button className="sr-only" aria-describedby="rest-open-description" onPress={onWake}>Åbn</Button>
+      <TapButton className="sr-only" aria-describedby="rest-open-description" onPress={onWake}>Åbn</TapButton>
       <span id="rest-open-description" className="sr-only">Åbner Hjem</span>
     </motion.div>
   );

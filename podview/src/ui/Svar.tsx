@@ -9,9 +9,8 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useCallback, useId} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button, pressable} from './Button';
+import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {MotionList, MotionRow} from './MotionList';
 import {PendingDots} from './SheetRows';
@@ -409,7 +408,7 @@ export function SvarChecklist({items, onToggle}: {items: readonly {id: string; l
     <ScrollArea as="ul" className="flex min-h-0 flex-col">
       {items.map(item => (
         <li key={item.id}>
-          <AriaButton className={cx(pressable, 'flex h-[72px] w-full items-center gap-4 border-b',
+          <TapButton className={cx(pressable, 'flex h-[72px] w-full items-center gap-4 border-b',
             'border-[rgba(23,23,26,.08)] text-left text-[22px] font-bold')} aria-pressed={item.checked}
             data-checked={String(item.checked)} onPress={() => {
               onToggle(item.id);
@@ -419,7 +418,7 @@ export function SvarChecklist({items, onToggle}: {items: readonly {id: string; l
               <Glyph name="check" size={18} stroke={3} />
             </span>
             <span className={item.checked ? 'text-pv-ink-3 line-through' : ''}>{item.label}</span>
-          </AriaButton>
+          </TapButton>
         </li>
       ))}
     </ScrollArea>
@@ -475,7 +474,7 @@ export interface SvarMiniProps {
 export function SvarMini({id, title, time, current, live, count = 1, onPress}: SvarMiniProps) {
   const more = count > 1 ? String(count) : null;
   return (
-    <AriaButton
+    <TapButton
       className={cx(pressable, 'relative flex h-14 w-full shrink-0 items-center gap-3 rounded-[14px] bg-pv-entry px-4',
         'text-left font-pv text-pv-ink',
         // A hairline between rows, none at the ring.
@@ -497,7 +496,7 @@ export function SvarMini({id, title, time, current, live, count = 1, onPress}: S
           Nu<PendingDots className="text-pv-ink-3" />
         </span>
       ) : <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>}
-    </AriaButton>
+    </TapButton>
   );
 }
 

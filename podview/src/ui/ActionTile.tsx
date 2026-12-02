@@ -3,10 +3,8 @@
 // busy (sending: it fills from the left, three dots), done (confirmed: ✓) and error (outcome unknown).
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable} from './Button';
-import {tapOnly} from './tap';
+import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx, tv} from './tv';
@@ -49,9 +47,9 @@ export function ActionTile({label, value, hint = '', icon, tone, onPress, classN
   const {root, icon: iconBox} = tile({tone});
   const reduced = useReducedMotion() ?? false;
   return (
-    <AriaButton {...data} className={root({className})} aria-label={`${label}: ${value}. ${hint}`}
+    <TapButton {...data} className={root({className})} aria-label={`${label}: ${value}. ${hint}`}
       isDisabled={isDisabled ?? false} {...(height ? {style: {height}} : {})}
-      data-busy={tone === 'busy' ? 'true' : undefined} {...(onPress ? {onPress: tapOnly(onPress)} : {})}>
+      data-busy={tone === 'busy' ? 'true' : undefined} {...(onPress ? {onPress} : {})}>
       {tone === 'busy' && !reduced ? (
         // Sending: the surface fills from the left, again and again, until the outcome is known (canvas 1.6 s).
         <i className="absolute inset-0 block origin-left scale-x-0 animate-pv-sweep bg-white/14" aria-hidden="true" />
@@ -81,7 +79,7 @@ export function ActionTile({label, value, hint = '', icon, tone, onPress, classN
         <span className="truncate text-2xl leading-[30px] font-extrabold tracking-[-0.01em]">{value}</span>
         <span className="h-5 truncate text-[15px] leading-5 font-semibold opacity-85">{hint}</span>
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -190,9 +188,9 @@ export function ActionRow({label, value, detail = '', action = null, icon, glyph
   const reduced = useReducedMotion() ?? false;
   const said = [`${label}: ${value}.`, detail ? `${detail}.` : '', action && tone !== 'busy' ? `${action}.` : ''];
   return (
-    <AriaButton {...data} className={slots.root()} aria-label={said.filter(Boolean).join(' ')}
+    <TapButton {...data} className={slots.root()} aria-label={said.filter(Boolean).join(' ')}
       isDisabled={isDisabled ?? false} data-tone={tone} data-busy={tone === 'busy' ? 'true' : undefined}
-      {...(onPress ? {onPress: tapOnly(onPress)} : {})}>
+      {...(onPress ? {onPress} : {})}>
       {tone === 'busy' && !reduced ? (
         <i className="absolute inset-0 block origin-left scale-x-0 animate-pv-sweep bg-white/14" aria-hidden="true" />
       ) : null}
@@ -215,6 +213,6 @@ export function ActionRow({label, value, detail = '', action = null, icon, glyph
       ) : null}
       <RollingText text={detail || ' '}
         className="relative col-start-2 col-end-4 row-start-2 text-[15px] leading-5 font-semibold opacity-85" />
-    </AriaButton>
+    </TapButton>
   );
 }

@@ -2,6 +2,7 @@
 // the states as data attributes (data-pressed, data-focus-visible, data-disabled) the variants style. A button with
 // a command in flight stays enabled (taps queue, they are never locked); `busy` only marks it (data-busy).
 import {Button as AriaButton, ToggleButton as AriaToggleButton} from 'react-aria-components';
+import type {ComponentProps} from 'react';
 import type {ButtonProps as AriaButtonProps, ToggleButtonProps as AriaToggleButtonProps} from 'react-aria-components';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
@@ -67,6 +68,22 @@ export const button = tv({
 
 type Data = Partial<Record<`data-${string}`, string>>;
 
+// The kit's one press rule (iOS: a row in a list is chosen only by a tap, never by a scroll). React Aria presses a
+// button when the finger lifts over it, however far it travelled; these two are React Aria's Button and ToggleButton
+// with that rule built in: a release that moved more than a tap's slop, a cancelled touch, or a touch that stopped a
+// moving list is no press (tap.ts). Keyboard and assistive presses always act. Nothing else in PodView uses React
+// Aria's Button or ToggleButton directly (kit-rules.test.ts).
+
+/** React Aria's Button that only a tap presses. */
+export function TapButton({onPress, ...props}: ComponentProps<typeof AriaButton>) {
+  return <AriaButton {...props} {...(onPress ? {onPress: tapOnly(onPress)} : {})} />;
+}
+
+/** React Aria's ToggleButton that only a tap toggles. */
+export function TapToggle({onChange, ...props}: ComponentProps<typeof AriaToggleButton>) {
+  return <AriaToggleButton {...props} {...(onChange ? {onChange: tapOnly(onChange)} : {})} />;
+}
+
 export interface ButtonProps extends Omit<AriaButtonProps, 'className'>, VariantProps<typeof button>, Data {
   className?: string;
   /** A command started by this button is in flight (styling only; the button stays enabled). */
@@ -79,8 +96,7 @@ export function Button({variant, size, disabledLook, className, busy, icon, chil
   ButtonProps) {
   const iconOnly = !!icon && children === undefined;
   return (
-    // A drag's release is no press (tap.ts).
-    <AriaButton {...props} {...(onPress ? {onPress: tapOnly(onPress)} : {})} data-busy={busy ? 'true' : undefined}
+    <TapButton {...props} {...(onPress ? {onPress} : {})} data-busy={busy ? 'true' : undefined}
       className={button({variant, size, iconOnly, disabledLook, className})}>
       {icon ? (
         <>
@@ -88,7 +104,7 @@ export function Button({variant, size, disabledLook, className, busy, icon, chil
           {typeof children === 'function' ? null : children}
         </>
       ) : children}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -110,7 +126,7 @@ export interface ToggleButtonProps
 /** An on/off button (aria-pressed); selected it is dark. */
 export function ToggleButton({variant, size, disabledLook, className, onChange, ...props}: ToggleButtonProps) {
   return (
-    <AriaToggleButton {...props} {...(onChange ? {onChange: tapOnly(onChange)} : {})}
+    <TapToggle {...props} {...(onChange ? {onChange} : {})}
       className={toggleButton({variant, size, disabledLook, className})} />
   );
 }

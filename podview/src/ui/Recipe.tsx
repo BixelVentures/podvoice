@@ -9,12 +9,10 @@ import {
 import type {MotionValue, PanInfo} from 'motion/react';
 import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
-import {Button as AriaButton, ToggleButton as AriaToggleButton} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button, pressable} from './Button';
+import {Button, pressable, TapButton, TapToggle} from './Button';
 import {Stepper} from './Domain';
 import {Glyph} from './glyphs';
-import {tapOnly} from './tap';
 import {cx} from './tv';
 
 // ---- Photo -------------------------------------------------------------------------------------------------------
@@ -78,17 +76,17 @@ export function ResumeBand({recipe, progress, phase, image, onPress, size = 'ban
   const words = `Fortsæt: ${recipe} · ${progress}`;
   if (size === 'line') {
     return (
-      <AriaButton {...props} onPress={tapOnly(onPress)}
+      <TapButton {...props} onPress={onPress}
         className={cx(pressable, 'flex h-11 max-w-full min-w-0 items-center gap-2 rounded-pv-pill bg-pv-recipe pr-3',
           'pl-1.5 text-left font-pv text-pv-ink shadow-pv-edge')}>
         <RecipePhoto src={image} eager className="pointer-events-none size-8 shrink-0 rounded-full" />
         <span className="min-w-0 truncate text-base leading-5 font-semibold">{words}</span>
         <Glyph name="chevron" size={18} stroke={2.2} className="shrink-0 text-pv-recipe-ink" />
-      </AriaButton>
+      </TapButton>
     );
   }
   return (
-    <AriaButton {...props} onPress={tapOnly(onPress)}
+    <TapButton {...props} onPress={onPress}
       className={cx(pressable, 'flex h-24 w-full shrink-0 items-center gap-[18px] rounded-pv-widget bg-pv-recipe px-6',
         'text-left font-pv text-pv-ink shadow-pv-edge')}>
       <RecipePhoto src={image} eager className="pointer-events-none size-14 shrink-0 rounded-2xl" />
@@ -100,7 +98,7 @@ export function ResumeBand({recipe, progress, phase, image, onPress, size = 'ban
       <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-pv-ink text-pv-on-dark">
         <Glyph name="chevron" size={22} stroke={2.4} />
       </span>
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -112,9 +110,9 @@ export function ResumeLine({text, action, onPress, 'aria-label': label}: {text: 
     <div className="flex h-16 shrink-0 items-center gap-4 rounded-pv-widget bg-pv-recipe pr-3 pl-6 font-pv
       shadow-pv-edge" role="status">
       <span className="min-w-0 flex-1 truncate text-[17px] leading-6 font-semibold text-pv-ink">{text}</span>
-      <AriaButton aria-label={label} onPress={tapOnly(onPress)}
+      <TapButton aria-label={label} onPress={onPress}
         className={cx(pressable, 'flex h-11 shrink-0 items-center rounded-pv-pill bg-pv-surface px-[18px] text-base',
-          'font-semibold text-pv-ink data-[pressed]:brightness-[.92]')}>{action}</AriaButton>
+          'font-semibold text-pv-ink data-[pressed]:brightness-[.92]')}>{action}</TapButton>
     </div>
   );
 }
@@ -179,7 +177,7 @@ export interface RecipeCardProps {
 export function RecipeCard({title, meta, image, publisher, active = false, onPress, eager = false, ...data}:
   RecipeCardProps) {
   return (
-    <AriaButton {...data} onPress={tapOnly(onPress)} aria-label={[title, active ? 'i gang' : '', meta, publisher]
+    <TapButton {...data} onPress={onPress} aria-label={[title, active ? 'i gang' : '', meta, publisher]
       .filter(Boolean).join(', ')}
       className={cx(pressable, 'flex h-full w-full min-w-0 flex-col gap-3 overflow-hidden rounded-pv-widget',
         'bg-pv-surface p-3 text-left font-pv text-pv-ink shadow-pv-edge')}>
@@ -206,7 +204,7 @@ export function RecipeCard({title, meta, image, publisher, active = false, onPre
           ))}
         </span>
       ) : null}
-    </AriaButton>
+    </TapButton>
   );
 }
 
@@ -275,9 +273,9 @@ const Cover = memo(function Cover({item, k, position, reduced, chosen, ready, wi
   return (
     <motion.div className={cx(COVER_BOX, '[transform-style:preserve-3d]')}
       style={{transform, opacity, zIndex, visibility, willChange}}>
-      <AriaButton onPress={tapOnly(() => {
+      <TapButton onPress={() => {
         onPick(k);
-      })} aria-label={chosen ? `Åbn ${item.title}` : `Vælg ${item.title}`}
+      }} aria-label={chosen ? `Åbn ${item.title}` : `Vælg ${item.title}`}
         aria-hidden={chosen ? undefined : true} excludeFromTabOrder={!chosen}
         className={cx('relative block size-full rounded-[22px] outline-none',
           'data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-4 data-[focus-visible]:outline-pv-ink')}>
@@ -291,7 +289,7 @@ const Cover = memo(function Cover({item, k, position, reduced, chosen, ready, wi
           <span className="absolute top-4 left-4 flex h-8 items-center rounded-pv-pill bg-pv-surface px-3.5
             text-[15px] font-bold text-pv-ink">{item.badge}</span>
         ) : null}
-      </AriaButton>
+      </TapButton>
     </motion.div>
   );
 });
@@ -498,10 +496,10 @@ export function RecipeTextKey({children, onPress, id, busy = false}: {children: 
   /** Sent and waiting (»Slet opskrift« on its way): the words pulse; the key never locks. */
   busy?: boolean}) {
   return (
-    <AriaButton {...(id ? {id} : {})} onPress={tapOnly(onPress)} data-busy={busy ? 'true' : undefined}
+    <TapButton {...(id ? {id} : {})} onPress={onPress} data-busy={busy ? 'true' : undefined}
       className={cx(pressable, 'h-11 shrink-0 rounded-pv-pill px-4 font-pv text-[15px] font-semibold',
         'text-pv-recipe-ink not-data-[pv-moved]:data-[pressed]:bg-pv-recipe-key',
-        'data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none')}>{children}</AriaButton>
+        'data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none')}>{children}</TapButton>
   );
 }
 
@@ -574,7 +572,7 @@ export interface CheckRowProps {
  *  row greys and is struck through. */
 export function CheckRow({amount, text, isSelected, onChange, scaled = false, isDisabled = false}: CheckRowProps) {
   return (
-    <AriaToggleButton isSelected={isSelected} onChange={tapOnly(onChange)} isDisabled={isDisabled}
+    <TapToggle isSelected={isSelected} onChange={onChange} isDisabled={isDisabled}
       aria-label={amount ? `${amount} ${text}` : text}
       className={cx(pressable, 'grid h-12 w-full shrink-0 grid-cols-[26px_84px_minmax(0,1fr)] items-center gap-2',
         'rounded-pv-pill px-1.5 text-left font-pv text-[17px] font-medium data-[disabled]:opacity-100',
@@ -588,7 +586,7 @@ export function CheckRow({amount, text, isSelected, onChange, scaled = false, is
         scaled && amount ? 'text-pv-recipe-scaled' : isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
         {amount ?? '—'}</span>
       <span className={cx('min-w-0', isSelected && 'line-through')}>{text}</span>
-    </AriaToggleButton>
+    </TapToggle>
   );
 }
 
@@ -664,14 +662,14 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
         transition={reduced ? TRANSITION.reduced : TRANSITION.fade} />
       <motion.div layout={position} transition={move} className="relative">
         {isInteractive ? (
-          <AriaButton aria-label={label} aria-pressed={done} onPress={tapOnly(onToggle)}
-            className={cx(pressable, '-m-1.5 flex size-11 items-center justify-center rounded-full')}>{mark}</AriaButton>
+          <TapButton aria-label={label} aria-pressed={done} onPress={onToggle}
+            className={cx(pressable, '-m-1.5 flex size-11 items-center justify-center rounded-full')}>{mark}</TapButton>
         ) : <span className="-m-1.5 flex size-11 items-center justify-center" aria-hidden="true">{mark}</span>}
       </motion.div>
       {isInteractive ? (
-        <AriaButton aria-pressed={done} onPress={tapOnly(onToggle)}
+        <TapButton aria-pressed={done} onPress={onToggle}
           className={cx(pressable, 'relative flex min-h-11 flex-col gap-[3px] text-left')}>
-          {words}</AriaButton>
+          {words}</TapButton>
       ) : <div className="relative flex min-h-11 flex-col gap-[3px]">{words}</div>}
       {timer ? <motion.div layout={position} transition={move} className="relative self-center">{timer}</motion.div>
         : null}
@@ -698,7 +696,7 @@ export function StepTimer({duration, current, running, onStart, onOpen, isDisabl
   const ring = 2 * Math.PI * 9;
   if (running) {
     return (
-      <AriaButton {...(onOpen ? {onPress: tapOnly(onOpen)} : {})} aria-label={`Timer kører · ${running.count}`}
+      <TapButton {...(onOpen ? {onPress: onOpen} : {})} aria-label={`Timer kører · ${running.count}`}
         data-opens="timers"
         className={cx(pressable, 'flex h-11 shrink-0 items-center gap-2.5 rounded-pv-pill bg-pv-ink pr-3.5 pl-2.5',
           'text-pv-on-dark data-[pressed]:brightness-[.92]')}>
@@ -709,17 +707,17 @@ export function StepTimer({duration, current, running, onStart, onOpen, isDisabl
             strokeDasharray={`${(ring * Math.max(0, Math.min(1, running.left))).toFixed(1)} ${ring.toFixed(1)}`} />
         </svg>
         <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{running.count}</span>
-      </AriaButton>
+      </TapButton>
     );
   }
   return (
-    <AriaButton onPress={tapOnly(onStart)} isDisabled={isDisabled}
+    <TapButton onPress={onStart} isDisabled={isDisabled}
       aria-label={`Start timer på ${duration}`}
       className={cx(pressable, 'flex shrink-0 items-center gap-2 rounded-pv-pill px-4 font-pv text-[15px] font-semibold',
         'whitespace-nowrap data-[pressed]:brightness-[.92]',
         current ? 'h-14 bg-pv-ink text-pv-on-dark' : 'h-12 bg-pv-step-todo text-pv-ink')}>
       <Glyph name="timer" size={18} stroke={2} />
       {current ? `Start timer · ${duration}` : duration}
-    </AriaButton>
+    </TapButton>
   );
 }
