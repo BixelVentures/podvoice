@@ -577,26 +577,19 @@ async def test_the_integration_is_the_one_deciding(make):
     ]
 
 
-async def test_an_earlier_unresolved_unlock_makes_lock_a_told_confirmation(make):
+async def test_a_lock_right_after_an_unresolved_unlock_is_sent_at_once(make):
+    # The owner's ruling (2 Dec): a lock never asks, not even while the car has not reported the unlock.
     rig = make(shared=True)
     _, _, after = await decide(rig, "HassTurnOff", {"name": "Bilen"})
     assert after["ok"] is True
     rig.world.hass.services.calls.clear()
     turn = ExecutionContext("session", "turn-3")
     rig.router.begin_execution_turn(turn)
-    challenge = await speak(rig, "HassTurnOn", {"name": "Bilen"}, turn=turn)
-    assert challenge["error_kind"] == "needs_confirmation"
-    assert challenge["vehicle"] == {"label": "Lås bilen", "priorUnresolvedOtherDirection": True}
-    assert "modsat retning" in challenge["hint"]
-    yes = ExecutionContext("session", "turn-4")
-    rig.router.begin_execution_turn(yes)
-    result = await rig.router.approve_action(
-        challenge["approval"]["challenge_id"], confirmation_context=yes
-    )
+    result = await speak(rig, "HassTurnOn", {"name": "Bilen"}, turn=turn)
     assert result["ok"] is True
     assert rig.world.hass.services.calls == [("lock", "lock", {"entity_id": "lock.model_y_lock"})]
     sent_lock = [d for s, d in rig.world.service_calls if s == "vehicle_command"][-1]
-    assert sent_lock["acknowledge_prior_unresolved"] is True
+    assert sent_lock.get("acknowledge_prior_unresolved", False) is False
 
 
 async def test_other_entities_and_a_new_clean_stay_on_home_assistants_path(make):

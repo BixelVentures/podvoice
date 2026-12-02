@@ -193,7 +193,7 @@ describe('Bil on HA', () => {
     expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
   });
 
-  it('locking needs no confirmation (the owner’s rule); after an unresolved unlock the integration asks', async () => {
+  it('locking never asks (the owner’s rule), also right after an unlock the car has reported', async () => {
     const user = userEvent.setup();
     mount(hass => {
       hass.patch('lock.model_y_lock', 'unlocked');
@@ -213,7 +213,8 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(said('door')).toBe('Døre: Låst. Bekræftet af bilen.');
     });
-    // Now unlock (confirmed) and lock again: the earlier unlock is unresolved, so lock needs the override.
+    // Green 2 Dec: unlock (confirmed), the car reports it, and lock again: the lock asks nothing (it used to ask
+    // for an override forever, since the unlock never stopped counting as unresolved).
     await user.click(key('door'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     await waitFor(() => {
@@ -223,11 +224,11 @@ describe('Bil on HA', () => {
       expect(said('door')).toBe('Døre: Ulåst. Lås.');
     }, {timeout: 4000});
     await user.click(key('door'));
-    const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen?'});
-    expect(dialog.querySelector('p')?.textContent).toBe(PRIOR_TEXT);
-    expect(within(dialog).getByRole('button', {name: 'Lås bilen'}).className).not.toContain('text-pv-danger');
-    await user.click(within(dialog).getByRole('button', {name: 'Lås bilen'}));
-    expect(commandCalls().at(-1)?.data).toMatchObject({action: 'lock', acknowledge_prior_unresolved: true});
+    await waitFor(() => {
+      expect(commandCalls().at(-1)?.data).toMatchObject({action: 'lock'});
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(commandCalls().at(-1)?.data.confirmation).toBeUndefined();
     await waitFor(() => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
     });
@@ -617,7 +618,7 @@ describe('the two keys’ one state rule', () => {
 describe('the confirmation dialog’s words', () => {
   const pending = (action: VehicleAction, label: string, args: VehicleArgs = {}): PendingConfirmation => ({
     deviceId: 'car', action, args, receivedAt: 0,
-    // Green's risk rows never clear (no physical proof): every earlier unlock, lock and trunk stays unresolved.
+    // The worst case: every earlier unlock, lock and trunk still unresolved (the car has not reported them yet).
     confirmation: {token: '0'.repeat(32), expiresAt: 0, action, label, args: {...args}, effects: [],
       nativeWakePossible: true,
       priorUnresolved: {access: ['locked', 'unlocked'], climate: ['on', 'off'], trunk: ['actuate']},
