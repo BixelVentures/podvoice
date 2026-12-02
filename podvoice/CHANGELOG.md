@@ -1,3 +1,8 @@
+## 2.1.104
+
+- Stemme: Voice PE forstår bedre, når samtalen er slut. Efter et svar lytter den videre i et vindue, der regnes fra det øjeblik, stemmen er færdig med at tale: 8 s efter et svar, 4 s efter en musik- eller smart-home-kommando og 12 s, når den selv har stillet et spørgsmål. Snak i rummet, der ikke er til den, forlænger aldrig vinduet: første gang forkorter det vinduet til højst 4 s mere, anden gang lukker samtalen. »Tak«, »det var det« og »farvel« lukker inden for et sekund; »stop«, »vent« og »stille« lukker, når sætningen er færdig (»stop musikken« er en kommando, ikke en afslutning). Den gamle regel, hvor al snak startede 12 s forfra, er væk; en samtale lukker senest efter 30 s, også ved en fejlagtig vækning ved et tændt tv.
+- Stemme: musikken kommer op igen, så snart stemmen er færdig med at tale, i stedet for først når samtalen lukker, og dæmpes igen kun, når nogen taler i vinduet. Ringen lyser kun i vinduet (dæmpes mod slutningen i et opfølgningsvindue) og slukker med en blød slutlyd. Én loglinje pr. samtale (`voice_end`) viser, hvordan den sluttede og hvor hurtigt.
+
 ## 2.1.103
 
 - PodView, natskærm: lysstyrken følger indstillingerne hver gang. Før blev niveauet regnet som sendt, så snart Home Assistant tog imod beskeden, også når iPad'en aldrig fik den, og så blev det aldrig sendt igen, heller ikke efter en genstart. Nu sendes det rigtige niveau ved sideindlæsning, genforbindelse, når siden kommer frem igen, og hver gang natskærmen åbner, og igen (højst to gange) hvis iPad'ens egen lysstyrke ikke følger med.
