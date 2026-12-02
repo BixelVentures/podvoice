@@ -204,11 +204,23 @@ def test_a_new_utterance_drops_an_old_goodbye_text():
 
 
 @pytest.mark.parametrize("text", ["stop", "Vent!", "stille"])
-def test_a_whole_stop_word_closes_after_300_ms(text):
+def test_a_whole_stop_word_closes_after_half_a_second(text):
     w = VoiceWindow()  # even mid-reply
     w.user_text(100.0, text)
-    assert w.due(100.2) is None
-    assert w.due(100.3) == "stop" and w.reason == "stop"
+    assert w.due(100.5) is None
+    assert w.due(100.6) == "stop" and w.reason == "stop"
+
+
+def test_stop_then_musikken_half_a_second_later_is_a_request():
+    """N5: speech has ended after "stop"; the next delta comes 0.5 s later."""
+    w = VoiceWindow()
+    w.speech(99.8, True)
+    w.user_text(99.9, "stop")
+    w.speech(100.0, False)
+    assert w.due(100.4) is None
+    assert w.due(100.4 + 0.1) is None  # 0.5 s after the delta, not yet strictly past
+    w.user_text(100.5, " musikken")
+    assert w.due(102.0) is None and w.state != CLOSING
 
 
 @pytest.mark.parametrize(
@@ -228,7 +240,8 @@ def test_a_stop_word_while_still_speaking_waits_for_the_utterance():
     w.user_text(100.1, "stop")
     assert w.due(100.5) is None  # local detector still active
     w.speech(100.6, False)
-    assert w.due(100.9) == "stop"
+    assert w.due(101.1) is None
+    assert w.due(101.2) == "stop"
 
 
 @pytest.mark.parametrize(
@@ -263,3 +276,28 @@ def test_voice_end_record_has_the_fields():
     rec = w.record()
     assert rec["reason"] == "window_timeout" and rec["W_ms"] == 4000
     assert set(rec) >= {"t_end_source", "reducks", "false_reducks", "waits", "window_turns"}
+
+
+def test_a_breath_mid_sentence_does_not_close_a_follow_up():
+    """N1: speech 3.0-4.5 s, 0.3 s pause, speech 4.8-10 s, no transcript deltas."""
+    w = ended()
+    run(w, 100.0, 102.9)
+    assert run(w, 103.0, 104.4, active=True) == (None, None)
+    assert run(w, 104.5, 104.7) == (None, None)
+    assert w.state == DECIDING
+    assert run(w, 104.8, 110.0, active=True) == (None, None)  # never cut mid-utterance
+    # The utterance ends at 10.1 s; Live has its 3.5 s decision from the last speech.
+    assert run(w, 110.1, 120.0) == ("not_addressed", 13.5)
+
+
+def test_sustained_speech_past_the_hard_cap_no_longer_extends_the_decision():
+    w = ended()
+    run(w, 103.0, 104.4, active=True)
+    run(w, 104.5, 104.7)
+    assert w.state == DECIDING
+    assert run(w, 104.8, 125.0, active=True)[0] == "hard_cap"
+
+
+def test_a_false_wake_beside_a_tv_closes_at_the_ceiling():
+    """N2: the wake window has the 30 s ceiling too."""
+    assert run(ended(source="wake"), 100.5, 140.0, active=True) == ("hard_cap", 30.0)

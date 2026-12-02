@@ -137,13 +137,14 @@ async def test_a_whole_stop_closes_for_real(monkeypatch):
         await said(session, "stop")
         index = await feed(session, link, clock, 5, 30)
         await until(lambda: not session._active)
-        assert session._trace_reason == "stop" and index is not None and index <= 10
+        # 500 ms debounce after the whole word, then the next row.
+        assert session._trace_reason == "stop" and index is not None and index <= 12
     finally:
         await session.aclose()
 
 
 @pytest.mark.asyncio
-async def test_barge_in_during_the_window_ducks_and_cancels_the_deadline(monkeypatch):
+async def test_live_speaking_in_the_window_ducks_and_cancels_the_deadline(monkeypatch):
     session, _sdk, link, clock = await opened(monkeypatch)
     attention = session.heartbeat._att
     try:
@@ -155,6 +156,27 @@ async def test_barge_in_during_the_window_ducks_and_cancels_the_deadline(monkeyp
         await until(lambda: len(attention.engage_calls) > engaged)
         assert session._voice_window.state == REPLY and session._live_duck_on
         assert session._voice_window.deadline is None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_user_barge_in_over_a_window_reply_keeps_the_conversation(monkeypatch):
+    """N5: the user talks over Live's reply to a window turn: nothing closes, no
+    deadline runs and the music stays down while the reply is owed."""
+    session, _sdk, link, clock = await opened(monkeypatch)
+    try:
+        await until(lambda: session.heartbeat._admitted)
+        await feed(session, link, clock, 0, 10)  # window open, music back
+        await feed(session, link, clock, 10, 15, active=True)  # a window turn
+        await session._on_live_event(audio(session))  # Live answers it
+        assert session._voice_window.state == REPLY
+        await feed(session, link, clock, 15, 40, active=True)  # the user talks over it
+        assert session._active and session._close_task is None
+        assert session._voice_window.state == REPLY and session._live_duck_on
+        assert session._voice_window.window_turns == 1
+        await feed(session, link, clock, 40, 50)  # the reply's audio is still queued
+        assert session._active and session._voice_window.state == REPLY
     finally:
         await session.aclose()
 
@@ -212,16 +234,18 @@ async def test_wait_for_user_through_the_live_dispatch_caps_the_window(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_the_ring_is_dim_in_the_window_after_the_wake_word(monkeypatch):
-    """S3: the window after wake dims too; no work-LED repaint overrides it."""
+async def test_the_ring_is_bright_in_the_window_after_the_wake_word(monkeypatch):
+    """N4: the wake window ring stays bright (the dim decay is for follow-ups only),
+    and no work-LED repaint overrides the window's ring."""
     session, _sdk, link, clock = await opened(monkeypatch, played=False)
     try:
         session._set_led(thin_module.State.LISTENING)  # an ordinary wake paint
-        await feed(session, link, clock, 0, 10)
+        await feed(session, link, clock, 0, 30)
         await asyncio.sleep(0.1)
         full = thin_module.led_command_for(thin_module.State.LISTENING, muted=False).brightness
         lit = [b for on, _rgb, b in link.light_commands if on]
-        assert lit and lit[-1] < full
+        assert lit and all(b == pytest.approx(full) for b in lit)
+        assert session._voice_window.t_end_source == "wake"
     finally:
         await session.aclose()
 

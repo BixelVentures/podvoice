@@ -5748,11 +5748,16 @@ class ThinSession:
                 )
 
     def _sync_voice_ring(self, now: float) -> None:
-        """Ring: dim and decaying in the window, bright while someone is heard."""
+        """Ring: dim and decaying in a follow-up window, bright while someone is heard.
+
+        The window right after the wake word stays bright: the room just asked.
+        """
         w = self._voice_window_live()
         if w is None or self._muted or not hasattr(self.voicepe, "set_light"):
             return
-        if w.state == WINDOW and w.t_end is not None and w.deadline is not None:
+        if w.state in (WINDOW, WINDOW_DECIDING) and w.t_end_source == "wake":
+            level = 1.0
+        elif w.state == WINDOW and w.t_end is not None and w.deadline is not None:
             span = max(w.deadline - w.t_end, 0.001)
             share = min(max((now - w.t_end) / span, 0.0), 1.0)
             level = LIVE_WINDOW_RING[0] + (LIVE_WINDOW_RING[1] - LIVE_WINDOW_RING[0]) * share
@@ -8447,7 +8452,9 @@ class ThinSession:
         voice_window = self._voice_window_live()
         speech = observation.get("input")
         if voice_window is not None and isinstance(speech, dict) and speech.get("valid") is True:
-            # The native speech detector is the only timer input; transcripts never are.
+            # The native speech detector drives the window. Transcript deltas also open
+            # HEARING and restart the decision clock (_voice_window_user_text); every
+            # wait is bounded by the window's absolute ceiling.
             voice_window.speech(now, speech.get("state") == "active")
         if voice_window is not None:
             self._drive_voice_window(now)

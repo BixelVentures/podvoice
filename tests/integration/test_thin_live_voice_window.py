@@ -138,7 +138,8 @@ async def test_a_whole_stop_word_closes_within_half_a_second(monkeypatch, word):
         await feed(session, link, clock, 0, 5, closes=closes)
         await said(session, word)
         index = await feed(session, link, clock, 5, 20, closes=closes)
-        assert closes == ["stop"] and at(index) - 0.4 <= 0.5
+        # Whole word: 500 ms with no further delta, then the next row.
+        assert closes == ["stop"] and at(index) - 0.4 <= 0.7
     finally:
         await session.aclose()
 

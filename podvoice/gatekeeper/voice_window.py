@@ -91,7 +91,7 @@ class Knobs:
     hard_cap_s: float = 14.0  # a decision that ends past T_end + this is a hard_cap close
     ceiling_s: float = 30.0  # absolute: even an unending segment (TV) closes here
     closer_debounce_s: float = 0.6  # a goodbye closes after this long without speech
-    stop_debounce_s: float = 0.3  # a bare stop/vent/stille must be the whole utterance
+    stop_debounce_s: float = 0.5  # a bare stop/vent/stille must be the whole utterance
     new_segment_gap_s: float = 1.0  # silence that starts a new utterance
 
     def window_s(self, kind: str) -> float:
@@ -211,8 +211,16 @@ class VoiceWindow:
             self._closer_at = self._stop_at = None  # the user went on talking
         self._quiet_since = None
         sustained = now - self._speech_since + _EPS >= self.knobs.speech_trigger_ms / 1000
-        # DECIDING ignores further local sound (vocals in music); words Live hears
-        # restart its clock through heard_words().
+        # Sustained speech in DECIDING is the same user going on after a breath: it
+        # restarts the decision clock (music is ducked here, so vocals in the music
+        # cannot keep it alive), but not past T_end + hard_cap_s.
+        if (
+            sustained
+            and self.state == DECIDING
+            and self.t_end is not None
+            and now + _EPS < self.t_end + self.knobs.hard_cap_s
+        ):
+            self._decide_at = now
         if sustained and self.state == WINDOW and not self._no_reduck:
             self._hear(now)
 
@@ -288,12 +296,17 @@ class VoiceWindow:
         if self.state == CLOSING:
             return None
         quiet = self._speech_since is None
+        spoke = self._quiet_since  # when the local detector last went quiet
         if quiet and self._stop_at is not None:
-            if now - self._stop_at + _EPS >= self.knobs.stop_debounce_s:
+            # From the later of the word and the end of speech, strictly longer than
+            # the debounce: a delta arriving exactly then still counts.
+            since = max(self._stop_at, spoke if spoke is not None else self._stop_at)
+            if now - since - _EPS >= self.knobs.stop_debounce_s:
                 self._close("stop")
                 return self.reason
         if quiet and self._closer_at is not None:
-            if now - self._closer_at + _EPS >= self.knobs.closer_debounce_s:
+            since = max(self._closer_at, spoke if spoke is not None else self._closer_at)
+            if now - since + _EPS >= self.knobs.closer_debounce_s:
                 self._close("closer")
                 return self.reason
         if self.state == REPLY or self.deadline is None or self.t_end is None:
@@ -310,15 +323,16 @@ class VoiceWindow:
         if self.state == WINDOW and not self.segment_open:
             self._close("window_timeout")
             return self.reason
-        if wake:
-            return None  # the first request after the wake word is never cut
-        # A segment is open at the deadline: one grace period. Past the 14 s cap the
-        # utterance still ends and gets its decision (reason hard_cap); only the
-        # absolute ceiling cuts a segment that never ends (TV all along).
-        self.grace_used = True
+        # The absolute ceiling holds for every window, the wake window too (a false
+        # wake beside a TV must not keep the music ducked until max_session).
         if now + _EPS >= self.t_end + self.knobs.ceiling_s:
             self._close("hard_cap")
             return self.reason
+        if wake:
+            return None  # the first request after the wake word is otherwise never cut
+        # A segment is open at the deadline: one grace period. Past the 14 s cap the
+        # utterance still ends and gets its decision (reason hard_cap).
+        self.grace_used = True
         return None
 
     def record(self) -> dict:
