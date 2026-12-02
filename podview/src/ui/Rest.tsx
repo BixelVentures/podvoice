@@ -97,13 +97,15 @@ export const CROSSFADE_S = 1.2;
  * (showNew), and the round goes on after it.
  *
  * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
- * beside it, and a portrait's blurred backdrop cross-fades along instead of sliding; let go past a quarter of the
- * width or thrown, it pages on the navigation spring with the finger's velocity, else it springs back. The 20 s
- * start again from the release. Both neighbours are decoded ahead and mounted (drawn at .001, their backdrops drawn)
- * while Ro is open, so a swipe never decodes, mounts or draws anything (at most three decoded photos: the wall iPad's
- * memory). A portrait's backdrop is a tiny copy of it, drawn once and scaled up (a soft blur that costs nothing),
- * never a live blur filter on the full photo. Reduced motion: the neighbour cross-fades in place of the
- * slide.
+ * beside it; let go past a quarter of the width or thrown, it pages on the navigation spring with the finger's
+ * velocity, else it springs back. The 20 s start again from the release. Each photo is one slide with its own
+ * backdrop, as a photo frame pages (Frameo, Apple Photos): a page slides the slides and a crossfade fades them, so a
+ * backdrop always moves and fades with its photo and nothing switches when a page lands or a crossfade ends.
+ * Both neighbours are decoded ahead and mounted (drawn at .001) while Ro is open, so a swipe never decodes, mounts or
+ * draws anything. At most the photo and its two neighbours are decoded (and the photo a crossfade leaves): the wall
+ * iPad's memory; a photo that leaves the page lets go of its picture at once. A portrait's backdrop is a small
+ * blurred copy of it, drawn once and scaled up, never a live blur filter on the full photo. Reduced motion: the
+ * neighbour cross-fades in place of the slide.
  */
 export interface CarouselRound {
   order: readonly RestPhoto[];
@@ -129,47 +131,91 @@ interface Layer {
   key: string;
 }
 
-// A portrait's backdrop: the photo drawn cover-wise into a canvas of a few dozen pixels (the stage's shape) and
-// darkened, then scaled up to the stage by the compositor; the upscale is the blur. Drawn through a 128-px step so the
-// small copy averages the photo instead of sampling a few of its pixels.
-export const BACKDROP = {width: 36, height: 25, step: 128, darken: 0.25};
+// A portrait's backdrop: the photo drawn cover-wise into a small canvas of the stage's shape (an eighth of it),
+// blurred once and darkened there, then scaled up to the stage. The look of the old live blur (until 2.1.79: the photo
+// at 110 %, `blur-2xl` = 40 px, `brightness-75`) at the canvas's scale: zoom 1.1, sigma 5 px (40 px / 8), darken
+// .25. A canvas of a few dozen pixels scaled up unblurred (2.1.79) showed its pixels as coarse blocks.
+export const BACKDROP = {width: 148, height: 103, zoom: 1.1, sigma: 5, darken: 0.25};
+
+/** Three box blurs each way (a Gaussian of `sigma`), darkened; edges clamped. In place on RGBA pixels. */
+export function blurBackdrop(pixels: {data: Uint8ClampedArray; width: number; height: number}, sigma = BACKDROP.sigma,
+  darken = BACKDROP.darken) {
+  const {data, width, height} = pixels;
+  const radius = Math.max(1, Math.round((Math.sqrt(4 * sigma * sigma + 1) - 1) / 2));
+  const span = 2 * radius + 1;
+  const line = new Float32Array(Math.max(width, height));
+  const pass = (lines: number, length: number, lineStep: number, stride: number) => {
+    for (let at = 0; at < lines; at++) {
+      const start = at * lineStep;
+      for (let channel = 0; channel < 3; channel++) {
+        for (let i = 0; i < length; i++) line[i] = data[start + i * stride + channel] ?? 0;
+        const value = (i: number) => line[Math.min(length - 1, Math.max(0, i))] ?? 0;
+        let sum = 0;
+        for (let i = -radius; i <= radius; i++) sum += value(i);
+        for (let i = 0; i < length; i++) {
+          data[start + i * stride + channel] = sum / span;
+          sum += value(i + radius + 1) - value(i - radius);
+        }
+      }
+    }
+  };
+  for (let round = 0; round < 3; round++) {
+    pass(height, width, width * 4, 4);
+    pass(width, height, 4, width * 4);
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = (data[i] ?? 0) * (1 - darken);
+    data[i + 1] = (data[i + 1] ?? 0) * (1 - darken);
+    data[i + 2] = (data[i + 2] ?? 0) * (1 - darken);
+  }
+}
 
 export function drawBackdrop(canvas: HTMLCanvasElement, photo: HTMLImageElement) {
   const {naturalWidth: width, naturalHeight: height} = photo;
   if (!width || !height) return;
   try {
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    if (!context) return;
     const ratio = canvas.width / canvas.height;
-    const crop = width / height > ratio ? {w: height * ratio, h: height} : {w: width, h: width / ratio};
-    const sx = (width - crop.w) / 2;
-    const sy = (height - crop.h) / 2;
-    const step = canvas.ownerDocument.createElement('canvas');
-    step.width = BACKDROP.step;
-    step.height = Math.round(BACKDROP.step / ratio);
-    const middle = step.getContext('2d');
-    const target = canvas.getContext('2d');
-    if (!middle || !target) return;
-    middle.imageSmoothingQuality = 'high';
-    middle.drawImage(photo, sx, sy, crop.w, crop.h, 0, 0, step.width, step.height);
-    target.imageSmoothingQuality = 'high';
-    target.drawImage(step, 0, 0, canvas.width, canvas.height);
-    target.fillStyle = `rgba(0,0,0,${String(BACKDROP.darken)})`;
-    target.fillRect(0, 0, canvas.width, canvas.height);
+    const cover = width / height > ratio ? {w: height * ratio, h: height} : {w: width, h: width / ratio};
+    const w = cover.w / BACKDROP.zoom;
+    const h = cover.h / BACKDROP.zoom;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(photo, (width - w) / 2, (height - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    blurBackdrop(pixels);
+    context.putImageData(pixels, 0, 0);
   } catch {
     // A photo the canvas may not read: the ink stays under it.
   }
 }
 
+// A backdrop is drawn from its slide's photo: when the canvas mounts beside a photo already loaded, else when the
+// photo loads (its onLoad).
+function backdropRef(canvas: HTMLCanvasElement | null) {
+  const photo = canvas?.parentElement?.querySelector('img');
+  if (canvas && photo?.complete && photo.naturalWidth > 0) drawBackdrop(canvas, photo);
+}
+
+// A photo that leaves the page lets go of its picture at once: WebKit keeps a decoded picture for as long as an
+// element holds it, and a removed <img> holds it until the collector gets to it (the wall's WebView was killed on
+// memory, 2 Dec). Removing src fires no error.
+function letGoRef(photo: HTMLImageElement | null) {
+  return photo ? () => {
+    photo.removeAttribute('src');
+  } : undefined;
+}
+
 // A neighbour is fetched and decoded off the gesture (img.decode(), off the main thread), and only then mounted: a
-// swipe never waits for a picture, and a layer never appears mid-move. Returns whether it is decoded. The album's
-// photos are already the screen's size (photos_cloud.py: the derivative nearest 2048 px), so a decoded photo is
-// what the screen draws, never more.
-function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void): boolean {
+// swipe never waits for a picture, and a layer never appears mid-move. `onReady` gets its src once decoded. The
+// album's photos are already the screen's size (photos_cloud.py: the derivative nearest 2048 px), so a decoded photo
+// is what the screen draws, never more.
+function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void, onReady: (src: string) => void) {
   const src = photo?.src;
   const key = photo ? photoKey(photo) : '';
-  const [decoded, setDecoded] = useState<string | null>(null);
-  const fail = useRef(onFail);
+  const callbacks = useRef({onFail, onReady});
   useEffect(() => {
-    fail.current = onFail;
+    callbacks.current = {onFail, onReady};
   });
   useEffect(() => {
     if (!src || typeof Image === 'undefined') return;
@@ -177,20 +223,21 @@ function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => vo
     const image = new Image();
     image.decoding = 'async';
     image.onerror = () => {
-      fail.current(key);
+      callbacks.current.onFail(key);
     };
     image.src = src;
     const ready = () => {
-      if (live) setDecoded(src);
+      if (live) callbacks.current.onReady(src);
     };
     if (typeof image.decode === 'function') image.decode().then(ready, () => undefined);
     else ready();
     return () => {
       live = false;
       image.onerror = null;
+      // No longer a neighbour: its decode is let go (a fast run of swipes never piles up decoded photos).
+      image.removeAttribute('src');
     };
   }, [src, key]);
-  return src !== undefined && decoded === src;
 }
 
 export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, pager}: {
@@ -270,8 +317,17 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   // is skipped. At most three photos are decoded: the photo and its two neighbours (the one leaving a crossfade is
   // the previous one). A neighbour not yet decoded is mounted only if a finger pages towards it.
   const [swiping, setSwiping] = useState(false);
-  const previousReady = useFetchAhead(previous, fail);
-  const nextReady = useFetchAhead(next, fail);
+  // The photos known decoded: fetched ahead, or loaded on the page. The photo a page leaves is one, so it stays on
+  // the page as the neighbour it now is (never taken down and built again). The window is at most four photos; the
+  // last eight are kept.
+  const [decoded, setDecoded] = useState<readonly string[]>([]);
+  const ready = useCallback((src: string) => {
+    setDecoded(list => (list.includes(src) ? list : [...list.slice(-7), src]));
+  }, []);
+  useFetchAhead(previous, fail, ready);
+  useFetchAhead(next, fail, ready);
+  const previousReady = previous !== undefined && decoded.includes(previous.src);
+  const nextReady = next !== undefined && decoded.includes(next.src);
 
   // The photo shown and the one it crossfades from (none after a page: the swipe already moved it away).
   const shownKey = photo ? photoKey(photo) : null;
@@ -304,7 +360,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
 
   // Drawn straight to the DOM (no render per frame): the finger's offset and the crossfade's progress.
   const root = useRef<HTMLDivElement>(null);
-  const nodes = useRef(new Map<string, {back: HTMLElement | null; fore: HTMLElement | null}>());
+  const slides = useRef(new Map<string, HTMLElement>());
   const drag = useRef(0);
   const fade = useRef(1);
   const fading = useRef<AnimationPlaybackControls | null>(null);
@@ -322,33 +378,24 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     const p = Math.min(1, Math.abs(dx) / width);
     const toward = dx < 0 ? nextNow : dx > 0 ? previousNow : null;
     const side = dx < 0 ? 1 : -1;
-    for (const [layerKey, {back, fore}] of nodes.current) {
-      let x = 0, foreOpacity = WAITING, backOpacity = WAITING, foreZ = 0, backZ = 0;
+    for (const [layerKey, slide] of slides.current) {
+      let x = 0, opacity = WAITING, z = 0;
       if (layerKey === shownNow) {
         x = still ? 0 : dx;
-        foreOpacity = still ? fade.current * (1 - p) : fade.current;
-        backOpacity = still ? foreOpacity : fade.current;
-        foreZ = backZ = 2;
+        opacity = still ? fade.current * (1 - p) : fade.current;
+        z = 2;
       } else if (layerKey === toward && p > 0) {
-        // The neighbour slides in beside it; its backdrop cross-fades over the shown one's (it never slides).
+        // The neighbour slides in beside it, its backdrop with it; reduced motion: it waits under the fading photo.
         x = still ? 0 : side * width + dx;
-        foreOpacity = 1;
-        backOpacity = still ? 1 : p;
-        foreZ = still ? 1 : 3;
-        backZ = still ? 1 : 3;
+        opacity = 1;
+        z = still ? 1 : 3;
       } else if (layerKey === leavingNow) {
-        foreOpacity = backOpacity = 1;
-        foreZ = backZ = 1;
+        opacity = 1;
+        z = 1;
       }
-      if (fore) {
-        fore.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
-        fore.style.opacity = String(foreOpacity);
-        fore.style.zIndex = String(foreZ);
-      }
-      if (back) {
-        back.style.opacity = String(backOpacity);
-        back.style.zIndex = String(backZ);
-      }
+      slide.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      slide.style.opacity = String(opacity);
+      slide.style.zIndex = String(z);
     }
   }, [widthOf]);
   useLayoutEffect(() => {
@@ -443,40 +490,36 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
 
   const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
     dim && 'brightness-25 saturate-60', more);
-  const bind = (layerKey: string, part: 'back' | 'fore') => (node: HTMLElement | null) => {
-    const entry = nodes.current.get(layerKey) ?? {back: null, fore: null};
-    entry[part] = node;
-    if (!entry.back && !entry.fore) nodes.current.delete(layerKey);
-    else nodes.current.set(layerKey, entry);
-  };
-  // A portrait's backdrop is known once its photo has loaded: drawn from the photo already on the page.
-  const backdrop = (layerKey: string) => (node: HTMLCanvasElement | null) => {
-    bind(layerKey, 'back')(node);
-    const fore = nodes.current.get(layerKey)?.fore;
-    if (node && fore instanceof HTMLImageElement && fore.complete && fore.naturalWidth > 0) drawBackdrop(node, fore);
-  };
+  // One stable ref for every slide (its key is on the node): it is held while mounted, never let go and taken again.
+  const slideRef = useCallback((node: HTMLDivElement | null) => {
+    const layerKey = node?.dataset.slide;
+    if (!node || layerKey === undefined) return;
+    slides.current.set(layerKey, node);
+    return () => {
+      if (slides.current.get(layerKey) === node) slides.current.delete(layerKey);
+    };
+  }, []);
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink"
       aria-hidden={!photo} data-photo={shownKey ?? undefined}>
-      {/* A portrait photo stands whole on a blurred, darkened copy of itself; the copies are a plane of their own
-          under every photo, so a page slides the photos and cross-fades the copies. */}
-      <div className="absolute inset-0">
-        {layers.map(layer => (portrait(layer.photo) ? (
-          <canvas key={layer.key} ref={backdrop(layer.key)} width={BACKDROP.width} height={BACKDROP.height}
-            aria-hidden="true" className={image('')} />
-        ) : null))}
-      </div>
-      <div className="absolute inset-0">
-        {layers.map(layer => (
-          <img key={layer.key} ref={bind(layer.key, 'fore')} src={layer.photo.src}
-            alt={layer.key === shownKey ? layer.photo.alt : ''}
+      {/* A slide per photo: a portrait stands whole on a blurred, darkened copy of itself, and the two move and fade
+          as one. */}
+      {layers.map(layer => (
+        <div key={layer.key} ref={slideRef} data-slide={layer.key}
+          className="pointer-events-none absolute inset-0 will-change-transform">
+          {portrait(layer.photo) ? (
+            <canvas ref={backdropRef} width={BACKDROP.width} height={BACKDROP.height} aria-hidden="true"
+              className={image('')} />
+          ) : null}
+          <img ref={letGoRef} src={layer.photo.src} alt={layer.key === shownKey ? layer.photo.alt : ''}
             {...(layer.key === shownKey ? {} : {'aria-hidden': true})}
             decoding="async"
-            className={image(cx('will-change-transform', portrait(layer.photo) ? 'object-contain' : 'object-cover'))}
+            className={image(portrait(layer.photo) ? 'object-contain' : 'object-cover')}
             onLoad={event => {
+              ready(layer.photo.src);
               const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
-              const back = nodes.current.get(layer.key)?.back;
-              if (back instanceof HTMLCanvasElement) drawBackdrop(back, event.currentTarget);
+              const back = event.currentTarget.parentElement?.querySelector('canvas');
+              if (back) drawBackdrop(back, event.currentTarget);
               setPortraits(map => (map.get(layer.key) === height > width ? map
                 : new Map(map).set(layer.key, height > width)));
             }}
@@ -484,8 +527,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
               fail(layer.key);
             }}
           />
-        ))}
-      </div>
+        </div>
+      ))}
       {/* The canvas's scrims: darker at the top (the clock) and the bottom (the cards). */}
       <i className="absolute inset-x-0 top-0 block h-[280px] bg-linear-to-b from-black/42 to-transparent" />
       <i className="absolute inset-x-0 bottom-0 block h-[260px] bg-linear-to-t from-black/35 to-transparent" />
