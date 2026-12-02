@@ -9,8 +9,8 @@ import {transport} from '../lib/ha/transport';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
-import {enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, RECIPE_IDLE_MS, resetRestRound,
-  restClock, restRound,
+import {enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PREWARM_MS, RECIPE_IDLE_MS,
+  resetRestRound, restClock, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
 
@@ -146,6 +146,22 @@ describe('Ro on the panel', () => {
     expect(photo()).toBeNull();
     advance(RECIPE_IDLE_MS - IDLE_MS);
     expect(photo()).not.toBeNull();
+  });
+
+  it('Ro\'s first photo is decoded just before the idle wait ends, so Ro never opens on the ink', async () => {
+    // The first open showed black before the photo came (owner, 2 Dec).
+    const decoded: string[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      decoded.push(this.src);
+      return Promise.resolve();
+    });
+    mount();
+    await flush();
+    advance(IDLE_MS - PREWARM_MS - 10);
+    expect(decoded).toEqual([]);
+    advance(20);
+    expect(decoded.filter(src => src.includes('/photos/'))).toHaveLength(1);
+    expect(photo()).toBeNull();
   });
 
   it('any touch starts the wait again', async () => {

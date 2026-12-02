@@ -1,10 +1,11 @@
 // Ro's carousel fed by the shared album (A-FotoRo, decided 11 Nov): 20 s a photo with a 1.2-s crossfade, the newest
 // first then the rest at random without repeats; a photo added to the album comes next, a removed one leaves the
 // round, the photo on screen stays; the next photo is fetched while this one shows; offline the last photo stays.
-import {act, render, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import {createRef} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {BACKDROP, blurBackdrop, CAROUSEL_MS, carouselOrder, mergeAlbum, PhotoCarousel} from './Rest';
+import {BACKDROP, blurBackdrop, CAROUSEL_MS, carouselOrder, FLIP, forgetSeen, mergeAlbum, PhotoCarousel, seenTone}
+  from './Rest';
 import type {CarouselPager, RestPhoto} from './Rest';
 
 const photo = (id: string, at: number, portrait = false): RestPhoto =>
@@ -41,9 +42,27 @@ describe('mergeAlbum', () => {
 
 describe('PhotoCarousel', () => {
   const images: {src: string; onerror: (() => void) | null}[] = [];
+  // Each <img> decodes when the test says so (decodes.get(id)?.()), or at once when `instant`.
+  const decodes = new Map<string, () => void>();
+  let instant = true;
+  let decoding = 0;
+  const idOf = (src: string) => /photos\/([^?]+)/.exec(src)?.[1] ?? src;
   beforeEach(() => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     images.length = 0;
+    decodes.clear();
+    instant = true;
+    localStorage.clear();
+    forgetSeen();
+    decoding = 0;
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      decoding += 1;
+      if (instant) return Promise.resolve();
+      const id = idOf(this.getAttribute('src') ?? '');
+      return new Promise<void>(resolve => {
+        decodes.set(id, resolve);
+      });
+    });
     vi.stubGlobal('Image', class {
       decoding = '';
       onerror: (() => void) | null = null;
@@ -64,33 +83,49 @@ describe('PhotoCarousel', () => {
     vi.unstubAllGlobals();
   });
   const shown = (container: HTMLElement) => container.querySelector('[data-photo]')?.getAttribute('data-photo');
-
-  it('the newest first, the next fetched ahead, 20 s each, every photo once a round, a new photo shows at once', () => {
-    const {container, rerender} = render(<PhotoCarousel photos={ALBUM} />);
-    expect(shown(container)).toBe('A-4');
-    const seen = [shown(container)];
-    for (let step = 0; step < 3; step++) {
-      const ahead = images.at(-1)?.src;
-      act(() => {
-        vi.advanceTimersByTime(CAROUSEL_MS);
-      });
-      // The photo that comes was fetched while the last one showed.
-      expect(ahead).toContain(`/${String(shown(container))}?`);
-      seen.push(shown(container));
-    }
-    expect(new Set(seen).size).toBe(4);
-    // A photo added to the album shows at once (owner, 27 Nov), with its own 20 s; the round goes on after it.
-    rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)]} />);
-    expect(shown(container)).toBe('A-9');
-    act(() => {
-      vi.advanceTimersByTime(CAROUSEL_MS - 1);
+  const slide = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`[data-slide="${id}"]`);
+  const picture = (container: HTMLElement, id: string) => slide(container, id)?.querySelector('img');
+  const decode = async (id: string) => {
+    await act(async () => {
+      decodes.get(id)?.();
+      await Promise.resolve();
     });
-    expect(shown(container)).toBe('A-9');
-    // The same album read again (new signatures) is no new photo.
-    const now = shown(container);
-    rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)].map(item => ({...item, src: `${item.src}&x=1`}))} />);
-    expect(shown(container)).toBe(now);
-  });
+  };
+  const flush = async () => {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  it('the newest first, the next decoded ahead, 20 s each, every photo once a round, a new photo shows at once',
+    async () => {
+      const {container, rerender} = render(<PhotoCarousel photos={ALBUM} />);
+      expect(shown(container)).toBe('A-4');
+      const seen = [shown(container)];
+      for (let step = 0; step < 3; step++) {
+        await flush();
+        const ahead = [...container.querySelectorAll<HTMLElement>('[data-slide][data-decoded=true]')]
+          .map(item => item.dataset.slide);
+        act(() => {
+          vi.advanceTimersByTime(CAROUSEL_MS);
+        });
+        // The photo that comes was on the page and decoded while the last one showed.
+        expect(ahead).toContain(shown(container));
+        seen.push(shown(container));
+      }
+      expect(new Set(seen).size).toBe(4);
+      // A photo added to the album shows at once (owner, 27 Nov), with its own 20 s; the round goes on after it.
+      rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)]} />);
+      expect(shown(container)).toBe('A-9');
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_MS - 1);
+      });
+      expect(shown(container)).toBe('A-9');
+      // The same album read again (new signatures) is no new photo.
+      const now = shown(container);
+      rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)].map(item => ({...item, src: `${item.src}&x=1`}))} />);
+      expect(shown(container)).toBe(now);
+    });
 
   it('a portrait stands on its blurred copy from the first paint: a small canvas, never a blur on the photo', () => {
     // The wall iPad's freeze (30 Nov): a live blur over each full photo was the heaviest layer on the page.
@@ -124,7 +159,8 @@ describe('PhotoCarousel', () => {
     const pager = createRef<CarouselPager>();
     const {container} = render(<PhotoCarousel photos={ALBUM} pager={pager} />);
     expect(container.querySelectorAll('img')).toHaveLength(3);
-    expect(images.map(image => image.src)).toHaveLength(2);
+    // Each one's own element is decoded as it mounts, before any finger moves towards it.
+    expect(decoding).toBe(3);
     const before = [...container.querySelectorAll('img')];
     act(() => {
       pager.current?.begin();
@@ -134,9 +170,10 @@ describe('PhotoCarousel', () => {
     expect([...container.querySelectorAll('img')]).toEqual(before);
   });
 
-  it('swiped again and again (children at the wall), at most three photos stay decoded; one that leaves lets go',
+  it('swiped again and again (children at the wall), at most five photos stay decoded; one that leaves lets go',
     async () => {
-      // The wall's WebView was killed on memory with Ro shown (2 Dec): every photo a swipe passes must be let go.
+      // The wall's WebView was killed on memory with Ro shown (2 Dec): every photo a swipe passes must be let go. While
+      // someone flips, the photos two away are decoded too (owner, 2 Dec: no black when the children flip fast): five.
       vi.useRealTimers();
       const pager = createRef<CarouselPager>();
       const album = [...ALBUM, photo('P-5', 5, true), photo('A-6', 6), photo('P-7', 7, true)];
@@ -154,7 +191,7 @@ describe('PhotoCarousel', () => {
           expect(shown(container)).not.toBe(before);
         });
         const slides = [...container.querySelectorAll('[data-slide]')];
-        expect(slides.length).toBeLessThanOrEqual(3);
+        expect(slides.length).toBeLessThanOrEqual(5);
         for (const slide of slides) {
           expect(slide.querySelectorAll('img')).toHaveLength(1);
           expect(slide.querySelectorAll('canvas').length).toBeLessThanOrEqual(1);
@@ -164,8 +201,9 @@ describe('PhotoCarousel', () => {
       const gone = [...seen].filter(img => !img.isConnected);
       expect(gone.length).toBeGreaterThan(0);
       expect(gone.filter(img => img.hasAttribute('src'))).toEqual([]);
-      // The photos fetched ahead: only the two neighbours on screen now still hold a picture.
-      expect(images.filter(image => image.src !== '').length).toBeLessThanOrEqual(2);
+      // Only the window holds a picture: at most five, none of them outside it.
+      expect(container.querySelectorAll('img[src]').length).toBeLessThanOrEqual(5);
+      expect(images.filter(image => image.src.includes('/photos/'))).toEqual([]);
     });
 
   it('offline: a photo that cannot be fetched is skipped and the last one shown stays, with no error', () => {
@@ -173,9 +211,12 @@ describe('PhotoCarousel', () => {
     expect(shown(container)).toBe('A-4');
     // Every next photo fails to fetch (no network): the carousel stays on the one it has.
     for (let step = 0; step < 3; step++) {
-      act(() => {
-        images.at(-1)?.onerror?.();
-      });
+      const ahead = [...container.querySelectorAll<HTMLElement>('[data-slide]')]
+        .filter(item => item.dataset.slide !== 'A-4');
+      for (const item of ahead) {
+        const img = item.querySelector('img');
+        if (img) fireEvent.error(img);
+      }
     }
     act(() => {
       vi.advanceTimersByTime(CAROUSEL_MS * 3);
@@ -183,4 +224,120 @@ describe('PhotoCarousel', () => {
     expect(shown(container)).toBe('A-4');
     expect(container.textContent).toBe('');
   });
+  it('a photo shows only once its own <img> is decoded; until then its blurred copy and tone stand in, never the ink',
+    async () => {
+      // Ro's first open showed black before the photo popped in (owner, 2 Dec).
+      instant = false;
+      localStorage.setItem('podview.ro.seen', JSON.stringify({'A-4': {tone: 'rgb(120, 90, 60)',
+        blur: 'data:image/jpeg;base64,AAAA'}}));
+      forgetSeen();
+      const {container} = render(<PhotoCarousel photos={ALBUM} />);
+      await flush();
+      expect(shown(container)).toBe('A-4');
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('false');
+      expect(picture(container, 'A-4')?.style.opacity).toBe('0');
+      // Its copy from an earlier showing (drawn into the backdrop) and its tone stand in.
+      expect(slide(container, 'A-4')?.style.backgroundColor).toBe('rgb(120, 90, 60)');
+      expect(images.map(image => image.src)).toContain('data:image/jpeg;base64,AAAA');
+      // A photo never seen stands on the tone of the photo on screen.
+      const others = [...container.querySelectorAll<HTMLElement>('[data-slide]')]
+        .filter(item => item.dataset.slide !== 'A-4');
+      expect(others).toHaveLength(2);
+      for (const item of others) expect(item.style.backgroundColor).toBe('rgb(120, 90, 60)');
+      await decode('A-4');
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('true');
+      expect(picture(container, 'A-4')?.style.opacity).toBe('1');
+      // It fades in over the stand-in (a compositor-only opacity transition), never pops.
+      expect(picture(container, 'A-4')?.className).toContain('transition-opacity');
+      expect(seenTone('A-4')).toBe('rgb(120, 90, 60)');
+    });
+
+  it('a swipe towards a photo not decoded yet still moves; the stand-in shows, then the photo when decoded',
+    async () => {
+      instant = false;
+      localStorage.setItem('podview.ro.seen', JSON.stringify({'A-4': {tone: 'rgb(10, 80, 140)', blur: 'data:x'}}));
+      forgetSeen();
+      const pager = createRef<CarouselPager>();
+      const {container} = render(<PhotoCarousel photos={ALBUM} pager={pager} />);
+      await decode('A-4');
+      const next = [...container.querySelectorAll<HTMLElement>('[data-slide]')]
+        .find(item => item.dataset.slide !== 'A-4' && item.style.backgroundColor !== '');
+      const id = next?.dataset.slide ?? '';
+      expect(next?.dataset.decoded).toBe('false');
+      act(() => {
+        pager.current?.begin();
+        pager.current?.move(-300);
+      });
+      const toward = [...container.querySelectorAll<HTMLElement>('[data-slide]')]
+        .find(item => item.style.opacity === '1' && item.dataset.slide !== 'A-4');
+      expect(toward?.style.transform).toMatch(/translate3d\(\d/);
+      const towardId = toward?.dataset.slide ?? '';
+      // On screen beside the photo: its picture waits (opacity 0) on the tone, never on the ink.
+      expect(picture(container, towardId)?.style.opacity).toBe('0');
+      expect(slide(container, towardId)?.style.backgroundColor).toBe('rgb(10, 80, 140)');
+      await decode(towardId);
+      expect(picture(container, towardId)?.style.opacity).toBe('1');
+      expect(id).not.toBe('');
+    });
+
+  it('flipped faster than photos decode: each new photo stands on the last tone shown, never on the ink', async () => {
+    vi.useRealTimers();
+    instant = false;
+    // The photo Ro opens on (the newest) was seen before; none of the others ever decodes here.
+    localStorage.setItem('podview.ro.seen', JSON.stringify({'A-7': {tone: 'rgb(200, 150, 100)', blur: 'data:x'}}));
+    forgetSeen();
+    const pager = createRef<CarouselPager>();
+    const album = [...ALBUM, photo('A-5', 5), photo('A-6', 6), photo('A-7', 7)];
+    const {container} = render(<PhotoCarousel photos={album} pager={pager} />);
+    expect(shown(container)).toBe('A-7');
+    for (let swipe = 0; swipe < 4; swipe++) {
+      const before = shown(container);
+      act(() => {
+        pager.current?.begin();
+        pager.current?.move(-900);
+        pager.current?.release(-2);
+      });
+      await waitFor(() => {
+        expect(shown(container)).not.toBe(before);
+      });
+      expect(slide(container, String(shown(container)))?.dataset.decoded).toBe('false');
+      // Every slide on the page, the photo on screen too, stands on the last tone shown.
+      for (const item of container.querySelectorAll<HTMLElement>('[data-slide]')) {
+        expect(item.style.backgroundColor).toBe('rgb(200, 150, 100)');
+      }
+    }
+  });
+
+  it('while someone flips, the photos two away are decoded too and kept unseen; after the flipping only ±1 stay',
+    async () => {
+      vi.useRealTimers();
+      const flip = FLIP.ms;
+      FLIP.ms = 200;
+      try {
+        const pager = createRef<CarouselPager>();
+        const album = [...ALBUM, photo('A-5', 5), photo('A-6', 6), photo('A-7', 7)];
+        const {container} = render(<PhotoCarousel photos={album} pager={pager} />);
+        expect(container.querySelectorAll('[data-slide]')).toHaveLength(3);
+        const before = shown(container);
+        act(() => {
+          pager.current?.begin();
+          pager.current?.move(-900);
+          pager.current?.release(-2);
+        });
+        await waitFor(() => {
+          expect(shown(container)).not.toBe(before);
+        });
+        const slides = [...container.querySelectorAll<HTMLElement>('[data-slide]')];
+        expect(slides).toHaveLength(5);
+        // The two away are decoded on the page but not drawn.
+        expect(slides.filter(item => item.style.visibility === 'hidden')).toHaveLength(2);
+        // The photo just left is a neighbour now: it keeps its picture (it can come back within one swipe).
+        expect(picture(container, String(before))?.getAttribute('src')).toContain(`/${String(before)}?`);
+        await waitFor(() => {
+          expect(container.querySelectorAll('[data-slide]')).toHaveLength(3);
+        });
+      } finally {
+        FLIP.ms = flip;
+      }
+    });
 });

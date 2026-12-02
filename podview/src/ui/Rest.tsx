@@ -99,11 +99,15 @@ export const CROSSFADE_S = 1.2;
  * velocity, else it springs back. The 20 s start again from the release. Each photo is one slide with its own
  * backdrop, as a photo frame pages (Frameo, Apple Photos): a page slides the slides and a crossfade fades them, so a
  * backdrop always moves and fades with its photo and nothing switches when a page lands or a crossfade ends.
- * Both neighbours are decoded ahead and mounted (drawn at .001) while Ro is open, so a swipe never decodes, mounts or
- * draws anything. At most the photo and its two neighbours are decoded (and the photo a crossfade leaves): the wall
- * iPad's memory; a photo that leaves the page lets go of its picture at once. A portrait's backdrop is a small
- * blurred copy of it, drawn once and scaled up, never a live blur filter on the full photo. Reduced motion: the
- * neighbour cross-fades in place of the slide.
+ *
+ * Never black (owner, 2 Dec: »værre end en billig Frameo«): a slide shows its photo only once that very <img> is
+ * decoded (img.decode()); until then it shows what is already there, the photo's blurred copy from an earlier showing
+ * (`seen`, kept over a reload) or the backdrop colour of the photo on screen, and the photo fades in over it (200 ms).
+ * The neighbours (±1, and ±2 while someone flips) are mounted and decoded ahead, so a swipe never decodes; a photo
+ * that can come back within one swipe keeps its picture, and at most five photos are decoded (the wall iPad's memory):
+ * a photo that leaves the window lets go of its picture at once. A portrait's backdrop is a small blurred copy of it,
+ * drawn once and scaled up, never a live blur filter on the full photo. Reduced motion: the neighbour cross-fades in
+ * place of the slide.
  */
 export interface CarouselRound {
   order: readonly RestPhoto[];
@@ -188,55 +192,174 @@ export function drawBackdrop(canvas: HTMLCanvasElement, photo: HTMLImageElement)
   }
 }
 
-// A backdrop is drawn from its slide's photo: when the canvas mounts beside a photo already loaded, else when the
-// photo loads (its onLoad).
-function backdropRef(canvas: HTMLCanvasElement | null) {
-  const photo = canvas?.parentElement?.querySelector('img');
-  if (canvas && photo?.complete && photo.naturalWidth > 0) drawBackdrop(canvas, photo);
+// What a photo looked like, for the photos Ro showed last (also over a reload, in localStorage): its tone (the mean of
+// its backdrop) and its blurred copy (the backdrop as a small JPEG). A slide whose photo is not decoded yet shows this
+// instead of the ink; the tone of the photo on screen stands in for a photo never seen.
+interface Seen {
+  tone: string;
+  blur: string;
+}
+const SEEN_STORE = 'podview.ro.seen';
+export const SEEN_MAX = 24;
+const seen = new Map<string, Seen>();
+let seenRead = false;
+function seenPhotos(): Map<string, Seen> {
+  if (seenRead) return seen;
+  seenRead = true;
+  try {
+    const stored = JSON.parse(localStorage.getItem(SEEN_STORE) ?? '{}') as Record<string, Partial<Seen>>;
+    for (const [key, value] of Object.entries(stored)) {
+      if (typeof value.tone === 'string' && typeof value.blur === 'string') {
+        seen.set(key, {tone: value.tone, blur: value.blur});
+      }
+    }
+  } catch {
+    // Nothing kept (or not readable): the tone of the photo on screen, or the ink.
+  }
+  return seen;
+}
+/** A photo's tone from an earlier showing (`rgb(…)`), if Ro has shown it. */
+export const seenTone = (key: string) => seenPhotos().get(key)?.tone;
+/** Forget what Ro has seen (tests). */
+export function forgetSeen() {
+  seen.clear();
+  seenRead = false;
 }
 
-// A photo that leaves the page lets go of its picture at once: WebKit keeps a decoded picture for as long as an
-// element holds it, and a removed <img> holds it until the collector gets to it (the wall's WebView was killed on
-// memory, 2 Dec). Removing src fires no error.
-function letGoRef(photo: HTMLImageElement | null) {
-  return photo ? () => {
-    photo.removeAttribute('src');
-  } : undefined;
+function remember(key: string, canvas: HTMLCanvasElement) {
+  try {
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    if (!context) return;
+    const {data} = context.getImageData(0, 0, canvas.width, canvas.height);
+    const sum = [0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) {
+      sum[0] = (sum[0] ?? 0) + (data[i] ?? 0);
+      sum[1] = (sum[1] ?? 0) + (data[i + 1] ?? 0);
+      sum[2] = (sum[2] ?? 0) + (data[i + 2] ?? 0);
+    }
+    const pixels = Math.max(1, data.length / 4);
+    const [r, g, b] = sum.map(value => Math.round(value / pixels));
+    const photos = seenPhotos();
+    photos.delete(key);
+    photos.set(key, {tone: `rgb(${String(r)}, ${String(g)}, ${String(b)})`,
+      blur: canvas.toDataURL('image/jpeg', 0.7)});
+    for (const old of photos.keys()) {
+      if (photos.size <= SEEN_MAX) break;
+      photos.delete(old);
+    }
+    localStorage.setItem(SEEN_STORE, JSON.stringify(Object.fromEntries(photos)));
+  } catch {
+    // A photo the canvas may not read, or no room: the tone of the photo on screen stands in.
+  }
 }
 
-// A neighbour is fetched and decoded off the gesture (img.decode(), off the main thread), and only then mounted: a
-// swipe never waits for a picture, and a layer never appears mid-move. `onReady` gets its src once decoded. The
-// album's photos are already the screen's size (photos_cloud.py: the derivative nearest 2048 px), so a decoded photo
-// is what the screen draws, never more.
-function useFetchAhead(photo: RestPhoto | undefined, onFail: (key: string) => void, onReady: (src: string) => void) {
-  const src = photo?.src;
-  const key = photo ? photoKey(photo) : '';
-  const callbacks = useRef({onFail, onReady});
-  useEffect(() => {
-    callbacks.current = {onFail, onReady};
+/**
+ * A photo decoded off the page (Ro's opening photo, panel/Rest.tsx) is remembered too: its tone and blurred copy
+ * stand in from Ro's first frame while the carousel's own <img> decodes it again.
+ */
+export function rememberPhoto(key: string, photo: HTMLImageElement) {
+  if (seenPhotos().has(key) || typeof document === 'undefined') return;
+  const canvas = document.createElement('canvas');
+  canvas.width = BACKDROP.width;
+  canvas.height = BACKDROP.height;
+  drawBackdrop(canvas, photo);
+  remember(key, canvas);
+}
+
+// The blurred copy from an earlier showing, drawn into a slide's backdrop until its own photo is decoded.
+function drawSeen(canvas: HTMLCanvasElement, key: string) {
+  const blur = seenPhotos().get(key)?.blur;
+  if (!blur || typeof Image === 'undefined') return;
+  const copy = new Image();
+  copy.onload = () => {
+    if (canvas.dataset.drawn === 'photo') return;
+    canvas.getContext('2d', {willReadFrequently: true})?.drawImage(copy, 0, 0, canvas.width, canvas.height);
+    canvas.dataset.drawn = 'seen';
+  };
+  copy.src = blur;
+}
+
+interface SlideProps {
+  layerKey: string;
+  photo: RestPhoto;
+  portrait: boolean;
+  /** Its own <img> is decoded: the photo shows (it fades in over what stood in for it). */
+  decoded: boolean;
+  /** What stands in until then: its own tone, else the tone of the photo on screen. */
+  tone: string | undefined;
+  shown: boolean;
+  dim: boolean;
+  slideRef: (node: HTMLDivElement | null) => (() => void) | undefined;
+  onDecoded: (key: string, portrait: boolean, tone: string | undefined) => void;
+  onGone: (key: string) => void;
+  onFail: (key: string) => void;
+}
+
+// One photo's slide: the backdrop canvas (the blurred copy, also what stands in while the photo decodes) and the photo.
+// The photo is decoded on its own element (img.decode(), off the main thread) as the slide mounts, ahead of any swipe
+// towards it; the backdrop is drawn from it only then (a drawImage of an undecoded photo decodes on the main thread).
+// A slide that leaves lets go of its picture at once: WebKit keeps a decoded picture for as long as an element holds
+// it, and a removed <img> holds it until the collector gets to it (the wall's WebView was killed on memory, 2 Dec).
+// Removing src fires no error.
+function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, onDecoded, onGone, onFail}:
+  SlideProps) {
+  const calls = useRef({onDecoded, onGone});
+  useLayoutEffect(() => {
+    calls.current = {onDecoded, onGone};
   });
-  useEffect(() => {
-    if (!src || typeof Image === 'undefined') return;
+  const backdrop = useRef<HTMLCanvasElement | null>(null);
+  const backdropRef = useCallback((canvas: HTMLCanvasElement | null) => {
+    backdrop.current = canvas;
+    if (canvas) drawSeen(canvas, layerKey);
+  }, [layerKey]);
+  const photoRef = useCallback((element: HTMLImageElement | null) => {
+    if (!element) return;
     let live = true;
-    const image = new Image();
-    image.decoding = 'async';
-    image.onerror = () => {
-      callbacks.current.onFail(key);
+    const done = () => {
+      if (!live) return;
+      // Seen before, its kept copy is already the backdrop: no drawing on the main thread while a finger may move.
+      const canvas = backdrop.current;
+      if (canvas && !seenPhotos().has(layerKey)) {
+        drawBackdrop(canvas, element);
+        canvas.dataset.drawn = 'photo';
+        remember(layerKey, canvas);
+      }
+      calls.current.onDecoded(layerKey, element.naturalHeight > element.naturalWidth, seenTone(layerKey));
     };
-    image.src = src;
-    const ready = () => {
-      if (live) callbacks.current.onReady(src);
-    };
-    if (typeof image.decode === 'function') image.decode().then(ready, () => undefined);
-    else ready();
+    // A photo that cannot be decoded fires its error (onError): it is skipped.
+    if (typeof element.decode === 'function') element.decode().then(done, () => undefined);
+    else done();
     return () => {
       live = false;
-      image.onerror = null;
-      // No longer a neighbour: its decode is let go (a fast run of swipes never piles up decoded photos).
-      image.removeAttribute('src');
+      element.removeAttribute('src');
+      calls.current.onGone(layerKey);
     };
-  }, [src, key]);
+  }, [layerKey]);
+  const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
+    dim && 'brightness-25 saturate-60', more);
+  return (
+    <div ref={slideRef} data-slide={layerKey} data-decoded={decoded ? 'true' : 'false'}
+      className="pointer-events-none absolute inset-0 will-change-transform"
+      style={tone ? {backgroundColor: tone} : undefined}>
+      <canvas ref={backdropRef} width={BACKDROP.width} height={BACKDROP.height} aria-hidden="true"
+        className={image('')} />
+      <img ref={photoRef} src={photo.src} alt={shown ? photo.alt : ''}
+        {...(shown ? {} : {'aria-hidden': true})}
+        decoding="async"
+        // Shown only decoded: until then the backdrop stands in, and the photo fades in over it.
+        className={image(cx(portrait ? 'object-contain' : 'object-cover',
+          'transition-opacity duration-200 ease-out'))}
+        style={{opacity: decoded ? 1 : 0}}
+        onError={() => {
+          onFail(layerKey);
+        }}
+      />
+    </div>
+  );
 }
+
+// While someone flips (a page within the last FLIP.ms), the photos two away are decoded too.
+export const FLIP = {ms: 3_000};
 
 export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, pager}: {
   photos: readonly RestPhoto[];
@@ -310,22 +433,39 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       window.clearTimeout(timer);
     };
   }, [at, followingKey, usable.length, still, holding]);
-  // Both neighbours are fetched and decoded now, so a page or a crossfade never waits for a picture (owner, 30 Nov:
-  // a swipe »hakker«, it mounted and decoded the previous photo as the finger started); one that cannot be fetched
-  // is skipped. At most three photos are decoded: the photo and its two neighbours (the one leaving a crossfade is
-  // the previous one). A neighbour not yet decoded is mounted only if a finger pages towards it.
-  const [swiping, setSwiping] = useState(false);
-  // The photos known decoded: fetched ahead, or loaded on the page. The photo a page leaves is one, so it stays on
-  // the page as the neighbour it now is (never taken down and built again). The window is at most four photos; the
-  // last eight are kept.
-  const [decoded, setDecoded] = useState<readonly string[]>([]);
-  const ready = useCallback((src: string) => {
-    setDecoded(list => (list.includes(src) ? list : [...list.slice(-7), src]));
+  // The album's own word on a photo's shape until its image is decoded, then the image's.
+  const [portraits, setPortraits] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // The photos whose own <img> is decoded (Slide): only those show; the rest show what stands in for them.
+  const [decoded, setDecoded] = useState<ReadonlySet<string>>(() => new Set());
+  // Each photo's tone once decoded (from `seen` before that): what stands in for a photo not decoded yet.
+  const [tones, setTones] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const onDecoded = useCallback((layerKey: string, tall: boolean, tone: string | undefined) => {
+    setDecoded(set => (set.has(layerKey) ? set : new Set(set).add(layerKey)));
+    setPortraits(map => (map.get(layerKey) === tall ? map : new Map(map).set(layerKey, tall)));
+    if (tone) setTones(map => (map.get(layerKey) === tone ? map : new Map(map).set(layerKey, tone)));
   }, []);
-  useFetchAhead(previous, fail, ready);
-  useFetchAhead(next, fail, ready);
-  const previousReady = previous !== undefined && decoded.includes(previous.src);
-  const nextReady = next !== undefined && decoded.includes(next.src);
+  const onGone = useCallback((layerKey: string) => {
+    setDecoded(set => {
+      if (!set.has(layerKey)) return set;
+      const left = new Set(set);
+      left.delete(layerKey);
+      return left;
+    });
+  }, []);
+  // Someone flips (owner, 2 Dec: the children flip fast): for FLIP.ms after a page the photos two away are decoded
+  // too.
+  const [flipping, setFlipping] = useState(false);
+  const flipTimer = useRef(0);
+  useEffect(() => () => {
+    window.clearTimeout(flipTimer.current);
+  }, []);
+  const flipped = () => {
+    setFlipping(true);
+    window.clearTimeout(flipTimer.current);
+    flipTimer.current = window.setTimeout(() => {
+      setFlipping(false);
+    }, FLIP.ms);
+  };
 
   // The photo shown and the one it crossfades from (none after a page: the swipe already moved it away).
   const shownKey = photo ? photoKey(photo) : null;
@@ -343,13 +483,21 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const leavingKey = leaving ? photoKey(leaving) : null;
   const nextKey = next ? photoKey(next) : null;
   const previousKey = previous ? photoKey(previous) : null;
-  // The album's own word on a photo's shape until its image has loaded, then the image's.
-  const [portraits, setPortraits] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const portrait = (item: RestPhoto) => portraits.get(photoKey(item)) ?? item.portrait ?? false;
+  const toneOf = (layerKey: string) => tones.get(layerKey) ?? seenTone(layerKey);
+  // A photo never seen stands on the tone of the photo on screen, or (that one not decoded either, a fast flip) of
+  // the last photo that was: never the ink once Ro has shown a photo.
+  const shownTone = shownKey ? toneOf(shownKey) : undefined;
+  const [lastTone, setLastTone] = useState(shownTone);
+  if (shownTone && shownTone !== lastTone) setLastTone(shownTone);
+  const standIn = shownTone ?? lastTone;
 
+  // The window on the page: the photo, the one a crossfade leaves, the neighbours (decoded ahead, so a swipe never
+  // waits), and while someone flips the photos two away. At most five photos, so at most five decoded pictures.
+  const around = (offset: number) => (count > 1 ? usable[(((index + offset) % count) + count) % count] : undefined);
   const layers: Layer[] = [];
-  for (const item of [leaving, previousReady || swiping ? previous : undefined, nextReady || swiping ? next : undefined,
-    photo]) {
+  for (const item of [leaving, photo, next, previous, flipping ? around(2) : undefined,
+    flipping ? around(-2) : undefined]) {
     if (item && !layers.some(layer => layer.key === photoKey(item))) layers.push({photo: item, key: photoKey(item)});
   }
   // In a fixed order (z-index, set in paint, says which is on top): a page never moves a layer in the DOM, which
@@ -378,6 +526,9 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     const side = dx < 0 ? 1 : -1;
     for (const [layerKey, slide] of slides.current) {
       let x = 0, opacity = WAITING, z = 0;
+      // The photos two away are decoded but not drawn: they become a neighbour when a page lands.
+      const drawn = layerKey === shownNow || layerKey === nextNow || layerKey === previousNow ||
+        layerKey === leavingNow;
       if (layerKey === shownNow) {
         x = still ? 0 : dx;
         opacity = still ? fade.current * (1 - p) : fade.current;
@@ -394,6 +545,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       slide.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
       slide.style.opacity = String(opacity);
       slide.style.zIndex = String(z);
+      slide.style.visibility = drawn ? 'visible' : 'hidden';
     }
   }, [widthOf]);
   useLayoutEffect(() => {
@@ -442,8 +594,6 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       }
       settle.current?.finish();
       setHolding(true);
-      // Both neighbours on the page already (the usual case): the drag mounts nothing.
-      if (!previousReady || !nextReady) setSwiping(true);
     },
     move: dx => {
       const width = widthOf();
@@ -465,10 +615,10 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
           // The neighbour is the photo now, in the same frame (it is already drawn where it lands).
           flushSync(() => {
             step(to);
+            flipped();
           });
         }
         paint();
-        setSwiping(false);
       };
       const controls = animate(drag.current, target, {
         ...(still ? TRANSITION.reduced : {...TRANSITION.nav, velocity: vx * 1000}),
@@ -486,8 +636,6 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     },
   }));
 
-  const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
-    dim && 'brightness-25 saturate-60', more);
   // One stable ref for every slide (its key is on the node): it is held while mounted, never let go and taken again.
   const slideRef = useCallback((node: HTMLDivElement | null) => {
     const layerKey = node?.dataset.slide;
@@ -501,31 +649,12 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
     <div ref={root} className="pointer-events-none absolute inset-0 -z-2 overflow-hidden bg-pv-ink"
       aria-hidden={!photo} data-photo={shownKey ?? undefined}>
       {/* A slide per photo: a portrait stands whole on a blurred, darkened copy of itself, and the two move and fade
-          as one. */}
+          as one; until the photo is decoded, the copy (or a tone) stands in. */}
       {layers.map(layer => (
-        <div key={layer.key} ref={slideRef} data-slide={layer.key}
-          className="pointer-events-none absolute inset-0 will-change-transform">
-          {portrait(layer.photo) ? (
-            <canvas ref={backdropRef} width={BACKDROP.width} height={BACKDROP.height} aria-hidden="true"
-              className={image('')} />
-          ) : null}
-          <img ref={letGoRef} src={layer.photo.src} alt={layer.key === shownKey ? layer.photo.alt : ''}
-            {...(layer.key === shownKey ? {} : {'aria-hidden': true})}
-            decoding="async"
-            className={image(portrait(layer.photo) ? 'object-contain' : 'object-cover')}
-            onLoad={event => {
-              ready(layer.photo.src);
-              const {naturalWidth: width, naturalHeight: height} = event.currentTarget;
-              const back = event.currentTarget.parentElement?.querySelector('canvas');
-              if (back) drawBackdrop(back, event.currentTarget);
-              setPortraits(map => (map.get(layer.key) === height > width ? map
-                : new Map(map).set(layer.key, height > width)));
-            }}
-            onError={() => {
-              fail(layer.key);
-            }}
-          />
-        </div>
+        <Slide key={layer.key} layerKey={layer.key} photo={layer.photo} portrait={portrait(layer.photo)}
+          decoded={decoded.has(layer.key)} tone={toneOf(layer.key) ?? standIn}
+          shown={layer.key === shownKey} dim={dim} slideRef={slideRef} onDecoded={onDecoded} onGone={onGone}
+          onFail={fail} />
       ))}
       {/* The canvas's scrims: darker at the top (the clock) and the bottom (the cards). */}
       <i className="absolute inset-x-0 top-0 block h-[280px] bg-linear-to-b from-black/42 to-transparent" />
