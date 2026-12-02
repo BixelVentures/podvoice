@@ -4,9 +4,11 @@
 // sent«. HA's state is proof only once HA answered the call: a change seen while the call is still on its way (a
 // song ending by itself) is judged against the answer, never before it. Nothing is ever locked: a new tap on the
 // same control replaces the wish (last tap wins) and is sent; an older call's late answer no longer counts. Nothing
-// is resent by itself. A wish for a state the engine says it produced after a command (play/pause: PodConnect's
-// command revision) also holds against history: a state the engine produced before the tap never flips the control
-// back.
+// is resent by itself. A control whose effect the user sees on it (the player's transport, volume and mute: `visible`)
+// is answered by that effect alone: the speaker's own state is the confirmation, and an outcome that is not known is
+// never told (only HA's refusal or a call that never left is). A wish for a state the engine says it produced after
+// a command (play/pause: PodConnect's command revision) also holds against history: a state the engine produced
+// before the tap never flips the control back.
 import {create, useStore} from 'zustand';
 import type {HassEntityState} from './hass';
 import type {CallOutcome, HaTransport} from './transport';
@@ -52,6 +54,12 @@ export interface WishRequest {
   // it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was produced after
   // the tap; until then the wish is 'held'.
   producedAfter?: (entity: HassEntityState | null, tap: Tap) => boolean;
+  // The effect is what the control shows (the player's play/pause, next/previous, timeline, volume and mute): the
+  // speaker's state is the answer the user sees. Its effect ends the wish as soon as it is seen after the tap, also
+  // while the call is on its way (a slow answer never keeps a key busy over a change already shown), and an unknown
+  // outcome (no answer in time, a lost answer) ends it quietly: the control shows the speaker as it is, with no text.
+  // HA's explicit refusal and a call that never left are told as before.
+  visible?: boolean;
 }
 
 // The tap a wish is judged against: when it was made and the entity as the page knew it then.
@@ -85,6 +93,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // Per key: whether a state was produced after that wish's tap.
   const observers = new Map<string, (entity: HassEntityState | null) => boolean>();
   const contradictions = new Map<string, ReturnType<typeof setTimeout>>();
+  // Keys whose wish is answered by what the control shows (WishRequest.visible).
+  const visible = new Set<string>();
   let seq = 0;
 
   const put = (wish: Wish | null, key: string) => {
@@ -110,14 +120,16 @@ export function createCommandStore(source: HaTransport = appTransport) {
     confirms.delete(key);
     baselines.delete(key);
     observers.delete(key);
+    visible.delete(key);
     put(null, key);
   };
   const current = (key: string, id: number) => store.getState().wishes[key]?.seq === id;
   const notice = (key: string, id: number, phase: 'unknown' | 'rejected' | 'not_sent', reason: string) => {
     const wish = store.getState().wishes[key];
     if (wish?.seq !== id) return;
-    if (wish.phase === 'held') {
-      // HA accepted it and shows it: the engine just never said it observed it. Nothing to tell.
+    if (wish.phase === 'held' || (phase === 'unknown' && visible.has(key))) {
+      // HA accepted it and shows it (the engine just never said it observed it), or the control shows the speaker's
+      // own state, which is the answer: nothing to tell.
       end(key);
       return;
     }
@@ -170,6 +182,11 @@ export function createCommandStore(source: HaTransport = appTransport) {
         judge(wish, entity);
         continue;
       }
+      // A visible control: its effect, produced after the tap, is the answer, sent or answered.
+      if (visible.has(wish.key) && (observers.get(wish.key)?.(entity) ?? true) && confirms.get(wish.key)?.(entity)) {
+        end(wish.key);
+        continue;
+      }
       // Before HA answered, a change is not this call's effect yet; the answer judges the state it then sees.
       if (wish.phase === 'awaiting' && confirms.get(wish.key)?.(entity)) {
         end(wish.key);
@@ -190,6 +207,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
     confirms.set(key, request.confirm);
     baselines.delete(key);
     observers.delete(key);
+    if (request.visible) visible.add(key);
+    else visible.delete(key);
     const tap: Tap = {at: Date.now(), entity: request.entityId ? source.read(request.entityId) : null};
     const {producedAfter} = request;
     if (producedAfter) observers.set(key, entity => producedAfter(entity, tap));
