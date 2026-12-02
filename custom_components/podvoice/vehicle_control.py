@@ -20,9 +20,10 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
   Fleet knows, on its own polling). Only a command the user sends may wake it, as Tesla Fleet's own
   services do.
 - The rear trunk whose state is unknown (Tesla Fleet has no ``rt`` from the car: asleep, offline, or after a
-  reload, when its cover renders open) admits only »Åbn«: never a blind actuation, which toggles. On the
-  confirmed send Tesla Fleet's coordinator reads the car once (no wake); a trunk the fresh read shows closed
-  is opened, one it shows open is left as it is (nothing sent), and one still unknown is refused before
+  reload, when its cover renders open) is never actuated blind (Tesla Fleet's actuation toggles). The user's
+  confirmed »Åbn« (or »Luk«) is the tap that may wake the car: a car that is not online is woken with Tesla
+  Fleet's own wake button, its coordinator reads it once, and a trunk the fresh read shows in the other state is
+  moved; one already as wished is left as it is (nothing sent), and one still unknown is refused before
   anything reaches the trunk.
 - Each send is reserved durably (HA Store) before it leaves, and settled after: an
   accepted or unknown send leaves its effects unresolved; a send that never left leaves
@@ -58,6 +59,8 @@ ROLES = {
 PANEL_ROLES = {
     **snapshot.ROLES,
     "shiftState": ("sensor", "drive_state_shift_state"),
+    # Tesla Fleet's wake button: pressed only in the user's confirmed send of an unknown trunk.
+    "wake": ("button", "wake"),
 }
 # Control role -> the read role vehicle_snapshot uses for the same entity.
 READ_ROLE = {"lock": "locked"}
@@ -855,11 +858,12 @@ def admit(hass, car: Vehicle, action: str, registry=None) -> tuple[tuple, Operat
             raise ValueError("trunk capability unavailable")
         evidence = _trunk_evidence(hass, car, eid)
         if evidence is None:
-            # Unknown: only »Åbn«, decided after a fresh read (_open_unknown_trunk). Tesla Fleet's open_cover
-            # skips a cover it renders open and close_cover toggles, so neither is sent blind.
-            if not features & 1:
+            # Unknown: decided after a fresh read on the confirmed send (_move_unknown_trunk). Tesla Fleet's
+            # open_cover skips a cover it renders open and close_cover toggles, so neither is sent blind.
+            directions = tuple(d for d, bit in (("open", 1), ("close", 2)) if features & bit)
+            if not directions:
                 raise ValueError("trunk capability unavailable")
-            capability, service = ("unknown", "open"), "open_cover"
+            capability, service = ("unknown", *directions), "after_fresh_read"
         else:
             direction = "open" if state == "closed" else "close"
             if not features & (1 if direction == "open" else 2):
@@ -899,7 +903,10 @@ def proposal(op: Operation, action: str, args: dict, unresolved: dict, revision:
         data = {"option": option}
         desired = option
     elif action == "rearTrunkToggle":
-        if args != {"direction": op.capability[1]}:
+        if op.capability[0] == "unknown":
+            if set(args) != {"direction"} or args["direction"] not in op.capability[1:]:
+                raise ValueError("trunk direction unavailable")
+        elif args != {"direction": op.capability[1]}:
             raise ValueError("trunk direction differs from observed state")
     elif args:
         raise ValueError("unexpected arguments")
@@ -1168,7 +1175,9 @@ class VehicleCommands:
             try:
                 async with asyncio.timeout(SEND_SECONDS):
                     if op.capability[:1] == ("unknown",):
-                        sent = await _open_unknown_trunk(self.hass, car, op, context)
+                        sent = await _move_unknown_trunk(
+                            self.hass, car, op, offer.args["direction"], context
+                        )
                     else:
                         await self.hass.services.async_call(
                             op.domain,
@@ -1178,10 +1187,10 @@ class VehicleCommands:
                             context=context,
                         )
                         sent = True
-                # A trunk the fresh read showed open already: nothing reached it, nothing stays unresolved.
+                # A trunk the fresh read showed as wished already: nothing reached it, nothing stays unresolved.
                 settlement, outcome = ("accepted" if sent else "no_effect"), "accepted"
-            except TrunkUnknownError:
-                vehicle_error, settlement, outcome = "trunk_unknown", "no_effect", "rejected"
+            except TrunkUnknownError as error:
+                vehicle_error, settlement, outcome = error.code, "no_effect", "rejected"
             except Unauthorized:
                 vehicle_error, settlement, outcome = "access_denied", "no_effect", "rejected"
             except ServiceValidationError as error:
@@ -1208,23 +1217,43 @@ class VehicleCommands:
 
 
 class TrunkUnknownError(Exception):
-    """The fresh read still does not say whether the trunk is open: nothing was sent to it."""
+    """The car could not be woken, or the fresh read still does not say whether the trunk is open: nothing was
+    sent to the trunk."""
+
+    def __init__(self, code: str = "trunk_unknown") -> None:
+        self.code = code
+        super().__init__(code)
 
 
-async def _open_unknown_trunk(hass, car: Vehicle, op: Operation, context) -> bool:
-    """»Åbn« for a trunk whose state is unknown: read the car once (never a wake: a sleeping car still has no
-    reading, and nothing is sent), then open only a trunk the car reports closed. True when the open was sent,
-    False when the car reports it open already."""
+async def _move_unknown_trunk(hass, car: Vehicle, op: Operation, direction: str, context) -> bool:
+    """The user's confirmed »Åbn«/»Luk« for a trunk whose state is unknown. This tap may wake the car (the owner's
+    rule: only a user's tap wakes it, as in the Tesla app): a car that is not online is woken with Tesla Fleet's own
+    wake button, read once, and only a trunk the car reports in the other state is moved. True when the open or
+    close was sent, False when the car reports it as wished already."""
     coordinator = getattr(car.vehicle, "coordinator", None)
+    data = getattr(coordinator, "data", None)
+    wake = car.entities.get("wake")
+    if wake and (type(data) is not dict or data.get("state") != "online"):
+        from homeassistant.exceptions import HomeAssistantError, Unauthorized
+
+        try:
+            await hass.services.async_call(
+                "button", "press", {"entity_id": wake}, blocking=True, context=context
+            )
+        except Unauthorized:
+            raise
+        except HomeAssistantError:
+            raise TrunkUnknownError("wake_failed") from None
     refresh = getattr(coordinator, "async_refresh", None)
     if refresh is not None:
         await refresh()
     evidence = _trunk_evidence(hass, car, op.entity_id)
-    if evidence == "open":
+    wished = "open" if direction == "open" else "closed"
+    if evidence == wished:
         return False
-    if evidence != "closed":
+    if evidence not in {"open", "closed"}:
         raise TrunkUnknownError
     await hass.services.async_call(
-        "cover", "open_cover", {"entity_id": op.entity_id}, blocking=True, context=context
+        "cover", f"{direction}_cover", {"entity_id": op.entity_id}, blocking=True, context=context
     )
     return True

@@ -163,12 +163,11 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
       expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
     });
 
-  it('a tap sends the command: »Lås op« asks first and tells it may wake the car', async () => {
+  it('a tap sends the command: »Lås op« asks first', async () => {
     const user = userEvent.setup();
     mount();
     await user.click(await within(view()).findByRole('button', {name: 'Døre: Låst. Lås op.'}));
-    const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
-    expect(within(dialog).getByText(/Handlingen kan vække bilen\./)).toBeTruthy();
+    await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
     const sent = fake.calls.filter(call => call.service === 'vehicle_command');
     expect(sent.map(call => call.data.action)).toEqual(['unlock']);
   });

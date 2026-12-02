@@ -144,10 +144,13 @@ class Store:
 
 class Services:
     def __init__(self):
-        self.calls, self.fail = [], None
+        self.calls, self.fail, self.effects = [], None, {}
 
     async def async_call(self, domain, service, data, blocking=False, context=None):
         self.calls.append((domain, service, data))
+        effect = self.effects.get((domain, service))
+        if effect is not None:
+            effect()
         if self.fail is not None:
             raise self.fail
 
@@ -522,12 +525,15 @@ def open_unknown(car):
     return send(car, "rearTrunkToggle", args={"direction": "open"}, confirmation=token)
 
 
-def test_an_unknown_trunk_offers_only_open_never_a_blind_toggle(car):
+def test_an_unknown_trunk_is_never_a_blind_toggle(car):
     unknown_trunk(car, after=0)
-    # Closing an unknown trunk would be Tesla Fleet's toggle: refused.
-    assert send(car, "rearTrunkToggle", args={"direction": "close"})["reason"] == (
-        "invalid_arguments"
-    )
+    # Closing an unknown trunk the fresh read shows closed: nothing is sent (Tesla Fleet's close would toggle).
+    result = send(car, "rearTrunkToggle", args={"direction": "close"})
+    token = result["confirmation"]["token"]
+    assert send(car, "rearTrunkToggle", args={"direction": "close"}, confirmation=token)[
+        "outcome"
+    ] == ("accepted")
+    assert car.hass.services.calls == []
     # One fresh read shows it closed, then one open.
     assert open_unknown(car)["outcome"] == "accepted"
     assert car.hass.services.calls == [
@@ -535,13 +541,45 @@ def test_an_unknown_trunk_offers_only_open_never_a_blind_toggle(car):
     ]
 
 
-def test_an_unknown_trunk_on_a_sleeping_car_is_never_woken(car):
-    # A sleeping car's read brings no rt (Tesla Fleet does not wake it to poll): refused, nothing sent, no wake.
+WAKE = ("button", "press", {"entity_id": "button.model_y_wake"})
+
+
+def test_an_unknown_trunk_on_a_sleeping_car_is_woken_only_by_the_confirmed_tap(car):
+    # The owner's rule: only a user's tap may wake the car. The first tap only asks (no wake); the confirmed tap
+    # presses Tesla Fleet's own wake button. A car that still reports no rt after it is refused before the trunk.
     refreshed = unknown_trunk(car, after=None, asleep=True)
+    assert send(car, "rearTrunkToggle", args={"direction": "open"})["outcome"] == (
+        "confirmation_required"
+    )
+    assert car.hass.services.calls == []
     result = open_unknown(car)
     assert (result["outcome"], result["vehicleError"]) == ("rejected", "trunk_unknown")
-    assert car.hass.services.calls == []
+    assert car.hass.services.calls == [WAKE]
     assert refreshed == [True]
+
+
+def test_an_unknown_trunk_whose_wake_fails_is_refused_with_nothing_unresolved(car):
+    unknown_trunk(car, after=0, asleep=True)
+    car.hass.services.fail = errors().HomeAssistantError("Could not wake up vehicle")
+    result = open_unknown(car)
+    assert (result["outcome"], result["vehicleError"]) == ("rejected", "wake_failed")
+    assert car.hass.services.calls == [WAKE]
+    risk = run(car.commands.risk.risk(vehicle.device_key("tesla", "car")))
+    assert not risk["unresolved"].get("trunk")
+
+
+def test_an_unknown_trunk_the_car_reports_open_is_closed_only_after_the_fresh_read(car):
+    # The panel's last known »Åbent« offers »Luk«: never a blind close (a toggle), only after the car says open.
+    unknown_trunk(car, after=1, asleep=True)
+    result = send(car, "rearTrunkToggle", args={"direction": "close"})
+    assert result["confirmation"]["label"] == "Luk bagagerum"
+    token = result["confirmation"]["token"]
+    closed = send(car, "rearTrunkToggle", args={"direction": "close"}, confirmation=token)
+    assert closed["outcome"] == "accepted"
+    assert car.hass.services.calls == [
+        WAKE,
+        ("cover", "close_cover", {"entity_id": "cover.model_y_trunk"}),
+    ]
 
 
 def test_an_unknown_trunk_the_car_reports_open_is_left_as_it_is(car):
@@ -626,9 +664,10 @@ def test_a_send_in_flight_refuses_the_next_command(car):
 
 def test_nothing_in_podview_can_wake_the_car(car):
     # The owner's ruling (29 Nov): the panel reflects Tesla Fleet's own polling; no »Opdater«, no wake action.
+    # Tesla Fleet's wake button is known only for the user's confirmed send of an unknown trunk.
     [found] = vehicle.discover(car.hass)
     assert "wake" not in vehicle.ACTIONS
-    assert "wake" not in found.entities and "wake" not in found.controls
+    assert found.entities["wake"] == "button.model_y_wake" and "wake" not in found.controls
     assert "wake" not in vehicle.read(car.hass, found, {"revision": 0})["controls"]
     assert send(car, "wake")["outcome"] == "rejected"
     assert car.hass.services.calls == []
@@ -1321,6 +1360,53 @@ def test_after_a_restart_the_trunk_is_its_last_known_value_never_the_covers_rend
     assert row["connection"] == {"state": "offline", "since": pytest.approx(since, abs=1)}
 
 
+def test_after_a_restart_the_offered_aabn_wakes_the_car_and_opens_its_trunk(monkeypatch):
+    """Green, 2 Dec: after a restart while the car slept the panel shows the trunk's last known »Lukket« and offers
+    »Åbn«, but Tesla Fleet's coordinator has no rt. The confirmed »Åbn« was refused as trunk_unknown (a refresh of a
+    sleeping car brings no rt, and nothing woke it), so nothing reached Tesla Fleet and HA logged nothing. The
+    user's confirmed tap now wakes the car with Tesla Fleet's own wake button, reads it once and opens the trunk."""
+    hass, found, _changes, _restart = green_after_restart(monkeypatch)
+    coordinator = found.vehicle.coordinator
+    stamp = now().timestamp() * 1000
+
+    def wake():
+        coordinator.data["state"] = "online"  # Tesla Fleet's wake_up_vehicle
+
+    async def refresh():
+        if coordinator.data.get("state") == "online":
+            coordinator.data.update(vehicle_state_timestamp=stamp, vehicle_state_rt=0)
+            hass.states["cover.model_y_trunk"] = state(
+                "cover.model_y_trunk", "closed", {"supported_features": 3}
+            )
+
+    coordinator.async_refresh = refresh
+    hass.services.effects[("button", "press")] = wake
+    commands = vehicle.VehicleCommands(hass, vehicle.RiskStore(Store()), clock=Clock())
+    ask = run(
+        commands.command(
+            "user-1",
+            {"device_id": "car", "action": "rearTrunkToggle", "args": {"direction": "open"}},
+        )
+    )
+    assert ask["outcome"] == "confirmation_required" and hass.services.calls == []
+    result = run(
+        commands.command(
+            "user-1",
+            {
+                "device_id": "car",
+                "action": "rearTrunkToggle",
+                "args": {"direction": "open"},
+                "confirmation": ask["confirmation"]["token"],
+            },
+        )
+    )
+    assert result["outcome"] == "accepted"
+    assert hass.services.calls == [
+        WAKE,
+        ("cover", "open_cover", {"entity_id": "cover.model_y_trunk"}),
+    ]
+
+
 def test_after_a_restart_the_climate_keeps_its_last_known_target_and_settings(monkeypatch):
     hass, found, changes, _ = green_after_restart(monkeypatch)
     known = vehicle.last_known_fields(changes, found.entities, now().timestamp())
@@ -1337,8 +1423,8 @@ def test_after_a_restart_every_control_is_admitted_and_a_tap_may_wake_the_car(mo
         vehicle.admit(hass, found, action)
     vehicle.admit(hass, found, "driverSeatHeat")
     _, op = vehicle.admit(hass, found, "rearTrunkToggle")
-    # The trunk HA renders open without a reading: only »Åbn«, decided after a fresh read.
-    assert op.capability == ("unknown", "open") and op.service == "open_cover"
+    # The trunk HA renders open without a reading: decided after a fresh read on the confirmed send.
+    assert op.capability == ("unknown", "open", "close") and op.service == "after_fresh_read"
 
 
 def test_only_an_unavailable_status_sensor_marks_the_car_unreachable(monkeypatch):
