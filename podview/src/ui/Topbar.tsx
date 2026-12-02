@@ -25,15 +25,14 @@ export type VoicePhase = 'rest' | 'ripple' | 'sweep' | 'voice' | 'chat';
 export const VOICE_LABEL: Record<VoicePhase, string> = {rest: 'Svar', ripple: 'Lytter…', sweep: 'Tænker…',
   voice: 'Svarer…', chat: 'Spørg videre'};
 // The Svar key's seven states (Kit-SvarKnap): its surface, ring, label and the grille's ink. The grille keeps the
-// voice's phase (A-Stemme: the voice is a grille, never an equalizer); unread adds the red dot until the card is seen.
-export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'ulaest' | 'fejl' | 'offline' | 'stum';
+// voice's phase (A-Stemme: the voice is a grille, never an equalizer); a red dot says the room's Voice PE is offline.
+export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'fejl' | 'offline' | 'stum';
 export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase; key: string; dot: string}> = {
   hvile: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   lytter: {label: 'Lytter…', phase: 'ripple', key: 'bg-pv-listen text-pv-ink shadow-pv-key inset-ring-2 ' +
     'inset-ring-pv-listen-ring', dot: 'bg-pv-alert'},
   taenker: {label: 'Tænker…', phase: 'sweep', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   svarer: {label: 'Svarer…', phase: 'voice', key: 'bg-pv-dark text-pv-on-dark shadow-pv-key', dot: 'bg-pv-on-dark'},
-  ulaest: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   // The room's Voice PE is not connected (owner 2 Dec): the key rests and opens the answers; a red dot says voice
   // can't be used now (the unread dot's place, in the danger colour).
   stum: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
@@ -168,9 +167,9 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
           </Leaving>
         </AnimatePresence>
       </span>
-      {state === 'ulaest' || state === 'stum' ? (
+      {state === 'stum' ? (
         <i className={cx('absolute -top-0.5 -right-0.5 block size-3.5 rounded-full',
-          'shadow-[0_0_0_3px_var(--color-pv-bg)]', state === 'stum' ? 'bg-pv-danger' : 'bg-pv-live')}
+          'shadow-[0_0_0_3px_var(--color-pv-bg)] bg-pv-danger')}
           aria-hidden="true" data-svar-dot={state} />
       ) : null}
     </TapButton>
@@ -265,7 +264,6 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
       </div>
       <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
         ariaLabel={['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
-          ...(svarState === 'ulaest' ? ['nyt svar'] : []),
           ...(svarState === 'stum' ? ['stemmen er ikke forbundet'] : [])].join(' · ')}
         current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
         small={svarState === 'offline'} onPress={svar.onPress} />
