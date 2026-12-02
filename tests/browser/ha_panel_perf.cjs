@@ -186,7 +186,9 @@ async function reloads(base){
   assert(cold.startCalls<=BUDGET.START_HA_CALLS,`${String(cold.startCalls)} HA calls before the warm-up`);
   assert(cold.longTaskMs<=BUDGET.LONG_TASK_MS,`long tasks ${String(cold.longTaskMs)} ms in 10 s`);
   assert(cold.maxLongTaskMs<=BUDGET.MAX_LONG_TASK_MS,`a long task of ${String(cold.maxLongTaskMs)} ms`);
-  assert.equal(cold.photos,0,'Ro\'s photo is not fetched at the start');
+  // Ro's photos wait for Ro, but for one: a first photo Ro has never shown is read once when the album arrives, only
+  // for its tone and small blurred copy, so Ro never opens on the ink (owner 2 Dec, Rest.tsx PhotosPrefetch).
+  assert(cold.photos<=1,`Ro's photos are not fetched at the start (but the opening one, once): ${String(cold.photos)}`);
   assert.equal(cold.frameNavigations,1,'the panel\'s iframe is written once, never reloaded');
   assert.deepEqual(stage.moved,[],'a drag outside the lists moves nothing');
   assert.deepEqual([stage.before.hostOverflow,stage.before.hostOverscroll],['hidden','none'],

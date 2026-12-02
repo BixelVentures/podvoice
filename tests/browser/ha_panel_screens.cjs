@@ -109,6 +109,9 @@ async function compare(page, actual, expected) {
     await context.route(url => url.pathname.startsWith('/api/podvoice/photos/'), route =>
       route.fulfill({status: 200, contentType: 'image/webp', body: PHOTO}));
     const page = await context.newPage();
+    // A finger taps on a list at rest (podview_actual_env.cjs): a tap right after Playwright scrolled the list is the
+    // panel's »stop the list«, never a choice, and the screens would be shot without it.
+    await env.restingTaps(page);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const scratch = await context.newPage();
