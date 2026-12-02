@@ -63,11 +63,10 @@ const lines = () => [...view().querySelectorAll('section[aria-label="Bilens stat
   .map(line => line.textContent);
 // The foot as the eye reads it: the fact at the left and the key's words beside it (»Låst · Lås op«), the key's tone,
 // and its glyph.
-const NAME = {door: 'Døre', trunk: 'Bagagerum'} as const;
-const metric = (id: 'door' | 'trunk') =>
-  heroSection()?.querySelector(`[data-metric=${NAME[id]}]`)?.getAttribute('data-value') ?? '';
+// The state the key's glyph shows (the keys carry it; the lead, 2 Dec v4c).
+const metric = (id: 'door' | 'trunk') => key(id).getAttribute('data-state') ?? '';
 const said = (id: 'door' | 'trunk') => `${metric(id)} · ${key(id).getAttribute('data-label') ?? ''}`;
-const dot = (id: 'door' | 'trunk') => !!heroSection()?.querySelector(`[data-metric=${NAME[id]}] [data-alert]`);
+const dot = (id: 'door' | 'trunk') => !!key(id).querySelector('[data-alert]');
 const tone = (id: 'door' | 'trunk') => key(id).getAttribute('data-tone');
 // What the key looks like: rest (its one variant), busy (dark), done (green), error (red).
 const look = (id: 'door' | 'trunk') => key(id).getAttribute('data-look');
@@ -96,10 +95,12 @@ describe('Bil on HA', () => {
     expect(section.textContent).not.toContain('kabine');
     expect(section.textContent).toContain('71 %');
     expect(section.textContent).not.toContain('kW');
-    // Robot's foot (v4): the facts at the left, Døre and Bagagerum as the car reports them; the keys at the right,
-    // K-Btn 56, the trunk's outline key first and the lock's primary last.
-    expect([...section.querySelectorAll('[data-metric]')].map(item => item.getAttribute('data-metric')))
-      .toEqual(['Døre', 'Bagagerum']);
+    // The foot (v4c): nothing at the left; the keys at the right carry the state (the glyph) and the action (the
+    // words), K-Btn 56, the trunk's outline key first and the lock's primary last; VoiceOver says both.
+    expect(section.querySelector('[data-metric]')).toBeNull();
+    expect(section.querySelector('[data-hero-footer] > div:first-child')?.childElementCount).toBe(0);
+    expect(key('door').getAttribute('aria-label')).toBe('Bilen er låst. Lås op');
+    expect(key('trunk').getAttribute('aria-label')).toBe('Bagagerummet er lukket. Åbn bagagerum');
     expect([...section.querySelectorAll('[data-car-key]')].map(item => item.getAttribute('data-car-key')))
       .toEqual(['trunk', 'door']);
     expect(said('door')).toBe('Låst · Lås op');
@@ -730,10 +731,9 @@ describe('the hero in every state (v4)', () => {
     expect(big?.getAttribute('data-hero-big')).toBe('L');
     const chip = [...section.querySelectorAll('span')].find(span => span.textContent.startsWith('Opdateret'));
     expect(chip?.textContent ?? null).toBe(row.fresh);
-    expect([...section.querySelectorAll('[data-metric]')].map(item => item.getAttribute('data-value')))
-      .toEqual(row.facts);
-    expect([...section.querySelectorAll('[data-metric]')].map(item => !!item.querySelector('[data-alert]')))
-      .toEqual(row.dots);
+    const ids = row.keys.length ? (['door', 'trunk'] as const) : [];
+    expect(ids.map(id => metric(id))).toEqual(row.facts);
+    expect(ids.map(id => dot(id))).toEqual(row.dots);
     expect([...section.querySelectorAll('[data-car-key]')].map(item => item.getAttribute('data-label')))
       .toEqual(row.keys);
     // Driving: no keys, the foot says why and keeps its 56.
@@ -825,16 +825,23 @@ describe('the two keys’ one state rule', () => {
     expect(DRIVING_TEXT).toBe('Kan ikke betjenes mens bilen kører.');
   });
 
-  it('a fact and the key beside it come from one observation: »Ulåst« never stands with »Lås op«, »Åbent« never '
-    + 'with »Åbn«', () => {
-    const allowed = new Set(['Låst|Lås op', 'Ulåst|Lås', 'Ukendt|Lås', 'Lukket|Åbn bagagerum',
-      'Åbent|Luk bagagerum', 'Ikke meldt|Åbn bagagerum']);
+  it('a key\'s glyph and its words come from one observation: an open padlock never stands with »Lås op«, an open '
+    + 'trunk never with »Åbn«', () => {
+    // [glyph, state, words]: the glyph open (true) or closed, the state VoiceOver says, the action.
+    const allowed = new Set(['door|false|Låst|Lås op', 'door|true|Ulåst|Lås', 'door|false|Ukendt|Lås',
+      'trunk|false|Lukket|Åbn bagagerum', 'trunk|true|Åbent|Luk bagagerum', 'trunk|false|Ikke meldt|Åbn bagagerum']);
     for (const locked of [true, false, undefined]) {
       for (const trunk of ['open', 'closed', undefined] as const) {
         for (const connection of ['asleep', 'online', 'offline', 'unavailable'] as const) {
           const keys = carKeys(car({connection: {state: connection}, data: {
             ...(locked === undefined ? {} : {locked}), ...(trunk ? {trunk} : {})}}), true, idle, idle);
-          for (const item of keys) expect(allowed.has(`${item.state}|${item.label}`)).toBe(true);
+          for (const item of keys) {
+            expect(allowed.has(`${item.id}|${String(item.open)}|${item.state}|${item.label}`)).toBe(true);
+            // The amber dot only on what is open.
+            expect(item.alert).toBe(item.open);
+            // A lock HA has not reported offers nothing.
+            if (item.state === 'Ukendt') expect(item.disabled).toBe(true);
+          }
         }
       }
     }

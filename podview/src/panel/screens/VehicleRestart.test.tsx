@@ -111,12 +111,9 @@ const key = (id: 'door' | 'trunk') => {
   return found;
 };
 // A key as VoiceOver says it: its name, state and action (»Døre: Låst. Lås op.«).
-// The foot as the eye reads it: the fact and the key's words beside it (»Låst · Lås op«).
-const said = (id: 'door' | 'trunk') => {
-  const fact = view().querySelector(`section[aria-label="Bilens status"] [data-metric=${id === 'door' ? 'Døre'
-    : 'Bagagerum'}]`)?.getAttribute('data-value') ?? '';
-  return `${fact} · ${key(id).getAttribute('data-label') ?? ''}`;
-};
+// The key as the eye reads it: the state its glyph shows and its words (»Låst · Lås op«).
+const said = (id: 'door' | 'trunk') =>
+  `${key(id).getAttribute('data-state') ?? ''} · ${key(id).getAttribute('data-label') ?? ''}`;
 const power = () => within(climateCard()).getByRole('switch');
 const disabled = (element: HTMLElement) =>
   element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';

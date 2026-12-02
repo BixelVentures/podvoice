@@ -11,7 +11,7 @@ import {useVehicleConfirm} from '../../lib/ha/vehicle';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  accessLine, awayAt, carState, chargeLine, climateNotice, climateWords, eventText, reachable, reportsNow,
+  awayAt, carState, chargeLine, climateNotice, climateWords, eventText, reachable, reportsNow,
   useVehicleChoice, vehicleFresh, vehicleHeadline, vehicleStatus, vehicleWidgetContent, wishOutcome,
 } from './Vehicle';
 import type {Wish} from '../../lib/ha/commands';
@@ -87,7 +87,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(section.textContent).toMatch(/Opdateret (for \d+ timer siden|i går \d\d\.\d\d)/);
     expect(section.textContent).toContain('71');
     expect(view().textContent).not.toMatch(/bagagerum åbent/i);
-    expect(section.querySelector('[data-metric=Bagagerum]')?.getAttribute('data-value')).toBe('Ikke meldt');
+    expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('data-state')).toBe('Ikke meldt');
     expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('data-label')).toBe('Åbn bagagerum');
     const climate = within(view()).getByRole('region', {name: 'Klima'});
     // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
@@ -382,19 +382,14 @@ describe('what the car did not do (the old Bil screen’s vehicleNotDone)', () =
     expect(wishOutcome(undefined, null, car, true)).toBeNull();
   });
 
-  it('the hero\'s status line is the charge and the range; the sticky line\'s access words; no time', () => {
+  it('the hero\'s status line is the charge and the range (the keys carry the access); no time', () => {
     const now = Date.parse('2026-11-29T12:00:00Z');
     const sleeping: VehicleRow = {...car, status: 'stale', observedAt: now / 1000 - 3600,
       connection: {state: 'asleep'}, entities: {locked: 'lock.y', trunk: 'cover.y'},
       fieldObservedAt: {locked: now / 1000 - 3 * 3600}, data: {locked: true, rangeKm: 320.4}};
     // The lock and the trunk are their keys', never said twice; no value carries a time of its own.
     expect(chargeLine(sleeping)).toBe('320 km rækkevidde');
-    expect(accessLine(sleeping)).toBe('Låst · bagagerum ikke meldt');
     const withTrunk = (data: VehicleRow['data']): VehicleRow => ({...sleeping, data});
-    expect(accessLine(withTrunk({locked: false, trunk: 'open'}))).toBe('Ulåst · bagagerum åbent');
-    expect(accessLine(withTrunk({locked: true, trunk: 'closed'}))).toBe('Låst · bagagerum lukket');
-    expect(accessLine(withTrunk({trunk: 'closed'}))).toBe('Lås ukendt · bagagerum lukket');
-    expect(accessLine({...car, entities: {locked: 'lock.y'}, data: {locked: true}})).toBe('Låst');
     // The integration's charge states (vehicle_snapshot.py), never the cabin.
     const charge = (charging: NonNullable<VehicleRow['data']>['charging']) =>
       chargeLine(withTrunk({rangeKm: 320.4, charging, climate: {temperatureC: 9.5}}));

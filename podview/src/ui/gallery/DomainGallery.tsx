@@ -6,7 +6,7 @@ import {AccessGlyph, ActionRow, Spinner} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
-  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow, MoreKey, OptionsCard,
+  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, MeterRow, MoreKey, OptionsCard,
   ProgressCells, SettingRow, StatusHero, Stepper, StickyLine,
 } from '../Domain';
 import type {MenuGroup} from '../Domain';
@@ -94,10 +94,10 @@ export function DomainGallery() {
         </div>
       </div>
       <div data-gallery="tesla-hero">
-        {/* The redesign v4: Robot's L anatomy. The title is the car's state, the charge and the range under it, the
-            battery on the sub's baseline; the car a silhouette above the foot; the foot the access metrics (the amber
-            dot on what is open) and two K-Btn 56, the trunk's outline key and the lock's primary last; the lock on
-            its way: the spinner and its word in the key. */}
+        {/* The redesign v4c: Robot's L anatomy. The title is the car's state, the charge and the range under it, the
+            battery on the title's line; the car a silhouette above the foot; the foot two K-Btn 56 that carry the
+            state in their glyph (the amber dot on what is open) and the action in their words, the trunk's outline
+            key and the lock's primary last; the lock on its way: dark, the spinner and its word. */}
         <StatusHero variant="robot" size="L" surface="teslaLive" eyebrow="Model Y" title="Klima tændt"
           sub="Ikke tilsluttet · 320 km"
           big={<HeroBig size="L" value="64" />}
@@ -105,12 +105,13 @@ export function DomainGallery() {
             className="bottom-[126px]" />}
           footer={(
             <HeroFooter
-              lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},
-                {label: 'Bagagerum', value: 'Åbent', rolling: true, alert: true}]} />}
               actions={(
                 <>
                   <Button variant="kant" size={56} disabledLook="solid" className="w-[208px]">
-                    <span className="inline-flex" aria-hidden="true"><AccessGlyph kind="trunk" open size={20} /></span>
+                    <span className="relative inline-flex" aria-hidden="true">
+                      <AccessGlyph kind="trunk" open size={20} />
+                      <i className="absolute -top-1 -right-1.5 block size-2.5 rounded-full bg-pv-warning" />
+                    </span>
                     Luk bagagerum
                   </Button>
                   <Button variant="primaer" size={56} disabledLook="solid" className="w-[168px]">
@@ -132,8 +133,6 @@ export function DomainGallery() {
             className="bottom-[126px]" />}
           footer={(
             <HeroFooter
-              lead={<HeroMetrics stacked items={[{label: 'Døre', value: 'Låst', rolling: true},
-                {label: 'Bagagerum', value: 'Lukket', rolling: true}]} />}
               actions={(
                 <>
                   <Button variant="kant" size={56} disabledLook="solid" className="w-[208px]">
