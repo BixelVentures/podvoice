@@ -8,7 +8,8 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
   state and capability checks are the add-on's ``VehicleControl._read``).
 - Unlock, the rear trunk and turning the climate on need a confirmation step (``CONFIRM``),
   and so does any action whose access or trunk effects meet an earlier unresolved request in
-  another direction (``requiresOverride``). Lock goes at once, and so do the reversible,
+  another direction (``requiresOverride``). Lock always goes at once, even after an unresolved
+  unlock: it is the securing direction (the owner's ruling, 2 Dec). So do the reversible,
   low-risk climate controls once the climate is on: off, the temperature, the seats and
   defrost (the owner's rulings, 2026-11-25). A newer climate wish simply supersedes an older
   one, so an earlier unresolved climate request is still recorded and reported but asks for
@@ -28,6 +29,10 @@ risk rows of podview_continuity.py); the rules are the add-on's, unchanged:
 - Each send is reserved durably (HA Store) before it leaves, and settled after: an
   accepted or unknown send leaves its effects unresolved; a send that never left leaves
   nothing. A reservation found at startup is settled as unknown.
+- An unresolved family is resolved as soon as the car itself reports that family's Tesla block
+  (the coordinator's own timestamp, newer than the send was settled: HA's optimistic entity write
+  is not a report), or ``RESOLVE_SECONDS`` after the send, whichever comes first. Only a request
+  that is still genuinely unconfirmed asks for an override.
 
 The HA ACK is never physical proof. Nothing is retried or resent.
 """
@@ -99,6 +104,11 @@ LABELS = {
 OFFER_SECONDS = 15
 SEND_SECONDS = 50  # Room for HA to wake a sleeping car (the add-on's 45 s plus margin).
 MAX_OFFERS = 64
+# An unconfirmed send counts as unresolved for at most its send window plus a margin (then any late effect has
+# landed or never will): about two minutes.
+RESOLVE_SECONDS = SEND_SECONDS + 70
+# The Tesla block whose report from the car resolves an effect family.
+FAMILY_BLOCK = {"access": "vehicle_state", "trunk": "vehicle_state"}
 EFFECTS = {
     "access": {"locked", "unlocked"},
     "climate": {"on", "off"},
@@ -157,10 +167,12 @@ def effects_valid(effects) -> bool:
 def opposite(unresolved: dict, effects: list) -> bool:
     """An earlier unresolved access request in another direction, or any earlier trunk actuation.
 
-    Climate effects never count: a newer climate wish supersedes the older one (reversible).
+    Climate effects never count: a newer climate wish supersedes the older one (reversible). Locking never
+    counts either: it is the securing direction, and a lock never asks (the owner's ruling, 2 Dec).
     """
     return any(
         family in GUARDED
+        and [family, desired] != ["access", "locked"]
         and (
             set(unresolved.get(family, [])) - {desired}
             or (family == "trunk" and unresolved.get(family))
@@ -924,17 +936,50 @@ def proposal(op: Operation, action: str, args: dict, unresolved: dict, revision:
 # ---- Durable risk rows (the add-on's vehicleRisk) --------------------------------------------------
 
 
+def reported_at(car: Vehicle) -> dict:
+    """The car's own last report per Tesla block (the coordinator's timestamps, never HA's entity writes)."""
+    try:
+        _, stamps = snapshot._project_coordinator(car.vehicle.coordinator, car.entities)
+    except (AttributeError, TypeError, ValueError):
+        return {}  # No report: earlier sends resolve only by their window.
+    return {block: at for block, at in stamps.items() if snapshot._number(at, 1, time.time() + 60)}
+
+
+def _resolved(row: dict, reported: dict | None, now: float) -> dict:
+    """The row's unresolved effects without those the car has since reported, or whose window has passed.
+
+    A family without a send time is from before this rule: long past its window."""
+    since = row.get("since") or {}
+    unresolved = {}
+    for family, values in row["unresolved"].items():
+        sent = since.get(family)
+        report = (reported or {}).get(FAMILY_BLOCK.get(family, "climate_state"))
+        current = (
+            isinstance(sent, (int, float))
+            and now <= sent + RESOLVE_SECONDS
+            and not (isinstance(report, (int, float)) and report > sent)
+        )
+        unresolved[family] = list(values) if current else []
+    return unresolved
+
+
 class RiskStore:
     """Per car: revision, unresolved effects and at most one pending send."""
 
-    def __init__(self, store) -> None:
+    def __init__(self, store, clock=time.time) -> None:
         self._store = store
+        self._clock = clock
         self._rows: dict | None = None
         self.lock = asyncio.Lock()
 
     @staticmethod
     def _empty() -> dict:
-        return {"revision": 0, "unresolved": {"access": [], "climate": []}, "pending": None}
+        return {
+            "revision": 0,
+            "unresolved": {"access": [], "climate": []},
+            "since": {},
+            "pending": None,
+        }
 
     async def _load(self) -> dict:
         if self._rows is None:
@@ -945,10 +990,13 @@ class RiskStore:
                 # A reservation left by an earlier run may have sent: its effects stay unresolved.
                 pending = row.get("pending")
                 if pending is not None:
+                    row["unresolved"] = _resolved(row, None, self._clock())
+                    row["since"] = dict(row.get("since") or {})
                     for family, desired in pending["effects"]:
                         row["unresolved"][family] = sorted(
                             set(row["unresolved"].get(family, [])) | {desired}
                         )
+                        row["since"][family] = self._clock()
                     row["pending"] = None
                     row["revision"] += 1
                     changed = True
@@ -957,17 +1005,26 @@ class RiskStore:
                 await self._store.async_save(rows)
         return self._rows
 
-    async def risk(self, key: str) -> dict:
+    async def risk(self, key: str, reported: dict | None = None) -> dict:
+        """`reported`: the car's own last report per Tesla block (reported_at); it resolves earlier sends."""
         rows = await self._load()
         row = rows.get(key) or self._empty()
         return {
             "revision": row["revision"],
-            "unresolved": {k: list(v) for k, v in row["unresolved"].items()},
+            "unresolved": _resolved(row, reported, self._clock()),
             "pending": row["pending"] is not None,
         }
 
     async def reserve(
-        self, key, *, expected_revision, effects, actor_hash, proposal_hash, acknowledge
+        self,
+        key,
+        *,
+        expected_revision,
+        effects,
+        actor_hash,
+        proposal_hash,
+        acknowledge,
+        reported=None,
     ) -> dict:
         if not effects_valid(effects) or type(acknowledge) is not bool:
             raise ValueError("invalid vehicle reservation")
@@ -979,7 +1036,9 @@ class RiskStore:
             row = self._empty()
         if row["revision"] != expected_revision or row["pending"] is not None:
             raise ValueError("stale or active vehicle reservation")
-        if acknowledge is not bool(opposite(row["unresolved"], effects)):
+        # A report or the window may have resolved the earlier request since the offer: the acknowledgement
+        # is then simply not needed. Only a still unresolved one that was not acknowledged refuses.
+        if not acknowledge and opposite(_resolved(row, reported, self._clock()), effects):
             raise ValueError("vehicle risk acknowledgement differs")
         pending = {
             "nonceHash": secrets.token_hex(32),
@@ -992,7 +1051,7 @@ class RiskStore:
         rows[key] = updated
         return {"deviceKey": key, "revision": updated["revision"], **pending}
 
-    async def settle(self, reservation: dict, outcome: str) -> None:
+    async def settle(self, reservation: dict, outcome: str, reported: dict | None = None) -> None:
         """An ACK frees the car for the next send but cannot erase a possible late effect."""
         if outcome not in ("accepted", "unknown", "no_effect"):
             raise ValueError("invalid vehicle settlement")
@@ -1002,11 +1061,19 @@ class RiskStore:
         expected = {k: v for k, v in reservation.items() if k not in {"deviceKey", "revision"}}
         if row is None or row["revision"] != reservation["revision"] or row["pending"] != expected:
             raise ValueError("stale vehicle settlement")
-        unresolved = {k: list(v) for k, v in row["unresolved"].items()}
+        now = self._clock()
+        unresolved = _resolved(row, reported, now)
+        since = {k: v for k, v in (row.get("since") or {}).items() if unresolved.get(k)}
         if outcome != "no_effect":
             for family, desired in expected["effects"]:
                 unresolved[family] = sorted(set(unresolved.get(family, [])) | {desired})
-        updated = {"revision": row["revision"] + 1, "unresolved": unresolved, "pending": None}
+                since[family] = now
+        updated = {
+            "revision": row["revision"] + 1,
+            "unresolved": unresolved,
+            "since": since,
+            "pending": None,
+        }
         rows[key] = updated
         await self._store.async_save(rows)
 
@@ -1070,7 +1137,7 @@ class VehicleCommands:
             if acknowledge is not offer.proposal["requiresOverride"]:
                 return {**rejected, "reason": "acknowledgement_required"}
             return await self._execute(car, key, actor, offer, acknowledge, context)
-        risk = await self.risk.risk(key)
+        risk = await self.risk.risk(key, reported_at(car))
         if risk["pending"]:
             return {**rejected, "reason": "command_pending"}
         try:
@@ -1137,6 +1204,7 @@ class VehicleCommands:
                 ).encode()
             ).hexdigest(),
             acknowledge=acknowledge,
+            reported=reported_at(car),
         )
 
     async def _execute(self, car, key, actor, offer, acknowledge, context=None) -> dict:
@@ -1194,7 +1262,7 @@ class VehicleCommands:
                 settlement, outcome = "unknown", "unknown"
             finally:
                 try:
-                    await self.risk.settle(reservation, settlement)
+                    await self.risk.settle(reservation, settlement, reported_at(car))
                 except Exception:
                     # Never apparent success when completion persistence failed.
                     outcome = "unknown"

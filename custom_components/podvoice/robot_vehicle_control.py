@@ -112,7 +112,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         for car in vehicle_control.discover(hass):
             try:
                 key = vehicle_control.device_key(car.config_entry_id, car.device_id)
-                car_risk = await risk.risk(key)
+                car_risk = await risk.risk(key, vehicle_control.reported_at(car))
                 row = vehicle_control.read(hass, car, car_risk)
                 # After an HA restart while the car sleeps its entities stay unknown until it reports again: the
                 # recorder's last known values stand in, as stale (»Opdateret hh.mm«), not »Status ukendt«.
