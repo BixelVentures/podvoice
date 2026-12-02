@@ -1,4 +1,6 @@
-"""The follow-up window policy (VOICE-END, 2 Dec): one rule per test, numbers from the spec."""
+"""The follow-up window policy (VOICE-END, 2 Dec + review): one rule per test."""
+
+from itertools import pairwise
 
 import pytest
 
@@ -17,18 +19,20 @@ from gatekeeper.voice_window import (
 )
 
 
-def ended(kind=ANSWER, at=100.0):
+def ended(kind=ANSWER, at=100.0, source="playback"):
     w = VoiceWindow()
-    w.reply_ended(at, kind)
+    w.reply_ended(at, kind, source=source)
     return w
 
 
-def run(w, start, stop, *, active=False, step=0.1):
+def run(w, start, stop, *, active=False, step=0.1, work=False, ducks=None):
     """Feed speech samples every 100 ms; return the first close reason and its time."""
     t = start
     while t <= stop + 1e-9:
         w.speech(t, active)
-        reason = w.due(t)
+        if ducks is not None:
+            ducks.append(w.music_ducked)
+        reason = w.due(t, work_pending=work)
         if reason:
             return reason, round(t - 100.0, 1)
         t = round(t + step, 3)
@@ -67,18 +71,64 @@ def test_speech_shorter_than_the_trigger_does_not_reduck():
     assert w.state == WINDOW and w.reducks == 0 and not w.music_ducked
 
 
+def test_music_stays_down_until_live_decides_and_vocals_cost_one_reduck():
+    """B1: vocals in the music must not pump the duck; one re-duck, then closed."""
+    w = ended()
+    ducks = []
+    run(w, 100.0, 101.0, ducks=ducks)
+    pattern = [True, True, True, True, True, False, False]  # 0.5 s sung, 0.2 s gap
+    t = 101.1
+    reason = None
+    while reason is None and t < 140:
+        for active in pattern:
+            w.speech(t, active)
+            ducks.append(w.music_ducked)
+            reason = w.due(t)
+            t = round(t + 0.1, 3)
+            if reason:
+                break
+    assert reason is not None and w.reducks == 1
+    flips = sum(1 for a, b in pairwise(ducks) if a != b)
+    assert flips == 1  # down once at the first sung phrase, never back up before the close
+
+
 def test_unanswered_speech_never_extends_the_window():
     w = ended()
     run(w, 101.0, 102.0, active=True)
     assert w.state == HEARING
-    # Heard at 101.3, held 1.2 s to 102.5, then Live stays silent: closed 2 s later.
-    assert run(w, 102.1, 120.0) == ("not_addressed", 4.5)
+    # Heard at 101.3, held 1.2 s to 102.5, then 3.5 s without a response.
+    assert run(w, 102.1, 120.0) == ("not_addressed", 6.0)
 
 
-def test_speech_in_progress_at_the_deadline_gets_one_grace_but_the_hard_cap_holds():
+def test_words_live_hears_restart_the_decision_clock():
+    """B2: a 2 s hesitation mid-sentence is not the end of the request."""
     w = ended()
-    assert run(w, 107.0, 130.0, active=True) == ("hard_cap", 14.0)
-    assert w.grace_used
+    run(w, 101.0, 102.0, active=True)
+    run(w, 102.1, 104.0)
+    w.heard_words(104.0)  # a late transcript delta of the same sentence
+    assert run(w, 104.1, 107.4) == (None, None)
+    assert w.due(107.5) == "not_addressed"
+
+
+def test_no_close_while_live_is_working():
+    w = ended()
+    run(w, 101.0, 102.0, active=True)
+    assert run(w, 102.1, 107.9, work=True) == (None, None)
+
+
+def test_first_request_after_the_wake_word_waits_for_slow_live():
+    """B2: wake, speech 1-4 s, Live answers 2.6 s later: never closed."""
+    w = ended(source="wake")
+    assert w.music_ducked
+    run(w, 100.0, 100.9)
+    run(w, 101.0, 104.0, active=True)
+    assert run(w, 104.1, 106.6) == (None, None)
+    w.reply_started(106.7)
+    assert w.state == REPLY
+
+
+def test_wake_with_no_speech_closes_silently_at_eight_seconds():
+    assert run(ended(source="wake"), 100.0, 120.0) == ("window_timeout", 8.0)
 
 
 def test_an_utterance_crossing_the_deadline_is_not_cut():
@@ -91,16 +141,37 @@ def test_an_utterance_crossing_the_deadline_is_not_cut():
     assert w.state == REPLY
 
 
+def test_the_hard_cap_waits_for_the_utterance_then_decides():
+    w = ended()
+    assert run(w, 107.0, 116.0, active=True) == (None, None)  # past 14 s, still speaking
+    assert run(w, 116.1, 125.0) == ("hard_cap", 19.6)  # then its 3.5 s decision
+
+
+def test_tv_without_any_pause_closes_at_the_ceiling():
+    assert run(ended(), 103.0, 140.0, active=True) == ("hard_cap", 30.0)
+
+
 def test_first_wait_for_user_caps_the_deadline_and_the_second_closes():
     w = ended()
     run(w, 101.0, 102.0, active=True)
+    w.reply_started(102.4, work=True)  # Live delegates the decision
     w.wait_for_user(102.5)
     assert w.state == WINDOW and w.deadline == pytest.approx(106.5)
+    assert w.window_turns == 0  # a wait is not a turn
     # No further re-duck in this window, and the cap is never extended.
     assert run(w, 103.0, 104.0, active=True) == (None, None)
     assert w.state == WINDOW and w.reducks == 1
     w.wait_for_user(104.5)
     assert w.state == CLOSING and w.reason == "not_addressed"
+
+
+def test_speech_at_the_capped_deadline_still_gets_grace():
+    """S6: no re-duck after a wait, but an utterance in progress is not cut."""
+    w = ended()
+    w.wait_for_user(101.0)
+    assert run(w, 101.1, 104.5) == (None, None)
+    assert run(w, 104.6, 106.0, active=True) == (None, None)  # crosses D = 105.0
+    assert run(w, 106.1, 106.1) == ("window_timeout", 6.1)
 
 
 def test_wait_for_user_cannot_lengthen_a_short_media_window():
@@ -111,20 +182,53 @@ def test_wait_for_user_cannot_lengthen_a_short_media_window():
 
 def test_a_goodbye_closes_after_the_debounce_and_a_continuation_cancels_it():
     w = ended()
-    assert w.user_text(101.0, "Tak!") is None
+    w.user_text(101.0, "Tak!")
     assert w.due(101.5) is None
     assert w.due(101.6) == "closer" and w.closer_text == "Tak!"
     w = ended()
     w.user_text(101.0, "Tak")
     w.speech(101.3, True)  # the user goes on talking
-    w.user_text(101.8, "Tak, og hvad med i morgen?")
+    w.user_text(101.8, ", og hvad med i morgen?")
     assert w.due(103.0) is None and w.state != CLOSING
 
 
+def test_a_new_utterance_drops_an_old_goodbye_text():
+    w = ended()
+    w.speech(100.5, True)
+    w.user_text(100.6, "tak")
+    w.speech(100.7, False)
+    w.speech(102.5, True)  # gap >= 1 s: a new utterance
+    w.user_text(102.6, "hvad er klokken")
+    w.speech(102.7, False)
+    assert w.due(104.0) is None and w.closer_text == ""
+
+
 @pytest.mark.parametrize("text", ["stop", "Vent!", "stille"])
-def test_stop_words_close_at_once(text):
+def test_a_whole_stop_word_closes_after_300_ms(text):
     w = VoiceWindow()  # even mid-reply
-    assert w.user_text(100.0, text) == "stop" and w.reason == "stop"
+    w.user_text(100.0, text)
+    assert w.due(100.2) is None
+    assert w.due(100.3) == "stop" and w.reason == "stop"
+
+
+@pytest.mark.parametrize(
+    "fragments", [["stop", " musikken"], ["Vent", " lige", " lidt"], ["stille", " og rolig"]]
+)
+def test_a_stop_word_that_continues_is_a_request(fragments):
+    """B3: deltas are word fragments; "stop musikken" stops the music, not the session."""
+    w = VoiceWindow()
+    for i, fragment in enumerate(fragments):
+        w.user_text(100.0 + i * 0.15, fragment)
+    assert w.due(101.0) is None and w.state != CLOSING
+
+
+def test_a_stop_word_while_still_speaking_waits_for_the_utterance():
+    w = VoiceWindow()
+    w.speech(100.0, True)
+    w.user_text(100.1, "stop")
+    assert w.due(100.5) is None  # local detector still active
+    w.speech(100.6, False)
+    assert w.due(100.9) == "stop"
 
 
 @pytest.mark.parametrize(
@@ -145,6 +249,12 @@ def test_stop_words_close_at_once(text):
 )
 def test_closers_are_whole_utterances(text, after_question, kind):
     assert closer_kind(text, after_question=after_question) == kind
+
+
+def test_nej_tak_while_a_question_is_being_asked_is_an_answer():
+    w = VoiceWindow()  # REPLY: the question is still playing
+    w.user_text(100.0, "nej tak", after_question=True)
+    assert w.due(101.0) is None
 
 
 def test_voice_end_record_has_the_fields():

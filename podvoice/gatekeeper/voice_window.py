@@ -7,13 +7,17 @@ spec of 2 Dec (VOICE-END, Fable 5.2 review):
 REPLY     the assistant is answering or working; no deadline runs.
 WINDOW    the reply has finished playing (T_end); the deadline D = T_end + W runs.
 HEARING   someone has spoken for ``speech_trigger_ms`` inside the window.
-DECIDING  that speech stopped; Live has ``decision_timeout_s`` to answer or call a tool.
+DECIDING  that speech stopped; Live has ``decision_timeout_s`` (from the last word Live
+          heard) to answer or work. Music stays down until then.
 CLOSING   a close reason was returned; nothing reopens the conversation.
 
 W is chosen at T_end from the turn: an answer 8 s, a media/smart-home action 4 s, a
 question from the assistant (or a pending confirmation) 12 s, a marked last turn 0 s.
-Transcripts are never a timer input. The deadline is absolute: speech that Live does not
-answer cannot extend it, and the first wait_for_user caps it at now + ``wait_cap_s``.
+The deadline is absolute: speech that Live does not answer cannot extend it, and the
+first wait_for_user caps it at now + ``wait_cap_s``. An utterance in progress is never
+cut: the deadline and the 14 s cap wait for its end (absolute ceiling ``ceiling_s``).
+The window right after the wake word is the user's first request: it has only the
+silent timeout (no speech at all) and a long wait for Live after speech.
 """
 
 from __future__ import annotations
@@ -48,9 +52,9 @@ _CLOSE = frozenset(normalize(w) for w in C.CLOSURE_WORDS)
 _POLITE = _CLOSE | frozenset(normalize(w) for w in C.CLOSURE_COMPANION_WORDS)
 # Whole-utterance closers without "tak"/"farvel" in them.
 _CLOSE_PHRASES = frozenset({"det var det", "det var alt", "jeg er faerdig", "jeg er faerdig nu"})
-# After a question these are answers, not goodbyes.
 # Clock samples arrive on a 100 ms grid; float sums must not miss a boundary.
 _EPS = 1e-6
+# After a question these are answers, not goodbyes.
 _ANSWERS = frozenset({"ja tak", "nej tak", "ja", "nej", "ja gerne", "nej ellers tak"})
 
 
@@ -82,9 +86,13 @@ class Knobs:
     speech_trigger_ms: int = 300  # sustained speech that re-ducks (200-500)
     wait_cap_s: float = 4.0  # first wait_for_user caps the deadline at now + this (2-6)
     hearing_hold_s: float = 1.2  # HEARING lasts at least this long once entered
-    decision_timeout_s: float = 2.0  # DECIDING without a response closes (not_addressed)
-    hard_cap_s: float = 14.0  # never past T_end + this, whatever the room does
+    decision_timeout_s: float = 3.5  # after the last heard word, without a response
+    wake_decision_timeout_s: float = 8.0  # the first request after the wake word
+    hard_cap_s: float = 14.0  # a decision that ends past T_end + this is a hard_cap close
+    ceiling_s: float = 30.0  # absolute: even an unending segment (TV) closes here
     closer_debounce_s: float = 0.6  # a goodbye closes after this long without speech
+    stop_debounce_s: float = 0.3  # a bare stop/vent/stille must be the whole utterance
+    new_segment_gap_s: float = 1.0  # silence that starts a new utterance
 
     def window_s(self, kind: str) -> float:
         return {
@@ -111,10 +119,13 @@ class VoiceWindow:
     waits: int = 0
     window_turns: int = 0
     grace_used: bool = False
-    _speech_since: float | None = None
+    _speech_since: float | None = None  # local detector: current segment start
+    _quiet_since: float | None = None  # local detector: silence start
     _heard_at: float | None = None
     _decide_at: float | None = None
     _closer_at: float | None = None
+    _stop_at: float | None = None
+    _utterance: str = ""
     _no_reduck: bool = False
     _turn_waits: int = 0
     _suspended: float | None = None
@@ -123,18 +134,20 @@ class VoiceWindow:
     # ------------------------------------------------------------------ facts
     @property
     def music_ducked(self) -> bool:
-        """REPLY and HEARING hold the duck; the window and DECIDING let music back up.
+        """Music is down while the assistant replies, someone is heard, or Live decides.
 
-        The window right after the wake word (no reply yet) keeps the music down: the
-        room just asked for attention and the request is still coming.
+        Only the plain window lets it back up, and only once per window: vocals in the
+        music cost one re-duck, then the unanswered segment closes (B1). The window
+        right after the wake word keeps the music down: the request is still coming.
         """
-        return self.state in (REPLY, HEARING) or (
-            self.state != CLOSING and self.t_end_source == "wake"
-        )
+        if self.state == CLOSING:
+            return False
+        return self.state in (REPLY, HEARING, DECIDING) or self.t_end_source == "wake"
 
     @property
-    def ring_bright(self) -> bool:
-        return self.state == HEARING
+    def segment_open(self) -> bool:
+        """Someone is speaking now (local detector), whatever re-duck policy applies."""
+        return self._speech_since is not None or self.state == HEARING
 
     def reply_started(self, now: float, *, work: bool = False) -> None:
         """Live answers (audio) or works (a delegation/tool): the deadline is cancelled.
@@ -144,7 +157,7 @@ class VoiceWindow:
         """
         if self.state == CLOSING:
             return
-        if self.state in (HEARING, DECIDING, WINDOW) and self.t_end is not None:
+        if not work and self.state in (HEARING, DECIDING, WINDOW) and self.t_end is not None:
             self.window_turns += 1
         if work and self.deadline is not None:
             self._suspended = self.deadline
@@ -153,7 +166,9 @@ class VoiceWindow:
         self.state = REPLY
         self.deadline = None
         self._heard_at = self._decide_at = None
-        self._closer_at = None
+        if not work:
+            self._closer_at = self._stop_at = None
+            self._utterance = ""
 
     def reply_ended(self, now: float, kind: str, *, source: str = "playback") -> None:
         """T_end: the reply finished playing and no work is pending."""
@@ -169,12 +184,15 @@ class VoiceWindow:
         self._suspended = None
         self._heard = False
         self._heard_at = self._decide_at = None
+        self._speech_since = None  # reply echo is not the user's segment
 
     def speech(self, now: float, active: bool) -> None:
         """One native speech-detector sample (about every 100 ms)."""
         if self.state == CLOSING:
             return
         if not active:
+            if self._speech_since is not None or self._quiet_since is None:
+                self._quiet_since = now
             self._speech_since = None
             if (
                 self.state == HEARING
@@ -186,19 +204,32 @@ class VoiceWindow:
             return
         if self._speech_since is None:
             self._speech_since = now
-            self._closer_at = None  # the user went on talking after the goodbye
+            gap = now - self._quiet_since if self._quiet_since is not None else None
+            if gap is not None and gap + _EPS >= self.knobs.new_segment_gap_s:
+                self._utterance = ""  # a new utterance: an old goodbye no longer stands
+                self.closer_text = "" if self.state != CLOSING else self.closer_text
+            self._closer_at = self._stop_at = None  # the user went on talking
+        self._quiet_since = None
         sustained = now - self._speech_since + _EPS >= self.knobs.speech_trigger_ms / 1000
-        if sustained and self.state in (WINDOW, DECIDING) and not self._no_reduck:
+        # DECIDING ignores further local sound (vocals in music); words Live hears
+        # restart its clock through heard_words().
+        if sustained and self.state == WINDOW and not self._no_reduck:
             self._hear(now)
 
     def provider_speech_started(self, now: float) -> None:
-        if self.state in (WINDOW, DECIDING) and not self._no_reduck:
+        """Live reports speech (input transcription): a segment Live is hearing."""
+        if self.state == WINDOW and not self._no_reduck:
             self._hear(now)
+        self.heard_words(now)
+
+    def heard_words(self, now: float) -> None:
+        """Live heard words (a transcript delta): the decision clock restarts here."""
+        if self.state == DECIDING:
+            self._decide_at = now
 
     def _hear(self, now: float) -> None:
-        if self.state == WINDOW:
-            self.reducks += 1
-            self._heard = True
+        self.reducks += 1
+        self._heard = True
         self.state = HEARING
         self._heard_at = now
         self._decide_at = None
@@ -223,21 +254,21 @@ class VoiceWindow:
         self._no_reduck = True
         self._heard_at = self._decide_at = None
 
-    def user_text(self, now: float, text: str) -> str | None:
-        """The whole current user utterance; returns "stop" when it must close now."""
+    def user_text(self, now: float, delta: str, *, after_question: bool = False) -> None:
+        """A transcript delta of the current utterance (deltas are word fragments).
+
+        A goodbye or a bare stop only counts once the utterance is whole: no further
+        delta and no local speech for the debounce (checked in ``due``).
+        """
         if self.state == CLOSING:
-            return None
-        kind = closer_kind(text, after_question=self.kind == QUESTION)
-        if kind == "stop":
-            self.closer_text = text.strip()[:40]
-            self._close("stop")
-            return "stop"
-        if kind == "closer":
-            self.closer_text = text.strip()[:40]
-            self._closer_at = now
-        else:
-            self._closer_at = None
-        return None
+            return
+        self._utterance = (self._utterance + delta)[-160:]
+        self.heard_words(now)
+        kind = closer_kind(self._utterance, after_question=after_question or self.kind == QUESTION)
+        self._closer_at = now if kind == "closer" else None
+        self._stop_at = now if kind == "stop" else None
+        if kind:
+            self.closer_text = self._utterance.strip()[:40]
 
     def end_requested(self, reason: str) -> None:
         self._close(reason)
@@ -248,31 +279,44 @@ class VoiceWindow:
             self.reason = reason
 
     # ------------------------------------------------------------------ decision
-    def due(self, now: float) -> str | None:
-        """A close reason once the conversation must end, else None."""
+    def due(self, now: float, *, work_pending: bool = False) -> str | None:
+        """A close reason once the conversation must end, else None.
+
+        ``work_pending``: Live has a response, delegation or tool batch in flight; an
+        unanswered segment is never closed under it.
+        """
         if self.state == CLOSING:
             return None
-        if (
-            self._closer_at is not None
-            and self._speech_since is None
-            and now - self._closer_at + _EPS >= self.knobs.closer_debounce_s
-        ):
-            self._close("closer")
-            return self.reason
+        quiet = self._speech_since is None
+        if quiet and self._stop_at is not None:
+            if now - self._stop_at + _EPS >= self.knobs.stop_debounce_s:
+                self._close("stop")
+                return self.reason
+        if quiet and self._closer_at is not None:
+            if now - self._closer_at + _EPS >= self.knobs.closer_debounce_s:
+                self._close("closer")
+                return self.reason
         if self.state == REPLY or self.deadline is None or self.t_end is None:
             return None
-        decided = now - (self._decide_at or now) + _EPS
-        if self.state == DECIDING and decided >= self.knobs.decision_timeout_s:
-            self._close("not_addressed")
-            return self.reason
+        wake = self.t_end_source == "wake"
+        if self.state == DECIDING and not work_pending:
+            timeout = self.knobs.wake_decision_timeout_s if wake else self.knobs.decision_timeout_s
+            if now - (self._decide_at or now) + _EPS >= timeout:
+                capped = not wake and now + _EPS >= self.t_end + self.knobs.hard_cap_s
+                self._close("hard_cap" if capped else "not_addressed")
+                return self.reason
         if now + _EPS < self.deadline:
             return None
-        if self.state == WINDOW:
+        if self.state == WINDOW and not self.segment_open:
             self._close("window_timeout")
             return self.reason
-        # A segment is open at the deadline: one grace period, never past the cap.
+        if wake:
+            return None  # the first request after the wake word is never cut
+        # A segment is open at the deadline: one grace period. Past the 14 s cap the
+        # utterance still ends and gets its decision (reason hard_cap); only the
+        # absolute ceiling cuts a segment that never ends (TV all along).
         self.grace_used = True
-        if now + _EPS >= self.t_end + self.knobs.hard_cap_s:
+        if now + _EPS >= self.t_end + self.knobs.ceiling_s:
             self._close("hard_cap")
             return self.reason
         return None
