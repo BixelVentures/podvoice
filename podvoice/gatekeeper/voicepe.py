@@ -32,6 +32,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar, TypeGuard
 
 from . import constants as C
+from .reconnect_backoff import BASE_DELAY_S, ReconnectBackoff, paced_reconnect_logic
 from .wake_reference import WakeReferenceAssembler
 from .wake_words import WAKE_WORDS
 
@@ -144,7 +145,9 @@ class VoicePELink:
         self._closed = False
         self._started = False
         self._link_up = False
-        self._recovery_attempt = 0
+        # The ONE retry schedule for this device, shared by every connection
+        # generation: ReconnectLogic's waits and our address rotation both use it.
+        self._backoff = ReconnectBackoff(host, base_s=self._BACKOFF_BASE_S)
         self._recovery_token = 0
         self._unsub_va: Callable[[], None] | None = None
         self._unsub_states: Callable[[], None] | None = None
@@ -395,6 +398,9 @@ class VoicePELink:
                     await self._on_connect(generation=generation, client=client)
             except Exception as error:
                 log.warning("voicepe %s connection admission failed: %s", self.host, error)
+                # A rejected admission is a failed attempt: the reconnect after this
+                # forced disconnect waits the backoff instead of looping at once.
+                self._backoff.record_failure()
                 self._set_link(False)
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(client.disconnect(force=True), timeout=5.0)
@@ -412,13 +418,18 @@ class VoicePELink:
                 return
             self._queue_address_recovery(generation, error)
 
-        reconnect = ReconnectLogic(
+        # ReconnectLogic matches mDNS announcements against "<name>._esphomelib._tcp"
+        # and "<name>.local", so it needs the bare device name (as HA passes it).
+        # Passing "x.local" made both keys "x.local.local." and the instant
+        # reconnect-on-announce never fired.
+        reconnect = paced_reconnect_logic(ReconnectLogic)(
             client=client,
             on_connect=on_connect,
             on_disconnect=on_disconnect,
             on_connect_error=on_connect_error,
-            name=self.host,
+            name=expected_name or self.host,
         )
+        reconnect.pv_backoff = self._backoff
         self._current_target = target
         self._client = client
         self._reconnect = reconnect
@@ -435,7 +446,12 @@ class VoicePELink:
         "TimeoutAPIError",
         "_VoicePEAdmissionError",
     }
-    _RECOVERY_BACKOFF_S: ClassVar[tuple[float, ...]] = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
+    _BACKOFF_BASE_S: ClassVar[float] = BASE_DELAY_S
+    # Errors that say the device at this address is not ours (or not admitted), so
+    # discovery is worth it even when the target is the .local name itself.
+    _IDENTITY_ERRORS: ClassVar[frozenset[str]] = frozenset(
+        {"BadNameAPIError", "InvalidEncryptionKeyAPIError", "_VoicePEAdmissionError"}
+    )
 
     def _queue_address_recovery(self, generation: int, error: Exception) -> None:
         """Queue address discovery without blocking ReconnectLogic's internal lock."""
@@ -447,6 +463,11 @@ class VoicePELink:
         elif error_kind not in self._RECOVERABLE_CONNECTION_ERRORS:
             return
         if self._closed or generation != self._connection_generation:
+            return
+        if error_kind not in self._IDENTITY_ERRORS and not self._target_is_numeric():
+            # ReconnectLogic already re-resolves the .local name on every attempt;
+            # a second mDNS query from us on each failure only doubled the traffic
+            # (and the log) while the device was simply unplugged.
             return
         if self._recovery_task is not None and not self._recovery_task.done():
             return
@@ -461,25 +482,37 @@ class VoicePELink:
         if not task.cancelled() and (error := task.exception()) is not None:
             log.warning("voicepe %s address recovery failed: %s", self.host, error)
 
+    def _target_is_numeric(self) -> bool:
+        try:
+            ipaddress.ip_address(self._current_target)
+        except ValueError:
+            return False
+        return True
+
     async def _recover_address(self, generation: int, error_kind: str, token: int) -> None:
-        """Discover the exact .local identity and rotate a stale numeric generation."""
+        """Discover the exact .local identity and rotate a stale numeric generation.
+
+        Runs at most once per failed ReconnectLogic attempt, which the shared backoff
+        already paces, so it has no timer of its own.
+        """
         if not self.host.endswith(".local"):
             return
         if error_kind in ("BadNameAPIError", "InvalidEncryptionKeyAPIError"):
             self._forget_cached_ip()
-        delay_s = self._RECOVERY_BACKOFF_S[
-            min(self._recovery_attempt, len(self._RECOVERY_BACKOFF_S) - 1)
-        ]
-        self._recovery_attempt += 1
-        await asyncio.sleep(delay_s)
         if token != self._recovery_token or generation != self._connection_generation:
             return
         try:
             from aioesphomeapi.host_resolver import async_resolve_host
 
-            infos = await async_resolve_host([self.host], self._port, timeout=5.0)
+            kwargs: dict[str, Any] = {"timeout": 5.0}
+            manager = getattr(self._client, "zeroconf_manager", None)
+            if getattr(manager, "has_instance", False) is True:
+                # Reuse the listener's live mDNS cache; never let the resolver create
+                # (and then close) the instance the reconnect listener is using.
+                kwargs["zeroconf_manager"] = manager
+            infos = await async_resolve_host([self.host], self._port, **kwargs)
         except Exception as error:
-            log.info("voicepe %s address discovery unavailable: %s", self.host, error)
+            log.debug("voicepe %s address discovery unavailable: %s", self.host, error)
             return
         candidates = self._numeric_addresses(infos)
         allow_same = error_kind == "_VoicePEAdmissionError"
@@ -511,6 +544,9 @@ class VoicePELink:
                         self._current_target,
                         target,
                     )
+                    if target != self._current_target:
+                        # A new address answered discovery just now: try it at once.
+                        self._backoff.allow_immediate_once()
                     await self._start_connection_generation(target)
                     return
                 except Exception as error:
@@ -521,12 +557,7 @@ class VoicePELink:
                         self._reconnect = self._client = None
                         self._unsubscribe_native_api()
                     log.warning("voicepe %s recovery incomplete; retrying: %s", self.host, error)
-                    await asyncio.sleep(
-                        self._RECOVERY_BACKOFF_S[
-                            min(self._recovery_attempt, len(self._RECOVERY_BACKOFF_S) - 1)
-                        ]
-                    )
-                    self._recovery_attempt += 1
+                    await asyncio.sleep(self._backoff.record_failure())
 
     async def _finish_retiring_generation(self) -> None:
         if self._retiring is not None:
@@ -743,7 +774,7 @@ class VoicePELink:
         if not admission_current():
             return
         self._remember_ip()
-        self._recovery_attempt = 0
+        self._backoff.reset()
         self._recovery_token += 1
         recovery = self._recovery_task
         if recovery is not None and recovery is not asyncio.current_task():
@@ -1380,7 +1411,10 @@ class VoicePELink:
             self._rearm_expected_token = None
             self._rearm_waiter.set()
         self.wake_readiness = "fault"
-        log.warning("voicepe %s disconnected (expected=%s)", self.host, expected_disconnect)
+        if self._link_up:
+            log.warning("voicepe %s disconnected (expected=%s)", self.host, expected_disconnect)
+        else:  # e.g. an address rotation while already offline: no new state to report
+            log.debug("voicepe %s generation retired while offline", self.host)
         self._set_link(False)
 
     def _set_link(self, connected: bool) -> None:

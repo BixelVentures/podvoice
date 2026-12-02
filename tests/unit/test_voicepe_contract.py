@@ -339,10 +339,13 @@ async def test_full_admission_cancels_queued_same_generation_recovery():
     recovery = asyncio.create_task(delayed_recovery())
     link._recovery_task = recovery
     await started.wait()
+    link._backoff.record_failure()
+    link._backoff.record_failure()
     await link._on_connect()
     await asyncio.sleep(0)
     assert recovery.cancelled()
     assert link._recovery_token == 1
+    assert link._backoff.failures == 0  # a full admission resets the shared backoff
 
 
 async def test_contract_rejection_has_zero_subscription_or_settings_side_effects():
@@ -494,7 +497,7 @@ async def test_stale_cached_ip_rotates_to_native_discovery_and_survives_next_dhc
     cache.write_text(_json.dumps({"pv.local": "192.168.86.162"}))
     monkeypatch.setattr(vp.VoicePELink, "_IP_CACHE", cache)
     monkeypatch.setattr(vp.VoicePELink, "_host_resolves", lambda self: False)
-    monkeypatch.setattr(vp.VoicePELink, "_RECOVERY_BACKOFF_S", (0.0,))
+    monkeypatch.setattr(vp.VoicePELink, "_BACKOFF_BASE_S", 0.0)
     discovered = ["192.168.86.193"]
     events: list[str] = []
     clients: list[object] = []
@@ -662,7 +665,10 @@ def test_native_resolver_addrinfo_shape_yields_numeric_candidate():
     assert result == ["192.168.86.193"]
 
 
-async def test_discovery_failures_back_off_globally_then_later_rotate_once(monkeypatch):
+async def test_discovery_has_no_timer_of_its_own_and_rotates_once(monkeypatch):
+    """Changed contract (one owner of retries): discovery runs once per failed
+    ReconnectLogic attempt, which the shared backoff already paces. It no longer
+    sleeps on a second schedule of its own, and never runs twice in parallel."""
     import sys
     import types
 
@@ -732,7 +738,8 @@ async def test_discovery_failures_back_off_globally_then_later_rotate_once(monke
         recovery = link._recovery_task
         assert recovery is not None
         await recovery
-    assert delays[:7] == [1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 60.0]
+    assert delays == []
+    assert resolver_calls == 7
     assert resolver_peak == 1
     assert clients == ["192.168.86.162", "192.168.86.193"]
 
@@ -750,7 +757,7 @@ async def test_auth_error_does_not_rotate_and_stale_generation_callbacks_are_ine
     cache.write_text(_json.dumps({"pv.local": "192.168.86.162"}))
     monkeypatch.setattr(vp.VoicePELink, "_IP_CACHE", cache)
     monkeypatch.setattr(vp.VoicePELink, "_host_resolves", lambda self: False)
-    monkeypatch.setattr(vp.VoicePELink, "_RECOVERY_BACKOFF_S", (0.0,))
+    monkeypatch.setattr(vp.VoicePELink, "_BACKOFF_BASE_S", 0.0)
     reconnects: list[object] = []
 
     class FakeClient:
@@ -866,7 +873,7 @@ async def test_close_cancels_discovery_and_prevents_late_generation(tmp_path, mo
     cache.write_text(_json.dumps({"pv.local": "192.168.86.162"}))
     monkeypatch.setattr(vp.VoicePELink, "_IP_CACHE", cache)
     monkeypatch.setattr(vp.VoicePELink, "_host_resolves", lambda self: False)
-    monkeypatch.setattr(vp.VoicePELink, "_RECOVERY_BACKOFF_S", (0.0,))
+    monkeypatch.setattr(vp.VoicePELink, "_BACKOFF_BASE_S", 0.0)
     resolver_started = asyncio.Event()
     release_resolver = asyncio.Event()
     clients: list[object] = []
