@@ -66,6 +66,7 @@ from .live_idle import (
 )
 from .voice_window import ANSWER, LAST, MEDIA, QUESTION, REPLY, WINDOW, VoiceWindow
 from .voice_window import CLOSING as WINDOW_CLOSING
+from .voice_window import DECIDING as WINDOW_DECIDING
 from .voice_window import HEARING as WINDOW_HEARING
 from .voice_window import Knobs as VoiceWindowKnobs
 from .voicepe import NativeMicFrame
@@ -78,12 +79,14 @@ TIMER_IDLE_POLL_S = 30.0
 LIVE_CLOSE_GRACE_S = 6.0
 LIVE_IDLE_PRECLOSE_S = 2.0
 # Native Voice PE Live conversations end by the follow-up window (voice_window.py,
-# owner spec 2 Dec). The old 4 s input-quiet idle close and its 12 s noise fallback
-# (any transcript restarted it) remain only for sessions built without the window.
+# owner spec 2 Dec). The old 4 s input-quiet idle close (LED-ack preclose) remains only
+# for sessions built without the window; its 12 s noise fallback is gone.
 LIVE_VOICE_WINDOW = True
 # T_end: reply consumed, speaker quiet and no Live work, held this long (the fallback
 # for Live's missing response-done edge).
 LIVE_T_END_SETTLE_S = 0.15
+# ...and no new Live audio for this long: a gap inside a reply is not its end.
+LIVE_T_END_AFTER_OUTPUT_S = 0.4
 # end_conversation with speech: time for Live to begin its goodbye after settlement.
 LIVE_END_REPLY_WAIT_S = 1.0
 # A goodbye/closer plays the soft end cue; the close waits this long for it.
@@ -710,7 +713,6 @@ class ThinSession:
         self.voice_window_knobs = voice_window_knobs or VoiceWindowKnobs()
         self._voice_window: VoiceWindow | None = None
         self._live_output_tail: str | None = None  # the assistant's latest words
-        self._live_user_text = ""  # the user's current utterance (closers only)
         self._live_device_action = False  # a device-acting tool succeeded this turn
         self._live_quiet_since: float | None = None
         self._live_output_at: float | None = None  # last nonzero Live audio
@@ -1725,7 +1727,6 @@ class ThinSession:
             else None
         )
         self._live_output_tail = None
-        self._live_user_text = ""
         self._live_device_action = False
         self._live_quiet_since = self._live_output_at = None
         self._live_duck_on = True
@@ -2520,9 +2521,6 @@ class ThinSession:
             self._hub_state("IDLE", None)
         else:
             self._hub_state("IDLE", "💤 Samtale slut — musikken er tilbage")
-        if "music_100" not in self._voice_end_marks and "music_window" in self._voice_end_marks:
-            # Released by the window already; the close had no duck left to restore.
-            self._voice_end_marks["music_100"] = self._voice_end_marks["music_window"]
         self._log_voice_end(reason)
 
     async def _fail(self, kind: str) -> None:
@@ -2830,7 +2828,7 @@ class ThinSession:
                             self.hub.incr("attention_releases")
                             self.hub.set_level(self.room, 100)
                         if attention_ok:
-                            self._voice_end_marks.setdefault("music_100", time.monotonic())
+                            self._voice_end_marks["music_100"] = time.monotonic()
                 attention_complete = attention_ok
             return heartbeat_complete, attention_complete
 
@@ -3577,7 +3575,6 @@ class ThinSession:
             elif ev.direction == "out" and ev.text.strip():
                 self._live_output_transcript_generation = ev.generation
                 self._live_output_tail = ((self._live_output_tail or "") + ev.text)[-64:]
-                self._live_user_text = ""
                 self._talk_output_text_revision += 1
                 self._retire_talk_text_observation()
             if self.hub is not None:
@@ -5358,7 +5355,7 @@ class ThinSession:
             generation = brain._connection_generation
             self._live_end_window.reset("backend_settled")
             loop = asyncio.get_running_loop()
-            waited_from, self._live_quiet_since = loop.time(), None
+            waited_from, quiet_from = loop.time(), None
             deadline = settled_at + self.idle_timeout_s + brain.timeout_s
             while True:
                 if (
@@ -5376,10 +5373,13 @@ class ThinSession:
                     return
                 now = time.monotonic()
                 spoke = self._live_output_at is not None and self._live_output_at >= settled_at
-                # The settle runs on the loop clock: it measures this wait, not the room.
-                if self._live_reply_quiet(loop.time()) and (
-                    spoke or loop.time() - waited_from >= LIVE_END_REPLY_WAIT_S
-                ):
+                # This wait has its own settle on the loop clock (not the window's field).
+                if not self._live_playback_quiet():
+                    quiet_from = None
+                elif quiet_from is None:
+                    quiet_from = loop.time()
+                settled = quiet_from is not None and loop.time() - quiet_from >= LIVE_T_END_SETTLE_S
+                if settled and (spoke or loop.time() - waited_from >= LIVE_END_REPLY_WAIT_S):
                     break
                 if now >= deadline:
                     break  # The finalizer still drains whatever is queued.
@@ -5547,20 +5547,26 @@ class ThinSession:
             self._sync_voice_duck()
 
     def _voice_window_user_text(self, text: str) -> None:
-        """Fresh user words: closers and stop words only, never a timer input."""
+        """A fresh transcript delta: Live hears speech; closers count once whole."""
         self._live_device_action = False
-        self._live_user_text = (self._live_user_text + text)[-160:]
         w = self._voice_window_live()
         if w is None or self._ending_conversation:
             return
-        if w.user_text(time.monotonic(), self._live_user_text) == "stop":
-            self._voice_close("stop")
+        now = time.monotonic()
+        w.provider_speech_started(now)
+        w.user_text(now, text, after_question=self._live_output_asks())
+        self._sync_voice_duck()
 
-    def _live_reply_quiet(self, now: float) -> bool:
+    def _live_output_asks(self) -> bool:
+        """The assistant's latest (or now playing) words end in a question."""
+        tail = (self._live_output_tail or "").rstrip(" \t\n\"'»«”“)")
+        return tail.endswith("?") or self._live_confirmation is not None
+
+    def _live_playback_quiet(self) -> bool:
         """T_end evidence: the reply was consumed, the speaker is quiet, no Live work."""
         stream = self._live_stream
         out = (self._live_activity_latest or {}).get("output")
-        quiet = bool(
+        return bool(
             self._live_quiet_work_clear(semantic=True)
             and self._live_pending_audio is None
             and not (stream is not None and any(any(chunk) for chunk in stream._chunks))
@@ -5570,7 +5576,16 @@ class ThinSession:
                 isinstance(out, dict) and (out.get("peak", 0) or out.get("mixer_pending_frames", 0))
             )
         )
-        if not quiet:
+
+    def _live_reply_quiet(self, now: float) -> bool:
+        """Quiet evidence held ``LIVE_T_END_SETTLE_S`` and no Live audio for a while.
+
+        ``now`` and ``_live_quiet_since`` are both time.monotonic (one clock).
+        """
+        output_at = self._live_output_at
+        if not self._live_playback_quiet() or (
+            output_at is not None and now - output_at < LIVE_T_END_AFTER_OUTPUT_S
+        ):
             self._live_quiet_since = None
             return False
         if self._live_quiet_since is None:
@@ -5580,8 +5595,7 @@ class ThinSession:
     def _voice_turn_kind(self, now: float) -> str:
         if now - self._conv_started > self.max_session_s:
             return LAST
-        tail = (self._live_output_tail or "").rstrip(" \t\n\"'»«”“)")
-        if tail.endswith("?") or self._live_confirmation is not None:
+        if self._live_output_asks():
             return QUESTION
         if self._live_device_action:
             return MEDIA
@@ -5601,7 +5615,7 @@ class ThinSession:
             self._trace_event(
                 "voice_window_open", kind=w.kind, deadline_s=(w.deadline or t_end) - t_end
             )
-        reason = w.due(now)
+        reason = w.due(now, work_pending=self._live_work_in_flight())
         if reason is not None:
             self._voice_close(reason)
             return True
@@ -5609,9 +5623,19 @@ class ThinSession:
         self._sync_voice_ring(now)
         return True
 
+    def _live_work_in_flight(self) -> bool:
+        brain = self.brain
+        return bool(
+            getattr(brain, "_responses", None)
+            or getattr(brain, "_pending_delegations", None)
+            or getattr(brain, "_batches", None)
+            or any(not task.done() for task in self._tool_tasks.values())
+        )
+
     def _voice_close(self, reason: str) -> None:
         """CLOSING is atomic: ring off at once, then the ordinary close transaction."""
         w = self._voice_window
+        replying = w is not None and w.state == REPLY
         if w is not None:
             w.end_requested(reason)
         if self._transport_closing or self._live_finalizing:
@@ -5621,8 +5645,16 @@ class ThinSession:
             self._request_close("stop")
             return
         close_reason = "model-close" if reason == "closer" else "app-idle-timeout"
-        if reason == "closer":
+        if reason == "closer" and not replying and self._live_playback_quiet():
+            goodbye = self._goodbye
+            if goodbye is not None and not goodbye.done():
+                goodbye.cancel()
             self._goodbye = self._spawn(self._voice_goodbye(close_reason), "voice-goodbye")
+        elif reason == "closer":
+            # A goodbye over a running reply cancels the reply now (the close silences
+            # the speaker); a cue after it would need the cancelled stream.
+            self._voice_end_marks.setdefault("cue_skipped", time.monotonic())
+            self._request_close(close_reason)
         else:
             # A timeout after silence plays no cue: the music returning is the cue.
             self._request_close(close_reason)
@@ -5698,10 +5730,16 @@ class ThinSession:
                     await pause(self.room)
                 except asyncio.CancelledError:
                     raise
-                except Exception as exc:  # the TTL still restores the music
+                except Exception as exc:  # lease kept: the close releases it (or the TTL)
                     self._trace_event("voice_window_unduck_failed", cause=type(exc).__name__)
+                    return
                 self._live_duck_on = False
-                self._voice_end_marks.setdefault("music_window", time.monotonic())
+                released = time.monotonic()
+                self._voice_end_marks.setdefault("music_window", released)
+                self._voice_end_marks["music_100"] = released
+                if self.hub is not None:
+                    self.hub.incr("attention_releases")
+                    self.hub.set_level(self.room, 100)
                 self._trace_event(
                     "voice_window_duck",
                     ducked=False,
@@ -8411,7 +8449,8 @@ class ThinSession:
         if voice_window is not None and isinstance(speech, dict) and speech.get("valid") is True:
             # The native speech detector is the only timer input; transcripts never are.
             voice_window.speech(now, speech.get("state") == "active")
-            self._sync_voice_duck()
+        if voice_window is not None:
+            self._drive_voice_window(now)
         for window, semantic in ((self._live_idle_window, False), (self._live_end_window, True)):
             serial = window.reset_count
             window.observe(
@@ -9750,6 +9789,9 @@ class ThinSession:
         )
 
     def _refresh_live_work_led(self) -> None:
+        window = self._voice_window_live()
+        if window is not None and window.state in (WINDOW, WINDOW_DECIDING):
+            return  # The window owns the ring: dim, no thinking state while deciding.
         if (
             self.live_alpha
             and self._live_led_ready
@@ -9765,6 +9807,7 @@ class ThinSession:
     def _set_led(self, state: State, *, error: bool = False) -> None:
         if not hasattr(self.voicepe, "set_light"):
             return
+        self._live_ring_level = None  # any other paint invalidates the window ring
         display_state = state
         live_paint = False
         if (
