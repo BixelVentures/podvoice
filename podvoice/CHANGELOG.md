@@ -1,3 +1,9 @@
+## 2.1.101
+
+- PodView, Tesla: »Åbn bagagerum« virker. Efter en genstart sagde Home Assistant stadig »åbent« om et lukket bagagerum, mens bilen selv meldte det lukket. Integrationen afviste på den uenighed, så intet nåede bilen (»Bagagerummet åbnede ikke«). Nu bestemmer bilens egen aflæsning ved det bekræftede tryk (en bil uden aflæsning vækkes og læses én gang). Står bagagerummet allerede som ønsket, sendes intet; ellers sendes Teslas ene bagagerumskommando gennem den af Tesla Fleets to knapper, der faktisk virker for det, Home Assistant viser.
+- Stemme: »spil Taylor Swift« starter musikken. Den forsinkede tekst af ens egne ord talte som et nyt input og annullerede starten, mens den var i gang. Tekst om lyd, der blev sagt, før stemmen gik i gang, er ikke længere nyt input.
+- PodView, Svar: knappen får en rød prik, når rummets Voice PE ikke er forbundet, så man kan se, at stemmen ikke kan bruges lige nu (VoiceOver: »stemmen er ikke forbundet«). Integrationen er PodVoice 0.1.88.
+
 ## 2.1.100
 
 - PodView, Musik: at rulle i køen vælger aldrig en sang. En række vælges kun ved et rigtigt tryk: fingeren flytter sig højst 10 px, og et tryk, der standser en liste i fart, tæller ikke (som på iPhone). Reglen sidder ét sted i UI-kittets knapper og gælder alle rækker og knapper i panelet.

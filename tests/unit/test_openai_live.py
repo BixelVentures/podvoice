@@ -850,6 +850,33 @@ async def test_official_transcript_metadata_preserves_event_identity_and_zero_le
 
 
 @pytest.mark.asyncio
+async def test_late_transcript_of_audio_before_inflight_delegation_is_not_new_input():
+    """Green 2 Dec: transcription trailed the delegation it described."""
+    session, _sdk, _ = provider()
+    await session.connect()
+    await anext(session.events())
+    await session._handle(delegated("d1", 1500), 1)
+    await session._handle(created(), 1)
+
+    def heard(text, end):
+        return {
+            "type": "session.input_transcript.delta",
+            "delta": text,
+            "start_ms": 600,
+            "end_ms": end,
+        }
+
+    await session._handle(heard("spil Taylor Swift", 1500), 1)
+    assert session.input_sequence == 0
+    await session._handle(heard("nej vent", 1501), 1)
+    assert session.input_sequence == 1
+    events = [session._queue.get_nowait() for _ in range(4)]
+    late, newer = events[-2:]
+    assert (late.text, late.fresh, newer.fresh) == ("spil Taylor Swift", False, True)
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_input_receipt_indices_precede_queue_delivery_and_reset_at_connect():
     session, _sdk, _ = provider()
     await session.connect()

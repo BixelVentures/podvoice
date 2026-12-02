@@ -3459,13 +3459,20 @@ class ThinSession:
                 return  # Capture transition input cannot authorize or enter fresh history.
             if ev.direction == "in" and ev.text.strip():
                 self._retire_talk_text_observation()
-                self._retire_live_review()
-                self._live_input_revision += 1
-                self._remember_live_input(
-                    ev.input_index, ev.text, "transcript", start_ms=ev.start_ms, end_ms=ev.end_ms
-                )
-                if self._live_confirmation_generation is None:
-                    self._cancel_live_confirmation_rotation()
+                if ev.fresh:
+                    # A late transcript of audio the in-flight work already heard
+                    # is history, not newer input that cancels that work.
+                    self._retire_live_review()
+                    self._live_input_revision += 1
+                    self._remember_live_input(
+                        ev.input_index,
+                        ev.text,
+                        "transcript",
+                        start_ms=ev.start_ms,
+                        end_ms=ev.end_ms,
+                    )
+                    if self._live_confirmation_generation is None:
+                        self._cancel_live_confirmation_rotation()
                 self._last_user_utterance = ev.text
                 self._remember_panel_input(ev.text)
                 # Fragments remain diagnostic evidence, never a complete user turn.
