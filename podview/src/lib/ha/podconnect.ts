@@ -52,11 +52,6 @@ export const ownMusic = (entity: HassEntityState | null) =>
  */
 export const playsNow = (entity: HassEntityState | null, uri: string) =>
   !!uri && ownMusic(entity) && entity?.state === 'playing' && entity.attributes.media_content_id === uri;
-/** The room's own music elsewhere: playing wins over an older pause (G7 #2). */
-export function ownMusicOf(entities: readonly (HassEntityState | null)[]): HassEntityState | null {
-  const own = entities.filter((entity): entity is HassEntityState => ownMusic(entity));
-  return own.find(entity => entity.state === 'playing') ?? own[0] ?? null;
-}
 
 // ---- Queue ------------------------------------------------------------------------------------------------------
 
@@ -295,8 +290,10 @@ interface Speakers {
 export const SELECTED_IDLE_MS = 10 * 60_000;
 // The chosen speaker survives a reload of the page (a new version, the night's upkeep), for as long as the 10-minute
 // rule would keep it: a pause right after a reload never hands the player back to the wall's room (owner, 30 Nov).
-const SELECTED_KEY = 'podview.selectedSpeaker';
-function storedSelection(): string | null {
+// It is the one source of both the speaker the player shows and where a start goes (useRoomPlayer), so after a reload
+// they are the same speaker; an older choice (e.g. Frida's room this morning) is gone and the wall's room is shown.
+export const SELECTED_KEY = 'podview.selectedSpeaker';
+export function storedSelection(): string | null {
   try {
     const raw = globalThis.localStorage.getItem(SELECTED_KEY);
     const saved = raw ? (JSON.parse(raw) as {to?: unknown; at?: unknown}) : null;
@@ -332,7 +329,7 @@ export const START_FAILED_MS = 20_000;
 
 
 // The pending item follows its wish: confirmed (the wish ends) it gives way to the speaker's own state; refused or
-// unknown it goes too, the start's notice is shown, and the next start goes to the screen's room's speaker again.
+// unknown it goes too and the start's notice is shown. The speaker the player shows never changes by it.
 function watchStarts(store: CommandStore) {
   if (watched.has(store)) return;
   watched.add(store);
