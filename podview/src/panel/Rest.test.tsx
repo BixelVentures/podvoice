@@ -10,7 +10,7 @@ import {SYNC_MS, wallSync} from '../lib/ha/wall';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
-import {enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PREWARM_MS, RECIPE_IDLE_MS,
+import {decodePhoto, enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PREWARM_MS, RECIPE_IDLE_MS,
   resetRestRound, restClock, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
@@ -784,5 +784,50 @@ describe('Ro on the panel', () => {
       expect(document.querySelector('[data-rest=night]')).not.toBeNull();
       expect(syncs()).toBe(3);
     });
+  });
+});
+
+// The wall iPad (owner, 3 Dec): WebKit rejects decode() with an EncodingError for a photo that still loads. Ro's
+// opening photo then counts as decoded once the image itself has loaded, and is never decoded again.
+describe('decodePhoto when WebKit rejects decode()', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  it('falls back to the image\'s own load; a failed image is let go', async () => {
+    const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() =>
+      Promise.reject(new DOMException('Invalid image request.', 'EncodingError')));
+    const made: HTMLImageElement[] = [];
+    const real = globalThis.Image;
+    vi.stubGlobal('Image', class extends real {
+      constructor() {
+        super();
+        Object.defineProperty(this, 'complete', {get: () => false, configurable: true});
+        made.push(this);
+      }
+    });
+    try {
+      const loaded = decodePhoto('/api/podvoice/photos/R-1?authSig=1');
+      await Promise.resolve();
+      await Promise.resolve();
+      const image = made[0];
+      if (!image) throw new Error('no image');
+      fireEvent.load(image);
+      await loaded;
+      // Counted as decoded: asked again, it is not decoded again.
+      await decodePhoto('/api/podvoice/photos/R-1?authSig=1');
+      expect(decode).toHaveBeenCalledTimes(1);
+      const failed = decodePhoto('/api/podvoice/photos/R-2?authSig=1');
+      await Promise.resolve();
+      await Promise.resolve();
+      const broken = made[1];
+      if (!broken) throw new Error('no image');
+      fireEvent.error(broken);
+      await expect(failed).resolves.toBeUndefined();
+      // Not counted: the next ask tries again.
+      void decodePhoto('/api/podvoice/photos/R-2?authSig=1');
+      expect(decode).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

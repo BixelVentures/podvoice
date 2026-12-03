@@ -289,7 +289,9 @@ export function carKeys(car: VehicleRow, connected: boolean, door: Family, trunk
   const doorShown = shownKey(car, door, locked === undefined ? null : !locked, DOOR_WORDS);
   const keys: CarKey[] = [];
   const lockAction: VehicleAction = locked === true ? 'unlock' : 'lock';
-  const doorAction = locked === undefined || !car.controls.includes(lockAction) || !live ? null : lockAction;
+  // A lock state not known (HA restarted while the car slept) still offers »Lås«: locking is safe and idempotent, the
+  // one action the owner wants at all times (3 Dec). Unlocking is never offered from unknown (lockAction is 'lock').
+  const doorAction = !car.controls.includes(lockAction) || !live ? null : lockAction;
   let trunkShown: ReturnType<typeof shownKey> | null = null;
   if (car.entities.trunk) {
     const state = car.data?.trunk;
@@ -520,8 +522,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   // Only a car that reports now has its climate on (climateWords).
   const on = climate.status === 'heat_cool' && reportsNow(car, connected);
   const enabled = reachable(car, connected);
-  // Temperature, seats and defrost go while the climate is on, or HA not yet knowing it after a restart.
-  const dependent = climateAdmits(car, connected, live);
+  // Temperature, seats and defrost show only while the car reports now that the climate is on (the owner, 3 Dec).
+  const dependent = climateAdmits(car, connected);
   const range = car.temperatureRange;
   const target = climate.targetTemperatureC;
   const titleId = useId();

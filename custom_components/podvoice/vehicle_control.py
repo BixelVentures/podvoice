@@ -368,6 +368,23 @@ def _ha_fields(states, entities, coordinator_fields) -> dict:
     return fields
 
 
+# The open car (unlocked, the trunk open) is the panel's alarm, its amber dot. A recorded row stands
+# in only for a field the car has not reported since HA started (else the coordinator or the live
+# entity would have it), and Tesla Fleet writes rows of its own at an HA start or reload while the car is
+# away (Green, 3 Dec 08.22: trunk and frunk »open« for a closed car, the lock unknown). An alarm is
+# said only from what the car reports to this HA, never from the recorder: such a field stays
+# unknown (»Ikke meldt«). A recorded locked or closed value still stands in, stale (the owner,
+# 30 Nov: a closed trunk is not »no value«).
+RECORDED_ALARMS = {"locked": False, "trunk": "open"}
+
+
+def _recorded_alarm(path: str, row) -> bool:
+    if path not in RECORDED_ALARMS or not isinstance(row, dict):
+        return False
+    alarm, value = RECORDED_ALARMS[path], row.get("value")
+    return type(value) is type(alarm) and value == alarm
+
+
 def read(
     hass, car: Vehicle, risk: dict | None, recorded: dict | None = None, since: float | None = None
 ) -> dict:
@@ -385,7 +402,9 @@ def read(
     states = hass.states
     snapshot._merge_fields(fields, _ha_fields(states, car.entities, fields))
     for path, row in (recorded or {}).items():
-        if path not in fields and not _live_reports(states, car.entities, path):
+        if path in fields or _live_reports(states, car.entities, path):
+            continue
+        if not _recorded_alarm(path, row):
             fields[path] = row
     connection = snapshot._connection(hass, coordinator, car.entities) if coordinator else None
     if connection is not None and connection["state"] != "online":

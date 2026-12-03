@@ -23,6 +23,7 @@ export function installPanelDocument(moduleUrl: string, doc: Document = globalTh
     // The stage reads the safe-area insets through this stylesheet (styles/app.css): measure again once it applies.
     link.addEventListener('load', () => {
       doc.defaultView?.dispatchEvent(new Event('pv-safe-area'));
+      paintPanelHost(doc);
     });
     stylesheet = new Promise(resolve => {
       link.addEventListener('load', () => {
@@ -41,6 +42,38 @@ export function installPanelDocument(moduleUrl: string, doc: Document = globalTh
     doc.head.append(meta);
   }
   return stylesheet;
+}
+
+// HA's own surfaces around the panel's iframe (home-assistant/frontend ha-panel-custom.ts _createPanel): the host and
+// the iframe element are painted var(--primary-background-color), the theme's near-white. They show wherever HA's box
+// for the panel is not covered by this document: the safe-area padding HA gives the iframe of a panel that does not
+// handle the safe area itself (the white strip under the iPad's home bar, 23 Nov), HA's fade-in of the iframe. The host
+// gets this page's own colour for that variable, so what HA paints around PodView is PodView's background. Only HA's
+// panel host (never another page's), and undone while the document is away (HA may give the host to another panel).
+const painted = new WeakSet<Window>();
+
+export function paintPanelHost(doc: Document = globalThis.document) {
+  const win = doc.defaultView;
+  let parent: HTMLElement | null = null;
+  try {
+    parent = win?.frameElement?.parentElement ?? null;
+  } catch {
+    return;
+  }
+  if (!win || parent?.localName !== 'ha-panel-custom') return;
+  const host = parent;
+  const colour = win.getComputedStyle(doc.documentElement).backgroundColor;
+  if (!colour || colour === 'transparent' || colour === 'rgba(0, 0, 0, 0)') return;
+  const paint = () => {
+    host.style.setProperty('--primary-background-color', colour);
+  };
+  paint();
+  if (painted.has(win)) return;
+  painted.add(win);
+  win.addEventListener('pageshow', paint);
+  win.addEventListener('pagehide', () => {
+    host.style.removeProperty('--primary-background-color');
+  });
 }
 
 // The digest directory the running bundle came from (/podvoice_static/frontend/<digest>/), or '' outside HA.

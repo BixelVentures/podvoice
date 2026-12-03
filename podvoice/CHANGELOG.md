@@ -1,3 +1,10 @@
+## 2.1.109
+
+- PodView, Tesla: Klima viser kun temperatur, sæder og afrimning, mens bilen melder klimaet tændt. Før stod de fremme, når Home Assistant ikke kendte klimaet (bilen sov efter en genstart). »Ikke meldt« hedder nu »Sidst tændt«.
+- PodView, Tesla: ingen falsk »åben«. Efter en genstart med sovende bil brugte integrationen en gammel »ulåst« og »åben« fra historikken, og Home Assistants Tesla-integration viser »ingen data« som »åben«, så lås og bagagerum fik orange prik, selv om bilen var lukket. En gammel værdi giver nu aldrig en advarsel; tilstanden er »Ukendt«, til bilen melder igen. »Lås« kan altid trykkes, også når låsen er ukendt; »Lås op« tilbydes aldrig fra ukendt.
+- PodView, Ro: billeder, der kun viste den slørede baggrund. Når et billede fik ny adresse (ca. hver 12. time), afviste iPad'ens browser at gøre det klar, selv om det var hentet, og billedet blev aldrig vist. Nu vises det, så snart det er hentet, og et ødelagt billede springes over.
+- PodView: Home Assistants ramme om panelet får PodViews baggrundsfarve, så en lys stribe ikke kan skinne igennem i bunden. Ny test i Home Assistants egen opsætning. Integrationen er PodVoice 0.1.95.
+
 ## 2.1.108
 
 - PodView, Tesla: knapperne viser selv tilstanden. Ikonet er den aktuelle tilstand (lukket eller åben hængelås, lukket eller åbent bagagerum), teksten er handlingen (»Lås op«, »Åbn bagagerum«). Står bilen ulåst eller bagagerummet åbent, får ikonet en orange prik. Teksten »Låst · Lukket« nederst til venstre er væk; VoiceOver siger både tilstand og handling (»Bilen er låst. Lås op«). Den faste linje følger samme regel og viser batteri og opladning. Integrationen er PodVoice 0.1.94.

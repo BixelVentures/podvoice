@@ -4,8 +4,8 @@
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import {createRef} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {BACKDROP, blurBackdrop, CAROUSEL_MS, carouselOrder, FLIP, forgetSeen, mergeAlbum, PhotoCarousel, seenTone}
-  from './Rest';
+import {BACKDROP, blurBackdrop, CAROUSEL_MS, carouselOrder, FLIP, forgetSeen, mergeAlbum, PhotoCarousel, photoReady,
+  seenTone} from './Rest';
 import type {CarouselPager, RestPhoto} from './Rest';
 
 const photo = (id: string, at: number, portrait = false): RestPhoto =>
@@ -46,19 +46,23 @@ describe('PhotoCarousel', () => {
   const decodes = new Map<string, () => void>();
   let instant = true;
   let decoding = 0;
+  // The photos whose decode() WebKit rejects (an EncodingError) although the photo itself may still load.
+  const rejecting = new Set<string>();
   const idOf = (src: string) => /photos\/([^?]+)/.exec(src)?.[1] ?? src;
   beforeEach(() => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     images.length = 0;
     decodes.clear();
+    rejecting.clear();
     instant = true;
     localStorage.clear();
     forgetSeen();
     decoding = 0;
     vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
       decoding += 1;
-      if (instant) return Promise.resolve();
       const id = idOf(this.getAttribute('src') ?? '');
+      if (rejecting.has(id)) return Promise.reject(new DOMException('Invalid image request.', 'EncodingError'));
+      if (instant) return Promise.resolve();
       return new Promise<void>(resolve => {
         decodes.set(id, resolve);
       });
@@ -356,4 +360,135 @@ describe('PhotoCarousel', () => {
         FLIP.ms = flip;
       }
     });
+  // The wall iPad (owner, 3 Dec): several photos showed only their backdrop or tone, never the photo. WebKit rejects
+  // img.decode() with an EncodingError where the photo still loads, and that rejection fires no error event.
+  describe('decode() rejected (WebKit)', () => {
+    // An <img> is still loading until the test settles it (jsdom calls every image complete, with no pixels).
+    const own = (name: string) => Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, name);
+    const kept = {complete: own('complete'), naturalWidth: own('naturalWidth')};
+    beforeEach(() => {
+      Object.defineProperty(HTMLImageElement.prototype, 'complete', {get: () => false, configurable: true});
+      Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', {get: () => 0, configurable: true});
+    });
+    afterEach(() => {
+      for (const [name, descriptor] of Object.entries(kept)) {
+        if (descriptor) Object.defineProperty(HTMLImageElement.prototype, name, descriptor);
+      }
+    });
+    const settled = (img: HTMLImageElement, pixels: boolean) => {
+      Object.defineProperty(img, 'complete', {value: true, configurable: true});
+      Object.defineProperty(img, 'naturalWidth', {value: pixels ? 2048 : 0, configurable: true});
+      Object.defineProperty(img, 'naturalHeight', {value: pixels ? 1536 : 0, configurable: true});
+    };
+
+    it('the photo still loads: it shows (its load event), once', async () => {
+      rejecting.add('A-4');
+      const decoded = vi.fn();
+      const {container} = render(<PhotoCarousel photos={ALBUM} />);
+      await flush();
+      // Before the fix: hidden for good (opacity 0 over its stand-in).
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('false');
+      const img = picture(container, 'A-4');
+      if (!img) throw new Error('no img');
+      img.addEventListener('load', decoded);
+      settled(img, true);
+      fireEvent.load(img);
+      await flush();
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('true');
+      expect(picture(container, 'A-4')?.style.opacity).toBe('1');
+      // A second load (the same photo again) changes nothing: done runs once.
+      fireEvent.load(img);
+      await flush();
+      expect(decoded).toHaveBeenCalledTimes(2);
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('true');
+    });
+
+    it('the photo had already loaded when decode() rejected: it shows at once', async () => {
+      rejecting.add('A-4');
+      Object.defineProperty(HTMLImageElement.prototype, 'complete', {get: () => true, configurable: true});
+      Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', {get: () => 2048, configurable: true});
+      const {container} = render(<PhotoCarousel photos={ALBUM} />);
+      await flush();
+      await flush();
+      expect(slide(container, 'A-4')?.dataset.decoded).toBe('true');
+      expect(picture(container, 'A-4')?.style.opacity).toBe('1');
+    });
+
+    it('the photo itself fails: it is skipped and the carousel goes on to the next', async () => {
+      rejecting.add('A-4');
+      const {container} = render(<PhotoCarousel photos={ALBUM} />);
+      await flush();
+      expect(shown(container)).toBe('A-4');
+      const img = picture(container, 'A-4');
+      if (!img) throw new Error('no img');
+      settled(img, false);
+      fireEvent.error(img);
+      await flush();
+      // Skipped: another photo is on screen, decoded, and the failed one has left the page.
+      expect(shown(container)).not.toBe('A-4');
+      expect(slide(container, 'A-4')).toBeNull();
+      expect(slide(container, String(shown(container)))?.dataset.decoded).toBe('true');
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_MS * 4);
+      });
+      expect(slide(container, 'A-4')).toBeNull();
+    });
+
+    it('no slide stays hidden once its photo has an outcome, whatever decode() did (a round of mixed photos)',
+      async () => {
+        // Every photo's decode() rejects; each one's own image then loads or fails. Within one tick of that outcome a
+        // slide is either shown (data-decoded true, opacity 1) or gone: never left at opacity 0.
+        for (const item of ALBUM) rejecting.add(String(item.id));
+        const fails = new Set(['A-2']);
+        const outcome = new WeakSet<HTMLImageElement>();
+        const {container} = render(<PhotoCarousel photos={ALBUM} />);
+        for (let step = 0; step < ALBUM.length * 2; step++) {
+          await flush();
+          // A failed photo's place is taken by another photo, which mounts and then gets its own outcome.
+          for (let pass = 0; pass < 3; pass++) {
+            for (const item of container.querySelectorAll<HTMLElement>('[data-slide]')) {
+              const img = item.querySelector('img');
+              const id = item.dataset.slide ?? '';
+              if (!img || outcome.has(img)) continue;
+              outcome.add(img);
+              settled(img, !fails.has(id));
+              fireEvent[fails.has(id) ? 'error' : 'load'](img);
+            }
+            await flush();
+          }
+          for (const item of container.querySelectorAll<HTMLElement>('[data-slide]')) {
+            const img = item.querySelector('img');
+            if (!img || !outcome.has(img)) continue;
+            expect(item.dataset.decoded, item.dataset.slide).toBe('true');
+            expect(img.style.opacity).toBe('1');
+          }
+          expect(container.querySelectorAll('[data-slide][data-decoded=true]').length).toBeGreaterThan(0);
+          expect(shown(container)).not.toBe('A-2');
+          act(() => {
+            vi.advanceTimersByTime(CAROUSEL_MS);
+          });
+        }
+      });
+
+    it('photoReady: decode(), else the image\'s own load or error; never stuck on a rejection', async () => {
+      const image = document.createElement('img');
+      image.setAttribute('src', '/api/podvoice/photos/B-1?authSig=1');
+      rejecting.add('B-1');
+      const loaded = photoReady(image);
+      await Promise.resolve();
+      await Promise.resolve();
+      fireEvent.load(image);
+      await expect(loaded).resolves.toBeUndefined();
+      const broken = document.createElement('img');
+      broken.setAttribute('src', '/api/podvoice/photos/B-2?authSig=1');
+      rejecting.add('B-2');
+      const failed = photoReady(broken);
+      await Promise.resolve();
+      await Promise.resolve();
+      fireEvent.error(broken);
+      await expect(failed).rejects.toThrow('photo');
+      rejecting.clear();
+      await expect(photoReady(image)).resolves.toBeUndefined();
+    });
+  });
 });

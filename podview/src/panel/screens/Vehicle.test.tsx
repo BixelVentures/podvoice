@@ -839,8 +839,12 @@ describe('the two keys’ one state rule', () => {
             expect(allowed.has(`${item.id}|${String(item.open)}|${item.state}|${item.label}`)).toBe(true);
             // The amber dot only on what is open.
             expect(item.alert).toBe(item.open);
-            // A lock HA has not reported offers nothing.
-            if (item.state === 'Ukendt') expect(item.disabled).toBe(true);
+            // A lock HA has not reported offers only »Lås« (the owner, 3 Dec), while the car can be reached.
+            if (item.state === 'Ukendt') {
+              expect(item.action).toBe(connection === 'unavailable' ? null : 'lock');
+              expect(item.label).toBe('Lås');
+              expect(item.alert).toBe(false);
+            }
           }
         }
       }
