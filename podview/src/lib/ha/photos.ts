@@ -43,6 +43,27 @@ export const photosKey = [...haKeys.read, 'photos'] as const;
 export const PHOTOS_REFRESH_MS = 15 * 60_000;
 // A signed URL holds 24 h; one is used again for 12 h, so the photo on screen keeps its URL (and its cached copy).
 export const URL_REUSE_MS = 12 * 3600_000;
+// A URL is handed to the carousel only while its signature has this long left: a list read before the wall slept
+// is never asked for with a signature Home Assistant refuses (each refusal is a failed login in its log).
+export const SIGNATURE_MARGIN_MS = 2 * 3600_000;
+
+/** When a signed URL's signature runs out (its `authSig` token's `exp`), or null when it carries none to read. */
+export function signedUntil(url: string): number | null {
+  const token = /[?&]authSig=([^&]+)/.exec(url)?.[1];
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  try {
+    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as {exp?: unknown};
+    return typeof json.exp === 'number' ? json.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function signatureHolds(url: string, time: number): boolean {
+  const until = signedUntil(url);
+  return until === null || until - time > SIGNATURE_MARGIN_MS;
+}
 
 export const ALBUM_SENSOR = 'sensor.podview_fotoalbum';
 
@@ -63,7 +84,8 @@ export function usePhotoAlbum(enabled: boolean, readOnMount = true) {
     gcTime: Infinity,
     retry: false,
     refetchOnMount: readOnMount ? 'always' : false,
-    refetchOnWindowFocus: false,
+    // The 15-min read pauses while the wall sleeps; back on screen, a list older than that is read again at once.
+    refetchOnWindowFocus: query => Date.now() - query.state.dataUpdatedAt > PHOTOS_REFRESH_MS,
     refetchInterval: enabled ? PHOTOS_REFRESH_MS : false,
     queryFn: () => read('photos', appTransport),
   });
@@ -130,18 +152,21 @@ export function useAlbumPhotos(album: PhotoAlbum | undefined, now: () => number 
     if (!album?.configured || album.photos.length === 0) return null;
     const time = now();
     const kept = new Map<string, {src: string; at: number}>();
-    const shown = album.photos.map(photo => {
+    const shown = album.photos.flatMap(photo => {
       const key = `${photo.id}:${photo.version}`;
       const old = signed.get(key);
-      const entry = old && time - old.at < URL_REUSE_MS ? old : {src: photo.url, at: time};
+      const entry = old && time - old.at < URL_REUSE_MS && signatureHolds(old.src, time) ? old
+        : signatureHolds(photo.url, time) ? {src: photo.url, at: time} : null;
+      // Only a stale list has no live signature for a photo: it waits for the next read.
+      if (!entry) return [];
       kept.set(key, entry);
       const added = Date.parse(photo.added ?? photo.created ?? '');
-      return {id: photo.id, src: entry.src, alt: album.album ? `Billede fra ${album.album}` : 'Billede fra albummet',
-        at: Number.isFinite(added) ? added : 0, portrait: photo.portrait};
+      return [{id: photo.id, src: entry.src, alt: album.album ? `Billede fra ${album.album}` : 'Billede fra albummet',
+        at: Number.isFinite(added) ? added : 0, portrait: photo.portrait}];
     });
     signed.clear();
     for (const [key, entry] of kept) signed.set(key, entry);
-    return shown;
+    return shown.length ? shown : null;
     // `now` is a clock, not data.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [album]);
