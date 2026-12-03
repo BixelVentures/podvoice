@@ -102,8 +102,9 @@ export const CROSSFADE_S = 1.2;
  * backdrop always moves and fades with its photo and nothing switches when a page lands or a crossfade ends.
  *
  * Never black (owner, 2 Dec: »værre end en billig Frameo«): a slide shows its photo only once that very <img> is
- * decoded (img.decode()); until then it shows what is already there, the photo's blurred copy from an earlier showing
- * (`seen`, kept over a reload) or the backdrop colour of the photo on screen, and the photo fades in over it (200 ms).
+ * decoded (img.decode(), or loaded when WebKit rejects the decode: photoReady); until then it shows what is already
+ * there, the photo's blurred copy from an earlier showing (`seen`, kept over a reload) or the backdrop colour of the
+ * photo on screen, and the photo fades in over it (200 ms).
  * The neighbours (±1, and ±2 while someone flips) are mounted and decoded ahead, so a swipe never decodes; a photo
  * that can come back within one swipe keeps its picture, and at most five photos are decoded (the wall iPad's memory):
  * a photo that leaves the window lets go of its picture at once. A portrait's backdrop is a small blurred copy of it,
@@ -280,6 +281,34 @@ function drawSeen(canvas: HTMLCanvasElement, key: string) {
   copy.src = blur;
 }
 
+/**
+ * A photo ready to show: its decode() resolved, or, when decode() rejects, the image's own outcome. WebKit rejects
+ * decode() with an EncodingError where the image itself still loads (its src changed while it decoded, a large photo,
+ * memory pressure), and that rejection fires no error event: the photo then counts as ready once it has loaded with
+ * pixels (complete and naturalWidth > 0, or its load event). It rejects only when the image itself fails (its error
+ * event, or complete with no pixels).
+ */
+export function photoReady(image: HTMLImageElement): Promise<void> {
+  const loaded = () => new Promise<void>((resolve, reject) => {
+    if (image.complete) {
+      if (image.naturalWidth > 0) resolve();
+      else reject(new Error('photo'));
+      return;
+    }
+    const settle = (ok: boolean) => () => {
+      image.removeEventListener('load', onLoad);
+      image.removeEventListener('error', onError);
+      if (ok) resolve();
+      else reject(new Error('photo'));
+    };
+    const onLoad = settle(true);
+    const onError = settle(false);
+    image.addEventListener('load', onLoad);
+    image.addEventListener('error', onError);
+  });
+  return typeof image.decode === 'function' ? image.decode().catch(loaded) : loaded();
+}
+
 interface SlideProps {
   layerKey: string;
   photo: RestPhoto;
@@ -304,9 +333,9 @@ interface SlideProps {
 // Removing src fires no error.
 function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, onDecoded, onGone, onFail}:
   SlideProps) {
-  const calls = useRef({onDecoded, onGone});
+  const calls = useRef({onDecoded, onGone, onFail});
   useLayoutEffect(() => {
-    calls.current = {onDecoded, onGone};
+    calls.current = {onDecoded, onGone, onFail};
   });
   const backdrop = useRef<HTMLCanvasElement | null>(null);
   const backdropRef = useCallback((canvas: HTMLCanvasElement | null) => {
@@ -327,9 +356,22 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
       }
       calls.current.onDecoded(layerKey, element.naturalHeight > element.naturalWidth, seenTone(layerKey));
     };
-    // A photo that cannot be decoded fires its error (onError): it is skipped.
-    if (typeof element.decode === 'function') element.decode().then(done, () => undefined);
-    else done();
+    // decode() resolves, or (rejected while the photo itself loads) the image's own outcome: loaded, it shows; failed,
+    // it is skipped (onFail, also by its error event). Never left hidden on a rejection alone (owner, 3 Dec).
+    let settled = false;
+    if (typeof element.decode === 'function') {
+      photoReady(element).then(() => {
+        if (settled || !live) return;
+        settled = true;
+        done();
+      }, () => {
+        if (settled || !live) return;
+        settled = true;
+        calls.current.onFail(layerKey);
+      });
+    } else {
+      done();
+    }
     return () => {
       live = false;
       element.removeAttribute('src');
