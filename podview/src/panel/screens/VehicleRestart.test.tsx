@@ -206,6 +206,38 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(said('trunk')).toBe('Ikke meldt · Åbn bagagerum');
   });
 
+  // Locking is safe and idempotent: a lock HA does not know still offers »Lås« (the owner, 3 Dec), never »Lås op«;
+  // the key keeps the unknown state and no amber dot, and a tap sends lock at once (no confirmation).
+  it('a lock state not known still offers »Lås«, and a tap locks', async () => {
+    const user = userEvent.setup();
+    mount('offline', row => {
+      const data: Partial<Row['data']> = {...row.data};
+      delete data.locked;
+      return {...row, connection: {state: 'asleep', since: row.observedAt}, data} as Row;
+    });
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    expect(said('door')).toBe('Ukendt · Lås');
+    expect(key('door').getAttribute('data-vehicle-action')).toBe('lock');
+    expect(disabled(key('door'))).toBe(false);
+    expect(hero.querySelector('[data-alert]')).toBeNull();
+    await user.click(key('door'));
+    await waitFor(() => {
+      const sent = fake.calls.filter(call => call.service === 'vehicle_command');
+      expect(sent.map(call => call.data.action)).toEqual(['lock']);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('with HA\'s link to the car lost, an unknown lock offers nothing', async () => {
+    mount('unavailable', row => {
+      const data: Partial<Row['data']> = {...row.data};
+      delete data.locked;
+      return {...row, data} as Row;
+    });
+    await within(view()).findByRole('region', {name: 'Bilens status'});
+    expect(disabled(key('door'))).toBe(true);
+  });
+
   it('a tap sends the command: »Lås op« asks first', async () => {
     const user = userEvent.setup();
     mount();
