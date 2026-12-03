@@ -3,6 +3,8 @@
 //
 //   node scripts/green-check.mjs              lydløst tjek (altid tilladt)
 //   node scripts/green-check.mjs --sound      + musikgrundtræk i Køkkenalrum, ≤10 %, kun kl. 08–18
+//   node scripts/green-check.mjs --sound --scenarios   + lyd-arkitekturens regressionssuite G1–G16
+//                                                       (scripts/green-scenarios.mjs; --long-pause [min] tager G4 med)
 //   node scripts/green-check.mjs rollback     viser, hvad der rulles tilbage (ændrer intet)
 //   node scripts/green-check.mjs --help       alle valg
 //
@@ -50,11 +52,13 @@ import {
 import {
   GREEN_BASE, GREEN_PANEL, greenBrowserContext, greenLaunchOptions, openGreenPodView, readGreenToken,
 } from './green-login.mjs';
+import {runScenarios} from './green-scenarios.mjs';
 
 const HELP = `Green-tjek for PodView-panelet på HA Green
 
 Brug:
-  node scripts/green-check.mjs [--sound] [--headed] [--out <mappe>]
+  node scripts/green-check.mjs [--sound [--scenarios [--long-pause [min]] [--quota-min <min>]]] [--headed]
+                               [--out <mappe>]
   node scripts/green-check.mjs rollback [--yes] [--component <update.entitet>=<version>]
 
 Tjek (lydløst, i panelet /podview):
@@ -67,6 +71,17 @@ Tjek (lydløst, i panelet /podview):
   kold start i Køkkenalrum (/podview/<område>) → afspil fra køen → pause → afspil → vælg højttaler →
   start fra Find musik → radio → stop. HA-tilstanden tjekkes efter hvert trin, og Køkkenalrum sættes på pause
   til sidst, også ved fejl.
+--scenarios (sammen med --sound; lyd-arkitekturens regressionssuite G1–G16, ca. 15 min + G12's vindue):
+  play, pause, kort resume, volumen (seneste ønske vinder), hurtige tryk, kø-tryk, radio ↔ Spotify, kvote
+  (læser budgettet, bruger det ikke), flyt den pausede/spillende session til Frida's/Svend's uden lyd (bevist via
+  Speakers' tilstand) og tilbage, genstart af PodConnect-add-on'et midt i afspilning, rum efter genstart.
+  Evidens pr. scenarie: HA-tilstand, PodConnects /api/rooms (position stiger), Speakers-loggen (ingen 409-storm,
+  ingen »sufficient data«-sult) og tid til lyd. Kun kl. 08–18, kun Køkkenalrum, ≤ 10 % (vagt pauser straks), og
+  et rum, der spiller for familien, røres aldrig (alt springes over). Køkkenalrum ender på pause.
+  --long-pause [min]  kør G4 med så lang en pause (standard 10 = Speakers' genindlæsningsgrænse); uden: sprunget
+  --quota-min <min>   G12's vindue med køen åben (standard 10)
+  G8 (transfer fra telefonens app) er manuel; G13 springes over (ingen sult-testkrog); fysisk lyd i r6/r7
+  er »afventer ejer«.
 
 Login:
   Opret i HA: Profil → Sikkerhed → Langtidsholdbare adgangstokens → "green-check", kopiér det, og gem det
@@ -367,7 +382,7 @@ class Check {
 
   record(id, stories, status, detail = '') {
     this.results.push({id, stories, status, detail});
-    const mark = {ok: '✓', fejl: '✗', sprunget: '–'}[status];
+    const mark = {ok: '✓', fejl: '✗', sprunget: '–', manuel: '☐', 'afventer ejer': '☐'}[status];
     console.log(`${mark} ${id} (${stories})${detail ? ': ' + detail : ''}`);
   }
 
@@ -1106,6 +1121,70 @@ async function soundChecks(check, ha, area) {
   }
 }
 
+// The panel's music controls for the audio scenarios (scripts/green-scenarios.mjs), only for Køkkenalrum's player:
+// every helper first proves on screen that the player is Køkkenalrum's, as the sound journey does.
+function scenarioPanel(check, ha, kitchen) {
+  const f = () => check.frame;
+  const openPlayer = async () => {
+    if (!['home', 'music'].includes(await check.focus())) await check.home();
+    await f().locator(PLAYER_CARD).waitFor({state: 'visible', timeout: 5000});
+    const name = (await f().locator(PLAYER_CARD).getAttribute('aria-label')) || '';
+    if (!KITCHEN.test(name)) throw new Error(`afspilleren står ikke på Køkkenalrum (${name || 'tom'}); intet trykket`);
+  };
+  return {
+    frame: f,
+    home: () => check.home(),
+    openPlayer,
+    transport: label =>
+      f().locator(`${PLAYER_CARD} [role="group"][aria-label="Afspilning"] button[aria-label="${label}"]`),
+    openQueue: async () => {
+      await openPlayer();
+      if ((await check.focus()) === 'music') return true;
+      if (!(await check.count(QUEUE_KEY))) return false;
+      await f().locator(QUEUE_KEY).tap();
+      return f().locator('#music-view #queue').waitFor({state: 'visible', timeout: 5000}).then(() => true, () => false);
+    },
+    openFind: async () => {
+      await openPlayer();
+      const route = await findRoute(check);
+      if (!route) throw new Error('ingen vej til Find musik fra Hjem i denne tilstand; intet trykket');
+      for (const selector of route) await f().locator(selector).first().tap();
+      await f().locator('#find-view button[data-kind]').first().waitFor({state: 'visible', timeout: 8000});
+      const to = await text(f().locator('#find-view header p'));
+      if (!KITCHEN.test(to)) throw new Error(`Find musik spiller ikke på Køkkenalrum (${to}); intet trykket`);
+      return f().locator('#find-view button[data-kind]:not([disabled])');
+    },
+    // »Afspil på« only opened and closed (speakerPicker), plus one row per PodConnect room.
+    speakerOptions: async () => {
+      await openPlayer();
+      const listed = [];
+      const read = () => f().locator('#room-options [data-speaker-id]')
+        .evaluateAll(nodes => nodes.map(n => n.dataset.speakerId)).then(ids => listed.push(...ids), () => {});
+      const opened = f().locator(`${SHEET} #room-options [data-speaker-id]`).first()
+        .waitFor({state: 'visible', timeout: 4000}).then(() => sleep(500)).then(read, () => {});
+      const problems = await speakerPicker(check);
+      await opened;
+      const {others} = await kitchenPlayer(check.page, ha);
+      const missing = [kitchen, ...others].filter(id => !listed.includes(id));
+      return [...problems, ...(missing.length ? [`»Afspil på« mangler ${missing.join(', ')}`] : [])];
+    },
+  };
+}
+
+async function scenarios(check, ha, addons) {
+  const {page} = check;
+  const {kitchen, others} = await kitchenPlayer(page, ha);
+  const registry = await callWS(page, {type: 'config/entity_registry/list'});
+  const podconnectEntities = registry
+    .filter(e => e.platform === 'podconnect' && e.entity_id.startsWith('media_player.')).map(e => e.entity_id);
+  await runScenarios({
+    check, ha, args, addons, base: BASE, kitchenEntity: kitchen, otherEntities: others, podconnectEntities,
+    supervisor: (endpoint, method, data) => supervisor(page, endpoint, method, data),
+    systemLog: () => callWS(page, {type: 'system_log/list'}),
+    panel: scenarioPanel(check, ha, kitchen),
+  });
+}
+
 // ---------- Logs ----------
 
 function logResults(check, before, after, startedAt) {
@@ -1256,7 +1335,13 @@ async function main() {
     if (flag('--sound')) await soundChecks(check, ha, kitchen);
     else check.record('lyd', 'A1 A2 H1 R1 R2', 'sprunget', 'kør med --sound kl. 08–18');
     await sleep(2000);
+    // The scenarios judge their own log window (a restart and 409s are part of them), so the run's log check
+    // covers everything before them.
     logResults(check, before, await readLogs(page, ha, addons), startedAt);
+    if (flag('--scenarios')) {
+      if (!flag('--sound')) check.record('scenarier', 'lyd §5', 'sprunget', 'kør med --sound --scenarios kl. 08–18');
+      else await scenarios(check, ha, addons);
+    }
     const jsErrors = [...new Set([...check.frameErrors, ...(await check.readFrameErrors()), ...pageErrors])];
     check.record('JavaScript-fejl', 'G1', jsErrors.length ? 'fejl' : 'ok', jsErrors.slice(0, 3).join('; '));
 
