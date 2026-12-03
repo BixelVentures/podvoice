@@ -1719,3 +1719,47 @@ def test_a_robot_refusal_logs_the_action_and_why(vac, caplog):
     assert line == (
         "Robot command stop on vacuum.qrevo refused: state_unavailable (unavailable state)"
     )
+
+
+# ---- The open car is said only from the car's own report since HA started (Green, 3 Dec 08.22) ---------------
+
+
+def test_a_recorded_unlocked_or_open_trunk_is_never_said_as_the_open_car(monkeypatch):
+    """HA restarted while the car slept: lock unknown, the covers render »open«, the climate unknown. The
+    recorder's »unlocked« and »open« stand in for nothing: the fields stay unknown, so no amber dot."""
+    hass, found = asleep_after_restart(monkeypatch)
+    hass.states["cover.model_y_trunk"] = state(
+        "cover.model_y_trunk", "open", {"supported_features": 3}, age=60
+    )
+    known = {
+        "batteryPercent": {"value": 64.0, "observedAt": (now() - timedelta(hours=3)).timestamp()},
+        "locked": {"value": False, "observedAt": (now() - timedelta(hours=3)).timestamp()},
+        "trunk": {"value": "open", "observedAt": (now() - timedelta(seconds=60)).timestamp()},
+        "climate.status": {
+            "value": "heat_cool",
+            "observedAt": (now() - timedelta(hours=3)).timestamp(),
+        },
+    }
+    row = vehicle.read(hass, found, None, known)
+    assert "locked" not in row["data"] and "trunk" not in row["data"]
+    assert "locked" not in row["fieldObservedAt"] and "trunk" not in row["fieldObservedAt"]
+    # The climate last on stays its last known value (»Sidst tændt«), the battery too.
+    assert row["data"]["climate"]["status"] == "heat_cool" and row["data"]["batteryPercent"] == 64.0
+
+
+def test_a_recorded_locked_and_closed_still_stand_in(monkeypatch):
+    hass, found = asleep_after_restart(monkeypatch)
+    at = (now() - timedelta(hours=3)).timestamp()
+    known = {
+        "locked": {"value": True, "observedAt": at},
+        "trunk": {"value": "closed", "observedAt": at},
+    }
+    row = vehicle.read(hass, found, None, known)
+    assert row["data"]["locked"] is True and row["data"]["trunk"] == "closed"
+
+
+def test_an_unlocked_car_the_coordinator_reports_is_still_the_open_car(car):
+    [found] = vehicle.discover(car.hass)
+    car.hass.states["lock.model_y_lock"] = state("lock.model_y_lock", "unlocked", age=5)
+    row = vehicle.read(car.hass, found, None, {"locked": {"value": True, "observedAt": 1.0}})
+    assert row["data"]["locked"] is False

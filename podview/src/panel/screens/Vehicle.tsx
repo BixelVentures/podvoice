@@ -520,8 +520,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   // Only a car that reports now has its climate on (climateWords).
   const on = climate.status === 'heat_cool' && reportsNow(car, connected);
   const enabled = reachable(car, connected);
-  // Temperature, seats and defrost go while the climate is on, or HA not yet knowing it after a restart.
-  const dependent = climateAdmits(car, connected, live);
+  // Temperature, seats and defrost show only while the car reports now that the climate is on (the owner, 3 Dec).
+  const dependent = climateAdmits(car, connected);
   const range = car.temperatureRange;
   const target = climate.targetTemperatureC;
   const titleId = useId();

@@ -140,36 +140,71 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(disabled(key('trunk'))).toBe(false);
     expect(view().textContent).not.toContain('Ukendt');
     expect(view().textContent).not.toMatch(/bagagerum åbent/i);
-    // Klima: the switch off, and (HA not yet knowing the climate after the restart) the last known target 20,5°
-    // with −/+, the seats and »Afrim ruder«.
+    // Klima: the switch off and usable; HA not yet knowing the climate after the restart shows none of what depends
+    // on it (the owner, 3 Dec: hidden until it is turned on, never greyed).
     const climate = climateCard();
     expect((power() as HTMLInputElement).checked).toBe(false);
     expect(disabled(power())).toBe(false);
-    expect(climate.textContent).toContain('20,5°');
-    expect(climate.textContent).not.toContain('—');
-    expect(disabled(within(climate).getByRole('button', {name: 'Hæv temperatur'}))).toBe(false);
-    expect(disabled(within(climate).getByRole('button', {name: 'Sænk temperatur'}))).toBe(false);
-    for (const radio of within(climate).getAllByRole('radio')) expect(disabled(radio)).toBe(false);
+    expect(climate.textContent).toContain('Slukket');
+    expect(within(climate).queryByRole('button', {name: 'Hæv temperatur'})).toBeNull();
+    expect(within(climate).queryAllByRole('radio')).toHaveLength(0);
+    expect(climate.textContent).not.toMatch(/Afrim ruder|20,5°/);
     // Nothing was sent by opening the screen.
     expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
   });
 
-  it('a climate last on is »Ikke meldt«, never »Tændt«, while the car does not report (Green, 1 Dec 13.10)',
-    async () => {
-      // Green's recorder after the restart: the climate last on (08.25) at 22 °C, then the car went offline.
-      mount('offline', row => ({...row, data: {...row.data, climate: {...row.data.climate, status: 'heat_cool',
-        targetTemperatureC: 22, driverSeatHeat: 'low'}}}));
-      const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
-      expect(hero.textContent).toMatch(/Opdateret (\d\d\.\d\d|for \d+ timer? siden|i går \d\d\.\d\d)/);
-      expect(view().textContent).not.toMatch(/Ukendt|Tændt|Klima tændt/);
-      const climate = climateCard();
-      expect(climate.textContent).toContain('Ikke meldt');
-      expect((power() as HTMLInputElement).checked).toBe(false);
-      expect(disabled(power())).toBe(false);
-      // The stepper keeps the last target.
-      expect(climate.textContent).toContain('22°');
-      expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
+  it('a climate last on is »Sidst tændt«, never »Tændt«, and shows nothing that depends on it while the car does '
+    + 'not report (Green, 3 Dec 08.22)', async () => {
+    // Green's recorder after the restart: the climate last on at 22 °C, its entity unknown, the car asleep.
+    mount('offline', row => ({...row, connection: {state: 'asleep', since: row.observedAt},
+      data: {...row.data, climate: {...row.data.climate, status: 'heat_cool', targetTemperatureC: 22,
+        driverSeatHeat: 'low'}}}));
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    expect(hero.textContent).toMatch(/Opdateret (\d\d\.\d\d|for \d+ timer? siden|i går \d\d\.\d\d)/);
+    expect(view().textContent).not.toMatch(/Ukendt|Tændt|Klima tændt|Ikke meldt/);
+    const climate = climateCard();
+    expect(climate.textContent).toContain('Sidst tændt');
+    // No second age: the hero's »Opdateret« line has it.
+    expect(climate.textContent).not.toMatch(/siden|kl\.|Opdateret/);
+    expect((power() as HTMLInputElement).checked).toBe(false);
+    expect(disabled(power())).toBe(false);
+    expect(within(climate).queryByRole('button', {name: 'Hæv temperatur'})).toBeNull();
+    expect(within(climate).queryAllByRole('radio')).toHaveLength(0);
+    expect(climate.textContent).not.toMatch(/22°|Afrim ruder/);
+    expect(fake.calls.filter(call => call.service === 'vehicle_command')).toHaveLength(0);
+  });
+
+  it('a climate reported off is »Slukket«, with nothing that depends on it', async () => {
+    mount('offline', row => (({...row, status: 'observed', observedAt: Date.now() / 1000,
+      connection: {state: 'online', since: null}})));
+    fake.patch(CAR.climate, 'off', {hvac_modes: ['heat_cool', 'off'], min_temp: 15, max_temp: 28, temperature: 20.5});
+    const climate = await waitFor(() => climateCard());
+    await waitFor(() => {
+      expect(climate.textContent).toContain('Slukket');
     });
+    expect(within(climate).queryByRole('button', {name: 'Hæv temperatur'})).toBeNull();
+    expect(within(climate).queryAllByRole('radio')).toHaveLength(0);
+  });
+
+  // The owner's case (Green, 3 Dec 08.22): HA restarted while the car slept; the covers render »open«, the lock is
+  // unknown, and the integration says no open car from the recorder (vehicle_control.RECORDED_ALARMS): the row
+  // has no lock and no trunk. No amber dot, and the keys say plainly that they are not known.
+  it('an asleep car after a restart with the covers »open« and the lock unknown shows no open car', async () => {
+    mount('offline', row => {
+      const data: Partial<Row['data']> = {...row.data};
+      delete data.locked;
+      delete data.trunk;
+      const fields: Partial<Row['fieldObservedAt']> = {...row.fieldObservedAt};
+      delete fields.locked;
+      delete fields.trunk;
+      return {...row, connection: {state: 'asleep', since: row.observedAt}, data, fieldObservedAt: fields} as Row;
+    });
+    const hero = await within(view()).findByRole('region', {name: 'Bilens status'});
+    expect(view().textContent).not.toMatch(/Ulåst|bagagerum åbent|Åbent/i);
+    expect(hero.querySelector('[data-alert]')).toBeNull();
+    expect(said('door')).toBe('Ukendt · Lås');
+    expect(said('trunk')).toBe('Ikke meldt · Åbn bagagerum');
+  });
 
   it('a tap sends the command: »Lås op« asks first', async () => {
     const user = userEvent.setup();
@@ -181,11 +216,19 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(sent.map(call => call.data.action)).toEqual(['unlock']);
   });
 
-  it('+ sends the new target from the last known one', async () => {
+  it('a climate the car reports on now shows the temperature, the seats and defrost; + sends', async () => {
     const user = userEvent.setup();
-    mount();
-    await within(view()).findByRole('region', {name: 'Bilens status'});
-    await user.click(within(climateCard()).getByRole('button', {name: 'Hæv temperatur'}));
+    mount('offline', row => (({...row, status: 'observed', observedAt: Date.now() / 1000,
+      connection: {state: 'online', since: null}})));
+    fake.patch(CAR.climate, 'heat_cool', {hvac_modes: ['heat_cool', 'off'], min_temp: 15, max_temp: 28,
+      temperature: 20.5});
+    await waitFor(() => {
+      expect(climateCard().textContent).toContain('Tændt');
+    });
+    const climate = climateCard();
+    expect(within(climate).getAllByRole('radio').length).toBeGreaterThan(0);
+    expect(climate.textContent).toContain('Afrim ruder');
+    await user.click(within(climate).getByRole('button', {name: 'Hæv temperatur'}));
     await waitFor(() => {
       const sent = fake.calls.filter(call => call.service === 'vehicle_command');
       expect(sent.map(call => [call.data.action, call.data.args])).toEqual([['temperature', {temperature: 21}]]);

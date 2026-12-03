@@ -146,15 +146,11 @@ export function reachable(car: VehicleRow, connected: boolean): boolean {
   return connected && car.status !== 'unavailable' && car.connection?.state !== 'unavailable';
 }
 
-// The climate's dependants (the temperature, the seats, defrost) go while the climate reports on, or while HA has not
-// heard the climate since a restart (its entity unknown): the integration admits both (vehicle_control.admit); the car
-// turns the climate on itself if it needs to. A climate the car reports off keeps them shown but disabled.
-export function climateAdmits(car: VehicleRow, connected: boolean,
-  live: Record<string, HassEntityState | null>): boolean {
-  if (!reachable(car, connected)) return false;
-  const id = car.entities.climate;
-  const state = id ? live[id]?.state : undefined;
-  return state === 'unknown' || (car.data?.climate?.status === 'heat_cool' && reportsNow(car, connected));
+// The climate's dependants (the temperature, the seats, defrost) show only while the car reports now that the
+// climate is on (the owner, 3 Dec: hidden until it is turned on). A climate HA has not heard since a restart (its
+// entity unknown), one last seen on by a car that does not report now, or one reported off hides them.
+export function climateAdmits(car: VehicleRow, connected: boolean): boolean {
+  return reachable(car, connected) && car.data?.climate?.status === 'heat_cool' && reportsNow(car, connected);
 }
 
 // The card's one age for a car that is away: since it went offline (the integration dates no value later), else the
@@ -166,13 +162,14 @@ export function awayAt(car: VehicleRow, now: number): number | null {
 
 // The climate as the Tesla app says it: »Slukket«, »Tændt · 21 °C«. No time in it (the card's one »Opdateret« line
 // says how old the values are). A climate last seen on by a car that does not report now is never said as on (the
-// owner, 29 Nov: a stale »Tændt«): »Ikke meldt« (after an HA restart the integration's last_known fills it from HA's
-// recorder, Green 1 Dec). »Ukendt« only when no climate state is known at all.
+// owner, 29 Nov: a stale »Tændt«): »Sidst tændt« (the owner, 3 Dec; after an HA restart the integration's last_known
+// fills it from HA's recorder, Green 1 Dec), its age the card's »Opdateret« line. »Ukendt« only when no climate state
+// is known at all.
 export function climateWords(car: VehicleRow, connected: boolean): string {
   const climate = car.data?.climate;
   if (climate?.status === 'off') return 'Slukket';
   if (climate?.status !== 'heat_cool') return 'Ukendt';
-  if (!reportsNow(car, connected)) return 'Ikke meldt';
+  if (!reportsNow(car, connected)) return 'Sidst tændt';
   const target = climate.targetTemperatureC;
   return `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`;
 }

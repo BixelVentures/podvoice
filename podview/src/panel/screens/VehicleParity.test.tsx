@@ -91,9 +91,10 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     expect(section.querySelector('[data-car-key=trunk]')?.getAttribute('data-label')).toBe('Åbn bagagerum');
     const climate = within(view()).getByRole('region', {name: 'Klima'});
     // The climate in the app's plain words, no time (the hero's one »Opdateret« line has it): a climate seen on
-    // by a car that does not report now is not said as on: »Ikke meldt«, the switch off.
-    expect(climate.textContent).toContain('Ikke meldt');
-    expect(climate.textContent).not.toMatch(/Sidst|kl\.|Tændt/);
+    // by a car that does not report now is not said as on: »Sidst tændt«, the switch off, nothing depending on it.
+    expect(climate.textContent).toContain('Sidst tændt');
+    expect(climate.textContent).not.toMatch(/kl\.|Tændt/);
+    expect(within(climate).queryAllByRole('radio')).toHaveLength(0);
     const power = within(climate).getByRole('switch');
     expect((power as HTMLInputElement).checked).toBe(false);
     // A tap may still wake it, as in the Tesla app; only a lost link greys them (the owner's rules, 30 Nov).
@@ -341,7 +342,7 @@ describe('the Tesla widget on Hjem', () => {
       data: {locked: true, batteryPercent: 72, charging: {status: 'disconnected'},
         climate: {status: 'heat_cool', temperatureC: 22, targetTemperatureC: 21}}};
     expect(awayAt(offline, now)).toBe(since);
-    expect(climateWords(offline, true)).toBe('Ikke meldt');
+    expect(climateWords(offline, true)).toBe('Sidst tændt');
     expect(climateWords({...offline, data: {climate: {status: 'off'}}}, true)).toBe('Slukket');
     expect(climateWords({...offline, data: {locked: true}}, true)).toBe('Ukendt');
     expect(vehicleFresh(offline, true, now)).toBe('Opdateret for 11 timer siden');
@@ -351,7 +352,7 @@ describe('the Tesla widget on Hjem', () => {
     expect(reachable(offline, false)).toBe(false);
     // An asleep car is last known too (its climate is not live), but an explicit tap may wake it.
     const asleep: VehicleRow = {...offline, status: 'observed', connection: {state: 'asleep', since}};
-    expect(climateWords(asleep, true)).toBe('Ikke meldt');
+    expect(climateWords(asleep, true)).toBe('Sidst tændt');
     expect(reachable(asleep, true)).toBe(true);
     // Online it is live, in the app's words: no time.
     const online: VehicleRow = {...offline, status: 'observed', connection: {state: 'online'}};
