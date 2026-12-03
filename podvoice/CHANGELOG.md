@@ -1,3 +1,8 @@
+## 2.1.112
+
+- PodView, Ro: når væggen selv går i ro efter timeout, kommer Ro som én rolig crossfade på 1,2 sekunder, kun lysstyrke, ingen glid og intet blink. Billedet er klar, før overgangen starter (højst 3 sekunders venten). Et tryk imens afbryder. Månen og swipe er som før.
+- PodView: fryseoptageren melder nu også, om tryk nåede frem til panelet eller kun til Home Assistants side udenom, hvor længe siden var tilbage i forgrunden, om Home Assistants side selv blev genindlæst, og hvorfor panelet genindlæste sig selv. Integrationen er PodVoice 0.1.98.
+
 ## 2.1.111
 
 - PodView, musik: højttaleren, afspilleren viser, er den eneste, musikken sendes til. Før kunne afspilleren skifte til et andet rum af sig selv, når der kort spillede noget dér (et rum, der sidst var brugt, kunne melde »spiller« i et par sekunder), og det næste tryk sendte så musikken til det rum. Nu skifter højttaleren kun, når I vælger en anden under »Afspil på«. Musik, der spiller på en højttaler, ingen har valgt på væggen, vises ikke længere i afspilleren. Integrationen er PodVoice 0.1.97.

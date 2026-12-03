@@ -166,6 +166,9 @@ const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
 
 /** How Ro leaves: lifted away by a swipe up (with the finger's velocity, px/ms, and Ro's height) or a cross-fade. */
 export type RestLeave = {by: 'fade'} | {by: 'swipe'; velocity: number; height: number};
+/** How Ro came: on the navigation spring (the moon key and every other way in), or the idle timer's calm cross-fade,
+ *  which waits for Ro's first photo until `until` (Date.now()) at the latest. */
+export type RestArrival = {by: 'nav'} | {by: 'calm'; until: number};
 
 interface RestState {
   /** Ro is shown (mounted only then). */
@@ -175,24 +178,38 @@ interface RestState {
   /** Woken from the night screen to Foto-Ro (until 30 quiet seconds pass). */
   awake: boolean;
   leave: RestLeave;
+  arrival: RestArrival;
   /** Counts what the wall did by itself that is as good as a touch (a voice answer shown, Svar going back): the
    *  wait for Ro starts again from each. */
   stirred: number;
-  // The topbar's »Ro« key (moon) and the idle timer.
+  // The topbar's »Ro« key (moon), a voice answer going back, a reload into Ro.
   enter: () => void;
+  // The idle timer: the calm way in (CALM_IN).
+  settle: () => void;
   wake: (leave?: RestLeave) => void;
   stir: () => void;
 }
 
 // The longest Ro's opening waits for its first photo to be decoded.
 export const OPEN_WAIT_MS = 200;
+// The idle timer's Ro (owner, 3 Dec: going to Ro was a »bum« that grabbed the eye; Ro must do the opposite) comes as
+// one slow cross-fade over the still Hjem: opacity only (no slide, no scale), CALM_IN long. It starts only once Ro's
+// first photo is decoded and shows under it, never on the ink or a tone; Hjem stays as it is (and in use: a touch
+// cancels Ro) while the photo decodes, CALM_WAIT_MS at the most, after which Ro fades in on what stands in for it.
+export const CALM_IN = {type: 'tween', duration: 1.2, ease: [0.45, 0, 0.55, 1]} as const;
+export const CALM_WAIT_MS = 3_000;
+// The carousel's photo fades in over its stand-in this long once its own <img> is decoded (ui/Rest.tsx Slide).
+export const PHOTO_IN_MS = 200;
 let opens = 0;
+// The idle timer's opening still waiting for its photo (its ticket), which a touch on Hjem cancels.
+let settling = 0;
 
 export const useRest = create<RestState>(set => ({
   active: false,
   mounted: false,
   awake: false,
   leave: {by: 'fade'},
+  arrival: {by: 'nav'},
   stirred: 0,
   enter: () => {
     const ticket = ++opens;
@@ -200,7 +217,7 @@ export const useRest = create<RestState>(set => ({
     const open = () => {
       if (done || ticket !== opens) return;
       done = true;
-      set({active: true, awake: false, leave: {by: 'fade'}});
+      set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'nav'}});
     };
     const photo = openingPhoto();
     if (!photo || opening.decoded.has(photo.src)) {
@@ -209,6 +226,25 @@ export const useRest = create<RestState>(set => ({
     }
     void decodeOpening().then(open);
     setTimeout(open, OPEN_WAIT_MS);
+  },
+  settle: () => {
+    const ticket = ++opens;
+    const until = Date.now() + CALM_WAIT_MS;
+    let done = false;
+    const open = () => {
+      if (done || ticket !== opens) return;
+      done = true;
+      settling = 0;
+      set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'calm', until}});
+    };
+    const photo = openingPhoto();
+    if (!photo || opening.decoded.has(photo.src)) {
+      open();
+      return;
+    }
+    settling = ticket;
+    void decodeOpening().then(open);
+    setTimeout(open, CALM_WAIT_MS);
   },
   wake: (leave = {by: 'fade'}) => {
     opens += 1;
@@ -222,6 +258,12 @@ export const useRest = create<RestState>(set => ({
 export const enterRest = () => {
   useRest.getState().enter();
 };
+// A touch on Hjem while the idle timer's Ro waits for its photo: Ro does not come.
+function unsettle() {
+  if (settling === 0 || settling !== opens) return;
+  settling = 0;
+  opens += 1;
+}
 
 const zone = 'Europe/Copenhagen';
 // Night is Natskærm's hours (»HH:MM«, Skærm og enhed; 21:00–07:00 unless set otherwise), across midnight or not.
@@ -263,7 +305,7 @@ export const PREWARM_MS = 5_000;
 
 // Rest after `wait` (IDLE_MS) without activity, unless the page is busy; any activity starts the wait again.
 function useIdle(busy: boolean, wait: number) {
-  const enter = useRest(state => state.enter);
+  const enter = useRest(state => state.settle);
   const active = useRest(state => state.active);
   const stirred = useRest(state => state.stirred);
   useEffect(() => {
@@ -284,14 +326,19 @@ function useIdle(busy: boolean, wait: number) {
         else enter();
       }, wait);
     };
-    for (const type of ACTIVITY) doc.addEventListener(type, arm, {capture: true, passive: true});
-    doc.addEventListener('visibilitychange', arm);
+    // Activity also means the idle timer's Ro, still waiting for its photo, does not come.
+    const touched = () => {
+      unsettle();
+      arm();
+    };
+    for (const type of ACTIVITY) doc.addEventListener(type, touched, {capture: true, passive: true});
+    doc.addEventListener('visibilitychange', touched);
     arm();
     return () => {
       window.clearTimeout(handle);
       window.clearTimeout(prewarm);
-      for (const type of ACTIVITY) doc.removeEventListener(type, arm, {capture: true});
-      doc.removeEventListener('visibilitychange', arm);
+      for (const type of ACTIVITY) doc.removeEventListener(type, touched, {capture: true});
+      doc.removeEventListener('visibilitychange', touched);
     };
   }, [busy, active, enter, wait, stirred]);
 }
@@ -385,8 +432,8 @@ function Hint({on}: {on: boolean}) {
   );
 }
 
-function Day({onOpen, hint, pager}: {onOpen: (screen: ScreenId) => void; hint: boolean;
-  pager: RefObject<CarouselPager | null>}) {
+function Day({onOpen, hint, pager, onPhoto}: {onOpen: (screen: ScreenId) => void; hint: boolean;
+  pager: RefObject<CarouselPager | null>; onPhoto?: (() => void) | undefined}) {
   // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
   const photos = useRestPhotos(false);
   // Resumed on the round Ro left (decoded ahead); every step is kept for the next opening.
@@ -404,7 +451,7 @@ function Day({onOpen, hint, pager}: {onOpen: (screen: ScreenId) => void; hint: b
       onPointerDown={pressed}>
       <PhotoCarousel photos={photos} resume={resume} pager={pager} onRound={round => {
         if (round.order.length > 0) opening.round = round;
-      }} />
+      }} {...(onPhoto ? {onShown: onPhoto} : {})} />
       <motion.span className="pointer-events-none absolute top-9 left-12" initial={false}
         animate={{transform: `translate3d(${String(x)}px, ${String(y)}px, 0)`}}
         transition={reduced ? {duration: 0} : {duration: 2, ease: 'easeInOut'}}>
@@ -587,6 +634,46 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   const awake = useRest(state => state.awake);
   const leave = useRest(state => state.leave);
   const showNight = night && !awake;
+  // The idle timer's calm way in (CALM_IN): held unseen over Hjem, which stays in use, until Ro's first photo shows
+  // under it (its own <img> decoded and faded in), or until the wait's bound; then one slow cross-fade. The night
+  // screen has no photo to wait for.
+  const [arrival] = useState(() => useRest.getState().arrival);
+  const calm = arrival.by === 'calm';
+  const [photoDecoded, setPhotoDecoded] = useState(false);
+  const [photoShown, setPhotoShown] = useState(false);
+  const [due, setDue] = useState(() => arrival.by === 'calm' && arrival.until <= Date.now());
+  const [released, setReleased] = useState(!calm);
+  if (!released && (photoShown || due || showNight)) setReleased(true);
+  const held = present && !released;
+  useEffect(() => {
+    if (!calm) return;
+    const handle = window.setTimeout(() => {
+      setDue(true);
+    }, Math.max(0, arrival.until - Date.now()));
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [calm, arrival]);
+  useEffect(() => {
+    if (!photoDecoded) return;
+    const handle = window.setTimeout(() => {
+      setPhotoShown(true);
+    }, PHOTO_IN_MS);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [photoDecoded]);
+  // Held, Ro is not there yet: a touch on Hjem means it does not come.
+  useEffect(() => {
+    if (!held) return;
+    const cancel = () => {
+      useRest.getState().wake();
+    };
+    for (const type of ACTIVITY) document.addEventListener(type, cancel, {capture: true, passive: true});
+    return () => {
+      for (const type of ACTIVITY) document.removeEventListener(type, cancel, {capture: true});
+    };
+  }, [held]);
   // Woken at night, Foto-Ro stands for 30 quiet seconds (NIGHT_WAKE_MS), then the night screen returns.
   useEffect(() => {
     if (!night || !awake) return;
@@ -663,22 +750,25 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   // The move on the nav spring, the opacity a dissolve (a tween: no spring's long tail on a whole-screen fade).
   const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.dissolve};
   const swiped = !present && leave.by === 'swipe';
+  const shown = present && !held;
   return (
     <motion.div
       className="group/rest fixed inset-0 z-[900] flex touch-none select-none will-change-[opacity,transform]"
       data-rest={showNight ? 'night' : 'day'}
+      data-arrival={calm ? (held ? 'held' : 'calm') : undefined}
       data-moving={moving || !present ? 'true' : undefined}
       data-place={present ? 'center' : 'leaving'}
-      aria-hidden={present ? undefined : true}
-      inert={!present}
-      style={{pointerEvents: present ? 'auto' : 'none'}}
-      initial={reduced ? {opacity: 0} : {opacity: 0, y: -24}}
-      animate={{opacity: 1, y: 0}}
+      aria-hidden={shown ? undefined : true}
+      inert={!shown}
+      style={{pointerEvents: shown ? 'auto' : 'none'}}
+      // The idle timer's Ro: opacity only, its own slow ease (CALM_IN), also with reduced motion (it has no motion).
+      initial={calm ? {opacity: 0} : reduced ? {opacity: 0} : {opacity: 0, y: -24}}
+      animate={calm ? {opacity: held ? 0 : 1, transition: CALM_IN} : {opacity: 1, y: 0}}
       // Lifted away, it leaves by its own move (the layer under); otherwise it cross-fades.
       exit={swiped ? {opacity: 1} : {opacity: 0}}
       transition={transition}
       onAnimationComplete={() => {
-        if (!present) return;
+        if (!present || held) return;
         setMoving(false);
         // Ro covers the panel: Hjem is what lies under it (a swipe up reveals it).
         useNav.getState().home();
@@ -689,7 +779,8 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
         // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
         exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
         {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
-          : <Day onOpen={onOpen} hint={hint} pager={pager} />}
+          : <Day onOpen={onOpen} hint={hint} pager={pager}
+            onPhoto={calm ? () => { setPhotoDecoded(true); } : undefined} />}
       </motion.div>
       {/* For a screen reader and a keyboard: the swipe's own key. */}
       <TapButton className="sr-only" aria-describedby="rest-open-description" onPress={onWake}>Åbn</TapButton>

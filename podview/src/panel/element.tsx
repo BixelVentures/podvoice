@@ -27,7 +27,7 @@ import {installHostLock} from './host-lock';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
-import {installStallRecorder} from './stall';
+import {installStallRecorder, noteRebuild} from './stall';
 import {Shell} from './Shell';
 import {createWatchdog, Pulse} from './watchdog';
 import type {Watchdog} from './watchdog';
@@ -145,6 +145,7 @@ export class PodViewPanel extends HTMLElement {
   // React went silent: a new root on the same element and caches (HA's data stays).
   rebuild(reason = 'watchdog') {
     this.#reporter?.report({kind: 'remount', message: `React root rebuilt (${reason})`});
+    noteRebuild();
     try {
       this.#root?.unmount();
     } catch {
@@ -176,8 +177,8 @@ export class PodViewPanel extends HTMLElement {
       touchedAt: () => this.#touchedWall,
       // The shell's own box has no layout (or React left nothing): nothing is drawn on the wall.
       blank: () => !this.firstElementChild?.getClientRects().length,
-      reload: () => {
-        this.#reporter?.report({kind: 'remount', message: 'Page reloaded (upkeep)'});
+      reload: why => {
+        this.#reporter?.report({kind: 'remount', message: `Page reloaded (upkeep, ${why})`});
         // A reload from Ro (the night's) comes back on Ro, never on a lit Hjem.
         try {
           if (useRest.getState().active) sessionStore(win)?.setItem(UPKEEP_REST_KEY, '1');
@@ -185,7 +186,7 @@ export class PodViewPanel extends HTMLElement {
           // Without storage it comes back on Hjem, and Ro follows by itself.
         }
         // HA's page, never the panel's iframe (reload.ts).
-        reloadPage({win});
+        reloadPage({win, why: `upkeep-${why}`});
       },
       storage: lastingStore(win),
       allowed: () => reloadAllowed({win}),
@@ -242,7 +243,7 @@ export class PodViewPanel extends HTMLElement {
               (nav.stack.length === 1 && win.performance.now() - this.#touchedAt > STALE_RELOAD_IDLE_MS)),
             storage: lastingStore(win),
             reload: () => {
-              reloadPage({win});
+              reloadPage({win, why: 'stale-bundle'});
             },
           });
         },

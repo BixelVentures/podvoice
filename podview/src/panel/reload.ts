@@ -8,6 +8,8 @@
 //
 // A reload can never loop: none in the first two minutes after the page started, and at most one every 10 minutes,
 // kept in localStorage (it outlives the app being closed); without storage there is no guard and nothing reloads.
+import {RELOAD_WHY_KEY} from './stall';
+
 export const RELOAD_KEY = 'podview.last-reload';
 export const RELOAD_EVERY_MS = 10 * 60_000;
 export const RELOAD_STARTUP_MS = 2 * 60_000;
@@ -42,6 +44,8 @@ function topWindow(win: Window): Window | null {
 
 export interface ReloadGate {
   win: Window;
+  /** Why (»daily«, »recovery«, »stale-bundle«): kept for the next load's flight recorder (stall.ts). */
+  why?: string;
   storage?: Store | null;
   now?: number;
   startedAt?: number;
@@ -61,7 +65,7 @@ export function reloadAllowed({win, storage = lastingStore(win), now = Date.now(
 
 /** Reloads HA's page (the top window) when allowed; the guard is written first. Returns whether it reloaded. */
 export function reloadPage(gate: ReloadGate): boolean {
-  const {win, storage = lastingStore(win), now = Date.now()} = gate;
+  const {win, storage = lastingStore(win), now = Date.now(), why = ''} = gate;
   if (!reloadAllowed({...gate, storage, now})) return false;
   const top = topWindow(win);
   if (!top || !storage) return false;
@@ -69,6 +73,11 @@ export function reloadPage(gate: ReloadGate): boolean {
     storage.setItem(RELOAD_KEY, String(now));
   } catch {
     return false;
+  }
+  try {
+    storage.setItem(RELOAD_WHY_KEY, JSON.stringify({at: now, why: why || 'panel'}));
+  } catch {
+    // The reload goes ahead; the next load only does not say why.
   }
   top.location.reload();
   return true;

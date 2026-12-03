@@ -404,7 +404,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
 // While someone flips (a page within the last FLIP.ms), the photos two away are decoded too.
 export const FLIP = {ms: 3_000};
 
-export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, pager}: {
+export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, onShown, pager}: {
   photos: readonly RestPhoto[];
   dim?: boolean; still?: boolean;
   /** The round to resume (kept by the screen while the carousel is away): it opens on that round's photo, with its
@@ -412,6 +412,8 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   resume?: CarouselRound | null;
   /** The round as it changes (each step, each new album), for a later `resume`. */
   onRound?: (round: CarouselRound) => void;
+  /** The photo on screen is decoded (its own <img>) and shows: for a screen that waits for it (Ro's calm way in). */
+  onShown?: (key: string) => void;
   /** The screen's handle on a horizontal swipe. */
   pager?: Ref<CarouselPager>;
 }) {
@@ -534,6 +536,14 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const [lastTone, setLastTone] = useState(shownTone);
   if (shownTone && shownTone !== lastTone) setLastTone(shownTone);
   const standIn = shownTone ?? lastTone;
+  const shownReport = useRef(onShown);
+  useEffect(() => {
+    shownReport.current = onShown;
+  });
+  const shownDecoded = shownKey !== null && decoded.has(shownKey);
+  useEffect(() => {
+    if (shownDecoded && shownKey) shownReport.current?.(shownKey);
+  }, [shownDecoded, shownKey]);
 
   // The window on the page: the photo, the one a crossfade leaves, the neighbours (decoded ahead, so a swipe never
   // waits), and while someone flips the photos two away. At most five photos, so at most five decoded pictures.
