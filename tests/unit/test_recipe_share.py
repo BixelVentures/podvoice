@@ -232,3 +232,65 @@ def test_slug_matches_home_assistant_device_names():
     assert slugify("Søren Ålborg-iPad") == "soren_alborg_ipad"
     assert slugify("Pixel 8 Pro") == "pixel_8_pro"
     assert notify_candidates(IPHONE, DEVICES)[0] == "mobile_app_mads_iphone"
+
+
+def test_no_link_says_intet_link():
+    assert NO_LINK == "Intet link i det delte. Del opskriftens side fra Safari eller Chrome"
+
+
+async def test_an_ios_shaped_share_is_saved_and_pushed(store):
+    """What the iOS Companion's share extension sends: `url` and the three source fields, no text or subject."""
+    ios = {**IPHONE, "url": URL}
+    assert set(ios) == {"url", "sourceDeviceID", "sourceDeviceName", "sourceDevicePermanentID"}
+    with patch(
+        "gatekeeper.recipe_import.fetch_html", new=AsyncMock(return_value=(page("iOS"), URL))
+    ):
+        fake = await run_shares(store, [ios])
+    assert fake.pushes() == [("mobile_app_mads_iphone", "Gemt: iOS")]
+    assert store.upload_history()[0]["status"] == "saved"
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("not_recipe", "Ingen opskrift fundet på siden"),
+        ("incomplete", "Opskriften mangler ingredienser eller trin og er ikke gemt"),
+        ("ambiguous", "Siden indeholder flere opskrifter og skal gennemgås"),
+        ("unreadable", "Opskriften kunne ikke læses sikkert"),
+        ("unsafe_url", "Linket kan ikke hentes sikkert"),
+        ("blocked", "Siden afviste at blive hentet af PodView"),
+        ("not_found", "Siden findes ikke (fejl 404). Tjek linket"),
+        ("paywall", "Siden kræver login eller abonnement"),
+    ],
+)
+async def test_the_push_names_each_rejection(store, reason, text):
+    from gatekeeper.recipe_import import ImportRejected
+
+    with patch(
+        "gatekeeper.recipe_import.fetch_html", new=AsyncMock(side_effect=ImportRejected(reason))
+    ):
+        fake = await run_shares(store, [{**IPHONE, "url": URL}])
+    assert fake.pushes() == [("mobile_app_mads_iphone", text)]
+    assert store.upload_history()[0]["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (OSError("down"), "Opskriften kunne ikke hentes. Del linket igen for at prøve igen"),
+        (TimeoutError(), "Siden svarede ikke i tide. Del linket igen for at prøve igen"),
+    ],
+)
+async def test_the_push_names_a_failed_fetch(store, error, text):
+    with patch("gatekeeper.recipe_import.fetch_html", new=AsyncMock(side_effect=error)):
+        fake = await run_shares(store, [{**IPHONE, "url": URL}])
+    assert fake.pushes() == [("mobile_app_mads_iphone", text)]
+
+
+async def test_the_push_says_when_storage_is_down(store):
+    from gatekeeper.recipe_share import UNAVAILABLE
+
+    with patch("gatekeeper.recipe_share.import_link", new=AsyncMock(side_effect=OSError("disk"))):
+        fake = await run_shares(store, [{**IPHONE, "url": URL}])
+    assert fake.pushes() == [("mobile_app_mads_iphone", UNAVAILABLE)]
+    assert UNAVAILABLE == "Opskriften kunne ikke gemmes lige nu. Prøv igen"

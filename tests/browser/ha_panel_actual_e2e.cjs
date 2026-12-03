@@ -34,6 +34,7 @@ const assert=require('node:assert/strict');
 const env=require('./podview_actual_env.cjs');
 const {findMusicSteps}=require('./ha_panel/find-music-steps.cjs');
 const {robotSteps,vehicleSteps}=require('./ha_panel/robot-vehicle-steps.cjs');
+const {recipeAddSteps}=require('./ha_panel/recipe-add-steps.cjs');
 const root=path.resolve(__dirname,'../..');
 const esbuild=require(path.join(root,'node_modules/esbuild'));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -846,6 +847,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByRole('dialog',{name:'Skærm og enhed'}).getByText('21.00–07.00 · 10 %').waitFor();
  await page.keyboard.press('Escape');
  await cold.getByRole('dialog',{name:'Skærm og enhed'}).waitFor({state:'detached'});
+
+ // Opskrifter's »Tilføj opskrift« sheet on a fresh load (tests/browser/ha_panel/recipe-add-steps.cjs): saved, a
+ // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Fra iPhone«, the geometry.
+ await recipeAddSteps(page,base,{sleep,assert});
 
  // 11. Reduced motion (the system setting, read when the page starts): a push is a short cross-fade, nothing slides.
  await page.emulateMedia({reducedMotion:'reduce'});

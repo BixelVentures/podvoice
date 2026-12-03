@@ -21,7 +21,7 @@ from .recipe_submissions import shared_recipe_url
 
 _LOG = logging.getLogger("podvoice.recipes")
 SHARE_EVENT = "mobile_app.share"
-NO_LINK = "Ingen link i det delte. Del opskriftens side fra Safari eller Chrome"
+NO_LINK = "Intet link i det delte. Del opskriftens side fra Safari eller Chrome"
 UNAVAILABLE = "Opskriften kunne ikke gemmes lige nu. Prøv igen"
 _SPECIAL = str.maketrans({"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "å": "a", "Å": "A", "ß": "ss"})
 

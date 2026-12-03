@@ -108,6 +108,10 @@ const uploadSchema = z.looseObject({
   title: z.string().max(200).optional(),
   status: z.string().max(40).optional(),
   message: z.string().max(400).optional(),
+  // The add-on's closed reason on a rejected or failed upload (not_found, timeout, …), and on a duplicate the
+  // existing recipe's own link.
+  reason: z.string().max(40).optional(),
+  existing: z.string().max(2048).optional(),
   receivedAt: z.number().optional(),
   updatedAt: z.number().optional(),
 });
@@ -119,6 +123,8 @@ const shortcutSchema = z.looseObject({
   address: z.string().max(2048).nullable(),
   uploadCodeSet: z.boolean(),
   uploadCode: z.string().max(512).nullable(),
+  // Whether this Home Assistant has an address away from home (an older integration does not say).
+  external: z.boolean().optional(),
 });
 export type RecipeShortcut = z.infer<typeof shortcutSchema>;
 
@@ -172,3 +178,47 @@ export function useRecipeUploads(generation: number) {
     },
   });
 }
+
+// »Tilføj opskrift« (Opskrifter → +): one link through our integration (podvoice.recipe_add) to the add-on's import,
+// the iPhone shortcut's own path without the upload code. The answer is the add-on's receipt (received/importing while
+// the page is fetched; the journal, podvoice.recipe_uploads, says how it ended) or a closed error. Sent once per press.
+const addSchema = z.union([
+  z.looseObject({
+    ok: z.literal(true),
+    id: z.string().max(128),
+    status: z.string().max(40),
+    reason: z.string().max(40).optional(),
+    title: z.string().max(200).optional(),
+    existing: z.string().max(2048).optional(),
+  }),
+  z.looseObject({ok: z.literal(false), error: z.string().max(80)}),
+]);
+
+export type RecipeAddAnswer =
+  | {ok: true; id: string; status: string; reason?: string | undefined; title?: string | undefined;
+    existing?: string | undefined}
+  | {ok: false; error: string};
+
+export async function addRecipe(url: string, retry: boolean): Promise<RecipeAddAnswer> {
+  const result = await serviceResponse(
+    {domain: 'podvoice', service: 'recipe_add', data: {url, retry}, returnResponse: true},
+    addSchema,
+  );
+  if (!result.ok) {
+    return {ok: false, error: result.outcome === 'not_sent' ? 'not_connected'
+      : result.outcome === 'rejected' ? 'service_unavailable' : 'unknown'};
+  }
+  return result.value;
+}
+
+// One read of the upload journal outside the screen's query (an add in progress follows its receipt by id).
+export async function readUploadRows(): Promise<RecipeUpload[] | null> {
+  const result = await serviceResponse(
+    {domain: 'podvoice', service: 'recipe_uploads', data: {}, returnResponse: true},
+    uploadsReplySchema,
+  );
+  if (!result.ok || !result.value.ok || !result.value.uploads) return null;
+  return readUploads(result.value.uploads);
+}
+
+export const recipesKeyAll = [...haKeys.read, 'recipes'] as const;
