@@ -10,8 +10,9 @@ import {SYNC_MS, wallSync} from '../lib/ha/wall';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
-import {decodePhoto, enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PREWARM_MS, RECIPE_IDLE_MS,
-  resetRestRound, restClock, restRound,
+import {MotionGlobalConfig} from 'motion/react';
+import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PHOTO_IN_MS, PREWARM_MS,
+  RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
 
@@ -54,6 +55,13 @@ const advance = (ms: number) => {
 const photo = () => {
   const view = document.getElementById('photo-view');
   return view && !view.closest('[inert]') ? view : null;
+};
+// The idle timer's Ro comes once its first photo is decoded and shows under it (it fades in over its stand-in for
+// PHOTO_IN_MS): then its slow cross-fade starts (CALM_IN).
+const calmIn = async () => {
+  await settle();
+  advance(PHOTO_IN_MS);
+  await settle();
 };
 // Ro opens once its first photo is decoded, or OPEN_WAIT_MS later at the latest.
 const openRest = () => {
@@ -124,7 +132,8 @@ describe('Ro on the panel', () => {
     await flush();
     advance(IDLE_MS - 1000);
     expect(photo()).toBeNull();
-    advance(1000 + OPEN_WAIT_MS);
+    advance(1000);
+    await calmIn();
     const view = photo();
     expect(view).not.toBeNull();
     // A screen reader's key for the swipe: »Åbn« (Hjem).
@@ -145,8 +154,10 @@ describe('Ro on the panel', () => {
     });
     fireEvent.pointerDown(document.body);
     advance(IDLE_MS + OPEN_WAIT_MS);
+    await calmIn();
     expect(photo()).toBeNull();
     advance(RECIPE_IDLE_MS - IDLE_MS);
+    await calmIn();
     expect(photo()).not.toBeNull();
   });
 
@@ -177,7 +188,8 @@ describe('Ro on the panel', () => {
     fireEvent.pointerDown(document.body);
     advance(2000);
     expect(photo()).toBeNull();
-    advance(IDLE_MS + OPEN_WAIT_MS);
+    advance(IDLE_MS);
+    await calmIn();
     expect(photo()).not.toBeNull();
   });
 
@@ -202,7 +214,8 @@ describe('Ro on the panel', () => {
     act(() => {
       useNav.getState().push('lights');
     });
-    advance(IDLE_MS + OPEN_WAIT_MS);
+    advance(IDLE_MS);
+    await calmIn();
     fireEvent.click(openKey());
     expect(useRest.getState().active).toBe(false);
     expect(currentScreen(useNav.getState())).toBe('home');
@@ -352,7 +365,8 @@ describe('Ro on the panel', () => {
     act(() => {
       useNav.getState().push('answers');
     });
-    advance(IDLE_MS + OPEN_WAIT_MS);
+    advance(IDLE_MS);
+    await calmIn();
     expect(photo()).not.toBeNull();
   });
 
@@ -638,7 +652,8 @@ describe('Ro on the panel', () => {
   it('lock: the idle timer\'s Ro, then »Åbn«: the same', async () => {
     mount();
     await flush();
-    advance(IDLE_MS + OPEN_WAIT_MS);
+    advance(IDLE_MS);
+    await calmIn();
     expect(targets()).toHaveLength(1);
     fireEvent.click(openKey());
     expect(targets()).toEqual([]);
@@ -732,6 +747,125 @@ describe('Ro on the panel', () => {
 
   // The wall's brightness has one rule in the integration (wall_screen.py); the panel asks it to send the level the
   // wall should have now whenever the iPad may have dropped it: load, reconnect, foreground, the night screen opening.
+  // Owner, 3 Dec: the idle timer's way to Ro was a »bum« that grabbed the eye. It is one slow cross-fade now (CALM_IN,
+  // opacity only), and it starts only over Ro's first photo, already shown; the moon key and the swipe are as before.
+  describe('the idle timer\'s calm way in', () => {
+    interface Played {layer: string | undefined; keyframes: unknown; options: unknown; photo: string | undefined;
+      opacity: string | undefined}
+    let played: Played[] = [];
+    beforeEach(() => {
+      played = [];
+      // The layer's own animations (the opacity runs on WebKit's compositor: Element.animate), with what lies under
+      // the layer at the moment each one starts.
+      const {animate: real} = Element.prototype as {
+        animate: (this: Element, ...args: Parameters<Element['animate']>) => Animation;
+      };
+      vi.spyOn(Element.prototype, 'animate').mockImplementation(function (this: Element, ...args) {
+        if (this instanceof HTMLElement && this.classList.contains('group/rest')) {
+          const shown = this.querySelector<HTMLElement>('[data-photo]')?.dataset.photo;
+          const slide = shown ? this.querySelector<HTMLElement>(`[data-slide="${shown}"]`) : null;
+          played.push({layer: this.dataset.arrival, keyframes: args[0], options: args[1],
+            photo: slide?.dataset.decoded, opacity: slide?.querySelector('img')?.style.opacity});
+        }
+        return real.apply(this, args);
+      });
+      MotionGlobalConfig.skipAnimations = false;
+    });
+    afterEach(() => {
+      MotionGlobalConfig.skipAnimations = true;
+      vi.restoreAllMocks();
+    });
+    const layer = () => document.querySelector<HTMLElement>('.group\\/rest');
+    const fadesIn = () => played.filter(item => JSON.stringify(item.keyframes).includes('"opacity"') &&
+      /1\]?\}?$/.test(JSON.stringify((item.keyframes as {opacity?: unknown}).opacity)));
+
+    it('is one slow cross-fade (1200 ms, ease-in-out, opacity only) that starts over the photo, already shown',
+      async () => {
+        mount();
+        await flush();
+        advance(IDLE_MS);
+        await settle();
+        // Ro is there, unseen and inert, while its photo fades in under it: no frame of ink or tone.
+        expect(layer()?.dataset.arrival).toBe('held');
+        expect(layer()?.hasAttribute('inert')).toBe(true);
+        expect(fadesIn()).toEqual([]);
+        advance(PHOTO_IN_MS);
+        await settle();
+        expect(layer()?.dataset.arrival).toBe('calm');
+        const fades = fadesIn();
+        expect(fades).toHaveLength(1);
+        expect(fades[0]?.options).toMatchObject({duration: 1200, easing: 'cubic-bezier(0.45, 0, 0.55, 1)'});
+        // Started with the photo decoded and shown under it.
+        expect(fades[0]?.photo).toBe('true');
+        expect(fades[0]?.opacity).toBe('1');
+        // Opacity only: no slide, no scale.
+        expect(played.some(item => /transform|"y"|scale/.test(JSON.stringify(item.keyframes)))).toBe(false);
+        expect(CALM_IN).toEqual({type: 'tween', duration: 1.2, ease: [0.45, 0, 0.55, 1]});
+        expect(photo()).not.toBeNull();
+      });
+
+    it('photo not ready: Hjem stays as it is, CALM_WAIT_MS at the most, then Ro fades in on its stand-in',
+      async () => {
+        // A photo that never finishes decoding (a slow net).
+        vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise<void>(() => undefined));
+        mount();
+        await flush();
+        advance(IDLE_MS);
+        await settle();
+        expect(useRest.getState().active).toBe(false);
+        expect(layer()).toBeNull();
+        advance(CALM_WAIT_MS - 10);
+        await settle();
+        expect(layer()).toBeNull();
+        advance(10);
+        await settle();
+        expect(useRest.getState().active).toBe(true);
+        expect(layer()?.dataset.arrival).toBe('calm');
+        const fades = fadesIn();
+        expect(fades).toHaveLength(1);
+        expect(fades[0]?.options).toMatchObject({duration: 1200, easing: 'cubic-bezier(0.45, 0, 0.55, 1)'});
+        expect(photo()).not.toBeNull();
+      });
+
+    it('a touch on Hjem while it waits for its photo: Ro does not come', async () => {
+      vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise<void>(() => undefined));
+      mount();
+      await flush();
+      advance(IDLE_MS + 1000);
+      fireEvent.pointerDown(document.body);
+      advance(CALM_WAIT_MS);
+      await settle();
+      expect(useRest.getState().active).toBe(false);
+      expect(layer()).toBeNull();
+    });
+
+    it('the moon key is unchanged: Ro comes down on the navigation spring with its 400-ms dissolve', async () => {
+      mount();
+      await flush();
+      fireEvent.click(screen.getByRole('button', {name: 'Gå til Ro'}));
+      advance(OPEN_WAIT_MS);
+      await settle();
+      expect(layer()?.dataset.arrival).toBeUndefined();
+      expect(layer()?.hasAttribute('inert')).toBe(false);
+      const fades = fadesIn();
+      expect(fades).toHaveLength(1);
+      expect(fades[0]?.options).toMatchObject({duration: 400, easing: 'cubic-bezier(0.2, 0, 0, 1)'});
+      expect(played.some(item => (item.options as {duration?: number}).duration === 1200)).toBe(false);
+    });
+
+    it('the idle timer\'s Ro leaves by the swipe exactly as before: lifted away, Hjem under it', async () => {
+      mount();
+      await flush();
+      advance(IDLE_MS);
+      await calmIn();
+      swipe([600, 600], [600, 300], {pause: true});
+      expect(useRest.getState().active).toBe(false);
+      expect(useRest.getState().leave.by).toBe('swipe');
+      expect(currentScreen(useNav.getState())).toBe('home');
+      expect(targets()).toEqual([]);
+    });
+  });
+
   describe('the wall\'s brightness', () => {
     const syncs = () => (lastFake?.calls ?? []).filter(call => call.domain === 'podvoice' && call.service === 'wall' &&
       call.data.sync === true).length;

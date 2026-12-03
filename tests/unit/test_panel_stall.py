@@ -61,3 +61,24 @@ def test_a_report_keeps_what_held_memory_and_the_frame_wait():
 @pytest.mark.parametrize("data", [None, [], {"kind": "other"}, {"gapMs": 1}])
 def test_anything_else_is_refused(data):
     assert _module().clean_report(data) is None
+
+
+def test_a_reload_says_why_and_the_crumb_keeps_touches_and_ha_s_page():
+    seen = {
+        "taps": 0,
+        "hostTaps": 3,
+        "shownAgoS": 26,
+        "topUpS": 31,
+        "topNav": "reload",
+        "nested": False,
+        "rebuilds": 0,
+    }
+    report = _module().clean_report(
+        {"kind": "reloaded", "ageMs": 4000, "why": "upkeep-daily" + "x" * 40, "crumb": seen}
+    )
+    assert report == {
+        "kind": "reloaded",
+        "ageMs": 4000,
+        "why": ("upkeep-daily" + "x" * 40)[:32],
+        "crumb": seen,
+    }
