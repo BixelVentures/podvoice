@@ -28,8 +28,8 @@ import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/
 import {useLink} from '../lib/ha/transport';
 import {minutesOf, syncWall, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
-import {GlassCard, NightFace, PhotoCarousel, rememberPhoto, RestClock, Ripples, RestWeather, seenTone, useRipples}
-  from '../ui/Rest';
+import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestClock, Ripples, RestWeather, seenTone,
+  useRipples} from '../ui/Rest';
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
 import type {Axis} from '../ui/rest-gesture';
@@ -96,7 +96,8 @@ export function decodePhoto(src: string, key?: string): Promise<void> {
   const image = new Image();
   image.decoding = 'async';
   image.src = src;
-  const done = typeof image.decode === 'function' ? image.decode() : new Promise<void>((resolve, reject) => {
+  // decode(), or the image's own load when WebKit rejects decode() for a photo that still loads (ui/Rest.tsx).
+  const done = typeof image.decode === 'function' ? photoReady(image) : new Promise<void>((resolve, reject) => {
     image.onload = () => { resolve(); };
     image.onerror = () => { reject(new Error('photo')); };
   });
