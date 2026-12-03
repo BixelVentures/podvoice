@@ -9,6 +9,7 @@ import {
 } from './health';
 import {attemptUrl, loadWithRetry, retryDelay} from './loader';
 import {RELOAD_EVERY_MS, RELOAD_KEY, RELOAD_STARTUP_MS, reloadAllowed, reloadPage} from './reload';
+import {RELOAD_WHY_KEY} from './stall';
 import {createWatchdog} from './watchdog';
 import {createReporter} from './report';
 import {createFakeHass} from '../lib/ha/ha-fixture';
@@ -238,6 +239,7 @@ describe('the wall’s upkeep reloads', () => {
       safe = true;
       upkeep.check();
       expect(reload).toHaveBeenCalledTimes(1);
+      expect(reload).toHaveBeenCalledWith('daily');
       expect(storage.getItem(DAILY_RELOAD_KEY)).toBe('2026-11-29');
       upkeep.check();
       expect(reload).toHaveBeenCalledTimes(1);
@@ -319,11 +321,19 @@ describe('the panel reloads HA’s page, never its own iframe', () => {
     expect(top.location.reload).toHaveBeenCalledTimes(1);
     expect(frame.location.reload).not.toHaveBeenCalled();
     expect(storage.getItem(RELOAD_KEY)).toBe(String(first));
+    // Why it reloaded, for the next load's flight recorder (stall.ts).
+    expect(JSON.parse(storage.getItem(RELOAD_WHY_KEY) ?? '{}')).toEqual({at: first, why: 'panel'});
     // The page that came back (a new start long ago) still waits for the 10 minutes since the last reload.
     expect(reloadAllowed({win, startedAt: 0, now: first + RELOAD_EVERY_MS - 1})).toBe(false);
     expect(reloadPage({win, startedAt: 0, now: first + RELOAD_EVERY_MS})).toBe(true);
     expect(top.location.reload).toHaveBeenCalledTimes(2);
     expect(frame.location.reload).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reason it is given (the upkeep\'s, a stale bundle) for the next load', () => {
+    const {win, storage} = page();
+    reloadPage({win, startedAt: 0, now: started, why: 'upkeep-daily'});
+    expect(JSON.parse(storage.getItem(RELOAD_WHY_KEY) ?? '{}')).toEqual({at: started, why: 'upkeep-daily'});
   });
 
   it('without storage, or without a reachable HA page, nothing reloads', () => {

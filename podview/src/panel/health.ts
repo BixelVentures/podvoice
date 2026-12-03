@@ -246,7 +246,8 @@ export function installUpkeep({
   touchedAt: () => number;
   /** The stage has no layout (nothing drawn). */
   blank: () => boolean;
-  reload: () => void;
+  /** Reloads the page; `why` is the upkeep's reason (»daily«, »blank«, »silent«) for the flight recorder. */
+  reload: (why: string) => void;
   storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   /** The panel's reload gate allows a reload now. */
   allowed?: () => boolean;
@@ -274,11 +275,11 @@ export function installUpkeep({
       return false;
     }
   };
-  const recover = (at: number) => {
+  const recover = (at: number, why: string) => {
     if (at - touchedAt() < UNTOUCHED_MS) return;
     const last = Number(read(RECOVERY_RELOAD_KEY));
     if (Number.isFinite(last) && at - last < RECOVERY_EVERY_MS) return;
-    if (allowed() && mark(RECOVERY_RELOAD_KEY, String(at))) reload();
+    if (allowed() && mark(RECOVERY_RELOAD_KEY, String(at))) reload(why);
   };
   const check = () => {
     if (!visible()) {
@@ -289,7 +290,7 @@ export function installUpkeep({
     if (blank()) {
       blankSince ??= at;
       if (at - blankSince >= BLANK_MS) {
-        recover(at);
+        recover(at, 'blank');
         return;
       }
     } else blankSince = null;
@@ -297,13 +298,13 @@ export function installUpkeep({
     // Due when 04:00 has passed since the page started (a page loaded at 10.00 waits for tomorrow).
     const due = hour >= MAINTENANCE_HOUR && (day !== started.day || started.hour < MAINTENANCE_HOUR);
     if (!due || read(DAILY_RELOAD_KEY) === day || !safe() || !allowed()) return;
-    if (mark(DAILY_RELOAD_KEY, day)) reload();
+    if (mark(DAILY_RELOAD_KEY, day)) reload('daily');
   };
   const handle = setInterval(check, checkMs);
   return {
     rebuilt() {
       const at = now();
-      if (rebuiltAt !== null && at - rebuiltAt < RECOVERY_EVERY_MS) recover(at);
+      if (rebuiltAt !== null && at - rebuiltAt < RECOVERY_EVERY_MS) recover(at, 'silent');
       rebuiltAt = at;
     },
     check,

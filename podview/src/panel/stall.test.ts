@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {ALIVE_KEY, installStallRecorder} from './stall';
+import {ALIVE_KEY, installStallRecorder, noteRebuild, RELOAD_WHY_KEY} from './stall';
 
 const source = {
   current: () => ({auth: {data: {access_token: 'token'}}}),
@@ -40,6 +40,49 @@ describe('the wall flight recorder', () => {
     stop();
     expect(storage.getItem(ALIVE_KEY)).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a page that reloaded itself says why on the next load, once', () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    vi.spyOn(window, 'fetch').mockImplementation(fetch);
+    const storage = memory();
+    storage.setItem(RELOAD_WHY_KEY, JSON.stringify({at: Date.now() - 3000, why: 'upkeep-daily'}));
+    const stop = installStallRecorder({win: window, storage, source,
+      crumb: () => ({screen: 'home', rest: false, bundle: 'b', wishes: 0})});
+    vi.advanceTimersByTime(5000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({kind: 'reloaded', ageMs: 3000, why: 'upkeep-daily'});
+    expect(storage.getItem(RELOAD_WHY_KEY)).toBeNull();
+    stop();
+  });
+
+  it('each beat counts the touches on the panel and on HA\'s page, the last return to the front and rebuilds', () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new Response('{}')));
+    const storage = memory();
+    // HA's page around the panel's iframe (same origin).
+    const host = new EventTarget() as EventTarget & {document: {title: string}; performance: {now: () => number;
+      getEntriesByType: () => {type: string}[]}};
+    Object.assign(host, {document: {title: 'Home Assistant'}, performance: {now: () => 90_000,
+      getEntriesByType: () => [{type: 'reload'}]}});
+    const win = Object.create(window, {parent: {value: host}, top: {value: host}}) as Window;
+    Object.defineProperty(win, 'addEventListener', {value: window.addEventListener.bind(window)});
+    Object.defineProperty(win, 'removeEventListener', {value: window.removeEventListener.bind(window)});
+    const stop = installStallRecorder({win, storage, source,
+      crumb: () => ({screen: 'home', rest: false, bundle: 'b', wishes: 0})});
+    window.dispatchEvent(new Event('pointerdown'));
+    host.dispatchEvent(new Event('pointerdown'));
+    host.dispatchEvent(new Event('pointerdown'));
+    vi.advanceTimersByTime(2000);
+    window.dispatchEvent(new Event('pageshow'));
+    noteRebuild();
+    vi.advanceTimersByTime(5000);
+    const alive = (JSON.parse(storage.getItem(ALIVE_KEY) ?? '{}') as {crumb: Record<string, unknown>}).crumb;
+    expect(alive).toMatchObject({taps: 1, hostTaps: 2, shownAgoS: 4, topUpS: 90, topNav: 'reload', nested: false,
+      rebuilds: 1});
+    stop();
   });
 
   it('each beat says what holds memory: canvases and their pixels, pictures with a source, storage, a frame wait',

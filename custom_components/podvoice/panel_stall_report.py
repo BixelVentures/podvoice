@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_KINDS = {"stall", "recovered", "died"}
+_KINDS = {"stall", "recovered", "died", "reloaded"}
 _CRUMB = {
     "screen": 32,
     "rest": 8,
@@ -26,6 +26,15 @@ _CRUMB = {
     "anims": 12,
     "storageKb": 12,
     "frameWaitMs": 12,
+    # Touches on the panel and on HA's page around it, the last return to the front, HA's page (its age, how it was
+    # opened, whether it sits in another page), the watchdog's rebuilds.
+    "taps": 12,
+    "hostTaps": 12,
+    "shownAgoS": 12,
+    "topUpS": 12,
+    "topNav": 16,
+    "nested": 8,
+    "rebuilds": 12,
 }
 
 
@@ -38,6 +47,10 @@ def clean_report(data: Any) -> dict | None:
         value = data.get(key)
         if isinstance(value, (int, float)) and 0 <= value < 1e9:
             out[key] = int(value)
+    # Why the page reloaded itself (podview/src/panel/reload.ts): a short word.
+    why = data.get("why")
+    if isinstance(why, str) and why:
+        out["why"] = why[:32]
     crumb = data.get("crumb")
     if isinstance(crumb, dict):
         kept: dict[str, Any] = {}

@@ -6,6 +6,8 @@ import type {HaTransport} from '../lib/ha/transport';
 import {transport as appTransport} from '../lib/ha/transport';
 
 export const ALIVE_KEY = 'podview.alive';
+// Why the page reloaded itself (reload.ts writes it just before): the next load reports it once.
+export const RELOAD_WHY_KEY = 'podview.reload-why';
 const BEAT_MS = 1000;
 const ALIVE_MS = 5000;
 
@@ -21,6 +23,32 @@ interface Auth {
   accessToken?: string;
   refreshAccessToken?: () => Promise<unknown>;
 }
+// The React root rebuilt by the watchdog in this page (element.tsx): on every beat.
+let rebuilds = 0;
+export function noteRebuild() {
+  rebuilds += 1;
+}
+
+// HA's page around the panel's iframe, when the panel may reach it (same origin): its window, how it was opened
+// (navigate, reload, back_forward) and its age. A panel whose parent is not the top window runs in an HA page inside
+// another page's iframe (reload.ts: the page in a page).
+function hostOf(win: Window): {host: Window | null; nested: boolean} {
+  try {
+    const host = win.parent === win ? null : win.parent;
+    return {host: host && typeof host.document.title === 'string' ? host : null, nested: win.top !== win.parent};
+  } catch {
+    return {host: null, nested: false};
+  }
+}
+function navigationOf(host: Window | null): string {
+  try {
+    const entry = host?.performance.getEntriesByType('navigation')[0] as {type?: unknown} | undefined;
+    return typeof entry?.type === 'string' ? entry.type : '';
+  } catch {
+    return '';
+  }
+}
+
 const authOf = (source: HaTransport) => (source.current() as {auth?: Auth} | null)?.auth;
 const tokenOf = (source: HaTransport) => {
   const auth = authOf(source);
@@ -59,12 +87,25 @@ export function installStallRecorder({
   let tap = '';
   let tapAt = 0;
   let longTaskMs = 0;
+  // Touches that reach the panel, and touches that land on HA's page instead (outside the panel's iframe): a wall
+  // that »does not answer« with no touch counted on either never got the touches at all (the app, not the page).
+  let taps = 0;
+  let hostTaps = 0;
   const onTap = (event: Event) => {
+    taps += 1;
     const target = event.target instanceof Element ? event.target.closest('[aria-label], button, a, [role]') : null;
     tap = (target?.getAttribute('aria-label') ?? target?.textContent ?? '').trim().slice(0, 80);
     tapAt = win.performance.now();
   };
   win.addEventListener('pointerdown', onTap, {capture: true, passive: true});
+  const countHostTap = () => {
+    hostTaps += 1;
+  };
+  const {host, nested} = hostOf(win);
+  host?.addEventListener('pointerdown', countHostTap, {capture: true, passive: true});
+  const topNav = navigationOf(host);
+  // When the page was last shown again (the app back in front): -1 while it has been shown since its start.
+  let shownAt = -1;
   let observer: PerformanceObserver | null = null;
   try {
     observer = new PerformanceObserver(list => {
@@ -128,6 +169,13 @@ export function installStallRecorder({
       visible: doc.visibilityState === 'visible',
       ...(memory?.usedJSHeapSize ? {heapMb: Math.round(memory.usedJSHeapSize / 1e6)} : {}),
       longTaskMs,
+      taps,
+      hostTaps,
+      shownAgoS: shownAt < 0 ? -1 : Math.round((now - shownAt) / 1000),
+      topUpS: host ? Math.round(host.performance.now() / 1000) : -1,
+      topNav,
+      nested,
+      rebuilds,
     };
   };
   const report = (body: Record<string, unknown>) => {
@@ -156,8 +204,28 @@ export function installStallRecorder({
       return null;
     }
   })() : null;
-  const diedTimer = died ? win.setTimeout(() => {
-    report(died);
+  // The last session reloaded itself (reload.ts): why, reported once with the death check (never both: a reload is a
+  // clean exit, so it leaves no alive mark).
+  let why: string | null = null;
+  try {
+    why = storage?.getItem(RELOAD_WHY_KEY) ?? null;
+    storage?.removeItem(RELOAD_WHY_KEY);
+  } catch {
+    why = null;
+  }
+  const reloaded = why ? (() => {
+    try {
+      const parsed = JSON.parse(why) as {at: number; why: unknown};
+      const reason = typeof parsed.why === 'string' ? parsed.why.slice(0, 32) : 'panel';
+      return {kind: 'reloaded', ageMs: Math.max(0, Date.now() - parsed.at), why: reason};
+    } catch {
+      return null;
+    }
+  })() : null;
+  // A reload that never got its clean exit (the page died on the way) is the death, with the reload's reason.
+  const firstReport = died ? {...died, ...(reloaded ? {why: reloaded.why} : {})} : reloaded;
+  const diedTimer = firstReport ? win.setTimeout(() => {
+    report(firstReport);
   }, 5000) : undefined;
   let worker: Worker | null = null;
   try {
@@ -196,10 +264,18 @@ export function installStallRecorder({
   };
   win.addEventListener('pagehide', clean);
   win.document.addEventListener('visibilitychange', hidden);
+  const shown = () => {
+    if (win.document.visibilityState === 'visible') shownAt = win.performance.now();
+  };
+  win.document.addEventListener('visibilitychange', shown);
+  win.addEventListener('pageshow', shown);
   return () => {
     win.clearInterval(beat);
     if (diedTimer !== undefined) win.clearTimeout(diedTimer);
     win.removeEventListener('pointerdown', onTap, {capture: true});
+    host?.removeEventListener('pointerdown', countHostTap, {capture: true});
+    win.document.removeEventListener('visibilitychange', shown);
+    win.removeEventListener('pageshow', shown);
     win.removeEventListener('pagehide', clean);
     win.document.removeEventListener('visibilitychange', hidden);
     observer?.disconnect();
