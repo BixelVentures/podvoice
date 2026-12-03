@@ -134,6 +134,11 @@ jobs:
         env:
           PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
         run: node tests/browser/ha_panel_perf.cjs
+      - name: Home Assistant panel edges, HA's own paint never shows (WebKit)
+        if: matrix.journey == 'ha_panel'
+        env:
+          PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
+        run: node tests/browser/ha_panel_edges.cjs
       - name: Home Assistant panel screens against their baselines (WebKit)
         if: matrix.journey == 'ha_panel'
         env:
