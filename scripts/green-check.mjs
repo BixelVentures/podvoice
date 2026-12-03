@@ -734,6 +734,15 @@ async function silentChecks(check, kitchen) {
       if (!cards) problems.push(`kataloget viser ingen opskrifter (${count || 'tomt'})`);
       if (!categories) problems.push('kategorierne mangler');
       if (!count) problems.push('Hjem viser ikke antallet af opskrifter');
+      // RECIPES-12E: »Tilføj opskrift« is the toolbar's + key, and nothing stands under the grid (no upload block).
+      if (!await check.count('#recipes-view button[aria-label="Tilføj opskrift"]')) {
+        problems.push('+ (Tilføj opskrift) mangler i værktøjsrækken');
+      }
+      const after = await frame.evaluate(() => {
+        const grid = document.querySelector('#recipes-view [aria-label="Alle opskrifter"]');
+        return grid?.parentElement?.nextElementSibling ? 1 : 0;
+      }).catch(() => 0);
+      if (after) problems.push('der står noget under opskrifterne');
       return problems;
     };
     const stories = opens === 'recipe' ? 'O1 O5' : 'O1';

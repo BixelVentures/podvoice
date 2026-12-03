@@ -1,0 +1,417 @@
+import {act, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {existsSync, readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {Providers} from '../../app/Providers';
+import {commands} from '../../lib/ha/commands';
+import {addState, recipesState, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE} from '../../lib/ha/fixtures/recipes';
+import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
+import type {FakeHass} from '../../lib/ha/ha-fixture';
+import {transport} from '../../lib/ha/transport';
+import {useRecipeSession} from '../../screens/recipe/session';
+import {resetNav, useNav} from '../nav';
+import {Shell} from '../Shell';
+import {
+  CODE_ADMIN_ONLY, CODE_NOT_SET, codeGroups, HISTORY_FAILED, IPHONE_PATHS, NO_UPLOADS, SHARE_AFTER, SHARE_LEAD,
+  SHARE_STEPS, SHORTCUT_LEAD, SHORTCUT_STEPS, shortcutFileUrl, WIFI_ONLY,
+} from './RecipeAdd';
+import {
+  ADD_IDLE_TEXT, addTiming, duplicateText, FETCHING_TEXT, NOT_LINK_TEXT, OUTCOME_TEXT, resetRecipeAdd, savedText,
+  SENDING_TEXT, SLOW_TEXT,
+} from './recipe-add';
+import {EMPTY_TEXT} from './recipes-tile';
+
+let fake: FakeHass;
+
+function mount() {
+  let own: FakeHass | null = null;
+  own = createFakeHass({
+    confirmMs: 30,
+    onChange: hass => {
+      if (!own || fake !== own) return;
+      act(() => {
+        transport.setHass(hass);
+      });
+    },
+  });
+  fake = own;
+  transport.setPanel(FAKE_PANEL);
+  transport.setHass(fake.hass);
+  transport.resync();
+  return render(
+    <Providers>
+      <Shell />
+    </Providers>,
+  );
+}
+
+const view = (id: string) => document.getElementById(id) ?? document.body;
+const adds = () => fake.calls.filter(call => call.service === 'recipe_add');
+const sheet = () => screen.getByRole('dialog');
+const status = () => document.querySelector('[data-add-status]')?.textContent;
+const TIMING = {...addTiming};
+
+async function openRecipes(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', {name: /^Opskrifter/}));
+  return view('recipes-view');
+}
+
+async function openSheet(user: ReturnType<typeof userEvent.setup>) {
+  const catalog = await openRecipes(user);
+  await user.click(await within(catalog).findByRole('button', {name: 'Tilføj opskrift'}));
+  return within(await screen.findByRole('dialog', {name: 'Tilføj opskrift'}));
+}
+
+async function paste(user: ReturnType<typeof userEvent.setup>, link: string) {
+  const field = within(sheet()).getByRole('textbox', {name: 'Opskriftens link'});
+  await user.clear(field);
+  await user.click(field);
+  await user.paste(link);
+  await user.click(within(sheet()).getByRole('button', {name: /^(Tilføj|Prøv igen)$/}));
+}
+
+describe('Opskrifter: Tilføj opskrift', () => {
+  beforeEach(() => {
+    resetNav();
+    resetRecipeAdd();
+    commands.store.setState({wishes: {}});
+    Object.assign(addTiming, {slowMs: 300, pollMs: 40, pollForMs: 3000});
+    Object.assign(recipesState, {mode: 'ready', deleted: new Set(), deleteMode: 'ok', added: []});
+    Object.assign(uploadsState, {mode: 'ready', uploads: [...UPLOADS_SAMPLE], admin: true, codeSet: true,
+      outdated: false});
+    Object.assign(addState, {addon: 'up', slowMs: 150, pageBack: false, title: null, category: 'Aftensmad',
+      external: true});
+    localStorage.clear();
+    useRecipeSession.setState({open: null, category: null, session: null, portions: {}, mode: 'katalog', cover: 0});
+  });
+  afterEach(() => {
+    Object.assign(addTiming, TIMING);
+  });
+
+  it('the + key sits in the toolbar in Katalog and Udforsk; nothing follows the grid', async () => {
+    const user = userEvent.setup();
+    mount();
+    const catalog = await openRecipes(user);
+    expect(within(catalog).getByRole('button', {name: 'Tilføj opskrift'})).toBeTruthy();
+    // The bottom is clean: no uploads, no shortcut, no history under the cards.
+    expect(within(catalog).queryByText(/Uploadhistorik|Genvej|Del → Home Assistant/)).toBeNull();
+    const grid = within(catalog).getByRole('list', {name: 'Alle opskrifter'});
+    expect(grid.parentElement?.nextElementSibling ?? null).toBeNull();
+    await user.click(within(catalog).getByRole('button', {name: 'Udforsk'}));
+    expect(within(catalog).getByRole('button', {name: 'Tilføj opskrift'})).toBeTruthy();
+  });
+
+  it('no + key while the catalogue cannot be read; an empty catalogue offers the 56 key', async () => {
+    recipesState.mode = 'unavailable';
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      useNav.getState().push('recipes');
+    });
+    const catalog = view('recipes-view');
+    await within(catalog).findByRole('button', {name: 'Prøv igen'});
+    expect(within(catalog).queryByRole('button', {name: 'Tilføj opskrift'})).toBeNull();
+    recipesState.mode = 'empty';
+    await user.click(within(catalog).getByRole('button', {name: 'Prøv igen'}));
+    expect(await within(catalog).findByText(EMPTY_TEXT)).toBeTruthy();
+    const keys = within(catalog).getAllByRole('button', {name: 'Tilføj opskrift'});
+    expect(keys.length).toBeGreaterThan(0);
+    const key = keys.at(-1);
+    if (!key) throw new Error('no key');
+    await user.click(key);
+    expect(await screen.findByRole('dialog', {name: 'Tilføj opskrift'})).toBeTruthy();
+  });
+
+  it('a text without a link is never sent', async () => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    expect(status()).toBe(ADD_IDLE_TEXT);
+    expect(add.getByRole('button', {name: 'Tilføj'}).hasAttribute('disabled')
+      || add.getByRole('button', {name: 'Tilføj'}).getAttribute('aria-disabled') === 'true').toBe(true);
+    await paste(user, 'kylling i karry');
+    expect(status()).toBe(NOT_LINK_TEXT);
+    expect(adds()).toEqual([]);
+  });
+
+  it('a new link is saved: one call, Gemt, Åbn opskrift opens it and »Ny« is gone after', async () => {
+    addState.title = 'Æblekage';
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await paste(user, 'Se her https://mormor.dk/aeblekage');
+    await waitFor(() => {
+      expect(status()).toBe(savedText('Æblekage'));
+    });
+    expect(adds().map(call => call.data)).toEqual([{url: 'Se her https://mormor.dk/aeblekage', retry: false}]);
+    await user.click(add.getByRole('button', {name: 'Åbn opskrift'}));
+    await waitFor(() => {
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('recipe');
+    });
+    expect(useRecipeSession.getState().open).toBe('https://mormor.dk/aeblekage');
+    act(() => {
+      useNav.getState().back();
+    });
+    const catalog = view('recipes-view');
+    const card = await within(catalog).findByRole('button', {name: /^Æblekage/});
+    expect(card.getAttribute('aria-label')).not.toMatch(/ny/);
+  });
+
+  it('Færdig closes the sheet, shows Alle with the new recipe marked »Ny«', async () => {
+    addState.title = 'Æblekage';
+    const user = userEvent.setup();
+    mount();
+    const catalog = await openRecipes(user);
+    await user.click(within(within(catalog).getByRole('radiogroup', {name: 'Kategori'})).getByRole('radio',
+      {name: 'Madpakker'}));
+    await user.click(within(catalog).getByRole('button', {name: 'Tilføj opskrift'}));
+    await screen.findByRole('dialog');
+    await paste(user, 'https://mormor.dk/aeblekage');
+    await waitFor(() => {
+      expect(status()).toBe(savedText('Æblekage'));
+    });
+    await user.click(within(sheet()).getByRole('button', {name: 'Færdig'}));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(within(catalog).getByRole('radio', {name: 'Alle'}).getAttribute('aria-checked') ?? 'true').toBe('true');
+    const card = await within(catalog).findByRole('button', {name: /^Æblekage/});
+    expect(card.textContent).toContain('Ny');
+  });
+
+  it('a slow import says Henter, then »Det tager lidt længere«, and the journal brings Gemt', async () => {
+    addState.slowMs = 700;
+    addState.title = 'Langsom suppe';
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    await paste(user, 'https://mormor.dk/langsom');
+    await waitFor(() => {
+      expect([SENDING_TEXT, FETCHING_TEXT]).toContain(status());
+    });
+    await waitFor(() => {
+      expect(status()).toBe(SLOW_TEXT);
+    });
+    await waitFor(() => {
+      expect(status()).toBe(savedText('Langsom suppe'));
+    }, {timeout: 3000});
+    expect(adds()).toHaveLength(1);
+    // The saved id in the journal re-read the catalogue: the recipe is in it.
+    expect(within(view('recipes-view')).getByRole('button', {name: /^Langsom suppe/})).toBeTruthy();
+  });
+
+  it('closing while it fetches still brings the recipe in, marked »Ny«, with a notice', async () => {
+    addState.slowMs = 300;
+    addState.title = 'Lukket suppe';
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    await paste(user, 'https://mormor.dk/langsom');
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    const catalog = view('recipes-view');
+    const card = await within(catalog).findByRole('button', {name: /^Lukket suppe/}, {timeout: 3000});
+    expect(card.textContent).toContain('Ny');
+    expect(await within(catalog).findByText(savedText('Lukket suppe'))).toBeTruthy();
+  });
+
+  it('a link already in the catalogue is a duplicate that opens the existing recipe', async () => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await paste(user, 'https://meyers.dk/opskrifter/burgerboller/');
+    await waitFor(() => {
+      expect(status()).toBe(duplicateText('Burgerboller'));
+    });
+    await user.click(add.getByRole('button', {name: 'Åbn opskrift'}));
+    await waitFor(() => {
+      expect(useRecipeSession.getState().open).toBe('https://meyers.dk/opskrifter/burgerboller');
+    });
+  });
+
+  it.each([
+    ['https://x.dk/ikke-opskrift', 'not_recipe', false],
+    ['https://x.dk/mangler', 'incomplete', false],
+    ['https://x.dk/flere', 'ambiguous', false],
+    ['https://x.dk/ulaeselig', 'unreadable', false],
+    ['https://x.dk/usikker', 'unsafe_url', false],
+    ['https://x.dk/afvist', 'blocked', true],
+    ['https://x.dk/findes-ikke', 'not_found', true],
+    ['https://x.dk/login', 'paywall', true],
+    ['https://x.dk/nede', 'unavailable', true],
+    ['https://x.dk/svarer-ikke', 'timeout', true],
+  ] as const)('%s says its own text (%s); Prøv igen only where it can help', async (link, outcome, retry) => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await paste(user, link);
+    await waitFor(() => {
+      expect(status()).toBe(OUTCOME_TEXT[outcome]);
+    });
+    expect(add.queryByRole('button', {name: 'Prøv igen'}) !== null).toBe(retry);
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('the add-on down says offline; an unknown answer says so; a bad link says invalid', async () => {
+    addState.addon = 'down';
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    await paste(user, 'https://x.dk/kage');
+    await waitFor(() => {
+      expect(status()).toBe(OUTCOME_TEXT.offline);
+    });
+    addState.addon = 'unknown';
+    await user.click(within(sheet()).getByRole('button', {name: 'Prøv igen'}));
+    await waitFor(() => {
+      expect(status()).toBe(OUTCOME_TEXT.unknown);
+    });
+  });
+
+  it('retry clears the page\'s refusal once (retry: true) for blocked, not_found and paywall only', async () => {
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    await paste(user, 'https://x.dk/findes-ikke');
+    await waitFor(() => {
+      expect(status()).toBe(OUTCOME_TEXT.not_found);
+    });
+    addState.pageBack = true;
+    addState.title = 'Fundet kage';
+    await user.click(within(sheet()).getByRole('button', {name: 'Prøv igen'}));
+    await waitFor(() => {
+      expect(status()).toBe(savedText('Fundet kage'));
+    });
+    expect(adds().map(call => (call.data as {retry: boolean}).retry)).toEqual([false, true]);
+    // A plain retry (the page could not be fetched) sends the link again as it is.
+    await user.click(within(sheet()).getByRole('button', {name: 'Færdig'}));
+    await user.click(within(view('recipes-view')).getByRole('button', {name: 'Tilføj opskrift'}));
+    await screen.findByRole('dialog');
+    await paste(user, 'https://x.dk/nede');
+    await waitFor(() => {
+      expect(status()).toBe(OUTCOME_TEXT.unavailable);
+    });
+    await user.click(within(sheet()).getByRole('button', {name: 'Prøv igen'}));
+    await waitFor(() => {
+      expect(adds()).toHaveLength(4);
+    });
+    expect((adds()[3]?.data as {retry: boolean}).retry).toBe(false);
+  });
+
+  it('a saved id from the phone in the journal re-reads the catalogue and marks it »Ny«', async () => {
+    const user = userEvent.setup();
+    mount();
+    const catalog = await openRecipes(user);
+    const reads = () => fake.calls.filter(call => call.service === 'recipes_snapshot').length;
+    const before = reads();
+    const url = 'https://mormor.dk/fra-telefonen';
+    recipesState.added = [{title: 'Fra telefonen', categories: ['Aftensmad'], publisher: 'Mormor', portions: '4 pers.',
+      totalTime: '20 min', groups: [{title: 'Ingredienser', lines: ['1 æg']}], steps: ['Kog det.'],
+      source: {url, files: []}}];
+    uploadsState.uploads = [{id: 'f'.repeat(64), url, title: 'Fra telefonen', status: 'saved', message: 'Gemt',
+      receivedAt: Date.now(), updatedAt: Date.now()}, ...uploadsState.uploads];
+    act(() => {
+      transport.resync();
+    });
+    const card = await within(catalog).findByRole('button', {name: /^Fra telefonen/}, {timeout: 3000});
+    expect(reads()).toBeGreaterThan(before);
+    expect(card.textContent).toContain('Ny');
+  });
+
+  it('Fra iPhone: Share first, then »Brug genvej i stedet« with the QR, the host and the grouped code', async () => {
+    expect(IPHONE_PATHS).toEqual(['share', 'shortcut']);
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
+    const iphone = within(await screen.findByRole('dialog', {name: 'Fra iPhone'}));
+    expect(iphone.getByText(SHARE_LEAD)).toBeTruthy();
+    for (const step of SHARE_STEPS) expect(iphone.getByText(step)).toBeTruthy();
+    expect(iphone.getByText(SHARE_AFTER)).toBeTruthy();
+    await user.click(iphone.getByRole('button', {name: /^Brug genvej i stedet/}));
+    const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
+    expect(other.getByText(SHORTCUT_LEAD)).toBeTruthy();
+    for (const step of SHORTCUT_STEPS) expect(other.getByText(step)).toBeTruthy();
+    const qr = other.getByRole('img', {name: 'QR-kode til genvejen'});
+    expect(qr.getAttribute('data-qr')).toBe(shortcutFileUrl({address:
+      'https://hjem.example.org/api/podvoice/recipe-submissions'} as never));
+    expect(qr.getAttribute('data-qr')).toMatch(/^https:\/\/hjem\.example\.org\/.*assets\/opskrifter-til-podview\.shortcut$/);
+    expect(other.getByText('hjem.example.org')).toBeTruthy();
+    expect(other.queryByText(WIFI_ONLY)).toBeNull();
+    expect(other.queryByText(codeGroups(UPLOAD_CODE))).toBeNull();
+    await user.click(other.getByRole('button', {name: 'Vis'}));
+    expect(other.getByText(codeGroups(UPLOAD_CODE))).toBeTruthy();
+    expect(codeGroups('abcdefghij')).toBe('abcd efgh ij');
+    await user.click(other.getByRole('button', {name: 'Tilbage'}));
+    expect(await screen.findByRole('dialog', {name: 'Fra iPhone'})).toBeTruthy();
+  });
+
+  it('the code only for an administrator, the Wi-Fi line, and an outdated shortcut named on the row', async () => {
+    Object.assign(uploadsState, {admin: false, outdated: true});
+    addState.external = false;
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
+    const iphone = within(await screen.findByRole('dialog', {name: 'Fra iPhone'}));
+    const row = iphone.getByRole('button', {name: /^Brug genvej i stedet/});
+    expect(row.textContent).toContain('Ny version af genvejen');
+    await user.click(row);
+    const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
+    expect(other.getByText(CODE_ADMIN_ONLY)).toBeTruthy();
+    expect(other.getByText(WIFI_ONLY)).toBeTruthy();
+    expect(other.queryByRole('button', {name: 'Vis'})).toBeNull();
+  });
+
+  it('no code set says so', async () => {
+    uploadsState.codeSet = false;
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej i stedet/}));
+    expect(within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'})).getByText(CODE_NOT_SET))
+      .toBeTruthy();
+  });
+
+  it('Uploadhistorik lists the uploads with the panel\'s reason, and says when it cannot be read', async () => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    const row = add.getByRole('button', {name: /^Uploadhistorik/});
+    expect(row.textContent).toContain('2 uploads');
+    await user.click(row);
+    const history = within(await screen.findByRole('dialog', {name: 'Uploadhistorik'}));
+    const items = within(history.getByRole('list', {name: 'Seneste uploads'})).getAllByRole('listitem')
+      .map(item => item.textContent);
+    expect(items[0]).toContain('Boller med hytteost');
+    expect(items[0]).toContain('Gemt');
+    expect(items[1]).toContain('https://example.org/side-uden-opskrift');
+    expect(items[1]).toContain('Afvist');
+    uploadsState.mode = 'unavailable';
+    act(() => {
+      transport.resync();
+    });
+    expect(await history.findByText(HISTORY_FAILED)).toBeTruthy();
+    uploadsState.mode = 'ready';
+    uploadsState.uploads = [];
+    await user.click(history.getByRole('button', {name: 'Prøv igen'}));
+    expect(await history.findByText(NO_UPLOADS)).toBeTruthy();
+  });
+
+  it('copy: »jeres«, never du/din/dit, and no text under 15 px in the new files', () => {
+    const files = ['RecipeAdd.tsx', 'recipe-add.ts', 'recipes-tile.tsx'].map(name =>
+      readFileSync(['src/panel/screens', 'podview/src/panel/screens'].map(dir => resolve(dir, name))
+        .find(file => existsSync(file)) ?? name, 'utf8'));
+    const strings = files.flatMap(source => source.match(/'[^'\n]*'|`[^`\n]*`/g) ?? [])
+      .filter(text => /[æøåÆØÅ]|[A-Z][a-z]+ [a-z]/.test(text));
+    for (const text of strings) expect(text).not.toMatch(/\b(du|din|dit|dine)\b/i);
+    for (const source of files) {
+      for (const [, px] of source.matchAll(/text-\[(\d+)px\]/g)) expect(Number(px)).toBeGreaterThanOrEqual(15);
+      expect(source).not.toMatch(/text-(xs|sm)\b/);
+    }
+  });
+});

@@ -167,6 +167,8 @@ export interface RecipeCardProps {
   publisher?: string | undefined;
   /** The recipe in progress: »I gang« on the photo. */
   active?: boolean;
+  /** A word in the same pill when the recipe is not in progress (»Ny«: just added); `active` wins. */
+  badge?: string | undefined;
   onPress: () => void;
   eager?: boolean;
   [data: `data-${string}`]: string | undefined;
@@ -174,11 +176,12 @@ export interface RecipeCardProps {
 
 /** A-Opskrifter's card: the photo 150 high with the source on it, the title at most two lines (44 always kept), the
  *  facts pinned to the card's foot, so every card in a row stands as high as the row and its facts line up. */
-export function RecipeCard({title, meta, image, publisher, active = false, onPress, eager = false, ...data}:
+export function RecipeCard({title, meta, image, publisher, active = false, badge, onPress, eager = false, ...data}:
   RecipeCardProps) {
+  const pill = active ? 'I gang' : badge;
   return (
-    <TapButton {...data} onPress={onPress} aria-label={[title, active ? 'i gang' : '', meta, publisher]
-      .filter(Boolean).join(', ')}
+    <TapButton {...data} onPress={onPress} aria-label={[title, active ? 'i gang' : badge?.toLocaleLowerCase('da-DK'),
+      meta, publisher].filter(Boolean).join(', ')}
       className={cx(pressable, 'flex h-full w-full min-w-0 flex-col gap-3 overflow-hidden rounded-pv-widget',
         'bg-pv-surface p-3 text-left font-pv text-pv-ink shadow-pv-edge')}>
       <span className="relative block h-[150px] shrink-0 overflow-hidden rounded-2xl bg-pv-surface-2">
@@ -187,9 +190,9 @@ export function RecipeCard({title, meta, image, publisher, active = false, onPre
           <small className="absolute bottom-2 left-2 h-7 max-w-[calc(100%-16px)] truncate rounded-pv-pill
             bg-pv-surface px-2.5 py-1 text-[15px] leading-5 font-semibold text-pv-ink-2">{publisher}</small>
         ) : null}
-        {active ? (
+        {pill ? (
           <span className="absolute top-2.5 left-2.5 flex h-7 items-center rounded-pv-pill bg-pv-ink px-2.5
-            text-[15px] font-semibold text-pv-on-dark">I gang</span>
+            text-[15px] font-semibold text-pv-on-dark">{pill}</span>
         ) : null}
       </span>
       <span className="line-clamp-2 h-11 shrink-0 text-lg leading-[22px] font-extrabold">{title}</span>

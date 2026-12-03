@@ -51,6 +51,9 @@ export interface ModalProps {
   /** `dialog` (Kit-Kontroller: 480 wide, radius 26, a 24/800 title) or `sheet` (A-Skaerm, »Afspil på«: 560 wide,
    * a 28/800 title and a quieter line under it). Both are centred in the stage. */
   variant?: 'dialog' | 'sheet';
+  /** `center` (the default: centred both ways) or `top` (pinned 24 px from the stage's top, centred across): a sheet
+   *  with a field the keyboard would cover (Opskrifter's »Tilføj opskrift«); the layout then never depends on it. */
+  placement?: 'center' | 'top';
 }
 
 const SURFACE = {dialog: 'w-[480px] p-7', sheet: 'w-[560px] p-8'} as const;
@@ -83,8 +86,10 @@ function useOverflow(node: HTMLElement | null): boolean {
   return overflows;
 }
 
+const PLACEMENT = {center: 'place-items-center', top: 'items-start justify-items-center'} as const;
+
 function Overlay({onClose, title, role = 'dialog', isDismissable = true, action, back, description, className,
-  children, variant = 'dialog', ...rest}: Omit<ModalProps, 'isOpen'>) {
+  children, variant = 'dialog', placement = 'center', ...rest}: Omit<ModalProps, 'isOpen'>) {
   const present = useIsPresent();
   const descriptionId = useId();
   const reduced = useReducedMotion() ?? false;
@@ -112,7 +117,7 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
         if (!open && present) onClose();
       }}
       isDismissable={isDismissable && role === 'dialog'}
-      className="fixed inset-0 z-20 grid place-items-center bg-pv-scrim p-6"
+      className={cx('fixed inset-0 z-20 grid bg-pv-scrim p-6', PLACEMENT[placement])}
       style={{pointerEvents: present ? 'auto' : 'none'}}
       initial={{opacity: 0}}
       animate={{opacity: 1}}

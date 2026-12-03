@@ -39,7 +39,7 @@ const panelAssets: Plugin = {
     copy('ambient.webp');
     // The pinned illustration an answer can carry (podvoice/gatekeeper/podview_presentation.py).
     copy('assets/bicycle-drivetrain-illustration.webp');
-    // The iPhone shortcut Opskrifter offers (screens/RecipeUploads.tsx) and the timer bell (TimerAlarm.tsx).
+    // The iPhone shortcut Opskrifter offers (screens/RecipeAdd.tsx) and the timer bell (TimerAlarm.tsx).
     copy('assets/opskrifter-til-podview.shortcut');
     copy('assets/audio/timer-bell.wav');
     for (const name of readdirSync(path.join(publicDir, 'assets'))) {
@@ -59,9 +59,11 @@ const panelAssets: Plugin = {
 // The modules only a lazily loaded screen (or the kit gallery) uses; any other module is part of the start chunk.
 const LAZY_ONLY = [
   /[\\/]src[\\/]panel[\\/]screens[\\/](FindMusic|Radio|Robot|robot-cleaning|robot-base|Vehicle)\.tsx$/,
-  /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeUploads)\.tsx$/,
+  /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeAdd|recipe-add)\.tsx?$/,
   /[\\/]src[\\/]ui[\\/]gallery[\\/]/,
-  /[\\/]src[\\/]ui[\\/](Shelf|Radio)\.tsx$/,
+  /[\\/]src[\\/]ui[\\/](Shelf|Radio|QrCode)\.tsx$/,
+  // The QR code's library (»Genvej til iPhone«): only in the Recipes chunk.
+  /[\\/]node_modules[\\/]qrcode-generator[\\/]/,
 ];
 const startModule = (id: string) => !/[\\/]src[\\/]entries[\\/]/.test(id) && !LAZY_ONLY.some(lazy => lazy.test(id));
 

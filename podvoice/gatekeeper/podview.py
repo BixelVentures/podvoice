@@ -1032,7 +1032,10 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     return web.json_response(payload, status=response.status, headers={"Cache-Control": "no-store"})
 
 
-_WRONG_UPLOAD_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
+# The add-on's own refusal: a code was sent, and it is not this PodVoice's (HA's 401 is a missing or malformed one).
+_WRONG_UPLOAD_CODE = (
+    "Forkert uploadkode. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
+)
 _SHORTCUT_UPDATE_NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
@@ -1056,9 +1059,12 @@ def _recipe_field_shape(body: dict) -> str:
 
 
 async def _recipe_operation(
-    request: web.Request, endpoint: str, phone: dict | None = None
+    request: web.Request, endpoint: str, phone: dict | None = None, *, panel: bool = False
 ) -> web.Response:
-    """phone (iPhone shortcut posts only) receives the declared shortcut version."""
+    """phone (iPhone shortcut posts only) receives the declared shortcut version.
+
+    panel (the wall's »Tilføj opskrift«, POST /view/api/recipes/add): the body is {url, retry?}; retry clears a
+    rejection the page's own answer caused (blocked, not_found, paywall) before the one new import."""
     store = request.app[BRIDGE].recipe_submissions
     if store is None:
         return web.json_response(
@@ -1100,6 +1106,12 @@ async def _recipe_operation(
                 phone["outdated"] = (
                     phone["version"] is None or phone["version"] < RECIPE_SHORTCUT_VERSION
                 )
+            if panel and (
+                not set(body) <= {"url", "retry"}
+                or not isinstance(body.get("url"), str)
+                or not isinstance(body.get("retry", False), bool)
+            ):
+                raise ValueError("invalid panel submission")
             if endpoint == "recipe-publication":
                 result = await asyncio.to_thread(store.publish, body)
             elif request.method == "PATCH":
@@ -1121,6 +1133,8 @@ async def _recipe_operation(
                         status=400,
                         headers={"Cache-Control": "no-store"},
                     )
+                if panel and body.get("retry") is True:
+                    await asyncio.to_thread(store.clear_rejection, url)
                 result = await import_link(store, url, reply_within=REPLY_SECONDS)
                 if result["status"] in {"received", "importing"}:
                     result = {**result, "message": RECEIVED_MESSAGE}
@@ -1165,7 +1179,17 @@ async def _recipe_operation(
 
 
 # The fields of an upload the panel shows (Uploadhistorik); never the store's internals.
-_UPLOAD_FIELDS = ("id", "url", "title", "status", "message", "receivedAt", "updatedAt")
+_UPLOAD_FIELDS = (
+    "id",
+    "url",
+    "title",
+    "status",
+    "message",
+    "reason",
+    "existing",
+    "receivedAt",
+    "updatedAt",
+)
 _UPLOAD_ROWS = 20
 
 
@@ -1265,6 +1289,21 @@ async def _recipe_delete(request: web.Request) -> web.Response:
     if not deleted:
         return _error("recipe_not_found", 404)
     return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+async def _recipe_add(request: web.Request) -> web.Response:
+    """The PodVoice integration on loopback only: one link from the wall's »Tilføj opskrift« (Opskrifter → +).
+
+    custom_components/podvoice/recipes_bridge.py relays it as podvoice.recipe_add for an active, signed-in Home
+    Assistant user. It is the iPhone shortcut's own path (the same import, dedupe and upload journal) without the
+    upload code; the body is {url, retry?}. The answer is the receipt (202 while the page is still fetched).
+    """
+    denied = await _guard(request)
+    if denied is not None:
+        return denied
+    if not _loopback(request.remote) or "X-Remote-User-Id" in request.headers:
+        return _error("recipes_denied", 403)
+    return await _recipe_operation(request, "recipe-submissions", None, panel=True)
 
 
 def _published_recipes(path: Path | None) -> list[dict]:
@@ -1680,6 +1719,7 @@ def mount(
             web.get("/internal/recipes/status", _phone_recipes, allow_head=False),
             web.get("/view/api/recipes", _recipes),
             web.post("/view/api/recipes/delete", _recipe_delete),
+            web.post("/view/api/recipes/add", _recipe_add),
             web.get("/view/api/recipe-uploads", _recipe_uploads, allow_head=False),
             web.post("/view/api/find-music/picks", find_music_picks_http),
             web.get("/view/api/answers", _answers),

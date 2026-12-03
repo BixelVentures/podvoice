@@ -3,9 +3,10 @@
 // as a key of its own (56×34 visible in a 44+ hit area). React Aria Components carry the behaviour; a press is a tap,
 // never a drag's release (tap.ts).
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
-import {useId} from 'react';
-import type {ComponentPropsWithoutRef, ReactNode} from 'react';
-import {SwitchButton, SwitchField, ToggleButtonGroup as AriaToggleButtonGroup} from 'react-aria-components';
+import {useId, useRef} from 'react';
+import type {ComponentPropsWithoutRef, ReactNode, RefObject} from 'react';
+import {Input, SwitchButton, SwitchField, TextField, ToggleButtonGroup as AriaToggleButtonGroup}
+  from 'react-aria-components';
 import type {Key} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton, TapToggle} from './Button';
@@ -172,5 +173,47 @@ export function SwitchKey({isSelected, onChange, isDisabled = false, dim = false
         <SwitchMark on={isSelected} dim={dim || isDisabled} />
       </SwitchButton>
     </SwitchField>
+  );
+}
+
+// ---- Link field ----------------------------------------------------------------------------------------------------
+
+export interface LinkFieldProps {
+  /** The field's name (»Opskriftens link«). */
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  /** While what it holds is on its way: the text stays, and it cannot be edited. */
+  isReadOnly?: boolean;
+  autoFocus?: boolean;
+  /** The input itself (to select its text after an answer). */
+  inputRef?: RefObject<HTMLInputElement | null>;
+  [data: `data-${string}`]: string | undefined;
+}
+
+/** A link to paste (Opskrifter's »Tilføj opskrift«): the 56-px pill of SearchBox's field, a web address keyboard
+ *  (no capitals, no corrections, »Gå« on the return key, which submits the form around it) and the kit's × »Ryd«
+ *  while it holds text. Paste is the system's own (a tap on the field, then »Indsæt«). */
+export function LinkField({label, value, onChange, placeholder, isReadOnly = false, autoFocus = false, inputRef,
+  ...data}: LinkFieldProps) {
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
+  return (
+    <TextField {...data} className="relative min-w-0 flex-1" aria-label={label} value={value} onChange={onChange}
+      type="url" inputMode="url" autoCorrect="off" spellCheck="false" enterKeyHint="go" maxLength={2048}
+      isReadOnly={isReadOnly} autoFocus={autoFocus}>
+      <Input ref={input} autoCapitalize="none"
+        className={cx('h-14 w-full rounded-pv-pill bg-pv-surface pr-16 pl-6 text-[17px] text-pv-ink shadow-pv-edge',
+          'outline-none placeholder:text-pv-ink-3 focus-visible:shadow-[inset_0_0_0_2px_var(--color-pv-ink)]',
+          'read-only:text-pv-ink-2')}
+        {...(placeholder ? {placeholder} : {})} />
+      {value && !isReadOnly ? (
+        <IconKey icon="close" aria-label="Ryd" className="absolute top-1.5 right-1.5" onPress={() => {
+          onChange('');
+          input.current?.focus();
+        }} />
+      ) : null}
+    </TextField>
   );
 }

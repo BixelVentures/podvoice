@@ -527,6 +527,18 @@ recipe_delete:
       required: true
       selector:
         text:
+recipe_add:
+  name: Tilføj en opskrift i PodVoice
+  description: Sender ét opskriftslink fra PodView-panelets »Tilføj opskrift« til PodVoice-add-on'ets import (samme vej som iPhone-genvejen, uden uploadkode). Kun for en indlogget Home Assistant-bruger.
+  fields:
+    url:
+      required: true
+      selector:
+        text:
+    retry:
+      required: false
+      selector:
+        boolean:
 weather_place:
   name: Vejrets sted
   description: Stedet Vejr viser (PodVoice-add-on'ets podview_weather_city, ellers Home Assistants placering eller hjem-zonen). Kun for en indlogget Home Assistant-bruger.

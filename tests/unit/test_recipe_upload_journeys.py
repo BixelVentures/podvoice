@@ -26,10 +26,16 @@ from multidict import CIMultiDict
 from gatekeeper import recipe_import
 from gatekeeper.podview import BRIDGE, _phone_recipes, _recipe_operation
 from gatekeeper.recipe_import import import_link
-from gatekeeper.recipe_submissions import RecipeSubmissions, recipe_match_key
+from gatekeeper.recipe_submissions import (
+    RECIPE_SHORTCUT_VERSION,
+    RecipeSubmissions,
+    recipe_match_key,
+)
 
 CODE = "u" * 40
-WRONG_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
+# The add-on's 403 (a code that is not this PodVoice's); HA's own 401 says the code is missing or malformed.
+WRONG_CODE = "Forkert uploadkode. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
+MISSING_CODE = "Uploadkoden mangler eller har forkerte tegn. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
 RECEIVED = "Modtaget \u2013 vises i PodView om lidt"
 
 
@@ -104,7 +110,7 @@ def phone(store, body, code=CODE, *, raw=None):
         async def iter_chunked(self, _):
             yield raw if raw is not None else json.dumps(body).encode()
 
-    headers = CIMultiDict({"X-PodView-Shortcut": "2"})
+    headers = CIMultiDict({"X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)})
     if code is not None:
         headers["Authorization"] = f"Bearer {code}"
     return SimpleNamespace(
@@ -557,10 +563,191 @@ async def test_ha_without_code_and_while_podvoice_restarts(monkeypatch):
     module = _ha_relay(monkeypatch, Restarting())
     missing = SimpleNamespace(headers=CIMultiDict(), method="POST")
     response = await module._relay(None, missing, "submissions", body=b"{}")
-    assert response.status == 401 and json.loads(response.text)["message"] == WRONG_CODE
+    assert response.status == 401 and json.loads(response.text)["message"] == MISSING_CODE
     request = SimpleNamespace(headers=CIMultiDict(Authorization="Bearer " + CODE), method="POST")
     response = await module._relay(None, request, "submissions", body=b"{}")
     assert response.status == 503
     assert json.loads(response.text)["message"] == (
         "PodVoice svarer ikke lige nu \u2013 prøv igen om et minut"
     )
+
+
+# The wall's »Tilføj opskrift« (Opskrifter → +): POST /view/api/recipes/add, relayed by podvoice.recipe_add.
+
+
+def wall(store, body, *, remote="127.0.0.1", header="1", identity=None):
+    """The request podvoice.recipe_add sends on loopback (no upload code)."""
+    from gatekeeper.podview import _recipe_add
+
+    class Content:
+        async def iter_chunked(self, _):
+            yield json.dumps(body).encode()
+
+    headers = CIMultiDict()
+    if header is not None:
+        headers["X-PodView-Request"] = header
+    if identity is not None:
+        headers["X-Remote-User-Id"] = identity
+    request = SimpleNamespace(
+        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token=CODE)},
+        remote=remote,
+        headers=headers,
+        method="POST",
+        content_type="application/json",
+        content=Content(),
+        query={},
+    )
+    return _recipe_add(request)
+
+
+async def add(store, body, **request):
+    response = await wall(store, body, **request)
+    return response.status, json.loads(response.text)
+
+
+async def test_wall_add_saves_a_link_without_the_upload_code(site, store):
+    site.pages["/kanel"] = jsonld("Kanelsnegle")
+    status, receipt = await add(store, {"url": site.base + "/kanel"})
+    assert status == 200 and receipt["status"] == "saved" and receipt["title"] == "Kanelsnegle"
+    assert history(store)[0]["status"] == "saved"
+
+
+@pytest.mark.parametrize(
+    "request_kwargs,error",
+    [
+        ({"remote": "192.168.1.20"}, "ingress_required"),
+        ({"remote": "172.30.32.2", "identity": "a" * 32}, "recipes_denied"),
+        ({"header": None}, "request_header_required"),
+    ],
+)
+async def test_wall_add_is_loopback_only_with_the_panel_header(store, request_kwargs, error):
+    status, body = await add(store, {"url": "https://example.com/x"}, **request_kwargs)
+    assert status == 403 and body["error"] == error
+    assert not history(store)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"url": "https://example.com/x", "extra": 1}, {"url": 3}, {"url": "x", "retry": "ja"}, []],
+)
+async def test_wall_add_takes_only_a_link_and_retry(store, body):
+    status, answer = await add(store, body)
+    assert status == 400 and answer["error"] == "invalid_recipe_submission"
+    assert not history(store)
+
+
+async def test_wall_add_and_a_phone_share_the_same_dedupe(site, store):
+    site.pages["/boller"] = jsonld("Boller")
+    assert await share(store, {"url": site.base + "/boller"}) == (200, "Gemt: Boller")
+    status, receipt = await add(store, {"url": f"Se den her {site.base}/boller/?utm_source=x"})
+    saved = next(r for r in recipes(store).values() if r["title"] == "Boller")
+    assert status == 200 and receipt["status"] == "duplicate" and receipt["title"] == "Boller"
+    # The existing recipe's own link, so the panel opens it.
+    assert receipt["existing"] == saved["source"]["url"]
+    assert site.hits["/boller"] == 1
+
+
+async def test_wall_add_answers_202_while_the_page_is_fetched(site, store, monkeypatch):
+    monkeypatch.setattr("gatekeeper.podview.REPLY_SECONDS", 0.2)
+
+    async def slow(_):
+        await asyncio.sleep(0.6)
+        return web.Response(text=jsonld("Langsom"), content_type="text/html")
+
+    site.pages["/langsom"] = slow
+    status, receipt = await add(store, {"url": site.base + "/langsom"})
+    assert status == 202 and receipt["status"] == "importing"
+    await settled()
+    rows = {row["id"]: row for row in history(store)}
+    assert rows[receipt["id"]]["status"] == "saved"
+
+
+async def test_reason_is_on_rejected_and_failed_receipts_and_rows(site, store, monkeypatch):
+    async def gone(_):
+        return web.Response(status=404, text="nej", content_type="text/html")
+
+    async def broken(_):
+        return web.Response(status=500, text="nej", content_type="text/html")
+
+    site.pages["/gone"] = gone
+    site.pages["/broken"] = broken
+    _, rejected = await add(store, {"url": site.base + "/gone"})
+    _, failed = await add(store, {"url": site.base + "/broken"})
+    assert (rejected["status"], rejected["reason"]) == ("rejected", "not_found")
+    assert (failed["status"], failed["reason"]) == ("failed", "unavailable")
+    rows = {row["id"]: row for row in history(store)}
+    assert rows[rejected["id"]]["reason"] == "not_found"
+    assert rows[failed["id"]]["reason"] == "unavailable"
+    # The phone's own texts are unchanged.
+    assert rows[rejected["id"]]["message"] == "Siden findes ikke (fejl 404). Tjek linket"
+
+
+async def test_retry_clears_a_page_rejection_and_imports_once_more(site, store):
+    answers = {"status": 404}
+
+    async def page(_):
+        if answers["status"] == 404:
+            return web.Response(status=404, text="nej", content_type="text/html")
+        return web.Response(text=jsonld("Tilbage igen"), content_type="text/html")
+
+    site.pages["/flyttet"] = page
+    url = site.base + "/flyttet"
+    _, first = await add(store, {"url": url})
+    assert first["reason"] == "not_found"
+    answers["status"] = 200
+    # Without retry, and from a phone, the rejection stays: the page is not fetched again.
+    _, again = await add(store, {"url": url})
+    assert again["status"] == "rejected"
+    assert await share(store, {"url": url}) == (200, "Siden findes ikke (fejl 404). Tjek linket")
+    assert site.hits["/flyttet"] == 1
+    # »Prøv igen« on the wall: one new import.
+    _, retried = await add(store, {"url": url, "retry": True})
+    assert retried["status"] == "saved" and retried["title"] == "Tilbage igen"
+    assert site.hits["/flyttet"] == 2
+    assert history(store)[0]["status"] == "saved" and "reason" not in history(store)[0]
+
+
+@pytest.mark.parametrize("reason", ["blocked", "not_found", "paywall"])
+def test_clear_rejection_clears_only_what_the_page_answered(store, reason):
+    url = "https://example.com/x"
+    store.submit(url)
+    store.reject(url, reason)
+    assert store.clear_rejection(url) is True
+    receipt = store.submit(url)
+    assert receipt["status"] == "received" and "reason" not in receipt
+    assert store.clear_rejection(url) is False
+
+
+@pytest.mark.parametrize(
+    "reason", ["not_recipe", "incomplete", "ambiguous", "unreadable", "unsafe_url"]
+)
+def test_clear_rejection_leaves_a_page_that_is_no_recipe(store, reason):
+    url = "https://example.com/x"
+    store.submit(url)
+    store.reject(url, reason)
+    assert store.clear_rejection(url) is False
+    receipt = store.submit(url)
+    assert (receipt["status"], receipt["reason"]) == ("rejected", reason)
+    assert store.clear_rejection("https://example.com/never-shared") is False
+
+
+async def test_retry_on_a_page_without_a_recipe_changes_nothing(site, store):
+    site.pages["/artikel"] = ARTICLE
+    url = site.base + "/artikel"
+    _, first = await add(store, {"url": url})
+    assert first["reason"] == "not_recipe"
+    _, retried = await add(store, {"url": url, "retry": True})
+    assert retried == first
+    assert site.hits["/artikel"] == 1
+
+
+async def test_a_duplicate_row_names_the_existing_link(site, store):
+    site.pages["/boller"] = jsonld("Boller")
+    assert await share(store, {"url": site.base + "/boller"}) == (200, "Gemt: Boller")
+    saved = next(r for r in recipes(store).values() if r["title"] == "Boller")
+    # The page's AMP variant is another link to the same recipe: a duplicate row of its own.
+    _, receipt = await add(store, {"url": site.base + "/boller/amp/"})
+    assert receipt["status"] == "duplicate" and receipt["existing"] == saved["source"]["url"]
+    row = history(store)[0]
+    assert row["status"] == "duplicate" and row["existing"] == saved["source"]["url"]
+    assert "reason" not in row

@@ -680,6 +680,109 @@ async function compare(page, actual, expected) {
     await field.blur();
     await shoot('find-musik-soeg');
 
+    // Opskrifter's »Tilføj opskrift« (RECIPES-12E): the catalogue's foot, the sheet at the top in each state, its
+    // »Fra iPhone«, »Genvej til iPhone« and »Uploadhistorik« views, a new card marked »Ny«, the empty catalogue and the
+    // toolbar with five categories, on their own loads, so nothing above sees the added recipes.
+    const addShots = ['opskrifter-bund', 'opskrift-tilfoej', 'opskrift-fejl', 'opskrift-fejl-proev-igen',
+      'opskrift-gemt', 'opskrifter-ny', 'opskrift-henter', 'opskrift-fra-iphone', 'opskrift-genvej',
+      'opskrift-historik'];
+    // Their own browser context: a page loaded again under the fixed clock starts motion's animations in the future
+    // (the clock counts from the context's first page), so a sheet could never close; a new context starts at zero.
+    const addContext = await browser.newContext({hasTouch: true, viewport: {width: 1180, height: 820},
+      timezoneId: 'Europe/Copenhagen', locale: 'da-DK', reducedMotion: 'reduce'});
+    await addContext.clock.setFixedTime(NOW);
+    await addContext.route(url => url.protocol === 'https:', route =>
+      route.request().resourceType() === 'image'
+        ? route.fulfill({status: 200, contentType: 'image/gif', body: PIXEL}) : route.continue());
+    const addPage = await addContext.newPage();
+    await env.restingTaps(addPage);
+    addPage.on('pageerror', error => errors.push(error.message));
+    const addPanel = addPage.frameLocator('iframe');
+    const addShoot = name => shoot(name, () => addPage.screenshot({animations: 'disabled', caret: 'hide',
+      mask: [addPanel.locator('[data-diag]')], maskColor: '#888888'}));
+    const recipesPage = async query => {
+      await addPage.goto(base + '/ha_panel/host.html' + query, {waitUntil: 'load'});
+      const own = await (await addPage.waitForSelector('iframe')).contentFrame();
+      shown = own;
+      await own.waitForFunction(() => document.fonts.status === 'loaded');
+      await addPanel.getByRole('heading', {level: 1, name: 'Køkkenalrum'}).waitFor();
+      await addPanel.locator('#home-recipes').tap();
+      return own;
+    };
+    if (!ONLY || addShots.some(name => ONLY.has(name))) {
+      const own = await recipesPage('');
+      const list = addPanel.locator('[data-screen=recipes]');
+      await list.getByRole('list', {name: 'Alle opskrifter'}).waitFor();
+      await own.evaluate(() => {
+        const scroller = document.querySelector('[data-screen=recipes] [data-pv-scroll]')
+          ?? document.querySelector('[data-screen=recipes]');
+        scroller.scrollTop = scroller.scrollHeight;
+      });
+      await sleep(300);
+      await addShoot('opskrifter-bund');
+      await own.evaluate(() => {
+        const scroller = document.querySelector('[data-screen=recipes] [data-pv-scroll]')
+          ?? document.querySelector('[data-screen=recipes]');
+        scroller.scrollTop = 0;
+      });
+      await sleep(200);
+      const addSheet = addPanel.getByRole('dialog');
+      const field = addSheet.getByRole('textbox', {name: 'Opskriftens link'});
+      const status = addSheet.locator('[data-add-status]');
+      const send = async (link, text) => {
+        await field.fill(link);
+        await addSheet.getByRole('button', {name: /^(Tilføj|Prøv igen)$/}).tap();
+        await status.filter({hasText: text}).waitFor({timeout: 10000});
+      };
+      await list.getByRole('button', {name: 'Tilføj opskrift'}).tap();
+      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
+      await addShoot('opskrift-tilfoej');
+      await send('https://www.valdemarsro.dk/ikke-opskrift', 'Der blev ikke fundet en opskrift på siden.');
+      await addShoot('opskrift-fejl');
+      await send('https://www.valdemarsro.dk/afvist', 'Siden afviste at blive hentet af PodView.');
+      await addShoot('opskrift-fejl-proev-igen');
+      await addPage.evaluate(() => {
+        window.fakeRecipes.addState.title = 'Æblekage';
+      });
+      await send('https://www.valdemarsro.dk/aeblekage', 'Gemt: Æblekage');
+      await addShoot('opskrift-gemt');
+      await addSheet.getByRole('button', {name: 'Færdig'}).tap();
+      await addSheet.waitFor({state: 'detached'});
+      await list.getByRole('button', {name: /^Æblekage, ny,/}).waitFor();
+      await addShoot('opskrifter-ny');
+      await list.getByRole('button', {name: 'Tilføj opskrift'}).tap();
+      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
+      await addPage.evaluate(() => {
+        Object.assign(window.fakeRecipes.addState, {slowMs: 600000, title: 'Langsom gryde'});
+      });
+      await send('https://www.valdemarsro.dk/langsom', 'Henter opskriften fra siden …');
+      await addShoot('opskrift-henter');
+      await addSheet.getByRole('button', {name: /^Fra iPhone/}).tap();
+      await addPanel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
+      await addShoot('opskrift-fra-iphone');
+      await addSheet.getByRole('button', {name: /^Brug genvej i stedet/}).tap();
+      await addPanel.getByRole('dialog', {name: 'Genvej til iPhone'}).getByRole('img').waitFor();
+      await addShoot('opskrift-genvej');
+      await addSheet.getByRole('button', {name: 'Tilbage'}).tap();
+      await addPanel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
+      await addSheet.getByRole('button', {name: 'Tilbage'}).tap();
+      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
+      await addSheet.getByRole('button', {name: /^Uploadhistorik/}).tap();
+      await addPanel.getByRole('dialog', {name: 'Uploadhistorik'}).getByRole('list', {name: 'Seneste uploads'}).waitFor();
+      await addShoot('opskrift-historik');
+    }
+    if (!ONLY || ONLY.has('opskrifter-tom')) {
+      await recipesPage('?recipes=empty');
+      await addPanel.locator('[data-screen=recipes]').getByRole('button', {name: 'Tilføj opskrift'}).waitFor();
+      await addShoot('opskrifter-tom');
+    }
+    if (!ONLY || ONLY.has('opskrifter-5-kategorier')) {
+      await recipesPage('?recipes=five');
+      await addPanel.locator('[data-screen=recipes]').getByRole('radio', {name: 'Kager'}).waitFor();
+      await addShoot('opskrifter-5-kategorier');
+    }
+    await addContext.close();
+
     // The kit (src/ui, docs/PODVIEW-PARITY.md G1): every piece of the kit gallery at the stage's own size, without
     // safe areas, as it was laid next to the design canvas's boards (the canvas pictures are in
     // tests/browser/ha_panel/reference/). A kit piece that drifts from its baseline fails here.
@@ -733,13 +836,14 @@ async function compare(page, actual, expected) {
 
     // Kit-Kontroller's dialog and the sheet, each open over a fresh gallery (React Aria ignores a press it reads as
     // the opening one while the test's clock stands still, so the overlay is left open rather than closed).
-    for (const [key, name, role] of [['Vis dialog', 'kit-dialog', 'alertdialog'], ['Vis ark', 'kit-sheet', 'dialog']]) {
+    for (const [key, name, role] of [['Vis dialog', 'kit-dialog', 'alertdialog'], ['Vis ark', 'kit-sheet', 'dialog'],
+      ['Vis ark øverst', 'kit-sheet-top', 'dialog']]) {
       if (ONLY && !ONLY.has(name)) continue;
       await page.goto(base + '/ha_panel/host.html?kit=1&safeTop=0px&safeBottom=0px', {waitUntil: 'load'});
       const gallery = await (await page.waitForSelector('iframe')).contentFrame();
       shown = gallery;
       await gallery.waitForFunction(() => document.fonts.status === 'loaded');
-      const open = gallery.getByRole('button', {name: key});
+      const open = gallery.getByRole('button', {name: key, exact: true});
       await open.scrollIntoViewIfNeeded();
       await open.tap();
       await gallery.getByRole(role).first().waitFor();
