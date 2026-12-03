@@ -1,3 +1,7 @@
+## 2.1.113
+
+- PodView, Ro: væggen beder aldrig om et billede med en udløbet adgangssignatur. Efter at iPad'en har sovet, blev billedlisten fra før brugt videre, og Home Assistant afviste billederne og skrev dem i loggen som mislykkede logins fra jeres egen adresse (det kan i værste fald blokere adressen). Nu bruges en adresse kun, mens dens signatur har mindst to timer tilbage, og listen læses igen med det samme, når væggen er tilbage på skærmen efter mere end et kvarter. Integrationen er PodVoice 0.1.99.
+
 ## 2.1.112
 
 - PodView, Ro: når væggen selv går i ro efter timeout, kommer Ro som én rolig crossfade på 1,2 sekunder, kun lysstyrke, ingen glid og intet blink. Billedet er klar, før overgangen starter (højst 3 sekunders venten). Et tryk imens afbryder. Månen og swipe er som før.
