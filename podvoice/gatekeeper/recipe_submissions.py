@@ -140,7 +140,11 @@ _SHARED_URL = re.compile(r"https?://[^\s<>\"'`«»“”]+", re.IGNORECASE)
 
 # The version of podvoice/shortcuts/opskrifter-til-podview.plist. Raise both together
 # when the shortcut changes; older shortcuts are told to fetch the new one in PodView.
-RECIPE_SHORTCUT_VERSION = 2
+RECIPE_SHORTCUT_VERSION = 3
+
+# A rejection the page's own answer caused (it refused, was gone, or wanted a login): the panel's
+# »Prøv igen« may clear it once (clear_rejection). A page that is no recipe stays rejected.
+RETRYABLE_REJECTIONS = frozenset({"blocked", "not_found", "paywall"})
 
 # Fields a share sheet or shortcut may send, in the order they are trusted for a link.
 _SHARED_FIELDS = ("url", "urls", "webpage", "page", "link", "text", "title")
@@ -286,13 +290,24 @@ def _saved(recipe_id: str) -> dict:
     return {"id": recipe_id, "status": "saved", "message": "Gemt"}
 
 
-def _duplicate(recipe_id: str, title: str) -> dict:
+def _duplicate(recipe_id: str, title: str, existing: object = None) -> dict:
+    """existing: the catalog recipe's own source link, so the panel can open it."""
     return {
         "id": recipe_id,
         "status": "duplicate",
         "title": title,
         "message": f"Findes allerede: {title}",
+        **({"existing": existing} if isinstance(existing, str) else {}),
     }
+
+
+def _source_of(recipe: object) -> object:
+    source = recipe.get("source") if isinstance(recipe, dict) else None
+    return source.get("url") if isinstance(source, dict) else None
+
+
+# The interrupted import's closed reason (a failed receipt always names one).
+INTERRUPTED = "interrupted"
 
 
 def _receipt(submission: dict) -> dict:
@@ -302,6 +317,7 @@ def _receipt(submission: dict) -> dict:
             "id": submission["id"],
             "status": "rejected",
             "message": _REJECTION_MESSAGES[rejection["reason"]],
+            "reason": rejection["reason"],
         }
     if (
         submission.get("status") == "importing"
@@ -311,11 +327,15 @@ def _receipt(submission: dict) -> dict:
             "id": submission["id"],
             "status": "failed",
             "message": "Importen blev afbrudt. Del linket igen",
+            "reason": INTERRUPTED,
         }
+    status = submission.get("status", "received")
+    reason = submission.get("reason")
     return {
         "id": submission["id"],
-        "status": submission.get("status", "received"),
+        "status": status,
         "message": submission.get("message", RECEIVED_MESSAGE),
+        **({"reason": reason} if status == "failed" and isinstance(reason, str) else {}),
     }
 
 
@@ -404,6 +424,7 @@ class RecipeSubmissions:
             recipe_id, {"id": recipe_id, "url": url, "receivedAt": now}
         )
         item.pop("rejection", None)
+        item.pop("reason", None)
         item.update(
             status="duplicate",
             message="Findes allerede",
@@ -411,7 +432,7 @@ class RecipeSubmissions:
             duplicateOf=existing,
             updatedAt=now,
         )
-        return _duplicate(existing, title)
+        return _duplicate(existing, title, _source_of(state["recipes"][existing]))
 
     def submit(self, url: object) -> dict:
         url = _source_url(url)
@@ -430,7 +451,8 @@ class RecipeSubmissions:
                         "title": state["recipes"][recipe_id]["title"],
                     }
                     self._write(state)
-                return _duplicate(recipe_id, state["recipes"][recipe_id]["title"])
+                recipe = state["recipes"][recipe_id]
+                return _duplicate(recipe_id, recipe["title"], _source_of(recipe))
             existing = self._match(state, [url])
             if existing is not None:
                 receipt = self._record_duplicate(state, recipe_id, url, existing)
@@ -449,6 +471,28 @@ class RecipeSubmissions:
                 }
                 self._write(state)
             return _receipt(state["submissions"][recipe_id])
+
+    def clear_rejection(self, url: object) -> bool:
+        """The panel's »Prøv igen« on a page that refused, was gone or wanted a login: the stored
+        rejection goes, so the next import_link fetches the page once more. Any other rejection,
+        and a link without one, is left as it is (False)."""
+        recipe_id = _recipe_id(_source_url(url))
+        with self._lock:
+            state = self._read()
+            item = state["submissions"].get(recipe_id)
+            rejection = item.get("rejection") if isinstance(item, dict) else None
+            if (
+                recipe_id in state["recipes"]
+                or not isinstance(rejection, dict)
+                or rejection.get("reason") not in RETRYABLE_REJECTIONS
+            ):
+                return False
+            item.pop("rejection")
+            item.pop("reason", None)
+            item.update(status="received", message=RECEIVED_MESSAGE, updatedAt=_now_ms())
+            self._write(state)
+        recipe_event("submit", "queued", recipe_id=recipe_id)
+        return True
 
     def delete(self, url: object) -> bool:
         """Remove one published recipe (the panel's »Slet opskrift«), named by its source link as the catalog shows it.
@@ -544,6 +588,7 @@ class RecipeSubmissions:
                 item.get("status") == "importing" and _now_ms() - item.get("updatedAt", 0) < 30000
             ):
                 return False
+            item.pop("reason", None)
             item.update(
                 status="importing", message="Henter opskriften fra siden", updatedAt=_now_ms()
             )
@@ -559,6 +604,7 @@ class RecipeSubmissions:
             item.update(
                 status="rejected" if rejected else "failed",
                 message=_REJECTION_MESSAGES[reason],
+                reason=reason,
                 updatedAt=_now_ms(),
             )
             if rejected:
@@ -592,8 +638,16 @@ class RecipeSubmissions:
                         "id": item["id"],
                         "status": "failed",
                         "message": "Importen blev afbrudt. Del linket igen",
+                        "reason": INTERRUPTED,
                     }
-                items.append({**item, **receipt})
+                elif item.get("status") == "duplicate":
+                    existing = _source_of(state["recipes"].get(item.get("duplicateOf")))
+                    if isinstance(existing, str):
+                        receipt = {**receipt, "existing": existing}
+                row = {**item, **receipt}
+                if row.get("status") not in {"rejected", "failed"}:
+                    row.pop("reason", None)
+                items.append(row)
             return sorted(
                 items, key=lambda item: item.get("updatedAt", item["receivedAt"]), reverse=True
             )[:100]
@@ -663,6 +717,7 @@ class RecipeSubmissions:
             }
             item = state["submissions"].get(recipe_id)
             if item:
+                item.pop("reason", None)
                 item.update(
                     status="saved", message="Gemt", title=recipe["title"], updatedAt=_now_ms()
                 )

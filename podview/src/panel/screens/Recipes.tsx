@@ -7,16 +7,18 @@
 //   ingredients as check rows with »N af M fundet frem« (amounts follow the portions, O9) and »Sådan gør du« as
 //   steps marked done by a tap (O3); a step that names a time starts a timer on the PodVoice timer bridge with one
 //   tap and shows it running. Once the hero scrolls away, a sticky line keeps the step and »Nulstil«.
+// - »Tilføj opskrift«: the + key at the toolbar's end (and the empty catalogue's key) opens the sheet (RecipeAdd.tsx);
+//   the catalogue ends with its grid. A recipe just added, here or from an iPhone, carries »Ny« until it is opened.
 // A tap on a step or an ingredient of a recipe not yet started starts it. Another recipe in progress is a fixed line
 // with »Gå til«; this one then only reads until »Start denne i stedet«. Step, ticks and portions survive navigation
 // and reloads (O5); »Afslut opskrift« and »Nulstil opskrift« end the session in the catalogue and on Hjem at once (O7).
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {TRANSITION} from '../../lib/motion/tokens';
-import {deleteRecipe} from '../../lib/ha/recipes';
+import {deleteRecipe, useRecipeUploads} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
@@ -28,14 +30,18 @@ import {useRecipeSession} from '../../screens/recipe/session';
 import {currentScreen, useNav} from '../nav';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {useScreenTitle} from '../titles';
+import {useLink} from '../../lib/ha/transport';
 import {Notice, wishNotice} from '../ui';
 import {
-  Button, Card, CheckRow, cx, CoverFlow, Dialog, PortionStepper, RecipeCard, RecipeHero, RecipeTextKey, ResumeBand,
-  ResumeLine, SectionLabel, SectionTitle, Segment, Sheet, SheetBody, SheetChoice, StepRow, StepTimer, StickyLine,
-  ViewSwitch,
+  Button, Card, CheckRow, cx, CoverFlow, Dialog, NoticeSlot, PortionStepper, RecipeCard, RecipeHero, RecipeTextKey,
+  ResumeBand, ResumeLine, SectionLabel, SectionTitle, Segment, Sheet, SheetBody, SheetChoice, StepRow, StepTimer,
+  StickyLine, ViewSwitch,
 } from '../../ui';
 import type {CoverItem, StepState} from '../../ui';
-import {RecipeUploads} from './RecipeUploads';
+import {RecipeAddSheet} from './RecipeAdd';
+import {
+  clearAddNotice, closeAddSheet, findAdded, isFresh, markOpened, noteJournal, openAddSheet, revealDone, useRecipeAdd,
+} from './recipe-add';
 import {useBridgeTimers} from './Timers';
 import {
   ALL_DONE, EMPTY_TEXT, ERROR_TEXT, LOADING_TEXT, RESET_TEXT, SEGMENT_CATEGORIES, imageOf, lower, standing,
@@ -53,6 +59,7 @@ function useOpenRecipe() {
   const push = useNav(state => state.push);
   const show = useRecipeSession(state => state.show);
   return (recipe: Recipe) => {
+    markOpened(recipe);
     show(recipeId(recipe));
     push('recipe');
   };
@@ -100,6 +107,7 @@ function Categories({recipes}: {recipes: Recipe[]}) {
 
 function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}) {
   const open = useOpenRecipe();
+  const fresh = useRecipeAdd(state => state.fresh);
   const {shown} = useCategories(recipes);
   const rows = catalog(recipes, shown);
   if (!rows.length) return null;
@@ -108,9 +116,10 @@ function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}
       {rows.map((recipe, index) => {
         const current = recipe === active;
         return (
-          <li key={recipeId(recipe)} className="min-w-0">
+          <li key={recipeId(recipe)} className="min-w-0" data-recipe={recipeId(recipe)}>
             <RecipeCard title={recipe.title} meta={factsLine(factsOf(recipe))} image={imageOf(recipe)}
               publisher={recipe.publisher} active={current} eager={index < 10} data-opens="recipe"
+              badge={isFresh(fresh, recipe) ? 'Ny' : undefined}
               data-active={current ? 'true' : undefined} onPress={() => {
                 open(recipe);
               }} />
@@ -124,6 +133,7 @@ function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}
 function Explore({recipes, active, steps}: {recipes: Recipe[]; active: Recipe | null; steps: readonly number[]}) {
   const cover = useRecipeSession(state => state.cover);
   const setCover = useRecipeSession(state => state.setCover);
+  const fresh = useRecipeAdd(state => state.fresh);
   const open = useOpenRecipe();
   // The covers keep their identity between renders: a settle that chooses another cover re-renders none of them.
   const rows = useMemo(() => catalog(recipes, null), [recipes]);
@@ -133,8 +143,8 @@ function Explore({recipes, active, steps}: {recipes: Recipe[]; active: Recipe | 
     kicker: categoriesOf(recipe)[0] ?? '',
     meta: factsLine(factsOf(recipe)),
     image: imageOf(recipe),
-    badge: recipe === active ? `I gang · ${standing(recipe, steps).short}` : null,
-  })), [rows, active, steps]);
+    badge: recipe === active ? `I gang · ${standing(recipe, steps).short}` : isFresh(fresh, recipe) ? 'Ny' : null,
+  })), [rows, active, steps, fresh]);
   return (
     <CoverFlow aria-label="Udforsk opskrifter" items={items} index={Math.max(0, Math.min(rows.length - 1, cover))}
       onIndexChange={setCover} onOpen={item => {
@@ -176,6 +186,39 @@ function CountLayer({reduced, children}: {reduced: boolean; children: ReactNode}
   );
 }
 
+// The journal while Opskrifter is shown (every minute): an iPhone's new recipe reads the catalogue and gets »Ny«; and
+// »Færdig« brings the added recipe into view (»Alle« when the chosen category does not hold it).
+function useAddedRecipes(recipes: Recipe[], shown: string | null) {
+  const client = useQueryClient();
+  const {generation} = useLink();
+  const uploads = useRecipeUploads(generation);
+  const rows = uploads.data?.uploads;
+  useEffect(() => {
+    if (rows) noteJournal(client, rows);
+  }, [rows, client]);
+  const reveal = useRecipeAdd(state => state.reveal);
+  const mode = useRecipeSession(state => state.mode);
+  const setCategory = useRecipeSession(state => state.setCategory);
+  const setCover = useRecipeSession(state => state.setCover);
+  useEffect(() => {
+    const recipe = findAdded(recipes, reveal);
+    if (!recipe) return;
+    if (mode === 'udforsk') {
+      setCover(catalog(recipes, null).indexOf(recipe));
+      revealDone();
+      return;
+    }
+    if (shown !== null && !catalog(recipes, shown).includes(recipe)) {
+      setCategory(null);
+      return;
+    }
+    revealDone();
+    document.querySelector(`#recipes-view [data-recipe="${CSS.escape(recipeId(recipe))}"]`)
+      ?.scrollIntoView({block: 'center', behavior: 'smooth'});
+  }, [recipes, reveal, shown, mode, setCategory, setCover]);
+  return uploads;
+}
+
 export function RecipesScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
   const mode = useRecipeSession(state => state.mode);
@@ -183,6 +226,15 @@ export function RecipesScreen() {
   const open = useOpenRecipe();
   const reduced = useReducedMotion() ?? false;
   const {shown} = useCategories(recipes);
+  const uploads = useAddedRecipes(recipes, shown);
+  const notice = useRecipeAdd(state => state.notice);
+  const added = useRecipeAdd(state => state.recipe);
+  const addKey = (size: 44 | 56) => size === 44 ? (
+    <Button variant="lys" size={44} icon="plus" aria-label="Tilføj opskrift" onPress={openAddSheet}
+      data-opens="recipe-add" />
+  ) : (
+    <Button variant="primaer" size={56} onPress={openAddSheet} data-opens="recipe-add">Tilføj opskrift</Button>
+  );
   const data = read.data;
   const exploring = mode === 'udforsk' && recipes.length > 0;
   const steps = session?.steps ?? NO_STEPS;
@@ -211,10 +263,12 @@ export function RecipesScreen() {
               )}
             </AnimatePresence>
             <ViewSwitch value={exploring ? 'udforsk' : 'katalog'} onChange={setMode} />
+            {addKey(44)}
           </div>
         </div>
       ) : null}
       {exploring ? null : resume('band')}
+      <NoticeSlot compact notice={notice} onClose={clearAddNotice} />
       {data && !data.ok ? (
         <div className="flex items-center gap-4 text-[17px] text-pv-ink-2" role="status">
           <p className="m-0">{ERROR_TEXT}</p>
@@ -225,7 +279,10 @@ export function RecipesScreen() {
       ) : null}
       {!data && read.isPending ? <p className="m-0 text-[17px] text-pv-ink-3" role="status">{LOADING_TEXT}</p> : null}
       {data?.ok && !recipes.length ? (
-        <p className="m-0 max-w-[36ch] text-[17px] leading-normal text-pv-ink-3">{EMPTY_TEXT}</p>
+        <div className="flex flex-col items-start gap-5">
+          <p className="m-0 max-w-[36ch] text-[17px] leading-normal text-pv-ink-3">{EMPTY_TEXT}</p>
+          {addKey(56)}
+        </div>
       ) : null}
       {recipes.length ? (
         // Katalog ↔ Udforsk: a cross-fade in place, never a cut. The view that leaves steps out of the flow (over the
@@ -240,15 +297,16 @@ export function RecipesScreen() {
           </AnimatePresence>
         </div>
       ) : null}
-      <AnimatePresence initial={false}>
-        {exploring ? null : (
-          // The page's last part: it fades in place (nothing under it to move).
-          <motion.div key="uploads" initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
-            <RecipeUploads />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <RecipeAddSheet uploads={uploads.data} onRetryHistory={() => {
+        void uploads.refetch();
+      }} onDone={() => {
+        closeAddSheet();
+        useRecipeAdd.setState({reveal: added});
+      }} onOpen={() => {
+        const recipe = findAdded(recipes, added);
+        closeAddSheet();
+        if (recipe) open(recipe);
+      }} />
     </section>
   );
 }

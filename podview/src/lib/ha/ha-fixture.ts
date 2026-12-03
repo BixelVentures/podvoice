@@ -12,6 +12,7 @@ import {installPhotosFake} from './fixtures/photos';
 import {installWallFake, installWallService} from './fixtures/wall';
 export {addonAnswers} from './fixtures/addon';
 export {fakeFindMusic, fakeSpeakers} from './fixtures/music';
+export {fakeRecipes} from './fixtures/recipes';
 import {installMusicFake} from './fixtures/music';
 import {installRobotVehicleFake} from './fixtures/robot-vehicle';
 export {robotVehicleFake} from './fixtures/robot-vehicle';

@@ -12,7 +12,7 @@ import {Widget} from '../../ui';
 
 export const LOADING_TEXT = 'Henter opskrifter …';
 export const ERROR_TEXT = 'Opskrifterne kunne ikke hentes lige nu. PodVoice svarer ikke; prøv igen om lidt.';
-export const EMPTY_TEXT = 'Ingen opskrifter endnu. Del en opskrift fra iPhone med genvejen »Opskrifter til PodView«.';
+export const EMPTY_TEXT = 'Ingen opskrifter endnu. Tilføj den første med et link.';
 export const RESET_TEXT = 'Afkrydsninger og antal nulstilles.';
 export const ALL_DONE = 'Alle trin er gjort';
 // The categories that stand in the segment beside »Alle«; any others are under »Flere«.

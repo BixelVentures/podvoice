@@ -169,7 +169,18 @@ async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, 
     assert read["shortcut"]["outdated"]["version"] == 1
     [row] = read["uploads"]
     assert row["url"] == "https://example.org/shared" and row["status"] == "failed"
-    assert set(row) <= {"id", "url", "title", "status", "message", "receivedAt", "updatedAt"}
+    assert set(row) <= {
+        "id",
+        "url",
+        "title",
+        "status",
+        "message",
+        "reason",
+        "existing",
+        "receivedAt",
+        "updatedAt",
+    }
+    assert row["reason"] == "unavailable"
     # An updated iPhone clears the notice.
     new = {**old, "X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)}
     await ingress.client.post("/internal/recipes/submissions", headers=new, json=body)
@@ -232,3 +243,54 @@ async def test_a_recipe_delete_is_for_the_integration_only_and_names_one_recipe(
     response = await ingress.client.post("/view/api/recipes/delete", headers=headers, json=body)
     assert response.status == status
     assert not ingress.bridge.recipe_catalog_path.exists()
+
+
+async def test_the_wall_adds_a_link_on_loopback_and_shares_the_phone_journal(ingress, monkeypatch):
+    # Opskrifter → + »Tilføj opskrift«: podvoice.recipe_add relays it on loopback, without the upload code.
+    from gatekeeper import recipe_import
+
+    page = (
+        "<script type='application/ld+json'>"
+        + json.dumps(
+            {
+                "@type": "Recipe",
+                "name": "Kanelsnegle",
+                "recipeIngredient": ["500 g mel"],
+                "recipeInstructions": ["Bag dem."],
+            }
+        )
+        + "</script>"
+    )
+
+    async def source(url):
+        return page, url
+
+    monkeypatch.setattr(recipe_import, "fetch_html", source)
+    url = "/view/api/recipes/add"
+    body = {"url": "https://example.org/kanelsnegle"}
+    # Never through ingress: only the integration adds.
+    assert (await ingress.client.post(url, headers=HEADERS, json=body)).status == 403
+    ingress.peer[0] = "127.0.0.1"
+    assert (await ingress.client.post(url, json=body)).status == 403
+    added = await ingress.client.post(url, headers={"X-PodView-Request": "1"}, json=body)
+    assert added.status == 200 and added.headers["Cache-Control"] == "no-store"
+    receipt = await added.json()
+    assert receipt["status"] == "saved" and receipt["title"] == "Kanelsnegle"
+    # The phone's share of the same page is the same recipe.
+    token = "x" * 32
+    ingress.bridge.recipe_upload_token = token
+    phone = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "3"}
+    shared = await ingress.client.post(
+        "/internal/recipes/submissions", headers=phone, json={"url": body["url"] + "?utm_source=x"}
+    )
+    assert (await shared.json())["message"] == "Findes allerede: Kanelsnegle"
+    again = await (
+        await ingress.client.post(url, headers={"X-PodView-Request": "1"}, json=body)
+    ).json()
+    assert again["status"] == "duplicate" and again["existing"] == body["url"]
+    rows = (await (await ingress.client.get("/view/api/recipe-uploads")).json())["uploads"]
+    assert [row["status"] for row in rows] == ["saved"]
+    bad = await ingress.client.post(
+        url, headers={"X-PodView-Request": "1"}, json={"url": "https://example.org/x", "all": 1}
+    )
+    assert bad.status == 400 and (await bad.json())["error"] == "invalid_recipe_submission"

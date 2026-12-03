@@ -6,8 +6,9 @@ export type {ActionTone} from './ActionTile';
 export {Button, IconButton, TapButton, TapToggle, ToggleButton, button, pressable, toggleButton} from './Button';
 export type {ButtonProps, ToggleButtonProps} from './Button';
 export {Chip, Choices, chip} from './Choices';
-export {IconKey, Segment, segmentSlots, segmentWidth, SectionLabel, SectionTitle, SwitchKey} from './Controls';
-export type {IconKeyProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
+export {IconKey, LinkField, Segment, segmentSlots, segmentWidth, SectionLabel, SectionTitle, SwitchKey}
+  from './Controls';
+export type {IconKeyProps, LinkFieldProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
 export {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial, GlowMaterial, HeroArcs, HeroCar} from './DotMaterial';
 export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow,
   MoreKey, OptionsCard, ProgressCells, SettingRow, StatusHero, Stepper, StickyLine, useEventPages} from './Domain';

@@ -100,6 +100,63 @@ def test_template_is_secret_free_and_matches_server_version():
     assert shown[-1].startswith("PodView svarede ikke")
 
 
+def test_version_3_guards_the_address_and_the_code_before_any_request():
+    """v3: a blank or wrong address and an empty code are told in PodView's words before Get Contents of URL runs
+    (no »gyldig URL-adresse« from iOS); the questions and the no-answer text point to Opskrifter → + → Fra iPhone."""
+    assert RECIPE_SHORTCUT_VERSION == 3
+    template = plistlib.loads(TEMPLATE.read_bytes())
+    actions = template["WFWorkflowActions"]
+    kinds = [a["WFWorkflowActionIdentifier"] for a in actions]
+    request = kinds.index("is.workflow.actions.downloadurl")
+    match = kinds.index("is.workflow.actions.text.match")
+    assert match < request
+    pattern = actions[match]["WFWorkflowActionParameters"]
+    assert pattern["WFMatchTextPattern"] == r"^https?://[^/\s]+/api/podvoice/recipe-submissions$"
+    # The match reads the normalised address (the second replace), the code guard the stripped code (the third).
+    replaces = [
+        a["WFWorkflowActionParameters"]["UUID"]
+        for a in actions
+        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.text.replace"
+    ]
+    assert pattern["text"]["Value"]["attachmentsByRange"]["{0, 1}"]["OutputUUID"] == replaces[1]
+    guards = [
+        (index, a["WFWorkflowActionParameters"])
+        for index, a in enumerate(actions)
+        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.conditional"
+        and a["WFWorkflowActionParameters"].get("WFCondition") == 101
+    ]
+    assert [index < request for index, _ in guards] == [True, True]
+    watched = [g["WFInput"]["Variable"]["Value"]["OutputUUID"] for _, g in guards]
+    assert watched == [pattern["UUID"], replaces[2]]
+    shown = [
+        (index, a["WFWorkflowActionParameters"]["Text"]["Value"]["string"])
+        for index, a in enumerate(actions)
+        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.showresult"
+    ]
+    assert [text for index, text in shown if index < request] == [
+        "PodView-adressen mangler eller er forkert. Slet genvejen, og sæt den op igen fra PodView.",
+        "Uploadkoden mangler. Slet genvejen, og sæt den op igen fra PodView.",
+    ]
+    # Each guard stops the shortcut after its message.
+    for index, _ in guards:
+        assert kinds[index + 2] == "is.workflow.actions.exit"
+    assert (
+        shown[-1][1]
+        == "PodView svarede ikke. Tjek adressen i PodView: Opskrifter \u2192 + \u2192 Fra iPhone"
+    )
+    assert [q["Text"] for q in template["WFWorkflowImportQuestions"]] == [
+        "PodView-adresse: skriv adressen fra PodView under Opskrifter \u2192 + \u2192 Fra iPhone",
+        "Uploadkode: skriv koden fra samme sted",
+    ]
+    # Every If has its End If.
+    groups = {}
+    for a in actions:
+        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.conditional":
+            p = a["WFWorkflowActionParameters"]
+            groups.setdefault(p["GroupingIdentifier"], []).append(p["WFControlFlowMode"])
+    assert all(modes[0] == 0 and modes[-1] == 2 for modes in groups.values())
+
+
 def _output_uuids(value):
     if isinstance(value, dict):
         if "OutputUUID" in value:

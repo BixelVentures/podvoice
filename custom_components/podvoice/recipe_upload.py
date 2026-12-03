@@ -15,7 +15,9 @@ _ADDON = "http://127.0.0.1:8098/internal/recipes"
 _MAX_BODY = 65536
 _MAX_RECEIPT = 4096
 _NO_STORE = {"Cache-Control": "no-store"}
-_WRONG_CODE = "Forkert upload-kode \u2013 åbn PodView \u2192 Opskrifter \u2192 Tilføj opskrift-genvej til iPhone"
+# HA's own refusal before the add-on is asked: no code, or one with characters a code never has (the add-on's 403
+# says »Forkert uploadkode« for a code that is not this PodVoice's).
+_WRONG_CODE = "Uploadkoden mangler eller har forkerte tegn. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
 _UNAVAILABLE = "PodVoice svarer ikke lige nu \u2013 prøv igen om et minut"
 
 

@@ -1,3 +1,11 @@
+## 2.1.110
+
+- PodView, Opskrifter: »+« yderst i værktøjsrækken åbner »Tilføj opskrift«. Sæt et link ind fra Safari, og arket siger, hvad der sker: »Henter opskriften …«, »Gemt: ‹titel›« med »Åbn opskrift«, »Findes allerede« eller den præcise grund til en afvisning. »Prøv igen«, når siden ikke svarede, afviste eller krævede login. En ny opskrift får mærket »Ny« på kortet og ses med det samme.
+- PodView, Opskrifter: bunden er ryddet. Uploadhistorik og iPhone-opsætningen ligger nu i arket under »Fra iPhone« og »Uploadhistorik«. Fra iPhone: Del → Home Assistant står først; »Brug genvej i stedet« viser en QR-kode til genvejen, adressen og uploadkoden (kun for administratorer).
+- Opskrifter fra telefonen (Del eller genvej) dukker op på væggen med »Ny« inden for et minut.
+- Genvejen version 3: siger, hvis adressen eller koden mangler, i stedet for iPhonens »Angiv en gyldig URL-adresse«, og skelner mellem »Forkert uploadkode« og en kode med forkerte tegn. Hent den nye genvej under Opskrifter → + → Fra iPhone.
+- Ny tjeneste podvoice.recipe_add (samme vej som telefonen). Integrationen er PodVoice 0.1.96.
+
 ## 2.1.109
 
 - PodView, Tesla: Klima viser kun temperatur, sæder og afrimning, mens bilen melder klimaet tændt. Før stod de fremme, når Home Assistant ikke kendte klimaet (bilen sov efter en genstart). »Ikke meldt« hedder nu »Sidst tændt«.
