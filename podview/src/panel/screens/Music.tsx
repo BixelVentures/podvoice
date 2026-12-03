@@ -10,7 +10,7 @@
 // A tap on an item (Find musik, the idle player's rows, the queue) shows it in the player at once with a loading mark,
 // as the old wall page did (live-music-selection-view.js pendingPlayer): its cover, title and artist, until the
 // speaker plays it (then the speaker's own state, the same cover), or until it fails (the previous state again, the
-// notice »Kunne ikke starte på …«, and the next start goes to the screen's room's speaker).
+// notice »Kunne ikke starte på …«; the player stays on the speaker it shows, and the next start goes there too).
 import {useEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
@@ -21,8 +21,7 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, chooseDestination, isActive, ownMusicOf, handoverCover, SELECTED_IDLE_MS, START_KEY, startMusic,
-  useSpeakers}
+import {accountOf, chooseDestination, isActive, handoverCover, SELECTED_IDLE_MS, START_KEY, startMusic, useSpeakers}
   from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
@@ -85,7 +84,8 @@ export function useRoomPlayer() {
   const chosen = usePlayerChoice(state => (room ? state.byRoom[room.id] : undefined));
   const own = chosen && players.includes(chosen) ? chosen : (roomPlayer(states)?.entity_id ?? players[0] ?? null);
   // The speaker chosen in »Afspil på« is the player's speaker until another is chosen or it has been quiet for
-  // SELECTED_IDLE_MS (podconnect.ts); else the wall's own room's speaker.
+  // SELECTED_IDLE_MS (podconnect.ts); else the wall's own room's speaker. Only a tap in »Afspil på« changes it: what
+  // another speaker reports never does (owner, 3 Dec: »Det medieplayeren viser, er sandheden«).
   const selected = useSpeakers(state => state.nextDestination);
   const current = selected ?? own;
   return {room, players, states, current, own};
@@ -98,12 +98,10 @@ export function QueuePrefetch() {
   return null;
 }
 
-// Where a start goes: the speaker chosen in »Afspil på« this session, else the screen's room's speaker (the one the
-// player shows). Find musik, its activity results and the idle player's rows all start there.
+// Where a start goes: the speaker the player shows (the one chosen in »Afspil på«, else the screen's room's speaker).
+// Find musik, its activity results and the idle player's rows all start there.
 export function useStartDestination(): string | null {
-  const {current} = useRoomPlayer();
-  const next = useSpeakers(state => state.nextDestination);
-  return next ?? current;
+  return useRoomPlayer().current;
 }
 
 // The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
@@ -231,26 +229,11 @@ function useCoverTone(url: string | null) {
   return tone?.url === url ? tone.hex : null;
 }
 
-// Your own music playing in another room (the family's account, not radio): Player-AndetSted / Player-Optaget.
-// The family's music playing on another speaker. Only while it plays: a pause there is never offered here, so the
-// wall's play key can never resume music in another room (function review 30 Nov §3.2; Frida's room at night).
-function useOwnMusicElsewhere(here: string | null): HassEntityState | null {
-  const {rooms} = useRoom();
-  const ids = rooms.flatMap(item => item.players).filter(id => id !== here);
-  const states = useEntities(ids);
-  const own = ownMusicOf(states);
-  return own?.state === 'playing' ? own : null;
-}
-
-// The speaker the player shows: the room's own, or (while nothing plays here) the speaker the family's music plays
-// on. Its queue is the one Afspiller shows and the page keeps warm.
+// The speaker the player shows (useRoomPlayer's current): its queue is the one Afspiller shows and the page keeps
+// warm. Music on another speaker is never shown in its place (owner, 3 Dec: the player shows the chosen speaker).
 function useShownSpeaker(): {id: string | null; name: string} {
-  const {room, current} = useRoomPlayer();
-  const here = useEntity(current);
-  const elsewhere = useOwnMusicElsewhere(current);
-  const id = !isActive(here) && elsewhere ? elsewhere.entity_id : current;
-  const name = useRoomName(id);
-  return {id, name: id === current ? room?.name ?? '' : name};
+  const {current} = useRoomPlayer();
+  return {id: current, name: useRoomName(current)};
 }
 
 function useRoomName(entityId: string | null): string {
@@ -357,20 +340,16 @@ function radioPlaysHere(now: RadioNow, entityId: string): boolean {
 // - mine: the room's speaker plays the family's music (or is paused there);
 // - radio: it plays a station;
 // - other: another Spotify login plays here (shown, never controlled; Player-AndenKonto);
-// - nothing plays here while the family's music plays on another speaker (chosen in »Afspil på«): the player simply
-//   shows that speaker's playback, its controls and its name on the room key. Music moves between speakers only
-//   through »Afspil på« (lead decision 30 Nov: no »Flyt til <rum>« in the player);
 // - idle and offline.
+// The player shows one speaker: the one chosen in »Afspil på«, else the wall's room's (useRoomPlayer). Music on
+// another speaker is not shown here and never changes the speaker (owner, 3 Dec: »Den højtaler, der er valgt, er der
+// musikken kommer«); a start always goes to the speaker shown. Music moves between speakers only through »Afspil på«.
 export function RoomPlayer() {
   const {room, current} = useRoomPlayer();
   const roomsKnown = useSpeakerRoomsKnown();
   const [open, setOpen] = useState(false);
   const push = useNav(state => state.push);
   const here = useControls(current);
-  const elsewhereEntity = useOwnMusicElsewhere(current);
-  const elsewhereId = elsewhereEntity?.entity_id ?? null;
-  const away = useControls(elsewhereId);
-  const elsewhereRoom = useRoomName(elsewhereId);
   const next = useSpeakers(state => state.nextDestination);
   // A tap's item on its way (shown at once), and a start that failed (its notice).
   const pendingStart = useSpeakers(state => state.pending);
@@ -384,7 +363,6 @@ export function RoomPlayer() {
   const {entity, model, lastKnown} = here;
   // The tapped cover stays through the hand-over (the same art, no second picture fading in).
   const cover = handoverCover(handover, entity, model?.artwork ?? null);
-  const awayCover = handoverCover(handover, elsewhereEntity, away.model?.artwork ?? null);
   // The radio as Speakers reports it (radio-now.ts): the station's name and logo, starting or live, and its stop.
   const radioNow = useRadioNow();
   // Radio plays here (the speaker says so), or a start is on its way to this speaker. After a stop the station that
@@ -396,18 +374,13 @@ export function RoomPlayer() {
   // One rule for every source (owner, 2 Dec): the light behind the player is the colour of the artwork it shows (the
   // tapped item's cover, the track's cover, the station's logo); a source without artwork has the kit's neutral.
   const artwork = pendingStart ? pendingStart.artwork : radio ? radioNow.station?.logo ?? null
-    : model?.title ? cover : awayCover;
+    : model?.title ? cover : null;
   const coverTone = useCoverTone(artwork);
   const tone = artwork ? coverTone : NEUTRAL_TONE;
   // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
   const here_ = next ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
-  // The family's music playing on another speaker, shown because nothing plays here, becomes the player's speaker: a
-  // pause there keeps it for the 10 minutes like any chosen speaker (owner, 30 Nov: a pause reset the player at once).
-  useEffect(() => {
-    if (roomsKnown && current && !next && elsewhereId && !isActive(here.entity)) chooseDestination(elsewhereId);
-  }, [roomsKnown, current, next, elsewhereId, here.entity]);
   // A chosen speaker that has been quiet (nothing playing) for SELECTED_IDLE_MS gives the player back to the wall's
   // own room (owner rule 6, 13 Nov: a paused or stopped source keeps the player for 10 min).
   const selectedPlaying = next ? here.entity?.state === 'playing' || here.entity?.state === 'buffering' : true;
@@ -496,30 +469,6 @@ export function RoomPlayer() {
   // Never »Sidst kendt« (G7 ruling): the speaker's last report stays shown and the line says what is true now.
   const status = lastKnown ? 'Ikke tilgængelig lige nu' : other ? OTHER_ACCOUNT
     : STATE_LABEL[model.state];
-  // The family's music plays on another speaker and nothing plays here: that speaker's playback, as it plays.
-  if (idleHere && !radio && elsewhereId && away.model) {
-    const awayLive = !away.lastKnown && away.model.available;
-    return (
-      <>
-        <ShownPlayer
-          mode="mine"
-          picker={{...picker, label: elsewhereRoom, 'aria-label': `Højttaler: ${elsewhereRoom} · Vælg højttaler`}}
-          aria-label={`${away.model.name}: ${STATE_LABEL[away.model.state]}`}
-          data-player-state={away.model.state}
-          title={away.model.title}
-          artist={away.model.artist}
-          cover={awayCover}
-          tone={tone}
-          {...transportProps(elsewhereId, away, awayLive)}
-          onCover={() => {
-            push('music');
-          }}
-          {...failed}
-        />
-        {sheet}
-      </>
-    );
-  }
   const mode = other ? 'other' : radio ? 'radio' : !model.title ? 'idle' : 'mine';
   const station = radioNow.station;
   const destination = radioNow.destination;
@@ -557,7 +506,7 @@ export function RoomPlayer() {
   };
   return (
     <>
-      <ShownPlayer {...shown} {...dom} entityId={current} destination={next ?? current} />
+      <ShownPlayer {...shown} {...dom} entityId={current} destination={current} />
       {sheet}
     </>
   );

@@ -1,3 +1,7 @@
+## 2.1.111
+
+- PodView, musik: højttaleren, afspilleren viser, er den eneste, musikken sendes til. Før kunne afspilleren skifte til et andet rum af sig selv, når der kort spillede noget dér (et rum, der sidst var brugt, kunne melde »spiller« i et par sekunder), og det næste tryk sendte så musikken til det rum. Nu skifter højttaleren kun, når I vælger en anden under »Afspil på«. Musik, der spiller på en højttaler, ingen har valgt på væggen, vises ikke længere i afspilleren. Integrationen er PodVoice 0.1.97.
+
 ## 2.1.110
 
 - PodView, Opskrifter: »+« yderst i værktøjsrækken åbner »Tilføj opskrift«. Sæt et link ind fra Safari, og arket siger, hvad der sker: »Henter opskriften …«, »Gemt: ‹titel›« med »Åbn opskrift«, »Findes allerede« eller den præcise grund til en afvisning. »Prøv igen«, når siden ikke svarede, afviste eller krævede login. En ny opskrift får mærket »Ny« på kortet og ses med det samme.

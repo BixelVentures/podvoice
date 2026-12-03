@@ -10,8 +10,8 @@ import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
-import {consumeDestination, SELECTED_IDLE_MS, ownMusic, ownMusicOf, QUEUED_MS, resetSpeakers, speakerPicker, START_KEY,
-  QUEUE_REFRESH_MS, startMusic, useSpeakers} from '../../lib/ha/podconnect';
+import {consumeDestination, SELECTED_IDLE_MS, SELECTED_KEY, ownMusic, QUEUED_MS, resetSpeakers, speakerPicker,
+  START_KEY, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
@@ -358,10 +358,10 @@ describe('Musik on the HA panel', () => {
     expect(aside.getByRole('button', {name: 'Slå lyd til'})).toBeTruthy();
   });
 
-  // Lead decision 30 Nov: the family chose another speaker in »Afspil på«: the player shows that speaker's playback
-  // like the normal playing state (its name on the room key, its controls), with no »Flyt til <rum>« and no
-  // »playing elsewhere« chrome. Music moves between speakers only through »Afspil på«.
-  it('your music on another speaker: the player shows its playback and controls, and no move key', async () => {
+  // Owner, 3 Dec: »Det medieplayeren viser, er sandheden … Den højtaler, der er valgt, er der musikken kommer«. Music
+  // on a speaker nobody chose in »Afspil på« is not shown, never changes the player's speaker, and its controls are not
+  // offered: the player stays the wall's room's, and a start from it goes there.
+  it('your music on a speaker nobody chose: the player stays on the wall’s room and never controls it', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
@@ -370,16 +370,15 @@ describe('Musik on the HA panel', () => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
-    const article = await screen.findByRole('article', {name: 'Stue: Spiller'});
-    const player = within(article);
-    expect(article.getAttribute('data-player-state')).toBe('playing');
-    expect(player.getByRole<HTMLButtonElement>('button', {name: 'Højttaler: Stue · Vælg højttaler'}).disabled)
-      .toBe(false);
-    expect(player.getByText('Holocene')).toBeTruthy();
-    expect(player.queryByRole('button', {name: /^Flyt/})).toBeNull();
-    expect(article.textContent).not.toMatch(/Flyt|spiller i/i);
-    await user.click(player.getByRole('button', {name: 'Pause'}));
-    expect(called('media_pause').map(call => call.entityId)).toEqual(['media_player.stue']);
+    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    await waitFor(() => {
+      expect(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+      expect(aside.queryByText('Holocene', {ignore: '[aria-hidden="true"] *'})).toBeNull();
+    });
+    expect(aside.queryByRole('button', {name: 'Pause'})).toBeNull();
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    await user.click(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
+    expect(called('media_pause')).toHaveLength(0);
     expect(called('music_move')).toHaveLength(0);
   });
 
@@ -405,7 +404,7 @@ describe('Musik on the HA panel', () => {
   });
 
   // Owner, 30 Nov: »tapping the media player doesn't show the queue«. A tap on the card that is not one of its
-  // controls opens Afspiller in every state: playing, paused, a start on its way, idle and another speaker's music.
+  // controls opens Afspiller in every state: playing, paused and a start on its way.
   it('a tap on the player card opens Afspiller in every state; its controls never do', async () => {
     const user = userEvent.setup();
     mount();
@@ -443,9 +442,7 @@ describe('Musik on the HA panel', () => {
       useSpeakers.setState({pending: null});
     });
     await openFrom(() => {
-      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
-        media_content_id: undefined});
-      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+      fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
         media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
     });
     // A control on the card stays a control: the play key pauses and opens nothing.
@@ -796,6 +793,22 @@ describe('the speaker picker’s lifecycle', () => {
     commands.store.setState({wishes: {}});
   });
 
+  // Green, 3 Dec: the wall page restarted at 13:06 with Frida's room last played at 10:03. A choice older than the
+  // 10-minute rule is not restored: the page starts on the wall's room, shown and targeted alike.
+  it('after a reload only a choice younger than 10 min is restored; an older one is gone', () => {
+    const now = Date.now();
+    try {
+      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.frida', at: now - 3 * 60 * 60_000}));
+      expect(storedSelection()).toBeNull();
+      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.frida', at: now - 60_000}));
+      expect(storedSelection()).toBe('media_player.frida');
+      localStorage.setItem(SELECTED_KEY, '{"to": 7}');
+      expect(storedSelection()).toBeNull();
+    } finally {
+      localStorage.removeItem(SELECTED_KEY);
+    }
+  });
+
   it('a tap during a start is queued and made once when the start settled; dropped after 30 s', () => {
     const moves: string[][] = [];
     const picker = speakerPicker(commands, {
@@ -1027,15 +1040,11 @@ describe('G7: music entries and routes', () => {
   const state = (value: string, attributes: Record<string, unknown> = {}) =>
     ({entity_id: 'media_player.x', state: value, attributes, last_changed: '', last_updated: ''});
 
-  it('own music needs a track, and playing wins over an older pause', () => {
+  it('own music needs a track, and radio is not own music', () => {
     expect(ownMusic(state('paused'))).toBe(false);
     expect(ownMusic(state('paused', {media_title: 'Holocene'}))).toBe(true);
     expect(ownMusic(state('playing', {media_content_id: 'spotify:track:x'}))).toBe(true);
     expect(ownMusic(state('playing', {media_title: 'P3', podconnect_source: 'radio'}))).toBe(false);
-    const paused = state('paused', {media_title: 'Old'});
-    const playing = {...state('playing', {media_title: 'New'}), entity_id: 'media_player.y'};
-    expect(ownMusicOf([paused, playing])?.entity_id).toBe('media_player.y');
-    expect(ownMusicOf([state('paused'), null])).toBeNull();
   });
 
   it('a speaker paused elsewhere with no track is not »away«; »Vælg musik« on Hjem opens Find musik', async () => {
@@ -1813,5 +1822,88 @@ describe('starts that wait, confirm or fail', () => {
     });
     expect(player().getByRole('article', {name: 'Køkkenalrum: Spiller'}).textContent).toContain('Holocene');
     expect(useSpeakers.getState().pending).toBeNull();
+  });
+
+  // Green, 3 Dec 13:06 (the owner): right after the wall page restarted, Olivia Dean was tapped with the player on
+  // Køkkenalrum. PodConnect reported Frida's HomePod as playing it for 3 s before Køkkenalrum (the engine's route was
+  // still Frida's); the player adopted Frida's room as its speaker, and the next tap (13:07:53) started the song in
+  // Frida's room. The player's speaker changes only by a tap in »Afspil på«, so every start goes where it shows.
+  it('after a restart on Køkkenalrum, a start goes to Køkkenalrum only, whatever another room reports meanwhile',
+    async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    await waitFor(() => {
+      expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    });
+    const find = await openFind();
+    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (!card) throw new Error('no card');
+    await user.click(card);
+    const [first] = called('play_media');
+    expect(first?.entityId).toBe('media_player.kokkenalrum');
+    const uri = first?.data.media_content_id as string;
+    // The other room reports the started song for a moment, the wall's room does not play yet.
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Man I Need', media_artist: 'Olivia Dean',
+        media_content_id: uri, podconnect_source: 'spotify', podconnect_account: 'own'});
+    });
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    // Then the wall's room plays it and the other room is idle again; the owner pauses it.
+    act(() => {
+      fake.patch('media_player.stue', 'idle', {media_title: undefined, media_artist: undefined,
+        media_content_id: undefined});
+      fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Man I Need', media_artist: 'Olivia Dean',
+        media_content_id: uri, podconnect_source: 'spotify', podconnect_account: 'own'});
+    });
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'paused', {});
+    });
+    await waitFor(() => {
+      expect(useSpeakers.getState().pending).toBeNull();
+      expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    });
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    // The next tap goes where the player shows: Køkkenalrum, never the room that reported for a moment.
+    const [again] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (again) await user.click(again);
+    expect(called('play_media').map(call => call.entityId))
+      .toEqual(['media_player.kokkenalrum', 'media_player.kokkenalrum']);
+  });
+
+  it('a speaker chosen in »Afspil på« is the one the player shows, and the start goes there', async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    const {sheet, speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
+    await waitFor(() => {
+      expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    const find = await openFind();
+    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (card) await user.click(card);
+    expect(called('play_media').map(call => call.entityId)).toEqual(['media_player.stue']);
+  });
+
+  it('a failed start never moves the player’s speaker: it stays, and the next tap goes there again', async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    fakeSpeakers.failStart.add('media_player.kokkenalrum');
+    const find = await openFind();
+    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (card) await user.click(card);
+    await waitFor(() => {
+      expect(player().getByText(/^Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
+    });
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    fakeSpeakers.failStart.clear();
+    const [again] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (again) await user.click(again);
+    expect(called('play_media').map(call => call.entityId))
+      .toEqual(['media_player.kokkenalrum', 'media_player.kokkenalrum']);
   });
 });
