@@ -85,15 +85,9 @@ async function robotSteps(page, {sleep, assert}) {
   await robot.getByText('Basen · tømmer støvbeholderen').waitFor();
   await robot.getByRole('button', {name: 'Stop tømning'}).waitFor();
 
-  // Forstyr ikke (Mere → Indstillinger): HA's switch in a sheet, sent once from the value shown.
-  await robot.getByRole('button', {name: 'Forstyr ikke · 22.00–08.00'}).tap();
-  const sheet = panel.getByRole('dialog', {name: 'Forstyr ikke'});
-  // A finger taps the key: the label around the switch's (visually hidden) checkbox.
-  await sheet.getByRole('switch', {name: 'Slå Forstyr ikke fra'}).locator('xpath=ancestor::label[1]').tap();
-  await page.waitForFunction(() => window.fakeHass.hass.states['switch.qrevo_forstyr_ikke'].state === 'off');
-  assert.deepEqual((await calls(page, 'robot_dnd')).map(call => call.enabled), [false]);
-  await sheet.getByRole('button', {name: 'Luk'}).tap();
-  await sheet.waitFor({state: 'detached'});
+  // Forstyr ikke is not PodView's (6 Dec 2026): Mere never offers it.
+  assert.equal(await robot.getByText(/Forstyr ikke/).count(), 0);
+  await more.tap();
   await sleep(200);
   await noModal(page, assert);
 }

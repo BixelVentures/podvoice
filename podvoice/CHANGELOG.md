@@ -1,3 +1,8 @@
+## 2.1.116
+
+- Væggens lysstyrke: Home Assistant sender kun lysstyrken til iPad'en, mens PodView er åben på den. Før blev den også sendt ved hver genstart af Home Assistant, ved Natskærmens skift og ved nye forsøg, mens appen var lukket eller lå i baggrunden. Så kom den frem som Apple-push, og de landede alle på én gang, når iPad'en blev åbnet (»push/lysstyrke-panik«). Når panelet vises igen, beder det selv om den rigtige lysstyrke.
+- PodView, Robotstøvsuger: »Indstillinger« med robottens Forstyr ikke er fjernet fra »Mere«. Den hører til i robottens egen app. Integrationen er PodVoice 0.1.102.
+
 ## 2.1.115
 
 - PodView, Robotstøvsuger: »Type« (Støvsug og vask, Støvsug, Vask) er nu tre store fliser med ikon i fuld bredde over de øvrige rengøringsvalg, fordi typen bestemmer, hvilke valg der står under den.

@@ -58,6 +58,13 @@ FOLLOW = timedelta(minutes=2)
 RESENDS = 2
 TOLERANCE = 2
 SYNC_GAP = timedelta(seconds=60)
+# The wall counts as live while its panel's heartbeat (every minute while shown) is this young. Only a live wall is
+# sent a level: the Companion app takes it at once over its open connection. A wall that is closed or in the
+# background would get it as an Apple push instead, and those pile up and all land at once when the app opens
+# (6 Dec 2026: »push/lysstyrke panik«). The panel asks for a sync itself when it is shown again.
+LIVE = timedelta(seconds=150)
+# panel_ws.PanelHealth's place in hass.data (read here, so this module needs no websocket imports).
+HEALTH_KEY = "podvoice_panel_health"
 SEND_TIMEOUT_S = 20.0
 _KIOSK = re.compile(r"^sensor\.([a-z0-9_]+)_kiosk_brightness$")
 _TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
@@ -263,6 +270,11 @@ class WallScreen:
             return False
         return True
 
+    def wall_live(self) -> bool:
+        """Whether the wall's panel is shown now (its heartbeat is recent)."""
+        last = getattr(self.hass.data.get(HEALTH_KEY), "last_heartbeat", None)
+        return isinstance(last, datetime) and dt_util.utcnow() - last < LIVE
+
     def _reading(self) -> int | None:
         if not self.wall:
             return None
@@ -308,13 +320,17 @@ class WallScreen:
             sent["confirmed"] = True
         return not sent["confirmed"] and sent["tries"] <= RESENDS and since >= FOLLOW
 
-    async def async_reconcile(self, _now: Any = None, *, sync: bool = False) -> None:
+    async def async_reconcile(
+        self, _now: Any = None, *, sync: bool = False, shown: bool = False
+    ) -> None:
         """The one rule: send the wanted level when it differs from the last one sent, on a sync, or when the iPad's
-        sensor has not followed the last send in time (bounded by RESENDS)."""
+        sensor has not followed the last send in time (bounded by RESENDS). Only to a live wall: ``shown`` when the
+        panel itself asked (it is on screen), else its heartbeat must be recent; a level not sent now is sent on the
+        panel's next sync."""
         async with self._lock:
             self._turn()
             level = self.wanted()
-            if level is not None and self.kiosk():
+            if level is not None and self.kiosk() and (shown or self.wall_live()):
                 now = self._now()
                 if self._need(level, now, sync) and await self._send(level):
                     self.note_sent(level, now)
@@ -372,7 +388,8 @@ class WallScreen:
         await self._async_save()
         if hours:
             self.schedule()
-        await self.async_reconcile(sync=data.get("sync") is True)
+        # The call comes from the panel on screen (the slider, or its sync when shown, reconnected or Ro's night).
+        await self.async_reconcile(sync=data.get("sync") is True, shown=True)
 
     def remember_day_level(self, level: int) -> None:
         """The slider's level (the panel has sent it): the day level by day, the night's own level while dimmed."""

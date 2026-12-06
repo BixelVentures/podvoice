@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, render, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -62,8 +62,7 @@ describe('Robot: the dock’s actions (Basen)', () => {
     mount();
     await openMore();
     expect(await within(drawer()).findByText('Basen')).toBeTruthy();
-    expect(groupLabels()).toEqual(['Vælg seneste tur', 'Tøm støvbeholder', 'Vask moppe', 'Tør moppe',
-      'Forstyr ikke · 22.00–08.00']);
+    expect(groupLabels()).toEqual(['Vælg seneste tur', 'Tøm støvbeholder', 'Vask moppe', 'Tør moppe']);
     expect(calls('robot_dock')).toEqual([]);
   });
 
@@ -141,62 +140,19 @@ describe('Robot: the dock’s actions (Basen)', () => {
   });
 });
 
-describe('Robot: Forstyr ikke', () => {
+describe('Robot: Forstyr ikke is not PodView’s', () => {
   beforeEach(() => {
     resetNav();
     commands.store.setState({wishes: {}});
   });
 
-  async function openDnd() {
-    const user = await openMore();
-    await user.click(await within(drawer()).findByRole('button', {name: 'Forstyr ikke · 22.00–08.00'}));
-    return {user, sheet: await screen.findByRole('dialog', {name: 'Forstyr ikke'})};
-  }
-
-  it('the sheet shows HA’s switch and times; the switch is sent once from the value seen', async () => {
+  it('Mere offers no Forstyr ikke or Indstillinger, even where HA has the robot’s DND switch', async () => {
     mount();
-    const {user, sheet} = await openDnd();
-    const power = within(sheet).getByRole('switch', {name: 'Slå Forstyr ikke fra'});
-    expect((power as HTMLInputElement).checked).toBe(true);
-    expect(within(sheet).getByText('22.00')).toBeTruthy();
-    expect(within(sheet).getByText('08.00')).toBeTruthy();
-    await user.click(power);
-    expect(calls('robot_dnd')).toHaveLength(1);
-    expect(calls('robot_dnd')[0]?.data).toEqual({entity_id: 'vacuum.qrevo', enabled: false, expected_enabled: true});
-    expect(await within(sheet).findByText('Fra', {selector: '[aria-live]'})).toBeTruthy();
-    await waitFor(() => {
-      expect(fake.hass.states['switch.qrevo_forstyr_ikke']?.state).toBe('off');
-    });
-  });
-
-  it('the window is stepped in half hours and saved once, start and end together', async () => {
-    mount();
-    const {user, sheet} = await openDnd();
-    const save = within(sheet).getByRole('button', {name: 'Gem tidsrum'});
-    expect(save.hasAttribute('disabled')).toBe(true);
-    await user.click(within(sheet).getByRole('button', {name: 'Fra en halv time senere'}));
-    await user.click(within(sheet).getByRole('button', {name: 'Til en halv time tidligere'}));
-    expect(calls('robot_dnd')).toEqual([]);
-    expect(within(sheet).getByText('22.30')).toBeTruthy();
-    expect(within(sheet).getByText('07.30')).toBeTruthy();
-    await user.click(save);
-    expect(calls('robot_dnd')).toHaveLength(1);
-    expect(calls('robot_dnd')[0]?.data).toEqual({entity_id: 'vacuum.qrevo', start: '22:30', expected_start: '22:00',
-      end: '07:30', expected_end: '08:00'});
-    await waitFor(() => {
-      expect(fake.hass.states['time.qrevo_dnd_end']?.state).toBe('07:30:00');
-    });
-    expect(within(sheet).getByText('22.30')).toBeTruthy();
-    expect(commands.store.getState().wishes['vacuum.qrevo:dnd:window']).toBeUndefined();
-  });
-
-  it('without HA’s DND switch Mere offers no Forstyr ikke', async () => {
-    mount(hass => {
-      robotVehicleFake(hass).dnd = false;
-    });
     await openMore();
     await within(drawer()).findByText('Basen');
     expect(within(drawer()).queryByText('Indstillinger')).toBeNull();
+    expect(within(drawer()).queryByText(/Forstyr ikke/)).toBeNull();
+    expect(calls('robot_dnd')).toEqual([]);
   });
 });
 

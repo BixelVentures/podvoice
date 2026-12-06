@@ -5,8 +5,8 @@
 // admits) and »Mere ▾«, whose fold holds what else is possible right now (Kør til basen, Afslut rengøring). When the
 // hero scrolls away, a sticky line under the topbar repeats the state and both keys. The transport is what HA's state
 // and feature bits admit, as the add-on's direct transport offered it: Pause/Fortsæt at once, Kør til basen and
-// Afslut rengøring after the kit's confirmation. »Mere« also holds the dock's own actions and Forstyr ikke
-// (robot-base.tsx). A tap is shown at once, sent once, and the vacuum's next state is its
+// Afslut rengøring after the kit's confirmation. »Mere« also holds the dock's own actions (robot-base.tsx); the
+// robot's Forstyr ikke is not PodView's (6 Dec 2026: the owner keeps it in the robot's own app). A tap is shown at once, sent once, and the vacuum's next state is its
 // proof; nothing is locked or resent. Rooms, settings, events and care are robot-cleaning.tsx.
 
 import {useState} from 'react';
@@ -38,7 +38,7 @@ import {
   TripRoomsSection, UNKNOWN_START, useCleaning, useDraft,
 } from './robot-cleaning';
 import type {CleaningView} from './robot-cleaning';
-import {DndSheet, dndLabel, useDnd, useDockGroup} from './robot-base';
+import {useDockGroup} from './robot-base';
 import {STATUS, pending, robotDevice, robotLook, useRobot, useRobotChoice} from './robot-tile';
 import type {RobotLook} from './robot-tile';
 export * from './robot-tile';
@@ -144,13 +144,11 @@ function RobotView({row, vacuum, robots, link}: {
   const [asking, setAsking] = useState<'return' | 'stop' | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dndOpen, setDndOpen] = useState(false);
   const closeMenus = () => {
     setMoreOpen(false);
     setMenuOpen(false);
   };
   const dockGroup = useDockGroup(row, vacuum, connected, closeMenus);
-  const dnd = useDnd(row);
   const follow = useStickyFollow();
   const shown = useShown();
   const {heroRef, past, main} = useStickyHero(() => {
@@ -203,16 +201,8 @@ function RobotView({row, vacuum, robots, link}: {
       },
     }))]});
   }
-  // »Basen« (the dock's actions, where HA has them) and »Indstillinger« (the robot's own Forstyr ikke, in a sheet).
+  // »Basen«: the dock's actions, where HA has them.
   if (dockGroup) groups.push(dockGroup);
-  // Forstyr ikke is the robot's own setting: offered while HA reads the robot (never on a fault or with no link).
-  if (dnd && connected && ['cleaning', 'paused', 'returning', 'idle', 'docked'].includes(state)) {
-    groups.push({id: 'settings', title: 'Indstillinger', actions: [{id: 'dnd', label: dndLabel(dnd), icon: 'moon',
-      tone: 'plain', onPress: () => {
-        closeMenus();
-        setDndOpen(true);
-      }}]});
-  }
   // The newest command's honest end (transport, start or dock action), else a blocked start or the robot's issue.
   const newest = [transportWish, startWish, dockWish]
     .filter((wish): wish is Wish => !!wish)
@@ -286,9 +276,6 @@ function RobotView({row, vacuum, robots, link}: {
             <ActionMenu id="robot-sticky-more" groups={groups} isOpen={past && menuOpen} />
           </div>
         </motion.div>, main) : null}
-      {dnd ? <DndSheet row={row} view={dnd} isOpen={dndOpen} connected={connected} onClose={() => {
-        setDndOpen(false);
-      }} /> : null}
       <Dialog isOpen={ask !== null} title={ask?.title ?? ''} description={ask?.description ?? ''}
         cancelLabel={ask?.cancel ?? ''} confirmLabel={ask?.confirm ?? ''} confirmVariant={ask?.variant ?? 'primaer'}
         confirmDisabled={!connected}
