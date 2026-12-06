@@ -175,8 +175,9 @@ class Store:
 class Health:
     """The wall panel's heartbeat as panel_ws.PanelHealth keeps it: a shown wall beats every minute."""
 
-    def __init__(self, age_s: float | None = 5) -> None:
+    def __init__(self, age_s: float | None = 5, uptime_s: int | None = 600) -> None:
         self.age_s = age_s
+        self.uptime_s = uptime_s
 
     @property
     def last_heartbeat(self):
@@ -448,30 +449,43 @@ async def test_a_level_the_ipad_does_not_follow_is_sent_again_a_bounded_number_o
     assert len(hass.services.sent) == 1 + wall_screen.RESENDS and screen.sent["confirmed"]
 
 
-async def test_a_sync_sends_the_wanted_level_once_on_load_reconnect_and_restart():
+async def test_the_panel_never_triggers_a_send_only_the_rule_and_a_restart_do():
+    """6 Dec 2026: a kiosk_set_brightness that reached the Companion app while it came back from the home screen froze
+    the app until it was force-quit. A call that changes no setting (the panel reading, an older panel's »sync« on load
+    or on coming back) sends nothing; Home Assistant's start-up sync still does."""
     hass, clock, store, screen = await _screen(22)
     await screen.async_reconcile()
     assert _levels(hass) == [10] and screen.sent["confirmed"] is False
-    # The panel reloads at 23:00 (or comes back from the background, or reconnects): the night level once more.
     clock.set(23)
     await screen.async_update({"sync": True})
-    assert _levels(hass) == [10, 10]
-    # A second sync within SYNC_GAP (the night screen opening right after the load) sends nothing.
-    await screen.async_update({"sync": True})
-    assert _levels(hass) == [10, 10]
+    await screen.async_update({})
+    assert _levels(hass) == [10]
     # Home Assistant restarts at 02:00: the stored state, then the start-up sync sends the night level again.
     clock.set(2, day=27)
     again = wall_screen.WallScreen(hass, store, now=clock)
     await again.async_load()
     await again.async_reconcile()
-    assert _levels(hass) == [10, 10]
+    assert _levels(hass) == [10]
     await again.async_sync()
-    assert _levels(hass) == [10, 10, 10]
+    assert _levels(hass) == [10, 10]
     # By day a sync sends the day level (the wall's own 70 %).
     clock.set(12, day=27)
     await again.async_reconcile()
     await again.async_sync()
-    assert _levels(hass) == [10, 10, 10, 70]
+    assert _levels(hass) == [10, 10, 70]
+
+
+async def test_a_page_that_just_loaded_is_left_alone_until_it_has_settled():
+    """The app back from the home screen reloads the page: its first heartbeat (uptime 1 s) is not yet a wall the
+    schedule may send to; from SETTLED_S on it is."""
+    hass, clock, _store, screen = await _screen(20)
+    hass.data["podvoice_panel_health"] = Health(uptime_s=1)
+    clock.set(21)
+    await screen.async_reconcile()
+    assert hass.services.sent == []
+    hass.data["podvoice_panel_health"] = Health(uptime_s=wall_screen.SETTLED_S)
+    await screen.async_reconcile()
+    assert _levels(hass) == [screen.night_brightness]
 
 
 async def test_an_older_store_without_a_sent_level_sends_the_night_level():
@@ -511,20 +525,21 @@ async def test_the_sliders_night_level_is_kept_until_the_morning_and_not_resent(
     clock.set(23, 30)
     await screen.async_reconcile()
     assert _levels(hass) == [10] and screen.wanted() == 40 and screen.day_brightness == 70
-    # The panel reloading keeps the slider's level for the night, not the night level.
+    # The panel reloading keeps the slider's level for the night and sends nothing.
     await screen.async_update({"sync": True})
-    assert _levels(hass) == [10, 40]
+    assert _levels(hass) == [10] and screen.wanted() == 40
     # A new night level replaces it at once.
     await screen.async_update({"night_brightness": 5})
-    assert _levels(hass) == [10, 40, 5]
+    assert _levels(hass) == [10, 5]
     clock.set(7, day=27)
     await screen.async_reconcile()
-    assert _levels(hass) == [10, 40, 5, 70] and screen.override is None
+    assert _levels(hass) == [10, 5, 70] and screen.override is None
 
 
 async def test_a_wall_that_is_closed_or_in_the_background_is_sent_nothing_until_the_panel_is_shown():
     """6 Dec 2026: levels sent while the app was not open arrived as Apple pushes and all landed at once when the
-    iPad was opened. Only a live wall (a recent heartbeat) is sent a level; the panel's own call always is."""
+    iPad was opened. Only a live, settled wall (a recent heartbeat from a page that has run SETTLED_S) is sent a
+    level."""
     hass, clock, _store, screen = await _screen(20)
     hass.data["podvoice_panel_health"] = Health(age_s=600)  # Last shown ten minutes ago.
     clock.set(21)
@@ -536,11 +551,13 @@ async def test_a_wall_that_is_closed_or_in_the_background_is_sent_nothing_until_
     )  # No heartbeat since Home Assistant started.
     await screen.async_reconcile()
     assert hass.services.sent == []
-    # The panel is shown again and asks for its sync: the night level, once.
+    # The panel is shown again: its sync sends nothing; once it has settled, the rule's check sends the night level.
     await screen.async_update({"sync": True})
+    assert hass.services.sent == []
+    hass.data["podvoice_panel_health"] = Health()
+    await screen.async_reconcile()
     assert _levels(hass) == [screen.night_brightness]
     # From then on its heartbeat keeps it live, and the rule sends again as before.
-    hass.data["podvoice_panel_health"] = Health()
     clock.set(7, day=27)
     await screen.async_reconcile()
     assert _levels(hass) == [screen.night_brightness, 70]

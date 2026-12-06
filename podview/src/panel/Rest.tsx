@@ -25,8 +25,7 @@ import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
-import {useLink} from '../lib/ha/transport';
-import {minutesOf, syncWall, useWallScreen} from '../lib/ha/wall';
+import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestClock, Ripples, RestWeather, seenTone,
   useRipples} from '../ui/Rest';
@@ -142,25 +141,6 @@ function useWallSettingsSync() {
     if (from && until && (local.nightFrom !== from || local.nightUntil !== until)) local.setNight(from, until);
   }, [serverDim, from, until]);
 }
-// The wall's brightness (the integration's one rule, lib/ha/wall.ts syncWall): sent again when the page loads, when
-// HA's link comes back, and when the page comes back to the foreground; Rested asks too when the night screen opens.
-function useWallBrightnessSync() {
-  const client = useQueryClient();
-  const {connected, generation} = useLink();
-  useEffect(() => {
-    if (connected) syncWall(client);
-  }, [client, connected, generation]);
-  useEffect(() => {
-    const shown = () => {
-      if (document.visibilityState === 'visible') syncWall(client);
-    };
-    document.addEventListener('visibilitychange', shown);
-    return () => {
-      document.removeEventListener('visibilitychange', shown);
-    };
-  }, [client]);
-}
-
 const ACTIVITY = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll'] as const;
 const DRIFT: [number, number][] = [[0, 0], [4, 0], [0, 4], [-4, 0], [0, -4]];
 
@@ -697,10 +677,6 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   useEffect(() => {
     void photosOpened(client);
   }, [client]);
-  // The night screen (re)opening: the wall's night level once more (syncWall; Natskærm's own rule decides the level).
-  useEffect(() => {
-    if (showNight) syncWall(client);
-  }, [client, showNight]);
   // A tap brings the hint forward for HINT_MS.
   const [hint, setHint] = useState(false);
   const hintTimer = useRef(0);
@@ -798,7 +774,6 @@ export function Rest() {
   const ringing = timers.some(timer => timer.status === 'done');
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
-  useWallBrightnessSync();
   // Closed: the browser may let the photo's pixels go; the next opening decodes it again (enter waits for that).
   useEffect(() => {
     if (!active) opening.decoded.clear();

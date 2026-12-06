@@ -14,8 +14,9 @@ remembers that device as the wall the schedule dims.
 With Natskærm on, the wall's level follows one rule (``WallScreen.async_reconcile``): the wanted level is a pure
 function of the night's hours, the clock and the levels (the night level at night, or the level set with the slider
 this night; the day level by day). It is sent with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness`` whenever
-it differs from the last level sent, and once more on a sync (the panel loading, coming back to the foreground or
-reconnecting, Ro's night screen opening, Home Assistant starting). A sent level is confirmed by the iPad's kiosk
+it differs from the last level sent, and once more on a sync (Home Assistant starting). Only to a wall that has
+settled (its page has run for ``SETTLED_S``): the panel never asks for a send on loading or coming back, because a
+level that reached the Companion app while it returned from the home screen froze it (6 Dec 2026). A sent level is confirmed by the iPad's kiosk
 brightness sensor; one the sensor does not follow within ``FOLLOW`` is sent again, at most ``RESENDS`` times, so it
 never loops. The time listeners at the two hours, the 5-minute check and a check ``FOLLOW`` after each send all run
 the same rule; a failed send is tried again at the next check. Without kiosk mode nothing is sent; only Ro's night
@@ -63,6 +64,12 @@ SYNC_GAP = timedelta(seconds=60)
 # background would get it as an Apple push instead, and those pile up and all land at once when the app opens
 # (6 Dec 2026: »push/lysstyrke panik«). The panel asks for a sync itself when it is shown again.
 LIVE = timedelta(seconds=150)
+# How long the wall's page must have run before the schedule sends it a level (heartbeat uptime, seconds).
+SETTLED_S = 30
+# The settings a podvoice.wall call can change; a call with none of them only reads.
+_SETTINGS = frozenset(
+    {"auto_dim", "day_brightness", "night_brightness", "night_from", "night_until"}
+)
 # panel_ws.PanelHealth's place in hass.data (read here, so this module needs no websocket imports).
 HEALTH_KEY = "podvoice_panel_health"
 SEND_TIMEOUT_S = 20.0
@@ -271,9 +278,17 @@ class WallScreen:
         return True
 
     def wall_live(self) -> bool:
-        """Whether the wall's panel is shown now (its heartbeat is recent)."""
-        last = getattr(self.hass.data.get(HEALTH_KEY), "last_heartbeat", None)
-        return isinstance(last, datetime) and dt_util.utcnow() - last < LIVE
+        """Whether the wall's panel is shown now and has settled: its heartbeat is recent and its page has run for
+        SETTLED_S (a page that just loaded, often the app coming back from the home screen, is left alone)."""
+        health = self.hass.data.get(HEALTH_KEY)
+        last = getattr(health, "last_heartbeat", None)
+        uptime = getattr(health, "uptime_s", None)
+        return (
+            isinstance(last, datetime)
+            and dt_util.utcnow() - last < LIVE
+            and isinstance(uptime, int)
+            and uptime >= SETTLED_S
+        )
 
     def _reading(self) -> int | None:
         if not self.wall:
@@ -388,8 +403,16 @@ class WallScreen:
         await self._async_save()
         if hours:
             self.schedule()
-        # The call comes from the panel on screen (the slider, or its sync when shown, reconnected or Ro's night).
-        await self.async_reconcile(sync=data.get("sync") is True, shown=True)
+        # A call that changes no setting (the panel reading, or an older panel's »sync« on load or on coming back) never
+        # sends: a kiosk_set_brightness that reaches the Companion app while it returns from the home screen froze the
+        # app (owner, 6 Dec 2026). The schedule's own check sends a missed level once the wall has settled.
+        if not (_SETTINGS & data.keys()):
+            async with self._lock:
+                self._turn()
+                await self._async_save()
+            return
+        # A setting changed on the panel on screen (the slider, Natskærm's hours or levels): the rule runs now.
+        await self.async_reconcile(shown=True)
 
     def remember_day_level(self, level: int) -> None:
         """The slider's level (the panel has sent it): the day level by day, the night's own level while dimmed."""
