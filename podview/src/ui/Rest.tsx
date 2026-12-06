@@ -73,7 +73,7 @@ export function mergeAlbum(order: readonly RestPhoto[], at: number, photos: read
 }
 
 /**
- * A photo added to the album while the carousel runs is shown at once (its cross-fade starts now, with its own 20 s),
+ * A photo added to the album while the carousel runs is shown at once (its cross-fade starts now, with its own minute),
  * not after the photo on screen: someone just added it and looks at the wall. The first album (nothing shared with the
  * round) is not a new photo.
  */
@@ -85,11 +85,12 @@ export function showNew(before: CarouselRound, merged: {order: RestPhoto[]; at: 
   return first < 0 ? merged : {...merged, at: first};
 }
 
-export const CAROUSEL_MS = 20_000;
+// One minute a photo, a photo frame's calm pace (owner, 6 Dec: »følge Frameo stil«; was 20 s).
+export const CAROUSEL_MS = 60_000;
 export const CROSSFADE_S = 1.2;
 
 /**
- * The photo carousel: one photo every 20 s with a 1.2-s crossfade, in carouselOrder; the next photo is fetched while
+ * The photo carousel: one photo a minute (CAROUSEL_MS) with a 1.2-s crossfade, in carouselOrder; the next photo is fetched while
  * this one shows. A photo that cannot be loaded (offline) is skipped and the last one shown stays, with no error;
  * before any photo is known (Ro opened by the moon key right after a reload) a calm warm grey (pv-ink-3) stands in,
  * never the ink (owner, 2 Dec), and the photo fades in over it. A new album (mergeAlbum) keeps the order; a new
@@ -97,7 +98,7 @@ export const CROSSFADE_S = 1.2;
  *
  * A horizontal swipe pages it (owner, 28 Nov; `pager`): the photo follows the finger with the next (or the previous)
  * beside it; let go past a quarter of the width or thrown, it pages on the navigation spring with the finger's
- * velocity, else it springs back. The 20 s start again from the release. Each photo is one slide with its own
+ * velocity, else it springs back. The minute starts again from the release. Each photo is one slide with its own
  * backdrop, as a photo frame pages (Frameo, Apple Photos): a page slides the slides and a crossfade fades them, so a
  * backdrop always moves and fades with its photo and nothing switches when a page lands or a crossfade ends.
  *
@@ -118,11 +119,11 @@ export interface CarouselRound {
 
 /** A horizontal drag on the carousel (the screen owns the touch and decides its axis). */
 export interface CarouselPager {
-  /** A horizontal drag starts: the 20 s hold, a crossfade or a page in flight completes at once. */
+  /** A horizontal drag starts: the minute's hold, a crossfade or a page in flight completes at once. */
   begin: () => void;
   /** The finger's offset (px; negative towards the next photo). */
   move: (dx: number) => void;
-  /** Let go with the finger's velocity (px/ms): it pages (or springs back), and the 20 s start again. `page` false
+  /** Let go with the finger's velocity (px/ms): it pages (or springs back), and the minute starts again. `page` false
    *  (a cancelled touch) never pages. */
   release: (vx: number, page?: boolean) => void;
 }
@@ -408,7 +409,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   photos: readonly RestPhoto[];
   dim?: boolean; still?: boolean;
   /** The round to resume (kept by the screen while the carousel is away): it opens on that round's photo, with its
-   * 20 s from zero, and goes on in that order. An album read meanwhile is merged in (mergeAlbum). */
+   * a minute from zero, and goes on in that order. An album read meanwhile is merged in (mergeAlbum). */
   resume?: CarouselRound | null;
   /** The round as it changes (each step, each new album), for a later `resume`. */
   onRound?: (round: CarouselRound) => void;
@@ -456,7 +457,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   useEffect(() => {
     album.current = photos;
   });
-  // A swipe holds the 20 s while the finger is down; its release starts them again.
+  // A swipe holds the minute while the finger is down; its release starts it again.
   const [holding, setHolding] = useState(false);
   const following = usable[at + 1];
   const followingKey = following ? photoKey(following) : '';

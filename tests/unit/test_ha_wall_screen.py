@@ -7,7 +7,7 @@ from __future__ import annotations
 import importlib
 import sys
 import types
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -99,7 +99,7 @@ def _load():
         "homeassistant.util": {
             "slugify": lambda text: text.lower().replace(" ", "_").replace("-", "_")
         },
-        "homeassistant.util.dt": {"now": datetime.now},
+        "homeassistant.util.dt": {"now": datetime.now, "utcnow": lambda: datetime.now(UTC)},
     }
     saved = {name: sys.modules.get(name) for name in stubs}
     for name, values in stubs.items():
@@ -172,6 +172,19 @@ class Store:
         self.data = dict(data)
 
 
+class Health:
+    """The wall panel's heartbeat as panel_ws.PanelHealth keeps it: a shown wall beats every minute."""
+
+    def __init__(self, age_s: float | None = 5) -> None:
+        self.age_s = age_s
+
+    @property
+    def last_heartbeat(self):
+        if self.age_s is None:
+            return None
+        return datetime.now(UTC) - timedelta(seconds=self.age_s)
+
+
 def green():
     """The Green's shape: the family iPad (kiosk on) and two iPhones that also have kiosk sensors."""
     REG.__init__()
@@ -215,7 +228,7 @@ def green():
         config_entries=SimpleNamespace(
             async_entries=lambda domain: entries if domain == "mobile_app" else []
         ),
-        data={},
+        data={"podvoice_panel_health": Health()},
     )
 
 
@@ -507,3 +520,27 @@ async def test_the_sliders_night_level_is_kept_until_the_morning_and_not_resent(
     clock.set(7, day=27)
     await screen.async_reconcile()
     assert _levels(hass) == [10, 40, 5, 70] and screen.override is None
+
+
+async def test_a_wall_that_is_closed_or_in_the_background_is_sent_nothing_until_the_panel_is_shown():
+    """6 Dec 2026: levels sent while the app was not open arrived as Apple pushes and all landed at once when the
+    iPad was opened. Only a live wall (a recent heartbeat) is sent a level; the panel's own call always is."""
+    hass, clock, _store, screen = await _screen(20)
+    hass.data["podvoice_panel_health"] = Health(age_s=600)  # Last shown ten minutes ago.
+    clock.set(21)
+    await screen.async_reconcile()  # The night begins: nothing is pushed to a closed app.
+    await screen.async_sync()  # Home Assistant's start-up sync: nothing either.
+    assert hass.services.sent == []
+    hass.data["podvoice_panel_health"] = Health(
+        age_s=None
+    )  # No heartbeat since Home Assistant started.
+    await screen.async_reconcile()
+    assert hass.services.sent == []
+    # The panel is shown again and asks for its sync: the night level, once.
+    await screen.async_update({"sync": True})
+    assert _levels(hass) == [screen.night_brightness]
+    # From then on its heartbeat keeps it live, and the rule sends again as before.
+    hass.data["podvoice_panel_health"] = Health()
+    clock.set(7, day=27)
+    await screen.async_reconcile()
+    assert _levels(hass) == [screen.night_brightness, 70]

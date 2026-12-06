@@ -1,4 +1,4 @@
-// Ro's carousel fed by the shared album (A-FotoRo, decided 11 Nov): 20 s a photo with a 1.2-s crossfade, the newest
+// Ro's carousel fed by the shared album (A-FotoRo, decided 11 Nov): a minute a photo (6 Dec; 20 s before) with a 1.2-s crossfade, the newest
 // first then the rest at random without repeats; a photo added to the album comes next, a removed one leaves the
 // round, the photo on screen stays; the next photo is fetched while this one shows; offline the last photo stays.
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
@@ -101,7 +101,7 @@ describe('PhotoCarousel', () => {
     });
   };
 
-  it('the newest first, the next decoded ahead, 20 s each, every photo once a round, a new photo shows at once',
+  it('the newest first, the next decoded ahead, a minute each, every photo once a round, a new photo shows at once',
     async () => {
       const {container, rerender} = render(<PhotoCarousel photos={ALBUM} />);
       expect(shown(container)).toBe('A-4');
@@ -118,7 +118,7 @@ describe('PhotoCarousel', () => {
         seen.push(shown(container));
       }
       expect(new Set(seen).size).toBe(4);
-      // A photo added to the album shows at once (owner, 27 Nov), with its own 20 s; the round goes on after it.
+      // A photo added to the album shows at once (owner, 27 Nov), with its own minute; the round goes on after it.
       rerender(<PhotoCarousel photos={[...ALBUM, photo('A-9', 9)]} />);
       expect(shown(container)).toBe('A-9');
       act(() => {
@@ -490,5 +490,11 @@ describe('PhotoCarousel', () => {
       rejecting.clear();
       await expect(photoReady(image)).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('Ro’s pace (owner, 6 Dec: Frameo style)', () => {
+  it('shows each photo for one minute', () => {
+    expect(CAROUSEL_MS).toBe(60_000);
   });
 });
