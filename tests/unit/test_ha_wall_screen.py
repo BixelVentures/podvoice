@@ -7,7 +7,7 @@ from __future__ import annotations
 import importlib
 import sys
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -99,7 +99,7 @@ def _load():
         "homeassistant.util": {
             "slugify": lambda text: text.lower().replace(" ", "_").replace("-", "_")
         },
-        "homeassistant.util.dt": {"now": datetime.now, "utcnow": lambda: datetime.now(timezone.utc)},
+        "homeassistant.util.dt": {"now": datetime.now, "utcnow": lambda: datetime.now(UTC)},
     }
     saved = {name: sys.modules.get(name) for name in stubs}
     for name, values in stubs.items():
@@ -182,7 +182,7 @@ class Health:
     def last_heartbeat(self):
         if self.age_s is None:
             return None
-        return datetime.now(timezone.utc) - timedelta(seconds=self.age_s)
+        return datetime.now(UTC) - timedelta(seconds=self.age_s)
 
 
 def green():
@@ -525,7 +525,7 @@ async def test_the_sliders_night_level_is_kept_until_the_morning_and_not_resent(
 async def test_a_wall_that_is_closed_or_in_the_background_is_sent_nothing_until_the_panel_is_shown():
     """6 Dec 2026: levels sent while the app was not open arrived as Apple pushes and all landed at once when the
     iPad was opened. Only a live wall (a recent heartbeat) is sent a level; the panel's own call always is."""
-    hass, clock, store, screen = await _screen(20)
+    hass, clock, _store, screen = await _screen(20)
     hass.data["podvoice_panel_health"] = Health(age_s=600)  # Last shown ten minutes ago.
     clock.set(21)
     await screen.async_reconcile()  # The night begins: nothing is pushed to a closed app.
