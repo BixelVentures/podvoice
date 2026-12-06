@@ -262,6 +262,21 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.states.get(entity_id).state, "on")
         self.assertIsNone(self.hass.states.get(entity_id).attributes["room"])
 
+    async def test_heartbeat_carries_whether_the_wall_could_open_its_microphone(self):
+        """6 Dec 2026: a long press on Svar is to talk to PodVoice; first the wall says whether it could (plain
+        http has no microphone). The state changes the sensor at once; an unknown value is refused."""
+        entity_id, _ = self.sensor()
+        await self.heartbeat(self.digest, uptime_s=1, mic="insecure")
+        self.assertEqual(self.hass.states.get(entity_id).attributes["mic"], "insecure")
+        await self.heartbeat(self.digest, uptime_s=2, mic="granted")
+        self.assertEqual(self.hass.states.get(entity_id).attributes["mic"], "granted")
+        await self.heartbeat(self.digest, uptime_s=3)  # An older panel says nothing.
+        self.assertIsNone(self.hass.states.get(entity_id).attributes["mic"])
+        reply = await self.call(
+            type="podvoice/panel_heartbeat", bundle=self.digest, uptime_s=4, mic="loud"
+        )
+        self.assertFalse(reply["success"])
+
     async def test_heartbeat_follows_a_new_bundle_after_reload(self):
         entity_id, _ = self.sensor()
         old = self.digest

@@ -12,6 +12,24 @@ export interface HeartbeatInfo {
   screen: string;
 }
 
+/** Whether the wall could open its microphone (a long press on Svar talking to PodVoice, 6 Dec 2026): »insecure«
+ * (served over plain http: no getUserMedia), »no_api« (the web view offers none), else the permission's state
+ * (»granted«, »prompt«, »denied«), or »unknown« where the browser cannot say. It never asks for the microphone. */
+export type MicState = 'insecure' | 'no_api' | 'granted' | 'prompt' | 'denied' | 'unknown';
+
+export async function micState(win: Window = globalThis.window): Promise<MicState> {
+  if (!win.isSecureContext) return 'insecure';
+  // Typed as always there, but a web view on plain http (or an old one) has neither.
+  const nav = win.navigator as Partial<Pick<Navigator, 'mediaDevices' | 'permissions'>>;
+  if (typeof nav.mediaDevices?.getUserMedia !== 'function') return 'no_api';
+  try {
+    const state: string = (await nav.permissions?.query({name: 'microphone'}))?.state ?? '';
+    return state === 'granted' || state === 'denied' || state === 'prompt' ? state : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export function installHeartbeat({
   info,
   seconds,
@@ -29,6 +47,13 @@ export function installHeartbeat({
   startedAt?: number;
 }): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let mic: MicState | null = null;
+  const readMic = () => {
+    void micState(win).then(state => {
+      mic = state;
+    }, () => undefined);
+  };
+  readMic();
   const beat = () => {
     const hass = source.current();
     if (!hass || !source.connected() || win.document.visibilityState !== 'visible') return;
@@ -40,6 +65,8 @@ export function installHeartbeat({
       screen: screen.slice(0, 32),
     };
     if (room) message.room = room.slice(0, 128);
+    if (mic) message.mic = mic;
+    readMic();
     try {
       void Promise.resolve(hass.callWS(message)).then(onAnswer, () => undefined);
     } catch {
