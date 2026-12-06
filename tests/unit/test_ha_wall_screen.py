@@ -531,7 +531,9 @@ async def test_a_wall_that_is_closed_or_in_the_background_is_sent_nothing_until_
     await screen.async_reconcile()  # The night begins: nothing is pushed to a closed app.
     await screen.async_sync()  # Home Assistant's start-up sync: nothing either.
     assert hass.services.sent == []
-    hass.data["podvoice_panel_health"] = Health(age_s=None)  # No heartbeat since Home Assistant started.
+    hass.data["podvoice_panel_health"] = Health(
+        age_s=None
+    )  # No heartbeat since Home Assistant started.
     await screen.async_reconcile()
     assert hass.services.sent == []
     # The panel is shown again and asks for its sync: the night level, once.
