@@ -8,6 +8,7 @@ import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {currentScreen, useNav, resetNav, routeArea} from './nav';
 import {AUTO_RETURN_MS} from './svar-present';
+import {HOLD_MS} from '../ui/Topbar';
 import {PREVIOUS_KEEP_MS, Shell, OFFLINE_TEXT, WARM_KEEP_MS} from './Shell';
 
 let fake: FakeHass;
@@ -158,6 +159,30 @@ describe('PodView HA panel', () => {
       expect(screen.queryByRole('button', {name: 'Tilbage'})).toBeNull();
     });
     expect(home()).toBeTruthy();
+  });
+
+  it('holding Tilbage goes to Hjem from any depth; a tap goes one back (the owner, 6 Dec)', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      useNav.getState().push('music');
+      useNav.getState().push('answers');
+    });
+    const key = await screen.findByRole('button', {name: 'Tilbage'});
+    await user.pointer({keys: '[MouseLeft>]', target: key});
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, HOLD_MS + 100));
+    });
+    await user.pointer({keys: '[/MouseLeft]', target: key});
+    await waitFor(() => {
+      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
+    });
+    act(() => {
+      useNav.getState().push('music');
+      useNav.getState().push('answers');
+    });
+    await user.click(await screen.findByRole('button', {name: 'Tilbage'}));
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'music']);
   });
 
   it('keeps only Hjem, the current and the previous screen mounted; others are built on a visit', async () => {

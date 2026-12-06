@@ -128,6 +128,11 @@ export function weatherDto(
   hourly: ForecastRead | undefined,
   now = Date.now(),
   place = '',
+  // The link holds the forecast subscriptions: HA pushes a forecast the moment it changes (Met.no about hourly), so
+  // while the link is up a forecast it pushed is current now, however long ago it came (the owner's photo, 6 Dec: the
+  // hours and the advice went after 15 minutes of an unchanged forecast, with »Opdateret 09.25«). Without the link the
+  // push's own arrival is its age.
+  live = false,
 ): Record<string, unknown> | null {
   if (!entity || UNAVAILABLE.has(entity.state)) return null;
   const a = entity.attributes;
@@ -145,7 +150,8 @@ export function weatherDto(
     stateUpdatedAt: entity.last_updated,
     units,
   };
-  const retrievedAt = daily?.retrievedAt ?? new Date(now).toISOString();
+  const current = new Date(now).toISOString();
+  const retrievedAt = live || !daily ? current : daily.retrievedAt;
   return {
     ...base,
     ...(place ? {displayLocation: {name: place, source: 'configured_label'}} : {}),
@@ -158,8 +164,8 @@ export function weatherDto(
       ? {
           hourly: {
             ...base,
-            retrievedAt: hourly.retrievedAt,
-            observedAt: Math.floor(Date.parse(hourly.retrievedAt) / 1000),
+            retrievedAt: live ? current : hourly.retrievedAt,
+            observedAt: Math.floor(Date.parse(live ? current : hourly.retrievedAt) / 1000),
             current: null,
             forecastType: 'hourly',
             forecast: rows(hourly, false, 48),

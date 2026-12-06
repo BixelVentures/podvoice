@@ -67,7 +67,7 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
   }, [entity, daily.dataUpdatedAt, hourly.dataUpdatedAt]);
   const now = useNow();
   const place = useWeatherPlace(!!entityId);
-  const dto = weatherDto(entity, daily.data, hourly.data, now, place.data ?? '');
+  const dto = weatherDto(entity, daily.data, hourly.data, now, place.data ?? '', link.connected && !failed);
   let observation = null;
   try {
     observation = dto ? weatherObservation(dto) : null;

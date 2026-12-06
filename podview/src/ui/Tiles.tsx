@@ -111,6 +111,8 @@ export interface ChoiceTileProps {
   /** Chosen and on its way (the wish before HA confirms): the tile is dark and its meta line pulses. */
   isPending?: boolean;
   isDisabled?: boolean;
+  /** Opt-in: glyphs over the title make it a tall tile (112), for a choice that governs what follows (Robot's Type). */
+  glyphs?: readonly GlyphName[];
   onPress: () => void;
   [data: `data-${string}`]: string | undefined;
 }
@@ -124,13 +126,19 @@ const choiceTile = tv({
 });
 
 /** A-Lys's scene tile: 72 high, the name 19/800 and the level in mono; chosen it is dark. */
-export function ChoiceTile({tone, title, meta = null, isSelected, isPending = false, isDisabled = false, onPress,
-  ...data}: ChoiceTileProps) {
+export function ChoiceTile({tone, title, meta = null, isSelected, isPending = false, isDisabled = false, glyphs,
+  onPress, ...data}: ChoiceTileProps) {
+  const tall = !!glyphs?.length;
   return (
     <TapButton {...data} aria-pressed={isSelected} isDisabled={isDisabled} onPress={onPress}
       data-sending={isPending ? 'true' : undefined}
-      className={cx(choiceTile(), isSelected ? 'bg-pv-ink text-pv-on-dark' : cx(TONE[tone].surface, 'text-pv-ink',
-        TONE[tone].ring))}>
+      className={cx(choiceTile(), tall && 'h-28 justify-between py-4',
+        isSelected ? 'bg-pv-ink text-pv-on-dark' : cx(TONE[tone].surface, 'text-pv-ink', TONE[tone].ring))}>
+      {tall ? (
+        <span className="flex items-center gap-1.5" aria-hidden="true">
+          {glyphs.map(name => <Glyph key={name} name={name} size={26} stroke={1.9} />)}
+        </span>
+      ) : null}
       <span className="max-w-full truncate text-[19px] leading-6 font-extrabold">{title}</span>
       {meta ? (
         <span className={cx('font-pv-mono text-[15px] leading-5 font-medium opacity-75',

@@ -102,8 +102,8 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
       'Stue',
     ]);
     expect(within(view()).getByText('Stueplan · 0 af 3 valgt')).toBeTruthy();
-    const type = within(view()).getByRole('radiogroup', {name: 'Type'});
-    expect(within(type).getByRole('radio', {name: 'Støvsug og vask'}).getAttribute('aria-checked')).toBe('true');
+    const type = within(view()).getByRole('group', {name: 'Type'});
+    expect(within(type).getByRole('button', {name: 'Støvsug og vask'}).getAttribute('aria-pressed')).toBe('true');
     const suction = within(view()).getByRole('radiogroup', {name: 'Sugeevne'});
     expect(within(suction).getByRole('radio', {name: 'Balanceret'}).getAttribute('aria-checked')).toBe('true');
     expect(within(view()).getByRole('radiogroup', {name: 'Vandmængde'})).toBeTruthy();
@@ -189,8 +189,8 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     await user.click(within(view()).getByRole('button', {name: 'Vælg igen'}));
     expect(within(view()).getByRole('button', {name: 'Valgt'})).toBeTruthy();
     expect(within(view()).getByText('Stueplan · 2 af 3 valgt')).toBeTruthy();
-    const type = within(view()).getByRole('radiogroup', {name: 'Type'});
-    expect(within(type).getByRole('radio', {name: 'Støvsug'}).getAttribute('aria-checked')).toBe('true');
+    const type = within(view()).getByRole('group', {name: 'Type'});
+    expect(within(type).getByRole('button', {name: 'Støvsug'}).getAttribute('aria-pressed')).toBe('true');
     // Vacuum only: water and route do not apply (model.ts irrelevantSetting).
     expect(within(view()).queryByRole('group', {name: 'Vandmængde'})).toBeNull();
     await user.click(within(view()).getByRole('button', {name: 'Start · 2 rum'}));
@@ -354,7 +354,11 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     const labels = (name: string) => within(rail(name)).getAllByRole('radio').map(radio => radio.textContent);
     const shown = (name: string) =>
       !within(view()).getByRole('radiogroup', {name, hidden: true}).closest('[hidden]');
-    expect(labels('Type')).toEqual(['Støvsug og vask', 'Støvsug', 'Vask']);
+    // Type: three tall tiles over the card (the owner, 6 Dec).
+    const typeTile = (name: string) => within(within(view()).getByRole('group', {name: 'Type'}))
+      .getByRole('button', {name});
+    expect(within(within(view()).getByRole('group', {name: 'Type'})).getAllByRole('button')
+      .map(tile => tile.textContent)).toEqual(['Støvsug og vask', 'Støvsug', 'Vask']);
     expect(labels('Antal gange')).toEqual(['1×', '2×']);
     // Støvsug og vask: no Maks.+, no Grundig/Grundig+ route.
     expect(labels('Sugeevne')).toEqual(['Stille', 'Balanceret', 'Turbo', 'Maks.']);
@@ -364,7 +368,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     await user.click(within(rail('Sugeevne')).getByRole('radio', {name: 'Turbo'}));
     await user.click(within(rail('Antal gange')).getByRole('radio', {name: '2×'}));
     // Støvsug: every suction level, no water.
-    await user.click(within(rail('Type')).getByRole('radio', {name: 'Støvsug'}));
+    await user.click(typeTile('Støvsug'));
     expect(labels('Sugeevne')).toEqual(['Stille', 'Balanceret', 'Turbo', 'Maks.', 'Maks.+']);
     expect(within(rail('Sugeevne')).getByRole('radio', {name: 'Balanceret'}).getAttribute('aria-checked'))
       .toBe('true');
@@ -372,12 +376,12 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     expect(labels('Rute')).toEqual(['Standard', 'Hurtig', 'Tilpasset']);
     expect([shown('Sugeevne'), shown('Vandmængde'), shown('Rute')]).toEqual([true, false, true]);
     // Vask: every route, no suction.
-    await user.click(within(rail('Type')).getByRole('radio', {name: 'Vask'}));
+    await user.click(typeTile('Vask'));
     expect(labels('Rute')).toEqual(['Standard', 'Grundig', 'Grundig+', 'Hurtig', 'Tilpasset']);
     expect(labels('Vandmængde')).toEqual(['Lav', 'Mellem', 'Høj', 'Extreme']);
     expect([shown('Sugeevne'), shown('Vandmængde'), shown('Rute')]).toEqual([false, true, true]);
     // Back to Støvsug og vask: its own choices come back.
-    await user.click(within(rail('Type')).getByRole('radio', {name: 'Støvsug og vask'}));
+    await user.click(typeTile('Støvsug og vask'));
     expect(within(rail('Sugeevne')).getByRole('radio', {name: 'Turbo'}).getAttribute('aria-checked')).toBe('true');
     expect(within(rail('Antal gange')).getByRole('radio', {name: '2×'}).getAttribute('aria-checked')).toBe('true');
   });
@@ -387,8 +391,9 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     await rooms();
     const slots = (name: string) => within(view()).getByRole('radiogroup', {name}).getAttribute('data-slots');
     // The longest row on the screen (Sugeevne in Støvsug, Rute in Vask) has 5 options.
-    expect(['Type', 'Sugeevne', 'Vandmængde', 'Rute', 'Antal gange'].map(slots)).toEqual(
-      ['3/5', '4/5', '4/5', '3/5', '2/5']);
+    // Type is its own tiles over the card, not a row.
+    expect(['Sugeevne', 'Vandmængde', 'Rute', 'Antal gange'].map(slots)).toEqual(['4/5', '4/5', '3/5', '2/5']);
+    expect(within(view()).queryByRole('radiogroup', {name: 'Type'})).toBeNull();
   });
 
   it('the width rule in one helper', () => {

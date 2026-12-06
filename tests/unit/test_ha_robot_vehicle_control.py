@@ -828,7 +828,8 @@ def test_error_codes_are_the_add_ons():
     assert vehicle.vehicle_error_code(401, "") == "access_denied"
     assert vehicle.vehicle_error_code(500, "Too many requests") == "rate_limited"
     assert vehicle.vehicle_error_code(500, "timed out") == "no_response"
-    assert vehicle.vehicle_error_code(500, "nope") == "refused"
+    assert vehicle.vehicle_error_code(500, "nope") is None
+    assert vehicle.vehicle_error_code(400, "nope") == "refused"
 
 
 # ---- Robot ---------------------------------------------------------------------------------------

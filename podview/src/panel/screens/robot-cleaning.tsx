@@ -24,6 +24,7 @@ import {
   Sheet,
   useEventPages,
 } from '../../ui';
+import type {GlyphName} from '../../ui';
 import {wishNotice} from '../ui';
 
 export const READY = new Set(['idle', 'docked']);
@@ -106,6 +107,9 @@ const NOT_IN_TYPE: Partial<Record<string, Partial<Record<string, readonly string
   vacuum: {mop_mode: ['deep', 'deep_plus']},
 };
 const TYPES = ['both', 'vacuum', 'mop'] as const;
+// Type's tiles: the disc for vacuuming, the drop for mopping, both for both.
+const TYPE_GLYPHS: Partial<Record<string, readonly GlyphName[]>> = {both: ['robot', 'wash'], vacuum: ['robot'],
+  mop: ['wash']};
 
 /** A setting's choices under a Type (its cleaning mode: both, vacuum, mop), as the old screen showed them. */
 export function typeChoices(row: RobotSetting, mode: string | null) {
@@ -438,11 +442,36 @@ export function OptionsSection({cleaning, live, connected, rest}: {
   const chosen = draftSettings(cleaning, live, draft);
   const mode = cleaningMode(rest ? chosen.cleaning_mode : (live.cleaning_mode ?? undefined));
   const slots = choiceSlots(cleaning);
+  // At rest Type governs every choice under it (the owner, 6 Dec): three tall tiles over the card, the card holds
+  // what that Type uses.
+  const typeRow = rest ? rows.find(row => row.key === 'cleaning_mode') : undefined;
+  const cardRows = typeRow ? rows.filter(row => row !== typeRow) : rows;
+  const typeValue = typeRow ? (chosen.cleaning_mode ?? null) : null;
+  const typeOptions = typeRow ? typeChoices(typeRow, mode) : [];
   return (
     <section className="flex flex-col gap-4" aria-labelledby={titleId}>
       <SectionTitle id={titleId} className="px-1">Rengøringsvalg</SectionTitle>
+      {typeRow ? (
+        <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-3 gap-3" role="group" aria-label="Type">
+            {typeOptions.map(choice => (
+              <ChoiceTile key={choice.id} tone="robot" title={choice.label} isSelected={choice.id === typeValue}
+                glyphs={TYPE_GLYPHS[cleaningMode(choice.label) ?? cleaningMode(choice.id) ?? ''] ?? []}
+                isDisabled={disabled}
+                onPress={() => {
+                  if (choice.id === typeValue) return;
+                  edit(entityId, current => switchType(cleaning, live, current, choice.id));
+                }} />
+            ))}
+          </div>
+          {typeValue && !typeOptions.some(choice => choice.id === typeValue) ? (
+            <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">{notOffered('cleaning_mode', typeValue)}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {cardRows.length || (rest && max > 1) ? (
       <OptionsCard role="group" aria-label="Indstillinger for valgt type">
-        {rows.map(row => {
+        {cardRows.map(row => {
           if (!rest) {
             return <DirectRow key={row.key} vacuumId={entityId} row={row} live={live[row.key] ?? null}
               connected={connected} mode={mode} slots={slots} />;
@@ -478,6 +507,7 @@ export function OptionsSection({cleaning, live, connected, rest}: {
           </SettingRow>
         ) : null}
       </OptionsCard>
+      ) : null}
     </section>
   );
 }

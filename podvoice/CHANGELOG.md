@@ -1,3 +1,10 @@
+## 2.1.115
+
+- PodView, Robotstøvsuger: »Type« (Støvsug og vask, Støvsug, Vask) er nu tre store fliser med ikon i fuld bredde over de øvrige rengøringsvalg, fordi typen bestemmer, hvilke valg der står under den.
+- PodView, Vejr: timeprognosen og AI-rådet forsvinder ikke længere efter et kvarter med »Opdateret …«. Home Assistant sender kun en ny prognose, når den ændrer sig (Met.no cirka hver time), så panelet regner nu den seneste for aktuel, så længe forbindelsen er oppe.
+- PodView, Tesla: når udfaldet af en kommando er ukendt, og bilen bagefter melder den ønskede tilstand (fx »Låst«), forsvinder »Udfald ukendt« og knappen viser tilstanden. En fejl fra Tesla-integrationen kaldes ikke længere »Bilen afviste kommandoen«; det står kun, når bilen faktisk sagde nej. Årsagen til et ukendt udfald skrives nu i Home Assistants log.
+- PodView: hold tilbageknappen inde for at gå direkte til Hjem fra en hvilken som helst side. Et kort tryk går som før én side tilbage. Integrationen er PodVoice 0.1.101.
+
 ## 2.1.114
 
 - PodView, Tesla: når bilen har udført en kommando (lås op, lås, bagagerum, klima), viser knappen ✓ og den nye tilstand med det samme. Før blev »Låser op…« stående, indtil bilen sendte sin næste statusrapport, og en parkeret bil, der faldt i søvn lige efter, sendte aldrig den rapport. Imens svarede bagagerumsknappen ikke på tryk (kun én kommando ad gangen), så den virkede død.
