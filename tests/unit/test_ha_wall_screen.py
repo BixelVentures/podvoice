@@ -338,7 +338,7 @@ async def test_without_kiosk_nothing_is_sent_and_a_failed_send_is_tried_again():
 async def test_a_closed_or_just_loaded_wall_is_sent_nothing():
     """A level sent to a closed app arrives as Apple pushes that land at once; one that reaches the app while it comes
     back from the home screen froze it (6 Dec 2026). Only a live wall whose page has run SETTLED_S is sent a level."""
-    hass, clock, _store, screen = await _screen(22)
+    hass, _clock, _store, screen = await _screen(22)
     hass.data["podvoice_panel_health"] = Health(age_s=600)
     await screen.async_reconcile()
     hass.data["podvoice_panel_health"] = Health(age_s=None)
