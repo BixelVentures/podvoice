@@ -7,6 +7,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
 import {SYNC_MS, wallSync} from '../lib/ha/wall';
+import {CAROUSEL_MS} from '../ui/Rest';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
@@ -711,20 +712,20 @@ describe('Ro on the panel', () => {
     expect(document.getElementById('photo-clock')?.textContent).toBe('12.22');
   });
 
-  it('Ro resumes on the photo it showed, for a full 20 s, then goes on with the same round', async () => {
+  it('Ro resumes on the photo it showed, for a full CAROUSEL_MS, then goes on with the same round', async () => {
     mount();
     await flush();
     openRest();
     await settle();
     const shown = () => document.querySelector('[data-photo]')?.getAttribute('data-photo');
     const key = (photo: {id?: string; src: string} | undefined) => photo?.id ?? photo?.src;
-    advance(20_000);
+    advance(CAROUSEL_MS);
     const b = shown();
     const round = restRound();
     expect(round && key(round.order[round.at])).toBe(b);
     const c = round ? key(round.order[round.at + 1]) : undefined;
     expect(c).toBeTruthy();
-    advance(5_000);
+    advance(5_000); // Part of B's turn has run.
     // B is on screen; Ro is left for Hjem.
     fireEvent.click(openKey());
     // Faking the timers again starts the fake clock at the real time: keep the test's own (11.04Z, daytime), or
@@ -737,9 +738,9 @@ describe('Ro on the panel', () => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
     vi.setSystemTime(at);
     openRest();
-    // B again at once, for a full 20 s from the reopening (not the 15 s left of its old turn), then C.
+    // B again at once, for a full turn from the reopening (not what was left of its old one), then C.
     expect(shown()).toBe(b);
-    advance(19_000);
+    advance(CAROUSEL_MS - 1_000);
     expect(shown()).toBe(b);
     advance(1_000);
     expect(shown()).toBe(c);
