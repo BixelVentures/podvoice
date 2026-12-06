@@ -175,7 +175,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
-    expect(within(catalog).getByRole('radio', {name: 'Alle'}).getAttribute('aria-checked') ?? 'true').toBe('true');
+    expect(within(catalog).getByRole('radio', {name: /^Alle \(\d+\)$/}).getAttribute('aria-checked') ?? 'true').toBe('true');
     const card = await within(catalog).findByRole('button', {name: /^Æblekage/});
     expect(card.textContent).toContain('Ny');
   });
