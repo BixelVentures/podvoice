@@ -1,4 +1,4 @@
-// The Svar key's opt-in hold (hold to talk, the owner 6 Dec): a tap stays a tap; a held press fills the key with the
+// The Svar key's opt-in long press (the owner 6 Dec: it starts a whole conversation): a tap stays a tap; a held press fills the key with the
 // listening colour and does onHold at HOLD_MS; a release before then never does onHold; without onHold the key is
 // exactly the old key.
 import {act, render, screen} from '@testing-library/react';
@@ -17,7 +17,7 @@ function bar(svar: {onPress: () => void; current: boolean; onHold?: () => void; 
 const key = () => screen.getByRole('button', {name: /^Se tidligere svar/});
 const fill = () => key().querySelector<HTMLElement>('[data-svar-fill]');
 
-describe('Svar hold to talk', () => {
+describe('Svar long press', () => {
   it('a short tap is the old tap: Svar opens and nothing is held', async () => {
     const onPress = vi.fn();
     const onHold = vi.fn();

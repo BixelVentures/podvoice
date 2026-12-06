@@ -1183,7 +1183,7 @@ async def _talk_ws(request: web.Request) -> web.WebSocketResponse:
     connection.start()
 
     q = request.query
-    # ?room=<configured room>: the wall's hold-to-talk speaks for that room (PodView's Svar
+    # ?room=<configured room>: the wall's long-press conversation speaks for that room (PodView's Svar
     # key, relayed by the HA integration); without it this is the Talk tab, unchanged.
     room = q.get("room")
     try:

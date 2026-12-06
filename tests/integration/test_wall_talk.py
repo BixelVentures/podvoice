@@ -1,4 +1,4 @@
-"""The wall's hold-to-talk (PodView's Svar key): a Talk socket that speaks for a configured room.
+"""The wall's long-press conversation (PodView's Svar key): a Talk socket that speaks for a configured room.
 
 The integration relays the panel to ``/api/talk?room=<room>``. Without a room the socket is the Talk tab, unchanged;
 with a configured room the session's transcripts and answer cards are that room's; any other room is refused before

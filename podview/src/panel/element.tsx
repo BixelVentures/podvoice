@@ -213,7 +213,7 @@ export class PodViewPanel extends HTMLElement {
         this.#upkeep = null;
       },
       installResync(),
-      // Hold to talk: a hidden page or a panel going away closes the microphone at once.
+      // The long-press conversation: a hidden page or a panel going away closes the microphone at once.
       installWallTalkGuard(doc),
       installHostLock(win),
       installLastKnown(),

@@ -1,6 +1,7 @@
 // The Svar pieces of the kit gallery, with the design canvas's own sample content (A-SvarKort, SvarK-*, A-Svar's
 // forms, Kit-SvarKnap): each board's card and »Tidligere svar« at the stage's own size (1132 × 696, the space under
-// the topbar), so it lies next to the canvas board's crop; and the Svar key's seven states in the topbar.
+// the topbar), so it lies next to the canvas board's crop; and the Svar key's six states in the topbar, and its
+// Voice PE offline footnote.
 import {useState} from 'react';
 import {Notice} from '../Notice';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
@@ -231,6 +232,11 @@ export function SvarGallery() {
               clock="14.30" date="Man. 9. nov." />
           </div>
         ))}
+        {/* The room's Voice PE offline (owner 6 Dec): the resting key as ever, a footnote badge on its corner. */}
+        <div className="-mx-6 w-[1180px]" data-gallery="svarknap-voice-offline">
+          <Topbar heading="Hjem" onRest={noop} svar={{onPress: noop, current: false}} svarState="hvile"
+            voiceOffline="Køkkenalrum" clock="14.30" date="Man. 9. nov." />
+        </div>
       </section>
       <section aria-label="Svarkort" className="flex flex-col gap-6" data-gallery-kind="svarkort">
         {BOARDS.map(({name, mini, card, newer}) => (

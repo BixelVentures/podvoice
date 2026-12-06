@@ -1,4 +1,4 @@
-"""The wall's hold-to-talk: a long press on PodView's Svar key talks to PodVoice's engine, relayed by Home Assistant.
+"""The wall's long-press conversation: a long press on PodView's Svar key talks to PodVoice's engine, relayed by Home Assistant.
 
 The panel never talks to the add-on itself. ``/api/podvoice/wall_talk?room=<room>`` is an authenticated HA view (the
 browser cannot set headers on a WebSocket, so the panel opens it on a path HA signed for it: ``auth/sign_path``). It

@@ -160,7 +160,7 @@ export function SvarPresenter() {
   const shown = useSvarPresented(state => state.shown);
   const onSvar = useNav(state => currentScreen(state) === 'answers');
   const resting = useRest(state => state.active);
-  // The wall's own hold-to-talk (wall-talk.ts) is a conversation too.
+  // The wall's own long-press conversation (wall-talk.ts) is a conversation too.
   const wallTalking = useWallTalk(talkingNow);
   const talking = TALKING.has(voicePhase(useEntity(VOICE_PHASE_ENTITY), room)) || !!data?.building || wallTalking;
   // Leaving Svar, by a tap or under Ro, ends it; Svar the user opened goes back to the screen under it the same way.

@@ -24,19 +24,16 @@ export const GRILLE = Array.from({length: 21}, (_, index) => {
 export type VoicePhase = 'rest' | 'ripple' | 'sweep' | 'voice' | 'chat';
 export const VOICE_LABEL: Record<VoicePhase, string> = {rest: 'Svar', ripple: 'Lytter…', sweep: 'Tænker…',
   voice: 'Svarer…', chat: 'Spørg videre'};
-// The Svar key's seven states (Kit-SvarKnap): its surface, ring, label and the grille's ink. The grille keeps the
-// voice's phase (A-Stemme: the voice is a grille, never an equalizer); a slashed grille says the room's Voice PE is
-// offline.
-export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'fejl' | 'offline' | 'stum';
+// The Svar key's six states (Kit-SvarKnap): its surface, ring, label and the grille's ink. The grille keeps the
+// voice's phase (A-Stemme: the voice is a grille, never an equalizer). The room's Voice PE offline is not a state:
+// the key looks and works the same, with a footnote badge on its corner (`voiceOffline`, owner 6 Dec).
+export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'fejl' | 'offline';
 export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase; key: string; dot: string}> = {
   hvile: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   lytter: {label: 'Lytter…', phase: 'ripple', key: 'bg-pv-listen text-pv-ink shadow-pv-key inset-ring-2 ' +
     'inset-ring-pv-listen-ring', dot: 'bg-pv-alert'},
   taenker: {label: 'Tænker…', phase: 'sweep', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
   svarer: {label: 'Svarer…', phase: 'voice', key: 'bg-pv-dark text-pv-on-dark shadow-pv-key', dot: 'bg-pv-on-dark'},
-  // The room's Voice PE is not connected (owner 2 Dec): the key rests and opens the answers; its grille is dimmed and
-  // slashed (the recognised »voice unavailable« sign, as Apple's mic.slash), no dot.
-  stum: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink-3'},
   fejl: {label: 'Svar kom ikke', phase: 'rest', key: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-pv-key ' +
     'inset-ring-[1.5px] inset-ring-[rgba(176,38,42,.35)]', dot: 'bg-pv-danger'},
   offline: {label: 'Forbinder til Home Assistant …', phase: 'rest',
@@ -121,10 +118,10 @@ const KEY = cx(pressable, 'flex items-center bg-pv-surface text-pv-ink data-[pre
 // phase change. Reduced motion: the width changes at once and the label cross-fades.
 const SURFACE = /^(bg-|shadow-|inset-ring-)/;
 function SvarKey({className, label, ariaLabel, current, state, phase, ink, small, onPress, onHold,
-  charged = false}: {
+  charged = false, footnote = false}: {
   className: string; label: string; ariaLabel: string; current: boolean; state: SvarPillState | undefined;
   phase: VoicePhase; ink: string; small: boolean; onPress: () => void; onHold?: (() => void) | undefined;
-  charged?: boolean;
+  charged?: boolean; footnote?: boolean;
 }) {
   const reduced = useReducedMotion() ?? false;
   const key = useRef<HTMLButtonElement>(null);
@@ -166,10 +163,7 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
         style={{x: '-50%', width: useWidth(width)}}>
         {onHold ? <HoldFill charging={hold.charging || charged} reduced={reduced} /> : null}
       </motion.span>
-      <span className="relative">
-        <Grille phase={phase} ink={ink} small={small} />
-        {state === 'stum' ? <GrilleSlash /> : null}
-      </span>
+      <Grille phase={phase} ink={ink} small={small} />
       <span className="relative grid">
         <AnimatePresence initial={false}>
           <Leaving key={label} className="text-lg font-semibold whitespace-nowrap" initial={{opacity: 0}}
@@ -178,11 +172,25 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
           </Leaving>
         </AnimatePresence>
       </span>
+      {footnote ? <VoiceOfflineBadge /> : null}
     </TapButton>
   );
 }
 
-// The Svar key's opt-in hold (hold to talk, the owner 6 Dec): held HOLD_MS it does onHold at once, and the release
+// The footnote on Svar's corner when the room's Voice PE is offline (owner 6 Dec): an iOS-style badge, 18 px, sat on
+// the pill's top-right curve, the raised surface with a hairline and a small slashed speaker in the second ink. The
+// key itself is unchanged (its grille, its tap, its long press); the badge only says the speaker can't hear now.
+function VoiceOfflineBadge() {
+  return (
+    <span aria-hidden="true" data-svar-footnote="voice-offline"
+      className="pointer-events-none absolute -top-0.5 -right-0.5 flex size-[18px] items-center justify-center
+        rounded-full bg-pv-surface-2 text-pv-ink-2 shadow-pv-edge">
+      <Glyph name="speakerSlash" size={12} stroke={2} />
+    </span>
+  );
+}
+
+// The Svar key's opt-in long press (the owner 6 Dec: it starts a whole conversation): held HOLD_MS it does onHold at once, and the release
 // that follows is not also a tap. A release (or a cancelled touch) before then is the key's ordinary tap or nothing.
 function useHold(onHold: (() => void) | undefined) {
   const [charging, setCharging] = useState(false);
@@ -231,18 +239,6 @@ function HoldFill({charging, reduced}: {charging: boolean; reduced: boolean}) {
   );
 }
 
-// »Stum«: a thin slash across the dimmed grille, top-left to bottom-right and 2 px past its edges, in the key's own ink
-// with round caps; under it a 2-px gap in the key's surface, so it reads crisply over the dots (as mic.slash).
-function GrilleSlash() {
-  return (
-    <svg className="pointer-events-none absolute -top-1 -left-1 overflow-visible" width="54" height="30"
-      viewBox="-4 -4 54 30" aria-hidden="true" data-svar-slash="stum">
-      <line x1="-2" y1="-2" x2="48" y2="24" className="stroke-pv-surface" strokeWidth="6" strokeLinecap="round" />
-      <line x1="-2" y1="-2" x2="48" y2="24" className="stroke-pv-ink-2" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 // Before the first measure the surface is the key's own width (100%).
 function useWidth(width: ReturnType<typeof useMotionValue<number | null>>) {
   const reading = width.get();
@@ -268,6 +264,9 @@ export interface TopbarProps {
   svarState?: SvarPillState;
   /** The Svar key's words in place of its state's own (the offline key says what is true about the link). */
   svarLabel?: string;
+  /** Opt-in footnote: the room's Voice PE is offline. Its value is the room's name (empty when unknown): the key
+   *  looks and works as ever, a small badge sits on its corner and VoiceOver hears »Voice PE i <rum> er offline«. */
+  voiceOffline?: string | undefined;
   /** A running timer as a chip (every page but Timer): its count, its name and how much is left (0–1). */
   timer?: {count: string; name: string; left: number; onPress: () => void} | null;
   /** An event from another domain (a robot fault while on Tesla): a red badge; a tap goes to that domain. */
@@ -281,11 +280,16 @@ export interface TopbarProps {
   className?: string;
 }
 
+/** The Svar footnote's words for VoiceOver (the room is never repeated on the key itself). */
+export function voiceOfflineText(room: string): string {
+  return room ? `Voice PE i ${room} er offline` : 'Voice PE er offline';
+}
+
 /** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className, svarLabel}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel, voiceOffline}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
@@ -363,10 +367,10 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
       </div>
       <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
         ariaLabel={['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
-          ...(svarState === 'stum' ? ['stemmen er ikke forbundet'] : [])].join(' · ')}
+          ...(voiceOffline === undefined ? [] : [voiceOfflineText(voiceOffline)])].join(' · ')}
         current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
         small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
-        charged={svar.charged ?? false} />
+        charged={svar.charged ?? false} footnote={voiceOffline !== undefined} />
       {/* The right side spans the player column under it (372) in three equal thirds: the running timer (or a
           fault), the weather (the way to Vejr) and the clock with the date. An empty third keeps its place, so
           nothing jumps when a chip comes or goes. */}

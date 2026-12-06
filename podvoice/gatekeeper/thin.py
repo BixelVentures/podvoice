@@ -701,7 +701,7 @@ class ThinSession:
     ) -> None:
         self.room = room
         # Where this session's answer cards land (PodView's Svar): its own room, unless it
-        # speaks for a configured room (the wall's hold-to-talk), whose session owns that
+        # speaks for a configured room (the wall's long-press conversation), whose session owns that
         # room's cards. Identity only; the other session is never called.
         self._presentation_room = presentation_room or room
         self._presentation_owner = presentation_owner

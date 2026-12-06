@@ -1,4 +1,4 @@
-"""The wall's hold-to-talk relay (wall_talk.py) in a real HA: a signed path, a non-admin user, a fake add-on engine.
+"""The wall's long-press conversation relay (wall_talk.py) in a real HA: a signed path, a non-admin user, a fake add-on engine.
 
 The panel opens ``/api/podvoice/wall_talk?room=<room>`` on a path HA signed for it; HA checks the signature, the
 integration checks the room and relays frames both ways to the add-on's ``/api/talk?room=<room>``.

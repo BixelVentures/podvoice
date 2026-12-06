@@ -1,4 +1,4 @@
-// Hold to talk on Svar (the owner, 6 Dec 2026): a long press on the Svar key listens exactly as the room's Voice PE
+// A long press on Svar (the owner, 6 Dec 2026): a long press on the Svar key listens exactly as the room's Voice PE
 // does after its wake word. The wall is the device: its microphone goes to PodVoice's own talk engine and the engine
 // runs the conversation (it listens, answers, takes follow-ups and ends on silence), as for the puck.
 //

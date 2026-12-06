@@ -638,7 +638,7 @@ async def run(cfg: Config) -> None:
         button fires the same wake() as 'Okay Nabu'; the reply plays from the same
         reply-bus stream the puck fetches — every engine rule proven in the tab.
 
-        ``room`` (a configured room) is the wall's hold-to-talk on PodView's Svar key:
+        ``room`` (a configured room) is the wall's long-press conversation on PodView's Svar key:
         the same engine speaking for that room (its speaker is the model's default, its
         answers land on that room's Svar), while the session stays the browser's own: no
         puck, timer, reply-bus key or music lease of the room is touched. Its audio runs

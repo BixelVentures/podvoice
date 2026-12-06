@@ -1,4 +1,4 @@
-// Hold to talk (wall-talk.ts): the wall's talk client against a fake engine socket, a fake microphone and a fake
+// The wall's long-press conversation (wall-talk.ts): the wall's talk client against a fake engine socket, a fake microphone and a fake
 // AudioContext. What the key shows follows the engine; every failure is said in Danish and comes to rest; the
 // microphone is closed whenever the talk ends.
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';

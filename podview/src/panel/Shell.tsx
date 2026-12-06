@@ -125,8 +125,9 @@ function TopBar() {
   // A running timer is a chip on every page but Timer; a robot fault is a badge on every page but Robot.
   const timer = useTimerWidget();
   const robot = useRobotWidget();
-  // The Svar key shows the voice's phase (the add-on's sensor) and the slashed »stum« grille (Kit-SvarKnap).
-  // Hold to talk (wall-talk.ts): while the wall's own talk runs, the key shows the engine's state for it.
+  // The Svar key shows the voice's phase (the add-on's sensor) and, when the room's Voice PE is offline, a footnote
+  // badge (Kit-SvarKnap). A long press talks from the wall (wall-talk.ts): while that conversation runs, the key
+  // shows the engine's state for it.
   const room = useAnswerRoom();
   const talk = useWallTalk();
   const own = talkPill(talk);
@@ -162,6 +163,7 @@ function TopBar() {
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
       {...(own?.label ? {svarLabel: own.label} : {})}
       {...(pill.voice ? {voice: pill.voice} : {})}
+      {...(roomPill.voiceOffline === undefined ? {} : {voiceOffline: roomPill.voiceOffline})}
       {...(screen === 'weather' ? {} : {onWeather: () => {
         push('weather');
       }})}

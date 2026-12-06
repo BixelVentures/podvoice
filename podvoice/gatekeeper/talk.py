@@ -51,7 +51,7 @@ def wall_talk_room(room: str | None, rooms) -> str | None:
     """The configured room a talk socket speaks for, or None for the Talk tab's own.
 
     No room (or the Talk tab's pseudo-room) keeps today's Talk; a configured room is the
-    wall's hold-to-talk; anything else is refused before an engine is built."""
+    wall's long-press conversation; anything else is refused before an engine is built."""
     if not room or room == TALK_ROOM:
         return None
     if room not in rooms:
@@ -857,7 +857,7 @@ class TalkHub:
 
     def __init__(self, send_json, history=None, *, history_room: str | None = None) -> None:
         self._send = send_json  # async callable(dict)
-        # The wall's hold-to-talk (PodView's Svar key) speaks for a configured room: its
+        # The wall's long-press conversation (PodView's Svar key) speaks for a configured room: its
         # transcripts are that room's, so its Svar shows them. The Talk tab keeps its own.
         self._history_room = history_room
         owner = getattr(send_json, "__self__", None)
