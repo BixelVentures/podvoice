@@ -137,10 +137,10 @@ function MostPlayed({items, destination}: {items: readonly FindItem[]; destinati
   return (
     <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-most">
       <ShelfHeading id="find-most" title="Mest spillet" why="Fra jeres Spotify" />
-      <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="Mest spillet">
+      <div className="grid grid-cols-3 gap-3" role="group" aria-label="Mest spillet">
         {items.map(item => (
           // What it is, not when (»Fortsæt med at lytte« says when).
-          <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork}
+          <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
             label={labelOf(item, kindOf(item))}
             busy={starting === item.uri} playing={playing(item)} disabled={!destination}
             onPress={() => { startItem(destination, item, 'quick'); }} />

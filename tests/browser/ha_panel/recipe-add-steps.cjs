@@ -8,7 +8,7 @@
 // 4. A 404 page → »Prøv igen« → the page answers now → saved (the retry clears the refusal: retry: true).
 // 5. The add-on down → offline → »Prøv igen« succeeds.
 // 6. An import over 8 s → the slow line → the sheet closed → a notice and »Ny«.
-// 7. »Fra iPhone« → »Brug genvej i stedet« → »Tilbage« twice.
+// 7. »Fra iPhone« → »Brug genvej via iPhone« → »Tilbage« twice.
 // 8. The sheet at the top: the form row's bottom is at most 380 px (above the iPad's keyboard).
 
 const adds = page => page.evaluate(() => window.fakeHass.calls.filter(c => c.service === 'recipe_add')
@@ -122,12 +122,12 @@ async function recipeAddSteps(page, base, {sleep, assert}) {
   await recipes.getByText('Gemt: Langsom gryde').waitFor({timeout: 15000});
   await recipes.getByRole('button', {name: /^Langsom gryde, ny,/}).waitFor({timeout: 5000});
 
-  // 7. »Fra iPhone« → »Brug genvej i stedet« → »Tilbage« twice.
+  // 7. »Fra iPhone« → »Brug genvej via iPhone« → »Tilbage« twice.
   await open();
   await sheet.getByRole('button', {name: /^Fra iPhone/}).tap();
   await panel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
   await sleep(400);
-  await sheet.getByRole('button', {name: /^Brug genvej i stedet/}).tap();
+  await sheet.getByRole('button', {name: /^Brug genvej via iPhone/}).tap();
   const other = panel.getByRole('dialog', {name: 'Genvej til iPhone'});
   await other.waitFor();
   await other.getByRole('img', {name: 'QR-kode til genvejen'}).waitFor();

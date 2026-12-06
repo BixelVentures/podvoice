@@ -112,10 +112,10 @@ export function ScreenPieces() {
       <div className="flex w-[736px] flex-col gap-7" data-gallery="find-musik">
         <SearchBox value="" onChange={noop} onSubmit={noop} onClear={noop} label="Søg"
           placeholder="Søg efter sange, kunstnere, albums, playlister og podcasts" />
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-3">
           {['Kind of Blue', 'Regnvejrs-jazz', 'Søndagsmorgen', 'Radiofortællinger', 'Stille folk', 'Fokus uden ord']
             .map((title, index) => (
-              <QuickPick key={title} title={title} line={index % 2 ? 'Album' : 'Playliste'} cover={COVER}
+              <QuickPick key={title} title={title} line={index % 2 ? 'Album' : 'Playliste'} cover={COVER} roomy
                 label={title} playing={index === 2} onPress={noop} />
             ))}
         </div>

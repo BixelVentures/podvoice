@@ -1,3 +1,11 @@
+## 2.1.118
+
+- PodView, Timer: mens en timer kører, sidder »−« og »+« (et minut) nu som små, rolige knapper inde i ringen på hver side af »af 5:00«. »Annuller« står alene som kortets ene store knap.
+- PodView, Find musik: de seks kort under »Mest spillet« har fået mere luft. De er højere, coveret har en kant rundt om sig, og titel og type står ikke længere klemt.
+- PodView: rækker, der kan skubbes sidelæns (musik, radio og andre), toner nu blødere ud i kanten. Det er kortere og aftager blødt i stedet for at lægge et hvidt slør over de sidste covers.
+- PodView, Opskrifter: »+« åbner nu vinduet »Tilføj opskrift« uden at tastaturet springer frem. Tastaturet kommer først, når man trykker i feltet. Før kunne første tryk blot åbne tastaturet og ikke vinduet. Under »Fra iPhone« hedder den anden vej nu »Brug genvej via iPhone«. Antallet af opskrifter står nu på den valgte kategori, fx »Alle (8)« eller »Morgenmad (3)«, i stedet for i et felt for sig.
+- PodView, Hjem: mens der spiller musik, ligner Musik-kortet nu sine naboer. Dagens forslag står i højst to linjer i samme størrelse som de andre kort, og linjen »Dagens valg« står altid under med AI-mærket. Integrationen er PodVoice 0.1.104.
+
 ## 2.1.117
 
 - PodView: væggen melder nu, om den kan åbne sin mikrofon, som en egenskab på »PodView væg online« (`mic`: `insecure` = siden kører over almindelig http, `no_api`, `granted`, `prompt`, `denied` eller `unknown`). Den spørger aldrig om mikrofonen selv. Det er første skridt mod et langt tryk på »Svar«, der starter PodVoice, som havde man sagt vækkeordet. Integrationen er PodVoice 0.1.103.

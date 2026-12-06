@@ -112,7 +112,7 @@ export function doneAt(timer: Timer, now: number): number {
 
 const DRAFT_SECONDS = 300;
 
-// One timer's face (A-Timer, Timer-pause, Timer-faerdig): ±1 min and Annuller while it runs, Annuller while it is
+// One timer's face (A-Timer, Timer-pause, Timer-faerdig): ±1 min in the ring and Annuller while it runs, Annuller while it is
 // paused (the bridge has no resume: DECISIONS »no invented pause«). Done, the one key that ends it is »Stop alarm«
 // while it rings (»Færdig« once nothing does), never a second Annuller, with »Start igen · 10 min« beside it.
 function TimerPanel({timer, access, onCommand, now, ref}: {
@@ -151,22 +151,19 @@ function TimerPanel({timer, access, onCommand, now, ref}: {
       data-status={content.status}
       aria-label={content.openLabel}
       aria-busy={access.waiting ? 'true' : undefined}
+      {...(!actions.hidden ? {stepper: {
+        minusDisabled: actions.minus.disabled, plusDisabled: actions.plus.disabled,
+        minusBusy: actions.minus.loading, plusBusy: actions.plus.loading,
+        onMinus: () => {
+          adjust(-60);
+        }, onPlus: () => {
+          adjust(60);
+        },
+      }} : {})}
       actions={
         <>
-          {!actions.hidden ? (
-            <>
-              {/* A-Timer's running board: +1 min (light), −1 min, then Annuller (lead ruling, G7 #15). */}
-              <Button variant="lys" size={56} aria-label="1 minut mere" busy={actions.plus.loading}
-                isDisabled={actions.plus.disabled} onPress={() => {
-                  adjust(60);
-                }}>+1 min</Button>
-              <Button variant="moerk" size={56} aria-label="1 minut mindre" busy={actions.minus.loading}
-                isDisabled={actions.minus.disabled} onPress={() => {
-                  adjust(-60);
-                }}>−1 min</Button>
-            </>
-          ) : null}
-          <Button variant={done && content.ringing ? 'alarm' : 'moerk'} size={56}
+          {/* A-Timer (the owner, 6 Dec): ±1 min inside the ring, so Annuller is the card's one primary key. */}
+          <Button variant={done ? content.ringing ? 'alarm' : 'moerk' : 'lys'} size={56}
             {...(content.ringing ? {icon: 'stop' as const} : {})}
             aria-label={content.finishAria} isDisabled={finishDisabled} onPress={() => {
               if (!finishDisabled) onCommand({type: 'timer', id: timer.id, action: 'cancel'});

@@ -1,7 +1,8 @@
 // Opskrifter's »Tilføj opskrift« (the + key in the page's toolbar, and the empty catalogue's key): a kit Sheet pinned
-// to the top of the stage (placement top: the form row ends at y≈170 and the status line at ≈240, above any keyboard)
+// to the top of the stage; it opens without focusing the field (the owner, 6 Dec: the sheet first, the keyboard
+// only on a tap in the field) (placement top: the form row ends at y≈170 and the status line at ≈240, above any keyboard)
 // with the link field and »Tilføj«, one status line, and two rows that push views inside the sheet: »Fra iPhone«
-// (Del → Home Assistant first, the Shortcut behind »Brug genvej i stedet«; IPHONE_PATHS is the one order) and
+// (Del → Home Assistant first, the Shortcut behind »Brug genvej via iPhone«, the one other way; IPHONE_PATHS is the one order) and
 // »Uploadhistorik« (the add-on's upload journal). The add itself is recipe-add.ts.
 import {animate, AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
@@ -53,7 +54,7 @@ export const CODE_ADMIN_ONLY = 'Uploadkoden vises kun for en Home Assistant-admi
 export const CODE_NOT_SET = 'Uploadkoden er ikke sat i PodVoice.';
 
 const PATH_TITLE: Record<IphonePath, string> = {share: 'Fra iPhone', shortcut: 'Genvej til iPhone'};
-const PATH_ROW: Record<IphonePath, string> = {share: 'Del via Home Assistant-appen', shortcut: 'Brug genvej i stedet'};
+const PATH_ROW: Record<IphonePath, string> = {share: 'Del via Home Assistant-appen', shortcut: 'Brug genvej via iPhone'};
 const PATH_DETAIL: Record<IphonePath, string> = {
   share: 'Del opskriften direkte fra iPhonen.',
   shortcut: 'Genvejen virker uden Home Assistant-appen.',
@@ -179,7 +180,7 @@ function AddView({onIphone, onHistory, onDone, onOpen, uploads}: {onIphone: () =
           void submitAdd(client, {retry: clears});
         }}>
           <LinkField label="Opskriftens link" placeholder="https://…" value={state.text} onChange={setAddText}
-            isReadOnly={working} autoFocus inputRef={input} />
+            isReadOnly={working} inputRef={input} />
           <Button variant="primaer" size={56} type="submit" busy={working}
             isDisabled={!state.text.trim()}>{retry ? 'Prøv igen' : 'Tilføj'}</Button>
         </form>
