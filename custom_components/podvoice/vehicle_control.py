@@ -131,7 +131,7 @@ def label(action: str, args: dict) -> str:
     return LABELS[action]
 
 
-def vehicle_error_code(status: int, message: str) -> str:
+def vehicle_error_code(status: int, message: str) -> str | None:
     """The add-on's closed code for an explicit HA service error; the text is never kept."""
     message = message.lower() if isinstance(message, str) else ""
     if status in (401, 403):
@@ -144,7 +144,9 @@ def vehicle_error_code(status: int, message: str) -> str:
         return "rate_limited"
     if "no response" in message or "timeout" in message or "timed out" in message:
         return "no_response"
-    return "refused"
+    # Only a refusal before any effect (4xx) is the car's »no«; an integration error is an unknown outcome, never
+    # said as refused (the owner, 6 Dec: »Udfald ukendt · Bilen afviste kommandoen« on a car that had locked).
+    return "refused" if status < 500 else None
 
 
 def device_key(config_entry_id: str, device_id: str) -> str:
@@ -1303,7 +1305,8 @@ class VehicleCommands:
                     # Never apparent success when completion persistence failed.
                     outcome = "unknown"
         if outcome != "accepted":
-            _LOGGER.info(
+            # Warning: the reason must survive in the log (an unknown outcome is checked afterwards).
+            _LOGGER.warning(
                 "Vehicle command %s %s: %s%s",
                 offer.action,
                 "refused" if outcome == "rejected" else "outcome unknown",

@@ -71,9 +71,11 @@ export function wishOutcome(wish: Wish | undefined, entity: HassEntityState | nu
   if (wish?.phase !== 'unknown') return null;
   const {action, args} = wishedAction(wish);
   const seen = entity ? Date.parse(entity.last_updated) : Number.NaN;
-  const contradicted = !!action && !!entity && wish.answeredAt > 0 && reportsNow(car, connected)
-    && Number.isFinite(seen) && seen > wish.answeredAt && !vehicleConfirms(action, args ?? {})(entity);
-  return contradicted ? 'notDone' : 'unknown';
+  const reported = !!action && !!entity && wish.answeredAt > 0 && Number.isFinite(seen) && seen > wish.answeredAt;
+  // The car's report after the answer settles it either way: it shows the wish (the owner, 6 Dec: »Udfald ukendt«
+  // stood on a car that had locked) or it does not.
+  if (reported && vehicleConfirms(action, args ?? {})(entity)) return null;
+  return reported && reportsNow(car, connected) ? 'notDone' : 'unknown';
 }
 
 export function wishEntity(car: VehicleRow, wish: Wish | undefined, live: Record<string, HassEntityState | null>) {

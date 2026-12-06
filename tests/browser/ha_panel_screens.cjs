@@ -394,7 +394,7 @@ async function compare(page, actual, expected) {
         await shoot('robot-valg');
         for (const [type, shot] of [['Støvsug', 'robot-valg-stoevsug'], ['Vask', 'robot-valg-vask'],
           ['Støvsug og vask', null]]) {
-          await robot.getByRole('radiogroup', {name: 'Type'}).getByRole('radio', {name: type, exact: true}).tap();
+          await robot.getByRole('group', {name: 'Type'}).getByRole('button', {name: type, exact: true}).tap();
           if (shot) await shoot(shot);
           const cut = await robot.getByRole('radio').evaluateAll(radios => radios
             .map(radio => radio.querySelector('span:last-child'))

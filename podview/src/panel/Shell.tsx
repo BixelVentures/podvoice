@@ -115,6 +115,7 @@ function TopBar() {
   const depth = useNav(level);
   const under = useNav(state => state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
+  const home = useNav(state => state.home);
   const direction = useNav(state => state.direction);
   const push = useNav(state => state.push);
   const {model} = useHaWeather();
@@ -137,7 +138,7 @@ function TopBar() {
       onClock={() => {
         setSettings(true);
       }}
-      back={depth > 0 ? {onPress: back, ...(under ? {opens: under} : {})} : null}
+      back={depth > 0 ? {onPress: back, onHold: home, ...(under ? {opens: under} : {})} : null}
       onRest={enterRest}
       svar={{current: screen === 'answers', onPress: () => {
         push('answers');

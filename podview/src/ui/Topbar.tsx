@@ -3,7 +3,7 @@
 // the player column: the running timer, the weather (the way to Vejr) and the clock with the date.
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
-import {useLayoutEffect, useRef} from 'react';
+import {useEffect, useLayoutEffect, useRef} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
@@ -193,7 +193,7 @@ function useWidth(width: ReturnType<typeof useMotionValue<number | null>>) {
 
 export interface TopbarProps {
   /** Hjem shows the key to Ro; any other page its back key and title. */
-  back?: {onPress: () => void; opens?: string} | null;
+  back?: {onPress: () => void; opens?: string; onHold?: () => void} | null;
   heading: string;
   onRest: () => void;
   svar: {onPress: () => void; current: boolean};
@@ -221,6 +221,9 @@ export interface TopbarProps {
   className?: string;
 }
 
+/** How long a press on the back key is a hold (iOS's long-press). */
+export const HOLD_MS = 500;
+
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
   onClock, page, direction = 1, className, svarLabel}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
@@ -230,6 +233,13 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
   const chip = reduced ? {initial: {opacity: 0}, animate: {opacity: 1}, exit: {opacity: 0}} : CHIP_IN;
   const chipTransition = reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade};
   const ring = 2 * Math.PI * 9;
+  // Opt-in hold on the back key (the owner, 6 Dec: »hold inde på tilbage« goes to the overview): held HOLD_MS it
+  // does onHold at once, and the release that follows is not also a back.
+  const held = useRef(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => {
+    clearTimeout(holdTimer.current);
+  }, []);
   const custom: PageCustom = {direction, reduced};
   // The sides only fade (PAGE_SIDE): a tween, never a spring's long tail on opacity.
   const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.fade;
@@ -246,7 +256,27 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
             <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
               <TapButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
                 'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
-                onPress={back.onPress}>
+                onPressStart={() => {
+                  held.current = false;
+                  clearTimeout(holdTimer.current);
+                  const hold = back.onHold;
+                  if (hold) {
+                    holdTimer.current = setTimeout(() => {
+                      held.current = true;
+                      hold();
+                    }, HOLD_MS);
+                  }
+                }}
+                onPressEnd={() => {
+                  clearTimeout(holdTimer.current);
+                }}
+                onPress={() => {
+                  if (held.current) {
+                    held.current = false;
+                    return;
+                  }
+                  back.onPress();
+                }}>
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
                   shadow-pv-key" aria-hidden="true">
                   <Glyph name="back" size={22} stroke={2} />
