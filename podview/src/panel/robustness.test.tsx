@@ -5,7 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {RootBoundary, rootRetryDelay, ScreenBoundary} from './boundary';
 import {
   copenhagenClock, DAILY_RELOAD_KEY, frameSummary, installHeartbeat, installIdleHome, installUpkeep,
-  reloadForStaleBundle, STALE_RELOAD_KEY,
+  micState, reloadForStaleBundle, STALE_RELOAD_KEY,
 } from './health';
 import {attemptUrl, loadWithRetry, retryDelay} from './loader';
 import {RELOAD_EVERY_MS, RELOAD_KEY, RELOAD_STARTUP_MS, reloadAllowed, reloadPage} from './reload';
@@ -520,5 +520,24 @@ describe('HA’s page around the panel', () => {
     } finally {
       document.body.style.removeProperty('overflow');
     }
+  });
+});
+
+describe('the wall’s microphone probe (6 Dec: a long press on Svar)', () => {
+  const win = (secure: boolean, media: unknown, query: () => Promise<{state: string}>) =>
+    ({isSecureContext: secure, navigator: {mediaDevices: media, permissions: {query}}}) as unknown as Window;
+  const getUserMedia = () => undefined;
+
+  it('says why it could not, or the permission’s state, and never asks', async () => {
+    const asked = vi.fn(getUserMedia);
+    expect(await micState(win(false, {getUserMedia: asked}, () => Promise.resolve({state: 'granted'}))))
+      .toBe('insecure');
+    expect(await micState(win(true, undefined, () => Promise.resolve({state: 'granted'})))).toBe('no_api');
+    for (const state of ['granted', 'prompt', 'denied'] as const) {
+      expect(await micState(win(true, {getUserMedia: asked}, () => Promise.resolve({state})))).toBe(state);
+    }
+    expect(await micState(win(true, {getUserMedia: asked}, () => Promise.reject(new TypeError('microphone')))))
+      .toBe('unknown');
+    expect(asked).not.toHaveBeenCalled();
   });
 });

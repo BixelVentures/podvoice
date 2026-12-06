@@ -1,3 +1,7 @@
+## 2.1.117
+
+- PodView: væggen melder nu, om den kan åbne sin mikrofon, som en egenskab på »PodView væg online« (`mic`: `insecure` = siden kører over almindelig http, `no_api`, `granted`, `prompt`, `denied` eller `unknown`). Den spørger aldrig om mikrofonen selv. Det er første skridt mod et langt tryk på »Svar«, der starter PodVoice, som havde man sagt vækkeordet. Integrationen er PodVoice 0.1.103.
+
 ## 2.1.116
 
 - Væggens lysstyrke: Home Assistant sender kun lysstyrken til iPad'en, mens PodView er åben på den. Før blev den også sendt ved hver genstart af Home Assistant, ved Natskærmens skift og ved nye forsøg, mens appen var lukket eller lå i baggrunden. Så kom den frem som Apple-push, og de landede alle på én gang, når iPad'en blev åbnet (»push/lysstyrke-panik«). Når panelet vises igen, beder det selv om den rigtige lysstyrke.

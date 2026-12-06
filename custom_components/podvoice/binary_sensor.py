@@ -58,6 +58,8 @@ class PodViewWallOnline(BinarySensorEntity):
             "stale": health.stale,
             "uptime_s": health.uptime_s,
             "room": health.room,
+            # Whether the wall could open its microphone (insecure = plain http, no getUserMedia).
+            "mic": health.mic,
             # The wall's last stall, recovery or died session (panel_stall.py), kept in the history.
             "last_stall": health.stalls[0] if health.stalls else None,
             "stalls": len(health.stalls),
@@ -69,6 +71,7 @@ class PodViewWallOnline(BinarySensorEntity):
             health.expected_bundle,
             health.stale,
             health.room,
+            health.mic,
             last_stall,
         )
 

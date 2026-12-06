@@ -63,6 +63,8 @@ class PanelHealth:
         self.uptime_s: int | None = None
         self.room: str | None = None
         self.screen: str | None = None
+        # Whether the wall could open its microphone (health.ts micState); None from an older panel.
+        self.mic: str | None = None
         self.expected_bundle: str | None = None
         # The wall's flight recorder (panel_stall.py): the last reports, newest first.
         self.stalls: list[dict] = []
@@ -97,9 +99,17 @@ class PanelHealth:
         self.stalls = [{**report, "at": utcnow().isoformat()}, *self.stalls][:5]
         self._changed()
 
-    def heartbeat(self, bundle: str, uptime_s: int, room: str | None, screen: str | None) -> None:
+    def heartbeat(
+        self,
+        bundle: str,
+        uptime_s: int,
+        room: str | None,
+        screen: str | None,
+        mic: str | None = None,
+    ) -> None:
         self.last_heartbeat = utcnow()
         self.bundle, self.uptime_s, self.room, self.screen = bundle, uptime_s, room, screen
+        self.mic = mic
         self._changed()
 
 
@@ -131,6 +141,7 @@ def async_register_panel_websocket(hass: HomeAssistant) -> None:
 
 
 ENDPOINT = vol.All(str, vol.Length(min=1, max=80))
+MIC_STATES = ("insecure", "no_api", "granted", "prompt", "denied", "unknown")
 
 
 @websocket_api.websocket_command(
@@ -243,6 +254,7 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Required("uptime_s"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100_000_000)),
         vol.Optional("room"): vol.Any(None, vol.All(str, vol.Length(max=128))),
         vol.Optional("screen"): vol.Any(None, vol.All(str, vol.Length(max=32))),
+        vol.Optional("mic"): vol.In(MIC_STATES),
     }
 )
 @callback
@@ -253,6 +265,7 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         msg["uptime_s"],
         _clean(msg.get("room"), 128) or None,
         _clean(msg.get("screen"), 32) or None,
+        msg.get("mic"),
     )
     connection.send_result(
         msg["id"], {"expected_bundle": health.expected_bundle, "stale": health.stale}
