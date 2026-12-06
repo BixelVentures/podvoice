@@ -370,7 +370,9 @@ async def test_a_new_night_level_is_sent_at_once_at_night():
 
 async def test_the_night_follows_its_own_hours():
     hass, clock, store, screen = await _screen(19)
-    await screen.async_update({"night_from": "19:30", "night_until": "06:00", "night_brightness": 15})
+    await screen.async_update(
+        {"night_from": "19:30", "night_until": "06:00", "night_brightness": 15}
+    )
     assert TRACKED.live[-1:] == [(19, 30)]
     assert hass.services.sent == []
     clock.set(19, 30)
