@@ -5,7 +5,9 @@ import {resolve} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
-import {addState, recipesState, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE} from '../../lib/ha/fixtures/recipes';
+import {
+  addState, recipesState, setupState, setupToken, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE,
+} from '../../lib/ha/fixtures/recipes';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {transport} from '../../lib/ha/transport';
@@ -13,8 +15,8 @@ import {useRecipeSession} from '../../screens/recipe/session';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
 import {
-  CODE_ADMIN_ONLY, CODE_NOT_SET, codeGroups, HISTORY_FAILED, IPHONE_PATHS, NO_UPLOADS, SHARE_AFTER, SHARE_LEAD,
-  SHARE_STEPS, SHORTCUT_LEAD, SHORTCUT_STEPS, shortcutFileUrl, WIFI_ONLY,
+  CODE_ADMIN_ONLY, CODE_NOT_SET, HISTORY_FAILED, IPHONE_PATHS, NO_UPLOADS, SETUP_FAILED, SHARE_AFTER, SHARE_LEAD,
+  SHARE_STEPS, SHORTCUT_LEAD, SHORTCUT_STEPS, setupTiming, WIFI_ONLY,
 } from './RecipeAdd';
 import {
   ADD_IDLE_TEXT, addTiming, duplicateText, FETCHING_TEXT, NOT_LINK_TEXT, OUTCOME_TEXT, resetRecipeAdd, savedText,
@@ -51,6 +53,7 @@ const adds = () => fake.calls.filter(call => call.service === 'recipe_add');
 const sheet = () => screen.getByRole('dialog');
 const status = () => document.querySelector('[data-add-status]')?.textContent;
 const TIMING = {...addTiming};
+const SETUP_TIMING = {...setupTiming};
 
 async function openRecipes(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', {name: /^Opskrifter/}));
@@ -82,11 +85,13 @@ describe('Opskrifter: Tilføj opskrift', () => {
       outdated: false});
     Object.assign(addState, {addon: 'up', slowMs: 150, pageBack: false, title: null, category: 'Aftensmad',
       external: true});
+    Object.assign(setupState, {expiresIn: 600, fail: false, minted: 0});
     localStorage.clear();
     useRecipeSession.setState({open: null, category: null, session: null, portions: {}, mode: 'katalog', cover: 0});
   });
   afterEach(() => {
     Object.assign(addTiming, TIMING);
+    Object.assign(setupTiming, SETUP_TIMING);
   });
 
   it('the + key sits in the toolbar in Katalog and Udforsk; nothing follows the grid', async () => {
@@ -175,7 +180,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
-    expect(within(catalog).getByRole('radio', {name: 'Alle'}).getAttribute('aria-checked') ?? 'true').toBe('true');
+    expect(within(catalog).getByRole('radio', {name: /^Alle \(\d+\)$/}).getAttribute('aria-checked') ?? 'true').toBe('true');
     const card = await within(catalog).findByRole('button', {name: /^Æblekage/});
     expect(card.textContent).toContain('Ny');
   });
@@ -321,35 +326,67 @@ describe('Opskrifter: Tilføj opskrift', () => {
     expect(card.textContent).toContain('Ny');
   });
 
-  it('Fra iPhone: Share first, then »Brug genvej via iPhone« with the QR, the host and the grouped code', async () => {
-    expect(IPHONE_PATHS).toEqual(['share', 'shortcut']);
+  it('Fra iPhone: Share first, then »Brug genvej via iPhone« with the setup QR and three steps, no address or code',
+    async () => {
+      expect(IPHONE_PATHS).toEqual(['share', 'shortcut']);
+      const user = userEvent.setup();
+      mount();
+      const add = await openSheet(user);
+      await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
+      const iphone = within(await screen.findByRole('dialog', {name: 'Fra iPhone'}));
+      expect(iphone.getByText(SHARE_LEAD)).toBeTruthy();
+      for (const step of SHARE_STEPS) expect(iphone.getByText(step)).toBeTruthy();
+      expect(iphone.getByText(SHARE_AFTER)).toBeTruthy();
+      expect(setupState.minted).toBe(0);
+      await user.click(iphone.getByRole('button', {name: /^Brug genvej via iPhone/}));
+      const dialog = await screen.findByRole('dialog', {name: 'Genvej til iPhone'});
+      const other = within(dialog);
+      expect(other.getByText(SHORTCUT_LEAD)).toBeTruthy();
+      for (const step of SHORTCUT_STEPS) expect(other.getByText(step)).toBeTruthy();
+      // The QR code opens the setup page on this Home Assistant's own address, with the minted token.
+      const qr = await other.findByRole('img', {name: 'QR-kode til genvejen'});
+      expect(qr.getAttribute('data-qr')).toBe(`https://hjem.example.org/api/podvoice/recipe_setup/${setupToken(1)}`);
+      expect(fake.ws.filter(message => message.type === 'podvoice/recipe_setup_link')).toHaveLength(1);
+      // The wall never shows the address or the code, nor a key to reveal them.
+      const text = dialog.textContent;
+      expect(text).not.toContain('hjem.example.org');
+      expect(text).not.toContain(UPLOAD_CODE);
+      expect(text).not.toContain(UPLOAD_CODE.slice(0, 4) + ' ');
+      expect(other.queryByRole('button', {name: 'Vis'})).toBeNull();
+      expect(other.queryByText(WIFI_ONLY)).toBeNull();
+      expect(dialog.querySelector('[data-upload-code], [data-shortcut-host]')).toBeNull();
+      await user.click(other.getByRole('button', {name: 'Tilbage'}));
+      expect(await screen.findByRole('dialog', {name: 'Fra iPhone'})).toBeTruthy();
+    });
+
+  it('the QR code gets a new link before the old one expires, while the view stays open', async () => {
+    Object.assign(setupState, {expiresIn: 0.3});
+    Object.assign(setupTiming, {leadMs: 100, minMs: 50});
     const user = userEvent.setup();
     mount();
     const add = await openSheet(user);
     await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
-    const iphone = within(await screen.findByRole('dialog', {name: 'Fra iPhone'}));
-    expect(iphone.getByText(SHARE_LEAD)).toBeTruthy();
-    for (const step of SHARE_STEPS) expect(iphone.getByText(step)).toBeTruthy();
-    expect(iphone.getByText(SHARE_AFTER)).toBeTruthy();
-    await user.click(iphone.getByRole('button', {name: /^Brug genvej via iPhone/}));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej via iPhone/}));
     const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
-    expect(other.getByText(SHORTCUT_LEAD)).toBeTruthy();
-    for (const step of SHORTCUT_STEPS) expect(other.getByText(step)).toBeTruthy();
-    const qr = other.getByRole('img', {name: 'QR-kode til genvejen'});
-    expect(qr.getAttribute('data-qr')).toBe(shortcutFileUrl({address:
-      'https://hjem.example.org/api/podvoice/recipe-submissions'} as never));
-    expect(qr.getAttribute('data-qr')).toMatch(/^https:\/\/hjem\.example\.org\/.*assets\/opskrifter-til-podview\.shortcut$/);
-    expect(other.getByText('hjem.example.org')).toBeTruthy();
-    expect(other.queryByText(WIFI_ONLY)).toBeNull();
-    expect(other.queryByText(codeGroups(UPLOAD_CODE))).toBeNull();
-    await user.click(other.getByRole('button', {name: 'Vis'}));
-    expect(other.getByText(codeGroups(UPLOAD_CODE))).toBeTruthy();
-    expect(codeGroups('abcdefghij')).toBe('abcd efgh ij');
+    const qr = () => other.getByRole('img', {name: 'QR-kode til genvejen'}).getAttribute('data-qr') ?? '';
+    await waitFor(() => {
+      expect(qr()).toContain(setupToken(1));
+    });
+    await waitFor(() => {
+      expect(qr()).toContain(setupToken(2));
+    }, {timeout: 2000});
+    // The old code stays until its successor has come: never an empty spot.
+    expect(document.querySelector('[data-setup-pending]')).toBeNull();
     await user.click(other.getByRole('button', {name: 'Tilbage'}));
-    expect(await screen.findByRole('dialog', {name: 'Fra iPhone'})).toBeTruthy();
+    await screen.findByRole('dialog', {name: 'Fra iPhone'});
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const minted = setupState.minted;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    // Gone from view, no more links are asked for.
+    expect(setupState.minted).toBe(minted);
   });
 
-  it('the code only for an administrator, the Wi-Fi line, and an outdated shortcut named on the row', async () => {
+  it('the setup link only for an administrator, the Wi-Fi line, an outdated shortcut named on the row', async () => {
     Object.assign(uploadsState, {admin: false, outdated: true});
     addState.external = false;
     const user = userEvent.setup();
@@ -363,7 +400,32 @@ describe('Opskrifter: Tilføj opskrift', () => {
     const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
     expect(other.getByText(CODE_ADMIN_ONLY)).toBeTruthy();
     expect(other.getByText(WIFI_ONLY)).toBeTruthy();
-    expect(other.queryByRole('button', {name: 'Vis'})).toBeNull();
+    expect(other.queryByRole('img', {name: 'QR-kode til genvejen'})).toBeNull();
+    expect(fake.ws.filter(message => message.type === 'podvoice/recipe_setup_link')).toHaveLength(0);
+  });
+
+  it('a link HA cannot make offers »Prøv igen«; one HA refuses says it is for an administrator', async () => {
+    setupState.fail = true;
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej via iPhone/}));
+    const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
+    expect(await other.findByText(SETUP_FAILED)).toBeTruthy();
+    setupState.fail = false;
+    await user.click(other.getByRole('button', {name: 'Prøv igen'}));
+    expect((await other.findByRole('img', {name: 'QR-kode til genvejen'})).getAttribute('data-qr'))
+      .toContain(setupToken(1));
+    // HA's own refusal (not an administrator after all).
+    fake.commands.set('podvoice/recipe_setup_link', () => {
+      throw Object.assign(new Error('Unauthorized'), {code: 'unauthorized'});
+    });
+    await user.click(other.getByRole('button', {name: 'Tilbage'}));
+    await user.click(within(await screen.findByRole('dialog', {name: 'Fra iPhone'}))
+      .getByRole('button', {name: /^Brug genvej via iPhone/}));
+    expect(await within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'})).findByText(CODE_ADMIN_ONLY))
+      .toBeTruthy();
   });
 
   it('no code set says so', async () => {
@@ -375,6 +437,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej via iPhone/}));
     expect(within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'})).getByText(CODE_NOT_SET))
       .toBeTruthy();
+    expect(setupState.minted).toBe(0);
   });
 
   it('Uploadhistorik lists the uploads with the panel\'s reason, and says when it cannot be read', async () => {

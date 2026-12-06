@@ -8,7 +8,8 @@
 // 4. A 404 page → »Prøv igen« → the page answers now → saved (the retry clears the refusal: retry: true).
 // 5. The add-on down → offline → »Prøv igen« succeeds.
 // 6. An import over 8 s → the slow line → the sheet closed → a notice and »Ny«.
-// 7. »Fra iPhone« → »Brug genvej via iPhone« → »Tilbage« twice.
+// 7. »Fra iPhone« → »Brug genvej via iPhone«: the QR opens the setup page (its token), the wall shows neither the address
+//    nor the code → »Tilbage« twice.
 // 8. The sheet at the top: the form row's bottom is at most 380 px (above the iPad's keyboard).
 
 const adds = page => page.evaluate(() => window.fakeHass.calls.filter(c => c.service === 'recipe_add')
@@ -130,7 +131,12 @@ async function recipeAddSteps(page, base, {sleep, assert}) {
   await sheet.getByRole('button', {name: /^Brug genvej via iPhone/}).tap();
   const other = panel.getByRole('dialog', {name: 'Genvej til iPhone'});
   await other.waitFor();
-  await other.getByRole('img', {name: 'QR-kode til genvejen'}).waitFor();
+  const qr = other.getByRole('img', {name: 'QR-kode til genvejen'});
+  await qr.waitFor();
+  assert.match(await qr.getAttribute('data-qr'),
+    /^https:\/\/hjem\.example\.org\/api\/podvoice\/recipe_setup\/[\w-]{16,64}$/);
+  const shown = await other.textContent();
+  assert.ok(!shown.includes('hjem.example.org') && !shown.includes('uuuu'), 'the wall shows no address or code');
   await sleep(400);
   await sheet.getByRole('button', {name: 'Tilbage'}).tap();
   await panel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
