@@ -175,7 +175,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
-    expect(within(catalog).getByRole('radio', {name: 'Alle'}).getAttribute('aria-checked') ?? 'true').toBe('true');
+    expect(within(catalog).getByRole('radio', {name: /^Alle \(\d+\)$/}).getAttribute('aria-checked') ?? 'true').toBe('true');
     const card = await within(catalog).findByRole('button', {name: /^Æblekage/});
     expect(card.textContent).toContain('Ny');
   });
@@ -321,7 +321,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     expect(card.textContent).toContain('Ny');
   });
 
-  it('Fra iPhone: Share first, then »Brug genvej i stedet« with the QR, the host and the grouped code', async () => {
+  it('Fra iPhone: Share first, then »Brug genvej via iPhone« with the QR, the host and the grouped code', async () => {
     expect(IPHONE_PATHS).toEqual(['share', 'shortcut']);
     const user = userEvent.setup();
     mount();
@@ -331,7 +331,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     expect(iphone.getByText(SHARE_LEAD)).toBeTruthy();
     for (const step of SHARE_STEPS) expect(iphone.getByText(step)).toBeTruthy();
     expect(iphone.getByText(SHARE_AFTER)).toBeTruthy();
-    await user.click(iphone.getByRole('button', {name: /^Brug genvej i stedet/}));
+    await user.click(iphone.getByRole('button', {name: /^Brug genvej via iPhone/}));
     const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
     expect(other.getByText(SHORTCUT_LEAD)).toBeTruthy();
     for (const step of SHORTCUT_STEPS) expect(other.getByText(step)).toBeTruthy();
@@ -357,7 +357,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     const add = await openSheet(user);
     await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
     const iphone = within(await screen.findByRole('dialog', {name: 'Fra iPhone'}));
-    const row = iphone.getByRole('button', {name: /^Brug genvej i stedet/});
+    const row = iphone.getByRole('button', {name: /^Brug genvej via iPhone/});
     expect(row.textContent).toContain('Ny version af genvejen');
     await user.click(row);
     const other = within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'}));
@@ -372,7 +372,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     mount();
     const add = await openSheet(user);
     await user.click(add.getByRole('button', {name: /^Fra iPhone/}));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej i stedet/}));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: /^Brug genvej via iPhone/}));
     expect(within(await screen.findByRole('dialog', {name: 'Genvej til iPhone'})).getByText(CODE_NOT_SET))
       .toBeTruthy();
   });

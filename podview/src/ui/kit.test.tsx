@@ -259,10 +259,14 @@ describe('the kit', () => {
     if (!section) throw new Error('no Widgets section');
     const widgets = within(section);
     const count = WIDGET_KINDS.reduce((sum, kind) => sum + WIDGET_STATES[kind].length, 0);
-    // + Robot's two direct actions, + Musik's longest AI pick (48 characters, wrapping, never an ellipsis).
+    // + Robot's two direct actions, + Musik's longest AI pick (48 characters: two lines as its siblings, the context
+    // line »Dagens valg« with the AI tag always standing; the owner, 6 Dec).
     expect(widgets.getAllByRole('button').length).toBe(count + 3);
-    expect(widgets.getByRole('button', {name: /^Musik, Regnvejrsjazz til en stille torsdag eftermiddag$/})
-      .querySelector('[data-widget-prim="wrap"]')?.className).not.toMatch(/truncate|line-clamp|ellipsis/);
+    const pick = widgets.getByRole('button', {name: /^Musik, Regnvejrsjazz til en stille torsdag eftermiddag$/});
+    expect(pick.querySelector('[data-widget-prim="two"]')?.className).toMatch(/line-clamp-2/);
+    const ctx = pick.querySelector<HTMLElement>('[data-widget-ctx]');
+    expect(ctx?.hidden).toBe(false);
+    expect(ctx?.textContent).toBe('Dagens valg\u2060AI');
     // The whole gallery (every widget, the player modes, the controls and the Svar cards) is one big render.
   }, 15_000);
 });

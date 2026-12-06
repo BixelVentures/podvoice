@@ -69,7 +69,7 @@ describe('Opskrifter on HA', () => {
       const catalog = view('recipes-view');
       // The Home tile's read is the screen's: the first frame is the catalogue, never »Henter«.
       expect(within(catalog).queryByText(/Henter/)).toBeNull();
-      expect(within(catalog).getByText('8 opskrifter')).toBeTruthy();
+      expect(within(catalog).getByRole('radio', {name: 'Alle (8)'})).toBeTruthy();
       const cards = within(within(catalog).getByRole('list', {name: 'Alle opskrifter'})).getAllByRole('button');
       expect(cards).toHaveLength(8);
       // Title, the facts (the yield and ONE short time: the total, else the rise, else the baking) and the source as
@@ -86,11 +86,11 @@ describe('Opskrifter on HA', () => {
       ]);
       const filters = within(catalog).getByRole('radiogroup', {name: 'Kategori'});
       expect(within(filters).getAllByRole('radio').map(chip => chip.textContent)).toEqual([
-        'Alle', 'Brød og bagværk', 'Madpakker', 'Aftensmad', 'Morgenmad',
+        'Alle (8)', 'Brød og bagværk', 'Madpakker', 'Aftensmad', 'Morgenmad',
       ]);
       await user.click(within(filters).getByRole('radio', {name: 'Madpakker'}));
       expect(within(catalog).getAllByRole('listitem')).toHaveLength(3);
-      expect(within(catalog).getByText('3 opskrifter')).toBeTruthy();
+      expect(within(catalog).getByRole('radio', {name: 'Madpakker (3)'})).toBeTruthy();
       expect(reads()).toHaveLength(1);
       expect(topbarTitle()).toBe('Opskrifter');
     });
@@ -325,7 +325,7 @@ describe('Opskrifter on HA', () => {
     expect(await within(catalog).findByText(ERROR_TEXT)).toBeTruthy();
     recipesState.mode = 'ready';
     await user.click(within(catalog).getByRole('button', {name: 'Prøv igen'}));
-    expect(await within(catalog).findByText('8 opskrifter')).toBeTruthy();
+    expect(await within(catalog).findByRole('radio', {name: 'Alle (8)'})).toBeTruthy();
   });
 
   it('»Slet opskrift«: a quiet key at the bottom, the kit\'s confirmation, then the recipe is gone and Opskrifter shows it',
@@ -353,7 +353,7 @@ describe('Opskrifter on HA', () => {
       ]);
       const catalog = view('recipes-view');
       expect(within(catalog).queryByRole('button', {name: /^Burgerboller/})).toBeNull();
-      expect(within(catalog).getByText('7 opskrifter')).toBeTruthy();
+      expect(within(catalog).getByRole('radio', {name: 'Alle (7)'})).toBeTruthy();
       // The add-on's next read agrees.
       await waitFor(() => {
         expect(within(catalog).getAllByRole('button', {name: /, (Meyers|Martinys|Frederikke|Emma)/}).length)

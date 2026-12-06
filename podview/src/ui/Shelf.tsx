@@ -227,29 +227,37 @@ export interface QuickPickProps {
   /** It plays now: the playing mark on the cover (G7 #14). */
   playing?: boolean;
   disabled?: boolean;
+  /** The roomy card (88 high, the cover inset); opt-in. */
+  roomy?: boolean;
   onPress: () => void;
 }
 
-/** A quick pick (the grid of six at the top of Find musik): 64 high, the cover at the left, title and one line. */
-export function QuickPick({title, line, cover, label, busy = false, playing = false, disabled = false, onPress}:
-  QuickPickProps) {
+/** A quick pick (the grid of six at the top of Find musik): 64 high, the cover at the left, title and one line.
+ *  `roomy` (opt-in, the owner 6 Dec: »klemte«): 88 high, the cover inset 12 from the card's edges with its own
+ *  corners, so a two-line title and its line breathe. */
+export function QuickPick({title, line, cover, label, busy = false, playing = false, disabled = false, roomy = false,
+  onPress}: QuickPickProps) {
   return (
     <TapButton
-      className={cx(pressable, 'group/tile flex h-16 min-w-0 items-center gap-3 overflow-hidden rounded-[14px]',
-        'bg-pv-surface pr-3 text-left text-pv-ink')}
+      className={cx(pressable, 'group/tile flex min-w-0 items-center overflow-hidden text-left text-pv-ink',
+        'bg-pv-surface', roomy ? 'h-[88px] gap-3.5 rounded-[18px] p-3 pr-3.5 [&_.pv-qp-cover]:rounded-[10px]'
+          : 'h-16 gap-3 rounded-[14px] pr-3')}
       data-busy={busy ? 'true' : undefined}
       data-playing={playing ? 'true' : undefined}
       aria-label={label}
       isDisabled={disabled}
       onPress={onPress}
     >
-      <span className="relative flex-none">
+      <span className={cx('relative flex-none', roomy && 'pv-qp-cover overflow-hidden')}>
         <ShelfCover src={cover} size={64} className="group-data-[busy]/tile:opacity-60" />
         {playing ? <PlayingMark size={64} /> : null}
       </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <span className={cx('flex min-w-0 flex-col', roomy ? 'gap-1' : 'gap-0.5')}>
         {/* Up to two lines (»Børnejul - De Bedste Julesange For Børn«), never cut mid-title on one. */}
-        <span className="line-clamp-2 text-[16px] leading-5 font-bold break-words">{title}</span>
+        {/* Roomy: a long word is hyphenated the Danish way (»Søndags-|morgen«), never split at a bare letter. */}
+        <span lang={roomy ? 'da' : undefined} className={cx('line-clamp-2 text-[16px] font-bold break-words',
+          roomy ? 'leading-[21px] hyphens-auto' : 'leading-5')}>
+          {title}</span>
         {playing ? <span className="truncate text-[13px] leading-4 font-bold">Spiller</span>
           : line ? <span className="truncate text-[13px] leading-4 text-pv-ink-3">{line}</span> : null}
       </span>

@@ -4,6 +4,7 @@
 // S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
 // surface; the state shows in the content, the material's intensity and its motion. Music, radio, recipes and
 // answers are entries, not states: always a white surface. The whole widget is one press target (React Aria Button).
+import {AiTag} from './AiTag';
 import {pressable, TapButton} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
 import type {CarTone} from './DotMaterial';
@@ -145,8 +146,12 @@ export interface WidgetProps<K extends WidgetKind = WidgetKind> {
   tile?: GlyphName;
   ring?: number;
   /** The most lines the primary line may take: 3 lets it wrap (Musik's AI pick, titles up to 48 characters) at 16/20
-   *  in the space the context line leaves (it is left out). Never an ellipsis. */
-  primLines?: 1 | 3;
+   *  in the space the context line leaves (it is left out). Never an ellipsis. 2 (opt-in): two lines at the siblings'
+   *  size with the context line kept; a longer title ends in an ellipsis. */
+  primLines?: 1 | 2 | 3;
+  /** Opt-in (Musik's AI pick while music plays, the owner 6 Dec: »som søskende«): the kit's AI tag after the context
+   *  line, which then always stands. Use with primLines 2: the title in at most two lines at the siblings' size. */
+  ctxAi?: boolean;
   /** Opt-in (only Radio uses it): 2 lets the context line wrap to a second line, balanced, so a list such as the
    *  station marks »P1 P3 P4 P6 P8« or a long speaker name stands whole. The default stays one line. */
   ctxLines?: 1 | 2;
@@ -218,8 +223,9 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
 
 export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const {kind, state, tone = 'farve', more = 0, prim, ctx = '', alert, big, hours, level = 0, steps, opens, id,
-    description, onPress, className, action, fresh, primLines = 1, ctxLines = 1} = props;
+    description, onPress, className, action, fresh, primLines = 1, ctxLines = 1, ctxAi = false} = props;
   const wrap = primLines === 3;
+  const two = primLines === 2;
   const meta = KIND[kind];
   const look = widgetLook(kind, state);
   const size = props.size ?? meta.size;
@@ -271,8 +277,9 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
         <span className="relative z-2 flex min-w-0 flex-1 flex-col">
           <span className={cx('font-extrabold tracking-[-0.015em]',
             wrap ? 'max-h-[60px] overflow-hidden text-base leading-5 break-words'
-              : cx('h-[26px] truncate leading-[26px]', small ? 'text-lg' : 'text-xl'), look.prim)}
-            data-widget-prim={wrap ? 'wrap' : ''}>{prim}</span>
+              : two ? 'line-clamp-2 text-[17px] leading-5 break-words'
+                : cx('h-[26px] truncate leading-[26px]', small ? 'text-lg' : 'text-xl'), look.prim)}
+            data-widget-prim={wrap ? 'wrap' : two ? 'two' : ''}>{prim}</span>
           {steps ? (
             // A recipe in progress (owner, 30 Nov): its steps as a thin bar at the end of the »Trin 2 af 5« line, so
             // nothing is jammed under the tile at S; done steps ink, the current one orange, the rest pale.
@@ -298,6 +305,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
                   alert === 'error' ? 'bg-pv-danger' : 'bg-pv-alert')} />
               ) : null}
               {ctx}
+              {ctxAi ? <AiTag className="ml-2 h-[18px] bg-pv-surface-2 text-[13px] leading-[18px]" /> : null}
             </span>
           )}
         </span>

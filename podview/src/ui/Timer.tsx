@@ -35,6 +35,9 @@ export interface TimerFaceProps {
   long?: boolean;
   /** The card's K-Btn 56 actions. */
   actions?: ReactNode;
+  /** Opt-in (the owner, 6 Dec): ±1 min as two quiet round keys inside the ring, either side of »af 10:00«, so the
+   *  card's actions hold only its primary key. */
+  stepper?: TimerStepperProps;
   /** A line for the outcome of the last press, and the last-known mark. */
   note?: ReactNode;
   className?: string;
@@ -84,7 +87,7 @@ function Ring({progress, done}: {progress: TimerFaceProps['progress']; done: boo
 }
 
 export function TimerFace({tone, time, total = '', progress, kicker, title, sub = '', long = false, actions, note,
-  className, ref, ...data}: TimerFaceProps) {
+  stepper, className, ref, ...data}: TimerFaceProps) {
   const done = tone === 'faerdig';
   return (
     <motion.article
@@ -103,8 +106,11 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
             long ? 'text-[60px]' : 'text-[88px]')}>
             <RollingDigits text={time} still={2} />
           </span>
-          {total ? <span className="text-[17px] text-pv-on-dark-3">{total}</span> : null}
+          {total && !stepper ? <span className="text-[17px] text-pv-on-dark-3">{total}</span> : null}
+          {/* With the stepper the total stands between its keys (below), at the same place. */}
+          {stepper ? <span className="h-11" /> : null}
         </div>
+        {stepper ? <TimerStepper {...stepper} total={total} /> : null}
       </div>
       <div className="relative z-[1] flex min-w-0 flex-col gap-3">
         <span className="text-[17px] font-semibold wrap-anywhere text-pv-on-dark-3">{kicker}</span>
@@ -124,6 +130,38 @@ const ROUND = cx(pressable, 'flex size-16 items-center justify-center rounded-fu
   'data-[pressed]:brightness-[.92]');
 const PRESET = cx(pressable, 'flex h-16 flex-1 items-center justify-center rounded-pv-pill bg-pv-ink-2 text-[17px]',
   'font-semibold text-pv-on-dark data-[pressed]:brightness-[.92] aria-pressed:bg-pv-on-dark aria-pressed:text-pv-ink');
+
+const STEP = cx(pressable, 'flex size-11 items-center justify-center rounded-full bg-pv-on-dark/10 text-pv-on-dark',
+  'data-[pressed]:bg-pv-on-dark/20 data-[pressed]:brightness-100 data-[busy]:animate-pv-pulse',
+  'motion-reduce:data-[busy]:animate-none');
+
+export interface TimerStepperProps {
+  onMinus: () => void;
+  onPlus: () => void;
+  minusDisabled?: boolean;
+  plusDisabled?: boolean;
+  minusBusy?: boolean;
+  plusBusy?: boolean;
+}
+
+/** A running timer's ±1 min inside its ring (TimerFace `stepper`): − · »af 10:00« · +, quiet beside the primary key. */
+function TimerStepper({onMinus, onPlus, minusDisabled = false, plusDisabled = false, minusBusy = false,
+  plusBusy = false, total}: TimerStepperProps & {total: string}) {
+  return (
+    <div className="absolute inset-x-0 top-[232px] flex items-center justify-center gap-3" role="group"
+      aria-label="Justér tid">
+      <TapButton className={STEP} aria-label="1 minut mindre" isDisabled={minusDisabled}
+        data-busy={minusBusy ? 'true' : undefined} onPress={onMinus}>
+        <Glyph name="minus" size={20} stroke={1.9} />
+      </TapButton>
+      <span className="min-w-[72px] text-center text-[17px] text-pv-on-dark-3" aria-hidden="true">{total}</span>
+      <TapButton className={STEP} aria-label="1 minut mere" isDisabled={plusDisabled}
+        data-busy={plusBusy ? 'true' : undefined} onPress={onPlus}>
+        <Glyph name="plus" size={20} stroke={1.9} />
+      </TapButton>
+    </div>
+  );
+}
 
 export interface TimerDraftProps {
   /** The chosen time (»5:00«) and its unit line (»min : sek«). */

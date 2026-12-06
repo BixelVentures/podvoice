@@ -83,12 +83,11 @@ export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void
   }, [axis]);
 }
 
-// The fade's length along the axis: the old wall page's 48 px for a row, 24 for a vertical list.
+// The fade's length along the axis: 32 px for a row, 24 for a vertical list. A row's fade is eased (the owner, 6 Dec:
+// the straight 48 px ramp read as a white wash over the last covers): nearly opaque, then it dissolves only at the
+// very edge, as iOS's own rows do. Its stops are many, so they live in app.css (`pv-fade-x`, keyed on data-edge).
 const MASK: Record<ScrollAxis, string> = {
-  x: 'data-[edge=end]:[mask-image:linear-gradient(90deg,#000_calc(100%-48px),transparent)] ' +
-    'data-[edge=start]:[mask-image:linear-gradient(90deg,transparent,#000_48px)] ' +
-    // One unbroken string: Tailwind finds a class only whole (split, the middle of a row had no fade at all).
-    'data-[edge="start_end"]:[mask-image:linear-gradient(90deg,#0000,#000_48px,#000_calc(100%-48px),#0000)]',
+  x: 'pv-fade-x',
   y: 'data-[edge=end]:[mask-image:linear-gradient(#000_calc(100%-24px),transparent)] ' +
     'data-[edge=start]:[mask-image:linear-gradient(transparent,#000_24px)] ' +
     'data-[edge="start_end"]:[mask-image:linear-gradient(transparent,#000_24px,#000_calc(100%-24px),transparent)]',

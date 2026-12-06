@@ -83,12 +83,16 @@ function Categories({recipes}: {recipes: Recipe[]}) {
   const [more, setMore] = useState(false);
   const {ranked, shown, inSegment, rest} = useCategories(recipes);
   if (ranked.length < 2) return <span />;
+  // The chosen chip carries its count (»Alle (8)«, »Morgenmad (3)«; the owner, 6 Dec): no count field beside it.
+  const chosen = shown ?? ALL;
+  const counted = (id: string, label: string) => (id === chosen
+    ? `${label} (${String(catalog(recipes, shown).length)})` : label);
   return (
     <>
       <Segment aria-label="Kategori" value={shown ?? ALL} onChange={value => {
         if (value === MORE) setMore(true);
         else setCategory(value === ALL ? null : value);
-      }} options={[{id: ALL, label: 'Alle'}, ...inSegment.map(name => ({id: name, label: name})),
+      }} options={[{id: ALL, label: counted(ALL, 'Alle')}, ...inSegment.map(name => ({id: name, label: counted(name, name)})),
         ...(rest.length ? [{id: MORE, label: 'Flere'}] : [])]} />
       <Sheet isOpen={more} onClose={() => {
         setMore(false);
@@ -171,21 +175,6 @@ function ViewLayer({reduced, children}: {reduced: boolean; children: ReactNode})
 // The new view starts this far into the old one's fade (half the fade token).
 const VIEW_OVERLAP_S = 0.08;
 
-// Katalog's count beside the view key: it fades in after »Katalog« has begun to leave, and out of the flow (where it
-// stood) when »Katalog« slides in over its place.
-function CountLayer({reduced, children}: {reduced: boolean; children: ReactNode}) {
-  const present = useIsPresent();
-  const fade = reduced ? TRANSITION.reduced : TRANSITION.fade;
-  return (
-    <motion.span className={cx('text-base whitespace-nowrap text-pv-ink-3',
-      !present && 'pointer-events-none absolute top-1/2 left-0 -translate-y-1/2')}
-      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0, transition: fade}}
-      transition={reduced ? fade : {...fade, delay: VIEW_OVERLAP_S}}>
-      {children}
-    </motion.span>
-  );
-}
-
 // The journal while Opskrifter is shown (every minute): an iPhone's new recipe reads the catalogue and gets »Ny«; and
 // »Færdig« brings the added recipe into view (»Alle« when the chosen category does not hold it).
 function useAddedRecipes(recipes: Recipe[], shown: string | null) {
@@ -257,11 +246,6 @@ export function RecipesScreen() {
             {exploring ? resume('line') : <Categories recipes={recipes} />}
           </div>
           <div className="relative flex shrink-0 items-center gap-4">
-            <AnimatePresence initial={false}>
-              {exploring ? null : (
-                <CountLayer key="count" reduced={reduced}>{recipeCount(catalog(recipes, shown).length)}</CountLayer>
-              )}
-            </AnimatePresence>
             <ViewSwitch value={exploring ? 'udforsk' : 'katalog'} onChange={setMode} />
             {addKey(44)}
           </div>

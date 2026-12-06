@@ -116,9 +116,11 @@ function MusicWidget({players}: {players: string[]}) {
         state="forslag"
         opens="find"
         prim={pick.title}
-        // The title may take up to three lines (48 characters, never an ellipsis); the context line then gives way.
-        primLines={3}
-        ctx="Dagens AI-valg"
+        // As its siblings (the owner, 6 Dec): the title in at most two lines, the context line always, with the AI tag.
+        primLines={2}
+        ctx="Dagens valg"
+        ctxAi
+        description="Dagens AI-valg"
         {...(cover ? {cover} : {tile: 'disc' as const})}
         onPress={open}
       />

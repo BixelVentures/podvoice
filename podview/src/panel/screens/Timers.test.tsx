@@ -133,9 +133,11 @@ describe('Timer on the kit', () => {
     expect(within(face).getByText('Tæller ned')).toBeTruthy();
     expect(within(face).getByText(/^Færdig kl\. \d\d\.\d\d$/)).toBeTruthy();
     expect(within(face).getByText('af 10:00')).toBeTruthy();
-    // A-Timer's running board: +1 min, −1 min, then Annuller (G7 #15, lead ruling).
+    // A-Timer (the owner, 6 Dec): ±1 min inside the ring around »af 10:00«, Annuller the card's one primary key.
+    expect(within(within(face).getByRole('group', {name: 'Justér tid'})).getAllByRole('button')
+      .map(key => key.getAttribute('aria-label'))).toEqual(['1 minut mindre', '1 minut mere']);
     expect(within(within(face).getByRole('group', {name: 'Betjen timer'})).getAllByRole('button')
-      .map(key => key.getAttribute('aria-label'))).toEqual(['1 minut mere', '1 minut mindre', 'Annuller timer']);
+      .map(key => key.getAttribute('aria-label'))).toEqual(['Annuller timer']);
     // The draft steps aside while a timer runs; »Tidligere timere« stays, waiting.
     expect(view.queryByRole('form', {name: 'Ny timer'})).toBeNull();
     expect(view.getByRole<HTMLButtonElement>('button', {name: '10:00, Seneste. Justér før start'}).disabled)
