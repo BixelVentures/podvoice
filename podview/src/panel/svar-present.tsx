@@ -18,6 +18,7 @@ import {currentScreen, useNav} from './nav';
 import {enterRest, useRest} from './Rest';
 import {useAnswerRoom, VOICE_PHASE_ENTITY} from './screens/Answers';
 import {voicePhase} from './screens/svar-model';
+import {talking as talkingNow, useWallTalk} from './wall-talk';
 
 export const AUTO_RETURN_MS = 20_000;
 export const PRESENT_QUIET_MS = 1_000;
@@ -159,7 +160,9 @@ export function SvarPresenter() {
   const shown = useSvarPresented(state => state.shown);
   const onSvar = useNav(state => currentScreen(state) === 'answers');
   const resting = useRest(state => state.active);
-  const talking = TALKING.has(voicePhase(useEntity(VOICE_PHASE_ENTITY), room)) || !!data?.building;
+  // The wall's own long-press conversation (wall-talk.ts) is a conversation too.
+  const wallTalking = useWallTalk(talkingNow);
+  const talking = TALKING.has(voicePhase(useEntity(VOICE_PHASE_ENTITY), room)) || !!data?.building || wallTalking;
   // Leaving Svar, by a tap or under Ro, ends it; Svar the user opened goes back to the screen under it the same way.
   useEffect(() => {
     if (shown && (!onSvar || resting)) useSvarPresented.setState({shown: null});

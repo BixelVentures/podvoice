@@ -161,24 +161,21 @@ describe('the kit', () => {
     expect(press).toHaveBeenCalledTimes(1);
   });
 
-  it('Kit-SvarKnap: the Svar key\'s seven states, each with its own label; only »stum« is slashed (no dot)', async () => {
+  it('Kit-SvarKnap: the Svar key\'s six states, each with its own label, no dot and no footnote', async () => {
     const svar = vi.fn();
     const labels: Record<string, string> = {hvile: 'Svar', lytter: 'Lytter…', taenker: 'Tænker…', svarer: 'Svarer…',
-      fejl: 'Svar kom ikke', stum: 'Svar', offline: 'Forbinder til Home Assistant …'};
+      fejl: 'Svar kom ikke', offline: 'Forbinder til Home Assistant …'};
     for (const [state, label] of Object.entries(labels)) {
       const {unmount} = render(<Topbar heading="Hjem" onRest={() => undefined} svar={{onPress: svar, current: false}}
         svarState={state as keyof typeof SVAR_PILL} clock="14.30" date="Man. 9. nov." />);
       const key = screen.getByRole('button', {name: /^Se tidligere svar/});
       expect([key.dataset.svarState, key.textContent]).toEqual([state, label]);
-      expect(key.querySelectorAll('[data-svar-slash]')).toHaveLength(state === 'stum' ? 1 : 0);
       expect(key.querySelectorAll('[data-svar-dot]')).toHaveLength(0);
-      // The slashed grille is dimmed (the muted ink); every other state keeps its own grille ink.
-      const dots = [...key.querySelectorAll('[aria-hidden="true"] i')];
-      expect(dots.every(dot => dot.classList.contains('bg-pv-ink-3'))).toBe(state === 'stum');
+      expect(key.querySelector('[data-svar-footnote]')).toBeNull();
       await userEvent.click(key);
       unmount();
     }
-    expect(svar).toHaveBeenCalledTimes(7);
+    expect(svar).toHaveBeenCalledTimes(6);
   });
 
   it('A-SvarKort: the card\'s anatomy, follow-ups on top, »bygges« in the same places, and »I dag«', async () => {

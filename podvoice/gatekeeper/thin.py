@@ -696,8 +696,15 @@ class ThinSession:
         live_close_guard_s: float | None = None,
         live_close_guard_ref: str
         | None = None,  # Measured physical artifact reference, never guessed.
+        presentation_room: str | None = None,
+        presentation_owner: object | None = None,
     ) -> None:
         self.room = room
+        # Where this session's answer cards land (PodView's Svar): its own room, unless it
+        # speaks for a configured room (the wall's long-press conversation), whose session owns that
+        # room's cards. Identity only; the other session is never called.
+        self._presentation_room = presentation_room or room
+        self._presentation_owner = presentation_owner
         self.attention = attention
         self.heartbeat = heartbeat
         self.brain = brain
@@ -2371,7 +2378,12 @@ class ThinSession:
             with contextlib.suppress(Exception):
                 sink = getattr(self.tools, "podview_receipts", None)
                 if sink is not None:
-                    sink.revoke(self.room, self, self._history_session, self._epoch)
+                    sink.revoke(
+                        self._presentation_room,
+                        self._card_owner(),
+                        self._history_session,
+                        self._epoch,
+                    )
         if reason in ("stop-word", "stop") and self.live_alpha and not self._live_webrtc:
             stop_close = getattr(self.brain, "request_stop_close", None)
             if callable(stop_close):
@@ -2389,7 +2401,12 @@ class ThinSession:
             with contextlib.suppress(Exception):
                 sink = getattr(self.tools, "podview_receipts", None)
                 if sink is not None:
-                    sink.complete(self.room, self, self._history_session, self._epoch)
+                    sink.complete(
+                        self._presentation_room,
+                        self._card_owner(),
+                        self._history_session,
+                        self._epoch,
+                    )
         # Synchronous barrier: an ACK wait must not leave reader/tool publication
         # alive for another event-loop turn after the user pressed/spoke stop.
         self._transport_closing = True
@@ -7874,8 +7891,8 @@ class ThinSession:
             for result in results[:16]:
                 source_call_id = result.get("id")
                 sink.offer(
-                    self,
-                    room_id=self.room,
+                    self._card_owner(),
+                    room_id=self._presentation_room,
                     session_id=session_id,
                     session_epoch=epoch,
                     turn_id=turn_id,
@@ -7903,6 +7920,10 @@ class ThinSession:
                 )
         except Exception:
             pass  # Optional presentation must not alter speech or tool lifecycle.
+
+    def _card_owner(self) -> object:
+        """The owner PodView's answer history knows for the presentation room."""
+        return self if self._presentation_owner is None else self._presentation_owner
 
     def _offer_completed_presentation(self, event) -> None:
         """The delegation's final answer exists (Live speaks it next): start its answer card now.
@@ -7956,8 +7977,8 @@ class ThinSession:
                 else None
             )
             sink.offer_completed_answer(
-                self,
-                room_id=self.room,
+                self._card_owner(),
+                room_id=self._presentation_room,
                 session_id=session,
                 session_epoch=epoch,
                 turn_id=f"live:{event.generation}:{event.response_id}",

@@ -43,6 +43,22 @@ _QUEUE_MAXSIZE = 200  # ~4 s of 20 ms frames, same backpressure policy as the pu
 _COMMAND_JOIN_DIAGNOSTIC_S = 2.0  # Report stuck cleanup; never abandon its owned task.
 
 
+class UnknownTalkRoom(ValueError):
+    """A wall talk asked for a room this add-on does not have."""
+
+
+def wall_talk_room(room: str | None, rooms) -> str | None:
+    """The configured room a talk socket speaks for, or None for the Talk tab's own.
+
+    No room (or the Talk tab's pseudo-room) keeps today's Talk; a configured room is the
+    wall's long-press conversation; anything else is refused before an engine is built."""
+    if not room or room == TALK_ROOM:
+        return None
+    if room not in rooms:
+        raise UnknownTalkRoom("unknown_room")
+    return room
+
+
 class TalkConnection:
     """One ordered, versioned server->browser channel.
 
@@ -839,8 +855,11 @@ class TalkHub:
     """StatusHub-shaped adapter: the engine's status calls become WS messages, so the
     tab shows the same state/activity/transcripts the panel shows for a real room."""
 
-    def __init__(self, send_json, history=None) -> None:
+    def __init__(self, send_json, history=None, *, history_room: str | None = None) -> None:
         self._send = send_json  # async callable(dict)
+        # The wall's long-press conversation (PodView's Svar key) speaks for a configured room: its
+        # transcripts are that room's, so its Svar shows them. The Talk tab keeps its own.
+        self._history_room = history_room
         owner = getattr(send_json, "__self__", None)
         self._post_ordered = getattr(owner, "post_json", None)
         self._segments = TranscriptSegments()
@@ -935,7 +954,12 @@ class TalkHub:
         observed_at = time.time() if ts is None else ts
         if self._history is not None:
             rec = self._history.append_fragment(
-                room, direction, text, ts=observed_at, session=session, generation=generation
+                self._history_room or room,
+                direction,
+                text,
+                ts=observed_at,
+                session=session,
+                generation=generation,
             )
         else:
             rec = self._segments.fragment(
@@ -959,7 +983,9 @@ class TalkHub:
             # metadata used by the History tab, not another Talk rendering protocol.
             self._post({"type": "transcript", "dir": direction, "text": text})
         if self._history is not None and text:
-            self._history.append(room, direction, text, ts=observed_at, session=session)
+            self._history.append(
+                self._history_room or room, direction, text, ts=observed_at, session=session
+            )
 
     def submitted_text(
         self,
@@ -972,7 +998,7 @@ class TalkHub:
         """Persist accepted typed input; command_result owns its one visible bubble."""
         if self._history is not None and text:
             self._history.append(
-                room,
+                self._history_room or room,
                 "in",
                 text,
                 ts=time.time() if ts is None else ts,

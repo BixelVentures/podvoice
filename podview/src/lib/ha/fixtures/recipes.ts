@@ -34,6 +34,11 @@ export const uploadsState: {
 } = {mode: 'ready', uploads: UPLOADS_SAMPLE, admin: true, codeSet: true, outdated: false};
 export const UPLOAD_CODE = 'u'.repeat(40);
 
+// podvoice/recipe_setup_link (recipe_setup.py): a new setup link per call, for an administrator only. `expiresIn` in
+// seconds; `fail` leaves the answer unreadable; `minted` counts the links handed out.
+export const setupState: {expiresIn: number; fail: boolean; minted: number} = {expiresIn: 600, fail: false, minted: 0};
+export const setupToken = (serial: number) => `setup${String(serial).padStart(4, '0')}${'t'.repeat(23)}`;
+
 // podvoice.recipe_add, as the add-on's import answers (recipe_submissions.py's receipts): the page a link names decides,
 // by its path, so a test or the journey picks an outcome by the link it pastes. A link to a recipe in the catalogue is
 // a duplicate; /langsom is fetched for `slowMs` (202, then the journal says saved); /findes-ikke stays »not_found«
@@ -118,9 +123,15 @@ function addAnswer(data: Record<string, unknown>): {response: unknown} {
   return {response: {ok: true, id, status: 'saved', title}};
 }
 
-export const fakeRecipes = {recipesState, uploadsState, addState, addedRecipe};
+export const fakeRecipes = {recipesState, uploadsState, addState, setupState, addedRecipe};
 
 export function installRecipesFake(fake: FakeHass): void {
+  fake.commands.set('podvoice/recipe_setup_link', () => {
+    if (!uploadsState.admin) throw Object.assign(new Error('Unauthorized'), {code: 'unauthorized'});
+    if (setupState.fail) return {nope: true};
+    setupState.minted += 1;
+    return {path: `/api/podvoice/recipe_setup/${setupToken(setupState.minted)}`, expires_in: setupState.expiresIn};
+  });
   fake.handle('podvoice.recipe_add', data => addAnswer(data));
   fake.handle('podvoice.recipes_snapshot', () => {
     if (recipesState.mode === 'unavailable') return {response: {ok: false, error: 'addon_unavailable'}};

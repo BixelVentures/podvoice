@@ -10,6 +10,7 @@ import {currentScreen, useNav, resetNav, routeArea} from './nav';
 import {AUTO_RETURN_MS} from './svar-present';
 import {HOLD_MS} from '../ui/Topbar';
 import {PREVIOUS_KEEP_MS, Shell, OFFLINE_TEXT, WARM_KEEP_MS} from './Shell';
+import {FAILURE, resetWallTalk} from './wall-talk';
 
 let fake: FakeHass;
 
@@ -184,6 +185,29 @@ describe('PodView HA panel', () => {
     await user.click(await screen.findByRole('button', {name: 'Tilbage'}));
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'music']);
   });
+
+  it('holding Svar starts the wall’s talk; without a microphone the key says so and rests (the owner, 6 Dec)',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const key = screen.getByRole('button', {name: /^Se tidligere svar/});
+      expect(key.dataset.svarHold).toBe('ready');
+      await user.pointer({keys: '[MouseLeft>]', target: key});
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, HOLD_MS + 100));
+      });
+      await user.pointer({keys: '[/MouseLeft]', target: key});
+      // This page has no microphone (as a web view on plain http): said on the key, never a stuck state.
+      await waitFor(() => {
+        expect([key.dataset.svarState, key.textContent]).toEqual(['fejl', FAILURE.micUnavailable]);
+      });
+      // The hold's release did not also open Svar.
+      expect(currentScreen(useNav.getState())).toBe('home');
+      act(() => {
+        resetWallTalk();
+      });
+      expect(key.dataset.svarState).toBe('hvile');
+    });
 
   it('keeps only Hjem, the current and the previous screen mounted; others are built on a visit', async () => {
     const user = userEvent.setup();

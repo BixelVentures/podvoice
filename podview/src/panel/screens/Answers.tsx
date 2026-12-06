@@ -105,11 +105,14 @@ function useKnownAnswers() {
 }
 
 /** The Svar key's state: the add-on's voice phase for this room (no unread state: answers open Svar by themselves). */
-export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase} {
+export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase; voiceOffline?: string} {
   const {room} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const {connected} = useLink();
-  return svarPill(phase, connected);
+  const wall = useRoom().room;
+  const {voiceOffline, ...pill} = svarPill(phase, connected);
+  // The footnote names the wall's room for VoiceOver (never on the key itself).
+  return voiceOffline ? {...pill, voiceOffline: wall?.name ?? ''} : pill;
 }
 
 // The »↑ N nye svar« key (svar-today's): threads that were not on the list when the user last saw its top, or the

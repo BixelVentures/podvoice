@@ -120,6 +120,8 @@ export function createFakeHass({
       push: (message: unknown) => void}>(),
     // A fixture's own websocket subscription (fixtures/addon.ts, fixtures/music.ts): its first push for a message.
     subscribers: new Map<string, (message: Record<string, unknown>) => unknown>(),
+    // A fixture's own websocket command (fixtures/recipes.ts): its answer, or a thrown HA error.
+    commands: new Map<string, (message: Record<string, unknown>) => unknown>(),
     // Subscriptions pushed again after every change of HA's state and every PodVoice service answer, as the
     // integration's panel_live.py does (podvoice/robot_subscribe, podvoice/vehicle_subscribe).
     pushOnChange: new Set<string>(),
@@ -360,6 +362,11 @@ export function createFakeHass({
     if (message.type === 'podvoice/panel_report') return answer({logged: true});
     if (message.type === 'podvoice/panel_heartbeat') {
       return answer({expected_bundle: fake.expectedBundle, stale: fake.expectedBundle !== null});
+    }
+    const command = typeof message.type === 'string' ? fake.commands.get(message.type) : undefined;
+    if (command) {
+      const value = command(message);
+      return answer(null).then(() => value);
     }
     throw Object.assign(new Error('Unknown command.'), {code: 'unknown_command'});
   }
