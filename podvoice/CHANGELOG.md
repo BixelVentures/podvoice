@@ -1,3 +1,7 @@
+## Næste version
+
+- PodView: hold »Svar« inde for at tale med PodVoice fra væggen, som havde man sagt »hey chat« til en Voice PE. Mens du holder, fyldes knappen med lyttefarven; efter et halvt sekund står der »Starter…«, og når PodVoice lytter, står der »Lytter…«, og Svar åbner. Derefter klarer PodVoice selv samtalen (»Tænker…«, »Svarer…«, opfølgende spørgsmål) og slutter, når der bliver stille. Svaret høres fra iPad'en, gemmes i rummets Svar, og »spil musik« og lignende gælder væggens rum. Et kort tryk åbner Svar som før, og hold igen for at stoppe samtalen. Mikrofonen åbnes kun af det lange tryk og lukkes, når samtalen slutter, eller siden skjules. Kan den ikke bruges, står det ærligt på knappen et øjeblik (fx »Mikrofonen er ikke tilladt«, »PodVoice svarer ikke«), og så hviler den igen. Første gang spørger iPad'en om lov til mikrofonen. Home Assistant formidler forbindelsen (kun én samtale fra væggen ad gangen); musikken i rummet dæmpes endnu ikke, mens væggen lytter.
+
 ## 2.1.117
 
 - PodView: væggen melder nu, om den kan åbne sin mikrofon, som en egenskab på »PodView væg online« (`mic`: `insecure` = siden kører over almindelig http, `no_api`, `granted`, `prompt`, `denied` eller `unknown`). Den spørger aldrig om mikrofonen selv. Det er første skridt mod et langt tryk på »Svar«, der starter PodVoice, som havde man sagt vækkeordet. Integrationen er PodVoice 0.1.103.

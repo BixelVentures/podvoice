@@ -15,6 +15,7 @@ import {installFrameMeter} from '../lib/diagnostics/frame-meter';
 import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
 import {installResync} from '../lib/ha/resync';
+import {installWallTalkGuard} from './wall-talk';
 import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
 import {RootBoundary} from './boundary';
@@ -212,6 +213,8 @@ export class PodViewPanel extends HTMLElement {
         this.#upkeep = null;
       },
       installResync(),
+      // Hold to talk: a hidden page or a panel going away closes the microphone at once.
+      installWallTalkGuard(doc),
       installHostLock(win),
       installLastKnown(),
       installErrorReporting(reporter, win),

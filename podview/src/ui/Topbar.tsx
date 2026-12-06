@@ -3,7 +3,7 @@
 // the player column: the running timer, the weather (the way to Vejr) and the clock with the date.
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
-import {useEffect, useLayoutEffect, useRef} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
@@ -120,12 +120,15 @@ const KEY = cx(pressable, 'flex items-center bg-pv-surface text-pv-ink data-[pre
 // frame by frame. No layout projection here: measuring it would reset the moving screens' transforms on every
 // phase change. Reduced motion: the width changes at once and the label cross-fades.
 const SURFACE = /^(bg-|shadow-|inset-ring-)/;
-function SvarKey({className, label, ariaLabel, current, state, phase, ink, small, onPress}: {
+function SvarKey({className, label, ariaLabel, current, state, phase, ink, small, onPress, onHold,
+  charged = false}: {
   className: string; label: string; ariaLabel: string; current: boolean; state: SvarPillState | undefined;
-  phase: VoicePhase; ink: string; small: boolean; onPress: () => void;
+  phase: VoicePhase; ink: string; small: boolean; onPress: () => void; onHold?: (() => void) | undefined;
+  charged?: boolean;
 }) {
   const reduced = useReducedMotion() ?? false;
   const key = useRef<HTMLButtonElement>(null);
+  const hold = useHold(onHold);
   const width = useMotionValue<number | null>(null);
   useLayoutEffect(() => {
     const node = key.current;
@@ -153,10 +156,16 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
     <TapButton ref={key} id="open-history" className={cx(pressable, 'group/svar relative flex h-12 items-center gap-3',
       'rounded-3xl pr-[22px] pl-4', text)}
       aria-label={ariaLabel} aria-current={current ? 'page' : false} data-opens="answers" data-svar-state={state}
-      onPress={onPress}>
-      <motion.span aria-hidden="true" className={cx('absolute inset-y-0 left-1/2 rounded-3xl transition-colors',
-        'duration-(--duration-pv-tap) ease-pv-out group-data-[pressed]/svar:shadow-none', surface)}
-        style={{x: '-50%', width: useWidth(width)}} />
+      {...(onHold ? {'data-svar-hold': hold.charging || charged ? 'charging' : 'ready'} : {})}
+      onPressStart={hold.start} onPressEnd={hold.end}
+      onPress={() => {
+        if (!hold.consume()) onPress();
+      }}>
+      <motion.span aria-hidden="true" className={cx('absolute inset-y-0 left-1/2 overflow-hidden rounded-3xl',
+        'transition-colors duration-(--duration-pv-tap) ease-pv-out group-data-[pressed]/svar:shadow-none', surface)}
+        style={{x: '-50%', width: useWidth(width)}}>
+        {onHold ? <HoldFill charging={hold.charging || charged} reduced={reduced} /> : null}
+      </motion.span>
       <span className="relative">
         <Grille phase={phase} ink={ink} small={small} />
         {state === 'stum' ? <GrilleSlash /> : null}
@@ -170,6 +179,55 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
         </AnimatePresence>
       </span>
     </TapButton>
+  );
+}
+
+// The Svar key's opt-in hold (hold to talk, the owner 6 Dec): held HOLD_MS it does onHold at once, and the release
+// that follows is not also a tap. A release (or a cancelled touch) before then is the key's ordinary tap or nothing.
+function useHold(onHold: (() => void) | undefined) {
+  const [charging, setCharging] = useState(false);
+  const held = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+  }, []);
+  return {
+    charging,
+    start: () => {
+      held.current = false;
+      clearTimeout(timer.current);
+      if (!onHold) return;
+      setCharging(true);
+      timer.current = setTimeout(() => {
+        held.current = true;
+        setCharging(false);
+        onHold();
+      }, HOLD_MS);
+    },
+    end: () => {
+      clearTimeout(timer.current);
+      setCharging(false);
+    },
+    /** Whether the press that just ended was the hold (its release does nothing more). */
+    consume: () => {
+      const was = held.current;
+      held.current = false;
+      return was;
+    },
+  };
+}
+
+// The hold's feedback: the listening colour fills the key from its leading edge over the hold (linear, as a
+// progress), so the key is already the listening colour when the hold ends; let go early and it drains at once.
+// Reduced motion: the colour fades in over the hold instead of moving.
+function HoldFill({charging, reduced}: {charging: boolean; reduced: boolean}) {
+  const over = {duration: HOLD_MS / 1000, ease: 'linear'} as const;
+  return (
+    <motion.span aria-hidden="true" data-svar-fill={charging ? 'charging' : 'empty'}
+      className="absolute inset-0 origin-left rounded-3xl bg-pv-listen"
+      initial={false}
+      animate={reduced ? {opacity: charging ? 1 : 0} : {scaleX: charging ? 1 : 0, opacity: charging ? 1 : 0}}
+      transition={charging ? over : TRANSITION.fade} />
   );
 }
 
@@ -196,7 +254,9 @@ export interface TopbarProps {
   back?: {onPress: () => void; opens?: string; onHold?: () => void} | null;
   heading: string;
   onRest: () => void;
-  svar: {onPress: () => void; current: boolean};
+  /** Svar: a tap opens it; `onHold` (opt-in) is a held press (HOLD_MS), shown as the listening colour filling the
+   *  key; `charged` keeps it filled (what the hold started is starting). */
+  svar: {onPress: () => void; current: boolean; onHold?: () => void; charged?: boolean};
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
@@ -221,7 +281,7 @@ export interface TopbarProps {
   className?: string;
 }
 
-/** How long a press on the back key is a hold (iOS's long-press). */
+/** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
@@ -305,7 +365,8 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
         ariaLabel={['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
           ...(svarState === 'stum' ? ['stemmen er ikke forbundet'] : [])].join(' · ')}
         current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
-        small={svarState === 'offline'} onPress={svar.onPress} />
+        small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
+        charged={svar.charged ?? false} />
       {/* The right side spans the player column under it (372) in three equal thirds: the running timer (or a
           fault), the weather (the way to Vejr) and the clock with the date. An empty third keeps its place, so
           nothing jumps when a chip comes or goes. */}
