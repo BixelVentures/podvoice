@@ -23,8 +23,7 @@ import type {ReactNode} from 'react';
 import {useEntities, useLink, usePanelConfig, transport} from '../lib/ha/transport';
 import {albumError, albumLine, refreshLine, usePhotoAlbum, useRefreshPhotos} from '../lib/ha/photos';
 import type {RefreshOutcome} from '../lib/ha/photos';
-import {brightnessOf, clockOf, clockText, minutesOf, saveWall, useWallLevel, useWallScreen, wall,
-  wallDevice, wallKey, wifiOf} from '../lib/ha/wall';
+import {clockOf, clockText, minutesOf, saveWall, useWallScreen, wallDevice, wallKey, wifiOf} from '../lib/ha/wall';
 import type {WallScreen, WallSettings} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper, SwitchKey, TapButton, cx,
@@ -32,7 +31,6 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
 import {useScreenSettings} from './screen-settings';
-import {Notice} from './ui';
 
 export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
 export const KIOSK_OFF_NOTE = 'Slå kiosktilstand til i Home Assistant-appen på væggen for at styre lysstyrken herfra.';
@@ -194,46 +192,23 @@ function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; 
 
 function Main({night, onNight, returned}: {night: Night; onNight: () => void; returned: boolean}) {
   const {generation, connected} = useLink();
-  const client = useQueryClient();
   // The wall is the device the integration names (this user's own Companion device); the Companion devices are read
   // from HA's registries when the sheet opens (and after a resync).
   const {data: screen} = useWallScreen(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- generation re-reads the registries after a resync
   const device = useMemo(() => wallDevice(transport.current(), screen), [generation, screen]);
-  const [brightness, kiosk, ssid] = useEntities(device ? [device.brightness, device.kioskMode, device.ssid] : []);
-  const shown = useWallLevel(device, brightness ?? null);
+  const [kiosk, ssid] = useEntities(device ? [device.kioskMode, device.ssid] : []);
   const {room} = useRoom();
   const diagnostics = useDiagnostics();
-  const level = brightnessOf(brightness ?? null);
-  const controllable = !!device?.notify && kiosk?.state === 'on' && level !== null;
+  const controllable = !!device?.notify && kiosk?.state === 'on';
   const [about, setAbout] = useState(false);
   const wifi = wifiOf(ssid ?? null);
   const name = device ? [device.model, device.name].filter((part, index, all) => part && all.indexOf(part) === index)
     .join(' · ') : '';
-  // Only Home Assistant refusing the command is a failure the sheet knows of; the iPad reports its level rarely.
-  const notice = shown.failed ? NO_ANSWER_TEXT : '';
   return (
     <div className="flex flex-col gap-pv-s3" data-device={controllable ? 'kiosk' : 'unbound'}>
       <Group>
-        {controllable ? (
-          <ListRow tone="line" className={cx(ROW, 'flex-col items-stretch justify-center gap-0')}
-            data-brightness={shown.failed ? 'failed' : 'kiosk'}>
-            <Slider variant="kit" showLabel label="Lysstyrke" tone="ink" value={shown.level ?? level}
-              format={value => `${String(value)} %`} onCommit={value => {
-                wall.brightness(device, value);
-                // The day level Natskærm restores in the morning (one set at night is for the night).
-                void saveWall(client, {day_brightness: value});
-              }} />
-            <Notice text={notice} />
-          </ListRow>
-        ) : (
-          // No kiosk mode: nothing to control, so no slider; the line says how to get it.
-          <ListRow tone="line" className={cx(ROW, 'flex-col items-start justify-center gap-0')}
-            data-brightness="none">
-            <span className={TITLE}>Lysstyrke</span>
-            <span className={DETAIL}>{KIOSK_OFF_NOTE}</span>
-          </ListRow>
-        )}
+        {/* Lysstyrke by day is the iPad's own (owner, 6 Dec 2026); only Natskærm sets and holds a level. */}
         <NightRow night={night} onOpen={onNight} returned={returned} />
       </Group>
       {night.failed ? <p className={cx(DETAIL, 'm-0 -mt-pv-s2 px-pv-s3')} role="status">{UNSAVED_TEXT}</p> : null}

@@ -1,6 +1,9 @@
 ## 2.1.120
 
-- PodView: HA-appen på væggen frøs (et stillestående billede, der ikke reagerede på tryk, indtil appen blev lukket helt), når man gik til hjemskærmen og åbnede den igen. Panelet sendte væggens lysstyrke til appen i samme sekund, som den vågnede, og begge frysninger (3. og 6. december) kom lige efter sådan en besked. Nu sender hverken panelet eller integrationen lysstyrke, når siden indlæses eller kommer tilbage. Natskærmens skift kl. 21 og 07 og skyderen virker som før, og en lysstyrke, der ikke nåede frem, sendes først, når væggen har været fremme i mindst 30 sekunder. Integrationen er PodVoice 0.1.106.
+- PodView: HA-appen på væggen frøs (et stillestående billede, der ikke reagerede på tryk, indtil appen blev lukket helt), når man gik til hjemskærmen og åbnede den igen. Panelet sendte væggens lysstyrke til appen i samme sekund, som den vågnede, og begge frysninger (3. og 6. december) kom lige efter sådan en besked. Nu sender hverken panelet eller integrationen noget, når siden indlæses eller kommer tilbage.
+- Lysstyrken er gjort enkel: om dagen styrer iPad'en selv sin lysstyrke, og PodView sender intet. Skyderen »Lysstyrke« i »Skærm og enhed« og al logik for dagens niveau er fjernet. Med Natskærm slået til sættes skærmen til natværdien, når natten begynder, og den fastholdes: går lysstyrken væk fra natværdien, sættes den igen (højst hvert andet minut, og kun når væggen har været fremme i mindst 30 sekunder). Når natten slutter, sker der intet; iPad'en tager over.
+- Et langt tryk på »Svar« opfører sig nu som Voice PE i rummet: musikken i Køkkenalrum skrues ned, mens væggen lytter og svarer, og op igen, når samtalen slutter. Svaret høres fra iPad'ens højttaler, ligesom Voice PE svarer fra sin egen.
+- Integrationen er PodVoice 0.1.106.
 
 ## 2.1.119
 
