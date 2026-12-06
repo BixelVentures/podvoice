@@ -1,3 +1,10 @@
+## 2.1.114
+
+- PodView, Tesla: når bilen har udført en kommando (lås op, lås, bagagerum, klima), viser knappen ✓ og den nye tilstand med det samme. Før blev »Låser op…« stående, indtil bilen sendte sin næste statusrapport, og en parkeret bil, der faldt i søvn lige efter, sendte aldrig den rapport. Imens svarede bagagerumsknappen ikke på tryk (kun én kommando ad gangen), så den virkede død.
+- PodView, Robotstøvsuger: linjen under »I basen« (»Senest: …«) bliver ikke længere skåret af i bunden på væggen. Knapperne i heroen kan nu rykke et par punkter ned i stedet for at klemme teksten.
+- PodView, Robotstøvsuger: når I scroller, står »Mere« og »Start« i samme rækkefølge i den faste linje øverst som i heroen (»Mere« til venstre, »Start« yderst til højre). Før byttede de plads.
+- PodView, Robotstøvsuger: areal og tid skrives altid med komma (»25,9 m²«), også når Home Assistant sender tallet som tekst. Integrationen er PodVoice 0.1.100.
+
 ## 2.1.113
 
 - PodView, Ro: væggen beder aldrig om et billede med en udløbet adgangssignatur. Efter at iPad'en har sovet, blev billedlisten fra før brugt videre, og Home Assistant afviste billederne og skrev dem i loggen som mislykkede logins fra jeres egen adresse (det kan i værste fald blokere adressen). Nu bruges en adresse kun, mens dens signatur har mindst to timer tilbage, og listen læses igen med det samme, når væggen er tilbage på skærmen efter mere end et kvarter. Integrationen er PodVoice 0.1.99.

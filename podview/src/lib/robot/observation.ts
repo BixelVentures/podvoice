@@ -298,7 +298,10 @@ export const dateLabel = (seconds: number) =>
 
 // One telemetry value as text: Ja/Nej, the setting's Danish name, minutes, m², %.
 export function robotValue(row: TelemetryRow): string {
-  const {value, unit} = row;
+  const {unit} = row;
+  // A measure HA hands over as text (»25.9«) is the same number: said the Danish way (»25,9 m²«), as everywhere.
+  const value = typeof row.value === 'string' && unit && /^-?\d+(?:\.\d+)?$/.test(row.value) ? Number(row.value)
+    : row.value;
   if (typeof value === 'boolean') return value ? 'Ja' : 'Nej';
   if (typeof value === 'string') {
     if (row.key === 'current_room') return robotRoomName(value) ?? '';

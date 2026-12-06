@@ -48,8 +48,10 @@ const hero = tv({
   },
   variants: {
     variant: {
-      robot: {head: '-mt-1.5 h-8 items-center', title: 'relative mt-2 leading-none tracking-[-0.035em]',
-        sub: 'relative mt-3 h-7 truncate text-[19px] leading-7'},
+      // Nothing above the foot gives way (shrink-0): a few px more on the wall push the keys into the padding, never
+      // clip the sub line (the owner's photo, 6 Dec: »Senest: …« cut at its foot).
+      robot: {head: '-mt-1.5 h-8 shrink-0 items-center', title: 'relative mt-2 shrink-0 leading-none tracking-[-0.035em]',
+        sub: 'relative mt-3 h-7 shrink-0 truncate text-[19px] leading-7'},
       tesla: {root: 'px-7 py-6', head: 'items-baseline',
         title: 'text-[40px] leading-[1.05] tracking-[-0.03em]', sub: 'mt-1.5 text-[17px] leading-6'},
     },
@@ -390,8 +392,9 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
             <span className="truncate text-xl leading-[26px] font-extrabold">{title}</span>
             {sub ? <span className="truncate text-[15px] leading-5 text-pv-ink-3">{sub}</span> : null}
           </span>
-          {primary}
+          {/* The hero's order (its foot: »Mere« then the primary key at the right): a key keeps its place on scroll. */}
           {more}
+          {primary}
         </motion.div>
       ) : null}
     </AnimatePresence>

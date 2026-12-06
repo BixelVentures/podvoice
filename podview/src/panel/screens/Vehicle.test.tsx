@@ -585,7 +585,7 @@ describe('Bil on HA', () => {
     expect(commandCalls()[1]?.data).toMatchObject({action: 'unlock'});
   });
 
-  it('HA’s optimistic state keeps the key on its way (no »Sendt« notice); ✓ only once the car itself reports',
+  it('the car ran the command: ✓ at once, though the parked car falls asleep and never reports again (6 Dec)',
     async () => {
     const user = userEvent.setup();
     mount(hass => {
@@ -601,17 +601,13 @@ describe('Bil on HA', () => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('locked');
     });
     await waitFor(() => {
-      expect(said('door')).toBe('Låst · Låser…');
-    });
-    expect(tone('door')).toBe('busy');
-    expect(within(section).queryByText(/Sendt|bekræftet/i)).toBeNull();
-    act(() => {
-      robotVehicleFake(fake).carReportedAt = Date.now() / 1000;
-      fake.publish();
-    });
-    await waitFor(() => {
       expect(said('door')).toBe('Låst · Låst');
     });
+    expect(tone('door')).toBe('done');
+    expect(within(section).queryByText(/Sendt/i)).toBeNull();
+    // The lock no longer holds the other key: the trunk answers a press (it did nothing while »Låser…« hung).
+    await user.click(key('trunk'));
+    expect(await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'})).toBeTruthy();
   });
 
   it('without a Tesla in HA the screen says so and the Home tile hides', async () => {
