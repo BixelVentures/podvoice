@@ -136,6 +136,17 @@ def _room_speaker_name(room_id: str) -> str:
     return _ROOM_NAMES.get(room_id, "")
 
 
+def _room_context(room_id: str) -> str:
+    """WHERE a conversation stands, in the model's own words: its room's speaker."""
+    speaker = _room_speaker_name(room_id)
+    return (
+        f"Du står i rummet med højttaleren '{speaker}'. Når brugeren IKKE nævner en "
+        f"højttaler eller et rum, så brug ALTID name='{speaker}' i medie-kald."
+        if speaker
+        else ""
+    )
+
+
 def _start_protocol_owner_eval(
     service: Any,
     cfg: Config,
@@ -231,14 +242,7 @@ def _build_session(
     # WHERE this puck stands, in the model's own words. Without it, every media
     # command hits HA's "multiple targets" error because the model has no default
     # speaker to name (field log 14:36: HassMediaSearchAndPlay FAILED).
-    speaker = _room_speaker_name(room.room)
-    room_ctx = (
-        f"Du står i rummet med højttaleren '{speaker}'. Når brugeren IKKE nævner en "
-        f"højttaler eller et rum, så brug ALTID name='{speaker}' i medie-kald."
-        if speaker
-        else ""
-    )
-    brain = _make_live_brain(cfg, declarations, room_context=room_ctx)
+    brain = _make_live_brain(cfg, declarations, room_context=_room_context(room.room))
     voicepe = VoicePELink(room.voicepe_host, psk, room=room.room)
     voicepe.mic_channel = cfg.mic_channel
     voicepe.mic_gain = cfg.mic_gain
@@ -629,12 +633,19 @@ async def run(cfg: Config) -> None:
         "s2": lambda room=None: _diag_s2(room, path=settings_path),
     }
 
-    def _make_talk(send_json, send_bytes, model=None, voice=None):
+    def _make_talk(send_json, send_bytes, model=None, voice=None, room=None):
         """One REAL ThinSession per Talk socket: the browser as a device. The mic
         button fires the same wake() as 'Okay Nabu'; the reply plays from the same
-        reply-bus stream the puck fetches — every engine rule proven in the tab."""
-        from .talk import TALK_ROOM, BrowserLink, TalkHub
+        reply-bus stream the puck fetches — every engine rule proven in the tab.
 
+        ``room`` (a configured room) is the wall's hold-to-talk on PodView's Svar key:
+        the same engine speaking for that room (its speaker is the model's default, its
+        answers land on that room's Svar), while the session stays the browser's own: no
+        puck, timer, reply-bus key or music lease of the room is touched. Its audio runs
+        over the socket (PCM in, Live WAV out), never WebRTC."""
+        from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
+
+        wall_room = wall_talk_room(room, sessions)
         if not cfg.openai_api_key:
             raise RuntimeError("OpenAI API-nøgle mangler")
         if attention is None:  # no PodConnect client — no ducking to run
@@ -642,9 +653,14 @@ async def run(cfg: Config) -> None:
         # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
         # Legacy model/voice query parameters cannot select another runtime.
         brain = _make_live_brain(
-            cfg, tools.declarations() if tools is not None else [], input_rate=OPENAI_RATE
+            cfg,
+            tools.declarations() if tools is not None else [],
+            input_rate=OPENAI_RATE,
+            room_context=_room_context(wall_room) if wall_room is not None else "",
         )
         link = BrowserLink(send_json, send_bytes)
+        if room is not None:  # the wall's client speaks PCM and Live WAV only
+            link.supports_live_webrtc = False
         # RELATIVE url: the browser resolves it against the panel page, so it works
         # through HA Ingress (direct :8098 stays closed); the token still gates it.
         url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")
@@ -664,13 +680,18 @@ async def run(cfg: Config) -> None:
             playback=Playback(sink=link.play_pcm),
             private_contract_recorder=audio_trace,
             tools=tools,
-            hub=TalkHub(send_json, history=history),
+            hub=TalkHub(send_json, history=history, history_room=wall_room),
             speech=speech,
             reply_bus=reply_bus,
             reply_url=url,
             usage=usage,
             full_duplex=True,  # TALK tab = the duplex proving ground: the browser's own
             # AEC makes an open mic safe here (ARKITEKTUR §3). The puck stays gated.
+            **(
+                {"presentation_room": wall_room, "presentation_owner": sessions[wall_room]}
+                if wall_room is not None
+                else {}
+            ),
         )
         return session, link
 

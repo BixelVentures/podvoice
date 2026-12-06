@@ -1177,20 +1177,31 @@ async def _talk_ws(request: web.Request) -> web.WebSocketResponse:
         )
         await ws.close()
         return ws
-    from .talk import TalkConnection, run_talk
+    from .talk import TalkConnection, UnknownTalkRoom, run_talk
 
     connection = TalkConnection(ws)
     connection.start()
 
     q = request.query
+    # ?room=<configured room>: the wall's hold-to-talk speaks for that room (PodView's Svar
+    # key, relayed by the HA integration); without it this is the Talk tab, unchanged.
+    room = q.get("room")
     try:
         session, link = make(
             connection.send_json,
             connection.send_bytes,
             q.get("model"),
             q.get("voice"),
+            **({"room": room} if room is not None else {}),
         )
         connection.attach(session)
+    except UnknownTalkRoom:
+        await connection.send_json(
+            {"type": "error", "code": "unknown_room", "error": "Rummet findes ikke i PodVoice"}
+        )
+        await connection.aclose()
+        await ws.close(code=4404, message=b"unknown_room")
+        return ws
     except Exception as e:  # e.g. no attention client is available
         await connection.send_json({"type": "error", "error": str(e)})
         await connection.aclose()
