@@ -1,6 +1,6 @@
 ## 2.1.114
 
-- PodView, Tesla: når bilen har udført en kommando (lås op, lås, bagagerum, klima), viser knappen ✓ og den nye tilstand med det samme. Før blev »Låser op…« stående, indtil bilen sendte sin næste statusrapport, og en parkeret bil, der faldt i søvn lige efter, sendte aldrig den rapport. Integrationen er PodVoice 0.1.100.
+- PodView, Tesla: når bilen har udført en kommando (lås op, lås, bagagerum, klima), viser knappen ✓ og den nye tilstand med det samme. Før blev »Låser op…« stående, indtil bilen sendte sin næste statusrapport, og en parkeret bil, der faldt i søvn lige efter, sendte aldrig den rapport. Imens svarede bagagerumsknappen ikke på tryk (kun én kommando ad gangen), så den virkede død. Integrationen er PodVoice 0.1.100.
 
 ## 2.1.113
 

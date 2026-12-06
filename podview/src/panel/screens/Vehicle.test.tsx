@@ -605,6 +605,9 @@ describe('Bil on HA', () => {
     });
     expect(tone('door')).toBe('done');
     expect(within(section).queryByText(/Sendt/i)).toBeNull();
+    // The lock no longer holds the other key: the trunk answers a press (it did nothing while »Låser…« hung).
+    await user.click(key('trunk'));
+    expect(await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'})).toBeTruthy();
   });
 
   it('without a Tesla in HA the screen says so and the Home tile hides', async () => {
