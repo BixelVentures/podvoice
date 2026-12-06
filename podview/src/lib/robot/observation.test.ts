@@ -17,6 +17,7 @@ test('only known remaining-care counters show interval meaning with admitted sou
   for (const [unit, value, expected] of cases) expect(robotValue(row('side_brush_time_left', value, unit))).toBe(expected);
   expect(robotValue(row('cleaning_time', -120, 's'))).toBe('-2 min');
   expect(robotValue(row('total_cleaning_time', 10, 'h'))).toBe('10 timer');
+  expect(robotValue(row('cleaning_area', '25.9', 'm²'))).toBe('25,9 m²');
   expect(robotValue(row('future_time_left', -12, 'h'))).toBe('-12 timer');
 });
 

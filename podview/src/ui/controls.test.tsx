@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   Button, ChoiceTile, Dialog, freshAgo, freshText, HeroBig, HeroCar, HeroFooter, HeroMetrics, IconKey, resetTapGuard,
-  Segment, segmentSlots, segmentWidth, Sheet, Slider, StatusHero, Stepper, SwitchKey, ToggleCard, wasDrag,
+  Segment, segmentSlots, segmentWidth, Sheet, Slider, StatusHero, Stepper, StickyLine, SwitchKey, ToggleCard, wasDrag,
 } from '.';
 
 describe('Kit-Kontroller', () => {
@@ -186,6 +186,17 @@ describe('Tesla v2 kit extensions', () => {
       sub={['Låst · bagagerum lukket', 'Ikke tilsluttet · 320 km']} />);
     expect([...document.querySelectorAll('[data-hero-sub]')].map(line => line.textContent)).toEqual([
       'Låst · bagagerum lukket', 'Ikke tilsluttet · 320 km']);
+  });
+
+  it('the Robot hero\'s sub line never gives way to its foot (it was clipped on the wall, 6 Dec)', () => {
+    render(<StatusHero variant="robot" surface="robot" eyebrow="Ved basen" title="I basen" sub="Senest: 25,9 m²" />);
+    expect(document.querySelector('[data-hero-sub]')?.className).toContain('shrink-0');
+  });
+
+  it('StickyLine keeps the hero\'s key order: »Mere« first, the primary at the right', () => {
+    render(<StickyLine isShown surface="robot" dot="robot" title="I basen" label="Robot"
+      primary={<button type="button">Start</button>} more={<button type="button">Mere</button>} />);
+    expect(screen.getAllByRole('button').map(key => key.textContent)).toEqual(['Mere', 'Start']);
   });
 
   it('HeroCar clearFoot rides above the hero foot’s keys', () => {
