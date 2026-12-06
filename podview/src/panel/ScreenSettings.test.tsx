@@ -4,14 +4,14 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {albumAnswer, photoAlbum} from '../lib/ha/fixtures/photos';
-import {WALL, wallApp, wallSettings} from '../lib/ha/fixtures/wall';
+import {WALL, wallSettings} from '../lib/ha/fixtures/wall';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
-import {findWallDevices, wallSent} from '../lib/ha/wall';
+import {findWallDevices} from '../lib/ha/wall';
 import {resetNav} from './nav';
 import {restClock} from './Rest';
-import {KIOSK_OFF_NOTE, NIGHT_NOTE, NIGHT_NOTE_NO_KIOSK, NO_ALBUM_TEXT, NO_ANSWER_TEXT, NO_KIOSK_TEXT,
+import {NIGHT_NOTE, NIGHT_NOTE_NO_KIOSK, NO_ALBUM_TEXT, NO_KIOSK_TEXT,
   nightSummary, stepTime} from './ScreenSettings';
 import {useScreenSettings} from './screen-settings';
 import {Shell} from './Shell';
@@ -52,22 +52,20 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     commands.store.setState({wishes: {}});
     localStorage.clear();
     useScreenSettings.setState({autoDim: true, nightFrom: '21:00', nightUntil: '07:00'});
-    wallSent.setState({ipad_kokken: undefined});
     photoAlbum.reset();
   });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('opens from the topbar clock: the brightness of the wall through the Companion app\'s kiosk mode', async () => {
+  it('opens from the topbar clock; by day the brightness is the iPad\'s own: no slider, nothing sent', async () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
     // With kiosk mode the sheet has no line under its title (owner, 29 Nov: no technical words at a glance).
     expect(within(sheet).queryByText(NO_KIOSK_TEXT)).toBeNull();
-    const slider = within(sheet).getByRole('slider', {name: 'Lysstyrke'});
-    expect((slider as HTMLInputElement).value).toBe('70');
-    expect(within(sheet).getByText('70 %')).toBeTruthy();
+    // Owner, 6 Dec 2026: the day level is the iPad's own; only Natskærm sets one.
+    expect(within(sheet).queryByRole('slider', {name: 'Lysstyrke'})).toBeNull();
     await openAbout(user, sheet);
     // The canvas's rows: Wi-Fi, the device and the room; no »Denne skærm« section.
     expect(within(sheet).getByText('Hjemme')).toBeTruthy();
@@ -79,27 +77,14 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     // The version line moved here from the stage, visible, under its label »Version«.
     expect(within(sheet).getByText(/^PodVoice 0\.1\.25 · build /).previousElementSibling?.textContent)
       .toBe('Version');
-    // A keyboard step is one command: kiosk_set_brightness on the app's notify service.
-    act(() => {
-      slider.focus();
-    });
-    await user.keyboard('{ArrowRight}');
-    await waitFor(() => {
-      expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
-    });
-    expect(fake.calls.find(call => call.domain === 'notify')).toMatchObject({service: WALL.notify,
-      data: {message: 'kiosk_set_brightness', data: {level: 71}}});
-    await waitFor(() => {
-      expect(fake.hass.states[WALL.brightness]?.state).toBe('71');
-    });
-    expect(within(sheet).getByText('71 %')).toBeTruthy();
+    expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
     await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull();
     });
   });
 
-  it('without kiosk mode there is no brightness slider, only how to get one; nothing is faked', async () => {
+  it('without kiosk mode there is no brightness slider; nothing is faked', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
@@ -108,7 +93,6 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     const sheet = await openSheet(user);
     // Only what the panel can really control is shown (owner, 27 Nov).
     expect(within(sheet).queryByRole('slider', {name: 'Lysstyrke'})).toBeNull();
-    expect(within(sheet).getByText(KIOSK_OFF_NOTE)).toBeTruthy();
     expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
   });
 
@@ -251,7 +235,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(within(sheet).queryByRole('button', {name: 'Hent nu'})).toBeNull();
   });
 
-  it('Natskærm is kept in Home Assistant, which dims the screen; the slider sets the day level', async () => {
+  it('Natskærm is kept in Home Assistant, which dims the screen at night', async () => {
     const user = userEvent.setup();
     mount();
     const sheet = await openSheet(user);
@@ -262,14 +246,6 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       expect(wallSettings.autoDim).toBe(false);
     });
     expect(fake.calls.find(call => call.service === 'wall' && 'auto_dim' in call.data)?.data).toEqual({auto_dim: false});
-    const slider = within(sheet).getByRole('slider', {name: 'Lysstyrke'});
-    act(() => {
-      slider.focus();
-    });
-    await user.keyboard('{ArrowLeft}');
-    await waitFor(() => {
-      expect(wallSettings.dayBrightness).toBe(69);
-    });
     // Without kiosk mode the row has no level: only Ro changes.
     act(() => {
       fake.patch(WALL.kiosk, 'off');
@@ -335,30 +311,6 @@ describe('Skærm og enhed (A-Skaerm)', () => {
   });
 
   // Green, 30 Nov: the iPad dims at once but reports its kiosk brightness sensor only now and then.
-  it('the slider keeps the level sent until the iPad reports anything newer; no false »did not answer«', async () => {
-    const user = userEvent.setup();
-    mount();
-    wallApp.answers = false;
-    const sheet = await openSheet(user);
-    const slider = within(sheet).getByRole<HTMLInputElement>('slider', {name: 'Lysstyrke'});
-    act(() => {
-      slider.focus();
-    });
-    await user.keyboard('{Home}');
-    await waitFor(() => {
-      expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(1);
-    });
-    expect(slider.value).toBe('0');
-    expect(within(sheet).queryByText(NO_ANSWER_TEXT)).toBeNull();
-    // The iPad reports again: the slider shows what it says.
-    act(() => {
-      fake.patch(WALL.brightness, '90');
-    });
-    await waitFor(() => {
-      expect(slider.value).toBe('90');
-    });
-  });
-
   it('the wall is the device Home Assistant names for this user, not the first kiosk device by name', async () => {
     const user = userEvent.setup();
     mount();
@@ -379,6 +331,5 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     await waitFor(() => {
       expect(within(sheet).getByText('iPad Air · Køkken-iPad')).toBeTruthy();
     });
-    expect(within(sheet).getByRole<HTMLInputElement>('slider', {name: 'Lysstyrke'}).value).toBe('70');
   });
 });

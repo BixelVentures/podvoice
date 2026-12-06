@@ -7,10 +7,9 @@
 // several). The sheet names that device. Nothing here is guessed: a value HA does not report
 // reads »Ikke oplyst«, and without kiosk mode there is no brightness control at all.
 import {useQuery} from '@tanstack/react-query';
-import {create, useStore} from 'zustand';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
-import {callService, haKeys, serviceResponse, transport as appTransport} from './transport';
+import {haKeys, serviceResponse, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 import type {Hass, HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
@@ -29,20 +28,6 @@ export interface WallDevice {
 }
 
 const KIOSK = /^sensor\.([a-z0-9_]+)_kiosk_brightness$/;
-
-// The level sent to the iPad, per device, with the sensor's report at that moment. The iPad acts on the command at
-// once but reports its kiosk brightness sensor only now and then (Green, 30 Nov: the screen dimmed, the sensor kept
-// its old value), so the slider shows the sent level until the sensor reports anything newer.
-export const wallSent = create<Record<string, {level: number; stamp: string; failed: boolean} | undefined>>(() => ({}));
-
-/** The level to show: the one sent, until the iPad's sensor reports anything after it; else the sensor's. */
-export function useWallLevel(device: WallDevice | null, entity: HassEntityState | null): {level: number | null;
-  failed: boolean} {
-  const sent = useStore(wallSent, state => (device ? state[device.slug] : undefined));
-  const stamp = entity?.last_updated ?? '';
-  return sent?.stamp === stamp ? {level: sent.level, failed: sent.failed} : {level: brightnessOf(entity), failed: false};
-}
-
 
 // The Companion devices HA has with a kiosk brightness sensor, the one in kiosk mode first.
 export function findWallDevices(hass: Hass | null): WallDevice[] {
@@ -70,46 +55,16 @@ export function findWallDevices(hass: Hass | null): WallDevice[] {
 
 const known = (entity: HassEntityState | null) => !!entity && !UNAVAILABLE.has(entity.state);
 
-/** The brightness HA reports, 0–100, or null. */
-export function brightnessOf(entity: HassEntityState | null): number | null {
-  if (!known(entity)) return null;
-  const value = Number(entity?.state);
-  return Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null;
-}
-
 /** The Wi-Fi the Companion app reports (»Hjemme«), »Ikke forbundet« without one, else »Ikke oplyst«. */
 export function wifiOf(entity: HassEntityState | null): string {
   if (!known(entity) || !entity) return 'Ikke oplyst';
   return entity.state === 'Not Connected' ? 'Ikke forbundet' : entity.state;
 }
 
-export const brightnessKey = (slug: string) => `wall:${slug}:brightness`;
-
-// One drag's end → one kiosk_set_brightness, sent once. HA refusing it is the only failure the sheet can know of.
-export function wallCommands(source: HaTransport = appTransport) {
-  return {
-    brightness(device: WallDevice, percent: number) {
-      const level = Math.round(Math.min(100, Math.max(0, percent)));
-      const service = device.notify;
-      if (!service) return;
-      const stamp = source.read(device.brightness)?.last_updated ?? '';
-      wallSent.setState({[device.slug]: {level, stamp, failed: false}});
-      void Promise.resolve(callService({domain: 'notify', service, data: {message: 'kiosk_set_brightness',
-        data: {level}}}, source)).then(result => {
-        if (!result.ok) wallSent.setState({[device.slug]: {level, stamp, failed: true}});
-      }, () => {
-        wallSent.setState({[device.slug]: {level, stamp, failed: true}});
-      });
-    },
-  };
-}
-
-export const wall = wallCommands();
-
 // The wall, as the integration names it (podvoice.wall, wall_screen.py): the Companion device the signed-in Home
 // Assistant user registered (the family iPad), not the first by name; the old rule only when that user has none.
 // It also keeps the wall's screen settings server-side, where the night's dimming runs: Natskærm (on/off, its hours
-// »HH:MM« and the night level) and the day level (the last level set with the slider). An older integration answers
+// »HH:MM« and the night level); the day level is the iPad's own (owner, 6 Dec 2026). An older integration answers
 // without the hours: they are 21:00 and 07:00 there.
 const wallDeviceSchema = z.looseObject({
   slug: z.string().regex(/^[a-z0-9_]{1,80}$/),
@@ -125,7 +80,7 @@ const wallSchema = z.looseObject({
   ok: z.literal(true),
   device: wallDeviceSchema.nullable(),
   auto_dim: z.boolean(),
-  day_brightness: z.number().nullable(),
+  day_brightness: z.number().nullish(),
   night_brightness: z.number(),
   night_from: z.string().regex(/^\d{2}:\d{2}$/).catch('21:00'),
   night_until: z.string().regex(/^\d{2}:\d{2}$/).catch('07:00'),
@@ -138,7 +93,6 @@ export const wallKey = [...haKeys.read, 'wall'] as const;
 /** The settings podvoice.wall takes. */
 export interface WallSettings {
   auto_dim?: boolean;
-  day_brightness?: number;
   night_brightness?: number;
   night_from?: string;
   night_until?: string;
@@ -175,24 +129,10 @@ export async function saveWall(client: QueryClient, data: WallSettings,
   }
 }
 
-// The wall's brightness has one rule, in the integration (wall_screen.py async_reconcile): the level wanted now
-// (Natskærm's hours, the clock, the levels) is sent whenever it differs from the last one sent, again when the iPad's
-// sensor does not follow, and once more on a sync. The panel asks for that sync whenever the iPad may have dropped a
-// level on its own: the page loading, coming back to the foreground, HA reconnecting, Ro's night screen opening. At
-// most one ask per SYNC_MS from here (the integration sends the same level at most once a minute).
-export const SYNC_MS = 20_000;
-export const wallSync = {last: -Infinity};
-
-/** Asks the integration to send the wall the level it should have now (an older integration refuses: nothing). */
-export function syncWall(client: QueryClient, source: HaTransport = appTransport, now = Date.now()): boolean {
-  if (now - wallSync.last < SYNC_MS) return false;
-  wallSync.last = now;
-  void readWall({sync: true}, source).then(answer => {
-    client.setQueryData(wallKey, answer);
-  }, () => undefined);
-  return true;
-}
-
+// The wall's brightness has one rule, in the integration (wall_screen.py async_reconcile). The panel never asks for a
+// send when it loads or comes back: a kiosk_set_brightness that reaches the Companion app while it returns from the
+// home screen froze the app (owner, 6 Dec 2026: a frozen picture until the app was force-quit). The integration's own
+// check sends a missed level once the wall has been on screen for a while.
 /** The wall device: the integration's choice when it answered, else the old rule (findWallDevices). */
 export function wallDevice(hass: Hass | null, answer: WallScreen | undefined): WallDevice | null {
   const devices = findWallDevices(hass);

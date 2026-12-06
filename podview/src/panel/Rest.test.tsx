@@ -6,7 +6,6 @@ import {photoAlbum} from '../lib/ha/fixtures/photos';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
-import {SYNC_MS, wallSync} from '../lib/ha/wall';
 import {CAROUSEL_MS} from '../ui/Rest';
 import {resetTapGuard} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
@@ -120,7 +119,6 @@ describe('Ro on the panel', () => {
     resetTapGuard();
     commands.store.setState({wishes: {}});
     photoAlbum.reset();
-    wallSync.last = -Infinity;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -868,56 +866,29 @@ describe('Ro on the panel', () => {
   });
 
   describe('the wall\'s brightness', () => {
-    const syncs = () => (lastFake?.calls ?? []).filter(call => call.domain === 'podvoice' && call.service === 'wall' &&
-      call.data.sync === true).length;
+    // A brightness push on the way back from the home screen froze the Companion app (6 Dec 2026): the page asks for
+    // none, neither on load, nor on reconnect, nor on coming back, nor when the night screen opens.
+    const syncs = () => (lastFake?.calls ?? []).filter(call => call.domain === 'notify' ||
+      (call.domain === 'podvoice' && call.service === 'wall' && call.data.sync === true)).length;
 
-    it('is sent again when the page loads, and not twice within SYNC_MS', async () => {
-      mount();
-      await settle();
-      expect(syncs()).toBe(1);
-      act(() => {
-        transport.resync();
-      });
-      await settle();
-      expect(syncs()).toBe(1);
-    });
-
-    it('is sent again when HA reconnects (after a restart) and when the page comes back to the foreground',
-      async () => {
-        mount();
-        await settle();
-        advance(SYNC_MS);
-        act(() => {
-          lastFake?.setConnected(false);
-        });
-        act(() => {
-          lastFake?.setConnected(true);
-        });
-        await settle();
-        expect(syncs()).toBe(2);
-        advance(SYNC_MS);
-        act(() => {
-          document.dispatchEvent(new Event('visibilitychange'));
-        });
-        await settle();
-        expect(syncs()).toBe(3);
-      });
-
-    it('is sent again each time the night screen opens, also after Foto-Ro was woken', async () => {
+    it('is never pushed by the page: load, reconnect, foreground, night screen', async () => {
       vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
       mount();
       await settle();
-      advance(SYNC_MS);
+      act(() => {
+        lastFake?.setConnected(false);
+      });
+      act(() => {
+        lastFake?.setConnected(true);
+      });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await settle();
       openRest();
       await settle();
       expect(document.querySelector('[data-rest=night]')).not.toBeNull();
-      expect(syncs()).toBe(2);
-      tap(600, 400);
-      expect(document.querySelector('[data-rest=day]')).not.toBeNull();
-      advance(NIGHT_WAKE_MS);
-      await settle();
-      expect(document.querySelector('[data-rest=night]')).not.toBeNull();
-      expect(syncs()).toBe(3);
+      expect(syncs()).toBe(0);
     });
   });
 });

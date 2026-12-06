@@ -128,6 +128,27 @@ class _NoAttention:
         return []
 
 
+class _WallRoomAttention:
+    """The wall's long-press conversation ducks its room's music like that room's Voice PE: the
+    session keeps its own name (``talk``), and every engage/challenge/release goes to ``room``."""
+
+    def __init__(self, attention: Any, room: str) -> None:
+        self._attention = attention
+        self._room = room
+
+    async def engage(self, _room: str, *args: Any, **kwargs: Any) -> Any:
+        return await self._attention.engage(self._room, *args, **kwargs)
+
+    async def challenge(self, _room: str) -> Any:
+        return await self._attention.challenge(self._room)
+
+    async def release(self, _room: str, **kwargs: Any) -> Any:
+        return await self._attention.release(self._room, **kwargs)
+
+    async def rooms(self) -> list[dict]:
+        return await self._attention.rooms()
+
+
 _ROOM_NAMES: dict[str, str] = {}  # PodConnect room id -> friendly speaker name
 
 
@@ -640,8 +661,9 @@ async def run(cfg: Config) -> None:
 
         ``room`` (a configured room) is the wall's long-press conversation on PodView's Svar key:
         the same engine speaking for that room (its speaker is the model's default, its
-        answers land on that room's Svar), while the session stays the browser's own: no
-        puck, timer, reply-bus key or music lease of the room is touched. Its audio runs
+        answers land on that room's Svar, and it ducks that room's music as its Voice PE does),
+        while the session stays the browser's own: no puck, timer or reply-bus key of the room
+        is touched. Its audio runs
         over the socket (PCM in, Live WAV out), never WebRTC."""
         from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
 
@@ -664,14 +686,19 @@ async def run(cfg: Config) -> None:
         # RELATIVE url: the browser resolves it against the panel page, so it works
         # through HA Ingress (direct :8098 stays closed); the token still gates it.
         url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")
-        no_room_music = _NoAttention()
+        # The wall's talk ducks its room's music as that room's Voice PE does (owner, 6 Dec 2026);
+        # the Talk tab (no room) owns no PodConnect room or attention lease.
+        room_music: Any = _NoAttention()
+        room_heartbeat: Any = room_music
+        if wall_room is not None:
+            room_music = _WallRoomAttention(attention, wall_room)
+            room_heartbeat = Heartbeat(room_music, period_ms=cfg.heartbeat_ms)
         session = _make_thin_session(
             cfg,
             brain,
             room=TALK_ROOM,
-            # Talk owns no PodConnect room or native attention request/lease.
-            attention=no_room_music,
-            heartbeat=no_room_music,
+            attention=room_music,
+            heartbeat=room_heartbeat,
             live_enabled=read_live_alpha,
             live_audio=live_audio,
             live_reply_url="reply/live/{stream_id}.wav"

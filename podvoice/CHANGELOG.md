@@ -1,3 +1,10 @@
+## 2.1.120
+
+- PodView: HA-appen på væggen frøs (et stillestående billede, der ikke reagerede på tryk, indtil appen blev lukket helt), når man gik til hjemskærmen og åbnede den igen. Panelet sendte væggens lysstyrke til appen i samme sekund, som den vågnede, og begge frysninger (3. og 6. december) kom lige efter sådan en besked. Nu sender hverken panelet eller integrationen noget, når siden indlæses eller kommer tilbage.
+- Lysstyrken er gjort enkel: om dagen styrer iPad'en selv sin lysstyrke, og PodView sender intet. Skyderen »Lysstyrke« i »Skærm og enhed« og al logik for dagens niveau er fjernet. Med Natskærm slået til sættes skærmen til natværdien, når natten begynder, og den fastholdes: går lysstyrken væk fra natværdien, sættes den igen (højst hvert andet minut, og kun når væggen har været fremme i mindst 30 sekunder). Når natten slutter, sker der intet; iPad'en tager over.
+- Et langt tryk på »Svar« opfører sig nu som Voice PE i rummet: musikken i Køkkenalrum skrues ned, mens væggen lytter og svarer, og op igen, når samtalen slutter. Svaret høres fra iPad'ens højttaler, ligesom Voice PE svarer fra sin egen.
+- Integrationen er PodVoice 0.1.106.
+
 ## 2.1.119
 
 - PodView: et langt tryk på »Svar« starter en samtale med PodVoice fra væggen, som havde man sagt »hey chat« til en Voice PE. Mens du trykker, fyldes knappen med lyttefarven; efter et halvt sekund står der »Starter…«, og når PodVoice lytter, står der »Lytter…«, og Svar åbner. Derefter klarer PodVoice selv samtalen (»Tænker…«, »Svarer…«, opfølgende spørgsmål) og slutter, når der bliver stille. Svaret høres fra iPad'en, gemmes i rummets Svar, og »spil musik« og lignende gælder væggens rum. Et kort tryk åbner Svar som før, og et nyt langt tryk stopper samtalen. Mikrofonen åbnes kun af det lange tryk og lukkes, når samtalen slutter, eller siden skjules. Kan den ikke bruges, står det ærligt på knappen et øjeblik (fx »Mikrofonen er ikke tilladt«, »PodVoice svarer ikke«), og så hviler den igen. Første gang spørger iPad'en om lov til mikrofonen. Home Assistant formidler forbindelsen (kun én samtale fra væggen ad gangen); musikken i rummet dæmpes endnu ikke, mens væggen lytter.

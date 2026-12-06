@@ -81,10 +81,10 @@ class _Cards:
         self.calls.append(("complete", room, owner))
 
 
-def _session(tools, **presentation):
+def _session(tools, attention=None, **presentation):
     wire = _Wire()
     link = BrowserLink(wire.send_json, wire.send_bytes)
-    attention = FakeAttention()
+    attention = attention if attention is not None else FakeAttention()
     return ThinSession(
         room=TALK_ROOM,
         attention=attention,
@@ -114,6 +114,28 @@ async def test_the_wall_session_names_the_room_and_its_owner_for_answer_cards():
     finally:
         await session.aclose()
     assert tools.podview_receipts.calls[0] == ("revoke", "kokken", room_owner)
+
+
+async def test_the_wall_talk_ducks_its_rooms_music_like_its_voice_pe():
+    """Owner, 6 Dec 2026: the wall's long press behaves as the room's Voice PE, so the room's music ducks while it
+    listens and comes back when it ends; the session itself stays the browser's own."""
+    from gatekeeper.__main__ import _WallRoomAttention
+
+    fake = FakeAttention()
+    session, link = _session(
+        FakeTools(), attention=_WallRoomAttention(fake, "kokken"), presentation_room="kokken"
+    )
+    await session.start()
+    try:
+        link.fire_wake()
+        await _wait_until(lambda: bool(fake.engage_calls))
+        assert {call["room"] for call in fake.engage_calls} == {"kokken"}
+        await session.stop(reason="panel")
+        await _wait_until(lambda: bool(fake.release_calls))
+    finally:
+        await session.aclose()
+    assert {call["room"] for call in fake.release_calls} == {"kokken"}
+    assert session.room == TALK_ROOM
 
 
 async def test_the_talk_tab_session_keeps_its_own_room_and_owner():
