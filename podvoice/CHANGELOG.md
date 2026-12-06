@@ -1,3 +1,7 @@
+## Næste version
+
+- PodView, Opskrifter → + → Fra iPhone → »Brug genvej i stedet«: væggen viser ikke længere adressen og uploadkoden, som skulle skrives af i hånden. QR-koden åbner nu en lille side på iPhonen med »Tilføj genvej«, »Kopiér adresse« og »Kopiér kode«; man kopierer og sætter ind, når genvejen spørger. Siden kræver intet login, men virker kun med et engangslink, som kun en Home Assistant-administrator kan få vist på væggen. Linket gælder i 10 minutter, og væggen laver selv et nyt, før det udløber. Selve genvejen er uændret. Kræver en ny version af integrationen.
+
 ## 2.1.117
 
 - PodView: væggen melder nu, om den kan åbne sin mikrofon, som en egenskab på »PodView væg online« (`mic`: `insecure` = siden kører over almindelig http, `no_api`, `granted`, `prompt`, `denied` eller `unknown`). Den spørger aldrig om mikrofonen selv. Det er første skridt mod et langt tryk på »Svar«, der starter PodVoice, som havde man sagt vækkeordet. Integrationen er PodVoice 0.1.103.

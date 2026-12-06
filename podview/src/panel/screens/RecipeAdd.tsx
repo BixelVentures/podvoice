@@ -8,7 +8,8 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {TRANSITION} from '../../lib/motion/tokens';
-import type {RecipeShortcut, RecipeUpload, RecipeUploadsRead} from '../../lib/ha/recipes';
+import {mintSetupLink} from '../../lib/ha/recipes';
+import type {RecipeShortcut, RecipeUpload, RecipeUploadsRead, SetupLink} from '../../lib/ha/recipes';
 import {Button, cx, LinkField, ListRow, SheetBody, SheetRow, Sheet} from '../../ui';
 import {QrCode} from '../../ui/QrCode';
 import {
@@ -32,8 +33,6 @@ export const UPLOAD_LABELS: Record<string, string> = {
 };
 export const HISTORY_FAILED = 'Uploadhistorikken kunne ikke hentes. De viste oplysninger kan være ældre.';
 export const NO_UPLOADS = 'Der er ingen uploads endnu.';
-// Served with the panel (vite.panel.config.ts copies it); relative to the bundle's own directory (<base>).
-export const SHORTCUT_ASSET = 'assets/opskrifter-til-podview.shortcut';
 
 export const SHARE_LEAD = 'Del opskriften direkte fra iPhonen. Det kræver kun Home Assistant-appen.';
 export const SHARE_STEPS = [
@@ -43,12 +42,14 @@ export const SHARE_STEPS = [
 ];
 export const SHARE_AFTER = 'iPhonen får en besked, når opskriften er gemt, og den vises her med mærket Ny.';
 export const SHORTCUT_LEAD = 'Genvejen virker uden Home Assistant-appen. Den sættes op én gang på hver iPhone.';
+// The wall shows the QR code and these steps; the address and the code are copied on the iPhone (the setup page).
 export const SHORTCUT_STEPS = [
-  '1. Scan koden med iPhonens kamera, og tilføj genvejen.',
-  '2. iPhonen spørger om en adresse. Skriv:',
-  '3. iPhonen spørger om en kode. Skriv:',
+  '1. Scan koden med iPhonens kamera.',
+  '2. Tryk »Tilføj genvej« på iPhonen, og tilføj den.',
+  '3. Når iPhonen spørger om adresse og kode: Tryk »Kopiér adresse« og »Kopiér kode« på siden, og sæt ind.',
 ];
-export const WIFI_ONLY = 'Adressen virker kun på jeres eget Wi-Fi.';
+export const WIFI_ONLY = 'Genvejen virker kun på jeres eget Wi-Fi.';
+export const SETUP_FAILED = 'Koden kunne ikke laves lige nu.';
 export const CODE_ADMIN_ONLY = 'Uploadkoden vises kun for en Home Assistant-administrator.';
 export const CODE_NOT_SET = 'Uploadkoden er ikke sat i PodVoice.';
 
@@ -219,57 +220,76 @@ function ShareView({footer}: {footer: ReactNode}) {
   );
 }
 
-// The shortcut's file as the iPhone's camera opens it: this Home Assistant's own address (the shortcut's) and the
-// panel's unauthenticated static path to the file it serves.
-export function shortcutFileUrl(shortcut: RecipeShortcut, base = document.baseURI) {
+// The setup page as the iPhone's camera opens it: this Home Assistant's own address (the shortcut's, else the panel's)
+// and the page's path with its token.
+export function setupUrl(shortcut: RecipeShortcut, path: string) {
   const origin = shortcut.address ? new URL(shortcut.address).origin : location.origin;
-  return origin + new URL(SHORTCUT_ASSET, base).pathname;
+  return origin + path;
 }
 
-export const shortcutHost = (shortcut: RecipeShortcut) =>
-  shortcut.address ? new URL(shortcut.address).host : location.host;
+/** A setup link asks for its successor `leadMs` before it expires (never sooner than `minMs` after it came). */
+export const setupTiming = {leadMs: 60_000, minMs: 5_000};
 
-/** The upload code as it is typed: groups of four. */
-export const codeGroups = (code: string) => code.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ');
+// One live setup link while the view is open: asked for when it opens, and again before it expires, so the QR code on
+// the wall is never stale. The shown code stays until its successor has come (no blink).
+function useSetupLink(enabled: boolean) {
+  const [link, setLink] = useState<SetupLink | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void mintSetupLink().then(result => {
+      if (!live) return;
+      setLink(result);
+      if (!result.ok) return;
+      const wait = Math.max(setupTiming.minMs, result.expiresIn * 1000 - setupTiming.leadMs);
+      timer = setTimeout(() => {
+        setRound(value => value + 1);
+      }, wait);
+    });
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [enabled, round]);
+  return {link, retry: () => {
+    setRound(value => value + 1);
+  }};
+}
 
-function CodeValue({code}: {code: string}) {
-  const [shown, setShown] = useState(false);
-  return (
-    <span className="flex items-center gap-3">
-      <span className={cx('min-w-0 flex-1 text-[17px] leading-6', shown ? 'font-pv-mono break-words text-pv-ink'
-        : 'text-pv-ink-3')} data-upload-code={shown ? 'shown' : 'hidden'}>{shown ? codeGroups(code) : 'Skjult'}</span>
-      {shown ? null : (
-        <Button variant="kant" size={44} onPress={() => {
-          setShown(true);
-        }}>Vis</Button>
-      )}
-    </span>
-  );
+function SetupCode({shortcut}: {shortcut: RecipeShortcut}) {
+  const admin = shortcut.uploadCodeSet && shortcut.uploadCode !== null;
+  const {link, retry} = useSetupLink(admin);
+  if (!shortcut.uploadCodeSet) return <span className={meta}>{CODE_NOT_SET}</span>;
+  if (!admin || (link && !link.ok && link.denied)) return <span className={meta}>{CODE_ADMIN_ONLY}</span>;
+  if (link && !link.ok) {
+    return (
+      <span className="flex items-center gap-4">
+        <span className={meta}>{SETUP_FAILED}</span>
+        <Button variant="sekundaer" size={44} onPress={retry}>Prøv igen</Button>
+      </span>
+    );
+  }
+  if (!link) return <span className="block size-[200px]" aria-hidden="true" data-setup-pending="" />;
+  return <QrCode value={setupUrl(shortcut, link.path)} size={200} aria-label="QR-kode til genvejen" />;
 }
 
 function ShortcutView({shortcut, footer}: {shortcut: RecipeShortcut | null; footer: ReactNode}) {
   if (!shortcut) return <div className="flex flex-col gap-4" data-iphone="shortcut">{footer}</div>;
-  const code = shortcut.uploadCode;
   return (
     <div className="flex flex-col gap-4" data-iphone="shortcut">
       <p className={text17}>{SHORTCUT_LEAD}</p>
       <ol className="m-0 flex list-none flex-col p-0">
         <li className="flex flex-col gap-3 border-b border-pv-ink/8 py-3">
           <span className="text-[17px] leading-6">{SHORTCUT_STEPS[0]}</span>
-          <QrCode value={shortcutFileUrl(shortcut)} size={200} aria-label="QR-kode til genvejen" />
+          <SetupCode shortcut={shortcut} />
         </li>
-        <li className="flex flex-col gap-1 border-b border-pv-ink/8 py-3">
-          <span className="text-[17px] leading-6">{SHORTCUT_STEPS[1]}</span>
-          <span className="font-pv-mono text-[17px] leading-6 break-all text-pv-ink" data-shortcut-host="">
-            {shortcutHost(shortcut)}</span>
-          {shortcut.external === false ? <span className={meta}>{WIFI_ONLY}</span> : null}
-        </li>
-        <li className="flex flex-col gap-1 border-b border-pv-ink/8 py-3">
-          <span className="text-[17px] leading-6">{SHORTCUT_STEPS[2]}</span>
-          {code ? <CodeValue code={code} />
-            : <span className={meta}>{shortcut.uploadCodeSet ? CODE_ADMIN_ONLY : CODE_NOT_SET}</span>}
-        </li>
+        {SHORTCUT_STEPS.slice(1).map(step => (
+          <li key={step}><ListRow tone="line" className="py-3 leading-6">{step}</ListRow></li>
+        ))}
       </ol>
+      {shortcut.external === false ? <p className={meta}>{WIFI_ONLY}</p> : null}
       {footer}
     </div>
   );

@@ -7,7 +7,7 @@
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
-import {haKeys, serviceResponse} from './transport';
+import {haKeys, serviceResponse, transport} from './transport';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
@@ -177,6 +177,30 @@ export function useRecipeUploads(generation: number) {
       };
     },
   });
+}
+
+// The iPhone shortcut's setup link (podvoice/recipe_setup_link, custom_components/podvoice/recipe_setup.py): a page on
+// this Home Assistant that the wall's QR code opens on the iPhone, with »Tilføj genvej«, »Kopiér adresse« and »Kopiér
+// kode«, so the wall never shows the address or the code. Only a Home Assistant administrator gets one (denied: HA said
+// so); it lives `expiresIn` seconds, and the wall asks for a new one before then.
+const setupLinkSchema = z.looseObject({
+  path: z.string().regex(/^\/api\/podvoice\/recipe_setup\/[A-Za-z0-9_-]{16,64}$/),
+  expires_in: z.number().positive().max(86_400),
+});
+
+export type SetupLink = {ok: true; path: string; expiresIn: number} | {ok: false; denied: boolean};
+
+export async function mintSetupLink(source = transport): Promise<SetupLink> {
+  const hass = source.current();
+  if (!hass || !source.connected()) return {ok: false, denied: false};
+  try {
+    const parsed = setupLinkSchema.safeParse(await hass.callWS({type: 'podvoice/recipe_setup_link'}));
+    return parsed.success ? {ok: true, path: parsed.data.path, expiresIn: parsed.data.expires_in}
+      : {ok: false, denied: false};
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null ? (error as {code?: unknown}).code : undefined;
+    return {ok: false, denied: code === 'unauthorized'};
+  }
 }
 
 // »Tilføj opskrift« (Opskrifter → +): one link through our integration (podvoice.recipe_add) to the add-on's import,
