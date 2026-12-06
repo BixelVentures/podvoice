@@ -28,7 +28,7 @@ import type {HassEntityState} from '../../lib/ha/hass';
 import {useLink} from '../../lib/ha/transport';
 import {
   CONFIRM_WINDOW_MS, HISTORY_PAGE, PENDING_TEXT, SETUP_FAILED, UNKNOWN_OUTCOME, useVehicleAlready, useVehicleCommands,
-  useVehicleConfirm, useVehicleHistory, vehicleBlock, vehicleConfirms, vehicleRole, vehicleWishKey,
+  useVehicleConfirm, useVehicleHistory, vehicleConfirms, vehicleRole, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {
   PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow,
@@ -99,13 +99,12 @@ function useFamilyWish(car: VehicleRow, action: VehicleAction) {
   return useStore(appCommands.store, state => state.wishes[vehicleWishKey(car.deviceId, action)]);
 }
 
-// The action a family's wish carries while it waits, and a short ✓ once the car itself shows it (Tesla-Handling: the
-// confirmed surface pops green for 3 s). HA's entity alone is no proof: Tesla Fleet writes the wished state
-// optimistically when the command is accepted. Until the car's own report of the action's block is newer than the
-// tap and shows the effect, the surface says »Sendt« (SENT_MS at most, then it is the observed state again). A
+// The action a family's wish carries while it waits, and a short ✓ once HA shows its effect (Tesla-Handling: the
+// confirmed surface pops green for 3 s). Tesla Fleet answers a command only after the car ran it (a refusal is an
+// error), so the effect HA then writes is the car's: the ✓ comes at once. It never waits for the car's next report: a
+// parked car falls asleep after the command and reports nothing more (the owner, 6 Dec: »Låser op…« never ended). A
 // confirmation step (nothing sent yet) ends the wish without an effect.
-const SENT_MS = 10 * 60_000;
-interface Sent {action: VehicleAction; args: VehicleArgs; sentAt: number}
+interface Sent {action: VehicleAction; args: VehicleArgs}
 const showsOn = (car: VehicleRow, live: Record<string, HassEntityState | null>, was: Sent) => {
   const id = car.entities[vehicleRole(was.action)];
   return vehicleConfirms(was.action, was.args)(id ? (live[id] ?? null) : null);
@@ -114,11 +113,11 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
   const wish = useFamilyWish(car, family);
   const sending = waiting(wish) ? (wish?.value as {action: VehicleAction; args: VehicleArgs}) : null;
   const last = useRef<Sent | null>(null);
-  // The wish that ended with HA showing its effect: »Sendt« until the car's own report is newer than the tap.
+  // The wish that ended with HA showing its effect: ✓ for DONE_MS.
   const [fed, setFed] = useState<Sent | null>(null);
   useEffect(() => {
     if (sending) {
-      last.current = {...sending, sentAt: wish?.sentAt ?? Date.now()};
+      last.current = sending;
       return;
     }
     const was = last.current;
@@ -126,21 +125,18 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
     if (!was || wish || !showsOn(car, live, was)) return;
     setFed(was);
   }, [sending, wish, live, car]);
-  const reported = fed ? (car.reportedAt?.[vehicleBlock(fed.action)] ?? 0) * 1000 > fed.sentAt : false;
-  // ✓ for DONE_MS once the car reported; »Sendt« at most SENT_MS.
   useEffect(() => {
     if (!fed) return;
     const handle = setTimeout(() => {
       setFed(null);
-    }, reported ? DONE_MS : SENT_MS);
+    }, DONE_MS);
     return () => {
       clearTimeout(handle);
     };
-  }, [fed, reported]);
-  const done = fed && reported && showsOn(car, live, fed) ? fed : null;
-  const sent = fed && !reported ? fed : null;
-  // A new wish replaces the ✓ and »Sendt« at once.
-  return {wish, sending: sending?.action ?? null, done: wish ? null : done, sent: wish ? null : sent};
+  }, [fed]);
+  const done = fed && showsOn(car, live, fed) ? fed : null;
+  // A new wish replaces the ✓ at once.
+  return {wish, sending: sending?.action ?? null, done: wish ? null : done};
 }
 
 // ---- The car's two keys (the hero's foot and the sticky line) ----------------------------------------------------
@@ -236,8 +232,6 @@ export interface CarKey {
 export interface Family {
   wish: Wish | undefined;
   done: {action: VehicleAction; args: VehicleArgs} | null;
-  // HA shows the effect, the car has not reported it yet (Tesla Fleet's optimistic state): still on its way.
-  sent?: unknown;
   // How the wish ended (wishOutcome).
   outcome?: 'notDone' | 'unknown' | null;
   // The trunk the integration found as wished already (its direction).
@@ -249,13 +243,11 @@ function shownKey(car: VehicleRow, family: Family, observed: boolean | null, wor
   const word = observed === null ? words.unknown : observed ? words.open : words.closed;
   const wished = wishedAction(family.wish);
   const opening = wished.action === 'unlock' || wished.args?.direction === 'open';
-  const sent = family.sent ? (family.sent as {action?: VehicleAction; args?: VehicleArgs}) : null;
-  if (waiting(family.wish) || sent) {
-    const towards = sent ? sent.action === 'unlock' || sent.args?.direction === 'open' : opening;
+  if (waiting(family.wish)) {
     const {waking} = (family.wish?.value as {waking?: boolean} | undefined) ?? {};
     const detail = waking && car.connection?.state !== 'online' ? KEY_TEXT.waking
       : family.wish?.phase === 'sending' ? SENDING_TEXT : WAITING_TEXT;
-    return {tone: 'busy' as const, value: towards ? words.opening : words.closing, detail, open: towards,
+    return {tone: 'busy' as const, value: opening ? words.opening : words.closing, detail, open: opening,
       busy: true, state: word, alert: observed === true};
   }
   if (family.wish?.phase === 'not_sent') {
@@ -368,7 +360,6 @@ export function chargeLine(car: VehicleRow): string {
   return [word, km].filter(Boolean).join(' · ');
 }
 
-export const SENT_TEXT = 'Sendt · venter på bilen';
 export const LOW_CLIMATE_TEXT = 'Klimaet tænder måske ikke ved lavt batteri';
 
 // The hero's one notice: only a command that ended badly, said whole (the key says it short): what the car did
@@ -489,9 +480,9 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
 
 // The climate card's message: what the car did not do (with a low battery, Tesla's likely reason), the honest
 // unknown, »Ikke sendt«, or the car's ✓ for DONE_MS.
-export function climateNotice({wish, outcome, done, sent = null, battery}: {wish: Wish | undefined;
+export function climateNotice({wish, outcome, done, battery}: {wish: Wish | undefined;
   outcome: 'notDone' | 'unknown' | null; done: {action: VehicleAction; args: VehicleArgs} | null;
-  sent?: {action: VehicleAction} | null; battery: number | null}): ShownNotice | null {
+  battery: number | null}): ShownNotice | null {
   if (wish && outcome === 'notDone') {
     const {action} = wishedAction(wish);
     const words = action ? CLIMATE_NOT_DONE[action] : undefined;
@@ -503,7 +494,7 @@ export function climateNotice({wish, outcome, done, sent = null, battery}: {wish
   }
   const notice = familyNotice(wish);
   if (notice) return notice;
-  if (!done) return sent ? {id: `sent:${sent.action}`, level: 'info', title: SENT_TEXT} : null;
+  if (!done) return null;
   return {id: `done:${done.action}`, level: 'ok', title: climateDone(done.action, done.args)};
 }
 
@@ -517,7 +508,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
   const climate = car.data?.climate ?? {};
-  const {wish, done, sent} = useFeedback(car, 'climateOn', live);
+  const {wish, done} = useFeedback(car, 'climateOn', live);
   const can = (action: VehicleAction) => car.controls.includes(action);
   // Only a car that reports now has its climate on (climateWords).
   const on = climate.status === 'heat_cool' && reportsNow(car, connected);
@@ -576,7 +567,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const state = on ? ['Tændt', cabin].filter(Boolean).join(' · ')
     : words === 'Slukket' ? [words, cabin].filter(Boolean).join(' · ') : words;
   const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
-    sent, battery: low ? Math.round(battery) : null})
+    battery: low ? Math.round(battery) : null})
     ?? (low && can('climateOn') && !on ? {id: 'low-battery', level: 'info' as const, title: LOW_CLIMATE_TEXT} : null);
   // The card's width rule: the seats' four levels are its longest row; Fra/Til and the stepper take half of it.
   const slots = segmentSlots(SEAT_LEVELS.length, 2);
