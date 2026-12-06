@@ -363,7 +363,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(key().getAttribute('data-svar-state')).toBe('hvile');
     const cases: [string, string, string][] = [
       ['listening', 'lytter', 'Lytter…'], ['thinking', 'taenker', 'Tænker…'], ['answering', 'svarer', 'Svarer…'],
-      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'stum', 'Svar'],
+      ['followup', 'lytter', 'Lytter…'], ['error', 'fejl', 'Svar kom ikke'], ['offline', 'hvile', 'Svar'],
       ['rest', 'hvile', 'Svar'],
     ];
     for (const [value, state, label] of cases) {
@@ -373,14 +373,17 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       });
       expect(keyLabel()).toBe(label);
     }
-    // Owner 2 Dec: the room's Voice PE offline is a dimmed, slashed grille on the resting key (no dot), said to
-    // VoiceOver.
+    // Owner 6 Dec: the room's Voice PE offline is the resting key as ever plus a footnote badge, said to VoiceOver.
     phase('offline');
     await waitFor(() => {
-      expect(key().querySelector('[data-svar-slash="stum"]')).toBeTruthy();
+      expect(key().querySelector('[data-svar-footnote="voice-offline"]')).toBeTruthy();
     });
     expect(key().querySelector('[data-svar-dot]')).toBeNull();
-    expect(key().getAttribute('aria-label')).toContain('stemmen er ikke forbundet');
+    expect(key().getAttribute('aria-label')).toMatch(/^Se tidligere svar · Voice PE (i .+ )?er offline$/);
+    phase('rest');
+    await waitFor(() => {
+      expect(key().querySelector('[data-svar-footnote]')).toBeNull();
+    });
     // Another room's conversation does not light this room's key.
     phase('answering', {kokken: 'rest', stue: 'answering'});
     await waitFor(() => {

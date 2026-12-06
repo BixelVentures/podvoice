@@ -1,3 +1,8 @@
+## Næste version
+
+- PodView: et langt tryk på »Svar« starter en samtale med PodVoice fra væggen, som havde man sagt »hey chat« til en Voice PE. Mens du trykker, fyldes knappen med lyttefarven; efter et halvt sekund står der »Starter…«, og når PodVoice lytter, står der »Lytter…«, og Svar åbner. Derefter klarer PodVoice selv samtalen (»Tænker…«, »Svarer…«, opfølgende spørgsmål) og slutter, når der bliver stille. Svaret høres fra iPad'en, gemmes i rummets Svar, og »spil musik« og lignende gælder væggens rum. Et kort tryk åbner Svar som før, og et nyt langt tryk stopper samtalen. Mikrofonen åbnes kun af det lange tryk og lukkes, når samtalen slutter, eller siden skjules. Kan den ikke bruges, står det ærligt på knappen et øjeblik (fx »Mikrofonen er ikke tilladt«, »PodVoice svarer ikke«), og så hviler den igen. Første gang spørger iPad'en om lov til mikrofonen. Home Assistant formidler forbindelsen (kun én samtale fra væggen ad gangen); musikken i rummet dæmpes endnu ikke, mens væggen lytter.
+- PodView, Svar: når rummets Voice PE er offline, ser knappen ud og virker præcis som ellers (samme højttalergitter, samme tryk og lange tryk). Kun et lille mærke med en overstreget højttaler i knappens øverste hjørne viser det, og VoiceOver siger »Voice PE i <rum> er offline«. Det overstregede gitter (»stum«) er væk.
+
 ## 2.1.118
 
 - PodView, Timer: mens en timer kører, sidder »−« og »+« (et minut) nu som små, rolige knapper inde i ringen på hver side af »af 5:00«. »Annuller« står alene som kortets ene store knap.

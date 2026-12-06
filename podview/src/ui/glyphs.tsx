@@ -51,6 +51,8 @@ export const GLYPH = {
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   mute: 'M16 9l5 6M21 9l-5 6',
+  // Svar's footnote when the room's Voice PE is offline: the speaker's cone, slashed corner to corner.
+  speakerSlash: 'M5 9h3.5l5-4v14l-5-4H5zM3 3l18 18',
 } as const;
 
 // Filled glyphs (play, pause, stop): the transport's own, filled with currentColor.

@@ -21,6 +21,7 @@ import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
+import {holdToTalk, talkPill, useWallTalk} from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -124,9 +125,22 @@ function TopBar() {
   // A running timer is a chip on every page but Timer; a robot fault is a badge on every page but Robot.
   const timer = useTimerWidget();
   const robot = useRobotWidget();
-  // The Svar key shows the voice's phase (the add-on's sensor) and the slashed »stum« grille (Kit-SvarKnap).
-  const pill = useSvarPill();
+  // The Svar key shows the voice's phase (the add-on's sensor) and, when the room's Voice PE is offline, a footnote
+  // badge (Kit-SvarKnap). A long press talks from the wall (wall-talk.ts): while that conversation runs, the key
+  // shows the engine's state for it.
+  const room = useAnswerRoom();
+  const talk = useWallTalk();
+  const own = talkPill(talk);
+  const roomPill = useSvarPill();
+  const pill = own ?? roomPill;
   const link = useLinkState();
+  // The engine listening opens Svar, where the conversation's answer builds (A-SvarKort).
+  const listening = talk.phase === 'listening';
+  useEffect(() => {
+    if (listening && currentScreen(useNav.getState()) !== 'answers' && !useRest.getState().active) {
+      useNav.getState().push('answers');
+    }
+  }, [listening]);
   return (
     <>
     <Topbar
@@ -142,10 +156,14 @@ function TopBar() {
       onRest={enterRest}
       svar={{current: screen === 'answers', onPress: () => {
         push('answers');
-      }}}
+      }, onHold: () => {
+        holdToTalk(room);
+      }, charged: talk.phase === 'starting'}}
       svarState={pill.state}
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
+      {...(own?.label ? {svarLabel: own.label} : {})}
       {...(pill.voice ? {voice: pill.voice} : {})}
+      {...(roomPill.voiceOffline === undefined ? {} : {voiceOffline: roomPill.voiceOffline})}
       {...(screen === 'weather' ? {} : {onWeather: () => {
         push('weather');
       }})}
