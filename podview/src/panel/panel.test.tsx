@@ -10,7 +10,7 @@ import {currentScreen, useNav, resetNav, routeArea} from './nav';
 import {AUTO_RETURN_MS} from './svar-present';
 import {HOLD_MS} from '../ui/Topbar';
 import {PREVIOUS_KEEP_MS, Shell, OFFLINE_TEXT, WARM_KEEP_MS} from './Shell';
-import {FAILURE, resetWallTalk} from './wall-talk';
+import {FAILURE, resetWallTalk, useWallTalk} from './wall-talk';
 
 let fake: FakeHass;
 
@@ -186,6 +186,21 @@ describe('PodView HA panel', () => {
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'music']);
   });
 
+  it('the wall’s talk opens Svar the moment it starts, before the engine listens (the owner, 8 Dec)', async () => {
+    mount();
+    expect(currentScreen(useNav.getState())).toBe('home');
+    act(() => {
+      useWallTalk.setState({phase: 'starting', failure: null});
+    });
+    await waitFor(() => {
+      expect(currentScreen(useNav.getState())).toBe('answers');
+    });
+    expect(await screen.findByText('Et øjeblik…')).toBeTruthy();
+    act(() => {
+      resetWallTalk();
+    });
+  });
+
   it('holding Svar starts the wall’s talk; without a microphone the key says so and rests (the owner, 6 Dec)',
     async () => {
       const user = userEvent.setup();
@@ -201,8 +216,8 @@ describe('PodView HA panel', () => {
       await waitFor(() => {
         expect([key.dataset.svarState, key.textContent]).toEqual(['fejl', FAILURE.micUnavailable]);
       });
-      // The hold's release did not also open Svar.
-      expect(currentScreen(useNav.getState())).toBe('home');
+      // The hold opened Svar once as the talk started (8 Dec); its release did not open it a second time.
+      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
       act(() => {
         resetWallTalk();
       });

@@ -1,6 +1,7 @@
 ## 2.1.122
 
 - PodView: når man holder »Svar« nede, er det nu tydeligt, hvornår man skal begynde at tale. Mens samtalen forbinder (omkring 3 sekunder), står der »Et øjeblik…« med en rolig bølge, så knappen ikke ligner den almindelige Svar-knap. Når mikrofonen faktisk er åben, lyder to korte, bløde toner, og knappen bliver grøn og siger »Tal nu«. Tonen lyder kun én gang pr. samtale; senere spørgsmål i samme samtale lytter uden lyd.
+- Svar-siden åbner nu, så snart man holder »Svar« nede, og ikke først et par sekunder senere, når samtalen lytter. Siden er der allerede, mens samtalen forbinder.
 - Integrationen er PodVoice 0.1.108.
 
 ## 2.1.121
