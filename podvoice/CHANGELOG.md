@@ -1,3 +1,7 @@
+## 2.1.123
+
+- Musikken i Køkkenalrum gik i stykker efter en samtale fra væggen. Samtalen skruede musikken ned, og da modellen bad om ny musik i samme rum, kunne PodConnect ikke starte den, mens den var skruet ned. Den fejlede start efterlod HomePod'en uden lyd, indtil PodConnect blev genstartet. Nu holder samtalen op med at skrue ned, lige før den starter musik eller radio i sit eget rum, og den skruer ikke ned igen resten af samtalen. Det gælder både væggen og Voice PE.
+
 ## 2.1.122
 
 - PodView: når man holder »Svar« nede, er det nu tydeligt, hvornår man skal begynde at tale. Mens samtalen forbinder (omkring 3 sekunder), står der »Et øjeblik…« med en rolig bølge, så knappen ikke ligner den almindelige Svar-knap. Når mikrofonen faktisk er åben, lyder to korte, bløde toner, og knappen bliver grøn og siger »Tal nu«. Tonen lyder kun én gang pr. samtale; senere spørgsmål i samme samtale lytter uden lyd.
