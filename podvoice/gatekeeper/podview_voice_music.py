@@ -306,6 +306,11 @@ async def start(
         "destination": destination,
         "destinationRule": rule,
     }
+    if destination is None:
+        # The room's own speaker: the conversation ducking it lets go before the start.
+        await voice_rooms.unduck_for_music_start(room)
+        if not started_current():
+            return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     if bridge.music_selection.busy(room) or ("music",) in bridge.controls.busy:
         return _failure("music_busy", "Der er allerede en musikhandling i gang.")
     bridge.controls.busy.add(("music",))

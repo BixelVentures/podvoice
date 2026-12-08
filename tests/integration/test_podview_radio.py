@@ -1443,3 +1443,26 @@ async def test_radio_journal_marks_revoked_just_in_time_task_as_rejected(rig, ca
     assert "stage=admission action=start outcome=admitted" in caplog.text
     assert "stage=receipt action=start outcome=rejected" in caplog.text
     assert "stage=dispatch action=start" not in caplog.text
+
+
+@pytest.mark.parametrize(("target", "unducked"), [("speaker-a", ["kitchen"]), ("speaker-b", [])])
+async def test_voice_radio_start_on_rooms_own_speaker_unducks_before_the_effect(
+    rig, target, unducked
+):
+    """Green 8 Dec: a start under the conversation's own duck fails in PodConnect."""
+    from gatekeeper import voice_rooms
+
+    seen = []
+
+    async def unduck(room):
+        seen.append(room)
+        assert not effects(rig)  # before the only effect call
+
+    task = await offer(rig, targetId=target)
+    token = voice_rooms.MUSIC_START_UNDUCK.set(unduck)
+    try:
+        assert (await act(rig, action_body(task)))["status"] == "accepted"
+    finally:
+        voice_rooms.MUSIC_START_UNDUCK.reset(token)
+    assert seen == unducked
+    assert effects(rig)[0][2]["target_id"] == target

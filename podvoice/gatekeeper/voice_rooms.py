@@ -9,7 +9,8 @@ compound prefix ("køkken" -> "Køkkenalrum"). Anything else is refused, never g
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
 
 _SPEAKER_WORDS = frozenset(
     {
@@ -26,6 +27,20 @@ _SPEAKER_WORDS = frozenset(
 )
 _FILLER_WORDS = frozenset({"i", "på", "inde", "ude", "rummet", "værelse", "værelset"})
 _MIN_PREFIX = 4
+
+# Set by the conversation that dispatches a voice tool: lifts its music duck when that
+# tool starts music in the room it ducks. PodConnect refuses a start under a duck
+# (``hold=duck``), so the start must not race the conversation's own heartbeat.
+MUSIC_START_UNDUCK: ContextVar[Callable[[str], Awaitable[None]] | None] = ContextVar(
+    "podvoice_music_start_unduck", default=None
+)
+
+
+async def unduck_for_music_start(room: str) -> None:
+    """Before a voice start in ``room``: the calling conversation stops ducking it."""
+    lift = MUSIC_START_UNDUCK.get()
+    if lift is not None:
+        await lift(room)
 
 
 def _words(text: str) -> list[str]:

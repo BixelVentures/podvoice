@@ -21,6 +21,8 @@ from typing import Any
 
 import httpx
 
+from . import voice_rooms
+
 _LOG = logging.getLogger("podvoice.radio")
 
 
@@ -855,8 +857,14 @@ class RadioService:
         del self.tasks[body["taskId"]]
         self.busy = True
         try:
-            raw = await self._read()
             command = task["command"]
+            if command["action"] == "start" and any(
+                row["id"] == command["target_id"] and row["default"]
+                for row in task["raw"]["targets"]
+            ):
+                # The room's own speaker: the conversation ducking it lets go first.
+                await voice_rooms.unduck_for_music_start(task["room"])
+            raw = await self._read()
             if (
                 not self._current(task["room"], token, task["binding"])
                 or time.time() >= task["expires"]
