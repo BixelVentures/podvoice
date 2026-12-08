@@ -93,6 +93,12 @@ LIVE_END_REPLY_WAIT_S = 1.0
 LIVE_END_CUE_HOLD_S = 0.3
 # max_session marks the turn as last; only a reply still running this long is cut.
 LIVE_MAX_SESSION_GRACE_S = 30.0
+# The wall's long-press talk (WebRTC Live, a browser not a Voice PE) has none of the native
+# quiet evidence above, so it ends like the puck by a plainer window: no Live work, no new
+# words either way and no audible answer on the wall for the follow-up window's length.
+# Wall output (WebRTC inbound-rtp) above this mean power is the answer still playing:
+# about -60 dBFS, well under speech and over silence/comfort noise.
+WALL_TALK_OUTPUT_POWER = 1e-6
 # Ring in the window: dim, decaying from 60 % to 15 % of the listening brightness.
 LIVE_WINDOW_RING = (0.6, 0.15)
 # Tools whose successful result acts on a device (media, lights, timers, robot, car):
@@ -764,6 +770,10 @@ class ThinSession:
         self._live_stream = None
         self._live_output_bytes = 0
         self._live_last_turn_at = 0.0  # monotonic: last model work or transcribed input
+        # Wall talk (WebRTC) follow-up window: quiet since, last audible output, stats mark.
+        self._wall_quiet_from = 0.0
+        self._wall_output_at = 0.0
+        self._wall_output_mark: tuple | None = None
         self._live_output_transcript_generation: int | None = None
         self._talk_output_text_revision = 0
         self._talk_text_observation_task: asyncio.Task | None = None
@@ -1728,6 +1738,8 @@ class ThinSession:
         self._live_stream = None
         self._live_output_bytes = 0
         self._live_last_turn_at = time.monotonic()
+        self._wall_quiet_from, self._wall_output_at = self._live_last_turn_at, 0.0
+        self._wall_output_mark = None
         self._voice_window = (
             VoiceWindow(self.voice_window_knobs)
             if LIVE_VOICE_WINDOW and self.live_alpha and not self._live_webrtc
@@ -3347,6 +3359,10 @@ class ThinSession:
             if self.live_alpha and self._live_stream is not None and self._live_stream.cancelled:
                 self._request_close("live-output-cancelled", error_kind="device")
                 return
+            if self._wall_talk_window_due(now):
+                _LOG.info("thin: wall talk follow-up window ended — closing [room=%s]", self.room)
+                self._request_close("app-idle-timeout")
+                continue
             if self._drive_voice_window(now):
                 pass  # The follow-up window owns this conversation's end.
             elif (
@@ -5642,6 +5658,57 @@ class ThinSession:
         self._sync_voice_duck()
         self._sync_voice_ring(now)
         return True
+
+    def _wall_talk(self) -> bool:
+        """The wall's long-press Live talk: WebRTC, speaking for a room (not the Talk tab)."""
+        return self.live_alpha and self._live_webrtc and self._presentation_owner is not None
+
+    def _note_wall_output(self, observation: dict) -> None:
+        """An audible answer on the wall (browser WebRTC output energy rising) holds the window."""
+        if not (self._wall_talk() and self._active and self.voicepe.accepts_activity(observation)):
+            return
+        out = observation.get("output") or {}
+        if out.get("status") != "observed":
+            self._wall_output_mark = None
+            return
+        mark = (out["source_generation"], out["total_audio_energy"], out["total_samples_duration"])
+        previous, self._wall_output_mark = self._wall_output_mark, mark
+        if previous is None or previous[0] != mark[0]:
+            return
+        span = mark[2] - previous[2]
+        if span > 0 and (mark[1] - previous[1]) / span > WALL_TALK_OUTPUT_POWER:
+            self._wall_output_at = time.monotonic()
+
+    def _wall_talk_window_due(self, now: float) -> bool:
+        """The wall talk's follow-up window ran out: close it as the puck's window would.
+
+        WebRTC Live has no native quiet evidence (no voice window, no idle preclose), so
+        without this nothing but the owner's Stop or max_session ever ended a wall talk:
+        the key kept »Lytter…« and the room's music stayed ducked. Quiet means no Live
+        work, a listening state, no new Live event (words either way, tools) and no
+        audible output on the wall; it is measured from the latest of those.
+        """
+        if not self._wall_talk() or not self._active:
+            return False
+        opening = self._live_opening_task
+        busy = (
+            self._ending_conversation
+            or self._transport_closing
+            or self._live_finalizing
+            or self._live_rotating
+            or (opening is not None and not opening.done())
+            or self.sm.state not in (State.LISTENING, State.LOUNGE_WINDOW)
+            or self._user_speech_active
+            or self._live_work_in_flight()
+            or self._tool_lock.locked()
+            or self._text_input_lock.locked()
+            or bool(self._tool_batches)
+        )
+        if busy:
+            self._wall_quiet_from = now
+            return False
+        since = max(self._wall_quiet_from, self._live_last_turn_at, self._wall_output_at)
+        return now - since >= self.voice_window_knobs.window_s(self._voice_turn_kind(now))
 
     def _live_work_in_flight(self) -> bool:
         brain = self.brain
@@ -8184,6 +8251,8 @@ class ThinSession:
 
     def _on_activity_observation(self, observation: dict) -> None:
         """Update owned native quiet policy and optional one-shot diagnostics."""
+        with contextlib.suppress(Exception):
+            self._note_wall_output(observation)
         try:
             self._observe_live_quiet(observation)
         except (Exception, asyncio.CancelledError):
