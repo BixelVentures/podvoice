@@ -334,6 +334,91 @@ def _saved_live_closing_guard(path: Path | None = None) -> tuple[float | None, s
     return milliseconds / 1000, reference
 
 
+def _make_talk_session(
+    cfg: Config,
+    send_json: Any,
+    send_bytes: Any,
+    *,
+    room: str | None,
+    sessions: dict,
+    attention: Any,
+    tools: Any,
+    reply_token: str,
+    read_live_alpha: Callable[[], bool],
+    live_audio: Any,
+    audio_trace: Any,
+    history: Any,
+    speech: Any,
+    reply_bus: Any,
+    usage: Any,
+):
+    """One REAL ThinSession per Talk socket: the browser as a device. The mic
+    button fires the same wake() as 'Okay Nabu'; the reply plays from the same
+    reply-bus stream the puck fetches — every engine rule proven in the tab.
+
+    ``room`` (a configured room) is the wall's long-press conversation on PodView's Svar key:
+    the same engine speaking for that room (its speaker is the model's default, its
+    answers land on that room's Svar, and it ducks that room's music as its Voice PE does),
+    while the session stays the browser's own: no puck, timer or reply-bus key of the room
+    is touched. Its audio runs as the Talk tab's: with Live on, a WebRTC peer the wall offers
+    over the relayed socket (live_offer_request / live_offer / live_answer); without Live, PCM
+    over the socket. A BrowserLink has no Voice PE firmware, so the PCM/Live-WAV path cannot
+    pass the Live gate (``live-firmware-unavailable``): the wall must speak WebRTC under Live."""
+    from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
+
+    wall_room = wall_talk_room(room, sessions)
+    if not cfg.openai_api_key:
+        raise RuntimeError("OpenAI API-nøgle mangler")
+    if attention is None:  # no PodConnect client — no ducking to run
+        raise RuntimeError("talk session needs the attention client")
+    # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
+    # Legacy model/voice query parameters cannot select another runtime.
+    brain = _make_live_brain(
+        cfg,
+        tools.declarations() if tools is not None else [],
+        input_rate=OPENAI_RATE,
+        room_context=_room_context(wall_room) if wall_room is not None else "",
+    )
+    link = BrowserLink(send_json, send_bytes)
+    # RELATIVE url: the browser resolves it against the panel page, so it works
+    # through HA Ingress (direct :8098 stays closed); the token still gates it.
+    url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")
+    # The wall's talk ducks its room's music as that room's Voice PE does (owner, 6 Dec 2026);
+    # the Talk tab (no room) owns no PodConnect room or attention lease.
+    room_music: Any = _NoAttention()
+    room_heartbeat: Any = room_music
+    if wall_room is not None:
+        room_music = _WallRoomAttention(attention, wall_room)
+        room_heartbeat = Heartbeat(room_music, period_ms=cfg.heartbeat_ms)
+    session = _make_thin_session(
+        cfg,
+        brain,
+        room=TALK_ROOM,
+        attention=room_music,
+        heartbeat=room_heartbeat,
+        live_enabled=read_live_alpha,
+        live_audio=live_audio,
+        live_reply_url="reply/live/{stream_id}.wav" + (f"?t={reply_token}" if reply_token else ""),
+        voicepe=link,
+        playback=Playback(sink=link.play_pcm),
+        private_contract_recorder=audio_trace,
+        tools=tools,
+        hub=TalkHub(send_json, history=history, history_room=wall_room),
+        speech=speech,
+        reply_bus=reply_bus,
+        reply_url=url,
+        usage=usage,
+        full_duplex=True,  # TALK tab = the duplex proving ground: the browser's own
+        # AEC makes an open mic safe here (ARKITEKTUR §3). The puck stays gated.
+        **(
+            {"presentation_room": wall_room, "presentation_owner": sessions[wall_room]}
+            if wall_room is not None
+            else {}
+        ),
+    )
+    return session, link
+
+
 async def _diag_status(room: str | None = None, *, path: Path | None = None) -> dict:
     return await check_status(*resolve_target(load_settings(path), room))
 
@@ -655,72 +740,24 @@ async def run(cfg: Config) -> None:
     }
 
     def _make_talk(send_json, send_bytes, model=None, voice=None, room=None):
-        """One REAL ThinSession per Talk socket: the browser as a device. The mic
-        button fires the same wake() as 'Okay Nabu'; the reply plays from the same
-        reply-bus stream the puck fetches — every engine rule proven in the tab.
-
-        ``room`` (a configured room) is the wall's long-press conversation on PodView's Svar key:
-        the same engine speaking for that room (its speaker is the model's default, its
-        answers land on that room's Svar, and it ducks that room's music as its Voice PE does),
-        while the session stays the browser's own: no puck, timer or reply-bus key of the room
-        is touched. Its audio runs
-        over the socket (PCM in, Live WAV out), never WebRTC."""
-        from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
-
-        wall_room = wall_talk_room(room, sessions)
-        if not cfg.openai_api_key:
-            raise RuntimeError("OpenAI API-nøgle mangler")
-        if attention is None:  # no PodConnect client — no ducking to run
-            raise RuntimeError("talk session needs the attention client")
-        # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
-        # Legacy model/voice query parameters cannot select another runtime.
-        brain = _make_live_brain(
+        """One Talk socket's engine (the Talk tab, or the wall's long press for ``room``)."""
+        return _make_talk_session(
             cfg,
-            tools.declarations() if tools is not None else [],
-            input_rate=OPENAI_RATE,
-            room_context=_room_context(wall_room) if wall_room is not None else "",
-        )
-        link = BrowserLink(send_json, send_bytes)
-        if room is not None:  # the wall's client speaks PCM and Live WAV only
-            link.supports_live_webrtc = False
-        # RELATIVE url: the browser resolves it against the panel page, so it works
-        # through HA Ingress (direct :8098 stays closed); the token still gates it.
-        url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")
-        # The wall's talk ducks its room's music as that room's Voice PE does (owner, 6 Dec 2026);
-        # the Talk tab (no room) owns no PodConnect room or attention lease.
-        room_music: Any = _NoAttention()
-        room_heartbeat: Any = room_music
-        if wall_room is not None:
-            room_music = _WallRoomAttention(attention, wall_room)
-            room_heartbeat = Heartbeat(room_music, period_ms=cfg.heartbeat_ms)
-        session = _make_thin_session(
-            cfg,
-            brain,
-            room=TALK_ROOM,
-            attention=room_music,
-            heartbeat=room_heartbeat,
-            live_enabled=read_live_alpha,
-            live_audio=live_audio,
-            live_reply_url="reply/live/{stream_id}.wav"
-            + (f"?t={reply_token}" if reply_token else ""),
-            voicepe=link,
-            playback=Playback(sink=link.play_pcm),
-            private_contract_recorder=audio_trace,
+            send_json,
+            send_bytes,
+            room=room,
+            sessions=sessions,
+            attention=attention,
             tools=tools,
-            hub=TalkHub(send_json, history=history, history_room=wall_room),
+            reply_token=reply_token,
+            read_live_alpha=read_live_alpha,
+            live_audio=live_audio,
+            audio_trace=audio_trace,
+            history=history,
             speech=speech,
             reply_bus=reply_bus,
-            reply_url=url,
             usage=usage,
-            full_duplex=True,  # TALK tab = the duplex proving ground: the browser's own
-            # AEC makes an open mic safe here (ARKITEKTUR §3). The puck stays gated.
-            **(
-                {"presentation_room": wall_room, "presentation_owner": sessions[wall_room]}
-                if wall_room is not None
-                else {}
-            ),
         )
-        return session, link
 
     live_eval = None
     live_eval_service = None

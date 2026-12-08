@@ -4,15 +4,26 @@
 //
 // The panel never talks to the add-on itself: the integration relays one authenticated WebSocket
 // (custom_components/podvoice/wall_talk.py, /api/podvoice/wall_talk?room=<room>), opened on a path HA signed for it
-// (auth/sign_path: a WebSocket cannot carry a header). The engine's protocol is the Talk tab's (gatekeeper/talk.py):
-// the wall sends {type: wake} once its microphone runs, 20 ms frames of 24 kHz mono PCM16 while the engine says the
-// microphone is on, and {type: media} around each reply it plays; the engine sends hello, mic, state, play and
-// stop_playback. A reply is fetched through the integration (a signed one-shot path) and played through the ONE
-// AudioContext the long press created (iOS lets audio start only from a gesture; never a bare <audio>.play()).
+// (auth/sign_path: a WebSocket cannot carry a header). The engine's protocol is the Talk tab's (gatekeeper/talk.py,
+// its browser client in gatekeeper/static/index.html): the wall sends {type: wake} once its microphone runs and the
+// engine says hello. With Live on (production), the engine asks for a WebRTC peer (live_offer_request): the wall
+// offers its microphone track and an »oai-events« data channel (live_offer), takes the provider's answer (live_answer),
+// reports the provider's session.started (live_started) and enables the microphone only when the engine says the
+// conversation is ready (live_ready); live_hold / live_stop hold and close it, live_activity reports what WebRTC
+// measured, as the Talk tab does. Without Live the older path stands: 20 ms frames of 24 kHz mono PCM16 while the
+// engine says the microphone is on, and {type: media} around each reply fetched through the integration (a signed
+// one-shot path) and played through the ONE AudioContext the long press created.
 //
-// What the key shows comes from the engine (mic and state), never from a local guess. The microphone is opened only
-// by the long press and closed when the engine closes it, when the conversation ends, when the page is hidden or the
-// panel goes away. Every failure says what happened in Danish on the key for a moment and ends at rest.
+// iOS (HA's app is a WKWebView): audio starts only from a gesture. The long press creates the AudioContext and the
+// <audio> element that plays the Live peer's voice, and calls getUserMedia, all inside the press. WebKit lets a
+// MediaStream-backed media element play while the page captures the microphone, and the element was also started in
+// the gesture; should it still refuse, the voice is routed through the unlocked AudioContext instead. The element is
+// the first choice because the browser's echo canceller knows its output (the Talk tab plays Live the same way).
+//
+// What the key shows comes from the engine (mic, live_ready and state), never from a local guess. The microphone is
+// opened only by the long press and closed when the engine closes it, when the conversation ends, when the page is
+// hidden or the panel goes away; the peer closes with it. Every failure says what happened in Danish on the key for a
+// moment and ends at rest.
 import {create} from 'zustand';
 import {z} from 'zod';
 import {callWs} from '../lib/ha/transport';
@@ -42,7 +53,14 @@ export const FAILURE = {
 export const FAILURE_SHOW_MS = 4000;
 /** The engine has this long to say hello and the microphone this long to open before the start is given up. */
 export const START_TIMEOUT_MS = 8000;
+/** From the wake until the engine says the conversation listens: its own provider connect is bounded at 8 s
+ *  (gatekeeper/constants.py CONNECT_TIMEOUT_S), the WebRTC handshake runs inside that. */
+export const LIVE_START_TIMEOUT_MS = 15_000;
 export const MIC_PROMPT_TIMEOUT_MS = 30_000;
+/** How long the wall's offer may gather its ICE candidates: the engine's whole provider connect is bounded at 8 s. */
+export const ICE_TIMEOUT_MS = 8000;
+/** How often the Live peer's measured audio is reported (the Talk tab's cadence). */
+export const ACTIVITY_MS = 250;
 export const TALK_PATH = '/api/podvoice/wall_talk';
 const RATE = 24000;
 const FRAME = 480; // 20 ms at 24 kHz
@@ -90,6 +108,54 @@ export interface SocketLike {
   close(code?: number): void;
 }
 
+/** The parts of WebRTC the wall's Live peer uses (an RTCPeerConnection and its data channel, stats and senders). */
+export interface StatsLike {
+  forEach(callback: (row: Record<string, unknown>) => void): void;
+}
+
+export interface SenderLike {
+  readonly track: MediaStreamTrack | null;
+  getStats?(): Promise<StatsLike>;
+}
+
+export interface ReceiverLike {
+  getStats?(): Promise<StatsLike>;
+}
+
+export interface ChannelLike {
+  onmessage: ((event: {data: unknown}) => void) | null;
+  onclose: (() => void) | null;
+  close(): void;
+}
+
+export interface PeerLike {
+  readonly localDescription: {sdp: string} | null;
+  readonly iceGatheringState: string;
+  readonly connectionState: string;
+  ontrack: ((event: {streams: readonly MediaStream[]; track: MediaStreamTrack; receiver: ReceiverLike}) => void)
+    | null;
+  onconnectionstatechange: (() => void) | null;
+  onicegatheringstatechange: (() => void) | null;
+  addTrack(track: MediaStreamTrack, stream: MediaStream): SenderLike;
+  createDataChannel(label: string): ChannelLike;
+  createOffer(): Promise<{type: RTCSdpType; sdp?: string}>;
+  setLocalDescription(description: {type: RTCSdpType; sdp?: string}): Promise<void>;
+  setRemoteDescription(description: {type: RTCSdpType; sdp: string}): Promise<void>;
+  close(): void;
+}
+
+/** The element the Live peer's voice plays in (an <audio>). */
+export interface SpeakerLike {
+  srcObject: MediaProvider | null;
+  readonly currentTime: number;
+  readonly paused: boolean;
+  readonly muted: boolean;
+  readonly volume: number;
+  readonly readyState: number;
+  play(): Promise<void>;
+  pause(): void;
+}
+
 export interface TalkDeps {
   /** The signed path for an absolute HA path, or null (no link, HA refused). */
   signPath(path: string): Promise<string | null>;
@@ -101,6 +167,12 @@ export interface TalkDeps {
   fetch(url: string, init: {signal: AbortSignal}): Promise<Response>;
   /** Captures the microphone into 20 ms PCM16 frames on the given context; returns its stop. */
   capture(context: AudioContext, stream: MediaStream, onFrame: (frame: ArrayBuffer) => void): Promise<() => void>;
+  /** A new WebRTC peer for one Live attempt, or null (no WebRTC here). */
+  createPeer(): PeerLike | null;
+  /** The <audio> element for the Live peer's voice; made inside the long press. */
+  createSpeaker(): SpeakerLike | null;
+  /** A monotonic clock in ms (the Talk tab's performance.now()). */
+  now(): number;
   setTimeout(handler: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
 }
@@ -133,6 +205,22 @@ export function browserDeps(win: Window & typeof globalThis = window): TalkDeps 
     },
     fetch: (url, init) => win.fetch(url, {...init, cache: 'no-store', credentials: 'same-origin'}),
     capture: captureFrames,
+    createPeer: () => {
+      const Peer = win.RTCPeerConnection as typeof RTCPeerConnection | undefined;
+      if (typeof Peer !== 'function') return null;
+      try {
+        return new Peer() as unknown as PeerLike;
+      } catch {
+        return null;
+      }
+    },
+    createSpeaker: () => {
+      const audio = win.document.createElement('audio');
+      audio.autoplay = true;
+      audio.setAttribute('playsinline', '');
+      return audio;
+    },
+    now: () => win.performance.now(),
     setTimeout: (handler, ms) => win.setTimeout(handler, ms),
     clearTimeout: handle => {
       win.clearTimeout(handle as number);
@@ -396,30 +484,104 @@ interface Reply {
   generation: unknown;
 }
 
+// --- the Live peer (the Talk tab's openLivePeer / answerLivePeer / handleLiveMessage, for the wall) -------------------
+
+interface StatsMark {
+  id: unknown;
+  timestamp: number;
+  generation: number;
+  duration: number;
+  energy: number;
+}
+
+interface Peer {
+  attemptId: string;
+  connectionId: string;
+  rotationToken: string | null;
+  providerSessionId: string | null;
+  generation: number | null;
+  pc: PeerLike;
+  sender: SenderLike | null;
+  receiver: ReceiverLike | null;
+  channel: ChannelLike | null;
+  /** The voice routed through the AudioContext (only when the element refused to play). */
+  routed: AudioNode | null;
+  offeredMicrophone: boolean;
+  ready: boolean;
+  held: boolean;
+  finalized: boolean;
+  cancelIce: (() => void) | null;
+  activityTimer: unknown;
+  activityBusy: boolean;
+  activityEpoch: number;
+  activitySeq: number;
+  inputStats: StatsMark | null;
+  outputStats: StatsMark | null;
+}
+
+type AudioRow = Record<string, unknown> & {status: string};
+
+const finiteNonNegative = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** One stats row of `type` as the engine reads it (gatekeeper/talk.py _activity_audio); unknown unless exactly one. */
+export function liveAudioStats(report: StatsLike | null, type: string, previous: StatsMark | null):
+  {row: AudioRow; mark: StatsMark | null} {
+  const rows: Record<string, unknown>[] = [];
+  report?.forEach(row => {
+    if (row.type === type && row.kind === 'audio') rows.push(row);
+  });
+  const only = rows.length === 1 ? rows[0] : undefined;
+  if (!only) return {row: {status: 'unknown', reason: 'missing_or_ambiguous_stats'}, mark: null};
+  const {timestamp, totalAudioEnergy: energy, totalSamplesDuration: duration, audioLevel: level} = only;
+  if (!finiteNonNegative(timestamp) || !finiteNonNegative(energy) || !finiteNonNegative(duration)) {
+    return {row: {status: 'unknown', reason: 'missing_stats_fields'}, mark: null};
+  }
+  if (previous && previous.id === only.id
+    && (timestamp <= previous.timestamp || duration <= previous.duration || energy < previous.energy)) {
+    return {row: {status: 'unknown', reason: 'nonadvancing_stats'}, mark: null};
+  }
+  const generation = previous ? previous.generation + (previous.id !== only.id ? 1 : 0) : 1;
+  return {
+    row: {status: 'observed', stats_timestamp_ms: timestamp, total_audio_energy: energy,
+      total_samples_duration: duration,
+      audio_level: finiteNonNegative(level) && level <= 1 ? level : null, source_generation: generation},
+    mark: {id: only.id, timestamp, generation, duration, energy},
+  };
+}
+
 class Talk {
   #socket: SocketLike | null = null;
   #stream: MediaStream | null = null;
   #stopCapture: (() => void) | null = null;
+  #capturing = false;
   #micOn = false;
   #hello = false;
   #engaged = false;
   #ended = false;
   #woke = false;
+  #wakeAccepted = false;
   #timer: unknown = null;
   #reply: Reply | null = null;
   #outRate = RATE;
   #clipAt = 0;
+  #peer: Peer | null = null;
+  #retired: string[] = [];
+  /** The engine's hold of the Live capture (a provider rotation): the next offer must carry its token. */
+  #hold: {token: string; attemptId: string; connectionId: string} | null = null;
 
   private readonly room: string;
   private readonly deps: TalkDeps;
   private readonly context: AudioContext | null;
+  private readonly speaker: SpeakerLike | null;
   private readonly onEnd: (talk: Talk, failure: string | null) => void;
 
-  constructor(room: string, deps: TalkDeps, context: AudioContext | null,
+  constructor(room: string, deps: TalkDeps, context: AudioContext | null, speaker: SpeakerLike | null,
     onEnd: (talk: Talk, failure: string | null) => void) {
     this.room = room;
     this.deps = deps;
     this.context = context;
+    this.speaker = speaker;
     this.onEnd = onEnd;
   }
 
@@ -453,17 +615,29 @@ class Talk {
       }
       this.#stream = stream;
       if (!this.#engaged) this.#deadline(START_TIMEOUT_MS, FAILURE.unavailable);
-      if (!this.context) throw new Error('no audio context');
-      this.#stopCapture = await this.deps.capture(this.context, stream, frame => {
-        if (this.#micOn && this.#socket?.readyState === 1) this.#socket.send(frame);
-      });
-      if (this.isEnded()) {
-        this.#closeMic();
-        return;
-      }
       this.#wake();
     } catch (error) {
-      if (!this.#ended) this.#fail(this.#stream ? FAILURE.micUnavailable : micFailure(error));
+      if (!this.#ended) this.#fail(micFailure(error));
+    }
+  }
+
+  // Without Live the engine takes 24 kHz PCM16 over the socket: the capture starts when it first opens the microphone.
+  async #startCapture() {
+    const stream = this.#stream;
+    if (this.#capturing || !stream) return;
+    this.#capturing = true;
+    try {
+      if (!this.context) throw new Error('no audio context');
+      const stop = await this.deps.capture(this.context, stream, frame => {
+        if (this.#micOn && this.#socket?.readyState === 1) this.#socket.send(frame);
+      });
+      if (this.isEnded() || this.#stream !== stream) {
+        stop();
+        return;
+      }
+      this.#stopCapture = stop;
+    } catch {
+      if (!this.#ended) this.#fail(FAILURE.micUnavailable);
     }
   }
 
@@ -507,14 +681,16 @@ class Talk {
   }
 
   #wake() {
-    if (this.#woke || !this.#hello || !this.#stopCapture || this.#ended) return;
+    if (this.#woke || !this.#hello || !this.#stream || this.#ended) return;
     this.#woke = true;
-    const track = this.#stream?.getAudioTracks()[0];
+    const track = this.#stream.getAudioTracks()[0];
     const settings = track?.getSettings() ?? {};
     this.#send({type: 'mic_config', context_rate: this.context?.sampleRate ?? null,
       track_rate: settings.sampleRate ?? null, echo_cancellation: settings.echoCancellation ?? null,
       noise_suppression: settings.noiseSuppression ?? null, auto_gain_control: settings.autoGainControl ?? null});
     this.#send({type: 'wake', command_id: `wall-${Math.random().toString(36).slice(2, 12)}`});
+    // A Live conversation opens a WebRTC peer and the provider before it listens.
+    if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
   }
 
   #receive(data: unknown) {
@@ -539,9 +715,9 @@ class Talk {
         this.#wake();
         return;
       case 'command_result':
-        if (typeof message.command_id === 'string' && message.command_id.startsWith('wall-')
-          && message.status !== 'accepted') {
-          this.#fail(FAILURE.refused);
+        if (typeof message.command_id === 'string' && message.command_id.startsWith('wall-')) {
+          if (message.status === 'accepted') this.#wakeAccepted = true;
+          else this.#fail(FAILURE.refused);
         }
         return;
       case 'mic':
@@ -556,6 +732,24 @@ class Talk {
       case 'stop_playback':
         this.#stopPlayback(message);
         return;
+      case 'live_offer_request':
+        void this.#openPeer(message);
+        return;
+      case 'live_answer':
+        void this.#answerPeer(message);
+        return;
+      case 'live_ready':
+        this.#liveReady(message);
+        return;
+      case 'live_hold':
+        this.#liveHold(message);
+        return;
+      case 'live_stop':
+        this.#liveStop(message);
+        return;
+      case 'live_finalized':
+        if (this.#peer && this.#matches(this.#peer, message)) this.#peer.finalized = true;
+        return;
       case 'error':
         if (!this.#engaged) this.#fail(message.code === 'unknown_room' ? FAILURE.unknownRoom : FAILURE.refused);
         return;
@@ -567,6 +761,7 @@ class Talk {
   #mic(on: boolean) {
     this.#micOn = on;
     if (on) {
+      void this.#startCapture();
       this.#engage();
       if (useWallTalk.getState().phase === 'starting') useWallTalk.setState({phase: 'listening'});
       return;
@@ -577,11 +772,15 @@ class Talk {
 
   #state(state: string) {
     if (state === 'IDLE') {
+      // A conversation the engine opened and closed again before it listened did not start.
       if (this.#engaged) this.#end(null);
+      else if (this.#wakeAccepted) this.#fail(FAILURE.refused);
       return;
     }
     const phase = STATES[state];
     if (!phase) return;
+    // While a Live conversation connects the engine says THINKING; the key still says it is starting.
+    if (!this.#engaged && state === 'THINKING') return;
     this.#engage();
     useWallTalk.setState({phase});
   }
@@ -599,6 +798,334 @@ class Talk {
     this.deps.clearTimeout(this.#timer);
     this.#timer = null;
   }
+
+  // --- Live over WebRTC ---------------------------------------------------------------------------------------------
+
+  #current(peer: Peer | null): peer is Peer {
+    return peer !== null && peer === this.#peer && !this.#ended;
+  }
+
+  #matches(peer: Peer, message: Record<string, unknown>): boolean {
+    return peer.attemptId === message.attempt_id && peer.connectionId === message.connection_id
+      && peer.providerSessionId === message.provider_session_id && peer.generation === message.generation;
+  }
+
+  static #identity(peer: Peer) {
+    return {attempt_id: peer.attemptId, provider_session_id: peer.providerSessionId, generation: peer.generation};
+  }
+
+  #track(): MediaStreamTrack | null {
+    const track = this.#stream?.getAudioTracks()[0];
+    return track && track.readyState !== 'ended' ? track : null;
+  }
+
+  async #openPeer(message: Record<string, unknown>) {
+    const attemptId = message.attempt_id;
+    const connectionId = message.connection_id;
+    if (typeof attemptId !== 'string' || typeof connectionId !== 'string') return;
+    if (this.#retired.includes(attemptId) || this.#peer?.attemptId === attemptId) return;
+    const rotation = typeof message.rotation_token === 'string' ? message.rotation_token : null;
+    const hold = this.#hold;
+    // A rotation's offer is answered only for the engine's own hold on this socket; a fresh one only without a token.
+    if (rotation !== null
+      ? hold?.token !== rotation || hold.connectionId !== connectionId
+      : message.rotation_token != null) return;
+    this.#hold = null;
+    this.#closePeer();
+    const stream = this.#stream;
+    const track = this.#track();
+    const pc = stream && track ? this.deps.createPeer() : null;
+    if (!stream || !track || !pc) {
+      this.#refuseOffer(attemptId);
+      return;
+    }
+    const peer: Peer = {attemptId, connectionId, rotationToken: rotation, providerSessionId: null, generation: null,
+      pc, sender: null, receiver: null, channel: null, routed: null, offeredMicrophone: false, ready: false,
+      held: false, finalized: false, cancelIce: null, activityTimer: null, activityBusy: false, activityEpoch: 0,
+      activitySeq: 0, inputStats: null, outputStats: null};
+    this.#peer = peer;
+    try {
+      // The microphone stays silent until the engine says the conversation is ready (live_ready).
+      track.enabled = false;
+      peer.sender = pc.addTrack(track, stream);
+      pc.ontrack = event => {
+        if (!this.#current(peer)) return;
+        if (peer.receiver) {
+          this.#liveFault(peer);
+          return;
+        }
+        peer.receiver = event.receiver;
+        this.#hear(peer, event.streams[0] ?? new MediaStream([event.track]));
+      };
+      pc.onconnectionstatechange = () => {
+        const state = pc.connectionState;
+        if (state === 'failed' || state === 'disconnected' || state === 'closed') this.#liveFault(peer);
+      };
+      const channel = pc.createDataChannel('oai-events');
+      peer.channel = channel;
+      channel.onclose = () => {
+        this.#liveFault(peer);
+      };
+      channel.onmessage = event => {
+        this.#channelMessage(peer, event.data);
+      };
+      const offer = await pc.createOffer();
+      if (!this.#current(peer)) return;
+      await pc.setLocalDescription(offer);
+      if (!this.#current(peer)) return;
+      if (pc.iceGatheringState !== 'complete') {
+        await new Promise<void>((resolve, reject) => {
+          const timer = this.deps.setTimeout(() => {
+            reject(new Error('ice timeout'));
+          }, ICE_TIMEOUT_MS);
+          peer.cancelIce = () => {
+            this.deps.clearTimeout(timer);
+            resolve();
+          };
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') {
+              this.deps.clearTimeout(timer);
+              resolve();
+            }
+          };
+        });
+      }
+      const sdp = pc.localDescription?.sdp;
+      if (!this.#current(peer)) return;
+      if (!sdp) throw new Error('no offer');
+      peer.offeredMicrophone = true;
+      this.#send({type: 'live_offer', attempt_id: attemptId, sdp, microphone: true});
+    } catch {
+      this.#liveFault(peer);
+    }
+  }
+
+  // No peer can be made here (no WebRTC, no microphone): the engine is told at once and the talk fails.
+  #refuseOffer(attemptId: string) {
+    this.#retired.push(attemptId);
+    this.#send({type: 'live_fault', attempt_id: attemptId, provider_session_id: null, generation: null});
+    this.#fail(this.#engaged ? FAILURE.lost : FAILURE.micUnavailable);
+  }
+
+  // The peer's voice: the <audio> element the long press made (WebKit plays a MediaStream in it while the page
+  // captures the microphone); if it still refuses, the AudioContext the long press unlocked plays it instead.
+  #hear(peer: Peer, remote: MediaStream) {
+    const speaker = this.speaker;
+    const route = () => {
+      if (!this.#current(peer) || peer.routed) return;
+      const context = this.context;
+      try {
+        if (!context) throw new Error('no audio context');
+        if (speaker) speaker.srcObject = null;
+        const source = context.createMediaStreamSource(remote);
+        source.connect(context.destination);
+        peer.routed = source;
+        void context.resume().catch(() => undefined);
+      } catch {
+        this.#liveFault(peer);
+      }
+    };
+    if (!speaker) {
+      route();
+      return;
+    }
+    speaker.srcObject = remote;
+    speaker.play().catch(route);
+  }
+
+  #channelMessage(peer: Peer, data: unknown) {
+    if (!this.#current(peer)) return;
+    let event: {type?: unknown; session?: {id?: unknown}};
+    try {
+      event = JSON.parse(String(data)) as typeof event;
+    } catch {
+      this.#liveFault(peer);
+      return;
+    }
+    if (event.type === 'session.started') {
+      const id = event.session?.id;
+      if (typeof id !== 'string' || id !== peer.providerSessionId || peer.generation === null) {
+        this.#liveFault(peer);
+        return;
+      }
+      this.#send({type: 'live_started', event: {type: 'session.started', session: {id}}, ...Talk.#identity(peer)});
+    } else if (event.type === 'session.closed') {
+      peer.finalized = true; // the provider's finalization, never proof the wall stopped playing
+    } else if (event.type === 'error') {
+      this.#liveFault(peer);
+    }
+  }
+
+  async #answerPeer(message: Record<string, unknown>) {
+    const peer = this.#peer;
+    if (!this.#current(peer) || peer.attemptId !== message.attempt_id
+      || peer.connectionId !== message.connection_id) return;
+    const {provider_session_id: session, generation, sdp} = message;
+    if (peer.providerSessionId !== null || typeof session !== 'string' || typeof generation !== 'number'
+      || !Number.isInteger(generation) || typeof sdp !== 'string') {
+      this.#liveFault(peer);
+      return;
+    }
+    peer.providerSessionId = session;
+    peer.generation = generation;
+    try {
+      await peer.pc.setRemoteDescription({type: 'answer', sdp});
+    } catch {
+      this.#liveFault(peer);
+    }
+  }
+
+  // The engine opened the conversation: the microphone is heard from now on.
+  #liveReady(message: Record<string, unknown>) {
+    const peer = this.#peer;
+    if (!this.#current(peer) || peer.held || !this.#matches(peer, message) || peer.ready) return;
+    const track = this.#track();
+    if (!peer.offeredMicrophone || !track) {
+      this.#liveFault(peer);
+      return;
+    }
+    peer.ready = true;
+    track.enabled = true;
+    this.#startActivity(peer);
+    this.#engage();
+    if (useWallTalk.getState().phase === 'starting') useWallTalk.setState({phase: 'listening'});
+    if (peer.rotationToken) {
+      this.#send({type: 'live_resumed', rotation_token: peer.rotationToken,
+        capture_ready: track.readyState === 'live' && track.enabled, ...Talk.#identity(peer)});
+    }
+  }
+
+  // The engine rotates the provider session: the microphone goes silent until the next peer is ready. The wall keeps
+  // its microphone stream (a new one outside the long press could ask the owner again); no audio leaves it meanwhile.
+  #liveHold(message: Record<string, unknown>) {
+    const peer = this.#peer;
+    const token = message.rotation_token;
+    if (!this.#current(peer) || !this.#matches(peer, message) || typeof token !== 'string' || !token) return;
+    if (peer.held) return;
+    peer.held = true;
+    peer.ready = false;
+    this.#stopActivity(peer);
+    for (const track of this.#stream?.getAudioTracks() ?? []) track.enabled = false;
+    this.#hold = {token, attemptId: peer.attemptId, connectionId: peer.connectionId};
+    this.#send({type: 'live_held', rotation_token: token, capture_held: true, ...Talk.#identity(peer)});
+  }
+
+  // The engine stopped Live (the conversation closes): the peer and the microphone close, and the wall says so.
+  #liveStop(message: Record<string, unknown>) {
+    const attemptId = message.attempt_id;
+    if (typeof attemptId !== 'string') return;
+    if (this.#hold?.attemptId === attemptId && this.#hold.connectionId === message.connection_id) this.#hold = null;
+    const peer = this.#peer;
+    if (peer?.attemptId === attemptId && peer.connectionId === message.connection_id) {
+      this.#closePeer();
+      this.#closeMic();
+    }
+    if (this.#retired.includes(attemptId)) {
+      this.#send({type: 'live_stopped', attempt_id: attemptId, provider_session_id: message.provider_session_id ?? null,
+        generation: message.generation ?? null, rotation_token: message.rotation_token ?? null,
+        tracks_stopped: true, peer_closed: true});
+    }
+  }
+
+  #liveFault(peer: Peer) {
+    if (!this.#current(peer) || (peer.held && peer.finalized)) return;
+    this.#send({type: 'live_fault', ...Talk.#identity(peer)});
+    this.#closePeer();
+    this.#fail(this.#engaged ? FAILURE.lost : FAILURE.refused);
+  }
+
+  #closePeer() {
+    const peer = this.#peer;
+    if (!peer) return;
+    this.#peer = null; // fences every callback of this peer first
+    this.#retired.push(peer.attemptId);
+    if (this.#retired.length > 32) this.#retired.shift();
+    this.#stopActivity(peer);
+    peer.cancelIce?.();
+    for (const track of this.#stream?.getAudioTracks() ?? []) track.enabled = false;
+    if (peer.channel) {
+      peer.channel.onclose = null;
+      peer.channel.onmessage = null;
+    }
+    peer.pc.ontrack = null;
+    peer.pc.onconnectionstatechange = null;
+    peer.pc.onicegatheringstatechange = null;
+    try {
+      peer.channel?.close();
+      peer.pc.close();
+    } catch {
+      // Already closed.
+    }
+    peer.routed?.disconnect();
+    peer.routed = null;
+    const speaker = this.speaker;
+    if (speaker) {
+      try {
+        speaker.pause();
+        speaker.srcObject = null;
+      } catch {
+        // Nothing playing.
+      }
+    }
+  }
+
+  // What WebRTC measured (never a claim of silence), for the engine's end-on-silence (talk.py _receive_activity).
+  #startActivity(peer: Peer) {
+    if (peer.activityTimer === null && !peer.activityBusy) {
+      peer.activityTimer = this.deps.setTimeout(() => {
+        peer.activityTimer = null;
+        void this.#sampleActivity(peer);
+      }, ACTIVITY_MS);
+    }
+  }
+
+  #stopActivity(peer: Peer) {
+    this.deps.clearTimeout(peer.activityTimer);
+    peer.activityTimer = null;
+    peer.activityEpoch += 1;
+  }
+
+  async #sampleActivity(peer: Peer) {
+    const epoch = peer.activityEpoch;
+    // Read anew after the await (a function, so nothing narrowed before it is trusted after it).
+    const sampling = () => this.#current(peer) && peer.ready && !peer.held && epoch === peer.activityEpoch;
+    if (!sampling() || peer.activityBusy) return;
+    const sender = peer.sender;
+    const input = sender?.track ?? null;
+    const receiver = peer.receiver;
+    const sampledAt = this.deps.now();
+    const live = (track: MediaStreamTrack | null) => track !== null && track.enabled && track.readyState === 'live';
+    peer.activityBusy = true;
+    try {
+      const results = await Promise.allSettled([
+        live(input) && sender?.getStats ? sender.getStats() : Promise.resolve(null),
+        receiver?.getStats ? receiver.getStats() : Promise.resolve(null),
+      ]);
+      if (!sampling() || receiver !== peer.receiver) return;
+      const report = (result: PromiseSettledResult<StatsLike | null>) =>
+        result.status === 'fulfilled' ? result.value : null;
+      const inStats = liveAudioStats(live(input) ? report(results[0]) : null, 'media-source', peer.inputStats);
+      if (inStats.mark) peer.inputStats = inStats.mark;
+      const outStats = liveAudioStats(report(results[1]), 'inbound-rtp', peer.outputStats);
+      if (outStats.mark) peer.outputStats = outStats.mark;
+      const audio = peer.routed ? null : this.speaker;
+      const render = audio && Number.isFinite(audio.currentTime) && Number.isFinite(audio.volume)
+        && Number.isInteger(audio.readyState)
+        ? {status: 'observed', current_time_s: audio.currentTime, paused: audio.paused, muted: audio.muted,
+          volume: audio.volume, ready_state: audio.readyState}
+        : {status: 'unknown'};
+      peer.activitySeq += 1;
+      this.#send({type: 'live_activity', observation_seq: peer.activitySeq, browser_monotonic_ms: sampledAt,
+        input: inStats.row, output: outStats.row, render, ...Talk.#identity(peer)});
+    } catch {
+      // An observation that fails never faults the conversation.
+    } finally {
+      peer.activityBusy = false;
+      if (sampling()) this.#startActivity(peer);
+    }
+  }
+
+  // --- replies over the socket (the path without Live) --------------------------------------------------------------
 
   async #play(message: Record<string, unknown>) {
     const id = typeof message.playback_id === 'string' ? message.playback_id : null;
@@ -678,6 +1205,7 @@ class Talk {
     this.#micOn = false;
     const stop = this.#stopCapture;
     this.#stopCapture = null;
+    this.#capturing = false;
     stop?.();
     if (this.#stream) stopTracks(this.#stream);
     this.#stream = null;
@@ -692,6 +1220,7 @@ class Talk {
     this.#ended = true;
     this.deps.clearTimeout(this.#timer);
     this.#timer = null;
+    this.#closePeer();
     this.#closeMic();
     this.#stopReply();
     const socket = this.#socket;
@@ -717,6 +1246,7 @@ function stopTracks(stream: MediaStream) {
 
 let current: Talk | null = null;
 let context: AudioContext | null = null;
+let speaker: SpeakerLike | null = null;
 let failureTimer: unknown = null;
 let deps: TalkDeps | null = null;
 
@@ -738,6 +1268,20 @@ function unlockedContext(source: TalkDeps): AudioContext | null {
   return context;
 }
 
+// The Live peer's voice plays in one <audio> element. WebKit lets an element that a gesture has played play again,
+// and lets a MediaStream play while the page captures the microphone; play() inside the long press gives it the first
+// (it has no source yet, so the promise may refuse: that refusal is expected and harmless).
+function unlockedSpeaker(source: TalkDeps): SpeakerLike | null {
+  speaker ??= source.createSpeaker();
+  if (!speaker) return null;
+  try {
+    speaker.play().catch(() => undefined);
+  } catch {
+    // An element that cannot play yet is still given its stream later.
+  }
+  return speaker;
+}
+
 /** The long press on Svar: a running talk stops (as the puck's button); otherwise one starts for `room`. Call it
  *  inside the press's own handler, so iOS counts it as the gesture that starts audio. */
 export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps = browserDeps())) {
@@ -753,7 +1297,7 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
     showFailure(FAILURE.unknownRoom, clock);
     return;
   }
-  const talk = new Talk(room, source, unlockedContext(source), (ended, failure) => {
+  const talk = new Talk(room, source, unlockedContext(source), unlockedSpeaker(source), (ended, failure) => {
     if (current === ended) current = null;
     if (failure) showFailure(failure, clock);
     else useWallTalk.setState({phase: 'idle', failure: null});
@@ -792,6 +1336,7 @@ export function installWallTalkGuard(doc: Document = document): () => void {
 export function resetWallTalk() {
   current = null;
   context = null;
+  speaker = null;
   deps = null;
   failureTimer = null;
   useWallTalk.setState({phase: 'idle', failure: null});
