@@ -3,6 +3,7 @@
 - PodView: når man holder »Svar« nede, er det nu tydeligt, hvornår man skal begynde at tale. Mens samtalen forbinder (omkring 3 sekunder), står der »Et øjeblik…« med en rolig bølge, så knappen ikke ligner den almindelige Svar-knap. Når mikrofonen faktisk er åben, lyder to korte, bløde toner, og knappen bliver grøn og siger »Tal nu«. Tonen lyder kun én gang pr. samtale; senere spørgsmål i samme samtale lytter uden lyd.
 - Svar-siden åbner nu, så snart man holder »Svar« nede, og ikke først et par sekunder senere, når samtalen lytter. Siden er der allerede, mens samtalen forbinder.
 - Samtalen fra væggen sluttede aldrig af sig selv. Knappen blev stående på »Lytter…«, og musikken forblev skruet ned, indtil man trykkede igen. Nu slutter den som Voice PE: når svaret er færdigt, og der har været stille i et opfølgningsvindue (8 sekunder efter et svar, 12 efter et spørgsmål), lukker samtalen, knappen går i hvile, og musikken skrues op igen.
+- Det lille mærke på »Svar«, når rummets Voice PE ikke kan nås, er nu et overstreget wifi-ikon i stedet for en overstreget højttaler. Højttaleren lignede »lyd slået fra«; wifi-ikonet siger »ikke forbundet«.
 - Integrationen er PodVoice 0.1.108.
 
 ## 2.1.121
