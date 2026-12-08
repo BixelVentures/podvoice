@@ -53,6 +53,8 @@ export const GLYPH = {
   mute: 'M16 9l5 6M21 9l-5 6',
   // Svar's footnote when the room's Voice PE is offline: the speaker's cone, slashed corner to corner.
   speakerSlash: 'M5 9h3.5l5-4v14l-5-4H5zM3 3l18 18',
+  // No connection (iOS's Wi-Fi slashed): the room's Voice PE can't be reached.
+  wifiSlash: 'M12 19.5h.01M8.6 15.9a4.8 4.8 0 0 1 6.8 0M5.2 12.5a9.6 9.6 0 0 1 13.6 0M1.8 9.1a14.4 14.4 0 0 1 20.4 0M3 3l18 18',
 } as const;
 
 // Filled glyphs (play, pause, stop): the transport's own, filled with currentColor.

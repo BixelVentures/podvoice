@@ -134,13 +134,14 @@ function TopBar() {
   const roomPill = useSvarPill();
   const pill = own ?? roomPill;
   const link = useLinkState();
-  // The engine listening opens Svar, where the conversation's answer builds (A-SvarKort).
-  const listening = talk.phase === 'listening';
+  // The long press opens Svar at once, where the conversation's answer builds (A-SvarKort): the page is there while
+  // the talk connects, not seconds later when the engine listens (owner, 8 Dec: »siden manglede da den startede«).
+  const opening = talk.phase === 'starting' || talk.phase === 'listening';
   useEffect(() => {
-    if (listening && currentScreen(useNav.getState()) !== 'answers' && !useRest.getState().active) {
+    if (opening && currentScreen(useNav.getState()) !== 'answers' && !useRest.getState().active) {
       useNav.getState().push('answers');
     }
-  }, [listening]);
+  }, [opening]);
   return (
     <>
     <Topbar

@@ -70,8 +70,11 @@ export const useWallTalk = create<WallTalkState>(() => ({phase: 'idle', failure:
 /** A talk is running (from the hold until it ends). */
 export const talking = (state: WallTalkState) => state.phase !== 'idle' && state.phase !== 'failed';
 
-/** The key's words while the hold's talk is starting (the engine has not said it listens yet). */
-export const STARTING_LABEL = 'Starter…';
+/** The key's words while the hold's talk is starting (the engine has not said it listens yet): busy, not at rest,
+ *  so nobody speaks into a microphone that is not open yet (owner, 8 Dec: »jeg ved ikke hvornår jeg skal starte«). */
+export const STARTING_LABEL = 'Et øjeblik…';
+/** The key's words while the wall's own talk listens: the moment to speak, said outright. */
+export const LISTENING_LABEL = 'Tal nu';
 
 /** What the Svar key shows for the wall's own talk (null: no talk, the room's voice phase shows). Listening,
  *  thinking and answering are the engine's own states; waiting for a follow-up scatters the grille as on the puck. */
@@ -79,9 +82,9 @@ export function talkPill(state: WallTalkState):
   {state: SvarPillState; voice?: VoicePhase; label?: string} | null {
   switch (state.phase) {
     case 'starting':
-      return {state: 'hvile', label: STARTING_LABEL};
+      return {state: 'taenker', label: STARTING_LABEL};
     case 'listening':
-      return {state: 'lytter'};
+      return {state: 'lytter', label: LISTENING_LABEL};
     case 'followup':
       return {state: 'lytter', voice: 'chat'};
     case 'thinking':
@@ -173,8 +176,30 @@ export interface TalkDeps {
   createSpeaker(): SpeakerLike | null;
   /** A monotonic clock in ms (the Talk tab's performance.now()). */
   now(): number;
+  /** The short »speak now« tone, played once when the microphone first opens (on the long press's context). */
+  cue?(context: AudioContext): void;
   setTimeout(handler: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+}
+
+// The »speak now« tone: two soft rising notes (A5 → E6, 90 ms each), quiet beside the room's ducked music. Siri's
+// and the puck's way of saying the microphone is open; the long press is the tap that asks for it.
+export function playReadyCue(context: AudioContext) {
+  const start = context.currentTime + 0.02;
+  const gain = context.createGain();
+  gain.connect(context.destination);
+  gain.gain.setValueAtTime(0.0001, start);
+  for (const [index, hz] of [880, 1318.5].entries()) {
+    const at = start + index * 0.09;
+    const tone = context.createOscillator();
+    tone.type = 'sine';
+    tone.frequency.setValueAtTime(hz, at);
+    gain.gain.exponentialRampToValueAtTime(0.12, at + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.085);
+    tone.connect(gain);
+    tone.start(at);
+    tone.stop(at + 0.09);
+  }
 }
 
 const signedSchema = z.object({path: z.string().min(1).max(4096)});
@@ -221,6 +246,7 @@ export function browserDeps(win: Window & typeof globalThis = window): TalkDeps 
       return audio;
     },
     now: () => win.performance.now(),
+    cue: playReadyCue,
     setTimeout: (handler, ms) => win.setTimeout(handler, ms),
     clearTimeout: handle => {
       win.clearTimeout(handle as number);
@@ -570,6 +596,8 @@ class Talk {
   /** The engine's hold of the Live capture (a provider rotation): the next offer must carry its token. */
   #hold: {token: string; attemptId: string; connectionId: string} | null = null;
 
+  #cued = false;
+
   private readonly room: string;
   private readonly deps: TalkDeps;
   private readonly context: AudioContext | null;
@@ -763,7 +791,7 @@ class Talk {
     if (on) {
       void this.#startCapture();
       this.#engage();
-      if (useWallTalk.getState().phase === 'starting') useWallTalk.setState({phase: 'listening'});
+      this.#ready();
       return;
     }
     // The engine closed the microphone: so does the wall (it is never open without the engine listening).
@@ -790,6 +818,19 @@ class Talk {
     this.#timer = this.deps.setTimeout(() => {
       this.#fail(failure);
     }, ms);
+  }
+
+  /** The microphone is open: a talk still starting now listens, and says so with the tone (once per talk). */
+  #ready() {
+    if (useWallTalk.getState().phase !== 'starting') return;
+    useWallTalk.setState({phase: 'listening'});
+    if (this.#cued || !this.context) return;
+    this.#cued = true;
+    try {
+      this.deps.cue?.(this.context);
+    } catch {
+      // The tone is a courtesy: the key says »Tal nu« without it.
+    }
   }
 
   #engage() {
@@ -988,7 +1029,7 @@ class Talk {
     track.enabled = true;
     this.#startActivity(peer);
     this.#engage();
-    if (useWallTalk.getState().phase === 'starting') useWallTalk.setState({phase: 'listening'});
+    this.#ready();
     if (peer.rotationToken) {
       this.#send({type: 'live_resumed', rotation_token: peer.rotationToken,
         capture_ready: track.readyState === 'live' && track.enabled, ...Talk.#identity(peer)});

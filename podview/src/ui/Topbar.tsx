@@ -178,14 +178,15 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
 }
 
 // The footnote on Svar's corner when the room's Voice PE is offline (owner 6 Dec): an iOS-style badge, 18 px, sat on
-// the pill's top-right curve, the raised surface with a hairline and a small slashed speaker in the second ink. The
-// key itself is unchanged (its grille, its tap, its long press); the badge only says the speaker can't hear now.
+// the pill's top-right curve, the raised surface with a hairline and the familiar slashed Wi-Fi in the second ink (owner
+// 8 Dec: a slashed speaker read as »sound off«; it must read as »not connected«). The key itself is unchanged (its
+// grille, its tap, its long press); the badge only says the room's Voice PE can't be reached now.
 function VoiceOfflineBadge() {
   return (
     <span aria-hidden="true" data-svar-footnote="voice-offline"
       className="pointer-events-none absolute -top-0.5 -right-0.5 flex size-[18px] items-center justify-center
         rounded-full bg-pv-surface-2 text-pv-ink-2 shadow-pv-edge">
-      <Glyph name="speakerSlash" size={12} stroke={2} />
+      <Glyph name="wifiSlash" size={12} stroke={2} />
     </span>
   );
 }

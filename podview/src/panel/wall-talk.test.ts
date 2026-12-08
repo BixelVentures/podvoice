@@ -210,6 +210,7 @@ function setup({mic = 'ok', signed = true, webrtc = true, refusePlay = false}:
   const {context, sources, routed, createMediaStreamSource} = fakeContext();
   let frame: ((frame: ArrayBuffer) => void) | null = null;
   const stopCapture = vi.fn();
+  const cue = vi.fn();
   const fetches: string[] = [];
   let reply: Response | null = null;
   const capture = vi.fn((_context: AudioContext, _stream: MediaStream, onFrame: (frame: ArrayBuffer) => void) => {
@@ -240,13 +241,14 @@ function setup({mic = 'ok', signed = true, webrtc = true, refusePlay = false}:
     },
     createSpeaker: () => speaker,
     now: () => Date.now(),
+    cue,
     setTimeout: (handler, ms) => setTimeout(handler, ms),
     clearTimeout: handle => {
       clearTimeout(handle as ReturnType<typeof setTimeout>);
     },
   };
   return {
-    deps, sockets, track, stream, sources, stopCapture, capture, fetches, getUserMedia, peers, speaker, routed,
+    deps, cue, context, sockets, track, stream, sources, stopCapture, capture, fetches, getUserMedia, peers, speaker, routed,
     createMediaStreamSource,
     peer: (index = 0) => {
       const peer = peers.at(index);
@@ -308,7 +310,7 @@ describe('the wall talk', () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);
     expect(phase()).toBe('starting');
-    expect(talkPill(useWallTalk.getState())).toEqual({state: 'hvile', label: 'Starter…'});
+    expect(talkPill(useWallTalk.getState())).toEqual({state: 'taenker', label: 'Et øjeblik…'});
     await settle();
     expect(fake.getUserMedia).toHaveBeenCalledWith({audio: {echoCancellation: true, noiseSuppression: true,
       autoGainControl: true, channelCount: 1}});
@@ -325,7 +327,7 @@ describe('the wall talk', () => {
   it('follows the engine: listening, thinking, answering, a follow-up; idle ends it and closes the microphone',
     async () => {
       const fake = await listening();
-      expect(talkPill(useWallTalk.getState())).toEqual({state: 'lytter'});
+      expect(talkPill(useWallTalk.getState())).toEqual({state: 'lytter', label: 'Tal nu'});
       fake.socket().server({type: 'state', state: 'THINKING'});
       expect(talkPill(useWallTalk.getState())).toEqual({state: 'taenker'});
       fake.socket().server({type: 'state', state: 'AI_SPEAKING'});
@@ -671,6 +673,41 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     fake.socket().server({type: 'live_ready', ...identity, generation: 2});
     expect(fake.track.enabled).toBe(false);
     expect(phase()).toBe('starting');
+  });
+
+  it('says »Tal nu« with one soft tone exactly when the microphone opens, not before', async () => {
+    const fake = await offered();
+    fake.socket().server({type: 'live_answer', sdp: 'v=0 answer', ...identity});
+    await settle();
+    fake.peer().channels[0]?.event({type: 'session.started', session: {id: 's1'}});
+    // Connecting: busy, silent, and no »speak now« yet.
+    expect(talkPill(useWallTalk.getState())).toEqual({state: 'taenker', label: 'Et øjeblik…'});
+    expect(fake.cue).not.toHaveBeenCalled();
+    fake.socket().server({type: 'live_ready', ...identity});
+    expect(fake.track.enabled).toBe(true);
+    expect(talkPill(useWallTalk.getState())).toEqual({state: 'lytter', label: 'Tal nu'});
+    expect(fake.cue).toHaveBeenCalledTimes(1);
+    expect(fake.cue).toHaveBeenCalledWith(fake.context);
+    // Later turns of the same talk listen without a tone.
+    fake.socket().server({type: 'state', state: 'LISTENING', connection_id: CONNECTION});
+    fake.socket().server({type: 'state', state: 'AI_SPEAKING', connection_id: CONNECTION});
+    fake.socket().server({type: 'state', state: 'LISTENING', connection_id: CONNECTION});
+    expect(fake.cue).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tone that cannot play never stops the talk', async () => {
+    const fake = setup();
+    fake.cue.mockImplementation(() => {
+      throw new Error('no audio');
+    });
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    fake.socket().open();
+    fake.socket().server({type: 'hello', protocol: 2, rate: 24000});
+    await settle();
+    fake.socket().server({type: 'mic', on: true});
+    expect(phase()).toBe('listening');
+    expect(fake.cue).toHaveBeenCalledTimes(1);
   });
 
   it('a provider rotation holds the microphone silent and resumes on the next peer', async () => {

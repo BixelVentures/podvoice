@@ -1,3 +1,11 @@
+## 2.1.122
+
+- PodView: når man holder »Svar« nede, er det nu tydeligt, hvornår man skal begynde at tale. Mens samtalen forbinder (omkring 3 sekunder), står der »Et øjeblik…« med en rolig bølge, så knappen ikke ligner den almindelige Svar-knap. Når mikrofonen faktisk er åben, lyder to korte, bløde toner, og knappen bliver grøn og siger »Tal nu«. Tonen lyder kun én gang pr. samtale; senere spørgsmål i samme samtale lytter uden lyd.
+- Svar-siden åbner nu, så snart man holder »Svar« nede, og ikke først et par sekunder senere, når samtalen lytter. Siden er der allerede, mens samtalen forbinder.
+- Samtalen fra væggen sluttede aldrig af sig selv. Knappen blev stående på »Lytter…«, og musikken forblev skruet ned, indtil man trykkede igen. Nu slutter den som Voice PE: når svaret er færdigt, og der har været stille i et opfølgningsvindue (8 sekunder efter et svar, 12 efter et spørgsmål), lukker samtalen, knappen går i hvile, og musikken skrues op igen.
+- Det lille mærke på »Svar«, når rummets Voice PE ikke kan nås, er nu et overstreget wifi-ikon i stedet for en overstreget højttaler. Højttaleren lignede »lyd slået fra«; wifi-ikonet siger »ikke forbundet«.
+- Integrationen er PodVoice 0.1.108.
+
 ## 2.1.121
 
 - PodView: et langt tryk på »Svar« startede aldrig en rigtig samtale. Mikrofonen åbnede, men PodVoice lukkede samtalen med det samme, og knappen viste »Samtalen kunne ikke starte«. PodVoice kører altid Live, og væggen talte en lydvej, som Live kun accepterer fra Voice PE'ens firmware. Nu taler væggen Live over WebRTC præcis som Tale-fanen i browseren: mikrofonen går direkte til modellen, svaret høres fra iPad'ens højttaler, samtalen slutter, når der bliver stille, og musikken i Køkkenalrum dæmpes stadig, mens væggen lytter og svarer. Home Assistant formidler nu også Live-beskederne mellem væggen og PodVoice.
