@@ -314,3 +314,118 @@ async def test_a_browser_link_without_webrtc_cannot_pass_the_live_gate(browser, 
         assert "live_offer_request" not in [event["type"] for event in browser.outgoing]
     finally:
         await finish(browser, task)
+
+
+def _output(wire, link, seq, at_s, energy):
+    """One browser ``live_activity`` report: the wall's WebRTC output energy so far (as wall-talk.ts samples it)."""
+    handshake = link._live_handshake
+    stats = {
+        "status": "observed",
+        "stats_timestamp_ms": at_s * 1000,
+        "total_audio_energy": energy,
+        "total_samples_duration": at_s,
+        "source_generation": 1,
+        "audio_level": None,
+    }
+    wire.send(
+        "live_activity",
+        attempt_id=handshake.attempt_id,
+        provider_session_id=handshake.provider_session_id,
+        generation=handshake.generation,
+        observation_seq=seq,
+        browser_monotonic_ms=at_s * 1000,
+        input={"status": "unknown"},
+        output=stats,
+        render={"status": "unknown"},
+    )
+
+
+@pytest.mark.virtual_time
+async def test_the_wall_talk_ends_by_itself_after_the_follow_up_window(browser, caplog):
+    """8 Dec 2026 on Green: after the answer nothing ended the wall's WebRTC Live talk (no voice window, no idle
+    preclose on WebRTC), so the key said »Lytter…« and the music stayed ducked until the owner closed it by hand.
+    It now ends like the puck: an audible answer holds it, then the follow-up window, then a normal close."""
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+
+    ducking = FakeAttention()
+    session, link = _wall_talk(browser, attention=ducking)
+    window = session.voice_window_knobs.followup_window_s
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        with caplog.at_level(logging.INFO):
+            browser.send("wake", command_id="wall-1")
+            await until(lambda: browser.result("wall-1") is not None)
+            assert session._active and session._live_webrtc
+            await until(lambda: bool(ducking.engage_calls))
+            loop = asyncio.get_running_loop()
+            opened = loop.time()
+            # The answer plays on the wall for longer than the window: it is not cut.
+            energy = 0.0
+            for seq in range(1, int(window * 1.5 * 4) + 1):
+                energy += 0.01
+                _output(browser, link, seq, seq * 0.25, energy)
+                await asyncio.sleep(0.25)
+            assert session._active, "an answer still playing on the wall must hold the talk open"
+            quiet_from = loop.time()
+            await until(lambda: not session._active)
+            closed = loop.time()
+        assert closed - opened > window * 1.5
+        assert window - 0.5 <= closed - quiet_from <= window + 0.5  # from the last audible report
+        assert "wall talk follow-up window ended" in caplog.text
+        # The room's music comes back and the wall's key returns to rest.
+        assert {call["room"] for call in ducking.release_calls} == {"kokken"}
+        assert any(e["type"] == "state" and e.get("state") == "IDLE" for e in browser.outgoing)
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+async def test_the_talk_tab_keeps_its_live_conversation_open_until_stopped(browser):
+    """The Talk tab (no room) is the owner's console: it still ends only by its own Stop."""
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper import __main__ as main_mod
+    from gatekeeper.live_audio import LiveAudioStreams
+    from gatekeeper.talk import run_talk
+
+    cfg = SimpleNamespace(
+        openai_api_key="sk-test",
+        heartbeat_ms=20,
+        duck_level=0.2,
+        idle_timeout_s=8.0,
+        max_session_min=10,
+        system_prompt="",
+    )
+    session, link = main_mod._make_talk_session(
+        cfg,
+        browser.send_json,
+        browser.send_bytes,
+        room=None,
+        sessions={"kokken": object()},
+        attention=FakeAttention(),
+        tools=FakeTools(),
+        reply_token="",
+        read_live_alpha=lambda: True,
+        live_audio=LiveAudioStreams(),
+        audio_trace=None,
+        history=None,
+        speech=None,
+        reply_bus=ReplyBus(),
+        usage=None,
+    )
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="tab-1")
+        await until(lambda: browser.result("tab-1") is not None)
+        assert session._active and session._live_webrtc
+        await asyncio.sleep(session.voice_window_knobs.question_window_s * 2)
+        assert session._active
+        browser.send("stop", command_id="stop")
+        await until(lambda: browser.result("stop") is not None)
+        assert not session._active
+    finally:
+        await finish(browser, task)
