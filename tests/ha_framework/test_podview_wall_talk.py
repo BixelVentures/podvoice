@@ -173,6 +173,48 @@ class WallTalkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.closed_with(socket), 1009)
         await self.until(self.engine.closed.is_set)
 
+    async def test_the_live_webrtc_handshake_crosses_the_relay(self):
+        # Under Live the wall speaks the Talk tab's WebRTC signalling; a whole SDP offer is larger than any other text.
+        socket = await self.open_talk()
+        await self.next_json(socket)
+        engine = self.engine.sockets[0]
+        await engine.send_json(
+            {"type": "live_offer_request", "attempt_id": "a1", "connection_id": "c"}
+        )
+        self.assertEqual((await self.next_json(socket))["type"], "live_offer_request")
+        offer = {
+            "type": "live_offer",
+            "attempt_id": "a1",
+            "sdp": "v=0\r\n" + "a=candidate:x\r\n" * 600,
+            "microphone": True,
+        }
+        self.assertGreater(len(json.dumps(offer)), wall_talk.MAX_PANEL_TEXT)
+        identity = {"attempt_id": "a1", "provider_session_id": "s1", "generation": 1}
+        reports = [
+            {"type": "live_started", "event": {"type": "session.started", "session": {"id": "s1"}}},
+            {"type": "live_activity", "observation_seq": 1},
+            {"type": "live_held", "rotation_token": "r", "capture_held": True},
+            {"type": "live_resumed", "rotation_token": "r", "capture_ready": True},
+            {"type": "live_stopped", "tracks_stopped": True, "peer_closed": True},
+            {"type": "live_fault"},
+        ]
+        await socket.send_json(offer)
+        for report in reports:
+            await socket.send_json({**report, **identity})
+        await self.until(lambda: len(self.engine.received) >= 1 + len(reports))
+        self.assertEqual(
+            self.engine.received, [offer, *({**report, **identity} for report in reports)]
+        )
+
+    async def test_any_other_large_text_still_closes_both_sides(self):
+        socket = await self.open_talk()
+        await self.next_json(socket)
+        await socket.send_str(
+            json.dumps({"type": "media", "pad": "x" * (wall_talk.MAX_PANEL_TEXT + 1)})
+        )
+        self.assertEqual(await self.closed_with(socket), 1009)
+        await self.until(self.engine.closed.is_set)
+
     async def test_the_panel_leaving_closes_the_engine_socket(self):
         socket = await self.open_talk()
         await self.next_json(socket)

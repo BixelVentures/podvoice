@@ -7,7 +7,8 @@ upgrades to a WebSocket and relays frames both ways to the add-on's Talk engine 
 
 Bounded on purpose: one wall talk at a time (a new one replaces the old: the last press wins), a short connect
 deadline, a ceiling on a talk's length, small frames from the panel and only the message types the panel's client
-sends, closed close codes. A reply the engine announces (``play``) is rewritten to a one-shot path under this view, so
+sends (the Live WebRTC handshake among them: the wall's microphone and the model's voice run peer to peer, only the
+signalling crosses this relay), closed close codes. A reply the engine announces (``play``) is rewritten to a one-shot path under this view, so
 the add-on's reply token never reaches the browser; ``/api/podvoice/wall_talk/reply/<id>`` streams it back. Nothing
 logged here carries audio, transcripts or tokens: only the room and how a talk ended.
 """
@@ -40,12 +41,31 @@ MAX_TALK_S = 15 * 60
 # 20 ms of 24 kHz mono PCM16 is 960 bytes; a frame many times that is not a microphone.
 MAX_PANEL_FRAME = 16384
 MAX_PANEL_TEXT = 4096
+# A Live WebRTC offer carries its whole SDP (gathered ICE candidates); the engine takes up to 64 KiB.
+MAX_PANEL_OFFER = 65536
 MAX_ADDON_FRAME = 262144
 MAX_REPLY_BYTES = 32 * 1024 * 1024
 REPLY_READ_TIMEOUT_S = 20.0
 KEPT_REPLIES = 8
 # What the panel's client sends (podview/src/panel/wall-talk.ts); anything else stays on the wall.
-PANEL_TYPES = frozenset({"wake", "stop", "media", "ping", "playback_stopped", "mic_config"})
+PANEL_TYPES = frozenset(
+    {
+        "wake",
+        "stop",
+        "media",
+        "ping",
+        "playback_stopped",
+        "mic_config",
+        # The Live WebRTC handshake and its reports (the Talk tab's; gatekeeper/talk.py run_talk).
+        "live_offer",
+        "live_started",
+        "live_stopped",
+        "live_fault",
+        "live_resumed",
+        "live_held",
+        "live_activity",
+    }
+)
 ROOM = re.compile(r"[A-Za-z0-9_-]{1,80}")
 REPLY_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 ADDON_REPLY = re.compile(
@@ -131,12 +151,16 @@ async def _panel_to_addon(talk: _Talk) -> int:
                 return CLOSE_TOO_BIG
             await talk.addon.send_bytes(message.data)
         elif message.type == WSMsgType.TEXT:
-            if len(message.data) > MAX_PANEL_TEXT:
+            if len(message.data) > MAX_PANEL_OFFER:
                 return CLOSE_TOO_BIG
             try:
                 data = json.loads(message.data)
             except ValueError:
                 continue
+            if len(message.data) > MAX_PANEL_TEXT and (
+                not isinstance(data, dict) or data.get("type") != "live_offer"
+            ):
+                return CLOSE_TOO_BIG
             if isinstance(data, dict) and data.get("type") in PANEL_TYPES:
                 await talk.addon.send_str(message.data)
         else:
@@ -177,7 +201,7 @@ class WallTalkView(HomeAssistantView):
     async def get(self, request: web.Request) -> web.WebSocketResponse:
         hass: HomeAssistant = request.app[KEY_HASS]
         room = _room(request)
-        panel = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_PANEL_FRAME)
+        panel = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_PANEL_OFFER)
         await panel.prepare(request)
         if room is None or room not in _rooms(hass):
             await panel.close(code=CLOSE_UNKNOWN_ROOM, message=b"unknown_room")

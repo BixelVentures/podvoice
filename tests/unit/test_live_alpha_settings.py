@@ -107,7 +107,7 @@ def test_physical_builder_constructs_only_live_and_exact_run_callback(monkeypatc
 
 def test_talk_alpha_uses_browser_rate_and_ingress_relative_route():
     source = Path("podvoice/gatekeeper/__main__.py").read_text()
-    talk = source[source.index("    def _make_talk") : source.index("    live_eval = None")]
+    talk = source[source.index("def _make_talk_session") : source.index("async def _diag_status")]
     assert "input_rate=OPENAI_RATE" in talk
     assert 'live_reply_url="reply/live/{stream_id}.wav"' in talk
     assert "live_enabled=read_live_alpha" in talk

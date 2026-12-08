@@ -1,3 +1,8 @@
+## 2.1.121
+
+- PodView: et langt tryk på »Svar« startede aldrig en rigtig samtale. Mikrofonen åbnede, men PodVoice lukkede samtalen med det samme, og knappen viste »Samtalen kunne ikke starte«. PodVoice kører altid Live, og væggen talte en lydvej, som Live kun accepterer fra Voice PE'ens firmware. Nu taler væggen Live over WebRTC præcis som Tale-fanen i browseren: mikrofonen går direkte til modellen, svaret høres fra iPad'ens højttaler, samtalen slutter, når der bliver stille, og musikken i Køkkenalrum dæmpes stadig, mens væggen lytter og svarer. Home Assistant formidler nu også Live-beskederne mellem væggen og PodVoice.
+- Integrationen er PodVoice 0.1.107.
+
 ## 2.1.120
 
 - PodView: HA-appen på væggen frøs (et stillestående billede, der ikke reagerede på tryk, indtil appen blev lukket helt), når man gik til hjemskærmen og åbnede den igen. Panelet sendte væggens lysstyrke til appen i samme sekund, som den vågnede, og begge frysninger (3. og 6. december) kom lige efter sådan en besked. Nu sender hverken panelet eller integrationen noget, når siden indlæses eller kommer tilbage.

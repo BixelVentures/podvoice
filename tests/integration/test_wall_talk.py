@@ -6,6 +6,10 @@ an engine is built."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from types import SimpleNamespace
+
 import pytest
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
@@ -194,3 +198,119 @@ async def test_an_unknown_room_is_refused_with_a_closed_code():
         assert ws.close_code == 4404
     finally:
         await client.close()
+
+
+# --- the wall's long press under Live (production: live alpha is on) ---------------------------------------------
+
+
+def _wall_talk(wire, *, attention):
+    """The production builder (``_make_talk`` in run()) for the configured room ``kokken``, Live on as in production."""
+    from gatekeeper import __main__ as main_mod
+    from gatekeeper.live_audio import LiveAudioStreams
+
+    cfg = SimpleNamespace(
+        openai_api_key="sk-test",
+        heartbeat_ms=20,
+        duck_level=0.2,
+        idle_timeout_s=8.0,
+        max_session_min=10,
+        system_prompt="",
+    )
+    return main_mod._make_talk_session(
+        cfg,
+        wire.send_json,
+        wire.send_bytes,
+        room="kokken",
+        sessions={"kokken": object()},
+        attention=attention,
+        tools=FakeTools(),
+        reply_token="",
+        read_live_alpha=lambda: True,
+        live_audio=LiveAudioStreams(),
+        audio_trace=None,
+        history=None,
+        speech=None,
+        reply_bus=ReplyBus(),
+        usage=None,
+    )
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    """A browser speaking the Talk tab's WebRTC protocol, and the real Live adapter on a fake SDK (no network)."""
+    from test_talk_webrtc import BrowserWire
+
+    from gatekeeper import __main__ as main_mod
+    from gatekeeper.openai_live import OpenAILiveSession
+    from gatekeeper.provider_budget import ProviderBudgetCoordinator
+
+    wire = BrowserWire()
+
+    def make(cfg, declarations, **_):
+        return OpenAILiveSession(
+            "test",
+            tool_declarations=declarations,
+            client_factory=wire.sdk.factory,
+            provider_budget=ProviderBudgetCoordinator(),
+            timeout_s=0.2,
+        )
+
+    monkeypatch.setattr(main_mod, "_make_live_brain", make)
+    return wire
+
+
+@pytest.mark.virtual_time
+async def test_the_wall_long_press_holds_a_live_conversation_over_webrtc(browser, caplog):
+    """8 Dec 2026 on Green: the wall's link was forced to PCM / Live WAV, which a browser cannot pass under Live, so
+    every long press closed at once (live-firmware-unavailable). The wall now speaks the Talk tab's WebRTC Live."""
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+
+    ducking = FakeAttention()
+    session, link = _wall_talk(browser, attention=ducking)
+    assert link.supports_live_webrtc
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        with caplog.at_level(logging.INFO):
+            browser.send("wake", command_id="wall-1")
+            await until(lambda: browser.result("wall-1") is not None)
+        assert browser.result("wall-1")["status"] == "accepted"
+        kinds = [event["type"] for event in browser.outgoing]
+        # The live transport handshake ran: the engine asked for the wall's offer and answered it.
+        assert "live_offer_request" in kinds and "live_answer" in kinds
+        assert kinds.index("live_offer_request") < kinds.index("live_answer")
+        assert "live_ready" in kinds  # the wall's microphone is let in only now
+        assert session._active and session._live_webrtc and link._streaming
+        assert session.sm.state is State.LISTENING
+        assert "live-firmware-unavailable" not in caplog.text
+        # The room's music ducks as for its Voice PE.
+        await until(lambda: bool(ducking.engage_calls))
+        assert {call["room"] for call in ducking.engage_calls} == {"kokken"}
+        browser.send("stop", command_id="stop")
+        await until(lambda: browser.result("stop") is not None)
+        assert not session._active and link._live_handshake is None
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+async def test_a_browser_link_without_webrtc_cannot_pass_the_live_gate(browser, caplog):
+    """Why the wall must speak WebRTC: a BrowserLink has no Voice PE semantic stop, so Live refuses its WAV path."""
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    link.supports_live_webrtc = False  # what 2.1.117 did for the wall
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        with caplog.at_level(logging.INFO):
+            browser.send("wake", command_id="wall-1")
+            await until(lambda: browser.result("wall-1") is not None)
+            await until(lambda: "live-firmware-unavailable" in caplog.text)
+        assert "live_offer_request" not in [event["type"] for event in browser.outgoing]
+    finally:
+        await finish(browser, task)
