@@ -73,10 +73,15 @@ export const QUEUE_STATUSES = ['ready', 'empty', 'idle', 'radio', 'other_account
 export const TRANSIENT_QUEUE = new Set<QueueRead['status']>(['unobserved', 'elsewhere', 'unavailable', 'pending']);
 // The queue is read when the player opens it, when the speaker's track changes (a new key), and once a minute while
 // Afspiller is open (a song added from the Spotify app). Only while nothing is shown yet, a read that does not get
-// through (Speakers busy for a moment, e.g. as the song changes) is tried again after 2 s and 5 s, so the first rows
-// never wait a whole minute (owner, 30 Nov 15:44: »det var dælme længe«).
+// through (Speakers busy for a moment, e.g. while the engine loads a song after quick taps) is tried again briskly, a
+// little slower each time, for about 20 s, with the quiet skeleton rows shown meanwhile, so the first rows never wait
+// a whole minute (owner, 30 Nov 15:44: »det var dælme længe«; 8 Dec: »Køen skal komme prompte«).
 export const QUEUE_REFRESH_MS = 60_000;
-export const QUEUE_FIRST_RETRY_MS = [2000, 5000] as const;
+export const QUEUE_FIRST_RETRY_MS = [1500, 1500, 2000, 2000, 2500, 3000, 3000, 3000] as const;
+// The engine names the queue's songs in the background (a moment after a new song): a list with songs that have no
+// name yet is read again this often, this many times, so the whole queue shows (never only its first named rows).
+export const QUEUE_NAMES_MS = 1500;
+export const QUEUE_NAME_READS = 4;
 export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
@@ -105,7 +110,7 @@ export function useQueue(entityId: string | null, track: string, generation: num
   follow = false) {
   const client = useQueryClient();
   const key = queueKey(entityId ?? '', track, generation);
-  return useQuery({
+  const query = useQuery({
     queryKey: key,
     enabled: !!entityId && enabled,
     staleTime: QUEUE_REFRESH_MS,
@@ -113,11 +118,12 @@ export function useQueue(entityId: string | null, track: string, generation: num
     // The rows of the speaker's previous track stay while its new track's queue is read: no empty in-between.
     placeholderData: keepPreviousData,
     refetchOnMount: follow ? 'always' : true,
-    refetchInterval: follow ? QUEUE_REFRESH_MS : false,
+    refetchInterval: query => (naming(query.state.data, query.state.dataUpdateCount) ? QUEUE_NAMES_MS
+      : follow ? QUEUE_REFRESH_MS : false),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     retry: (failures: number) => failures < QUEUE_FIRST_RETRY_MS.length,
-    retryDelay: (attempt: number) => (attempt === 0 ? QUEUE_FIRST_RETRY_MS[0] : QUEUE_FIRST_RETRY_MS[1]),
+    retryDelay: (attempt: number) => QUEUE_FIRST_RETRY_MS[Math.min(attempt, QUEUE_FIRST_RETRY_MS.length - 1)] ?? 3000,
     queryFn: async (): Promise<QueueRead> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
@@ -135,6 +141,14 @@ export function useQueue(entityId: string | null, track: string, generation: num
       return result.value;
     },
   });
+  // Songs in the list still wait for their names (read again shortly): the card shows skeleton rows for them.
+  const state = client.getQueryState<QueueRead>(key);
+  return {...query, naming: naming(state?.data, state?.dataUpdateCount ?? 0)};
+}
+
+// A ready list with songs the engine has not named yet, while the short name reads last.
+function naming(data: QueueRead | undefined, reads: number) {
+  return data?.status === 'ready' && reads <= QUEUE_NAME_READS && data.items.some(item => !item.title);
 }
 
 // ---- One bridge call, read into the command lifecycle's outcome ------------------------------------------------

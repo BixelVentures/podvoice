@@ -84,7 +84,7 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 // resumes. Radio and nothing playing have no queue.
 export function Queue({entityId}: {entityId: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
-  const {entity, readable, data, isError, isFetching} = useQueueRead(entityId, true);
+  const {entity, readable, data, isError, isFetching, naming} = useQueueRead(entityId, true);
   const reduced = useReducedMotion() ?? false;
   const push = useNav(state => state.push);
   const play = useStore(commands.store, state => state.wishes[playKey(entityId)]);
@@ -96,8 +96,10 @@ export function Queue({entityId}: {entityId: string}) {
   const playing = enginePlaying(wished ?? entity?.state);
   // Only rows with a name are drawn: never a placeholder title (owner, 30 Nov). The bridge names them in the same read.
   const rows = readable && data?.status === 'ready' ? data.items.map(named).filter(item => !!item.title) : [];
-  // Nothing known yet (the first read is on its way): the kit's quiet skeleton rows, no text.
-  const loading = readable && !data && !isError;
+  // Nothing known yet (the first read is on its way, or read again after one that did not get through): the kit's
+  // quiet skeleton rows, no text. Only a read that has given up says so (owner, 8 Dec: »vise lazy load hvis den
+  // staller«).
+  const loading = readable && !data && (!isError || isFetching);
   // A read that did not get through, or Spotify still picking, with no list for this track yet.
   const transient = readable && !loading && !rows.length && (isError || (!!data && TRANSIENT_QUEUE.has(data.status)));
   const gaveUp = transient && data?.status !== 'pending';
@@ -119,6 +121,10 @@ export function Queue({entityId}: {entityId: string}) {
   const chosenAt = chosen?.uri === playingUri ? rows.findIndex(item => item.id === chosen.id) : -1;
   const at = chosenAt >= 0 ? chosenAt : rows.findIndex(item => item.uri === playingUri);
   const items = at >= 0 ? rows.slice(at + 1) : rows;
+  // Songs the engine is still naming (read again within seconds): skeleton rows under the named ones, never a
+  // placeholder title, and never a list cut short to its first named rows.
+  const unnamed = readable && naming && data
+    ? Math.min(3, data.items.map(named).filter(item => !item.title).length) : 0;
   const itemKeys = at >= 0 ? keys.slice(at + 1) : keys;
   const starting = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as string) : null;
   const later = gaveUp && data?.wait === 'rate_limited';
@@ -221,6 +227,8 @@ export function Queue({entityId}: {entityId: string}) {
           })}
         </MotionList>
         {loading ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />) : null}
+        {!loading && unnamed ? Array.from({length: unnamed}, (_, index) => items.length + 2 + index)
+          .map(index => <QueuePlaceholder key={`naming:${String(index)}`} index={index} />) : null}
         {readable && data?.status === 'empty' ? <QueueNote>Ingen sange i køen.</QueueNote> : null}
       </QueueCard>
     </motion.div>
