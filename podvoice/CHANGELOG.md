@@ -1,3 +1,9 @@
+## 2.1.124
+
+- PodView: køen kommer hurtigere. Når en læsning ikke går igennem (fx mens sangen skifter, eller man trykker hurtigt flere gange), prøver panelet igen efter 1,5 til 3 sekunder i op til cirka 20 sekunder. Før prøvede det kun to gange og ventede så et helt minut med »Køen svarer ikke«. Imens står de grå pladsholder-rækker, ikke en fejl.
+- Sange i køen, som endnu ikke har fået et navn, vises som pladsholder-rækker og læses igen hurtigt, så listen ikke bliver hængende kort.
+- Integrationen er PodVoice 0.1.109.
+
 ## 2.1.123
 
 - Musikken i Køkkenalrum gik i stykker efter en samtale fra væggen. Samtalen skruede musikken ned, og da modellen bad om ny musik i samme rum, kunne PodConnect ikke starte den, mens den var skruet ned. Den fejlede start efterlod HomePod'en uden lyd, indtil PodConnect blev genstartet. Nu holder samtalen op med at skrue ned, lige før den starter musik eller radio i sit eget rum, og den skruer ikke ned igen resten af samtalen. Det gælder både væggen og Voice PE.

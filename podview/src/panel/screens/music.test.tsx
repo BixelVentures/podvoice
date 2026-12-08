@@ -1305,6 +1305,71 @@ describe('the queue follows the room’s engine', () => {
     expect(musicView().textContent).not.toMatch(/Nummer i køen/);
   });
 
+  // Owner, 8 Dec: »Før viste den kun 4-5 sange«. The engine names the queue's songs in the background; a read made
+  // before that has names for its first rows only. The rest are read again within seconds (skeleton rows meanwhile),
+  // so the whole queue shows, never only its first named rows.
+  it('songs still without a name show as skeleton rows and are read again within seconds', async () => {
+    resetQueueNames();
+    let reads = 0;
+    mount(own => {
+      const real = own.handlerOf('podvoice.music_queue');
+      own.handle('podvoice.music_queue', (data, entityId, returned) => {
+        reads += 1;
+        const answer = real?.(data, entityId, returned) as {response: {items: {title: string}[]}};
+        const items = reads > 1 ? answer.response.items
+          : answer.response.items.map((item, index) => (index > 1 ? {...item, title: '', artist: ''} : item));
+        return {response: {...answer.response, items}};
+      });
+    });
+    act(() => {
+      useNav.getState().push('music');
+    });
+    const view = within(musicView());
+    expect(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+    expect(view.queryByRole('button', {name: /^Afspil \d · Hey, Ma/})).toBeNull();
+    expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
+    expect(await view.findByRole('button', {name: /^Afspil \d · Hey, Ma/}, {timeout: 3000})).toBeTruthy();
+    expect(musicView().querySelector('#queue [data-placeholder="true"]')).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  // Owner, 8 Dec: »Køen skal komme prompte. Og vise lazy load hvis den staller.« Green 17:05: quick taps made the
+  // engine load songs back to back, and Speakers answered »native room queue unavailable« for a few seconds.
+  it('a first read that stalls keeps the skeleton and is read again briskly, not after a minute', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
+      'clearInterval', 'Date']});
+    try {
+      let reads = 0;
+      mount(own => {
+        const real = own.handlerOf('podvoice.music_queue');
+        own.handle('podvoice.music_queue', (data, entityId, returned) => {
+          reads += 1;
+          return reads <= 4 ? {response: {ok: true, status: 'unavailable', items: [], selectable: false}}
+            : real?.(data, entityId, returned);
+        });
+      });
+      act(() => {
+        useNav.getState().push('music');
+      });
+      for (let step = 0; step < 6; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+        if (reads > 4) break;
+        expect(musicView().querySelectorAll('#queue [data-placeholder="true"]').length).toBeGreaterThan(0);
+        expect(musicView().textContent).not.toMatch(/svarer ikke|kunne ikke/);
+      }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(within(musicView()).getByRole('button', {name: /^Afspil 3 · Skinny Love/})).toBeTruthy();
+      // Four reads that did not get through and the fifth that did, all within about 8 s.
+      expect(reads).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('while Spotify rate limits and no queue comes, the line is calm, and it is read again only a minute later',
     async () => {
       vi.useFakeTimers({shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval',
