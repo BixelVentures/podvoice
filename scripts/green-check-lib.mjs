@@ -94,11 +94,16 @@ export function redact(text, secret) {
 export function summary(results) {
   const red = results.filter(r => r.status === 'fejl');
   const skipped = results.filter(r => r.status === 'sprunget');
+  // Not run by the check: manual steps (»manuel«) and the owner's own physical test (»afventer ejer«). Never green.
+  const open = results.filter(r => r.status === 'manuel' || r.status === 'afventer ejer');
+  const rest = [
+    skipped.length ? `, ${skipped.length} sprunget` : '',
+    open.length ? `, ${open.length} manuelle/afventer ejer` : '',
+  ].join('');
   return {
     green: red.length === 0,
     line: red.length
-      ? `RØD: ${red.length} af ${results.length} tjek fejlede` + (skipped.length ? `, ${skipped.length} sprunget` : '')
-      : `GRØN: ${results.length - skipped.length} tjek bestået` +
-        (skipped.length ? `, ${skipped.length} sprunget` : ''),
+      ? `RØD: ${red.length} af ${results.length} tjek fejlede${rest}`
+      : `GRØN: ${results.length - skipped.length - open.length} tjek bestået${rest}`,
   };
 }

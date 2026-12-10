@@ -116,3 +116,9 @@ test('the panel\'s speaker picker is only opened and closed, and the silent chec
   for (const command of ['aria-label="Afspilning"', 'data-station]:not', 'data-action-id]\').tap', 'data-kind]:not'])
     assert.ok(!silent.includes(command), `the silent check never taps ${command}`);
 });
+
+test('manual steps and the owner\'s physical test are neither green nor red', () => {
+  const result = summary([{status: 'ok'}, {status: 'manuel'}, {status: 'afventer ejer'}, {status: 'sprunget'}]);
+  assert.equal(result.green, true);
+  assert.equal(result.line, 'GRØN: 1 tjek bestået, 1 sprunget, 2 manuelle/afventer ejer');
+});
