@@ -1,3 +1,9 @@
+## 2.1.126
+
+- Stemme: »spil noget musik« på væggens samtale startede ingenting, og assistenten sagde, at den ikke kunne afspille musik. Værktøjet blev faktisk kaldt og fandt musikken, men samtalen dæmpede stadig rummets højttaler, og så svarede PodConnect »ikke klar« på selve startforespørgslen. Nu løfter samtalen sin dæmpning, før musikken startes i dens eget rum, og venter op til cirka tre sekunder på, at højttaleren er klar.
+- Loggen viser nu én linje for hvert værktøjskald og dets udfald (også radio), og en afvist musikstart skriver hvorfor.
+- Integrationen er PodVoice 0.1.110.
+
 ## 2.1.125
 
 - PodView: et tryk på en plade i »Find musik« startede nogle gange ingenting. Panelet troede, at listen stadig gled, hvis siden lige var rullet én gang (fx når en plade blev rullet frem i synet), og så slugte det trykket. Nu tæller kun en rigtig glidning efter et svirp (rulning billede for billede) som bevægelse; et tryk lige efter ét enkelt hop starter musikken som normalt.

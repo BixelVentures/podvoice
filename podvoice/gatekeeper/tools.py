@@ -22,6 +22,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -92,6 +93,10 @@ _TOOLS_TTL_S = 600.0
 _PODVIEW_MUSIC_OPTIONS = "podview_music_options"
 _PODVIEW_MUSIC_SELECT = "podview_music_select_option"
 _PODVIEW_MUSIC_TOOLS = frozenset({_PODVIEW_MUSIC_OPTIONS, _PODVIEW_MUSIC_SELECT})
+# The tool lines one dispatch has logged; a path that logs nothing gets one line at the end
+# (Green 10 Dec 2026: a refused voice start was invisible in the add-on log).
+_TOOL_LOGGED: ContextVar[list[str] | None] = ContextVar("podvoice_tool_logged", default=None)
+_UNLOGGED_ARGS = frozenset({"capability_token", "approval_token"})
 # HA 2026.11's MCP dropped HassMediaSearchAndPlay (it offers play_media/search_media,
 # which are not reviewed here). PodView's own START tool does not depend on HA's names.
 _PODVIEW_PLAY_MUSIC = "podview_play_music"
@@ -1489,18 +1494,30 @@ class ToolRouter:
         # One lease spans schema verification, target resolution, policy and the
         # physical MCP send. Discovery cannot replace a same-name contract between
         # those steps.
-        async with self._fetch_lock:
-            return await self._dispatch_locked(
-                name,
-                args,
-                execution_context=execution_context,
-                approval_token=approval_token,
-                expected_declaration_sha256=expected_declaration_sha256,
-                execution_guard=execution_guard,
-                execution_preflight=execution_preflight,
-                timer_endpoint=timer_endpoint,
-                completed_call_id=completed_call_id,
+        logged: list[str] = []
+        token = _TOOL_LOGGED.set(logged)
+        try:
+            async with self._fetch_lock:
+                result = await self._dispatch_locked(
+                    name,
+                    args,
+                    execution_context=execution_context,
+                    approval_token=approval_token,
+                    expected_declaration_sha256=expected_declaration_sha256,
+                    execution_guard=execution_guard,
+                    execution_preflight=execution_preflight,
+                    timer_endpoint=timer_endpoint,
+                    completed_call_id=completed_call_id,
+                )
+        finally:
+            _TOOL_LOGGED.reset(token)
+        if name not in logged and isinstance(result, dict):
+            # Every call and its outcome is one line, whichever path answered it.
+            shown = args if isinstance(args, dict) else {}
+            self._log_tool(
+                name, result, {k: v for k, v in shown.items() if k not in _UNLOGGED_ARGS}
             )
+        return result
 
     async def _dispatch_locked(
         self,
@@ -3544,6 +3561,9 @@ class ToolRouter:
 
     def _log_tool(self, name: str, result: dict, args: dict | None = None) -> None:
         """One bounded evidence line per tool: query plus the contract GPT received."""
+        logged = _TOOL_LOGGED.get()
+        if logged is not None:
+            logged.append(name)
         try:
             evidence = json.dumps(
                 {
