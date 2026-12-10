@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -449,6 +449,24 @@ describe('Find musik B on the HA panel', () => {
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     }, {timeout: 5000});
     expect(called('play_media')).toHaveLength(2);
+  });
+
+  // Green 8 + 10 Dec (green-check »start fra Find musik«): a tile scrolled into view and tapped 23-48 ms later started
+  // nothing; the page's one scroll jump was taken for a gliding list. A touch right after one jump is a tap.
+  it('a tile tapped right after the page scrolled it into view starts it on the room’s speaker', async () => {
+    const find = mount();
+    const moment = await find.findByRole('group', {name: dayPartTitle(Date.now())});
+    const [tile] = within(moment).getAllByRole('button');
+    const page = moment.closest<HTMLElement>('[data-pv-scroll]');
+    if (!tile || !page) throw new Error('no tile');
+    fireEvent.scroll(page);
+    const touch = {pointerId: 41, clientX: 40, clientY: 40, pointerType: 'touch'};
+    fireEvent.pointerDown(tile, touch);
+    fireEvent.pointerUp(tile, touch);
+    fireEvent.click(tile);
+    expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
+      ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[0]?.uri, media_content_type: 'playlist'}],
+    ]);
   });
 
   it('Fortsæt med at lytte shows what was listened to as contexts, newest first; a tap plays the context', async () => {

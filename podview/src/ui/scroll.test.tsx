@@ -115,6 +115,8 @@ describe('the queue: a scroll is never a choice', () => {
     if (!list) throw Error('no queue');
     // The queue glides after a flick (it scrolls every frame) when the finger comes down.
     fireEvent.scroll(list);
+    vi.advanceTimersByTime(16);
+    fireEvent.scroll(list);
     fireEvent.pointerDown(row, touch(100, 3));
     fireEvent.pointerUp(row, touch(100, 3));
     fireEvent.click(row);
@@ -122,6 +124,21 @@ describe('the queue: a scroll is never a choice', () => {
     vi.advanceTimersByTime(MOVING_MS + 50);
     fireEvent.pointerDown(row, touch(100, 4));
     fireEvent.pointerUp(row, touch(102, 4));
+    fireEvent.click(row);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  // Green 8 + 10 Dec: a tile tapped right after one scroll into view started nothing. One jump is not a glide.
+  it('a tap right after a single scroll jump (a scroll into view) starts the row', () => {
+    vi.useFakeTimers({toFake: ['performance', 'Date', 'setTimeout', 'clearTimeout']});
+    const {press, row} = queue();
+    const list = document.getElementById('queue');
+    if (!list) throw Error('no queue');
+    vi.advanceTimersByTime(1000);
+    fireEvent.scroll(list);
+    vi.advanceTimersByTime(25);
+    fireEvent.pointerDown(row, touch(100, 6));
+    fireEvent.pointerUp(row, touch(100, 6));
     fireEvent.click(row);
     expect(press).toHaveBeenCalledTimes(1);
   });

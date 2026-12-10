@@ -1,3 +1,8 @@
+## 2.1.125
+
+- PodView: et tryk på en plade i »Find musik« startede nogle gange ingenting. Panelet troede, at listen stadig gled, hvis siden lige var rullet én gang (fx når en plade blev rullet frem i synet), og så slugte det trykket. Nu tæller kun en rigtig glidning efter et svirp (rulning billede for billede) som bevægelse; et tryk lige efter ét enkelt hop starter musikken som normalt.
+- Integrationen er PodVoice 0.1.110.
+
 ## 2.1.124
 
 - PodView: køen kommer hurtigere. Når en læsning ikke går igennem (fx mens sangen skifter, eller man trykker hurtigt flere gange), prøver panelet igen efter 1,5 til 3 sekunder i op til cirka 20 sekunder. Før prøvede det kun to gange og ventede så et helt minut med »Køen svarer ikke«. Imens står de grå pladsholder-rækker, ikke en fejl.

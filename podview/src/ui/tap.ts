@@ -18,6 +18,10 @@ const RELEASE_MS = 600;
 export const PRESS_DELAY_MS = 100;
 // A scroller that scrolled this recently is still moving (a glide after a flick scrolls every frame).
 export const MOVING_MS = 100;
+// A glide is a run of scrolls, one per frame: a scroller moves only when its last two scrolls came within MOVING_MS of
+// each other. A single jump (a scroll into view, an anchor holding a group still, a tool's scroll before its tap) has
+// ended when it fires; a touch right after it is a tap (Green 8 + 10 Dec: Find musik's tile tapped 23-48 ms after a
+// scroll into view started nothing).
 
 interface Track {
   x: number;
@@ -46,14 +50,14 @@ function flash(control: HTMLElement) {
 const tracks = new Map<number, Track>();
 let last: {far: boolean; at: number} | null = null;
 const installed = new WeakSet<Window>();
-// When each scroller last scrolled.
-const scrolled = new WeakMap<EventTarget, number>();
+// When each scroller last scrolled, and the scroll before that.
+const scrolled = new WeakMap<EventTarget, {last: number; before: number}>();
 
 // Whether the finger went down on a list that is still moving (it stops the list; it is no tap).
 function onMovingList(target: EventTarget | null, now: number): boolean {
   for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
     const at = scrolled.get(node);
-    if (at !== undefined && now - at < MOVING_MS) return true;
+    if (at && now - at.last < MOVING_MS && at.last - at.before < MOVING_MS) return true;
   }
   return false;
 }
@@ -64,7 +68,9 @@ function install(win: Window) {
   const options = {capture: true, passive: true};
   // A scroll does not bubble; the window still hears it on the way down.
   win.addEventListener('scroll', event => {
-    if (event.target) scrolled.set(event.target, performance.now());
+    if (!event.target) return;
+    const now = performance.now();
+    scrolled.set(event.target, {last: now, before: scrolled.get(event.target)?.last ?? -Infinity});
   }, options);
   win.addEventListener('pointerdown', event => {
     const now = performance.now();
