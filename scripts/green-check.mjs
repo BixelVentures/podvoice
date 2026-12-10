@@ -1078,7 +1078,13 @@ async function soundChecks(check, ha, area) {
       const to = (await station.first().getAttribute('aria-label')) || '';
       if (!/Afspil på Køkkenalrum/i.test(to)) return [`radioen spiller ikke på Køkkenalrum (${to}); intet trykket`];
       await quiet();
+      // Radio keeps its own level (Green 10 Dec: the station began at 35 %): set the radio's level too before the tap,
+      // and again the moment the station plays. A radio that cannot take the level now still gets it below.
+      await ha.post('/api/services/podvoice/radio_command?return_response',
+        {action: 'volume', volume_percent: 8}).catch(() => {});
       await station.first().tap();
+      await waitState(ha, kitchen, s => s.attributes.podconnect_source === 'radio', 8000);
+      await quiet();
       // The radio itself, never the Spotify song still playing when the station was tapped (Green 29 Nov: the step
       // passed on Spotify's state, the check ended, and the station began after the final pause had run).
       const result = await waitState(ha, kitchen,
