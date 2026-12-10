@@ -162,3 +162,19 @@ def test_stale_move_refusal_points_at_the_new_tool():
     from gatekeeper.tools import _NO_MUSIC_CARD
 
     assert "podview_play_music" in _NO_MUSIC_CARD and "HassMediaSearchAndPlay" not in _NO_MUSIC_CARD
+
+
+def test_wall_talk_live_session_sends_the_music_tools_to_the_backend(voice, tmp_path):
+    """Owner, 10 Dec 2026: »it says it has no function to play music«. The wall talk's
+    actual Live configuration carries the start and radio tools and their routing rule."""
+    from gatekeeper.__main__ import _make_live_brain
+    from gatekeeper.config import from_options
+
+    rig, bridge = voice
+    bridge.radio = type("Radio", (), {"native": object()})()
+    cfg = from_options({"openai_api_key": "synthetic-key"}, settings_path=tmp_path / "s.json")
+    talk = _make_live_brain(cfg, rig.router.declarations(), input_rate=24000)
+    backend = talk._configuration()["delegation"]["responses"]
+    names = {tool["name"] for tool in backend["tools"]}
+    assert {"podview_play_music", "podview_radio"} <= names
+    assert "Start musik med podview_play_music" in backend["instructions"]

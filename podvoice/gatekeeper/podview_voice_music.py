@@ -11,6 +11,7 @@ PodView card uses. Search results are data; the policy row is the only grant.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from collections.abc import Callable
@@ -20,6 +21,12 @@ from . import podview_room_media, podview_room_player, podview_speakers, voice_r
 
 _LOGGER = logging.getLogger("podvoice.voice_music_start")
 _START_ACTIONS = ("play_track", "play_context")
+# PodConnect lifts a released duck on its next one-second tick; until then the room's
+# start descriptor reads "not ready". The read is passive, so it is retried briefly.
+_SETUP_ATTEMPTS = 7
+_SETUP_RETRY_S = 0.5
+# Setup failures that mean "the room is not ready yet", not a refusal.
+_NOT_READY = frozenset({"unavailable", "unsupported_action"})
 
 
 def _scope(bridge: Any) -> tuple[str, dict, list[dict]] | None:
@@ -200,7 +207,15 @@ def _fenced(bridge: Any, room: str) -> bool:
     return any(key[0] == room for key in bridge._music_move_fence)
 
 
-def _failure(kind: str, text: str, *, possible_send: bool = False) -> dict:
+def _failure(
+    kind: str, text: str, *, possible_send: bool = False, stage: str = "", reason: str = ""
+) -> dict:
+    _LOGGER.warning(
+        "voice_music_start refused kind=%s stage=%s reason=%s",
+        kind,
+        stage or kind,
+        reason or "none",
+    )
     return {
         "ok": False,
         "error_kind": kind,
@@ -292,10 +307,30 @@ async def start(
     if found.get("ok") is not True or not isinstance(rows, list) or not rows:
         return _failure("no_results", f"Jeg fandt ingen musik for '{query}'.")
     choice = rows[0]
+    if destination is None:
+        # The room's own speaker: the conversation ducking it lets go first. PodConnect
+        # holds a ducked room, and even the start descriptor reads "not ready" under it
+        # (Green 10 Dec 2026: content_read_failed stage=c_output_read reason=not_ready).
+        await voice_rooms.unduck_for_music_start(room)
+        if not started_current():
+            return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     setup = facade.setup_context if action == "play_context" else facade.setup_track
-    controls = await setup(account, scope["targetId"], *pair, started_current)
+    attempts = _SETUP_ATTEMPTS if destination is None else 1
+    for attempt in range(attempts):
+        if attempt:
+            await asyncio.sleep(_SETUP_RETRY_S)
+            if not started_current():
+                return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
+        controls = await setup(account, scope["targetId"], *pair, started_current)
+        if controls.get("ok") is True or controls.get("error_kind") not in _NOT_READY:
+            break
     if controls.get("ok") is not True or not started_current():
-        return _failure("music_unavailable", f"PodView kan ikke starte musik i {where} lige nu.")
+        return _failure(
+            "music_unavailable",
+            f"PodView kan ikke starte musik i {where} lige nu.",
+            stage="setup",
+            reason=str(controls.get("error_kind") or "stale"),
+        )
     task = {
         "id": "voice-start:" + secrets.token_hex(16),
         "candidateSetId": None,
@@ -306,11 +341,6 @@ async def start(
         "destination": destination,
         "destinationRule": rule,
     }
-    if destination is None:
-        # The room's own speaker: the conversation ducking it lets go before the start.
-        await voice_rooms.unduck_for_music_start(room)
-        if not started_current():
-            return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     if bridge.music_selection.busy(room) or ("music",) in bridge.controls.busy:
         return _failure("music_busy", "Der er allerede en musikhandling i gang.")
     bridge.controls.busy.add(("music",))

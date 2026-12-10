@@ -1,5 +1,11 @@
 """A voice music start in the room the conversation ducks lifts that duck first, for good.
 
+Green 10 Dec 2026 (2.1.125): the wall talk's »spil noget julemusik« called podview_play_music,
+found the playlist, then read the room's start descriptor while the talk still ducked
+Køkkenalrum. PodConnect answered ``content_read_failed stage=c_output_read reason=not_ready``
+(``hold=duck``), so the start was refused as ``music_unavailable`` before the duck was ever
+lifted and the model said it could not play music. The duck is now lifted before that read.
+
 Green 8 Dec 2026: a wall Live talk ducked Køkkenalrum (heartbeat »duck 5%« every 1.5 s),
 the model's podview_play_music started a track there, and PodConnect, holding the room
 (``hold=duck``), failed the commit (``content_start_failed stage=c_barrier``) and left
@@ -8,6 +14,7 @@ before it starts music in that room, and does not re-duck it for the rest of the
 """
 
 import asyncio
+import logging
 
 import pytest
 from integration.test_podview_idle_destination import destination_rig  # noqa: F401
@@ -16,7 +23,7 @@ from integration.test_podview_play_music import CONTEXT, HA_2026_11, _expose
 from integration.test_thin_live import build, emit, until
 from unit.test_openai_live import call, created, terminal
 
-from gatekeeper import voice_rooms
+from gatekeeper import podview_voice_music, voice_rooms
 
 
 @pytest.fixture
@@ -51,6 +58,96 @@ async def test_start_on_the_rooms_own_speaker_unducks_before_the_start(voice):
     # Exactly once, for the wall's room, and before execute_track was sent.
     assert seen == [("kitchen", 0)]
     bridge.controls.music.execute_track.assert_awaited_once()
+
+
+def _held_while_ducked(bridge, ticks_after_release=0):
+    """PodConnect's start read: »not ready« while the room is ducked, and for the given
+    number of reads after the release (it lifts the hold on its next one-second tick)."""
+    facade = bridge.controls.music
+    ready = facade.setup_track.return_value
+    state = {"ducked": True, "after": ticks_after_release}
+    order = []
+
+    async def setup(*_args, **_kwargs):
+        order.append("setup")
+        if state["ducked"] or state["after"] > 0:
+            if not state["ducked"]:
+                state["after"] -= 1
+            return {"ok": False, "error_kind": "unavailable", "physical_result_verified": False}
+        return ready
+
+    async def unduck(room):
+        order.append(("unduck", room))
+        state["ducked"] = False
+
+    facade.setup_track.side_effect = setup
+    return order, voice_rooms.MUSIC_START_UNDUCK.set(unduck)
+
+
+async def test_own_room_start_lifts_the_duck_before_reading_the_start(voice, monkeypatch):
+    rig, bridge = voice
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    order, token = _held_while_ducked(bridge)
+    try:
+        result = await rig.router.dispatch(
+            "podview_play_music",
+            {"query": "juleklassikere", "kind": "track"},
+            execution_context=CONTEXT,
+        )
+    finally:
+        voice_rooms.MUSIC_START_UNDUCK.reset(token)
+    assert result["ok"] is True, result
+    assert order[0] == ("unduck", "kitchen")
+    bridge.controls.music.execute_track.assert_awaited_once()
+
+
+async def test_start_waits_for_podconnect_to_lift_the_hold(voice, monkeypatch):
+    rig, bridge = voice
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    order, token = _held_while_ducked(bridge, ticks_after_release=2)
+    try:
+        result = await rig.router.dispatch(
+            "podview_play_music", {"query": "juleklassikere"}, execution_context=CONTEXT
+        )
+    finally:
+        voice_rooms.MUSIC_START_UNDUCK.reset(token)
+    assert result["ok"] is True, result
+    assert order == [("unduck", "kitchen"), "setup", "setup", "setup"]
+    bridge.controls.music.execute_track.assert_awaited_once()
+
+
+async def test_a_room_that_never_gets_ready_is_refused_once_and_logged(voice, monkeypatch, caplog):
+    rig, bridge = voice
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    order, token = _held_while_ducked(bridge, ticks_after_release=99)
+    caplog.set_level(logging.INFO)
+    try:
+        result = await rig.router.dispatch(
+            "podview_play_music", {"query": "juleklassikere"}, execution_context=CONTEXT
+        )
+    finally:
+        voice_rooms.MUSIC_START_UNDUCK.reset(token)
+    assert result["error_kind"] == "music_unavailable"
+    assert order.count("setup") == podview_voice_music._SETUP_ATTEMPTS
+    bridge.controls.music.execute_track.assert_not_awaited()
+    lines = [record.getMessage() for record in caplog.records]
+    assert (
+        "voice_music_start refused kind=music_unavailable stage=setup reason=unavailable" in lines
+    )
+    assert sum(line.startswith("tool podview_play_music -> FAILED") for line in lines) == 1
+
+
+async def test_every_tool_call_leaves_one_outcome_line(voice, caplog):
+    """podview_radio answered without a log line; now every dispatch has exactly one."""
+    rig, bridge = voice
+    bridge.radio = type("Radio", (), {"native": object()})()
+    caplog.set_level(logging.INFO)
+    result = await rig.router.dispatch(
+        "podview_radio", {"operation": "execute"}, execution_context=CONTEXT
+    )
+    assert result["ok"] is False
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tool ")]
+    assert len(lines) == 1 and lines[0].startswith("tool podview_radio -> FAILED kind=")
 
 
 async def test_start_on_another_rooms_speaker_leaves_this_rooms_duck(voice):
