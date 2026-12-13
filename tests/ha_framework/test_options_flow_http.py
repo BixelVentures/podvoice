@@ -11,6 +11,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import ha_fixture as fixture
 from aiohttp.test_utils import TestClient, TestServer
 from homeassistant import auth, bootstrap, loader
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
@@ -29,7 +30,7 @@ URL = "/api/config/config_entries/options/flow"
 
 class OptionsHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.assertIn(__version__, {"2026.8.2", "2026.11.1"})  # both CI-pinned versions
+        self.assertIn(__version__, fixture.PINNED_VERSIONS)
         self.stack = AsyncExitStack()
         await self.stack.__aenter__()
         self.addAsyncCleanup(self.stack.aclose)

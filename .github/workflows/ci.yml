@@ -145,6 +145,16 @@ jobs:
             --workdir /repo --entrypoint python \
             ghcr.io/home-assistant/home-assistant@sha256:6785d1eca68747a524c156faae1b139ed415c07357386ae6fe17291986e59e82 \
             -B -m unittest discover -s tests/ha_framework -p 'test_*.py' -v
+      - name: Native integration in pinned HA 2026.12.2
+        run: |
+          docker run --rm --platform linux/amd64 --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+            --pids-limit 256 --memory 2g --cpus 2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/repo,readonly" \
+            --workdir /repo --entrypoint python \
+            ghcr.io/home-assistant/home-assistant@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d \
+            -B -m unittest discover -s tests/ha_framework -p 'test_*.py' -v
 
   build-addon:
     # Only when the add-on image itself can change; code is covered by the test jobs.

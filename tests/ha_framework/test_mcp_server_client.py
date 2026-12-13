@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import ha_fixture as fixture
 from aiohttp.test_utils import TestServer
 from homeassistant import auth, bootstrap, loader
 from homeassistant.auth.const import GROUP_ID_ADMIN
@@ -28,7 +29,7 @@ from gatekeeper.tools import _mcp_result_to_contract  # noqa: E402
 
 class McpServerClientTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.assertIn(__version__, {"2026.8.2", "2026.11.1"})  # both CI-pinned versions
+        self.assertIn(__version__, fixture.PINNED_VERSIONS)
         self.stack = AsyncExitStack()
         await self.stack.__aenter__()
         self.addAsyncCleanup(self.stack.aclose)

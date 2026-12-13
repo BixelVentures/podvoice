@@ -26,7 +26,7 @@ ENTITIES = {
 
 class VehicleHistoryRecorderTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.assertIn(__version__, {"2026.8.2", "2026.11.1"})  # both CI-pinned versions
+        self.assertIn(__version__, fixture.PINNED_VERSIONS)
         stack = AsyncExitStack()
         await stack.__aenter__()
         self.addAsyncCleanup(stack.aclose)

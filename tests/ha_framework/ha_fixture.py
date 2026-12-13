@@ -15,6 +15,8 @@ from homeassistant.setup import async_setup_component
 
 # HA 2026.11 moved the constant (hassio.const -> http.const); the key is unchanged.
 SUPERVISOR_USER_KEY = "hassio_supervisor_user"
+# The Core versions CI runs these tests in (.github/workflows/ci.yml, job ha-framework).
+PINNED_VERSIONS = {"2026.8.2", "2026.11.1", "2026.12.2"}
 
 ROOT = Path(__file__).resolve().parents[2]
 ROOM = "configured-alpha"
@@ -28,7 +30,7 @@ class PodVoiceFramework(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def asyncSetUp(self):
-        self.assertIn(__version__, {"2026.8.2", "2026.11.1"})  # both CI-pinned versions
+        self.assertIn(__version__, PINNED_VERSIONS)
         self.stack = AsyncExitStack()
         await self.stack.__aenter__()
         self.addAsyncCleanup(self.stack.aclose)
