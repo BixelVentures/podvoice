@@ -12,6 +12,10 @@ after every native event and command, and restores them when it starts: a timer 
 running is started again natively for the time it had left, a paused one comes back
 paused, and one that ended while HA was down (within a day) rings as a finished alarm.
 After an integration reload Core still has its timers; only the alarms come back.
+
+``manager`` is None when the running Core has no timer manager the integration knows (native_timers.py).
+The bridge then only knows its endpoints: every read and command answers ``endpoint_unavailable``, and
+nothing is saved, so the timers and alarms in the Store are still there for a Core it does know.
 """
 
 from __future__ import annotations
@@ -65,6 +69,8 @@ class TimerBridge:
         self._unregister: list[Callable[[], None]] = []
         self._subscribers: dict[str, list[Callable[[str], None]]] = {}
         self._closed = False
+        if manager is None:
+            return
         for endpoint, device_id in self.devices.items():
             if manager.is_timer_device(device_id):
                 # Never replace an ESPHome/other integration's native handler.
@@ -104,7 +110,7 @@ class TimerBridge:
         return {"version": PERSIST_VERSION, "endpoints": endpoints}
 
     def _persist(self) -> None:
-        if self._save is None or self._closed:
+        if self._save is None or self._closed or self.manager is None:
             return
         try:
             self._save(self.persisted())
@@ -374,7 +380,7 @@ class TimerBridge:
         return result
 
     def snapshot(self, endpoint: str) -> dict:
-        if self._closed or endpoint not in self.devices:
+        if self._closed or self.manager is None or endpoint not in self.devices:
             return self._reply(ok=False, error="endpoint_unavailable")
         device_id = self.devices[endpoint]
         timers = [
@@ -431,7 +437,7 @@ class TimerBridge:
                 ok=False, error=error, **({"outcome": "rejected"} if action == "adjust" else {})
             )
 
-        if self._closed or endpoint not in self.devices:
+        if self._closed or self.manager is None or endpoint not in self.devices:
             return reject("endpoint_unavailable")
         if epoch != self.epoch:
             return self._reply(

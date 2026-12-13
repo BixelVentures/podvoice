@@ -774,3 +774,24 @@ def test_a_panel_bell_claim_does_not_block_another_screens_stop(bridge):
     assert other["error"] == "alert_already_claimed"
     ack = command(bridge, "ack", action="acknowledge_finished", timer_id=created["id"])
     assert ack["state"] == "acknowledged"
+
+
+def test_without_a_core_timer_manager_everything_is_unavailable_and_the_saved_timers_are_kept():
+    saved = {
+        "version": 1,
+        "endpoints": {
+            "kitchen": {
+                "device_id": "ha-kitchen",
+                "timers": [{"id": "1", "name": "æg", "active": False, "left": 60}],
+                "finished": [{"id": "2", "name": "pasta", "missed": False}],
+            }
+        },
+    }
+    writes = []
+    bridge = TimerBridge(None, {"kitchen": "ha-kitchen"}, saved=saved, save=writes.append)
+    assert bridge.snapshot("kitchen")["error"] == "endpoint_unavailable"
+    start = command(bridge, action="start", seconds=30)
+    assert (start["ok"], start["error"]) == (False, "endpoint_unavailable")
+    assert bridge.devices == {"kitchen": "ha-kitchen"}  # the rooms are still known (wall talk)
+    bridge.close()
+    assert writes == []  # nothing overwrote the Store: a Core the integration knows restores it

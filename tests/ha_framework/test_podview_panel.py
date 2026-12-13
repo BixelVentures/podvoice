@@ -213,3 +213,49 @@ class PodViewPanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.panel())
             self.assertTrue(self.hass.services.has_service("podvoice", "timer_command"))
             missing.write_bytes(content)
+
+    async def test_a_core_with_unknown_timers_still_has_podview_and_says_the_timers_are_unavailable(
+        self,
+    ):
+        """Core 2026.12 changed its timer manager and PodView left the sidebar; now only the timers go."""
+        from custom_components.podvoice import async_setup_entry, async_unload_entry
+        from homeassistant.components.intent.const import TIMER_DATA
+        from homeassistant.core import Context
+
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        with (
+            patch.dict(self.hass.data, {TIMER_DATA: object()}),
+            self.assertLogs("custom_components.podvoice", "ERROR") as logs,
+        ):
+            self.assertTrue(await async_setup_entry(self.hass, self.entry))
+            self.assertIn("timers are unavailable", "\n".join(logs.output))
+            self.assertIsNotNone(self.panel())
+            status = await self.hass.services.async_call(
+                "podvoice",
+                "timer_status",
+                {"endpoint": fixture.ROOM},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=self.supervisor.id),
+            )
+            self.assertEqual((status["ok"], status["error"]), (False, "endpoint_unavailable"))
+            self.assertFalse(self.hass.services.has_service("podvoice", "timer_command_v2"))
+            self.assertTrue(self.hass.services.has_service("podvoice", "recipes_snapshot"))
+            self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        self.assertIsNone(self.panel())
+
+    async def test_one_feature_that_cannot_start_costs_only_that_feature(self):
+        from custom_components.podvoice import async_setup_entry, async_unload_entry, music_bridge
+
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        with (
+            patch.object(music_bridge, "async_setup_services", side_effect=RuntimeError("changed")),
+            self.assertLogs("custom_components.podvoice", "ERROR") as logs,
+        ):
+            self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        self.assertIn("could not set up music_bridge", "\n".join(logs.output))
+        self.assertIsNotNone(self.panel())
+        # A feature after the failed one, and the timers before it, are there.
+        self.assertTrue(self.hass.services.has_service("podvoice", "recipes_snapshot"))
+        self.assertTrue(self.hass.services.has_service("podvoice", "timer_command"))
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))

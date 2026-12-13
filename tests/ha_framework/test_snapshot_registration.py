@@ -165,10 +165,12 @@ class SnapshotRegistrationTests(unittest.IsolatedAsyncioTestCase):
 
         from custom_components.podvoice import async_setup_entry, async_unload_entry
 
-        bridge = self.hass.data["podvoice"]
+        core = self.hass.data["podvoice"].manager.core
+        # Core 2026.12 renamed add_time to async_add_time: take away the one this Core has.
+        add_time = "add_time" if hasattr(core, "add_time") else "async_add_time"
         entry = self.hass.config_entries.async_entries("podvoice")[0]
         self.assertTrue(await async_unload_entry(self.hass, entry))
-        with patch.object(bridge.manager, "add_time", None):
+        with patch.object(core, add_time, None):
             self.assertTrue(await async_setup_entry(self.hass, entry))
             self.assertTrue(self.hass.services.has_service("podvoice", "timer_command"))
             self.assertFalse(self.hass.services.has_service("podvoice", "timer_command_v2"))

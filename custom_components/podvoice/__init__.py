@@ -11,8 +11,8 @@ import logging
 import re
 
 import voluptuous as vol
-from homeassistant.components.intent.const import TIMER_DATA
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
@@ -36,6 +36,7 @@ from . import (
     weather_advice,
     weather_place,
 )
+from .native_timers import ADJUST, core_timers
 from .panel import async_register_podview_panel, async_unload_podview_panel, panel_endpoints
 from .recipe_upload import register_recipe_upload
 from .robot_observation_snapshot import RobotObservationSnapshot
@@ -154,7 +155,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if bridge is None:
         return True
     if any(
-        state["timers"] or state["finished"]
+        state.get("timers") or state.get("finished")
         for state in (bridge.snapshot(endpoint) for endpoint in bridge.devices)
     ):
         return False
@@ -189,18 +190,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     identities = [(item["kind"], item["identity"].lower()) for item in endpoints]
     if len(set(keys)) != len(keys) or len(set(identities)) != len(identities):
         raise HomeAssistantError("PodVoice endpoint identities must be unique")
-    manager = hass.data.get(TIMER_DATA)
-    if manager is None or not all(
-        hasattr(manager, field)
-        for field in (
-            "timers",
-            "register_handler",
-            "is_timer_device",
-            "start_timer",
-            "cancel_timer",
+    # Core's timer manager is not a public API and has changed between Core versions (native_timers.py).
+    # One this integration does not know costs the timers only: everything else, PodView included, sets up.
+    manager = core_timers(hass)
+    if manager is None:
+        _LOGGER.error(
+            "Home Assistant %s has no timer manager PodVoice knows: timers are unavailable",
+            HA_VERSION,
         )
-    ):
-        raise HomeAssistantError("Home Assistant native intent timer contract unavailable")
     registry = dr.async_get(hass)
     devices = {}
     for item in endpoints:
@@ -255,10 +252,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         schema=COMMAND_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
-    if all(
-        callable(getattr(manager, method, None))
-        for method in ("add_time", "pause_timer", "unpause_timer")
-    ):
+    if all(callable(getattr(manager, method, None)) for method in ADJUST):
         hass.services.async_register(
             DOMAIN,
             "timer_command_v2",
@@ -350,7 +344,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         wall_screen,
         integration_watchdog,
     ):
-        panel_services.extend(await module.async_setup_services(hass, entry))
+        try:
+            panel_services.extend(await module.async_setup_services(hass, entry))
+        except Exception:
+            # One feature that cannot start (say, after a Core update) costs that feature only: the others
+            # and the PodView panel still set up, and the log names the one that failed.
+            _LOGGER.exception("PodVoice could not set up %s", module.__name__.rpartition(".")[2])
     hass.data[_PANEL_SERVICES_KEY] = panel_services
     # Last, and never fatal: a missing bundle must not take the timer services down.
     await async_register_podview_panel(hass, panel_endpoints(endpoints, devices), entry)
