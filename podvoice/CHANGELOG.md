@@ -1,3 +1,9 @@
+## 2.1.127
+
+- PodView forsvandt fra sidemenuen efter opdateringen til Home Assistant 2026.12, og genvejen fra PodVoice virkede ikke. Home Assistant havde omdøbt de funktioner, PodVoice bruger til timere, så PodVoice opgav hele sin opstart, og panelet blev aldrig oprettet. Nu virker timerne på både den gamle og den nye Home Assistant, og PodView er tilbage.
+- Ændrer Home Assistant sine timere igen, koster det fremover kun timerne (»Timerne er ikke tilgængelige lige nu«). PodView og resten starter stadig, og gemte timere bliver stående. På samme måde stopper én del af PodView, der ikke kan starte, ikke længere de andre; loggen nævner den ved navn.
+- Integrationen er PodVoice 0.1.111.
+
 ## 2.1.126
 
 - Stemme: »spil noget musik« på væggens samtale startede ingenting, og assistenten sagde, at den ikke kunne afspille musik. Værktøjet blev faktisk kaldt og fandt musikken, men samtalen dæmpede stadig rummets højttaler, og så svarede PodConnect »ikke klar« på selve startforespørgslen. Nu løfter samtalen sin dæmpning, før musikken startes i dens eget rum, og venter op til cirka tre sekunder på, at højttaleren er klar.
