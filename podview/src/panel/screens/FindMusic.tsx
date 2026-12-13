@@ -3,8 +3,9 @@
 // »Mest spillet« (six tiles), the AI's shelf for right now, »For dig«, »Fortsæt med at lytte«, Stemning, Humør and
 // »Jeres playlister«. Every shelf has one subtitle line under its title.
 // - Search (podvoice.music_search, kind all): one Spotify search, shown as Spotify's app shows it: a top result and
-//   four songs, then rows of playlists, albums, artists and podcasts (shows). While a search stands, the shelves
-//   step aside; the × (or Escape) clears it and brings them back.
+//   four songs, then rows of playlists, albums, artists and podcasts (shows). Typing searches by itself, from two
+//   letters, once the typing pauses; Enter and »Søg« search at once. While a search stands, the shelves step
+//   aside; the × (or Escape, or deleting the text) clears it and brings them back.
 // - »Mest spillet«: Spotify's account-wide data only (every device): the recently played window's contexts, most
 //   plays first, then the short-term top artists to fill the six (find-music.ts mostPlayed). No AI.
 // - The AI's shelf: the PodVoice add-on's plan for the day part (podvoice.music_picks), 8-10 real playlists, titled
@@ -19,7 +20,7 @@
 // (useStartDestination) through HA's media_player.play_media on that PodConnect room; the speaker playing it
 // confirms the start. Last tap wins, nothing is locked while a start runs, and an unknown outcome is said once and
 // never resent. A tile is marked »playing« only while that speaker reports it (podconnect.ts playsNow).
-import {useDeferredValue, useLayoutEffect, useRef, useState} from 'react';
+import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MixedResults, MoodGroup} from '../../lib/ha/find-music';
@@ -240,13 +241,36 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
   );
 }
 
+// Typing searches by itself, as search fields elsewhere do: from two letters, once the typing has paused. One Spotify
+// search per pause, not per letter (Spotify's shared quota), and none for a text already answered (the query cache).
+const AUTO_SEARCH_LETTERS = 2;
+export const AUTO_SEARCH_PAUSE_MS = 400;
+
 function SearchField() {
   const [text, setText] = useState('');
   const submit = useFindChoices(state => state.submit);
   const clear = useFindChoices(state => state.clear);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(pause.current); }, []);
+  const change = (value: string) => {
+    setText(value);
+    clearTimeout(pause.current);
+    const typed = value.trim();
+    // An emptied field brings the shelves back, as the × does; one letter leaves what stands.
+    if (!typed) clear();
+    else if (typed.length >= AUTO_SEARCH_LETTERS) {
+      pause.current = setTimeout(() => { submit(value); }, AUTO_SEARCH_PAUSE_MS);
+    }
+  };
+  // Enter and »Søg« search at once, and take the pending pause with them.
+  const search = () => {
+    clearTimeout(pause.current);
+    submit(text);
+  };
   return (
-    <SearchBox value={text} onChange={setText} onSubmit={() => { submit(text); }}
+    <SearchBox value={text} onChange={change} onSubmit={search}
       onClear={() => {
+        clearTimeout(pause.current);
         setText('');
         clear();
       }}

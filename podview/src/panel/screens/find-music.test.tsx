@@ -17,7 +17,7 @@ import {resetSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
-import {SEARCH_EMPTY} from './FindMusic';
+import {AUTO_SEARCH_PAUSE_MS, SEARCH_EMPTY} from './FindMusic';
 
 let fake: FakeHass;
 
@@ -359,6 +359,42 @@ describe('Find musik B on the HA panel', () => {
     await user.type(field, '{Escape}');
     expect(find.queryByRole('group', {name: 'Søgeresultater'})).toBeNull();
     expect((field as HTMLInputElement).value).toBe('');
+  });
+
+  it('typing searches by itself from two letters once the typing pauses; an emptied field brings the shelves back',
+    async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    await find.findByRole('group', {name: 'For dig'});
+    const field = find.getByRole('searchbox', {name: 'Søg efter musik'});
+    const paused = () => act(() => new Promise<void>(resolve => {
+      setTimeout(resolve, AUTO_SEARCH_PAUSE_MS + 100);
+    }));
+    // One letter searches nothing: the shelves stand.
+    await user.type(field, 'f');
+    await paused();
+    expect(searches()).toEqual([]);
+    expect(find.getByRole('group', {name: 'For dig'})).toBeTruthy();
+    // The rest typed in one go: one search for what stands in the field, without Enter or »Søg«.
+    await user.type(field, 'lume ');
+    const results = await find.findByRole('group', {name: 'Søgeresultater'});
+    expect(await within(results).findByRole('button', {name: 'Afspil Flume · Bon Iver'})).toBeTruthy();
+    expect(searches()).toEqual([{query: 'flume', kind: 'all'}]);
+    // Typing on searches again; the rows shown stay until the new answer is there.
+    await user.type(field, 'x');
+    expect(within(results).getByRole('button', {name: 'Afspil Flume · Bon Iver'})).toBeTruthy();
+    expect(await find.findByText(SEARCH_EMPTY)).toBeTruthy();
+    expect(searches()).toEqual([{query: 'flume', kind: 'all'}, {query: 'flume x', kind: 'all'}]);
+    // Enter searches at once and takes the pending pause with it: no second search for the same text.
+    await user.clear(field);
+    await user.type(field, 'bon iver{Enter}');
+    await find.findByRole('button', {name: 'Afspil Bon Iver · Kunstner'});
+    await paused();
+    expect(searches().map(data => data.query)).toEqual(['flume', 'flume x', 'bon iver']);
+    // Deleting the text brings the shelves back, as the × does.
+    await user.clear(field);
+    expect(find.queryByRole('group', {name: 'Søgeresultater'})).toBeNull();
+    expect(await find.findByRole('group', {name: 'For dig'})).toBeTruthy();
   });
 
   it('search: one Spotify search per submitted query, results play on the room’s speaker', async () => {
