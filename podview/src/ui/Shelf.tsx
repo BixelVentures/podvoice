@@ -296,8 +296,8 @@ export function TopResult({title, line, cover, round = false, label, busy = fals
   );
 }
 
-/** The 56-px search field with its clear key (×, »Ryd søgning«; Escape too) and its »Søg« key (one search per
- *  submitted query). */
+/** The 56-px search field with its clear key (×, »Ryd søgning«; Escape too) and its »Søg« key. Its owner decides
+ *  what typing does (Find musik searches by itself once the typing pauses). */
 export function SearchBox({value, onChange, onSubmit, onClear, label, placeholder}: {value: string;
   onChange: (value: string) => void; onSubmit: () => void; onClear: () => void; label: string; placeholder: string}) {
   const submit = (event: SyntheticEvent) => {

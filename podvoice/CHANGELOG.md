@@ -1,3 +1,8 @@
+## 2.1.128
+
+- Find musik: søgefeltet søger nu af sig selv. Skriv mindst to bogstaver og hold en kort pause, så kommer resultaterne uden tryk på »Søg«. Skriver du videre, bliver de viste rækker stående, til det nye svar er der. Enter og »Søg« søger stadig med det samme, og sletter du teksten, kommer hylderne tilbage.
+- Integrationen er PodVoice 0.1.112.
+
 ## 2.1.127
 
 - PodView forsvandt fra sidemenuen efter opdateringen til Home Assistant 2026.12, og genvejen fra PodVoice virkede ikke. Home Assistant havde omdøbt de funktioner, PodVoice bruger til timere, så PodVoice opgav hele sin opstart, og panelet blev aldrig oprettet. Nu virker timerne på både den gamle og den nye Home Assistant, og PodView er tilbage.
