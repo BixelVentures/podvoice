@@ -236,11 +236,32 @@ describe('Lys with Philips Hue', () => {
     expect(lightCalls()).toEqual([expect.objectContaining({service: 'turn_on', entityId: 'light.kokken_o'})]);
   });
 
+  it('uses past tense for known rooms and lamps only while disconnected', async () => {
+    const user = userEvent.setup();
+    mount();
+    const panel = await openLights(user);
+    const rooms = within(screen.getByRole('region', {name: 'Rum'}));
+    act(() => {
+      fake.setConnected(false);
+    });
+    expect(rooms.getAllByText('Var tændt')).toHaveLength(2);
+    expect(within(panel).getByText('Var tændt')).toBeTruthy();
+    expect(within(panel).getByText('Var slukket')).toBeTruthy();
+    act(() => {
+      fake.setConnected(true);
+    });
+    expect(rooms.getAllByText('Tændt')).toHaveLength(2);
+    expect(within(panel).getByText('Tændt')).toBeTruthy();
+    expect(within(panel).getByText('Slukket')).toBeTruthy();
+    expect(within(panel).getByText('1 af 2 lamper tændt')).toBeTruthy();
+    expect(lightCalls()).toEqual([]);
+  });
+
   it('without a link: the last known lamps stay (never »Status ukendt« or off); a tap answers, as not sent', async () => {
     const user = userEvent.setup();
     mount();
     const panel = await openLights(user);
-    const before = within(panel).getByText(/lamper tændt$/).textContent;
+    expect(within(panel).getByText('1 af 2 lamper tændt')).toBeTruthy();
     act(() => {
       fake.setConnected(false);
     });
@@ -248,7 +269,7 @@ describe('Lys with Philips Hue', () => {
     // was on is still shown on.
     expect(screen.queryByText('Lysoplysninger kunne ikke hentes. Prøv igen.')).toBeNull();
     expect(within(panel).queryAllByText('Status ukendt')).toHaveLength(0);
-    expect(within(panel).getByText(/lamper tændt$/).textContent).toBe(before);
+    expect(within(panel).getByText('1 af 2 lamper var tændt')).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('switch', {name: 'Sluk Køkken loft'}).checked).toBe(true);
     // Under 30 minutes old: no age is said.
     expect(within(panel).queryByText(/^Opdateret/)).toBeNull();

@@ -51,6 +51,86 @@ describe('HA command lifecycle', () => {
     expect(fake.hass.states['media_player.kokkenalrum']?.attributes.volume_level).toBe(0.6);
   });
 
+  it('volume: keeps the final 39 while stale reads say 10 and never replays an unconfirmed drag', async () => {
+    const {fake, store, transport} = setup();
+    const id = 'media_player.kokkenalrum';
+    const media = mediaCommands(store);
+    fake.mode = 'silent';
+    fake.patch(id, null, {volume_level: 0.1});
+    for (const level of [0.12, 0.3, 0.39]) {
+      media.volume(id, level);
+      await vi.advanceTimersByTimeAsync(200);
+      fake.patch(id, null, {volume_level: 0.1});
+      expect(store.store.getState().wishes[volumeKey(id)]?.value).toBe(level);
+    }
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().wishes[volumeKey(id)]).toBeUndefined();
+    expect(transport.read(id)?.attributes.volume_level).toBe(0.1);
+    expect(fake.calls.map(call => call.data.volume_level)).toEqual([0.12, 0.3, 0.39]);
+  });
+
+  it('keeps the connecting PodConnect drag through output recovery, then follows the speaker', async () => {
+    const {fake, store, transport} = setup();
+    const id = 'media_player.kokkenalrum';
+    fake.mode = 'silent';
+    fake.patch(id, 'buffering', {volume_level: 0.1, podconnect_revision: 10});
+    mediaCommands(store).volume(id, 0.39);
+    await vi.advanceTimersByTimeAsync(7200);
+    fake.patch(id, 'playing', {volume_level: 0.1, podconnect_revision: 11});
+    expect(store.store.getState().wishes[volumeKey(id)]?.value).toBe(0.39);
+    fake.patch(id, 'playing', {volume_level: 0.39, podconnect_revision: 11});
+    expect(store.store.getState().wishes[volumeKey(id)]).toBeUndefined();
+    expect(transport.read(id)?.attributes.volume_level).toBe(0.39);
+    expect(fake.calls.map(call => call.data.volume_level)).toEqual([0.39]);
+  });
+
+  it('volume: returning to 10 during a drag is not confirmed by the old cached 10', async () => {
+    const {fake, store, transport} = setup();
+    const id = 'media_player.kokkenalrum';
+    const media = mediaCommands(store);
+    fake.mode = 'silent';
+    fake.patch(id, null, {volume_level: 0.1});
+    for (const level of [0.12, 0.3, 0.39, 0.1]) {
+      media.volume(id, level);
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    // A playback position push still carries the old level and proves nothing about the drag.
+    fake.patch(id, null, {media_position: 20});
+    for (const level of [0.12, 0.3, 0.39]) {
+      fake.patch(id, null, {volume_level: level});
+      const wish = store.store.getState().wishes[volumeKey(id)];
+      expect(wish?.value ?? transport.read(id)?.attributes.volume_level).toBe(0.1);
+    }
+    fake.patch(id, null, {volume_level: 0.1});
+    expect(store.store.getState().wishes[volumeKey(id)]).toBeUndefined();
+    expect(fake.calls.map(call => call.data.volume_level)).toEqual([0.12, 0.3, 0.39, 0.1]);
+  });
+
+  it('volume: a late refusal of 12 cannot cancel 39, and an external change after 39 is shown', async () => {
+    const {fake, store, transport} = setup();
+    const id = 'media_player.kokkenalrum';
+    const media = mediaCommands(store);
+    fake.patch(id, null, {volume_level: 0.1});
+    let refuse: () => void = () => undefined;
+    fake.handle('media_player.volume_set', data => data.volume_level === 0.12
+      ? new Promise((_, reject) => {
+        refuse = () => {
+          reject(Object.assign(new Error('Service not allowed'), {code: 'not_allowed'}));
+        };
+      })
+      : {});
+    for (const level of [0.12, 0.3, 0.39]) media.volume(id, level);
+    await vi.advanceTimersByTimeAsync(0);
+    refuse();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.store.getState().wishes[volumeKey(id)]?.value).toBe(0.39);
+    fake.patch(id, null, {volume_level: 0.39});
+    expect(store.store.getState().wishes[volumeKey(id)]).toBeUndefined();
+    fake.patch(id, null, {volume_level: 0.1});
+    expect(transport.read(id)?.attributes.volume_level).toBe(0.1);
+    expect(fake.calls.map(call => call.data.volume_level)).toEqual([0.12, 0.3, 0.39]);
+  });
+
   it('turns an unconfirmed wish into an honest unknown and never resends it', async () => {
     const {fake, store} = setup();
     fake.mode = 'silent';

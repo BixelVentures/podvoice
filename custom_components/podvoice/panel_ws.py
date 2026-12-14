@@ -258,6 +258,8 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Optional("room"): vol.Any(None, vol.All(str, vol.Length(max=128))),
         vol.Optional("screen"): vol.Any(None, vol.All(str, vol.Length(max=32))),
         vol.Optional("mic"): vol.In(MIC_STATES),
+        vol.Optional("rest"): bool,
+        vol.Optional("visible_s"): vol.All(int, vol.Range(min=0, max=100_000_000)),
     }
 )
 @callback
@@ -270,6 +272,15 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         _clean(msg.get("screen"), 32) or None,
         msg.get("mic"),
     )
+    wall = hass.data.get("podvoice_wall_screen")
+    if (
+        wall is not None
+        and "rest" in msg
+        and wall.panel_activity(
+            connection.user.id, msg["rest"], msg["uptime_s"], msg.get("visible_s", 0)
+        )
+    ):
+        hass.async_create_task(wall.async_reconcile())
     connection.send_result(
         msg["id"], {"expected_bundle": health.expected_bundle, "stale": health.stale}
     )

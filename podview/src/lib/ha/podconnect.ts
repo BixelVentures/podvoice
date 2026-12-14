@@ -16,7 +16,7 @@ import {commands as appCommands} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
-import type {CallOutcome, ServiceCall} from './transport';
+import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, serviceResponse} from './transport';
 
 // ---- Reading the room's PodConnect facts ------------------------------------------------------------------------
@@ -181,17 +181,18 @@ const contentOf = (entity: HassEntityState | null) => entity?.attributes.media_c
 // (live-music-selection-view.js selectionDisplayWaitMs, 30 s).
 export const START_WAIT_MS = 30_000;
 
-const NOTICE_PHASES = new Set(['rejected', 'unknown', 'not_sent']);
+const isNotice = (phase: string): phase is FailedOutcome =>
+  phase === 'rejected' || phase === 'unknown' || phase === 'not_sent';
 const watched = new WeakSet<CommandStore>();
 
 // A playlist's start is seen when the speaker plays another track than before, or a track that began after the tap
 // (the old page's rule: its position is within the time since the tap, plus 2 s).
 export function startedSince(entity: HassEntityState | null, before: unknown, at: number): boolean {
-  if (!isActive(entity)) return false;
+  if (entity?.state !== 'playing' || !ownMusic(entity)) return false;
   if (contentOf(entity) !== before) return true;
-  const a = entity?.attributes;
-  const position = typeof a?.media_position === 'number' ? a.media_position : NaN;
-  const updated = typeof a?.media_position_updated_at === 'string' ? Date.parse(a.media_position_updated_at) : NaN;
+  const a = entity.attributes;
+  const position = typeof a.media_position === 'number' ? a.media_position : NaN;
+  const updated = typeof a.media_position_updated_at === 'string' ? Date.parse(a.media_position_updated_at) : NaN;
   return Number.isFinite(position) && Number.isFinite(updated) && updated >= at &&
     position * 1000 <= updated - at + 2000;
 }
@@ -206,7 +207,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         key: queueKeyOf(entityId),
         entityId,
         value: item.id,
-        confirm: entity => isActive(entity) && contentOf(entity) === item.uri,
+        confirm: entity => playsNow(entity, item.uri),
         call: () => bridgeCall({domain: 'podvoice', service: 'music_queue_play', returnResponse: true,
           data: {entity_id: entityId, option_id: item.id, uri: item.uri}}, store.source),
         timeoutMs: START_WAIT_MS,
@@ -237,8 +238,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         key: START_KEY,
         entityId,
         value: uri,
-        confirm: entity => (kind === 'music' ? isActive(entity) && contentOf(entity) === uri
-          : startedSince(entity, before, at)),
+        confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, before, at),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: uri, media_content_type: kind}}, store.source),
         timeoutMs: START_WAIT_MS,
@@ -276,13 +276,12 @@ export interface PendingStart extends StartItem {
   // Where the tap came from (a Find musik shelf, the activity results, the idle player, the queue).
   source: string;
 }
-// A start that did not happen: where, from which source, and why (not sent: no link; else HA refused it or its outcome
-// is unknown).
+// A start without confirmation. Only an explicit refusal marks the speaker as failed.
 export interface StartFailure {
   to: string;
   name: string;
   source: string;
-  sent: boolean;
+  outcome: FailedOutcome;
   seq: number;
   // HA's reason for refusing it, in short Danish ('' when it gave none or the outcome is unknown).
   reason: string;
@@ -348,29 +347,33 @@ function watchStarts(store: CommandStore) {
   if (watched.has(store)) return;
   watched.add(store);
   store.store.subscribe(state => {
-    const pending = useSpeakers.getState().pending;
+    const {pending, failed: previous} = useSpeakers.getState();
+    // A newer report from HA or expiry ends the command owner's uncertainty notice.
+    if (previous?.outcome === 'unknown' && state.wishes[START_KEY]?.seq !== previous.seq) {
+      useSpeakers.setState({failed: null});
+    }
     if (!pending) return;
     const wish = state.wishes[pending.key];
     if (wish?.seq === pending.seq && (wish.phase === 'sending' || wish.phase === 'awaiting')) return;
-    if (wish?.seq === pending.seq && NOTICE_PHASES.has(wish.phase) && pending.source === 'queue') {
-      // A queue row that did not play: the room's music goes on as it was, the player shows it again, and the row
-      // itself says so (music-queue.tsx). The speaker is not marked as failed: nothing new was started there.
+    if (wish?.seq === pending.seq && isNotice(wish.phase) && pending.source === 'queue') {
+      // The queue row itself reports an unconfirmed jump (music-queue.tsx). No new start on the speaker.
       useSpeakers.setState({pending: null});
       return;
     }
-    if (wish?.seq === pending.seq && NOTICE_PHASES.has(wish.phase)) {
-      const sent = wish.phase !== 'not_sent';
+    if (wish?.seq === pending.seq && isNotice(wish.phase)) {
+      const outcome = wish.phase;
       const entity = store.source.read(pending.to);
       const name = typeof entity?.attributes.friendly_name === 'string' && entity.attributes.friendly_name
         ? entity.attributes.friendly_name : pending.to;
-      const reason = wish.phase === 'rejected' && wish.reason !== 'rejected' ? wish.reason : '';
-      const failed: StartFailure = {to: pending.to, name, source: pending.source, sent, seq: pending.seq, reason};
+      const reason = outcome === 'rejected' && wish.reason !== 'rejected' ? wish.reason : '';
+      const failed: StartFailure = {to: pending.to, name, source: pending.source, outcome, seq: pending.seq, reason};
       useSpeakers.setState(current => ({
         pending: null,
         failed,
-        ...(sent ? {
+        ...(outcome === 'rejected' ? {
           failedSpeakers: [...current.failedSpeakers.filter(id => id !== pending.to), pending.to]} : {}),
       }));
+      if (outcome === 'unknown') return;
       setTimeout(() => {
         if (useSpeakers.getState().failed === failed) useSpeakers.setState({failed: null});
       }, START_FAILED_MS);

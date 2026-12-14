@@ -1,6 +1,6 @@
 // Vejr's place on the HA panel: podvoice.weather_place (the add-on's podview_weather_city, else HA's location name,
 // else the home zone), never the weather entity's friendly name (»Forecast Hjem«).
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {fakeWeatherAdvice, fakeWeatherPlace, resetFakeWeatherAdvice} from '../../lib/ha/fixtures/addon';
@@ -102,6 +102,15 @@ describe('Vejr’s AI advice', () => {
     });
     expect(screen.getByLabelText(`AI-råd baseret på vejrudsigten: ${fakeWeatherAdvice.summary}`)).toBeTruthy();
     expect(advice(fake).map(call => call.data)).toEqual([{start: true}]);
+  });
+
+  it('keeps the demo advice consistent with the rolling hourly forecast', async () => {
+    mount();
+    const hours = within(await screen.findByRole('list', {name: /^Vejret de næste timer/}));
+    expect(hours.getAllByText('6°').length).toBeGreaterThan(0);
+    expect(hours.getAllByText('10°').length).toBeGreaterThan(0);
+    const sentence = await screen.findByLabelText(/^AI-råd baseret på vejrudsigten:/);
+    expect(sentence.textContent).toContain('6–10 °C');
   });
 
   it('on its way it holds its place with the pulsing bars, then reads until it is ready', async () => {

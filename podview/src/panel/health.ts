@@ -10,6 +10,7 @@ export interface HeartbeatInfo {
   bundle: string;
   room: string | null;
   screen: string;
+  rest?: boolean;
 }
 
 /** Whether the wall could open its microphone (a long press on Svar talking to PodVoice, 6 Dec 2026): »insecure«
@@ -32,6 +33,7 @@ export async function micState(win: Window = globalThis.window): Promise<MicStat
 
 export function installHeartbeat({
   info,
+  subscribeRest,
   seconds,
   onAnswer = () => undefined,
   source = appTransport,
@@ -39,6 +41,7 @@ export function installHeartbeat({
   startedAt = win.performance.now(),
 }: {
   info: () => HeartbeatInfo;
+  subscribeRest?: (beat: () => void) => () => void;
   seconds: () => number;
   // HA's answer to a beat: {expected_bundle, stale} (custom_components/podvoice/panel_ws.py).
   onAnswer?: (answer: unknown) => void;
@@ -54,21 +57,29 @@ export function installHeartbeat({
     }, () => undefined);
   };
   readMic();
-  const beat = () => {
+  let visibleSince = startedAt;
+  const beat = (handleAnswer = true) => {
     const hass = source.current();
     if (!hass || !source.connected() || win.document.visibilityState !== 'visible') return;
-    const {bundle, room, screen} = info();
+    const {bundle, room, screen, rest} = info();
+    const now = win.performance.now();
     const message: Record<string, unknown> = {
       type: 'podvoice/panel_heartbeat',
       bundle: bundle.slice(0, 64),
-      uptime_s: Math.max(0, Math.floor((win.performance.now() - startedAt) / 1000)),
+      uptime_s: Math.max(0, Math.floor((now - startedAt) / 1000)),
       screen: screen.slice(0, 32),
     };
+    if (rest !== undefined) {
+      message.rest = rest;
+      message.visible_s = Math.max(0, Math.floor((now - visibleSince) / 1000));
+    }
     if (room) message.room = room.slice(0, 128);
     if (mic) message.mic = mic;
     readMic();
     try {
-      void Promise.resolve(hass.callWS(message)).then(onAnswer, () => undefined);
+      void Promise.resolve(hass.callWS(message)).then(answer => {
+        if (handleAnswer) onAnswer(answer);
+      }, () => undefined);
     } catch {
       // The next beat tries again.
     }
@@ -83,17 +94,21 @@ export function installHeartbeat({
   };
   const shown = () => {
     if (win.document.visibilityState === 'visible') {
+      visibleSince = win.performance.now();
       beat();
       schedule();
     }
   };
   win.document.addEventListener('visibilitychange', shown);
+  // Report entering and leaving Ro at once. These extra beats must not trigger a reload during the transition.
+  const unsubscribe = subscribeRest?.(() => { beat(false); });
   // The first beat once HA's `hass` has arrived.
   const first = setTimeout(beat, 1500);
   schedule();
   return () => {
     clearTimeout(timer);
     clearTimeout(first);
+    unsubscribe?.();
     win.document.removeEventListener('visibilitychange', shown);
   };
 }

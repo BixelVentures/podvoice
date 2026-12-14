@@ -237,6 +237,9 @@ export class PodViewPanel extends HTMLElement {
       installHeartbeat({
         win,
         seconds: () => numberOption('heartbeat_seconds', 60),
+        subscribeRest: beat => useRest.subscribe((state, before) => {
+          if (state.active !== before.active) beat();
+        }),
         onAnswer: answer => {
           const nav = useNav.getState();
           reloadForStaleBundle({
@@ -252,7 +255,8 @@ export class PodViewPanel extends HTMLElement {
         },
         info: () => {
           const nav = useNav.getState();
-          return {bundle: runningBundleId() || 'dev', room: nav.room ?? nav.routeRoom, screen: currentScreen(nav)};
+          return {bundle: runningBundleId() || 'dev', room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
+            rest: useRest.getState().active};
         },
       }),
     );

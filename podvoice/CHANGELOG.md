@@ -1,3 +1,7 @@
+## 2.1.129
+
+- PodView venter på bekræftet afspilning og fastholder den valgte lydstyrke under opkobling. Ro-nat følger den valgte lysstyrke. Mindre rettelser til timere, lys, svar, opskrifter og forbindelse. Integrationen er PodVoice 0.1.113.
+
 ## 2.1.128
 
 - Find musik: søgefeltet søger nu af sig selv. Skriv mindst to bogstaver og hold en kort pause, så kommer resultaterne uden tryk på »Søg«. Skriver du videre, bliver de viste rækker stående, til det nye svar er der. Enter og »Søg« søger stadig med det samme, og sletter du teksten, kommer hylderne tilbage.

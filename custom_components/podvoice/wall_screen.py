@@ -11,12 +11,13 @@ such device is the old rule used (the device in kiosk mode first, then by name).
 kiosk mode, it also remembers that device as the wall Natskærm dims.
 
 The one rule (owner, 6 Dec 2026): by day nothing is sent; the iPad keeps its own brightness and its own logic. In
-Natskærm's hours the wall is set to the night level and held there: whenever the iPad's kiosk brightness sensor
-reports another level, the night level is sent again (with ``notify.mobile_app_<device>`` / ``kiosk_set_brightness``),
-at most once per ``HOLD_GAP``. Only to a wall whose panel is on screen and settled (a recent heartbeat from a page that
-has run ``SETTLED_S``): a level that reached the Companion app while it came back from the home screen froze it, and
-one sent to a closed app arrives as Apple pushes that land all at once. The time listener at ``night_from``, the
-sensor, the 5-minute check and Home Assistant's start all run the same rule.
+Natskærm's hours while Ro is showing (including the photo peek) the wall is set to the night level and held there:
+whenever the iPad's kiosk brightness sensor reports another level, the night level is sent again (with
+``notify.mobile_app_<device>`` / ``kiosk_set_brightness``), at most once per ``HOLD_GAP`` during a hold. Only to a
+wall whose panel is on screen and settled (a recent heartbeat from a page that has run ``SETTLED_S``): a level that
+reached the Companion app while it came back from the home screen froze it, and one sent to a closed app arrives as
+Apple pushes that land all at once. The time listener at ``night_from``, the sensor, the settled panel heartbeat,
+the 5-minute check and Home Assistant's start all run the same rule.
 """
 
 from __future__ import annotations
@@ -50,9 +51,8 @@ STORE_KEY = "podvoice.wall_screen"
 NIGHT_BRIGHTNESS = 10
 NIGHT_FROM, NIGHT_UNTIL = "21:00", "07:00"
 CHECK = timedelta(minutes=5)
-# The night level is sent again at most this often, and a reading this close counts as held.
+# Limit repeat sends of the same target, never small adjustments to the requested percentage.
 HOLD_GAP = timedelta(minutes=2)
-TOLERANCE = 2
 # The wall counts as live while its panel's heartbeat (every minute while shown) is this young, and settled once its
 # page has run SETTLED_S (heartbeat uptime).
 LIVE = timedelta(seconds=150)
@@ -186,6 +186,11 @@ class WallScreen:
         self.wall: dict | None = None
         # The last night level sent: {"level", "at" (ISO time)}.
         self.sent: dict | None = None
+        # None until a panel reports Ro. Never persist view/liveness across HA restarts.
+        self._in_ro: bool | None = None
+        self._settled_at: datetime | None = None
+        self._apply_on_entry = False
+        self._held_on_exit = False
         self._saved: dict | None = None
         self._lock = asyncio.Lock()
         self._listeners: list[Callable[[], None]] = []
@@ -242,7 +247,11 @@ class WallScreen:
                 await self.hass.services.async_call(
                     "notify",
                     notify,
-                    {"message": "kiosk_set_brightness", "data": {"level": level}},
+                    # Companion iOS KioskPushCommand.level treats 0..1 as fractions (1 = full).
+                    {
+                        "message": "kiosk_set_brightness",
+                        "data": {"level": 0.01 if level == 1 else level},
+                    },
                     blocking=True,
                 )
         except Exception as err:  # Never raise out of the rule; the next check tries again.
@@ -250,9 +259,38 @@ class WallScreen:
             return False
         return True
 
+    @callback
+    def panel_activity(self, user_id: str, rest: bool, uptime_s: int, visible_s: int) -> bool:
+        """Record only the selected kiosk user's view. True asks for a check, never a direct send."""
+        if self._in_ro is None:
+            # From now on an unrelated panel's global health cannot stand in for this wall.
+            self._in_ro = False
+        if not self.wall:
+            return False
+        try:
+            devices = devices_of_user(self.hass, user_id)
+        except Exception:
+            _LOGGER.debug("PodView heartbeat device lookup failed", exc_info=True)
+            return False
+        if not devices or devices[0]["slug"] != self.wall["slug"]:
+            return False
+        settled = min(uptime_s, visible_s) >= SETTLED_S
+        if self._in_ro and not rest:
+            self._held_on_exit = self.sent is not None and self._reading() == self.sent["level"]
+        # The last reading may still be from before the wall was opened. Apply once on
+        # entry, still respecting the repeat guard and the foreground settling time.
+        if rest and (not self._in_ro or not settled or not self.wall_live()):
+            self._apply_on_entry = True
+        self._in_ro = rest
+        self._settled_at = dt_util.utcnow() if settled else None
+        return rest and settled and self.night()
+
     def wall_live(self) -> bool:
         """Whether the wall's panel is on screen and settled: its heartbeat is recent and its page has run SETTLED_S
         (a page that just loaded, often the app coming back from the home screen, is left alone)."""
+        if self._in_ro is not None:
+            return self._settled_at is not None and dt_util.utcnow() - self._settled_at < LIVE
+        # Older panels have no Ro field. Keep their clock-based policy.
         health = self.hass.data.get(HEALTH_KEY)
         last = getattr(health, "last_heartbeat", None)
         uptime = getattr(health, "uptime_s", None)
@@ -269,7 +307,7 @@ class WallScreen:
         state = self.hass.states.get(self.wall["brightness"])
         try:
             value = round(float(state.state)) if state else None
-        except ValueError:
+        except (ValueError, OverflowError, TypeError):
             return None
         return value if value is not None and 0 <= value <= 100 else None
 
@@ -278,15 +316,22 @@ class WallScreen:
         return self.auto_dim and is_night(self._now(), self.night_from, self.night_until)
 
     def wanted(self) -> int | None:
-        """The level the wall is held at now: the night level at night, nothing by day."""
-        return self.night_brightness if self.night() else None
+        """Only Ro at night. In the active panel leave brightness to iPadOS."""
+        return self.night_brightness if self.night() and self._in_ro is not False else None
 
     def _need(self, level: int, now: datetime) -> bool:
-        reading = self._reading()
-        if reading is not None and abs(reading - level) <= TOLERANCE:
-            return False
         sent = self.sent
-        if sent is None or sent["level"] != level:
+        # A reversal may still match the old sensor value while a different level is in flight.
+        if sent is not None and sent["level"] != level:
+            return True
+        reading = self._reading()
+        if self._apply_on_entry and self._held_on_exit and reading is not None and reading != level:
+            # iPadOS changed a previously confirmed level while in Hjem. This is a new hold,
+            # not a retry of an unanswered command.
+            return True
+        if not self._apply_on_entry and reading == level:
+            return False
+        if sent is None:
             return True
         return now - (_when(sent["at"]) or now) >= HOLD_GAP
 
@@ -297,7 +342,11 @@ class WallScreen:
             level = self.wanted()
             if level is not None and self.kiosk() and self.wall_live():
                 now = self._now()
-                if self._need(level, now) and await self._send(level):
+                target = self.wall
+                needed = self._need(level, now)
+                self._apply_on_entry = False
+                self._held_on_exit = False
+                if needed and await self._send(level) and target == self.wall:
                     self.sent = {"level": level, "at": now.isoformat()}
             await self._async_save()
 
@@ -397,6 +446,9 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         elif screen.wall is None and device is not None and _kiosk_on(hass, device):
             screen.wall = device
         if screen.wall != chosen:
+            if not chosen or chosen["slug"] != screen.wall["slug"]:
+                screen.sent = None
+                screen._settled_at = None
             screen.watch()
         await screen.async_update(dict(call.data))
         return screen.answer(device)

@@ -225,6 +225,8 @@ function stateNotice(state: string, failed: boolean): ReactNode {
 
 export interface AnswerCardProps {
   answer: Answer;
+  /** Svar owns ticks across conversation changes. A standalone card keeps its own. */
+  checklist?: {checked: ReadonlySet<string> | undefined; save: (next: ReadonlySet<string>) => void};
   /** The later answers of the same session, newest first. */
   followUps?: readonly Answer[];
   connected: boolean;
@@ -240,15 +242,16 @@ export interface AnswerCardProps {
   className?: string;
 }
 
-export function AnswerCard({answer, followUps = [], connected, failed = false, onOpen, note, enter = false, className}:
-  AnswerCardProps) {
+export function AnswerCard({answer, checklist, followUps = [], connected, failed = false, onOpen, note, enter = false,
+  className}: AnswerCardProps) {
   const admitted = admit(answer);
   const historical = answer.historical === true;
   const state = historical ? 'ready' : connected ? (answer.readStatus ?? answer.status ?? 'ready') : 'offline';
   const [sources, setSources] = useState(false);
   const [step, setStep] = useState(0);
-  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(
+  const [localChecks, setLocalChecks] = useState<ReadonlySet<string>>(() => new Set(
     (admitted?.typed ? admitted.content.items ?? [] : []).filter(item => item.checked).map(item => item.id)));
+  const checked = checklist?.checked ?? localChecks;
   const tone = svarTone(answer);
   const {title, question} = svarTitle(answer);
   const steps = admitted?.typed && answer.kind === 'steps' ? admitted.content.steps ?? [] : [];
@@ -286,12 +289,11 @@ export function AnswerCard({answer, followUps = [], connected, failed = false, o
         <p className="text-[17px] leading-6 text-pv-ink-2" role="status">Visningen kunne ikke læses.</p>
       ) : admitted.typed ? (
         <TypedBody family={answer.kind} content={admitted.content} step={step} checked={checked} onCheck={id => {
-          setChecked(previous => {
-            const next = new Set(previous);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-          });
+          const next = new Set(checked);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          if (checklist) checklist.save(next);
+          else setLocalChecks(next);
         }} />
       ) : (
         <VisualBody family={answer.kind} content={admitted.content} answer={answer} compact={follow.length > 0} />

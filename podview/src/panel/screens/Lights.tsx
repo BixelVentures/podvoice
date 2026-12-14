@@ -38,6 +38,13 @@ export const useLightSession = create<LightSession>(() => ({selected: null, rest
 const STATUS: Record<RoomLights['state'], string> = {
   taendt: 'Tændt', slukket: 'Slukket', ukendt: 'Status ukendt', tom: 'Ingen lamper',
 };
+const pastPower = (on: boolean) => on ? 'Var tændt' : 'Var slukket';
+
+function roomStatus(state: RoomLights['state'], stale: boolean) {
+  if (stale && (state === 'taendt' || state === 'slukket')) return pastPower(state === 'taendt');
+  return STATUS[state];
+}
+
 const percent = (value: number) => `${String(value)} %`;
 
 /** Every room with lights, as the page and Hjem's widget read them (this screen's room first). Hjem asks for the
@@ -81,8 +88,9 @@ function useRoomNotice(model: RoomLights): ShownNotice | null {
 function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
   // A lamp HA does not know is locked; without a link the last known lamp stays usable (a tap says »Ikke sendt«).
   const locked = !lamp.known;
+  const status = stale && lamp.known ? pastPower(lamp.on) : lamp.status;
   return (
-    <DeviceRow tone="lys" name={lamp.name} status={lamp.status} dot={lamp.dot} data-lamp-id={lamp.entityId}
+    <DeviceRow tone="lys" name={lamp.name} status={status} dot={lamp.dot} data-lamp-id={lamp.entityId}
       power={{
         'aria-label': `${lamp.on ? 'Sluk' : 'Tænd'} ${lamp.name}`,
         isSelected: lamp.on,
@@ -117,9 +125,9 @@ function RoomPanel({model, stale, fresh}: {model: RoomLights; stale: boolean; fr
     if (shown) setOpen(false);
   }
   const notice = useRoomNotice(model);
-  const status = model.state === 'ukendt' ? 'Status ukendt'
-    : model.lampsKnown && model.resolved ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper tændt`
-      : STATUS[model.state];
+  const status = model.lampsKnown && model.resolved
+    ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper ${stale ? 'var tændt' : 'tændt'}`
+    : roomStatus(model.state, stale);
   // Canvas Lys-Ukendt: without a state HA knows the scenes and the level wait (dimmed, »—«). Without a link the last
   // known state stays shown, dimmed, with its age (K-Fresh, over 30 min); the switches stay pressable so a tap can
   // say it was not sent (a lamp HA itself does not know is locked).
@@ -228,7 +236,7 @@ export function LightsScreen() {
           {models.map(model => (
             <ToggleCard key={model.id} tone="lys" data-room-id={model.id}
               tag={model.own ? 'Denne skærms rum' : 'Rum'} name={model.name}
-              status={STATUS[model.state]} on={model.on}
+              status={roomStatus(model.state, stale)} on={model.on}
               isSelected={model.id === selected.id}
               onSelect={() => {
                 useLightSession.setState({selected: model.id});

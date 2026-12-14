@@ -13,7 +13,8 @@
 import {newLogLines, soundAllowed} from './green-check-lib.mjs';
 import {
   MAX_VOLUME, START_VOLUME, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState,
-  roomSounding, scenarioDetail, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+  roomSounding, scenarioDetail, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
+  volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const STORIES = 'lyd §5';
@@ -62,7 +63,7 @@ function podconnectApi(base, supervisor, slug) {
   };
   return {
     rooms: async () => (await read('/api/rooms')).rooms || [],
-    devices: async () => (await read('/api/state')).devices || [],
+    state: () => read('/api/state'),
     aliases: () => read('/api/room-switch?idle_only=1'),
     // The engine's alias moves to the room without ever starting playback (idle_only, as Control's move does).
     switchIdle: (roomId, binding) => call('POST', '/api/room-switch', {
@@ -148,14 +149,22 @@ export async function runScenarios(env) {
 
   // ---------- Evidence ----------
   const kitchenRow = async () => (await pc.rooms()).find(row => row.id === kitchen.id) || null;
+  const playbackSample = async () => {
+    const row = await kitchenRow().catch(() => null);
+    const state = row?.source === 'spotify' ? await pc.state().catch(() => null) : null;
+    return {at: Date.now(), row, state};
+  };
+  const volumes = (samples, wish) => volumeHeld(samples.map(({row}) => row?.volume ?? -1), wish,
+    samples.map(sample => spotifyOutput(sample) ? sample.state.volume : -1));
   // Sound in Køkkenalrum within `limit` ms of `since` (samples continue a little longer to see the position move).
-  const sound = async (limit, since = Date.now(), accept = () => true) => {
+  const sound = async (limit, since = Date.now(), accept = row => row.source === 'spotify') => {
     const samples = [];
     while (Date.now() - since < limit + 3000) {
-      const row = await kitchenRow().catch(() => null);
-      samples.push({at: Date.now(), row: row && accept(row) ? row : null});
+      const sample = await playbackSample();
+      samples.push(sample.row && accept(sample.row) ? sample : {at: sample.at, row: null});
       const evidence = soundEvidence(samples, {since});
-      if (evidence.ok) return {...evidence, inTime: evidence.ms <= limit};
+      if (evidence.ok) return {...evidence, inTime: evidence.ms <= limit,
+        samples: samples.filter(sample => sample.at >= since + evidence.ms)};
       await wait(400);
     }
     return {ok: false, inTime: false, ms: null, row: samples.at(-1)?.row ?? null};
@@ -255,7 +264,7 @@ export async function runScenarios(env) {
     let proof = null;
     for (let n = 0; n < 3; n++) {
       await wait(1000);
-      const [now, devices, aliases] = await Promise.all([pc.rooms(), pc.devices(), pc.aliases()]);
+      const [now, {devices}, aliases] = await Promise.all([pc.rooms(), pc.state(), pc.aliases()]);
       proof = silentProof({rows: now, devices, binding: aliases.binding, targetId: roomId});
       if (!proof.safe) {
         await emergencyPause([kitchenEntity, ...otherEntities]);
@@ -271,16 +280,16 @@ export async function runScenarios(env) {
 
     await scenario('G1 play', async () => {
       const since = await tapFind(0);
-      const evidence = await sound(3000, since);
-      const ui = await panel.frame().waitForFunction(
+      // Observe the UI concurrently: waiting for the advancing track first would distort the UI deadline.
+      const uiPlaying = panel.frame().waitForFunction(
         () => document.querySelector('aside[aria-label="Rummets musik"] article')
           ?.getAttribute('data-player-state') === 'playing', null, {timeout: 4000},
       ).then(() => Date.now() - since, () => null);
-      const volume = evidence.row?.volume ?? -1;
+      const [evidence, ui] = await Promise.all([sound(3000, since), uiPlaying]);
       return {
         problems: [
           ...soundProblems(evidence, 3000),
-          ...(volume >= 0 && Math.abs(volume - START_VOLUME * 100) > 1 ? [`lydstyrken er ${volume} %, ikke 8 %`] : []),
+          ...(evidence.ok ? volumes(evidence.samples, START_VOLUME * 100) : []),
           ...(ui != null && ui <= 2000 ? [] : [`PodView viste ikke playing inden 2 s (${ms(ui)})`]),
         ],
         notes: [evidenceLine(evidence, 3000), `PodView ${ms(ui)}`],
@@ -328,7 +337,7 @@ export async function runScenarios(env) {
       const samples = [];
       const sampleFor = async seconds => {
         for (let n = 0; n < seconds * 2; n++) {
-          samples.push((await kitchenRow())?.volume ?? -1);
+          samples.push(await playbackSample());
           await wait(500);
         }
       };
@@ -338,7 +347,7 @@ export async function runScenarios(env) {
       const state = await ha.state(kitchenEntity);
       const haLevel = Math.round((state.attributes?.volume_level ?? -1) * 100);
       return {
-        problems: [...volumeHeld(samples, 6), ...(Math.abs(haLevel - 6) > 1 ? [`HA viser ${haLevel} %`] : [])],
+        problems: [...volumes(samples, 6), ...(Math.abs(haLevel - 6) > 1 ? [`HA viser ${haLevel} %`] : [])],
         notes: [`${samples.length} prøver, radio-skiftet dækkes af G6`],
       };
     });
@@ -351,7 +360,7 @@ export async function runScenarios(env) {
         ha.service('media_player', service, {entity_id: kitchenEntity})));
       const outcomes = await Promise.allSettled(sent);
       const refused = outcomes.filter(o => o.status === 'rejected').length;
-      const evidence = await sound(6000, Date.now(), row => row.track?.uri !== before);
+      const evidence = await sound(6000, Date.now(), row => row.source === 'spotify' && row.track?.uri !== before);
       const haNow = await haPlaying(true);
       return {
         problems: [
@@ -374,7 +383,7 @@ export async function runScenarios(env) {
       await quiet();
       const since = Date.now();
       await pick.tap();
-      const evidence = await sound(3000, since, row => row.track?.uri !== before);
+      const evidence = await sound(3000, since, row => row.source === 'spotify' && row.track?.uri !== before);
       const title = evidence.row?.track?.title || '';
       await rows.first().waitFor({state: 'visible', timeout: 15000}).catch(() => {});
       const after = await rows.count();
@@ -541,7 +550,7 @@ export async function runScenarios(env) {
       if (row && roomSounding(row)) {
         const evidence = await sound(4000);
         outcome = `spiller igen (${evidenceLine(evidence, 4000)})`;
-        if (!evidence.ok) problems.push('rummet siger playing, men positionen står stille');
+        if (!evidence.ok) problems.push('rummet siger playing uden bekræftet output og fremdrift');
       } else {
         outcome = `ærligt stoppet (${row?.state ?? 'ukendt'})`;
         if (haState === 'playing') problems.push('HA viser playing, mens Speakers er stille');

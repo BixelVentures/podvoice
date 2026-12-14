@@ -51,6 +51,23 @@ describe('Kit-Kontroller', () => {
     expect(screen.getByText('—')).toBeTruthy();
   });
 
+  it.each([false, true])('Kit slider: the white knob contrasts with the white card (compact %s)', compact => {
+    const {container} = render(<Slider variant="kit" tone="lys" compact={compact} label="Lysstyrke"
+      value={50} format={String} onCommit={vi.fn()} />);
+    const knob = container.querySelector('[aria-hidden="true"].bg-pv-surface');
+    expect(knob?.classList.contains('inset-ring-2')).toBe(true);
+    expect(knob?.classList.contains('inset-ring-pv-ink-3')).toBe(true);
+  });
+
+  it('SwitchKey: an available off track contrasts with the white knob and differs from an unavailable one', () => {
+    const props = {'aria-label': 'Tænd Pendler', isSelected: false, onChange: vi.fn()};
+    const {container, rerender} = render(<SwitchKey {...props} />);
+    const track = () => container.querySelector('i.bg-pv-surface')?.parentElement?.classList;
+    expect(track()?.contains('bg-pv-ink-3')).toBe(true);
+    rerender(<SwitchKey {...props} isDisabled />);
+    expect(track()?.contains('bg-pv-ink/16')).toBe(true);
+  });
+
   it('IconKey and SwitchKey name themselves; a drag’s release is no press', async () => {
     const user = userEvent.setup();
     const press = vi.fn();

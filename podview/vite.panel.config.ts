@@ -101,6 +101,11 @@ export default defineConfig({
     // Lib mode keeps an ES module's whitespace by default; the panel is an app, not a library. The screens in their
     // own chunks (src/panel/screen-chunks.ts) and the kit gallery load when they are first built; everything the page
     // needs at its start is one chunk next to the entry, so a wall's cold start fetches two files, not a dozen.
-    rolldownOptions: {output: {minify: true, codeSplitting: {groups: [{name: 'podview-start', test: startModule}]}}},
+    // The browser runs the final bundle directly. Keep licenses, omit bundler annotations such as @__PURE__.
+    rolldownOptions: {output: {
+      minify: true,
+      comments: {annotation: false},
+      codeSplitting: {groups: [{name: 'podview-start', test: startModule}]},
+    }},
   },
 });

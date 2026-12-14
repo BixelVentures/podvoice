@@ -455,6 +455,36 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       expect(key().getAttribute('aria-label')).toBe('Se tidligere svar');
     });
 
+  it('keeps local ticks when returning to the same checklist and forgets them when the answer leaves', async () => {
+    const user = userEvent.setup();
+    mount();
+    addonAnswers.forms = true;
+    rereadOnWake();
+    openSvar();
+    const view = within(svar());
+    const checklist = () => view.findByRole('button', {name: /^Klar til at lave et kort/});
+    const row = (name: string) => view.getByRole('button', {name});
+    await user.click(await checklist());
+    await user.click(row('Papir'));
+    await user.click(row('Lim'));
+    await user.click(view.getByRole('button', {name: /^Fold et papirfly/}));
+    expect(view.queryByRole('button', {name: 'Papir'})).toBeNull();
+    await user.click(await checklist());
+    expect(row('Papir').getAttribute('aria-pressed')).toBe('false');
+    expect(row('Lim').getAttribute('aria-pressed')).toBe('true');
+
+    addonAnswers.forms = false;
+    pushAnswers();
+    await waitFor(() => {
+      expect(answerRows()).toHaveLength(2);
+    });
+    addonAnswers.forms = true;
+    pushAnswers();
+    await user.click(await checklist());
+    expect(row('Papir').getAttribute('aria-pressed')).toBe('true');
+    expect(row('Lim').getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('every answer form opens on its own card with its own media', async () => {
     const user = userEvent.setup();
     mount();

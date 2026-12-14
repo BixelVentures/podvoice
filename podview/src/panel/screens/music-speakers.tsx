@@ -70,19 +70,20 @@ export function useNotReady(): ReadonlySet<string> {
   return new Set(targets.flatMap(row => (row.entity_id && !row.available ? [row.entity_id] : [])));
 }
 
-// A start that failed, where it was tapped (a Find musik shelf, the activity results, the idle player): the kit's
-// error notice »Kunne ikke starte på <speaker>« (or »Ikke sendt« without a link), until the next tap.
-export function useStartFailure(source?: string): string {
+// The same notice in the player and at the source of the tap. A missing answer is not a refusal.
+export function useStartFailure(source?: string) {
   const failed = useSpeakers(state => state.failed);
-  if (!failed || (source !== undefined && failed.source !== source)) return '';
-  if (!failed.sent) return NOT_SENT_TEXT;
-  return [`Kunne ikke starte på ${failed.name}`, failed.reason].filter(Boolean).join(' · ');
+  if (!failed || (source !== undefined && failed.source !== source)) return null;
+  if (failed.outcome === 'unknown') return {level: 'handling' as const, title: 'Afspilning ikke bekræftet'};
+  const title = failed.outcome === 'not_sent' ? NOT_SENT_TEXT
+    : [`Kunne ikke starte på ${failed.name}`, failed.reason].filter(Boolean).join(' · ');
+  return {level: 'fejl' as const, title};
 }
 
 export function StartFailed({source, className}: {source?: string; className?: string}) {
-  const text = useStartFailure(source);
-  if (!text) return null;
-  return <KitNotice compact level="fejl" title={text} className={cx('self-start', className)} />;
+  const notice = useStartFailure(source);
+  if (!notice) return null;
+  return <KitNotice compact {...notice} className={cx('self-start', className)} />;
 }
 
 // What a choice needs to know about the full player's speaker right now.

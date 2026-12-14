@@ -62,22 +62,38 @@ export function splitRooms(rows, kitchenName = /Køkkenalrum/i) {
   return {kitchen, targets: [...others].sort((a, b) => order(a.id) - order(b.id))};
 }
 
-// Sound evidence from /api/rooms samples of one room ({at, row}), oldest first. Spotify plays when the HomePod is the
-// selected output, OwnTone plays and the track position advances (≥ minAdvanceMs between two samples of the same
-// track); radio plays when the room's source is radio and its row says playing. A future `pipe_bytes` field from
-// Speakers (R6) must also be > 0. `ms` is the time from `since` to the first sample that proved sound.
+// /api/state describes the shared Spotify engine. A playing engine alone says nothing about which
+// HomePod receives it. An exact output id is required here, even if a different device has the same name.
+export function spotifyOutput({row, state}) {
+  if (row?.source !== 'spotify' || !row.homepod_id || state?.owntone_up !== true ||
+      state.playing !== true || state.sound_fault || !Array.isArray(state.devices)) return false;
+  const selected = state.devices.filter(device => device.selected === true);
+  return selected.length === 1 && selected[0].id === row.homepod_id;
+}
+
+// Spotify needs continuous agreement between /api/rooms and /api/state while the same track advances.
+// Time starts at the first qualifying sample, never at an earlier, unrouted 'playing'. Radio has its own output.
 export function soundEvidence(samples, {since = samples[0]?.at ?? 0, minAdvanceMs = 1000} = {}) {
   let first = null;
-  for (let i = 0; i < samples.length; i++) {
-    const {at, row} = samples[i];
-    if (!row || row.playing !== true || row.state !== 'playing') continue;
-    if (typeof row.pipe_bytes === 'number' && row.pipe_bytes <= 0) continue;
+  for (const sample of samples) {
+    const {at, row} = sample;
+    if (!row || row.playing !== true || row.state !== 'playing' ||
+        (typeof row.pipe_bytes === 'number' && row.pipe_bytes <= 0)) {
+      first = null;
+      continue;
+    }
     if (row.source === 'radio') return {ok: true, ms: at - since, source: 'radio', advancedMs: null, row};
-    first ??= samples[i];
-    const uri = row.track?.uri;
-    const advanced = (row.track?.position_ms ?? 0) - (first.row.track?.position_ms ?? 0);
-    if (first.row.track?.uri !== uri) first = samples[i];
-    else if (advanced >= minAdvanceMs)
+    if (!spotifyOutput(sample) || !row.track?.uri || !Number.isFinite(row.track.position_ms) ||
+        row.track.position_ms < 0) {
+      first = null;
+      continue;
+    }
+    if (!first || first.row.track.uri !== row.track.uri || first.row.homepod_id !== row.homepod_id) {
+      first = sample;
+      continue;
+    }
+    const advanced = row.track.position_ms - first.row.track.position_ms;
+    if (advanced >= minAdvanceMs)
       return {ok: true, ms: first.at - since, source: 'spotify', advancedMs: advanced, row: first.row};
   }
   return {ok: false, ms: null, source: null, advancedMs: null, row: null};
@@ -143,12 +159,21 @@ export function silentProof({rows, devices, binding, targetId}) {
 }
 
 // Volume samples (0..100) over G11: the last wish must hold within ±1 and no step may jump more than 2 points.
-export function volumeHeld(samples, wish) {
+// Compare the room and the routed level separately. The safety limit of 10 is not a successful volume wish.
+export function volumeHeld(samples, wish, routed) {
+  const problems = levelProblems(samples, wish);
+  if (routed) problems.push(...levelProblems(routed, wish).map(problem => 'Output: ' + problem));
+  return problems;
+}
+
+function levelProblems(samples, wish) {
   const problems = [];
   const known = samples.filter(value => typeof value === 'number' && value >= 0);
-  const off = known.filter(value => Math.abs(value - wish) > 1);
+  const stuckAtLimit = wish !== MAX_VOLUME * 100 && known.every(value => value === MAX_VOLUME * 100);
+  const off = known.filter(value => stuckAtLimit || Math.abs(value - wish) > 1);
   if (!known.length) problems.push('lydstyrken kunne ikke læses');
   else if (off.length) problems.push(`lydstyrken var ${[...new Set(off)].join('/')} % i stedet for ${wish} %`);
+  if (known.length && known.length !== samples.length) problems.push('ufuldstændige målinger af lydstyrken');
   for (let i = 1; i < known.length; i++)
     if (Math.abs(known[i] - known[i - 1]) > 2) {
       problems.push(`spring fra ${known[i - 1]} % til ${known[i]} %`);

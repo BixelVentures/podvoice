@@ -80,7 +80,8 @@ describe('Timer alarm on the panel', () => {
     mount();
     const alarm = await screen.findByRole('alertdialog', {name: 'Tiden er gået'});
     expect(alarm.id).toBe('timer-alert');
-    expect(alarm.querySelector('#timer-alert-kicker')?.textContent).toBe('Timer');
+    expect(alarm.querySelector('#timer-alert-kicker')?.textContent).toBe('Pasta');
+    expect(alarm.getAttribute('aria-describedby')?.split(' ')).toContain('timer-alert-kicker');
     expect(within(alarm).getByText('0:00')).toBeTruthy();
     // Focus goes to »Stop alarm« (the old wall's word while it rings); the page under the alarm is never made inert.
     const stop = screen.getByRole('button', {name: /^Stop alarm$/});
@@ -93,6 +94,19 @@ describe('Timer alarm on the panel', () => {
     // The alarm comes from the integration's timer bridge; no add-on service is involved in it.
     // Pushed over podvoice/timer_subscribe (read once with podvoice/timer_read), never polled as a service.
     expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+  });
+
+  it('two finished timers: the name follows the id that Stop will acknowledge', async () => {
+    const user = userEvent.setup();
+    finished.push({id: 'done-2', name: 'Brød', alert_state: 'ringing', physical_stopped: false});
+    mount();
+    const first = await screen.findByRole('alertdialog');
+    expect(within(first).getByText('Pasta')).toBeTruthy();
+    await user.click(within(first).getByRole('button', {name: 'Stop alarm'}));
+    await waitFor(() => {
+      expect(within(screen.getByRole('alertdialog')).getByText('Brød')).toBeTruthy();
+    });
+    expect(acknowledged.map(row => row.timer_id)).toEqual(['done-1']);
   });
 
   it('one Stop sends one acknowledge_finished and the next read removes the alarm', async () => {
@@ -195,6 +209,8 @@ describe('Timer alarm on the panel', () => {
     expect(alarmRinging(base)).toBe(true);
     expect(alarmRinging({...base, physicalDrained: true})).toBe(false);
     expect(alarmKicker(base)).toBe('Timer');
+    expect(alarmKicker({...base, name: '  '})).toBe('Timer');
+    expect(alarmKicker({...base, name: 'Pasta', duration: 600})).toBe('Pasta · 10 min');
     expect(alarmKicker({...base, duration: 600})).toBe('Timer · 10 min');
     expect(alarmKicker({...base, duration: 600, alerted: true}, new Date(2026, 10, 9, 14, 39).getTime()))
       .toBe('Timer · 10 min · ringede 14.39');

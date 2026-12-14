@@ -200,10 +200,30 @@ function BuildingCard({enter}: {enter: boolean}) {
   return <SvarCard icon="answer" kind="Svarer…" time={since} title="" building enter={enter} />;
 }
 
+// A conversation change unmounts its cards. Keep ticks by receipt only while Svar still has that answer in this room.
+function useChecklists(room: string | null, answers: readonly Answer[]) {
+  const [ticks, setTicks] = useState(() => new Map<string, ReadonlySet<string>>());
+  const [lastRoom, setLastRoom] = useState(room);
+  if (lastRoom !== room) {
+    setLastRoom(room);
+    setTicks(new Map());
+  } else if (ticks.size) {
+    const kept = [...ticks].filter(([id]) => answers.some(answer => answer.id === id && answer.kind === 'checklist'));
+    if (kept.length !== ticks.size) setTicks(new Map(kept));
+  }
+  return (id: string) => ({
+    checked: ticks.get(id),
+    save: (next: ReadonlySet<string>) => {
+      setTicks(previous => new Map(previous).set(id, next));
+    },
+  });
+}
+
 // One voice session (owner, 27 Nov: several visual answers in the same session; 30 Nov: each as tall as its content,
 // clearly apart): its cards in the answer column, the newest on top, each keeping its own visual. The column scrolls
 // when they outgrow it; an answer that joins the session while it is open glides it back to its top, where it enters.
-function Session({thread, enter, connected, failed, note, onOpen}: {thread: SvarThread; enter: boolean;
+function Session({thread, enter, connected, failed, note, onOpen, checklist}: {
+  thread: SvarThread; enter: boolean; checklist: ReturnType<typeof useChecklists>;
   connected: boolean; failed: boolean; note: AnswerCardProps['note']; onOpen: AnswerCardProps['onOpen']}) {
   const reduced = useReducedMotion() ?? false;
   const stack = useRef<HTMLElement | null>(null);
@@ -218,6 +238,7 @@ function Session({thread, enter, connected, failed, note, onOpen}: {thread: Svar
     <SvarStack count={answers.length} label={label} stackRef={stack}>
       {answers.map((answer, index) => (
         <AnswerCard key={answer.id} {...own} answer={answer}
+          {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
           enter={index === 0 && enter} failed={index === 0 && failed} note={index === 0 ? note : null} />
       ))}
     </SvarStack>
@@ -229,6 +250,7 @@ export function AnswersScreen() {
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const push = useNav(state => state.push);
   const threads = useMemo(() => svarThreads(answers), [answers]);
+  const checklist = useChecklists(room, answers);
   const [chosen, setChosen] = useState<string | null>(null);
   // An answer the wall opened Svar for (svar-present.tsx) is the card, whatever was chosen before.
   const presented = useSvarPresented(state => state.shown?.at ?? null);
@@ -278,7 +300,7 @@ export function AnswersScreen() {
       ) : waiting ? (
         <BuildingCard enter={changed} />
       ) : thread ? (
-        <Session key={thread.id} thread={thread} enter={changed} connected={link.connected}
+        <Session key={thread.id} thread={thread} enter={changed} connected={link.connected} checklist={checklist}
           failed={phase === 'error' && thread.id === threads[0]?.id}
           note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           onOpen={screen => {

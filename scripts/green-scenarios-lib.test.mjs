@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The audio scenarios' own rules (scripts/green-scenarios-lib.mjs): flags, the house rules, sound evidence from
-// /api/rooms, the log findings and the silent proof for the children's rooms.
+// /api/rooms and /api/state, the log findings and the silent proof for the children's rooms.
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -59,29 +59,54 @@ test('the kitchen is found by name and the silent rooms are visited r7, then r6'
   assert.equal(splitRooms([row(FRIDA)]).kitchen, null);
 });
 
+const output = {owntone_up: true, playing: true, devices: [{id: 'hp0', selected: true}], volume: 8};
+const sample = (at, state = output) => ({at, row: spotify(at), state});
+
 test('sound evidence needs playing output and an advancing position, and reports the time to sound', () => {
   const since = 1000;
   const samples = [
     {at: 1400, row: row(KITCHEN, {state: 'connecting', source: 'spotify'})},
-    {at: 2000, row: spotify(5000)},
-    {at: 2600, row: spotify(5300)},
-    {at: 3200, row: spotify(6200)},
+    {at: 2000, state: output, row: spotify(5000)},
+    {at: 2600, state: output, row: spotify(5300)},
+    {at: 3200, state: output, row: spotify(6200)},
   ];
   const evidence = soundEvidence(samples, {since});
   assert.equal(evidence.ok, true);
   assert.equal(evidence.ms, 1000, 'from the tap to the first playing sample');
   assert.equal(evidence.advancedMs, 1200);
   assert.equal(soundEvidence(samples.slice(0, 3), {since}).ok, false, '300 ms is not proof of sound');
-  const stuck = [{at: 2000, row: spotify(5000)}, {at: 4000, row: spotify(5000)}];
+  const stuck = [{at: 2000, state: output, row: spotify(5000)}, {at: 4000, state: output, row: spotify(5000)}];
   assert.equal(soundEvidence(stuck, {since}).ok, false, 'playing without progress is the silent-starve case');
-  const newTrack = [{at: 2000, row: spotify(90000)},
-    {at: 2500, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 0}})},
-    {at: 4000, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 1500}})}];
+  const newTrack = [{at: 2000, state: output, row: spotify(90000)},
+    {at: 2500, state: output, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 0}})},
+    {at: 4000, state: output, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 1500}})}];
   assert.equal(soundEvidence(newTrack, {since}).ms, 1500, 'a track change restarts the measurement');
   const radio = [{at: 1800, row: row(KITCHEN, {playing: true, state: 'playing', source: 'radio'})}];
   assert.deepEqual([soundEvidence(radio, {since}).ok, soundEvidence(radio, {since}).source], [true, 'radio']);
-  const noBytes = [{at: 2000, row: spotify(0, {pipe_bytes: 0})}, {at: 4000, row: spotify(3000, {pipe_bytes: 0})}];
+  const noBytes = [{at: 2000, state: output, row: spotify(0, {pipe_bytes: 0})},
+    {at: 4000, state: output, row: spotify(3000, {pipe_bytes: 0})}];
   assert.equal(soundEvidence(noBytes, {since}).ok, false, 'Speakers\' pipe bytes, once exposed, must flow');
+});
+
+test('Spotify progress before selection, across a lost route or with a reported sound fault is not evidence', () => {
+  const wrong = {...output, devices: [{id: 'hp7', name: KITCHEN.homepod_name, selected: true}]};
+  for (const state of [null, wrong, {...output, devices: []}, {...output, playing: false},
+    {...output, devices: [...output.devices, ...wrong.devices]}, {...output, sound_fault: 'output_silent'}]) {
+    assert.equal(soundEvidence([sample(100, state), sample(1300, state)]).ok, false);
+    assert.equal(soundEvidence([sample(100), sample(500, state), sample(1300)]).ok, false);
+  }
+  const routeLate = [sample(100, wrong), sample(3500), sample(4700)];
+  assert.equal(soundEvidence(routeLate, {since: 0}).ms, 3500);
+});
+
+test('G11 rejects a routed volume stuck at 10 even when room readings say 6', () => {
+  assert.deepEqual(volumeHeld([6, 6], 6, [6, 6]), []);
+  assert.match(volumeHeld([6, 6], 6, [10, 10]).join(' '), /10 % i stedet for 6 %/);
+  assert.match(volumeHeld([10, 10], 9).join(' '), /10 % i stedet for 9 %/);
+  assert.notDeepEqual(volumeHeld([6, 6], 6, [-1, -1]), []);
+  assert.notDeepEqual(volumeHeld([8, 8], 8, [8, 10]), []);
+  assert.deepEqual(volumeHeld([9, 10, 9], 9, [9, 9, 9]), []);
+  assert.deepEqual(volumeHeld([10, 10], 10, [10, 10]), []);
 });
 
 test('the log findings: a 409 storm, a starve, a webapi context and the reload are read from Speakers\' lines', () => {

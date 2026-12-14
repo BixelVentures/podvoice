@@ -20,7 +20,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
   useReducedMotion} from 'motion/react';
 import type {AnimationPlaybackControls} from 'motion/react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
@@ -603,7 +603,12 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
 // can never lock the panel: while it is mounted and present every touch reaches it (a tap only brings the hint
 // forward; a half-dragged Ro springs back over Hjem or leaves), and from the moment it starts to leave it takes no
 // taps at all (pointer-events none, inert), whether or not its move ever finishes.
-function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId) => void}) {
+interface Background {
+  background: RefObject<HTMLDivElement | null>;
+}
+
+function Rested({background, onWake, onOpen}: Background & {
+  onWake: () => void; onOpen: (screen: ScreenId) => void}) {
   const reduced = useReducedMotion() ?? false;
   const present = useIsPresent();
   const now = useMinute();
@@ -727,6 +732,15 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
   const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.dissolve};
   const swiped = !present && leave.by === 'swipe';
   const shown = present && !held;
+  // Only the visible layer can take focus. Hjem stays usable during photo preparation and from the start of exit.
+  useLayoutEffect(() => {
+    const panel = background.current;
+    if (!shown || !panel) return;
+    panel.setAttribute('inert', '');
+    return () => {
+      panel.removeAttribute('inert');
+    };
+  }, [background, shown]);
   return (
     <motion.div
       className="group/rest fixed inset-0 z-[900] flex touch-none select-none will-change-[opacity,transform]"
@@ -766,7 +780,7 @@ function Rested({onWake, onOpen}: {onWake: () => void; onOpen: (screen: ScreenId
 }
 
 // Mounted once by the shell, under the timer alarm.
-export function Rest() {
+export function Rest({background}: Background) {
   const active = useRest(state => state.active);
   const wake = useRest(state => state.wake);
   const cooking = useNav(state => currentScreen(state) === 'recipe');
@@ -782,6 +796,7 @@ export function Rest() {
     <AnimatePresence>
       {active ? (
         <Rested
+          background={background}
           key="rest"
           onWake={() => {
             wake();
