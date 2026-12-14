@@ -1,0 +1,163 @@
+// @vitest-environment node
+// The audio scenarios' own rules (scripts/green-scenarios-lib.mjs): flags, the house rules, sound evidence from
+// /api/rooms, the log findings and the silent proof for the children's rooms.
+import {test} from 'vitest';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {
+  SPEAKERS_RELOAD_MIN, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState, roomSounding,
+  selectedRooms, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+} from './green-scenarios-lib.mjs';
+
+const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
+const FRIDA = {id: 'r7', name: 'Frida\'s værelse', homepod_id: 'hp7', alias: true};
+const SVEND = {id: 'r6', name: 'Svend\'s værelse', homepod_id: 'hp6', alias: true};
+const row = (base, extra) => ({...base, playing: false, state: 'idle', source: '', volume: 8, ...extra});
+const spotify = (position, extra) =>
+  row(KITCHEN, {playing: true, state: 'playing', source: 'spotify', track: {uri: 'spotify:track:a', position_ms: position},
+    ...extra});
+
+test('G4 runs only with --long-pause, at Speakers\' reload threshold unless a number is given', () => {
+  assert.equal(longPauseMinutes(['--sound', '--scenarios']), null);
+  assert.equal(longPauseMinutes(['--long-pause']), SPEAKERS_RELOAD_MIN);
+  assert.equal(SPEAKERS_RELOAD_MIN, 10);
+  assert.equal(longPauseMinutes(['--long-pause', '--sound']), 10);
+  assert.equal(longPauseMinutes(['--long-pause', '30']), 30);
+  assert.equal(quotaMinutes([]), 10);
+  assert.equal(quotaMinutes(['--quota-min', '2']), 2);
+});
+
+test('the sound window is 08–18 Copenhagen time and counts down to 18:00', () => {
+  assert.equal(soundMinutesLeft(new Date('2026-11-30T07:59:00+01:00')), 0);
+  assert.equal(soundMinutesLeft(new Date('2026-11-30T08:00:00+01:00')), 600);
+  assert.equal(soundMinutesLeft(new Date('2026-11-30T17:45:00+01:00')), 15);
+  assert.equal(soundMinutesLeft(new Date('2026-11-30T18:00:00+01:00')), 0);
+  assert.equal(soundMinutesLeft(new Date('2026-07-01T17:30:00+02:00')), 30, 'summer time');
+});
+
+test('the volume guard trips above 10 % on HA\'s level and on the HomePod\'s own volume', () => {
+  assert.equal(tooLoud({attributes: {volume_level: 0.1}}), false);
+  assert.equal(tooLoud({attributes: {volume_level: 0.11}}), true);
+  assert.equal(tooLoud({volume: 10}), false);
+  assert.equal(tooLoud({volume: 35}), true);
+  assert.equal(tooLoud({volume: -1}), false, 'unknown is not a reading');
+  assert.equal(tooLoud(null), false);
+});
+
+test('a room playing for the family is found, the kitchen is not one of them', () => {
+  const rows = [spotify(0), row(FRIDA, {source: 'radio', playing: true, state: 'playing'}), row(SVEND)];
+  assert.deepEqual(familyRooms(rows, 'r0'), ['Frida\'s værelse']);
+  assert.deepEqual(familyRooms([spotify(0), row(FRIDA), row(SVEND, {state: 'connecting'})], 'r0'),
+    ['Svend\'s værelse'], 'a start on its way counts');
+  assert.equal(roomSounding(row(KITCHEN, {state: 'paused', source: 'spotify'})), false);
+});
+
+test('the kitchen is found by name and the silent rooms are visited r7, then r6', () => {
+  const {kitchen, targets} = splitRooms([row(SVEND), row(KITCHEN), row(FRIDA)]);
+  assert.equal(kitchen.id, 'r0');
+  assert.deepEqual(targets.map(t => t.id), ['r7', 'r6']);
+  assert.equal(splitRooms([row(FRIDA)]).kitchen, null);
+});
+
+test('sound evidence needs playing output and an advancing position, and reports the time to sound', () => {
+  const since = 1000;
+  const samples = [
+    {at: 1400, row: row(KITCHEN, {state: 'connecting', source: 'spotify'})},
+    {at: 2000, row: spotify(5000)},
+    {at: 2600, row: spotify(5300)},
+    {at: 3200, row: spotify(6200)},
+  ];
+  const evidence = soundEvidence(samples, {since});
+  assert.equal(evidence.ok, true);
+  assert.equal(evidence.ms, 1000, 'from the tap to the first playing sample');
+  assert.equal(evidence.advancedMs, 1200);
+  assert.equal(soundEvidence(samples.slice(0, 3), {since}).ok, false, '300 ms is not proof of sound');
+  const stuck = [{at: 2000, row: spotify(5000)}, {at: 4000, row: spotify(5000)}];
+  assert.equal(soundEvidence(stuck, {since}).ok, false, 'playing without progress is the silent-starve case');
+  const newTrack = [{at: 2000, row: spotify(90000)},
+    {at: 2500, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 0}})},
+    {at: 4000, row: spotify(0, {track: {uri: 'spotify:track:b', position_ms: 1500}})}];
+  assert.equal(soundEvidence(newTrack, {since}).ms, 1500, 'a track change restarts the measurement');
+  const radio = [{at: 1800, row: row(KITCHEN, {playing: true, state: 'playing', source: 'radio'})}];
+  assert.deepEqual([soundEvidence(radio, {since}).ok, soundEvidence(radio, {since}).source], [true, 'radio']);
+  const noBytes = [{at: 2000, row: spotify(0, {pipe_bytes: 0})}, {at: 4000, row: spotify(3000, {pipe_bytes: 0})}];
+  assert.equal(soundEvidence(noBytes, {since}).ok, false, 'Speakers\' pipe bytes, once exposed, must flow');
+});
+
+test('the log findings: a 409 storm, a starve, a webapi context and the reload are read from Speakers\' lines', () => {
+  const quiet = audioLogFindings(['2026/11/30 10:00:00 room-control: resume', 'one 409 is not a storm']);
+  assert.deepEqual(quiet.problems, []);
+  assert.equal(quiet.counts.conflict, 1);
+  const bad = audioLogFindings([
+    'bound-state 409', 'bound-state 409', 'bound-state 409',
+    '[ player] Source is not providing sufficient data, temporarily suspending playback',
+    'station-resolve 400 for spotify:webapi:abc',
+    'watchdog[r0]: engine reset; playback resumed',
+    'room-control: resume after a 12 min pause; reloading the track at its position',
+    'Device \'Køkkenalrum HomePod\' closed RTSP connection',
+  ]);
+  assert.equal(bad.problems.length, 4);
+  assert.match(bad.problems.join(' '), /409-storm.*sult.*watchdog.*webapi/);
+  assert.equal(bad.counts.reload, 1);
+  assert.equal(bad.counts.rtspClosed, 1);
+});
+
+test('the silent proof: nothing sounds, the alias is the target and OwnTone has exactly its HomePod selected', () => {
+  const rows = [row(KITCHEN, {state: 'idle'}), row(FRIDA), row(SVEND)];
+  const devices = [{id: 'hp0', selected: false}, {id: 'hp7', selected: true}, {id: 'hp6', selected: false}];
+  const ok = silentProof({rows, devices, binding: {room_id: 'r7'}, targetId: 'r7'});
+  assert.deepEqual([ok.safe, ok.problems, ok.pipeMeasured], [true, [], false]);
+
+  const stillKitchen = silentProof({rows, devices: [{id: 'hp0', selected: true}], binding: {room_id: 'r7'},
+    targetId: 'r7'});
+  assert.equal(stillKitchen.safe, true, 'a wrong selection with nothing playing makes no sound');
+  assert.match(stillKitchen.problems[0], /OwnTone har valgt \[r0\], ikke præcis r7/);
+
+  const two = [{id: 'hp0', selected: true}, {id: 'hp7', selected: true}];
+  assert.match(silentProof({rows, devices: two, binding: {room_id: 'r7'}, targetId: 'r7'}).problems[0], /\[r0, r7\]/);
+
+  const sounding = [row(KITCHEN), row(FRIDA, {playing: true, state: 'playing', source: 'spotify'}), row(SVEND)];
+  const loud = silentProof({rows: sounding, devices, binding: {room_id: 'r7'}, targetId: 'r7'});
+  assert.equal(loud.safe, false);
+  assert.match(loud.problems[0], /lyd i r7/);
+
+  const bytes = silentProof({rows: [row(FRIDA, {pipe_bytes: 4096})], devices, binding: {room_id: 'r7'}, targetId: 'r7'});
+  assert.deepEqual([bytes.safe, bytes.pipeMeasured], [false, true]);
+  assert.match(silentProof({rows, devices, binding: {room_id: 'r0'}, targetId: 'r7'}).problems[0], /alias-binding/);
+});
+
+test('selected outputs map to rooms by HomePod id or name', () => {
+  const devices = [{id: 'x', name: 'Køkkenalrum HomePod', selected: true}, {id: 'hp6', selected: true},
+    {id: 'zz', name: 'Stue', selected: true}, {id: 'hp7', selected: false}];
+  assert.deepEqual(selectedRooms(devices, [KITCHEN, FRIDA, SVEND]), ['r0', 'r6', 'ukendt:Stue']);
+});
+
+test('G11: the last wish must hold ±1 and no sample may jump more than 2 points', () => {
+  assert.deepEqual(volumeHeld([6, 6, 7, 6, 5, 6], 6), []);
+  assert.match(volumeHeld([6, 6, 35, 6], 6).join(' '), /35 % i stedet for 6 %.*spring fra 6 % til 35 %/);
+  assert.match(volumeHeld([9, 9, 9], 6)[0], /9 % i stedet for 6 %/);
+  assert.deepEqual(volumeHeld([-1, -1], 6), ['lydstyrken kunne ikke læses']);
+});
+
+test('G12 reads Control\'s budget state from its entities and never needs a Web API call for it', () => {
+  assert.deepEqual(quotaState([{attributes: {}}, {attributes: null}]), {limited: false, until: undefined});
+  const limited = quotaState([{attributes: {stale_reason: 'rate_limited', rate_limited_until: '2026-11-30T12:00:00Z'}}]);
+  assert.deepEqual(limited, {limited: true, until: '2026-11-30T12:00:00Z'});
+});
+
+test('the runner enforces the house rules itself', () => {
+  const source = readFileSync(new URL('./green-scenarios.mjs', import.meta.url), 'utf8');
+  assert.match(source, /if \(!soundAllowed\(\)\) return skipAll\('lyd er kun tilladt kl\. 08–18'\)/);
+  assert.match(source, /if \(family\.length\) return skipAll/, 'a room playing for the family stops everything');
+  assert.match(source, /Køkkenalrum spiller allerede for familien/);
+  assert.match(source, /tooLoud\(state\) \|\| tooLoud\(kitchenRow\)/, 'the guard reads HA and the HomePod');
+  assert.match(source, /idle_only: true/, 'a move to another room never starts playback');
+  assert.match(source, /`\/addons\/\$\{speakers\.slug\}\/restart`/, 'G9 restarts only the PodConnect add-on');
+  // Play, resume and volume commands only ever address the kitchen's entity.
+  for (const call of source.matchAll(/'(media_play|volume_set|media_next_track)', \{entity_id: (\w+)/g))
+    assert.equal(call[2], 'kitchenEntity', `${call[1]} goes to ${call[2]}`);
+  assert.doesNotMatch(source, /'media_play', \{entity_id: (?!kitchenEntity)/);
+  const restore = source.slice(source.indexOf('} finally {'));
+  assert.match(restore, /media_pause/, 'the kitchen ends paused');
+  assert.match(restore, /switchIdle\(kitchen\.id/, 'and the session bound to Køkkenalrum');
+});
