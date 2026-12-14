@@ -157,7 +157,10 @@ class Services:
         self.sent.append((service, data))
         slug = service.removeprefix("mobile_app_")
         if self.follows and self.states is not None:
-            self.states.values[f"sensor.{slug}_kiosk_brightness"] = str(data["data"]["level"])
+            # Companion's KioskPushCommand.level treats numbers through 1 as fractions.
+            raw = data["data"]["level"]
+            percent = round(raw if raw > 1 else raw * 100)
+            self.states.values[f"sensor.{slug}_kiosk_brightness"] = str(percent)
 
 
 class Store:
@@ -265,7 +268,7 @@ async def _screen(hour: int, minute: int = 0):
     return hass, clock, store, screen
 
 
-def _levels(hass) -> list[int]:
+def _levels(hass) -> list[int | float]:
     return [data["data"]["level"] for _service, data in hass.services.sent]
 
 
@@ -416,3 +419,91 @@ async def test_an_old_store_with_day_fields_loads():
     screen = wall_screen.WallScreen(hass, store, now=clock)
     await screen.async_load()
     assert screen.night_brightness == 1 and screen.wanted() is None
+
+
+async def test_every_integer_level_reaches_companion_including_one_percent():
+    hass, _clock, _store, screen = await _screen(22)
+    for level in range(101):
+        await screen.async_update({"night_brightness": level})
+        assert screen._reading() == level
+        assert screen.sent["level"] == level
+    assert _levels(hass)[:3] == [0, 0.01, 2]
+
+
+async def test_small_changes_and_reversal_before_the_sensor_reports():
+    hass, _clock, _store, screen = await _screen(22)
+    hass.services.follows = False
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "10"
+    await screen.async_reconcile()
+    assert _levels(hass) == []
+    for value in (8, 9, 50, 10, 10):
+        await screen.async_update({"night_brightness": value})
+    assert _levels(hass) == [8, 9, 50, 10]
+
+
+async def test_only_the_settled_walls_ro_holds_and_rechecks_at_night():
+    hass, clock, _store, screen = await _screen(22)
+    sensor = "sensor.fam_ipad_kiosk_brightness"
+    screen.panel_activity("user-anna", True, 500, 500)
+    await screen.async_reconcile()
+    screen.panel_activity("user-fam", True, 500, 0)  # Just resumed, even though the page is old.
+    await screen.async_reconcile()
+    assert not _levels(hass)
+    screen.panel_activity("user-fam", False, 540, 40)
+    await screen.async_update({"night_brightness": 1})
+    assert not _levels(hass)
+    assert screen.panel_activity("user-fam", True, 560, 60)
+    await screen.async_reconcile()
+    assert _levels(hass) == [0.01]
+    hass.states.values[sensor] = "2"
+    clock.set(22, 1)
+    await screen.async_reconcile()
+    assert _levels(hass) == [0.01]
+    clock.set(22, 2)
+    assert screen.panel_activity("user-fam", True, 680, 180)
+    await screen.async_reconcile()
+    assert _levels(hass) == [0.01, 0.01]
+    clock.set(22, 5)
+    hass.states.values[sensor] = "76"
+    screen.panel_activity("user-fam", False, 860, 360)
+    screen.panel_activity("user-anna", True, 900, 400)
+    await screen.async_reconcile()
+    assert _levels(hass) == [0.01, 0.01]
+    clock.set(7, day=27)
+    screen.panel_activity("user-fam", True, 950, 450)
+    await screen.async_reconcile()
+    assert _levels(hass) == [0.01, 0.01]
+
+
+async def test_ro_entry_applies_even_with_an_old_matching_reading_without_repeating():
+    hass, clock, _store, screen = await _screen(22)
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "10"
+    screen.panel_activity("user-fam", False, 120, 120)
+    assert screen.panel_activity("user-fam", True, 121, 121)
+    await screen.async_reconcile()
+    clock.set(22, 3)
+    screen.panel_activity("user-fam", True, 301, 301)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    # Another session's global health must not keep an old Ro alive.
+    screen._settled_at = datetime.now(UTC) - wall_screen.LIVE
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "75"
+    screen.panel_activity("user-anna", True, 400, 400)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+
+
+async def test_quick_return_after_a_confirmed_hold_and_no_flood_on_an_unresponsive_ipad():
+    hass, _clock, _store, screen = await _screen(22)
+    screen.panel_activity("user-fam", True, 60, 60)
+    await screen.async_reconcile()
+    assert screen._reading() == 10
+    screen.panel_activity("user-fam", False, 62, 62)
+    hass.states.values["sensor.fam_ipad_kiosk_brightness"] = "85"
+    hass.services.follows = False
+    for at in (64, 66, 68):
+        screen.panel_activity("user-fam", True, at, at)
+        await screen.async_reconcile()
+        screen.panel_activity("user-fam", False, at + 1, at + 1)
+    # First return is a fresh hold. Subsequent switches cannot retry an unconfirmed command.
+    assert _levels(hass) == [10, 10]

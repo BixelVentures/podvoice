@@ -224,20 +224,24 @@ export function liveAnswerPush(now = Date.now()) {
 // podvoice.weather_place: the add-on's podview_weather_city, as on Green (tests set it before mounting).
 export const fakeWeatherPlace = {name: 'Mårslet', source: 'configured_label'};
 
+// The fixture's hourly temperatures cycle from 6 to 10 °C starting at the next full hour, with rain every third
+// hour. A fixed temperature at a named time (as in the gallery) would contradict the forecast as the clock moves.
+const FORECAST_ADVICE = 'De næste timer byder på 6–10 °C og byger. Tag en regnjakke med, hvis du skal ud.';
+
 // podvoice.weather_advice: the add-on's AI weather advice (A-Vejr's sentence). `status` is what a start answers;
 // with `pendingReads` set, a start answers »pending« and the advice is ready on that many reads later; `last` is the
 // add-on's cached last text that a pending answer carries (stale-while-revalidate).
 export const fakeWeatherAdvice: {status: 'ready' | 'pending' | 'error' | 'unavailable'; summary: string;
   pendingReads: number; last: string | null; validFor: number} = {
   status: 'ready',
-  summary: 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.',
+  summary: FORECAST_ADVICE,
   pendingReads: 0,
   last: null,
   validFor: 900,
 };
 export const resetFakeWeatherAdvice = () => {
   Object.assign(fakeWeatherAdvice, {status: 'ready', pendingReads: 0, last: null, validFor: 900,
-    summary: 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.'});
+    summary: FORECAST_ADVICE});
 };
 
 export function installAddonFake(fake: FakeHass): void {

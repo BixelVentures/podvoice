@@ -27,7 +27,7 @@ import {useProgress} from '../../lib/motion/value';
 import {TRANSITION} from '../../lib/motion/tokens';
 import type {Timer, TimerAccess, TimerEvent} from '../../screens/timer/model';
 import {adjustAllowed, cancelAllowed, cardActions, cardContent, pageModel, recentChoices, runningLabel,
-  timerPresentation} from '../../screens/timer/presentation';
+  timerName, timerPresentation} from '../../screens/timer/presentation';
 import {adjustTimerDuration, timerDurationLabel, timerTime} from '../../screens/timer/timer-model';
 import {Button, RecentTimers, SectionLabel, TimerDraft, TimerFace} from '../../ui';
 import type {WidgetState} from '../../ui';
@@ -346,10 +346,11 @@ export function useTimerWidget(): {state: WidgetState<'timer'>; prim: string; ct
       : {state: 'startTom', prim: 'Start en timer', ctx: '\u00a0'};
   }
   const ring = current.duration ? Math.max(0, Math.min(1, current.remaining / current.duration)) : 1;
+  const name = timerName(current);
   if (current.status === 'done') {
-    return {state: 'faerdig', prim: 'Tiden er gået', ctx: current.name ?? 'Timer', ring: 1};
+    return {state: 'faerdig', prim: 'Tiden er gået', ctx: name, name, ring: 1};
   }
-  return {state: current.status === 'paused' ? 'pause' : 'koerer', prim: clockOf(current.remaining),
-    ctx: current.status === 'paused' ? 'På pause' : 'Tæller ned', ring,
-    ...(current.name ? {name: current.name} : {})};
+  const paused = current.status === 'paused';
+  const ctx = name === 'Timer' ? (paused ? 'På pause' : 'Tæller ned') : paused ? `På pause · ${name}` : name;
+  return {state: paused ? 'pause' : 'koerer', prim: clockOf(current.remaining), ctx, ring, name};
 }

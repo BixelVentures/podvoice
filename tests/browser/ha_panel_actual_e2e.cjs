@@ -109,7 +109,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    if(run.from===null||ts-run.from<2500)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
  // The fixture's Spotify covers (fixtures/music.ts, https as the panel requires) are answered here: the journey
  // never reaches the network.
- const PIXEL=Buffer.from('R0lGODlhAQABAAAAACw=','base64');
+ const PIXEL=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64');
  await context.route('https://i.scdn.co/**',route=>route.fulfill({status:200,contentType:'image/gif',body:PIXEL}));
  // Opskrifter's photos are the recipe sources' own (cdn.sanity.io, the bloggers' sites): never the network either.
  await context.route(url=>url.protocol==='https:'&&url.hostname!=='i.scdn.co',route=>

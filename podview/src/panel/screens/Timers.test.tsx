@@ -60,6 +60,17 @@ describe('the timer counts down between pushes', () => {
     expect(nextTimerTick({status: {...status(180), timers: []}, readAt: 0}, 5)).toBeNull();
   });
 
+  it('the same name is visible on Home and on the current timer', async () => {
+    const user = userEvent.setup();
+    mount();
+    const home = await screen.findByRole('button', {name: /^Timer, .* · Pasta/});
+    expect(home.textContent).toContain('Pasta');
+    await user.click(home);
+    const face = await screen.findByRole('article', {name: /Pasta/});
+    expect(within(face).getByText('Pasta · 3 min')).toBeTruthy();
+    expect(within(face).getByText('Tæller ned')).toBeTruthy();
+  });
+
   it('the Home tile’s digits advance every second under the React Compiler', async () => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
     mount();

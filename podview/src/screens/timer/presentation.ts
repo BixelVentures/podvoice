@@ -53,6 +53,9 @@ export function timerPresentation(timers: Timer[]): TimerPresentation {
 export const clockTime = (at: number) =>
   new Date(at).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'}).replace(':', '.');
 
+// Keep the bridge's label across Hjem, Ro, the timer face and the alarm. Commands still use the original id.
+export const timerName = (timer: Timer) => timer.name?.trim() || 'Timer';
+
 // Whether Cancel is allowed now (TimerView.canCancel).
 export function cancelAllowed(access: TimerAccess): boolean {
   const independent = access.allowIndependentCancel;
@@ -94,13 +97,10 @@ export function cardContent(
   // One anatomy in every state: the kicker says which timer (»Timer · 10 min«), the title its state (»Tæller ned«,
   // »På pause«, »Tiden er gået«) and the line under it the time that belongs to that state. The state's heading
   // (»Aktuel timer«, »Timer på pause«, »Afsluttet timer«) is the screen's own title (runningLabel).
-  const kicker = !detail
-    ? t.status === 'done'
-      ? ''
-      : 'Timer'
-    : !t.stale && duration !== null
-      ? `Timer · ${timerDurationLabel(duration)}`
-      : 'Timer';
+  const name = timerName(t);
+  const kicker = !detail && t.status === 'done'
+    ? ''
+    : detail && !t.stale && duration !== null ? `${name} · ${timerDurationLabel(duration)}` : name;
   const detailStatus = running
     ? `Færdig kl. ${clock}`
     : t.status === 'paused'
@@ -113,7 +113,8 @@ export function cardContent(
       ? detailStatus
       : completedNote || t.displayState || (t.stale || !running ? timerStateLabel(t) : `Slutter ${clock}`);
   const state = rawStatus === time ? '' : rawStatus;
-  const openLabel = ['Timer', t.status === 'done' ? 'Tiden er gået' : time, state, detail ? '' : 'Åbn timerdetaljer']
+  const openLabel = ['Timer', t.status === 'done' ? 'Tiden er gået' : time, name === 'Timer' ? '' : name,
+    state, detail ? '' : 'Åbn timerdetaljer']
     .filter(Boolean)
     .join(' · ');
   const finishLabel = ringing ? 'Stop alarm' : timerFinishLabel(t);

@@ -74,8 +74,7 @@ export function roomPlayer(players: (HassEntityState | null)[]): HassEntityState
   );
 }
 
-// Playing as the room's engine has it, the same as the Spotify app shows it: PodConnect's buffering is the engine
-// playing while the HomePod's output catches up (Speakers' »connecting«), so the key shows pause, not play.
+// The key offers Pause even while PodConnect is connecting. Only a playing report confirms playback.
 export const ENGINE_PLAYING: ReadonlySet<string> = new Set(['playing', 'buffering']);
 export const enginePlaying = (state: string | null | undefined) => ENGINE_PLAYING.has(state ?? '');
 
@@ -154,11 +153,13 @@ export function mediaCommands(store: CommandStore = appCommands) {
         // The player shows the speaker's answer (commands.ts WishRequest.visible).
         visible: true,
         value: wish,
-        confirm: entity => (wantPlaying ? enginePlaying(entity?.state) : entity?.state === wish),
+        confirm: entity => entity?.state === wish,
         observed: () => store.source.read(entityId),
-        // The latest explicit wish wins: a playing (or buffering) read before a pause never flips the key back.
-        producedAfter,
-        call: () => callService({domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId}, store.source),
+        // Connecting is still in progress. It neither confirms Play nor starts the contradiction timer.
+        producedAfter: (entity, tap) => (!wantPlaying || entity?.state !== 'buffering') && producedAfter(entity, tap),
+        call: () => callService({
+          domain: 'media_player', service: wantPlaying ? 'media_play' : 'media_pause', entityId,
+        }, store.source),
       });
     },
     // Proof is a track other than the one shown at the tap: the new track the player shows is the answer, also while
@@ -186,9 +187,13 @@ export function mediaCommands(store: CommandStore = appCommands) {
     // caller; the panel only shows the speaker's answer. Never create one in the page.
     volume(entityId: string, level: number) {
       const value = Math.round(Math.min(1, Math.max(0, level)) * 100) / 100;
-      const tolerance = volumeTolerance(store.source.read(entityId));
+      const speaker = store.source.read(entityId);
+      const tolerance = volumeTolerance(speaker);
       store.send({
         key: volumeKey(entityId),
+        // Speakers allows up to 8 s for selection and the safe startup hold. Control has a 10 s budget.
+        // Leave the normal timeout unchanged for other players and ordinary adjustments.
+        ...(speaker?.state === 'buffering' && revisionOf(speaker) !== null ? {timeoutMs: 10_000} : {}),
         entityId,
         visible: true,
         value,

@@ -262,6 +262,22 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.states.get(entity_id).state, "on")
         self.assertIsNone(self.hass.states.get(entity_id).attributes["room"])
 
+    async def test_heartbeat_passes_ro_and_visible_time_to_the_wall_for_the_authenticated_user(
+        self,
+    ):
+        wall = self.hass.data["podvoice_wall_screen"]
+        with (
+            patch.object(wall, "panel_activity", return_value=True) as activity,
+            patch.object(wall, "async_reconcile") as reconcile,
+        ):
+            await self.heartbeat(self.digest, uptime_s=65, rest=True, visible_s=40)
+            activity.assert_called_once_with(self.viewer.id, True, 65, 40)
+            reconcile.assert_awaited_once()
+            activity.return_value = False
+            await self.heartbeat(self.digest, uptime_s=66, rest=False, visible_s=41)
+            activity.assert_called_with(self.viewer.id, False, 66, 41)
+            reconcile.assert_awaited_once()
+
     async def test_heartbeat_carries_whether_the_wall_could_open_its_microphone(self):
         """6 Dec 2026: a long press on Svar is to talk to PodVoice; first the wall says whether it could (plain
         http has no microphone). The state changes the sensor at once; an unknown value is refused."""

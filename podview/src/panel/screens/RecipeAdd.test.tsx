@@ -359,6 +359,21 @@ describe('Opskrifter: Tilføj opskrift', () => {
       expect(await screen.findByRole('dialog', {name: 'Fra iPhone'})).toBeTruthy();
     });
 
+  it.each(['Fra iPhone', 'Uploadhistorik'])('returns focus to %s so Escape still closes the sheet', async name => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await user.click(add.getByRole('button', {name}));
+    const subpage = within(await screen.findByRole('dialog', {name}));
+    await user.click(subpage.getByRole('button', {name: 'Tilbage'}));
+    const returned = within(await screen.findByRole('dialog', {name: 'Tilføj opskrift'}));
+    expect(document.activeElement).toBe(returned.getByRole('button', {name}));
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
   it('the QR code gets a new link before the old one expires, while the view stays open', async () => {
     Object.assign(setupState, {expiresIn: 0.3});
     Object.assign(setupTiming, {leadMs: 100, minMs: 50});

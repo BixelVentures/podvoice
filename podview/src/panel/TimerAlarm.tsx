@@ -23,7 +23,7 @@ import {useNow} from '../lib/hooks/clock';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, Glyph} from '../ui';
 import type {Timer} from '../screens/timer/model';
-import {clockTime} from '../screens/timer/presentation';
+import {clockTime, timerName} from '../screens/timer/presentation';
 import {timerDurationLabel} from '../screens/timer/timer-model';
 import {doneAt, useBridgeTimers} from './screens/Timers';
 import {wishNotice} from './ui';
@@ -137,7 +137,7 @@ export function alarmRinging(timer: Timer): boolean {
 // page first saw the timer finished.
 export function alarmKicker(timer: Timer, rangAt: number | null = null): string {
   const duration = timer.duration;
-  return ['Timer', Number.isInteger(duration) && (duration ?? 0) > 0 ? timerDurationLabel(duration ?? 0) : '',
+  return [timerName(timer), Number.isInteger(duration) && (duration ?? 0) > 0 ? timerDurationLabel(duration ?? 0) : '',
     timer.alerted === true && rangAt !== null ? `ringede ${clockTime(rangAt)}` : '']
     .filter(Boolean)
     .join(' · ');
@@ -195,7 +195,7 @@ function AlarmView({
       aria-labelledby="timer-alert-name"
       id="timer-alert"
       className="fixed inset-0 z-[1000] overflow-hidden bg-pv-ink text-center text-pv-on-dark outline-none touch-pan-y"
-      aria-describedby="timer-alert-status"
+      aria-describedby="timer-alert-kicker timer-alert-status"
       data-timer-id={timer.id}
       data-pulse={String(pulse && !reduced)}
       // In over 360 ms from 1.04 with a fade (Timer-Alarm), out as a quick fade.

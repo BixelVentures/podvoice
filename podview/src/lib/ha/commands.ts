@@ -204,12 +204,23 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const id = seq;
     const {key} = request;
     clearTimer(key);
-    confirms.set(key, request.confirm);
     baselines.delete(key);
     observers.delete(key);
     if (request.visible) visible.add(key);
     else visible.delete(key);
     const tap: Tap = {at: Date.now(), entity: request.entityId ? source.read(request.entityId) : null};
+    // A drag can return to its original level before HA reports any intermediate level. Neither the cached
+    // match nor a position-only update proves the final command. Wait for a change and return, or the normal
+    // timeout, without sending again. Only applies when replacing a visible level still in flight.
+    const previous = store.getState().wishes[key];
+    let unchanged = !!request.visible && !!request.observed && typeof request.value === 'number' &&
+      (previous?.phase === 'sending' || previous?.phase === 'awaiting') && request.confirm(tap.entity);
+    const confirm = unchanged ? (entity: HassEntityState | null) => {
+      const matches = request.confirm(entity);
+      if (!matches) unchanged = false;
+      return !unchanged && matches;
+    } : request.confirm;
+    confirms.set(key, confirm);
     const {producedAfter} = request;
     if (producedAfter) observers.set(key, entity => producedAfter(entity, tap));
     if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(tap.entity));
@@ -237,7 +248,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
         judge(answered, observed ? observed() : null);
         return;
       }
-      if (observed && request.confirm(observed())) {
+      if (observed && confirm(observed())) {
         end(key);
         return;
       }

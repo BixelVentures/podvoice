@@ -85,6 +85,16 @@ const FADE = {enter: {opacity: 0}, shown: {opacity: 1}, leave: {opacity: 0}};
 function Pages({view, to, children}: {view: View; to: number; children: ReactNode}) {
   const reduced = useReducedMotion() ?? false;
   const box = useRef<HTMLDivElement>(null);
+  // Back can unmount the focused key. Return to the row that opened the page, keeping Escape inside the sheet
+  // without focusing the link field (which would raise the iPad keyboard).
+  const previous = useRef(view);
+  useLayoutEffect(() => {
+    const from = previous.current;
+    previous.current = view;
+    if (DEPTH[view] >= DEPTH[from]) return;
+    box.current?.querySelector<HTMLElement>(`[data-page="${view}"] [data-opens="${from}"]`)
+      ?.focus({preventScroll: true});
+  }, [view]);
   const heightRef = useRef(0);
   const movingRef = useRef(false);
   const firstRef = useRef(true);

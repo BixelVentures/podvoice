@@ -124,6 +124,23 @@ describe('Ro on the panel', () => {
     vi.useRealTimers();
   });
 
+  it.each(['day', 'night'])('keeps hidden controls out of the tab order until Ro leaves (%s)', async mode => {
+    if (mode === 'night') vi.setSystemTime(new Date('2026-11-23T21:04:00Z'));
+    mount();
+    await flush();
+    const svar = document.getElementById('open-history');
+    expect(svar).toBeTruthy();
+    openRest();
+    expect(restLayer().dataset.rest).toBe(mode);
+    expect(svar?.closest('[inert]')).toBeTruthy();
+    expect(screen.getByRole('main', {hidden: true}).closest('[inert]')).toBeTruthy();
+    expect(openKey().closest('[inert]')).toBeNull();
+    fireEvent.click(openKey());
+    expect(svar?.closest('[inert]')).toBeNull();
+    expect(screen.getByRole('main').closest('[inert]')).toBeNull();
+    expect(currentScreen(useNav.getState())).toBe('home');
+  });
+
   it('rests after three minutes without a touch: the photo, the clock and the date', async () => {
     // No album link: the panel's own photo is Ro's album.
     photoAlbum.configured = false;
@@ -475,6 +492,7 @@ describe('Ro on the panel', () => {
     if (!card) throw new Error('no activity card');
     // The primary line says it; the context is the timer's name only (it doubled before).
     expect(card.textContent.match(/tiden er gået/gi)).toHaveLength(1);
+    expect(card.textContent).toContain('Pasta');
   });
 
   // Ro's activity cards, top to bottom (the old wall page's resource rail).
@@ -787,10 +805,12 @@ describe('Ro on the panel', () => {
         // Ro is there, unseen and inert, while its photo fades in under it: no frame of ink or tone.
         expect(layer()?.dataset.arrival).toBe('held');
         expect(layer()?.hasAttribute('inert')).toBe(true);
+        expect(screen.getByRole('main').closest('[inert]')).toBeNull();
         expect(fadesIn()).toEqual([]);
         advance(PHOTO_IN_MS);
         await settle();
         expect(layer()?.dataset.arrival).toBe('calm');
+        expect(screen.getByRole('main', {hidden: true}).closest('[inert]')).toBeTruthy();
         const fades = fadesIn();
         expect(fades).toHaveLength(1);
         expect(fades[0]?.options).toMatchObject({duration: 1200, easing: 'cubic-bezier(0.45, 0, 0.55, 1)'});

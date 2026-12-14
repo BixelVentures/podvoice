@@ -11,7 +11,7 @@ import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
 import {consumeDestination, SELECTED_IDLE_MS, SELECTED_KEY, ownMusic, QUEUED_MS, resetSpeakers, speakerPicker,
-  START_KEY, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
+  START_KEY, START_WAIT_MS, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
@@ -1798,6 +1798,37 @@ describe('starts that wait, confirm or fail', () => {
       expect(player().getByRole('button', {name: 'Afspil'})).toBeTruthy();
     });
     expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+  });
+
+  it('a start timeout reports uncertainty without marking the speaker failed or replaying the start', async () => {
+    const user = userEvent.setup();
+    mount();
+    quiet();
+    const find = await openFind();
+    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    if (!card) throw new Error('no card');
+    fake.mode = 'silent';
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      act(() => {
+        card.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(START_WAIT_MS + 1);
+      });
+      expect(commands.store.getState().wishes[START_KEY]?.phase).toBe('unknown');
+      const text = 'Afspilning ikke bekræftet';
+      expect(player().getByText(text).closest('[role="status"]')?.className).toContain('bg-pv-notice-action');
+      expect(find.getAllByText(text)).toHaveLength(1);
+      expect(useSpeakers.getState().pending).toBeNull();
+      const {speakers} = await openSheet(user);
+      const row = speakers.getByRole('button', {name: /^Køkkenalrum/});
+      expect(row.textContent).not.toMatch(/Kunne ikke starte|Prøv igen/);
+      expect(row.hasAttribute('data-failed')).toBe(false);
+      expect(called('play_media')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a failed start: the player and the tapped shelf say so, the chosen speaker stays, and the row offers Prøv igen',

@@ -2,7 +2,7 @@
 // transitions are stack.tsx; Tilbage in the topbar is the way back (there is no swipe back). A tap mid-transition
 // retargets at once (the stack is already the new one).
 import {motion, useReducedMotion, useTransform} from 'motion/react';
-import {Suspense, useEffect, useState} from 'react';
+import {Suspense, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
 import {create} from 'zustand';
 import {Shown} from '../lib/motion/shown';
@@ -366,6 +366,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   usePrewarm();
   useIdleHome();
   const hjemUnder = useTransform(restLift, hjemScale);
+  const background = useRef<HTMLDivElement>(null);
   const resting = useRest(state => state.mounted);
   const covered = useRest(state => state.active);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
@@ -384,7 +385,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
           While Ro covers it, nothing under Ro is shown: every loop there stands still (data-covered pauses the CSS
           ones, styles/app.css; Shown stills the rest), so the wall does no work all day for what nobody sees. */}
       <Shown value={!covered}>
-      <motion.div className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
+      <motion.div ref={background} className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
         <TopBar />
         {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar (the screen's own first
@@ -419,7 +420,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       </Shown>
       <SvarPresenter />
       <WarmUp />
-      <Rest />
+      <Rest background={background} />
       <TimerAlarm />
     </div>
   );
