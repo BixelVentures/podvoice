@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   PERSISTENT_ERROR, flashOf, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
-  soundAllowed, summary,
+  occupiedRooms, soundAllowed, summary,
 } from './green-check-lib.mjs';
 
 test('one change per action is not a flash; back-and-forth or a second change is', () => {
@@ -121,4 +121,15 @@ test('manual steps and the owner\'s physical test are neither green nor red', ()
   const result = summary([{status: 'ok'}, {status: 'manuel'}, {status: 'afventer ejer'}, {status: 'sprunget'}]);
   assert.equal(result.green, true);
   assert.equal(result.line, 'GRØN: 1 tjek bestået, 1 sprunget, 2 manuelle/afventer ejer');
+});
+
+test('the first sound needs every room idle, including the kitchen; only the test kitchen can then play', () => {
+  const snapshot = (kitchen, other) => [{entity_id: 'k', state: kitchen}, {entity_id: 'o', state: other}];
+  assert.deepEqual(occupiedRooms(snapshot('idle', 'paused')), []);
+  for (const state of ['playing', 'buffering', 'connecting', 'unknown', 'unavailable', undefined]) {
+    assert.deepEqual(occupiedRooms(snapshot(state, 'idle')), ['k']);
+    assert.deepEqual(occupiedRooms(snapshot('playing', state), 'k'), ['o']);
+  }
+  assert.deepEqual(occupiedRooms(snapshot('playing', 'idle'), 'k'), []);
+  assert.deepEqual(occupiedRooms(snapshot('unavailable', 'idle'), 'k'), ['k']);
 });

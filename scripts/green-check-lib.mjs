@@ -107,3 +107,11 @@ export function summary(results) {
       : `GRØN: ${results.length - skipped.length - open.length} tjek bestået${rest}`,
   };
 }
+
+// Until the first test start even the kitchen belongs to the family. Unknown states are never permission.
+export function occupiedRooms(states, testKitchen = null) {
+  return states.filter(({entity_id, state}) =>
+    !['idle', 'paused', 'off', 'standby', 'stopped'].includes(state)
+    && !(entity_id === testKitchen && ['playing', 'buffering', 'connecting'].includes(state))
+  ).map(row => row.entity_id);
+}
