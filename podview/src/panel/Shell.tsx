@@ -399,7 +399,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
             render={id => {
               const Screen = SCREENS[id];
               return (
-                <div className={cx('flex flex-[1_0_auto] flex-col', withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
+                // QueueCard owns its scroll. Let a long queue shrink to the stage so the heading stays put.
+                <div className={cx('flex flex-col', id === 'music' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
+                  withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
                   <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
                     <Suspense fallback={null}>
                       <Screen />

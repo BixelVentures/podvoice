@@ -468,9 +468,13 @@ describe('Find musik B on the HA panel', () => {
     const moment = await find.findByRole('group', {name: dayPartTitle(Date.now())});
     const [first, second] = within(moment).getAllByRole('button');
     if (!first || !second) throw new Error('no cards');
+    // Both playlists start with the same fixture track. Keep the first start pending until the next tap
+    // instead of racing the fixture's 60 ms response on a busy runner.
+    fake.mode = 'silent';
     await user.click(first);
-    // A second tap during the start goes through at once (last tap wins), never resent.
+    expect(commands.store.getState().wishes['music:start']?.value).toBe(FAKE_PLAYLISTS[0]?.uri);
     expect(second.hasAttribute('disabled')).toBe(false);
+    fake.mode = 'confirm';
     await user.click(second);
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
       ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[0]?.uri, media_content_type: 'playlist'}],
@@ -480,10 +484,35 @@ describe('Find musik B on the HA panel', () => {
       expect(fake.hass.states['media_player.kokkenalrum']?.state).toBe('playing');
     });
     // The speaker playing ends the wish: confirmed.
-    // The fake confirms within about a second; a loaded CI runner needs longer (it flaked 2 in 6 on main).
     await waitFor(() => {
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     }, {timeout: 5000});
+    expect(called('play_media')).toHaveLength(2);
+  });
+
+  it('two playlists with the same first track need a fresh start after the second tap', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    const moment = await find.findByRole('group', {name: dayPartTitle(Date.now())});
+    const [first, second] = within(moment).getAllByRole('button');
+    if (!first || !second) throw new Error('no cards');
+    await user.click(first);
+    const room = 'media_player.kokkenalrum';
+    await waitFor(() => {
+      expect(fake.hass.states[room]?.attributes.media_content_id).toBe(FAKE_TRACKS[0]?.uri);
+      expect(commands.store.getState().wishes['music:start']).toBeUndefined();
+    });
+    fake.mode = 'silent';
+    await user.click(second);
+    // The original playing state and an older position anchor cannot confirm the second start.
+    act(() => {
+      fake.patch(room, 'playing', {media_position: 0, media_position_updated_at: new Date(0).toISOString()});
+    });
+    expect(commands.store.getState().wishes['music:start']?.value).toBe(FAKE_PLAYLISTS[1]?.uri);
+    act(() => {
+      fake.patch(room, 'playing', {media_position: 0, media_position_updated_at: new Date().toISOString()});
+    });
+    expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     expect(called('play_media')).toHaveLength(2);
   });
 

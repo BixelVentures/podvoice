@@ -489,12 +489,13 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         layoutScroll
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
-        <ScrollFades at="start" />
+        {/* QueueCard has its own scrollport and bottom fade. A second sticky fade can cross the songs. */}
+        {id !== 'music' ? <ScrollFades at="start" /> : null}
         <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center' && covering}>{children}</Shown>
         </ScreenMotion>
-        <ScrollFades at="end" />
+        {id !== 'music' ? <ScrollFades at="end" /> : null}
       </motion.div>
     </div>
   );
