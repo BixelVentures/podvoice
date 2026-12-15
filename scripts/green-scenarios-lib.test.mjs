@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   SPEAKERS_RELOAD_MIN, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState, roomSounding,
-  radioReturnTrack, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+  outputsPresent, radioReturnTrack, restartKitchen, retainedPause, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
@@ -176,7 +176,9 @@ test('the runner enforces the house rules itself', () => {
   assert.match(source, /if \(family\.length\) return skipAll/, 'a room playing for the family stops everything');
   assert.match(source, /Køkkenalrum spiller allerede for familien/);
   assert.match(source, /tooLoud\(state\) \|\| tooLoud\(kitchenRow\)/, 'the guard reads HA and the HomePod');
-  assert.match(source, /idle_only: true/, 'a move to another room never starts playback');
+  assert.match(source, /if \(!shared.restartAccepted\) throw new Stop/, 'an unknown restart cannot authorize a start');
+  assert.doesNotMatch(source, /switchIdle|idle_only|call\('POST'/, 'no unverified idle alias writes');
+  assert.match(source, /if \(violation \|\| mode !== 'paused'\)/, 'only a retained paused track can move');
   assert.match(source, /`\/addons\/\$\{speakers\.slug\}\/restart`/, 'G9 restarts only the PodConnect add-on');
   // Play, resume and volume commands only ever address the kitchen's entity.
   for (const call of source.matchAll(/'(media_play|volume_set|media_next_track)', \{entity_id: (\w+)/g))
@@ -184,7 +186,7 @@ test('the runner enforces the house rules itself', () => {
   assert.doesNotMatch(source, /'media_play', \{entity_id: (?!kitchenEntity)/);
   const restore = source.slice(source.indexOf('} finally {'));
   assert.match(restore, /media_pause/, 'the kitchen ends paused');
-  assert.match(restore, /switchIdle\(kitchen\.id/, 'and the session bound to Køkkenalrum');
+  assert.match(restore, /moveIdle\(kitchen\.id\)/, 'and the session bound to Køkkenalrum');
 });
 
 test('G6 must explicitly start the same Spotify track in the kitchen, never resume the active radio', () => {
@@ -210,4 +212,55 @@ test('a silent move distinguishes a retained paused track from idle and refuses 
   assert.equal(check({...paused, track: null}), null);
   assert.equal(check(paused, row(SVEND), {...state, playing: true}), null);
   assert.equal(check(paused, row(SVEND), {...state, devices: [{id: 'other', selected: true}]}), null);
+});
+
+test('G16 starts only on the verified idle kitchen, with the same HomePods, new owner and fresh quiet account', () => {
+  const rooms = [row(KITCHEN), row(FRIDA), row(SVEND)].map(r => ({...r, owntone_up: true}));
+  const entries = rooms.map((r, i) => ({id: i + 1, room_id: r.id, homepod_id: r.homepod_id}));
+  const old = {binding: {room_id: 'r0', ready: true, incarnation: 'old', registry: 'same'}, aliases: entries};
+  const fresh = {...old, binding: {...old.binding, incarnation: 'new'}};
+  const engine = {owntone_up: true, playing: false, volume: 8,
+    devices: [{id: 'hp0', selected: true}, {id: 'hp7'}, {id: 'hp6'}]};
+  const account = {ok: true, config_entry_id: 'account', observation: {status: 'fresh'},
+    playback: {state: 'no_active_playback'}};
+  const speaker = {state: 'idle', attributes: {volume_level: 0.08}};
+  const check = delta => restartKitchen({rooms, now: rooms, old, fresh, engine, account, speaker,
+    entryId: 'account', kitchen: KITCHEN, target: FRIDA, ...delta});
+  assert.equal(check({}), 'idle');
+  for (const delta of [
+    {fresh: old}, {fresh: {...fresh, binding: {...fresh.binding, registry: 'new'}}},
+    {fresh: {...fresh, binding: {...fresh.binding, room_id: 'r7'}}},
+    {fresh: {...fresh, aliases: [entries[0], entries[0], entries[2]]}},
+    {engine: {...engine, devices: [{id: 'hp7', selected: true}]}},
+    {engine: {...engine, devices: [...engine.devices, {id: 'hp7', selected: true}]}},
+    {engine: {...engine, volume: 9}}, {speaker: {...speaker, attributes: {volume_level: 0.1}}},
+    {now: [rooms[0], {...rooms[1], homepod_id: 'other'}, rooms[2]]},
+    {now: [rooms[0], {...rooms[1], name: 'Køkkenalrum'}, rooms[2]]},
+    {now: [rooms[0], rooms[1], {...rooms[2], playing: true}]},
+    {entryId: 'other'}, {account: {...account, observation: {status: 'stale'}}},
+    {account: {...account, playback: {state: 'playing'}}}, {account: {...account, playback: {state: 'paused'}}},
+  ]) assert.equal(check(delta), null);
+  const paused = {...rooms[0], state: 'paused', source: 'spotify', track: {uri: 'spotify:track:abc'}};
+  const retained = {now: [paused, ...rooms.slice(1)], speaker: {state: 'paused',
+    attributes: {...speaker.attributes, podconnect_account: 'own'}},
+    account: {...account, playback: {state: 'paused', item: paused.track}}, track: paused.track.uri};
+  assert.equal(check(retained), 'paused');
+  assert.equal(check({...retained, track: 'another'}), null);
+  assert.equal(check({...retained, speaker}), null);
+});
+
+
+test('a paused session must still be ours and reachable after a long wait', () => {
+  const rooms = [KITCHEN, FRIDA, SVEND];
+  const devices = rooms.map(r => ({id: r.homepod_id}));
+  assert.equal(outputsPresent(rooms, {devices}), true);
+  assert.equal(outputsPresent(rooms, {devices: [devices[0], devices[2], {name: FRIDA.name}]}), false);
+  assert.equal(outputsPresent(rooms, {devices: [...devices, devices[1]]}), false);
+  const own = {state: 'paused', attributes: {podconnect_account: 'own'}};
+  const before = spotify(2300);
+  const paused = {...before, playing: false, state: 'paused'};
+  assert.equal(retainedPause(before, paused, own), true);
+  assert.equal(retainedPause(before, row(KITCHEN), own), false);
+  assert.equal(retainedPause(before, {...paused, track: {uri: 'different'}}, own), false);
+  assert.equal(retainedPause(before, paused, {...own, attributes: {podconnect_account: 'other'}}), false);
 });
