@@ -214,6 +214,20 @@ export function silentMoveState(initial, now, state, aliases, from, to) {
     outputs?.length === 1 && outputs[0].id === current.homepod_id ? 'paused' : null;
 }
 
+// The room registry survives an AirPlay disappearance. Its IDs alone cannot prove availability.
+export function outputsPresent(rooms, engine) {
+  return rooms.length > 0 && Array.isArray(engine?.devices) &&
+    new Set(rooms.map(r => r.homepod_id)).size === rooms.length &&
+    rooms.every(r => r.homepod_id && engine.devices.filter(d => d.id === r.homepod_id).length === 1);
+}
+
+// A retired route can leave an empty player in place of the paused track. Do not send play to it.
+export function retainedPause(before, after, speaker) {
+  return !!before?.track?.uri && before.source === 'spotify' && after?.source === 'spotify' &&
+    after.homepod_id === before.homepod_id && after.state === 'paused' && after.playing === false &&
+    after.track?.uri === before.track.uri && speaker?.state === 'paused' && speaker.attributes?.podconnect_account === 'own';
+}
+
 // G16: the old catalogue identifies the requested HomePods, never the actor we can command.
 // "idle" is the only permission for a new Find tap. A retained session must be ours and stay paused.
 export function restartKitchen({rooms, now, old, fresh, engine, account, speaker, entryId, kitchen, target, track}) {
@@ -226,7 +240,7 @@ export function restartKitchen({rooms, now, old, fresh, engine, account, speaker
     rooms.every(r => c.aliases.filter(a => a.room_id === r.id && a.homepod_id === r.homepod_id).length === 1);
   const selected = engine.devices?.filter(d => d.selected);
   const row = now.find(r => r.id === kitchen.id);
-  if (!exact(old) || !exact(fresh) || old.binding.registry !== fresh.binding.registry ||
+  if (!outputsPresent(rooms, engine) || !exact(old) || !exact(fresh) || old.binding.registry !== fresh.binding.registry ||
       old.binding.incarnation === fresh.binding.incarnation || selected?.length !== 1 ||
       selected[0].id !== kitchen.homepod_id || !engine.owntone_up || engine.sound_fault ||
       !row || now.filter(r => /Køkkenalrum/i.test(r.name)).length !== 1 ||

@@ -13,7 +13,7 @@
 import {newLogLines, occupiedRooms, soundAllowed} from './green-check-lib.mjs';
 import {
   MAX_VOLUME, START_VOLUME, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState,
-  radioReturnTrack, restartKitchen, roomSounding, scenarioDetail, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
+  outputsPresent, radioReturnTrack, restartKitchen, retainedPause, roomSounding, scenarioDetail, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
   volumeHeld,
 } from './green-scenarios-lib.mjs';
 
@@ -276,6 +276,7 @@ export async function runScenarios(env) {
       await checkRooms();
       const [now, engine, aliases] = await Promise.all([pc.rooms(), pc.state(), pc.aliases()]);
       const mode = silentMoveState(rows, now, engine, aliases, from, roomId);
+      if (!outputsPresent(rows, engine)) throw new Stop('HomePod mangler inden rumskift');
       if (violation || mode !== 'paused')
         throw new Stop('intet sikkert rumskift; kontroller pause, session og rum');
       return {mode, binding: aliases.binding, track: now.find(r => r.id === from).track?.uri};
@@ -533,6 +534,10 @@ export async function runScenarios(env) {
       await tapTransport('Pause');
       if (!(await silent(4000)).ok) return {problems: ['pausen standsede ikke lyden']};
       await wait(minutes * 60000);
+      await checkRooms(kitchenEntity);
+      if (!retainedPause(paused, await kitchenRow(), await ha.state(kitchenEntity)))
+        throw new Stop('G4: det pausede nummer eller ejerskabet er tabt, ingen genoptagelse');
+      if (!outputsPresent(rows, await pc.state())) throw new Stop('G4: HomePod mangler før genoptagelse');
       const since = await tapTransport('Afspil');
       const evidence = await sound(4000, since);
       return {
@@ -606,6 +611,7 @@ export async function runScenarios(env) {
       if (current.length !== rows.length || familyRooms(current, kitchen.id).length
           || !roomSounding(current.find(row => row.id === kitchen.id)) || violation)
         throw new Stop('rummene ændrede sig før genstart; afbryder');
+      if (!outputsPresent(rows, await pc.state())) throw new Stop('G9: HomePod mangler før genstart');
       shared.track = current.find(r => r.id === kitchen.id)?.track?.uri;
       await supervisor(`/addons/${speakers.slug}/restart`, 'post');
       shared.restartAccepted = true;

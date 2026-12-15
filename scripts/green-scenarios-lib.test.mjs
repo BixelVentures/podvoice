@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   SPEAKERS_RELOAD_MIN, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState, roomSounding,
-  radioReturnTrack, restartKitchen, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+  outputsPresent, radioReturnTrack, restartKitchen, retainedPause, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
@@ -219,7 +219,8 @@ test('G16 starts only on the verified idle kitchen, with the same HomePods, new 
   const entries = rooms.map((r, i) => ({id: i + 1, room_id: r.id, homepod_id: r.homepod_id}));
   const old = {binding: {room_id: 'r0', ready: true, incarnation: 'old', registry: 'same'}, aliases: entries};
   const fresh = {...old, binding: {...old.binding, incarnation: 'new'}};
-  const engine = {owntone_up: true, playing: false, volume: 8, devices: [{id: 'hp0', selected: true}]};
+  const engine = {owntone_up: true, playing: false, volume: 8,
+    devices: [{id: 'hp0', selected: true}, {id: 'hp7'}, {id: 'hp6'}]};
   const account = {ok: true, config_entry_id: 'account', observation: {status: 'fresh'},
     playback: {state: 'no_active_playback'}};
   const speaker = {state: 'idle', attributes: {volume_level: 0.08}};
@@ -246,4 +247,20 @@ test('G16 starts only on the verified idle kitchen, with the same HomePods, new 
   assert.equal(check(retained), 'paused');
   assert.equal(check({...retained, track: 'another'}), null);
   assert.equal(check({...retained, speaker}), null);
+});
+
+
+test('a paused session must still be ours and reachable after a long wait', () => {
+  const rooms = [KITCHEN, FRIDA, SVEND];
+  const devices = rooms.map(r => ({id: r.homepod_id}));
+  assert.equal(outputsPresent(rooms, {devices}), true);
+  assert.equal(outputsPresent(rooms, {devices: [devices[0], devices[2], {name: FRIDA.name}]}), false);
+  assert.equal(outputsPresent(rooms, {devices: [...devices, devices[1]]}), false);
+  const own = {state: 'paused', attributes: {podconnect_account: 'own'}};
+  const before = spotify(2300);
+  const paused = {...before, playing: false, state: 'paused'};
+  assert.equal(retainedPause(before, paused, own), true);
+  assert.equal(retainedPause(before, row(KITCHEN), own), false);
+  assert.equal(retainedPause(before, {...paused, track: {uri: 'different'}}, own), false);
+  assert.equal(retainedPause(before, paused, {...own, attributes: {podconnect_account: 'other'}}), false);
 });
