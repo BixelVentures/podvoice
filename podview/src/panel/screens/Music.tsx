@@ -21,9 +21,9 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, chooseDestination, isActive, handoverCover, SELECTED_IDLE_MS, START_KEY, startMusic, useSpeakers}
-  from '../../lib/ha/podconnect';
-import {transport, useCatalog, useEntities, useEntity} from '../../lib/ha/transport';
+import {accountOf, chooseDestination, handoverCover, interruptedTrack, isActive, SELECTED_IDLE_MS, START_KEY, startMusic,
+  useSpeakers} from '../../lib/ha/podconnect';
+import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {useNav} from '../nav';
@@ -312,6 +312,9 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
   const {weather} = useCatalog();
   const now = useNow();
   const recent = useLibraryShelf(SHELVES[1], shown);
+  const selected = useSpeakers(state => state.nextDestination);
+  const entity = useEntity(shown ? destination : null);
+  const offer = useLink().connected ? interruptedTrack(entity) : null;
   const picks = usePicks(shown, weather[0] ?? null);
   const start = useStore(commands.store, state => state.wishes[START_KEY]);
   const starting = start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
@@ -323,10 +326,23 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
       startMusic(destination, startItemOf(item), 'idle');
     },
   });
+  const position = offer ? clock(offer.position_ms / 1000) : '';
+  const artist = offer?.artists.join(', ') ?? '';
+  const resume: IdleRow | null = offer && {
+    title: offer.title, cover: offer.artwork_url, label: `Fortsæt ${offer.title} fra ${position}`,
+    sub: [`Fra ${position}`, artist].filter(Boolean).join(' · '),
+    onPress: () => {
+      if (useSpeakers.getState().nextDestination !== selected) return;
+      startMusic(destination, {uri: offer.uri, kind: 'music', title: offer.title, artist,
+        artwork: offer.artwork_url, resumeId: offer.id}, 'idle');
+    },
+  };
+  const again = (recent.data?.items ?? []).filter(item => item.uri !== offer?.uri);
   return [
-    {label: discoveryPeriodLabel(now), rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
-      ? item.byline ?? '' : 'Spotify-playliste')) ?? []},
-    {label: 'Hør igen', rows: (recent.data?.items ?? []).slice(0, 2).map(item => row(item, item.byline ?? ''))},
+    resume ? {label: 'Fortsæt', rows: [resume]} : {label: discoveryPeriodLabel(now),
+      rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
+        ? item.byline ?? '' : 'Spotify-playliste')) ?? []},
+    {label: 'Hør igen', rows: again.slice(0, 2).map(item => row(item, item.byline ?? ''))},
   ];
 }
 

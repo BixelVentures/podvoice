@@ -1,3 +1,7 @@
+## 2.1.132
+
+- Når PodConnect har bevaret et afbrudt nummer, kan du vælge Fortsæt fra den gemte position. Afspilleren viser musikikonet, mens et cover hentes, og prøver billedet igen, hvis du vender tilbage til nummeret. Integration 0.1.116.
+
 ## 2.1.131
 
 - Når du vælger en sang i køen fra pause, beholder PodView dit valg, mens Spotify kort genoptager det gamle nummer. Integrationen er 0.1.115.

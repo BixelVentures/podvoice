@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   SPEAKERS_RELOAD_MIN, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState, roomSounding,
-  outputsPresent, radioReturnTrack, restartKitchen, retainedPause, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+  interruptedResume, outputsPresent, radioReturnTrack, restartKitchen, retainedPause, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
@@ -256,6 +256,7 @@ test('a paused session must still be ours and reachable after a long wait', () =
   assert.equal(outputsPresent(rooms, {devices}), true);
   assert.equal(outputsPresent(rooms, {devices: [devices[0], devices[2], {name: FRIDA.name}]}), false);
   assert.equal(outputsPresent(rooms, {devices: [...devices, devices[1]]}), false);
+  assert.equal(outputsPresent([KITCHEN, {...FRIDA, output_missing: true}, SVEND], {devices}), false);
   const own = {state: 'paused', attributes: {podconnect_account: 'own'}};
   const before = spotify(2300);
   const paused = {...before, playing: false, state: 'paused'};
@@ -263,4 +264,36 @@ test('a paused session must still be ours and reachable after a long wait', () =
   assert.equal(retainedPause(before, row(KITCHEN), own), false);
   assert.equal(retainedPause(before, {...paused, track: {uri: 'different'}}, own), false);
   assert.equal(retainedPause(before, paused, {...own, attributes: {podconnect_account: 'other'}}), false);
+});
+
+test('G4 permits one explicit continuation only for the same interruption and a fresh idle kitchen', () => {
+  const rooms = [KITCHEN, FRIDA, SVEND].map(r => row(r, {owntone_up: true}));
+  const track = {uri: 'spotify:track:' + 'x'.repeat(22), title: 'Song', position_ms: 83123, duration_ms: 180000};
+  const paused = {...rooms[0], source: 'spotify', state: 'paused', track, account_sha256: 'b'.repeat(64)};
+  const hint = {id: 'a'.repeat(32), registry: 'rooms', incarnation: 'new', track, account_sha256: paused.account_sha256};
+  const attrs = {volume_level: 0.08, podconnect_account: 'unknown', podconnect_interrupted: {id: hint.id, ...track}};
+  const speaker = {state: 'idle', attributes: attrs};
+  const account = {ok: true, config_entry_id: 'entry', observation: {status: 'fresh'},
+    playback: {state: 'no_active_playback'}};
+  const old = {binding: {room_id: 'r0', ready: true, registry: 'rooms', incarnation: 'old'},
+    aliases: rooms.map((r, i) => ({room_id: r.id, homepod_id: r.homepod_id, id: i + 1}))};
+  const fresh = {...old, binding: {...old.binding, incarnation: 'new'}};
+  const devices = rooms.map(r => ({id: r.homepod_id, selected: r.id === 'r0'}));
+  const engine = {owntone_up: true, playing: false, volume: 8, devices};
+  const check = (delta = {}, interrupted = hint) => interruptedResume({rooms, old, fresh, engine, account,
+    entryId: 'entry', kitchen: KITCHEN, target: FRIDA, paused, speaker,
+    now: [{...rooms[0], interrupted}, rooms[1], rooms[2]], ...delta});
+  assert.deepEqual(check(), {id: hint.id, label: 'Fortsæt Song fra 1:23', position: 83123});
+  for (const change of [{id: 'b'.repeat(32)}, {account_sha256: 'c'.repeat(64)}, {registry: 'other'},
+    {incarnation: 'old'}, {track: {...track, position_ms: 0}}, {track: {...track, uri: 'spotify:track:' + 'y'.repeat(22)}}])
+    assert.equal(check({}, {...hint, ...change}), null);
+  for (const delta of [{account: {...account, config_entry_id: 'other'}}, {account: {...account, playback: {state: 'paused'}}},
+    {account: {...account, observation: {status: 'stale'}}}, {fresh: old}, {engine: {...engine, volume: 9}},
+    {engine: {...engine, devices: [...devices, devices[0]]}}, {engine: {...engine, devices: devices.slice(0, 2)}},
+    {speaker: {...speaker, attributes: {...attrs, podconnect_account: 'other'}}},
+    {speaker: {...speaker, attributes: {...attrs, volume_level: 0.09}}},
+    {speaker: {...speaker, attributes: {...attrs, podconnect_interrupted: null}}},
+    {now: [{...rooms[0], interrupted: hint}, {...rooms[1], output_missing: true}, rooms[2]]},
+    {now: [{...rooms[0], interrupted: hint}, {...rooms[1], state: 'playing'}, rooms[2]]}])
+    assert.equal(check(delta), null);
 });
