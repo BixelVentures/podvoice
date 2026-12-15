@@ -19,7 +19,9 @@ export function MotionList({children, onSettled}: {children: ReactNode; onSettle
 
 /** One row of a MotionList. It clips its content only while it opens or closes (a row's own ring, hairline or
  *  pressed look may reach past its box at rest). */
-export function MotionRow({children, className, ...data}: {children: ReactNode; className?: string} &
+export function MotionRow({children, className, enter = true, ...data}: {
+  children: ReactNode; className?: string; enter?: boolean;
+} &
   Record<`data-${string}`, string | undefined>) {
   const reduced = useReducedMotion() ?? false;
   const node = useRef<HTMLDivElement>(null);
@@ -28,7 +30,7 @@ export function MotionRow({children, className, ...data}: {children: ReactNode; 
   };
   return (
     <motion.div ref={node} {...data} className={className}
-      initial={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
+      initial={!enter ? false : reduced ? {opacity: 0} : {opacity: 0, height: 0}}
       animate={reduced ? {opacity: 1} : {opacity: 1, height: 'auto'}}
       exit={reduced ? {opacity: 0} : {opacity: 0, height: 0}}
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}

@@ -10,10 +10,10 @@
 // HomePod is the selected output, OwnTone plays and the track position advances), the Speakers/OwnTone log lines in
 // the scenario's window (no 409 storm, no »sufficient data« starve) and the time to sound.
 
-import {newLogLines, soundAllowed} from './green-check-lib.mjs';
+import {newLogLines, occupiedRooms, soundAllowed} from './green-check-lib.mjs';
 import {
   MAX_VOLUME, START_VOLUME, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState,
-  roomSounding, scenarioDetail, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
+  radioReturnTrack, roomSounding, scenarioDetail, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
   volumeHeld,
 } from './green-scenarios-lib.mjs';
 
@@ -44,7 +44,7 @@ function podconnectApi(base, supervisor, slug) {
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(10000),
       });
-      if ([401, 403].includes(response.status) && attempt === 0) {
+      if (method === 'GET' && [401, 403].includes(response.status) && attempt === 0) {
         await open();
         continue;
       }
@@ -64,7 +64,8 @@ function podconnectApi(base, supervisor, slug) {
   return {
     rooms: async () => (await read('/api/rooms')).rooms || [],
     state: () => read('/api/state'),
-    aliases: () => read('/api/room-switch?idle_only=1'),
+    aliases: () => read('/api/room-switch'),
+    engine: async () => (await read('/api/start-volume/identity')).engine_device_id,
     // The engine's alias moves to the room without ever starting playback (idle_only, as Control's move does).
     switchIdle: (roomId, binding) => call('POST', '/api/room-switch', {
       room_id: roomId, expected_incarnation: binding.incarnation, expected_registry: binding.registry, idle_only: true,
@@ -94,9 +95,18 @@ export async function runScenarios(env) {
   const {kitchen, targets} = splitRooms(rows);
   if (!kitchen) return skipAll('Køkkenalrum findes ikke i PodConnects /api/rooms');
   const family = familyRooms(rows, kitchen.id);
-  const kitchenState = await ha.state(kitchenEntity);
+  const checkRooms = async (ownKitchen = null) => {
+    const states = await Promise.all([kitchenEntity, ...otherEntities].map(id => ha.state(id)));
+    const busy = occupiedRooms(states, ownKitchen);
+    if (busy.length || !soundAllowed()) throw new Stop('optaget, ukendt rum eller uden for lydvinduet');
+  };
+  try {
+    await checkRooms();
+  } catch (error) {
+    return skipAll(error.message);
+  }
   if (family.length) return skipAll(`${family.join(', ')} spiller for familien; rører intet`);
-  if (roomSounding(kitchen) || kitchenState.state === 'playing')
+  if (roomSounding(kitchen))
     return skipAll('Køkkenalrum spiller allerede for familien; rører den ikke');
   const quota = quotaState(await podconnectStates(ha, env));
   if (quota.limited) return skipAll(`Spotify-kvoten er brugt (til ${quota.until || 'ukendt'}); bruger den ikke`);
@@ -125,9 +135,11 @@ export async function runScenarios(env) {
     if (!violation && sounding.length) {
       const names = sounding.map(row => row.name || row.id).join(', ');
       // Our own parked session sounding in a child's room is paused at once; music the family started is not ours.
-      violation = moved ? `lyd i ${names} efter flytningen; sat på pause med det samme`
+      const parked = moved && sounding.find(row => row.id === moved && row.source === 'spotify');
+      const entity = parked && env.roomEntity(parked.id);
+      violation = entity ? `lyd i ${names} efter flytningen; stopper egen prøve`
         : `${names} begyndte at spille for familien; stopper uden at røre det`;
-      if (moved) await emergencyPause([kitchenEntity, ...otherEntities]);
+      if (entity) await emergencyPause([entity]);
     }
     if (violation && !/familien/.test(violation)) await emergencyPause([kitchenEntity]);
   };
@@ -202,6 +214,8 @@ export async function runScenarios(env) {
     if (stopped) return record(id, 'sprunget', stopped);
     const before = await addonLog();
     try {
+      if (violation) throw new Stop(violation);
+      await checkRooms(kitchenEntity);
       const out = (await body()) || {};
       if (out.status && out.status !== 'ok' && out.status !== 'fejl') return record(id, out.status, out.detail);
       const lines = newLogLines(before, await addonLog());
@@ -212,7 +226,7 @@ export async function runScenarios(env) {
       record(id, problems.length ? 'fejl' : 'ok', scenarioDetail([...problems, ...(out.notes || [])]));
     } catch (error) {
       await check.shot(`scenarie-${id.split(' ')[0]}`);
-      if (error instanceof Stop) stopped = error.message;
+      if (error instanceof Stop || /^G1[456] /.test(id)) stopped = error.message;
       record(id, 'fejl', String(error.message || error).split('\n')[0]);
     }
   };
@@ -254,24 +268,82 @@ export async function runScenarios(env) {
     return silent(4000);
   };
   // Move the paused session to a room without ever playing, and read the silent proof three times over ~3 s.
-  const moveIdle = async (roomId, binding) => {
-    const catalog = binding ? {binding} : await pc.aliases();
-    const reply = await pc.switchIdle(roomId, catalog.binding);
-    if (roomId !== kitchen.id) moved = true;
-    if (reply.status !== 200) return {ok: false, problems: [`/api/room-switch til ${roomId} gav ${reply.status}`]};
-    if (roomId === kitchen.id) moved = false;
+  const control = async (service, data) => (await ha.post(
+    `/api/services/podconnect/${service}?return_response`, data)).service_response;
+  const moveIdle = async (roomId, afterRestart = false) => {
+    const from = moved || kitchen.id;
+    if (!(await haPlaying(false))) throw new Stop('HA har endnu ikke bekræftet pause');
+    const target = rows.find(r => r.id === roomId);
+    if (roomId !== kitchen.id && !env.roomEntity(roomId)) throw new Stop('ingen entydig højttaler i HA');
+    const inspect = async () => {
+      await checkRooms();
+      const [now, engine, aliases] = await Promise.all([pc.rooms(), pc.state(), pc.aliases()]);
+      const mode = silentMoveState(rows, now, engine, aliases, from, roomId);
+      if (violation || !mode || (!afterRestart && mode !== 'paused'))
+        throw new Stop('intet sikkert rumskift; kontroller pause, session og rum');
+      return {mode, binding: aliases.binding, track: now.find(r => r.id === from).track?.uri};
+    };
+    const {mode, binding, track} = await inspect();
+    if (mode === 'idle') {
+      // No session survived the restart. Idle-only is checked atomically by Native at selection.
+      const reply = await pc.switchIdle(roomId, binding);
+      if (reply.status !== 200 || !reply.json?.accepted_local || !reply.json.idle_only)
+        throw new Stop(`idle-flyt til ${roomId} gav ${reply.status}; ingen gentagelse`);
+    } else {
+      // Never use a generic transfer: an external Spotify source could begin playing on the target.
+      const identity = {config_entry_id: env.entryId, kind: 'spotify_device', target_id: await pc.engine(),
+        room_id: roomId, homepod_id: target.homepod_id};
+      if (!identity.config_entry_id || !identity.target_id) throw new Stop('mangler konto eller motor');
+      let offer;
+      for (let n = 0; n < 12; n++) {
+        const source = await ha.state(from === kitchen.id ? kitchenEntity : env.roomEntity(from));
+        if (source.state === 'paused' && source.attributes.podconnect_account === 'own') {
+          offer = await control('get_room_move_controls', identity);
+          if (offer?.status === 'ready') break;
+        }
+        await wait(1000);
+      }
+      const {owner_epoch, next_command_sequence: command_sequence, move_offer} = offer || {};
+      if (!offer?.actions?.includes('move_existing_session') || !Number.isSafeInteger(command_sequence) ||
+          !(move_offer?.session_volume_percent >= 0 && move_offer.session_volume_percent <= MAX_VOLUME * 100))
+        throw new Stop('ingen godkendt pauset flytning ved sikker lydstyrke');
+      const request = {...identity, owner_epoch, command_sequence, move_offer, action: 'move_existing_session',
+        args: {}, expected_poll_sequence: offer.poll_sequence, request_id: `${owner_epoch}:${command_sequence}`};
+      const staged = await control('prepare_room_move_playback', request);
+      if (staged?.state !== 'staged') throw new Stop('flytningen kunne ikke forberedes');
+      let commit = false;
+      try {
+        const last = await inspect();
+        if (last.mode !== mode || last.track !== track || last.binding.incarnation !== binding.incarnation ||
+            last.binding.registry !== binding.registry) throw new Stop('session skiftede under forberedelsen');
+        commit = true;
+        const reply = await control('move_room_playback', request);
+        if (!reply?.accepted_room_move || reply.outcome !== 'accepted')
+          throw new Stop('flytning ikke bekræftet; ingen gentagelse');
+      } finally {
+        if (!commit) await control('cancel_room_move_preparation', {config_entry_id: env.entryId,
+          command_sequence, owner_epoch, request_id: request.request_id, offer_id: move_offer.offer_id,
+          binding_id: move_offer.binding_id});
+      }
+    }
+    moved = roomId === kitchen.id ? false : roomId;
     const problems = [];
     let proof = null;
     for (let n = 0; n < 3; n++) {
       await wait(1000);
       const [now, {devices}, aliases] = await Promise.all([pc.rooms(), pc.state(), pc.aliases()]);
       proof = silentProof({rows: now, devices, binding: aliases.binding, targetId: roomId});
+      const exact = devices.filter(d => d.selected);
+      if (exact.length !== 1 || exact[0].id !== target.homepod_id)
+        proof.problems.push('HomePod-id ikke bekræftet');
+      if (mode === 'paused' && !now.some(r => r.id === roomId && r.state === 'paused' && r.track?.uri === track))
+        proof.problems.push('det pausede nummer fulgte ikke med');
       if (!proof.safe) {
-        await emergencyPause([kitchenEntity, ...otherEntities]);
-        throw new Stop(`${roomId}: ${proof.problems.join('; ')}; sat på pause med det samme`);
+        await watch();
+        throw new Stop(`${roomId}: ${proof.problems.join('; ')}; prøven standset`);
       }
     }
-    problems.push(...proof.problems.map(problem => `${roomId}: ${problem}`));
+    if (proof.problems.length) throw new Stop(`${roomId}: ${proof.problems.join('; ')}`);
     return {ok: true, problems, pipeMeasured: proof.pipeMeasured};
   };
 
@@ -413,11 +485,13 @@ export async function runScenarios(env) {
 
     await scenario('G6 Spotify → radio → Spotify', async () => {
       const before = await kitchenRow();
+      const track = radioReturnTrack(before);
+      if (!track) return {problems: ['ingen bekræftet Spotify-sang før radio']};
       const p1 = await station(/\bp1\b/i);
       const onAir = await radio(8000, p1.since);
       if (!onAir.ok) return {problems: [`radioen (${p1.label}) spillede ikke inden 8 s`]};
       const since = Date.now();
-      await ha.service('media_player', 'media_play', {entity_id: kitchenEntity});
+      await ha.service('media_player', 'play_media', {entity_id: kitchenEntity, ...track});
       const evidence = await sound(4000, since, row => row.source === 'spotify');
       const after = evidence.row;
       return {
@@ -428,7 +502,7 @@ export async function runScenarios(env) {
           ...(after && before && Math.abs((after.volume ?? -1) - (before.volume ?? -1)) > 1
             ? [`lydstyrken ${before.volume} % → ${after.volume} %`] : []),
         ],
-        notes: [`radio efter ${ms(onAir.ms)}`, `tilbage via HA media_play: ${evidenceLine(evidence, 4000)}`],
+        notes: [`radio efter ${ms(onAir.ms)}`, `tilbage via HA play_media: ${evidenceLine(evidence, 4000)}`],
       };
     });
 
@@ -534,7 +608,12 @@ export async function runScenarios(env) {
         await ha.service('media_player', 'media_play', {entity_id: kitchenEntity});
         if (!(await sound(4000)).ok) return {problems: ['Køkkenalrum spillede ikke før genstarten']};
       }
-      shared.catalog = await pc.aliases().catch(() => null);
+      shared.catalog = await pc.aliases();
+      await checkRooms(kitchenEntity);
+      const current = await pc.rooms();
+      if (current.length !== rows.length || familyRooms(current, kitchen.id).length
+          || !roomSounding(current.find(row => row.id === kitchen.id)) || violation)
+        throw new Stop('rummene ændrede sig før genstart; afbryder');
       await supervisor(`/addons/${speakers.slug}/restart`, 'post');
       const restarted = Date.now();
       let alias = null;
@@ -569,16 +648,18 @@ export async function runScenarios(env) {
         if ((await ha.state(entity)).state === 'unavailable') problems.push(`${entity} er unavailable i HA`);
       problems.push(...(await panel.speakerOptions(now)));
       const target = silentTargets[0];
-      if (!target || !shared.catalog?.binding) return {problems, notes: ['intet rumskift (intet katalog fra før G9)']};
-      const paused = await pauseKitchen();
-      if (!paused.ok) return {problems: [...problems, 'Køkkenalrum kunne ikke sættes på pause']};
-      // The catalog read before the restart: after R1 a room switch needs no fresh read.
-      const old = await moveIdle(target.id, shared.catalog.binding);
-      if (!old.ok) problems.push(`${old.problems.join('; ')} med kataloget fra før genstarten`);
-      else problems.push(...old.problems);
-      const back = await moveIdle(kitchen.id);
-      problems.push(...back.problems);
-      return {problems, notes: [`${now.length} rum`, old.ok ? 'rumskift uden ny katalog-læsning' : '']};
+      if (!target || !shared.catalog?.binding) return {problems: [...problems, 'mangler kataloget fra før G9']};
+      const fresh = await pc.aliases();
+      if (fresh.binding.registry !== shared.catalog.binding.registry ||
+          fresh.binding.incarnation === shared.catalog.binding.incarnation)
+        throw new Stop('ændret rumkatalog eller ingen ny motor efter G9');
+      if (roomSounding(await kitchenRow()) && !(await pauseKitchen()).ok)
+        throw new Stop('Køkkenalrum kunne ikke sættes på pause');
+      // Keep the exact pre-restart destination. Never send the retired actor's nonce.
+      const out = await moveIdle(target.id, true);
+      const back = await moveIdle(kitchen.id, true);
+      return {problems: [...problems, ...out.problems, ...back.problems],
+        notes: [`${now.length} rum`, 'uændret rumvalg, ny motoridentitet']};
     });
 
     await scenario('G8 transfer fra appen', async () => ({
@@ -589,14 +670,20 @@ export async function runScenarios(env) {
     check.record('scenarie G14–G16 fysisk lyd i r6/r7', STORIES, 'afventer ejer',
       'ejeren lytter selv i Frida\'s og Svend\'s værelser, når det passer familien');
   } finally {
-    // Back to a quiet kitchen with the session bound there; twice, as a start on its way may land late.
+    // Look twice for a late start. Send at most one cleanup pause.
     for (const pause of [0, 4000]) {
       await sleep(pause);
-      await ha.service('media_player', 'media_pause', {entity_id: kitchenEntity}).catch(() => {});
+      const row = await kitchenRow().catch(() => null);
+      if (row && roomSounding(row)) {
+        await ha.service('media_player', 'media_pause', {entity_id: kitchenEntity})
+          .catch(() => record('oprydning', 'fejl', 'ukendt udfald; kontrollér Køkkenalrum'));
+        break;
+      }
     }
     try {
       const aliases = await pc.aliases();
-      if (aliases.binding?.room_id !== kitchen.id) await pc.switchIdle(kitchen.id, aliases.binding);
+      if (!stopped && !violation && moved && aliases.binding?.room_id === moved &&
+          (await pc.rooms()).every(r => r.state === 'idle' && !r.playing)) await pc.switchIdle(kitchen.id, aliases.binding);
     } catch {}
     watching = false;
     await watcher;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   SPEAKERS_RELOAD_MIN, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState, roomSounding,
-  selectedRooms, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
+  radioReturnTrack, selectedRooms, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, tooLoud, volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
@@ -185,4 +185,29 @@ test('the runner enforces the house rules itself', () => {
   const restore = source.slice(source.indexOf('} finally {'));
   assert.match(restore, /media_pause/, 'the kitchen ends paused');
   assert.match(restore, /switchIdle\(kitchen\.id/, 'and the session bound to Køkkenalrum');
+});
+
+test('G6 must explicitly start the same Spotify track in the kitchen, never resume the active radio', () => {
+  const uri = 'spotify:track:1234567890123456789012';
+  const playing = row(KITCHEN, {source: 'spotify', playing: true, state: 'playing', track: {uri}});
+  assert.deepEqual(radioReturnTrack(playing), {media_content_id: uri, media_content_type: 'track'});
+  assert.equal(radioReturnTrack({...playing, source: 'radio'}), null);
+  assert.equal(radioReturnTrack({...playing, track: {uri: 'spotify:playlist:other'}}), null);
+  assert.equal(radioReturnTrack(null), null);
+});
+
+test('a silent move distinguishes a retained paused track from idle and refuses uncertain or changed rooms', () => {
+  const initial = [row(KITCHEN), row(SVEND)];
+  const paused = row(KITCHEN, {source: 'spotify', state: 'paused', track: {uri: 'spotify:track:fixture'}});
+  const state = {playing: false, devices: [{id: 'hp0', selected: true}]};
+  const aliases = {binding: {ready: true, room_id: 'r0'}};
+  const check = (a, b = row(SVEND), engine = state) =>
+    silentMoveState(initial, [a, b], engine, aliases, 'r0', 'r6');
+  assert.equal(check(paused), 'paused');
+  assert.equal(check(row(KITCHEN)), 'idle');
+  assert.equal(check(paused, row(SVEND, {state: 'connecting'})), null);
+  assert.equal(check(paused, row(SVEND, {homepod_id: 'changed'})), null);
+  assert.equal(check({...paused, track: null}), null);
+  assert.equal(check(paused, row(SVEND), {...state, playing: true}), null);
+  assert.equal(check(paused, row(SVEND), {...state, devices: [{id: 'other', selected: true}]}), null);
 });

@@ -200,7 +200,8 @@ export function Queue({entityId}: {entityId: string}) {
             // tap and jumps only when PodConnect offers it then, so a read made a moment too early never locks it.
             const selectable = !other;
             return (
-              <MotionRow key={key} className="-mx-3 px-3">
+              // A fetched batch must be tappable at its final height immediately. Keep the exit on confirmation.
+              <MotionRow enter={false} key={key} className="-mx-3 px-3">
                 <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}

@@ -192,3 +192,24 @@ export function quotaState(states) {
 export function scenarioDetail(parts) {
   return [...new Set(parts.filter(Boolean))].join('; ');
 }
+
+// A radio takeover ends the Spotify session. A generic resume controls the active radio, not Spotify.
+export function radioReturnTrack(row) {
+  const uri = row?.track?.uri;
+  if (!roomSounding(row) || row.source !== 'spotify' || !/^spotify:track:[a-zA-Z0-9]{22}$/.test(uri)) return null;
+  return {media_content_id: uri, media_content_type: 'track'};
+}
+
+// A paused session still has a Native owner. An idle alias (no session) is not evidence of pause.
+export function silentMoveState(initial, now, state, aliases, from, to) {
+  const current = now.find(r => r.id === from);
+  const matches = r => r.homepod_id && now.filter(v => v.id === r.id && v.homepod_id === r.homepod_id).length === 1;
+  if (!current || from === to || !initial.some(r => r.id === to) || initial.length !== now.length ||
+      !initial.every(matches) || !aliases?.binding?.ready || aliases.binding.room_id !== from ||
+      state.playing !== false || now.some(r => roomSounding(r) || !['paused', 'idle'].includes(r.state) ||
+        r.playing !== false || r.pipe_bytes > 0 || (r.id !== from && r.state !== 'idle'))) return null;
+  if (current.state === 'idle' && !current.source) return 'idle';
+  const outputs = state.devices?.filter(d => d.selected);
+  return current.state === 'paused' && current.source === 'spotify' && current.track?.uri &&
+    outputs?.length === 1 && outputs[0].id === current.homepod_id ? 'paused' : null;
+}

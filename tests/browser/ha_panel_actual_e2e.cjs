@@ -852,6 +852,43 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Fra iPhone«, the geometry.
  await recipeAddSteps(page,base,{sleep,assert});
 
+ // Green 15 Dec: twenty upcoming songs made the outer screen scroll, moving the Kø heading and cutting
+ // off the card. A full queue scrolls inside its own card; its bottom stays level with the player.
+ await page.goto(base+'/ha_panel/host.html',{waitUntil:'load'});
+ await page.evaluate(()=>{
+  const items=Array.from({length:20},(_,i)=>({id:String(i+1).padStart(24,'a'),order:i+1,
+   uri:'spotify:track:'+String(i+100).padStart(22,'0'),title:'Nummer '+(i+1),artist:'Test'}));
+  window.fakeHass.handle('podvoice.music_queue',()=>({response:{ok:true,status:'ready',items,selectable:true}}));
+  window.fakeHass.patch('media_player.kokkenalrum','playing',{media_title:'Start',
+   media_content_id:'spotify:track:0000000000000000000999'});
+ });
+ const longQueue=page.frameLocator('iframe');
+ await longQueue.getByRole('button',{name:/^Vis kø/}).first().tap();
+ const lastSong=longQueue.locator('#queue button[data-current="false"]').nth(19);
+ await lastSong.waitFor();
+ const initialHeight=await lastSong.evaluate(song=>song.closest('#queue').scrollHeight);
+ await sleep(800);
+ assert.equal(await lastSong.evaluate(song=>song.closest('#queue').scrollHeight),initialHeight,
+  'incoming rows do not grow under a finger after the buttons appear');
+ const geometry=()=>lastSong.evaluate(song=>{
+  const queue=song.closest('#queue'),screen=queue.closest('[data-screen="music"]');
+  const box=queue.getBoundingClientRect(),row=song.getBoundingClientRect();
+  const player=document.querySelector('aside[aria-label="Rummets musik"] article').getBoundingClientRect();
+  return {heading:document.querySelector('#queue-title').getBoundingClientRect().top,
+   bottom:box.bottom,player:player.bottom,outer:screen.scrollTop,inner:queue.scrollTop,
+   visible:row.bottom<=box.bottom+1&&row.top>=box.top-1};
+ });
+ const startQueue=await geometry();
+ assert(Math.abs(startQueue.bottom-startQueue.player)<1,'the long queue ends level with the player');
+ assert(!startQueue.visible,'the last song starts below the fold');
+ await lastSong.evaluate(song=>song.scrollIntoView({block:'end'}));
+ await sleep(200);
+ const endQueue=await geometry();
+ assert(endQueue.visible&&endQueue.inner>0,'the last song is reached by scrolling #queue');
+ assert.equal(endQueue.outer,0,'the outer music screen never scrolls');
+ assert(Math.abs(startQueue.heading-endQueue.heading)<1,'the queue heading stays put');
+ assert(Math.abs(endQueue.bottom-endQueue.player)<1,'the scrolled queue stays aligned');
+
  // 11. Reduced motion (the system setting, read when the page starts): a push is a short cross-fade, nothing slides.
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.goto(base+'/ha_panel/host.html',{waitUntil:'load'});

@@ -47,7 +47,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   PERSISTENT_ERROR, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
-  soundAllowed, summary,
+  occupiedRooms, soundAllowed, summary,
 } from './green-check-lib.mjs';
 import {
   GREEN_BASE, GREEN_PANEL, greenBrowserContext, greenLaunchOptions, openGreenPodView, readGreenToken,
@@ -230,6 +230,12 @@ function installProbe() {
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) return false;
     if (rect.right < 0 || rect.left > innerWidth) return false;
+    // A row below QueueCard's scrollport may still be inside the iframe. Even a partly visible row counts.
+    const queue = el.closest('#queue');
+    if (queue && queue !== el) {
+      const clip = queue.getBoundingClientRect();
+      if (rect.bottom <= clip.top || rect.top >= clip.bottom) return false;
+    }
     const style = getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none';
   };
@@ -874,33 +880,42 @@ async function soundChecks(check, ha, area) {
     check.record('lyd', 'A1 A2 H1 R1 R2', 'fejl', `${missing} blev ikke fundet i HA; ingen lyd afspillet`);
     return;
   }
-  const busy = [];
-  for (const id of others) if ((await ha.state(id)).state === 'playing') busy.push(id);
-  if (busy.length) {
-    check.record('lyd', 'A1 A2 H1 R1 R2', 'sprunget', `${busy.join(', ')} spiller; rører den ikke`);
-    return;
-  }
-  const quiet = () => ha.service('media_player', 'volume_set', {entity_id: kitchen, volume_level: 0.08});
+  let started = false;
+  let blocked = false;
   const guard = async () => {
-    const state = await ha.state(kitchen);
-    if ((state.attributes.volume_level ?? 0) > 0.1) {
-      await ha.service('media_player', 'media_pause', {entity_id: kitchen});
-      throw new Error(`lydstyrken var ${Math.round(state.attributes.volume_level * 100)} %; sat på pause`);
+    const states = await Promise.all([kitchen, ...others].map(id => ha.state(id))).catch(error => {
+      blocked = true;
+      throw error;
+    });
+    const busy = occupiedRooms(states, started ? kitchen : null);
+    if (!soundAllowed() || busy.length) {
+      blocked = true;
+      throw new Error(busy.length ? `optaget eller ukendt: ${busy.join(', ')}; stopper prøven` : 'lydvinduet er slut');
     }
-    for (const id of others)
-      if ((await ha.state(id)).state === 'playing') {
-        await ha.service('media_player', 'media_pause', {entity_id: id});
-        throw new Error(`${id} begyndte at spille; sat på pause med det samme`);
-      }
+    if (started && (states[0].attributes.volume_level ?? 1) > 0.1) {
+      blocked = true;
+      throw new Error('lydstyrken er ukendt eller over 10 %; stopper prøven');
+    }
+  };
+  const quiet = async () => {
+    await guard();
+    await ha.service('media_player', 'volume_set', {entity_id: kitchen, volume_level: 0.08});
+  };
+  const beforeStart = async () => {
+    await guard();
+    started = true;
   };
   const step = async (id, stories, body) => {
+    if (blocked) return check.record(`lyd: ${id}`, stories, 'sprunget', 'prøven er standset');
     try {
+      await guard();
       const problems = (await body()) || [];
       if (problems.length) await check.shot(`lyd-${id}`);
       check.record(`lyd: ${id}`, stories, problems.length ? 'fejl' : 'ok', problems.join('; '));
       return !problems.length;
     } catch (error) {
-      await check.shot(`lyd-${id}`);
+      blocked = true;
+      if (!started) await check.shot(`lyd-${id}`);
       check.record(`lyd: ${id}`, stories, 'fejl', error.message.split('\n')[0]);
       return false;
     }
@@ -950,6 +965,7 @@ async function soundChecks(check, ha, area) {
     return f().locator('#find-view button[data-kind]:not([disabled])');
   };
   const tapWatched = async (locator, after) => {
+    await beforeStart();
     await check.gc('begin', false);
     await locator.first().tap();
     const result = await after();
@@ -958,26 +974,16 @@ async function soundChecks(check, ha, area) {
     return {result, flash};
   };
 
-  // The volume must be at most 10 % before the first sound. If the speaker refuses a volume change
-  // while it is quiet, no sound is made at all.
+  // Observe 8 % before any test start. A rejected or unknown write is not retried.
   try {
     await quiet();
-  } catch {
-    // The refused volume call is our own; its log lines are not a product regression.
-    check.ownLogLines.push(/volume failed|Native route unavailable/i);
-  }
-  const level = (await waitState(ha, kitchen, s => (s.attributes.volume_level ?? 1) <= 0.1, 4000)).state;
-  if ((level?.attributes?.volume_level ?? 1) > 0.1) {
-    const percent = Math.round((level?.attributes?.volume_level ?? 1) * 100);
-    check.record('lyd', 'A1 A2 H1 R1 R2', 'sprunget',
-      `${kitchen} kan ikke sættes til ≤10 % før afspilning (står på ${percent} %); ingen lyd afspillet`);
-    return;
+    const level = await waitState(ha, kitchen, s => Math.round(s.attributes.volume_level * 100) === 8, 4000);
+    if (!level.ok) throw new Error('8 % kunne ikke bekræftes før start');
+  } catch (error) {
+    check.record('lyd', 'A1 A2 H1 R1 R2', 'sprunget', error.message.split('\n')[0]);
+    return false;
   }
   try {
-    if ((await ha.state(kitchen)).state === 'playing') {
-      await ha.service('media_player', 'media_pause', {entity_id: kitchen});
-      await notPlaying();
-    }
     await step('kold start', 'H4', async () => {
       check.frameErrors.push(...(await check.readFrameErrors()));
       check.frame = await openPodView(check.page, {room: area});
@@ -1002,6 +1008,7 @@ async function soundChecks(check, ha, area) {
         // Cold start with an empty player: start something from Find musik so there is a queue.
         const choice = await openFind();
         await quiet();
+        await beforeStart();
         await choice.first().tap();
         const first = await waitState(ha, kitchen, s => s.state === 'playing', 8000);
         await guard();
@@ -1076,6 +1083,7 @@ async function soundChecks(check, ha, area) {
       // Another tile than the one playing now.
       const pick = choice.nth(1);
       await quiet();
+      await beforeStart();
       await pick.tap();
       const started = s => s.state === 'playing' && s.attributes.media_title !== title;
       const result = await waitState(ha, kitchen, started, 8000);
@@ -1097,6 +1105,7 @@ async function soundChecks(check, ha, area) {
       // and again the moment the station plays. A radio that cannot take the level now still gets it below.
       await ha.post('/api/services/podvoice/radio_command?return_response',
         {action: 'volume', volume_percent: 8}).catch(() => {});
+      await beforeStart();
       await station.first().tap();
       await waitState(ha, kitchen, s => s.attributes.podconnect_source === 'radio', 8000);
       await quiet();
@@ -1126,14 +1135,21 @@ async function soundChecks(check, ha, area) {
     });
   } finally {
     // Twice, a few seconds apart: a start still on its way (a station connecting) may begin after the first look.
-    for (const wait of [0, 4000]) {
+    for (const wait of started ? [0, 4000] : []) {
       await sleep(wait);
       try {
-        if ((await ha.state(kitchen)).state === 'playing')
+        if ((await ha.state(kitchen)).state === 'playing') {
           await ha.service('media_player', 'media_pause', {entity_id: kitchen});
-      } catch {}
+          break;
+        }
+      } catch {
+        blocked = true;
+        check.record('lyd: oprydning', 'A1', 'fejl', 'ukendt udfald; kontrollér Køkkenalrum');
+        break;
+      }
     }
   }
+  return !blocked;
 }
 
 // The panel's music controls for the audio scenarios (scripts/green-scenarios.mjs), only for Køkkenalrum's player:
@@ -1194,6 +1210,8 @@ async function scenarios(check, ha, addons) {
     .filter(e => e.platform === 'podconnect' && e.entity_id.startsWith('media_player.')).map(e => e.entity_id);
   await runScenarios({
     check, ha, args, addons, base: BASE, kitchenEntity: kitchen, otherEntities: others, podconnectEntities,
+    entryId: registry.find(e => e.platform === 'podconnect' && e.entity_id === kitchen)?.config_entry_id,
+    roomEntity: id => registry.find(e => others.includes(e.entity_id) && e.unique_id === `${e.config_entry_id}_room_${id}`)?.entity_id,
     supervisor: (endpoint, method, data) => supervisor(page, endpoint, method, data),
     systemLog: () => callWS(page, {type: 'system_log/list'}),
     panel: scenarioPanel(check, ha, kitchen),
@@ -1347,7 +1365,8 @@ async function main() {
     const check = new Check(page, frame, out);
     const kitchen = await kitchenArea(page).catch(() => null);
     await silentChecks(check, kitchen);
-    if (flag('--sound')) await soundChecks(check, ha, kitchen);
+    let safe = false;
+    if (flag('--sound')) safe = await soundChecks(check, ha, kitchen);
     else check.record('lyd', 'A1 A2 H1 R1 R2', 'sprunget', 'kør med --sound kl. 08–18');
     await sleep(2000);
     // The scenarios judge their own log window (a restart and 409s are part of them), so the run's log check
@@ -1355,6 +1374,7 @@ async function main() {
     logResults(check, before, await readLogs(page, ha, addons), startedAt);
     if (flag('--scenarios')) {
       if (!flag('--sound')) check.record('scenarier', 'lyd §5', 'sprunget', 'kør med --sound --scenarios kl. 08–18');
+      else if (!safe) check.record('scenarier', 'lyd §5', 'sprunget', 'lydprøven er standset');
       else await scenarios(check, ha, addons);
     }
     const jsErrors = [...new Set([...check.frameErrors, ...(await check.readFrameErrors()), ...pageErrors])];

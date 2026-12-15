@@ -1,3 +1,7 @@
+## 2.1.130
+
+- PodView holder køens overskrift og Find musik på plads, når du ruller eller skifter nummer i en lang kø. Integrationen er 0.1.114.
+
 ## 2.1.129
 
 - PodView venter på bekræftet afspilning og fastholder den valgte lydstyrke under opkobling. Ro-nat følger den valgte lysstyrke. Mindre rettelser til timere, lys, svar, opskrifter og forbindelse. Integrationen er PodVoice 0.1.113.
