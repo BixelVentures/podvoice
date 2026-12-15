@@ -16,11 +16,18 @@ export function CoverPlaceholder({size, className}: {size: number; className?: s
   );
 }
 
-/** A cover's picture, or null once that picture failed to load (a new picture is tried again). */
-export function useCover(src: string | null | undefined): {src: string | null; onError: () => void} {
-  const [failed, setFailed] = useState<string | null>(null);
-  const shown = src && src !== failed ? src : null;
-  return {src: shown, onError: () => {
-    setFailed(src ?? null);
-  }};
+// A result belongs to one visit to the picture. An exiting A may still answer after A → B → A.
+// A re-render of the same failed visit keeps the disc without repeatedly requesting the picture.
+export function useCover(src: string | null | undefined) {
+  const [image, setImage] = useState({src, status: 'waiting'});
+  if (src !== image.src) setImage({src, status: 'waiting'});
+  const settle = (status: 'loaded' | 'failed') => {
+    setImage(current => current === image && current.status === 'waiting' ? {src, status} : current);
+  };
+  return {
+    src: src && image.status !== 'failed' ? src : null,
+    loaded: image.status === 'loaded',
+    onLoad: () => { settle('loaded'); },
+    onError: () => { settle('failed'); },
+  };
 }

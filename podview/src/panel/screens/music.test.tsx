@@ -497,6 +497,147 @@ describe('Musik on the HA panel', () => {
     return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   };
 
+  // A route lost on pause is an offer to start again in that room, never a still-loaded song.
+  const kitchen = 'media_player.kokkenalrum';
+  const interrupted = {id: 'a'.repeat(32), uri: `spotify:track:${'5'.padStart(22, '0')}`, title: 'Holocene',
+    artists: ['Bon Iver'], position_ms: 83_123, duration_ms: 300_000};
+  const continueLabel = 'Fortsæt Holocene fra 1:23';
+  const showInterrupted = () => {
+    queryClient.clear();
+    mount(hass => {
+      hass.patch(kitchen, 'idle', {media_title: undefined, media_content_id: undefined, media_artist: undefined,
+        podconnect_source: null, podconnect_account: 'unknown', podconnect_interrupted: interrupted});
+      hass.patch('media_player.stue', 'idle', {});
+    });
+    return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+  };
+
+  it('interrupted: resumes only by explicit tap, once, and waits for the real URI on that speaker', async () => {
+    const aside = showInterrupted();
+    const button = await aside.findByRole('button', {name: continueLabel});
+    expect(aside.getByText('Fra 1:23 · Bon Iver')).toBeTruthy();
+    expect(aside.queryByRole('button', {name: 'Afspil'})).toBeNull();
+    const recent = await aside.findByRole('group', {name: 'Hør igen'});
+    expect(within(recent).queryByText('Holocene')).toBeNull();
+    expect(called('play_media')).toHaveLength(0);
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await waitFor(() => {
+      expect(called('play_media')).toHaveLength(1);
+    });
+    expect(called('play_media')[0]).toMatchObject({domain: 'media_player', entityId: kitchen,
+      data: {media_content_type: 'music', media_content_id: `podconnect:resume:${interrupted.id}`}});
+    expect(useSpeakers.getState().pending?.uri).toBe(interrupted.uri);
+    expect(commands.store.getState().wishes[START_KEY]?.value).toBe(interrupted.uri);
+    act(() => {
+      fake.patch(kitchen, 'playing', {media_title: 'Holocene', media_content_id: interrupted.uri,
+        podconnect_source: 'spotify', podconnect_account: 'own', podconnect_interrupted: undefined});
+    });
+    await waitFor(() => {
+      expect(useSpeakers.getState().pending).toBeNull();
+      expect(aside.getByRole('button', {name: 'Pause'})).toBeTruthy();
+    });
+  });
+
+  it('interrupted: ignores expired, invalid, offline and cross-account offers, also when a stale row is tapped',
+    async () => {
+      const aside = showInterrupted();
+      const button = await aside.findByRole('button', {name: continueLabel});
+      act(() => {
+        fake.patch(kitchen, 'idle', {podconnect_interrupted: {...interrupted, id: 'b'.repeat(32)}});
+        button.click();
+      });
+      expect(called('play_media')).toHaveLength(0);
+      for (const bad of [null, {...interrupted, id: 'bad'}, {...interrupted, uri: 'spotify:track:bad'},
+        {...interrupted, position_ms: -1}, {...interrupted, position_ms: 300_000}]) {
+        act(() => {
+          fake.patch(kitchen, 'idle', {podconnect_interrupted: bad});
+        });
+        await waitFor(() => {
+          expect(aside.queryByRole('group', {name: 'Fortsæt'})).toBeNull();
+        });
+      }
+      act(() => {
+        fake.patch(kitchen, 'idle', {podconnect_interrupted: interrupted, podconnect_account: 'other'});
+      });
+      expect(aside.queryByRole('button', {name: continueLabel})).toBeNull();
+      act(() => {
+        fake.patch(kitchen, 'idle', {podconnect_account: 'unknown'});
+      });
+      const shown = await aside.findByRole('button', {name: continueLabel});
+      act(() => {
+        fake.setConnected(false);
+        shown.click();
+      });
+      await waitFor(() => {
+        expect(aside.queryByRole('button', {name: continueLabel})).toBeNull();
+      });
+      expect(called('play_media')).toHaveLength(0);
+    });
+
+  it('interrupted: a fresh start supersedes a recovery even if its receipt arrives last', async () => {
+    const aside = showInterrupted();
+    const button = await aside.findByRole('button', {name: continueLabel});
+    let answer!: (receipt: object) => void;
+    const old = fake.handlerOf('media_player.play_media');
+    fake.handle('media_player.play_media', (data, to, reply) => {
+      if (data.media_content_id === `podconnect:resume:${interrupted.id}`) {
+        return new Promise(resolve => { answer = resolve; });
+      }
+      return old?.(data, to, reply);
+    });
+    act(() => {
+      button.click();
+    });
+    await waitFor(() => {
+      expect(called('play_media')).toHaveLength(1);
+    });
+    act(() => {
+      startMusic(kitchen, {kind: 'music', title: 'Flume', artist: 'Bon Iver', artwork: null,
+        uri: `spotify:track:${'3'.padStart(22, '0')}`}, 'idle');
+      answer({context: {id: 'late'}});
+    });
+    await waitFor(() => {
+      expect(aside.getByText('Flume')).toBeTruthy();
+      expect(useSpeakers.getState().pending).toBeNull();
+    });
+    expect(called('play_media')).toHaveLength(2);
+  });
+
+  it('interrupted: no retry after a missing confirmation, a refusal or a reconnect', async () => {
+    const aside = showInterrupted();
+    const button = await aside.findByRole('button', {name: continueLabel});
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      act(() => {
+        button.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(START_WAIT_MS + 1);
+      });
+      expect(useSpeakers.getState().failed?.outcome).toBe('unknown');
+      expect(useSpeakers.getState().pending).toBeNull();
+      act(() => {
+        fake.setConnected(false);
+        fake.setConnected(true);
+      });
+      expect(called('play_media')).toHaveLength(1);
+      fake.mode = 'refuse';
+      const next = await aside.findByRole('button', {name: continueLabel});
+      act(() => {
+        next.click();
+      });
+      await waitFor(() => {
+        expect(useSpeakers.getState().failed?.outcome).toBe('rejected');
+      });
+      expect(called('play_media')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Player-Tom: »Hør igen« on its own; the period’s first AI pick once Find musik has read it', async () => {
     queryClient.clear();
     fakeFindMusic.addon = 'up';

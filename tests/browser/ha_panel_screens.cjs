@@ -59,7 +59,9 @@ async function compare(page, actual, expected) {
   return page.evaluate(async ([a, b, tolerance]) => {
     const load = async data => createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
     const [one, two] = await Promise.all([load(a), load(b)]);
-    if (one.width !== two.width || one.height !== two.height) return {ratio: 1, diff: null};
+    // A changed canvas is a failure of its own. No pixels have been compared yet.
+    if (one.width !== two.width || one.height !== two.height)
+      return {dimensions: `expected ${two.width}×${two.height}, got ${one.width}×${one.height}`};
     const pixels = bitmap => {
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const context = canvas.getContext('2d');
@@ -148,16 +150,17 @@ async function compare(page, actual, expected) {
         console.log(`  ${name}: baseline written`);
         return;
       }
-      const {ratio, diff} = await compare(scratch, actual, fs.readFileSync(file));
-      const percent = (ratio * 100).toFixed(3);
-      if (ratio <= MAX_DIFF) {
+      const {ratio, diff, dimensions} = await compare(scratch, actual, fs.readFileSync(file));
+      const percent = dimensions ? null : (ratio * 100).toFixed(3);
+      if (!dimensions && ratio <= MAX_DIFF) {
         console.log(`  ${name}: ok (${percent} % differ)`);
         return;
       }
       const out = env.artifactDir();
       fs.writeFileSync(path.join(out, `${name}.actual.png`), actual);
       if (diff) fs.writeFileSync(path.join(out, `${name}.diff.png`), Buffer.from(diff, 'base64'));
-      console.log(`  ${name}: DIFFERS (${percent} % of the pixels; ${out})`);
+      const reason = dimensions ?? `${percent} % of the pixels`;
+      console.log(`  ${name}: DIFFERS (${reason}; ${out})`);
       failures.push(name);
     };
 

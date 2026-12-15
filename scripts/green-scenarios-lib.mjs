@@ -218,7 +218,7 @@ export function silentMoveState(initial, now, state, aliases, from, to) {
 export function outputsPresent(rooms, engine) {
   return rooms.length > 0 && Array.isArray(engine?.devices) &&
     new Set(rooms.map(r => r.homepod_id)).size === rooms.length &&
-    rooms.every(r => r.homepod_id && engine.devices.filter(d => d.id === r.homepod_id).length === 1);
+    rooms.every(r => !r.output_missing && r.homepod_id && engine.devices.filter(d => d.id === r.homepod_id).length === 1);
 }
 
 // A retired route can leave an empty player in place of the paused track. Do not send play to it.
@@ -240,7 +240,8 @@ export function restartKitchen({rooms, now, old, fresh, engine, account, speaker
     rooms.every(r => c.aliases.filter(a => a.room_id === r.id && a.homepod_id === r.homepod_id).length === 1);
   const selected = engine.devices?.filter(d => d.selected);
   const row = now.find(r => r.id === kitchen.id);
-  if (!outputsPresent(rooms, engine) || !exact(old) || !exact(fresh) || old.binding.registry !== fresh.binding.registry ||
+  if (!outputsPresent(rooms, engine) || !outputsPresent(now, engine) || !exact(old) || !exact(fresh) ||
+      old.binding.registry !== fresh.binding.registry ||
       old.binding.incarnation === fresh.binding.incarnation || selected?.length !== 1 ||
       selected[0].id !== kitchen.homepod_id || !engine.owntone_up || engine.sound_fault ||
       !row || now.filter(r => /Køkkenalrum/i.test(r.name)).length !== 1 ||
@@ -258,4 +259,29 @@ export function restartKitchen({rooms, now, old, fresh, engine, account, speaker
       now.length === rooms.length && rooms.every(r => now.some(v => v.id === r.id && v.homepod_id === r.homepod_id &&
         (r.id === kitchen.id || (v.state === 'idle' && !v.playing))))) return 'playing';
   return null;
+}
+
+// G4 after a lost route: G16's exact new-engine, idle-account and 8 % checks also apply here.
+// This is the original paused track, not a recent item with a similar name.
+export function interruptedResume(input) {
+  const {paused, now, kitchen, fresh, speaker, target} = input;
+  const row = now.find(r => r.id === kitchen.id);
+  const hint = row?.interrupted;
+  const offer = speaker?.attributes?.podconnect_interrupted;
+  const track = hint?.track;
+  if (!target || !hint || !offer || !track || !paused?.track || paused.state !== 'paused' ||
+      paused.homepod_id !== kitchen.homepod_id || paused.id !== kitchen.id || paused.source !== 'spotify' ||
+      !/^[a-f0-9]{64}$/.test(paused.account_sha256) || hint.account_sha256 !== paused.account_sha256 ||
+      !/^[a-f0-9]{32}$/.test(hint.id) || hint.id !== offer.id || !/^spotify:track:[a-zA-Z0-9]{22}$/.test(track.uri) ||
+      track.uri !== paused.track.uri || track.duration_ms !== paused.track.duration_ms ||
+      !Number.isSafeInteger(track.position_ms) || !Number.isSafeInteger(track.duration_ms) ||
+      track.position_ms < 0 || track.position_ms >= track.duration_ms ||
+      !Number.isSafeInteger(paused.track.position_ms) || Math.abs(track.position_ms - paused.track.position_ms) > 2000 ||
+      typeof track.title !== 'string' || !track.title.trim() || ['uri', 'title', 'position_ms', 'duration_ms'].some(k => track[k] !== offer[k]) ||
+      row.track || row.released || speaker.attributes.media_content_id || speaker.attributes.podconnect_source ||
+      speaker.attributes.podconnect_account === 'other' || restartKitchen(input) !== 'idle' ||
+      hint.registry !== fresh.binding.registry || hint.incarnation !== fresh.binding.incarnation) return null;
+  const seconds = Math.floor(track.position_ms / 1000);
+  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  return {id: hint.id, label: `Fortsæt ${track.title.trim()} fra ${clock}`, position: track.position_ms};
 }

@@ -16,6 +16,7 @@ import {commands as appCommands} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
+import {itemSchema} from './find-music';
 import {revisionOf} from './media';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, serviceResponse} from './transport';
@@ -53,6 +54,22 @@ export const ownMusic = (entity: HassEntityState | null) =>
  */
 export const playsNow = (entity: HassEntityState | null, uri: string) =>
   !!uri && ownMusic(entity) && entity?.state === 'playing' && entity.attributes.media_content_id === uri;
+
+// After a lost route the room is idle. Only Control can offer a one-use start at the saved position.
+const interruption = z.object({
+  id: z.string().regex(/^[a-f0-9]{32}$/),
+  uri: z.string().regex(/^spotify:track:[A-Za-z0-9]{22}$/),
+  title: z.string().trim().min(1).max(256),
+  artists: z.array(z.string().max(256)).max(64),
+  position_ms: z.number().int().nonnegative(),
+  duration_ms: z.number().int().positive(),
+  artwork_url: itemSchema.shape.artwork.catch(null),
+}).refine(item => item.position_ms < item.duration_ms);
+
+export function interruptedTrack(entity: HassEntityState | null) {
+  if (entity?.state !== 'idle' || accountOf(entity) === 'other' || sourceOf(entity) || hasTrack(entity)) return null;
+  return interruption.safeParse(entity.attributes.podconnect_interrupted).data ?? null;
+}
 
 // ---- Queue ------------------------------------------------------------------------------------------------------
 
@@ -251,7 +268,14 @@ export function musicCommands(store: CommandStore = appCommands) {
     },
     // Start Spotify content in a room (PodConnect's play_media selects the room, then plays). A track is confirmed
     // when the speaker plays it; a playlist when the speaker plays a track that started after the tap.
-    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music'): number {
+    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string) {
+      if (resumeId !== undefined) {
+        // A row may have gone stale between paint and tap. Never redirect it or start the URI from zero.
+        const offer = interruptedTrack(store.source.read(entityId));
+        if (!store.source.connected() || offer?.id !== resumeId || offer.uri !== uri ||
+          useSpeakers.getState().pending) return null;
+      }
+      const content = resumeId ? `podconnect:resume:${resumeId}` : uri;
       consumeDestination();
       const before = contentOf(store.source.read(entityId));
       const at = Date.now();
@@ -261,7 +285,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         value: uri,
         confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, before, at),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
-          data: {media_content_id: uri, media_content_type: kind}}, store.source),
+          data: {media_content_id: content, media_content_type: kind}}, store.source),
         timeoutMs: START_WAIT_MS,
         endsOnChange: true,
       });
@@ -283,6 +307,7 @@ export interface QueuedChoice {
 // What a tap started, shown in the player at once (the old wall page's pending player, live-music-selection-view.js
 // pendingPlayer): the chosen item's cover, title and artist with a loading mark, until the speaker plays it.
 export interface StartItem {
+  resumeId?: string;
   uri: string;
   kind: 'music' | 'playlist';
   title: string;
@@ -414,7 +439,8 @@ function watchStarts(store: CommandStore) {
 // One tap on an item: the start is sent and the player shows the item at once (last tap wins).
 export function startMusic(to: string | null, item: StartItem, source: string, commands = music) {
   if (!to) return;
-  const seq = commands.start(to, item.uri, item.kind);
+  const seq = commands.start(to, item.uri, item.kind, item.resumeId);
+  if (seq === null) return;
   useSpeakers.setState(current => ({
     pending: {...item, key: START_KEY, seq, to, source},
     failed: null,

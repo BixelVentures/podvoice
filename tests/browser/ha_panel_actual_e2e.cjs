@@ -918,5 +918,26 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   .reduce((sum,[,r])=>sum+r.dropped,0);
  assert(dropped<=maxDropped,`${dropped} dropped frames (> 25 ms) over all transitions`);
  console.log('ha_panel_actual_e2e: ok');
-}catch(error){console.error(error);process.exitCode=1;}
+}catch(error){
+ // An empty document isolates the browser's own cadence. Never subtract its intervals from the result.
+ if(browser&&/dropped frames|stalls mid-move/.test(error.message)){
+  const options={hasTouch:true,viewport:{width:1180,height:820}};
+  const idle=await browser.newPage(options).then(blank=>blank.evaluate(()=>new Promise(resolve=>{
+   const times=[];
+   const finish=()=>{
+    const sorted=times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);
+    resolve({frames:sorted.length,over25:sorted.filter(x=>x>25).length,
+     medianMs:sorted[Math.floor(sorted.length/2)]??null});
+   };
+   const timer=setTimeout(finish,3000);
+   requestAnimationFrame(function sample(t){
+    times.push(t);
+    if(times.length<31)requestAnimationFrame(sample);
+    else{clearTimeout(timer);finish();}
+   });
+  }))).catch(()=>'unavailable');
+  console.log('  Blank WebKit page (diagnostic only):',idle);
+ }
+ console.error(error);process.exitCode=1;
+}
 finally{await browser?.close();server?.close();}})();

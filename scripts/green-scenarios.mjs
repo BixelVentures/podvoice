@@ -13,8 +13,8 @@
 import {newLogLines, occupiedRooms, soundAllowed} from './green-check-lib.mjs';
 import {
   MAX_VOLUME, START_VOLUME, audioLogFindings, familyRooms, longPauseMinutes, quotaMinutes, quotaState,
-  outputsPresent, radioReturnTrack, restartKitchen, retainedPause, roomSounding, scenarioDetail, silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud,
-  volumeHeld,
+  interruptedResume, outputsPresent, radioReturnTrack, restartKitchen, retainedPause, roomSounding, scenarioDetail,
+  silentMoveState, silentProof, soundEvidence, soundMinutesLeft, splitRooms, spotifyOutput, tooLoud, volumeHeld,
 } from './green-scenarios-lib.mjs';
 
 const STORIES = 'lyd §5';
@@ -109,6 +109,7 @@ export async function runScenarios(env) {
 
   // ---------- Guard: the house rules, checked every second while the scenarios run ----------
   let violation = null;
+  let awaitingG4 = false; // After a confirmed pause we own no sound until our next explicit tap.
   let moved = false; // the paused session is parked on a silent room (G14–G16)
   const emergencyPause = async entities => {
     for (const entity of entities)
@@ -116,6 +117,7 @@ export async function runScenarios(env) {
   };
   const watch = async () => {
     if (violation) return;
+    const duringPause = awaitingG4;
     if (!soundAllowed()) violation = 'klokken blev 18; stopper';
     const state = await ha.state(kitchenEntity).catch(() => null);
     let now = null;
@@ -123,6 +125,10 @@ export async function runScenarios(env) {
       now = await pc.rooms();
     } catch {} // Speakers restarting (G9): HA's state still guards the volume
     const kitchenRow = now?.find(row => row.id === kitchen.id);
+    if (duringPause && awaitingG4 && (roomSounding(kitchenRow) || ['playing', 'buffering', 'connecting'].includes(state?.state))) {
+      violation = 'Køkkenalrum begyndte at spille under pausen; rører ikke familiens afspilning';
+      return;
+    }
     if (!violation && (tooLoud(state) || tooLoud(kitchenRow))) {
       const level = state?.attributes?.volume_level;
       violation = `lydstyrken var over ${MAX_VOLUME * 100} % (${Math.round((level ?? 0) * 100)} %); sat på pause`;
@@ -137,7 +143,7 @@ export async function runScenarios(env) {
         : `${names} begyndte at spille for familien; stopper uden at røre det`;
       if (entity) await emergencyPause([entity]);
     }
-    if (violation && !/familien/.test(violation)) await emergencyPause([kitchenEntity]);
+    if (violation && !awaitingG4 && !/familien/.test(violation)) await emergencyPause([kitchenEntity]);
   };
   let watching = true;
   const watcher = (async () => {
@@ -222,7 +228,7 @@ export async function runScenarios(env) {
       record(id, problems.length ? 'fejl' : 'ok', scenarioDetail([...problems, ...(out.notes || [])]));
     } catch (error) {
       await check.shot(`scenarie-${id.split(' ')[0]}`);
-      if (error instanceof Stop || /^G1[456] /.test(id)) stopped = error.message;
+      if (error instanceof Stop || /^G(4|1[456]) /.test(id)) stopped = error.message;
       record(id, 'fejl', String(error.message || error).split('\n')[0]);
     }
   };
@@ -276,7 +282,7 @@ export async function runScenarios(env) {
       await checkRooms();
       const [now, engine, aliases] = await Promise.all([pc.rooms(), pc.state(), pc.aliases()]);
       const mode = silentMoveState(rows, now, engine, aliases, from, roomId);
-      if (!outputsPresent(rows, engine)) throw new Stop('HomePod mangler inden rumskift');
+      if (!outputsPresent(rows, engine) || !outputsPresent(now, engine)) throw new Stop('HomePod mangler inden rumskift');
       if (violation || mode !== 'paused')
         throw new Stop('intet sikkert rumskift; kontroller pause, session og rum');
       return {mode, binding: aliases.binding, track: now.find(r => r.id === from).track?.uri};
@@ -530,25 +536,82 @@ export async function runScenarios(env) {
       if (minutes == null)
         return {status: 'sprunget', detail: 'kør med --long-pause [min] (10 = Speakers\' genindlæsningsgrænse)'};
       if (soundMinutesLeft() < minutes + 5) return {status: 'sprunget', detail: `for tæt på kl. 18 til ${minutes} min`};
-      const paused = await kitchenRow();
+      const before = await kitchenRow();
+      if (!env.entryId || !radioReturnTrack(before) || before.homepod_id !== kitchen.homepod_id ||
+          (await ha.state(kitchenEntity)).attributes?.podconnect_account !== 'own')
+        throw new Stop('G4: intet eget Spotify-nummer i Køkkenalrum');
       await tapTransport('Pause');
-      if (!(await silent(4000)).ok) return {problems: ['pausen standsede ikke lyden']};
+      if (!(await silent(4000)).ok || !(await haPlaying(false))) throw new Stop('pausen standsede ikke lyden');
+      awaitingG4 = true;
+      const [paused, old] = await Promise.all([kitchenRow(), pc.aliases()]);
+      if (!retainedPause(before, paused, await ha.state(kitchenEntity)) ||
+          paused.account_sha256 !== before.account_sha256 || !Number.isSafeInteger(paused.track.position_ms))
+        throw new Stop('G4: pausen på det oprindelige nummer er ikke bekræftet');
       await wait(minutes * 60000);
-      await checkRooms(kitchenEntity);
-      if (!retainedPause(paused, await kitchenRow(), await ha.state(kitchenEntity)))
-        throw new Stop('G4: det pausede nummer eller ejerskabet er tabt, ingen genoptagelse');
-      if (!outputsPresent(rows, await pc.state())) throw new Stop('G4: HomePod mangler før genoptagelse');
-      const since = await tapTransport('Afspil');
+      await panel.openPlayer();
+      const inspect = async () => {
+        await checkRooms();
+        const [now, engine, speaker] = await Promise.all([pc.rooms(), pc.state(), ha.state(kitchenEntity)]);
+        if (!outputsPresent(rows, engine) || !outputsPresent(now, engine) || violation || !soundAllowed() ||
+            engine.playing !== false || !engine.owntone_up || engine.sound_fault ||
+            now.length !== rows.length || !rows.every(r => now.some(v => r.id === v.id && r.homepod_id === v.homepod_id)) ||
+            now.some(r => roomSounding(r) || (r.id !== kitchen.id && r.state !== 'idle')))
+          throw new Stop('G4: usikker lydprøve eller HomePod mangler før genoptagelse');
+        const current = now.find(r => r.id === kitchen.id);
+        const selected = engine.devices.filter(d => d.selected);
+        if (selected.length !== 1 || selected[0].id !== kitchen.homepod_id || selected[0].needs_auth ||
+            speaker.attributes?.volume_level !== START_VOLUME || current.volume !== START_VOLUME * 100 ||
+            engine.volume !== START_VOLUME * 100) throw new Stop('G4: køkkenets output ved 8 % er ikke bekræftet');
+        if (retainedPause(paused, current, speaker) && current.account_sha256 === paused.account_sha256 &&
+            speaker.attributes.media_content_id === paused.track.uri &&
+            !current.interrupted && !speaker.attributes.podconnect_interrupted) return null;
+        const [fresh, account] = await Promise.all([pc.aliases(),
+          control('get_playback_snapshot', {config_entry_id: env.entryId})]);
+        const offer = interruptedResume({rooms: rows, now, old, fresh, engine, account, speaker, entryId: env.entryId,
+          kitchen, target: targets[0], paused});
+        if (!offer || violation || !soundAllowed()) throw new Stop('G4: ingen sikker genoptagelse efter tabt rute');
+        return offer;
+      };
+      const offer = await inspect();
+      let since;
+      if (offer) {
+        const button = panel.frame().locator('aside[aria-label="Rummets musik"] ' +
+          'article[data-player-state="idle"][aria-label*="Køkkenalrum" i] [role="group"][aria-label="Fortsæt"]')
+          .getByRole('button', {name: offer.label, exact: true});
+        await button.waitFor({state: 'visible', timeout: 4000});
+        await panel.openPlayer();
+        const last = await inspect();
+        if (last?.id !== offer.id || last.position !== offer.position || last.label !== offer.label)
+          throw new Stop('G4: Fortsæt ændrede sig inden trykket');
+        awaitingG4 = false;
+        since = Date.now();
+        await button.tap({timeout: 1500});
+      } else {
+        awaitingG4 = false;
+        since = await tapTransport('Afspil');
+      }
       const evidence = await sound(4000, since);
+      const resumed = evidence.row;
+      if (evidence.ok) await haPlaying(true);
+      const speaker = await ha.state(kitchenEntity);
+      const drift = Math.abs(resumed?.track?.position_ms - (offer?.position ?? paused.track.position_ms));
+      const problems = [
+        ...soundProblems(evidence, 4000),
+        ...(!resumed || resumed.homepod_id !== kitchen.homepod_id || resumed.account_sha256 !== paused.account_sha256 ||
+          paused.track.uri !== resumed.track?.uri ? ['andet nummer, rum eller konto efter lang pause'] : []),
+        ...(!Number.isFinite(drift) || drift > 2000 + evidence.ms ? ['forkert position efter lang pause'] : []),
+        ...(speaker.state !== 'playing' || speaker.attributes.podconnect_account !== 'own' ||
+          speaker.attributes.media_content_id !== paused.track.uri ? ['Control bekræftede ikke nummeret'] : []),
+        ...(offer && (speaker.attributes.podconnect_interrupted || (await kitchenRow())?.interrupted)
+          ? ['Fortsæt blev ikke forbrugt'] : []),
+        ...(offer && evidence.ok ? volumes(evidence.samples, START_VOLUME * 100) : []),
+      ];
+      if (problems.length) stopped = 'G4: genoptagelse ikke bekræftet, ingen gentagelse';
       return {
-        problems: [
-          ...soundProblems(evidence, 4000),
-          ...(paused?.track && evidence.row?.track && paused.track.uri !== evidence.row.track.uri
-            ? ['andet nummer efter lang pause'] : []),
-        ],
+        problems,
         logCheck: counts =>
-          (minutes >= 10 && counts.reload !== 1 ? [`genindlæsning logget ${counts.reload} gange`] : []),
-        notes: [`${minutes} min pause`, evidenceLine(evidence, 4000)],
+          (!offer && minutes >= 10 && counts.reload !== 1 ? [`genindlæsning logget ${counts.reload} gange`] : []),
+        notes: [`${minutes} min pause`, offer ? 'Fortsæt efter tabt rute' : 'bevaret pause', evidenceLine(evidence, 4000)],
       };
     });
 
@@ -611,7 +674,9 @@ export async function runScenarios(env) {
       if (current.length !== rows.length || familyRooms(current, kitchen.id).length
           || !roomSounding(current.find(row => row.id === kitchen.id)) || violation)
         throw new Stop('rummene ændrede sig før genstart; afbryder');
-      if (!outputsPresent(rows, await pc.state())) throw new Stop('G9: HomePod mangler før genstart');
+      const beforeRestart = await pc.state();
+      if (!outputsPresent(rows, beforeRestart) || !outputsPresent(current, beforeRestart))
+        throw new Stop('G9: HomePod mangler før genstart');
       shared.track = current.find(r => r.id === kitchen.id)?.track?.uri;
       await supervisor(`/addons/${speakers.slug}/restart`, 'post');
       shared.restartAccepted = true;
@@ -644,7 +709,7 @@ export async function runScenarios(env) {
       if (!shared.restartAccepted) throw new Stop('G16: ingen bekræftet genstart');
       const now = await pc.rooms();
       const problems = [];
-      for (const row of now) if (!row.owntone_up) problems.push(`${row.id} ikke tilgængelig i /api/rooms`);
+      for (const row of now) if (!row.owntone_up || row.output_missing) problems.push(`${row.id} ikke tilgængelig i /api/rooms`);
       for (const entity of [kitchenEntity, ...otherEntities])
         if ((await ha.state(entity)).state === 'unavailable') problems.push(`${entity} er unavailable i HA`);
       problems.push(...(await panel.speakerOptions(now)));
@@ -697,7 +762,7 @@ export async function runScenarios(env) {
     for (const pause of [0, 4000]) {
       await sleep(pause);
       const row = await kitchenRow().catch(() => null);
-      if (row && roomSounding(row)) {
+      if (!awaitingG4 && row && roomSounding(row)) {
         await ha.service('media_player', 'media_pause', {entity_id: kitchenEntity})
           .catch(() => record('oprydning', 'fejl', 'ukendt udfald; kontrollér Køkkenalrum'));
         break;

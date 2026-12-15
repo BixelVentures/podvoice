@@ -238,11 +238,11 @@ export function Player(props: PlayerProps) {
   const pickable = !!picker.onPress;
   const reduce = useReducedMotion() ?? false;
   // A cover that does not load falls back to the kit's CoverPlaceholder (never an empty cover).
-  const art = useCover(cover);
+  const art = useCover(mode === 'mine' ? cover : null);
   // The cover cross-fades in place on a new track (no travel: the picture stays where it is): the new picture
   // dissolves in over the old one, which stays whole under it until it is covered.
   const fadeIn = reduce ? TRANSITION.reduced : TRANSITION.dissolve;
-  const coverSwap = {initial: {opacity: 0, zIndex: 1}, animate: {opacity: 1, zIndex: 1},
+  const coverSwap = {initial: {opacity: 0}, animate: {opacity: art.loaded ? 1 : 0, zIndex: 1},
     exit: {opacity: 0, zIndex: 0, transition: {opacity: {duration: 0, delay: fadeIn.duration ?? 0.4}}},
     transition: fadeIn};
   // A press anywhere on the card that is not one of its controls (the room key, the transport, the timeline, the
@@ -390,19 +390,22 @@ export function Player(props: PlayerProps) {
                     // The kit's lift under a cover; the placeholder (no cover) lies flat, with no grey halo.
                     className={cx(pressable,
                       'relative block overflow-hidden rounded-pv-s bg-pv-placeholder text-pv-grey',
-                      'size-[252px]', art.src && 'shadow-pv-lift')}
+                      'size-[252px]', art.loaded && 'shadow-pv-lift')}
                     aria-label={title ? `Vis kø · ${title}${artist ? ` af ${artist}` : ''}` : 'Vis kø'}
                     data-opens="music"
                     {...(onCover ? {onPress: onCover} : {})}
                   >
+                    <motion.span className="absolute inset-0 flex" initial={false}
+                      animate={{opacity: art.loaded ? 0 : 1}} transition={fadeIn}>
+                      <CoverPlaceholder size={88} />
+                    </motion.span>
                     <AnimatePresence initial={false}>
-                      {art.src ? (
+                      {art.src && (
                         <motion.img key={art.src} {...coverSwap} className="absolute inset-0 size-full object-cover"
-                          src={art.src} alt="" decoding="async" draggable={false} onError={art.onError} />
-                      ) : (
-                        <motion.span key="none" {...coverSwap} className="flex size-full">
-                          <CoverPlaceholder size={88} />
-                        </motion.span>
+                          src={art.src} alt="" decoding="async" draggable={false} onError={art.onError}
+                          onLoad={art.onLoad} ref={image => {
+                            if (!art.loaded && image?.complete && image.naturalWidth > 0) art.onLoad();
+                          }} />
                       )}
                     </AnimatePresence>
                   </TapButton>
