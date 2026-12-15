@@ -1,3 +1,7 @@
+## 2.1.131
+
+- Når du vælger en sang i køen fra pause, beholder PodView dit valg, mens Spotify kort genoptager det gamle nummer. Integrationen er 0.1.115.
+
 ## 2.1.130
 
 - PodView holder køens overskrift og Find musik på plads, når du ruller eller skifter nummer i en lang kø. Integrationen er 0.1.114.

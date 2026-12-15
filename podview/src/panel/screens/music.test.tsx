@@ -1488,6 +1488,59 @@ describe('the queue follows the room’s engine', () => {
       });
     });
 
+  // Green 15 Dec: the paused room resumes its original track once before the bridge can jump.
+  it('a paused queue jump keeps the tapped song through the bridge resume and confirms it only on the jump',
+    async () => {
+      const user = userEvent.setup();
+      const room = 'media_player.kokkenalrum';
+      mount(own => {
+        own.patch(room, 'paused', {podconnect_source: 'spotify', podconnect_account: 'own', podconnect_revision: 7});
+        own.handle('podvoice.music_queue_play', () => ({response: {ok: true, outcome: 'accepted'}}));
+      });
+      const view = await openMusic(user);
+      const row = await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/});
+      await user.click(row);
+      const cover = screen.getByRole('button', {name: /^Vis kø · Skinny Love/});
+      act(() => {
+        fake.patch(room, 'playing', {podconnect_revision: 8, media_position: 12.597});
+      });
+      expect(cover.getAttribute('aria-label')).toMatch(/^Vis kø · Skinny Love/);
+      expect(row.getAttribute('data-mark')).toBe('starting');
+      expect(view.getByRole('button', {name: /Spiller nu: Holocene/})).toBeTruthy();
+      act(() => {
+        fake.patch(room, 'playing', {podconnect_revision: 8, media_position: 0.296, media_title: 'Skinny Love',
+          media_content_id: `spotify:track:${'2'.padStart(22, '0')}`});
+      });
+      expect(cover.getAttribute('aria-label')).toMatch(/^Vis kø · Skinny Love/);
+      expect(row.getAttribute('data-mark')).toBe('playing');
+      expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
+      expect(called('music_queue_play')).toHaveLength(1);
+      expect(called('media_play')).toHaveLength(0);
+    });
+
+  it.each(['pause', 'other', 'radio', 'track', 'newer'] as const)(
+    'a paused queue jump yields to an interruption after the bridge resume: %s', async change => {
+      const user = userEvent.setup();
+      const room = 'media_player.kokkenalrum';
+      mount(own => {
+        own.patch(room, 'paused', {podconnect_source: 'spotify', podconnect_account: 'own', podconnect_revision: 7});
+        own.handle('podvoice.music_queue_play', () => ({response: {ok: true, outcome: 'accepted'}}));
+      });
+      const view = await openMusic(user);
+      await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+      act(() => {
+        fake.patch(room, 'playing', {podconnect_revision: 8});
+      });
+      expect(useSpeakers.getState().pending?.title).toBe('Skinny Love');
+      act(() => {
+        fake.patch(room, change === 'pause' ? 'paused' : 'playing',
+          change === 'other' ? {podconnect_account: 'other'} : change === 'radio' ? {podconnect_source: 'radio'}
+            : change === 'track' ? {media_content_id: 'spotify:track:9'} : {podconnect_revision: 9});
+      });
+      expect(useSpeakers.getState().pending).toBeNull();
+      expect(called('music_queue_play')).toHaveLength(1);
+    });
+
   // Green check 30 Nov: »Afspil 2 · Nummer i køen«: Afspil → Starter → Afspil. The speaker played the chosen song
   // under another track id (a relinked copy: go-librespot reports the copy's id), so no row matched it and the
   // tapped row went back to »Afspil«. The chosen row moves up and never shows »Afspil« again.

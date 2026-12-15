@@ -16,6 +16,7 @@ import {commands as appCommands} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
+import {revisionOf} from './media';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, serviceResponse} from './transport';
 
@@ -197,6 +198,26 @@ export function startedSince(entity: HassEntityState | null, before: unknown, at
     position * 1000 <= updated - at + 2000;
 }
 
+// From pause, music_queue_play first resumes the old song so that it can jump on the live session.
+// That single step advances Control's revision. Row 1 reports the resume, but it cannot settle the
+// chosen song. A later pause, new command, source, account or track still ends the wish immediately.
+function queueChange(before: HassEntityState | null, uri: string) {
+  const revision = revisionOf(before);
+  if (before?.state !== 'paused' || sourceOf(before) !== 'spotify' || accountOf(before) !== 'own' ||
+    revision === null || !contentOf(before) || contentOf(before) === uri) return true;
+  let resumed = false;
+  return (entity: HassEntityState | null) => {
+    if (!entity || sourceOf(entity) !== 'spotify' || accountOf(entity) !== 'own' ||
+      contentOf(entity) !== contentOf(before) || entity.attributes.media_title !== before.attributes.media_title)
+      return true;
+    if (entity.state === 'playing' && revisionOf(entity) === revision + 1) {
+      resumed = true;
+      return false;
+    }
+    return resumed || entity.state !== 'paused' || revisionOf(entity) !== revision;
+  };
+}
+
 export function musicCommands(store: CommandStore = appCommands) {
   watchStarts(store);
   return {
@@ -211,7 +232,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         call: () => bridgeCall({domain: 'podvoice', service: 'music_queue_play', returnResponse: true,
           data: {entity_id: entityId, option_id: item.id, uri: item.uri}}, store.source),
         timeoutMs: START_WAIT_MS,
-        endsOnChange: true,
+        endsOnChange: queueChange(store.source.read(entityId), item.uri),
       });
     },
     // Move the music from one room to another; the destination playing it confirms it.
