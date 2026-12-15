@@ -48,7 +48,8 @@ export interface WishRequest {
   // A wish that only stands for the engine moving on (a start, a queue jump): any other move of the engine — it plays,
   // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
   // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
-  endsOnChange?: boolean;
+  // A multi-step action can distinguish its own intermediate state from a superseding move.
+  endsOnChange?: boolean | ((entity: HassEntityState | null) => boolean);
   // Whether the engine produced this state after the tap (media.ts producedAfter). With it, the latest explicit wish
   // wins over history: a contradicting state produced before the tap is never shown over the wish; one produced after
   // it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was produced after
@@ -87,8 +88,7 @@ interface Store {
 export function createCommandStore(source: HaTransport = appTransport) {
   const store = create<Store>(() => ({wishes: {}}));
   const confirms = new Map<string, (entity: HassEntityState | null) => boolean>();
-  // The engine as it was when a wish with endsOnChange was sent (its mark).
-  const baselines = new Map<string, string>();
+  const moved = new Map<string, (entity: HassEntityState | null) => boolean>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Per key: whether a state was produced after that wish's tap.
   const observers = new Map<string, (entity: HassEntityState | null) => boolean>();
@@ -118,7 +118,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const end = (key: string) => {
     clearTimer(key);
     confirms.delete(key);
-    baselines.delete(key);
+    moved.delete(key);
     observers.delete(key);
     visible.delete(key);
     put(null, key);
@@ -134,7 +134,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
       return;
     }
     confirms.delete(key);
-    baselines.delete(key);
+    moved.delete(key);
     observers.delete(key);
     put({...wish, phase, reason}, key);
     clearTimer(key);
@@ -193,8 +193,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
         continue;
       }
       // The engine moved on (by this call or by anyone): the real state replaces the wish, sent or answered.
-      const baseline = baselines.get(wish.key);
-      if (baseline !== undefined && entity?.state !== 'buffering' && engineMark(entity) !== baseline) end(wish.key);
+      if (entity?.state !== 'buffering' && moved.get(wish.key)?.(entity)) end(wish.key);
     }
   };
   const unsubscribe = source.onEntity(reconcile);
@@ -204,7 +203,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const id = seq;
     const {key} = request;
     clearTimer(key);
-    baselines.delete(key);
+    moved.delete(key);
     observers.delete(key);
     if (request.visible) visible.add(key);
     else visible.delete(key);
@@ -223,7 +222,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
     confirms.set(key, confirm);
     const {producedAfter} = request;
     if (producedAfter) observers.set(key, entity => producedAfter(entity, tap));
-    if (request.endsOnChange && request.entityId) baselines.set(key, engineMark(tap.entity));
+    if (request.endsOnChange && request.entityId) {
+      const baseline = engineMark(tap.entity);
+      moved.set(key, request.endsOnChange === true ? entity => engineMark(entity) !== baseline : request.endsOnChange);
+    }
     put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0,
       sentAt: tap.at}, key);
     timers.set(
