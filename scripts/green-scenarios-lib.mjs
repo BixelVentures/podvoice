@@ -213,3 +213,35 @@ export function silentMoveState(initial, now, state, aliases, from, to) {
   return current.state === 'paused' && current.source === 'spotify' && current.track?.uri &&
     outputs?.length === 1 && outputs[0].id === current.homepod_id ? 'paused' : null;
 }
+
+// G16: the old catalogue identifies the requested HomePods, never the actor we can command.
+// "idle" is the only permission for a new Find tap. A retained session must be ours and stay paused.
+export function restartKitchen({rooms, now, old, fresh, engine, account, speaker, entryId, kitchen, target, track}) {
+  const exact = c => c?.binding?.ready && c.binding.room_id === kitchen.id && c.binding.incarnation &&
+    c.binding.registry && c.aliases?.length === rooms.length &&
+    c.aliases.every(a => Number.isSafeInteger(a.id) && a.id > 0 && a.room_id && a.homepod_id) &&
+    new Set(c.aliases.map(a => a.id)).size === rooms.length &&
+    new Set(c.aliases.map(a => a.room_id)).size === rooms.length &&
+    new Set(c.aliases.map(a => a.homepod_id)).size === rooms.length &&
+    rooms.every(r => c.aliases.filter(a => a.room_id === r.id && a.homepod_id === r.homepod_id).length === 1);
+  const selected = engine.devices?.filter(d => d.selected);
+  const row = now.find(r => r.id === kitchen.id);
+  if (!exact(old) || !exact(fresh) || old.binding.registry !== fresh.binding.registry ||
+      old.binding.incarnation === fresh.binding.incarnation || selected?.length !== 1 ||
+      selected[0].id !== kitchen.homepod_id || !engine.owntone_up || engine.sound_fault ||
+      !row || now.filter(r => /Køkkenalrum/i.test(r.name)).length !== 1 ||
+      !/Køkkenalrum/i.test(row.name) || now.some(r => !r.owntone_up) || speaker.state !== row.state || !entryId ||
+      !account?.ok || account.config_entry_id !== entryId || account.observation?.status !== 'fresh' ||
+      !Number.isFinite(speaker.attributes?.volume_level) || tooLoud(speaker) || tooLoud(row)) return null;
+  const mode = silentMoveState(rooms, now, engine, fresh, kitchen.id, target.id);
+  if (mode === 'idle' && account.playback?.state === 'no_active_playback' &&
+      speaker.attributes.volume_level === START_VOLUME && engine.volume === START_VOLUME * 100 &&
+      row.volume === START_VOLUME * 100) return 'idle';
+  const own = track && row.track?.uri === track && account.playback?.item?.uri === track &&
+    account.playback.state === row.state && speaker.attributes.podconnect_account === 'own';
+  if (own && mode === 'paused') return 'paused';
+  if (own && row.state === 'playing' && row.playing && spotifyOutput({row, state: engine}) &&
+      now.length === rooms.length && rooms.every(r => now.some(v => v.id === r.id && v.homepod_id === r.homepod_id &&
+        (r.id === kitchen.id || (v.state === 'idle' && !v.playing))))) return 'playing';
+  return null;
+}
