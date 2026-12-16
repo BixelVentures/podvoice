@@ -1,8 +1,8 @@
 'use strict';
-// Find musik B in the HA panel journey (wired in by tests/browser/ha_panel_actual_e2e.cjs with Find musik already
+// Find musik in the HA panel journey (wired in by tests/browser/ha_panel_actual_e2e.cjs with Find musik already
 // open). Drives every new interaction against the fake hass (podview/src/lib/ha/fixtures/music.ts):
-// - The AI's shelf: the moment as its title with the kit's »AI« tag and the add-on's short why; a playlist tap starts
-//   it as a context, once.
+// - The AI's shelf: the moment as its title with the kit's »AI« tag and the add-on's short why; a tap opens the mix,
+//   »Afspil nu« starts it as a context, once.
 // - Stemning/Humør: a theme chip opens a shelf of real playlists, read once; the chip shows the choice at once.
 // - Search: a submitted query is one podvoice.music_search (mixed: a top result, songs, playlists, albums,
 //   artists); a result tap starts the track on the room's speaker; the × clears it and the shelves come back.
@@ -18,22 +18,54 @@ async function findMusicSteps(page, {sleep, assert}) {
   const calls = service => page.evaluate(name => window.fakeHass.calls.filter(c => c.service === name)
     .map(c => ({entityId: c.entityId, data: c.data})), service);
 
-  // The AI's shelf: the moment's title with the »AI« tag, the short why and real playlists; a tap plays a playlist
-  // as a context.
-  const shelf = find.locator('section:has(h2 [data-badge="ai"])');
+  const views = find.getByRole('radiogroup', {name: 'Visning'});
+  async function selected(name) {
+    await views.getByRole('radio', {name, checked: true, exact: true}).waitFor();
+    assert.equal(await views.getByRole('radio', {checked: true}).count(), 1, 'one music view is selected');
+  }
+  const before = (await calls('play_media')).length;
+  await selected('Lyt nu');
+  await views.getByRole('radio', {name: 'Kø', exact: true}).tap();
+  await selected('Kø');
+  await find.getByRole('group', {name: 'Kø', exact: true}).waitFor();
+  await views.getByRole('radio', {name: 'Lyt nu'}).tap();
+  await selected('Lyt nu');
+
+  const collection = find.getByRole('radiogroup', {name: 'Samling'});
+  const again = find.getByRole('group', {name: 'Hør igen', exact: true}).getByRole('button', {name: /^Afspil /});
+  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  await again.nth(3).waitFor();
+  assert.equal(await again.count(), 4);
+  await find.getByRole('button', {name: 'Vis alle', exact: true}).tap();
+  await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
+  await selected('Lyt nu');
+  assert.equal(await again.count(), 5);
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  assert.equal(await again.count(), 4);
+
+  // The AI's first shelf opens a mix without interrupting the speaker, even when a second AI shelf is present.
+  const shelf = find.locator('section:has(h2 [data-badge="ai"])').first();
   const moment = shelf.getByRole('group');
-  await moment.getByRole('button').first().waitFor();
+  await moment.getByRole('button', {name: 'Åbn Rainy Jazz'}).waitFor();
   assert.equal((await shelf.locator('h2 [data-badge="ai"]').textContent()).trim(), 'AI');
   assert.match(await shelf.locator('h2').first().textContent(), /^Til |^Tid på dagen/);
   await shelf.getByText('Regnvejr og torsdag aften', {exact: true}).waitFor();
+  await find.getByRole('group', {name: 'Fordi I hører Bon Iver'}).waitFor();
   assert.equal((await calls('music_picks')).length, 1, 'AI picks are read once');
-  const before = (await calls('play_media')).length;
-  await moment.getByRole('button').first().tap();
+  await moment.getByRole('button', {name: 'Åbn Rainy Jazz'}).tap();
+  await selected('Lyt nu');
+  const playMix = find.getByRole('button', {name: 'Afspil nu', exact: true});
+  await playMix.waitFor();
+  assert.equal((await calls('play_media')).length, before, 'browsing and opening a mix never start it');
+  await playMix.tap();
   await page.waitForFunction(n => window.fakeHass.calls.filter(c => c.service === 'play_media').length === n + 1,
     before);
   const started = (await calls('play_media')).at(-1);
   assert.equal(started.data.media_content_type, 'playlist');
-  assert.match(started.data.media_content_id, /^spotify:playlist:/);
+  assert.equal(started.data.media_content_id, 'spotify:playlist:' + '1'.padStart(22, 'P'));
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await selected('Lyt nu');
 
   // Stemning: the chip shows the choice within 100 ms; its playlists are read once.
   const chip = find.getByRole('radiogroup', {name: 'Stemning'}).getByRole('radio', {name: 'Rolig aften', exact: true});
@@ -56,9 +88,18 @@ async function findMusicSteps(page, {sleep, assert}) {
 
   // Search: one Spotify search per submitted query; a result starts the track on the room's speaker.
   const field = find.getByRole('searchbox', {name: 'Søg efter musik'});
+  // Check before Playwright scrolls a hidden control back into view. Both controls must stay reachable at depth.
+  for (const control of [field, views]) {
+    assert(await control.evaluate(node => {
+      const owner = node.closest('[data-screen="find"]');
+      const box = node.getBoundingClientRect();
+      const bounds = owner.getBoundingClientRect();
+      return owner.scrollTop > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom;
+    }), 'search and the queue switch remain visible while the shelves scroll');
+  }
   await field.tap();
   await field.fill('flume');
-  await find.getByRole('button', {name: 'Søg', exact: true}).tap();
+  await field.press('Enter');
   const results = find.getByRole('group', {name: 'Søgeresultater'});
   const aside = panel.getByRole('complementary', {name: 'Rummets musik'});
   // Pending → confirmed: the speaker holds its answer; the player shows Flume at once, then the speaker's state.
@@ -96,9 +137,20 @@ async function findMusicSteps(page, {sleep, assert}) {
   const searches = (await calls('music_search')).filter(c => c.data.query !== undefined);
   assert.deepEqual(searches.map(c => c.data), [{query: 'flume', kind: 'all'}]);
   // The × clears the search; the shelves come back.
-  await find.getByRole('button', {name: 'Ryd søgning'}).tap();
+  await find.getByRole('button', {name: 'Ryd', exact: true}).tap();
   await results.waitFor({state: 'detached', timeout: 1000});
-  await find.getByRole('group', {name: 'Mest spillet'}).waitFor({timeout: 1000});
+  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  await find.getByRole('button', {name: 'Luk', exact: true}).tap();
+  await selected('Lyt nu');
+  await collection.getByRole('radio', {name: 'Mest spillet'}).tap();
+  const most = find.getByRole('group', {name: 'Mest spillet', exact: true}).getByRole('button', {name: /^Afspil /});
+  await most.nth(3).waitFor({timeout: 1000});
+  assert.equal(await most.count(), 4);
+  await find.getByRole('button', {name: 'Vis alle', exact: true}).tap();
+  await most.nth(5).waitFor();
+  assert.equal(await most.count(), 6);
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await collection.getByRole('radio', {name: 'Mest spillet', checked: true}).waitFor();
 
   await sleep(200);
   assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]

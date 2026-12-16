@@ -142,6 +142,7 @@
   --color-pv-notice-info-icon: #7A7873;
   --color-pv-attention-icon: #7A4A06;
   --color-pv-live: #E5261E;
+  --color-pv-today: var(--color-pv-live);
   --color-pv-starting: #C9A227;
   /* Foto-Nat: dim warm red, no blue light. */
   --color-pv-night: #6B3A2C;

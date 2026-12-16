@@ -1,6 +1,6 @@
 import {act, render, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {robotVehicleFake} from '../../lib/ha/fixtures/robot-vehicle';
@@ -58,7 +58,12 @@ describe('Tesla on HA: the hero, history and several cars', () => {
     useVehicleChoice.setState({deviceId: null});
   });
 
-  it('a car not reported for a while says when on the Hjem widget, in K-Fresh’s words (G7 #8)', async () => {
+  it.each([
+    ['12:00', 'Opdateret 10.00'],
+    ['00:00', 'Opdateret i går 22.00'],
+  ] as const)('a car not reported for two hours: K-Fresh on Hjem at %s (G7 #8)', async (time, expected) => {
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(new Date(`2026-12-17T${time}:00+01:00`));
     mount(fake => {
       fake.patch('sensor.model_y_fleet_status', 'stale');
     });
@@ -66,7 +71,7 @@ describe('Tesla on HA: the hero, history and several cars', () => {
       useNav.getState().back();
     });
     await waitFor(() => {
-      expect(document.querySelector('[data-kind=tesla]')?.textContent).toMatch(/Opdateret \d\d\.\d\d/);
+      expect(document.querySelector('[data-kind=tesla]')?.textContent).toContain(expected);
     });
     expect(document.querySelector('[data-kind=tesla]')?.textContent).not.toMatch(/Ikke opdateret/);
   });

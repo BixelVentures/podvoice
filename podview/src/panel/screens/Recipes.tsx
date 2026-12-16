@@ -1,8 +1,8 @@
 // Opskrifter on HA (the canvas's A-Opskrifter, Opskrifter-Bog, A-Opskrift and Opskrift-TimerKoerer), composed from the
 // kit (src/ui/Recipe.tsx): the PodVoice add-on's recipe catalog (lib/ha/recipes.ts) and the wall's cooking session
 // (screens/recipe/session.ts). Both pages take the full width (no player) and scroll as one page.
-// - Katalog: the »I gang« band (O4), the categories as a segment with the count and »Udforsk«, and the photo cards
-//   in five columns. Udforsk is the same catalogue as a Cover Flow (Katalog | Udforsk, »X af Y«).
+// - Katalog: the »I gang« band (O4), a category segment with counts and five columns of photo cards.
+//   Udforsk shows the same catalogue as a Cover Flow. Both views share the Katalog | Udforsk segment.
 // - Opskrift: the hero (»Trin N af M · af <kilde>«, the facts, the portion stepper and the recipe's key), the
 //   ingredients as check rows with »N af M fundet frem« (amounts follow the portions, O9) and »Sådan gør du« as
 //   steps marked done by a tap (O3); a step that names a time starts a timer on the PodVoice timer bridge with one
@@ -239,8 +239,7 @@ export function RecipesScreen() {
     <section id="recipes-view" className={cx('flex flex-[1_0_auto] flex-col pb-2 font-pv text-pv-ink',
       exploring ? 'gap-3' : 'gap-5')} aria-label="Opskrifter">
       {recipes.length ? (
-        // One header for both views: what it holds at the left changes with the view, the view key at the right
-        // stands where it stands (Katalog slides in to its left).
+        // Both views keep the segment and the add key in place while the content on the left changes.
         <div className="flex h-[52px] items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 items-center">
             {exploring ? resume('line') : <Categories recipes={recipes} />}

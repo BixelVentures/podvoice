@@ -1,25 +1,4 @@
-// Find musik (design B, Hylder.dc.html): one long page of horizontal cover shelves, without tabs and without a page
-// card, composed of the kit's shelf pieces (src/ui/Shelf.tsx). The owner's order (30 Nov): the 56-px search field,
-// »Mest spillet« (six tiles), the AI's shelf for right now, »For dig«, »Fortsæt med at lytte«, Stemning, Humør and
-// »Jeres playlister«. Every shelf has one subtitle line under its title.
-// - Search (podvoice.music_search, kind all): one Spotify search, shown as Spotify's app shows it: a top result and
-//   four songs, then rows of playlists, albums, artists and podcasts (shows). Typing searches by itself, from two
-//   letters, once the typing pauses; Enter and »Søg« search at once. While a search stands, the shelves step
-//   aside; the × (or Escape, or deleting the text) clears it and brings them back.
-// - »Mest spillet«: Spotify's account-wide data only (every device): the recently played window's contexts, most
-//   plays first, then the short-term top artists to fill the six (find-music.ts mostPlayed). No AI.
-// - The AI's shelf: the PodVoice add-on's plan for the day part (podvoice.music_picks), 8-10 real playlists, titled
-//   with the moment (»Til mandag eftermiddag«) and the kit's »AI« tag, its short why under it. Without AI (none yet,
-//   off, failed) the day part's own Stemning theme stands there under the same title, without the tag.
-// - PodConnect's library reads (»For dig«: the top tracks, podvoice.music_shelf; »Fortsæt med at lytte«: what was
-//   listened to as contexts, podvoice.music_recent), the old Find musik's Stemning and Humør themes as chip rows
-//   (podvoice.music_moods), each opening a shelf of real playlists, and the account's own playlists.
-// Every read is made once, on request, and kept in the query cache (Spotify's shared quota): nothing is read again
-// before it is ten minutes old.
-// A tap starts the track (or the playlist, album or artist, as a context) on the player's selected speaker
-// (useStartDestination) through HA's media_player.play_media on that PodConnect room; the speaker playing it
-// confirms the start. Last tap wins, nothing is locked while a start runs, and an unknown outcome is said once and
-// never resent. A tile is marked »playing« only while that speaker reports it (podconnect.ts playsNow).
+// Find musik 4. One sticky toolbar, one navigation history, and the same queue and room as the player.
 import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
@@ -33,10 +12,15 @@ import {
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
-import {Chip, Choices} from '../../ui';
+import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, Segment} from '../../ui';
+import {ViewSelector} from '../../ui/Controls';
+import {useNav} from '../nav';
+import {Queue} from './music-queue';
+import {FavoriteAction, useFavorites} from './find-favorites';
+import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
   QuickPick, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton, ShelfTileSpace,
-  TopResult,
+  MixCover, MixStrip, ShelfCover, TopResult,
 } from '../../ui/Shelf';
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {ScreenHeading, speakerStatus, useStartDestination} from './Music';
@@ -114,6 +98,8 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
             <ShelfTile key={item.uri} kind={item.kind} round={item.kind === 'artist'} title={item.name}
               line={bylineOf(item, detail)} cover={item.artwork} label={labelOf(item, bylineOf(item, detail))}
               describedBy={described} busy={starting === item.uri} playing={playing(item)}
+              action={item.kind === 'track' && !playing(item)
+                ? <QueueAdd item={item} destination={destination} /> : null}
               disabled={!destination}
               onPress={() => { startItem(destination, item, source); }} />
           ))}
@@ -131,25 +117,24 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   );
 }
 
-// »Mest spillet«: the six tiles (find-music.ts mostPlayed), from the reads the page makes anyway.
-function MostPlayed({items, destination}: {items: readonly FindItem[]; destination: string | null}) {
+// Four quick picks or the full collection, from the same reads. Actions are siblings of the play target.
+function TrackGrid({items, destination, title, detail = false}: {items: readonly FindItem[];
+  destination: string | null; title: string; detail?: boolean}) {
   const starting = useStarting();
   const playing = usePlaying(destination);
-  if (!items.length) return null;
   return (
-    <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-most">
-      <ShelfHeading id="find-most" title="Mest spillet" why="Fra jeres Spotify" />
-      <div className="grid grid-cols-3 gap-3" role="group" aria-label="Mest spillet">
-        {items.map(item => (
-          // What it is, not when (»Fortsæt med at lytte« says when).
-          <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
-            label={labelOf(item, kindOf(item))}
-            busy={starting === item.uri} playing={playing(item)} disabled={!destination}
-            onPress={() => { startItem(destination, item, 'quick'); }} />
-        ))}
-      </div>
-      <StartFailed source="quick" />
-    </section>
+    <div className={detail ? 'flex flex-col gap-pv-s2' : 'grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2'}
+      role="group" aria-label={title}>
+      {items.map(item => (
+        <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
+          label={labelOf(item, kindOf(item))} busy={starting === item.uri} playing={playing(item)}
+          disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
+          action={<div className="flex items-center gap-pv-s1">
+            {detail || title === 'Favoritter' ? <FavoriteAction item={item} /> : null}
+            <QueueAdd item={item} destination={destination} />
+          </div>} />
+      ))}
+    </div>
   );
 }
 
@@ -185,37 +170,73 @@ function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<ty
 
 // ---- Search ------------------------------------------------------------------------------------------------------
 
-const SONGS = 4;
+const SONGS = 8;
+const FILTERS = [
+  ['all', 'Alt'], ['track', 'Sange'], ['playlist', 'Playlister'],
+  ['artist', 'Kunstnere'], ['album', 'Album'], ['show', 'Podcasts'],
+] as const;
+type SearchFilter = typeof FILTERS[number][0];
 
-// Spotify's own order: the top result beside four songs, then rows of playlists, albums, artists and podcasts.
+// Spotify's own order: the top result followed by songs, then rows of playlists, albums, artists and podcasts.
 function SearchResults({results, destination, busy, status}: {results: MixedResults | undefined;
   destination: string | null; busy: boolean; status: string}) {
   const starting = useStarting();
   const playing = usePlaying(destination);
-  const top = results?.top ?? null;
-  const songs = (results?.tracks ?? []).slice(0, SONGS);
+  const [filter, select] = useState<SearchFilter>('all');
+  const active = useNav(state => state.findPages.at(-1)?.kind === 'search');
+  if (!active) return null;
+
+  // The mixed read lifts the top hit out of its category. Put it back once when narrowing the search.
+  const top = filter === 'all' ? results?.top : null;
+  const rows = (kind: FindItem['kind'], items: FindItem[] = []) => {
+    if (filter === 'all') return items;
+    if (filter !== kind) return [];
+    return results?.top?.kind === kind ? [results.top, ...items] : items;
+  };
+  const songs = rows('track', results?.tracks).slice(0, SONGS);
+  const playlists = rows('playlist', results?.playlists);
+  const albums = rows('album', results?.albums);
+  const artists = rows('artist', results?.artists);
+  const shows = rows('show', results?.shows);
+  const hasResults = results && mixedCount(results) > 0;
+  const empty = !top && !songs.length && !playlists.length && !albums.length && !artists.length && !shows.length;
   const what = (item: FindItem) => item.kind === 'track' ? ['Sang', item.byline].filter(Boolean).join(' · ')
     : KIND_LABEL[item.kind];
   return (
     <div className="flex min-w-0 flex-col gap-7" role="group" aria-label="Søgeresultater" aria-busy={busy}>
+      {hasResults ? (
+        <Choices<SearchFilter> aria-label="Filtrér søgeresultater" value={filter} onChange={select}>
+          {FILTERS.map(([id, label]) => <Chip key={id} id={id} size="sm">{label}</Chip>)}
+        </Choices>
+      ) : null}
       {status ? <p className={STATUS} role="status">{status}</p> : null}
+      {!busy && hasResults && empty ? (
+        <p className={STATUS} role="status">
+          Ingen {FILTERS.find(([id]) => id === filter)?.[1].toLowerCase()} fundet. Prøv Alt eller et andet søgeord.
+        </p>
+      ) : null}
       {top || songs.length ? (
-        <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-x-pv-s4">
+        <div className="flex flex-col gap-pv-s4">
           {top ? (
             <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-search-top">
               <ShelfHeading id="find-search-top" title="Topresultat" />
+              <div className="flex items-center gap-pv-s2 rounded-[16px] bg-pv-surface pr-pv-s2 [&>button:first-child]:flex-1">
               <TopResult title={top.name} line={what(top)} cover={top.artwork} round={top.kind === 'artist'}
                 label={labelOf(top, top.kind === 'track' ? top.byline ?? '' : KIND_LABEL[top.kind])}
                 busy={starting === top.uri} playing={playing(top)} disabled={!destination}
                 onPress={() => { startItem(destination, top, 'search'); }} />
+              <FavoriteAction item={top} />
+              <QueueAdd item={top} destination={destination} />
+              </div>
             </section>
-          ) : <span />}
+          ) : null}
           {songs.length ? (
             <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-search-songs">
               <ShelfHeading id="find-search-songs" title="Sange" />
-              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Sange">
+              <div className="grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2" role="group" aria-label="Sange">
                 {songs.map(item => (
                   <QuickPick key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
+                    action={<><FavoriteAction item={item} /><QueueAdd item={item} destination={destination} /></>}
                     label={labelOf(item, item.byline ?? '')} busy={starting === item.uri} playing={playing(item)}
                     disabled={!destination} onPress={() => { startItem(destination, item, 'search'); }} />
                 ))}
@@ -225,18 +246,19 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
         </div>
       ) : null}
       <StartFailed source="search" />
-      {results?.playlists.length ? (
-        <ShelfView id="search-playlists" title="Playlister" items={results.playlists} destination={destination} />
+      {playlists.length ? (
+        <ShelfView id="search-playlists" title="Playlister" items={playlists} destination={destination} />
       ) : null}
-      {results?.albums.length ? (
-        <ShelfView id="search-albums" title="Albums" items={results.albums} destination={destination} />
+      {albums.length ? (
+        <ShelfView id="search-albums" title={filter === 'all' ? 'Albums' : 'Album'}
+          items={albums} destination={destination} />
       ) : null}
-      {results?.artists.length ? (
-        <ShelfView id="search-artists" title="Kunstnere" items={results.artists} destination={destination} />
+      {artists.length ? (
+        <ShelfView id="search-artists" title="Kunstnere" items={artists} destination={destination} />
       ) : null}
       {/* A podcast is its show: a tap starts it as a context on the speaker (PodConnect's play_context). */}
-      {results?.shows.length ? (
-        <ShelfView id="search-shows" title="Podcasts" items={results.shows} destination={destination} />
+      {shows.length ? (
+        <ShelfView id="search-shows" title="Podcasts" items={shows} destination={destination} />
       ) : null}
     </div>
   );
@@ -248,12 +270,27 @@ const AUTO_SEARCH_LETTERS = 2;
 export const AUTO_SEARCH_PAUSE_MS = 400;
 
 function SearchField() {
-  const [text, setText] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const pages = useNav(state => state.findPages);
+  const active = pages.at(-1)?.kind === 'search';
+  const searching = pages.some(page => page.kind === 'search');
+  const [text, setText] = useState(() => useFindChoices.getState().query ?? '');
   const submit = useFindChoices(state => state.submit);
   const clear = useFindChoices(state => state.clear);
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { clearTimeout(pause.current); }, []);
+  useLayoutEffect(() => {
+    if (searching) return;
+    clearTimeout(pause.current);
+    clear();
+  }, [searching, clear]);
+  const enter = () => {
+    if (active) return;
+    if (!searching) setText('');
+    useNav.getState().openFind({kind: 'search', title: 'Søg'});
+  };
   const change = (value: string) => {
+    if (!active) enter();
     setText(value);
     clearTimeout(pause.current);
     const typed = value.trim();
@@ -263,27 +300,31 @@ function SearchField() {
       pause.current = setTimeout(() => { submit(value); }, AUTO_SEARCH_PAUSE_MS);
     }
   };
-  // Enter and »Søg« search at once, and take the pending pause with them.
+  // Return submits immediately and cancels the pending debounce.
   const search = () => {
     clearTimeout(pause.current);
     submit(text);
+    input.current?.blur();
   };
   return (
-    <SearchBox value={text} onChange={change} onSubmit={search}
+    <SearchBox value={active ? text : ''} onChange={change} onSubmit={search}
+      inline={{input, active, enter, leave: () => {
+        input.current?.blur();
+        if (active) useNav.getState().back();
+      }}}
       onClear={() => {
-        clearTimeout(pause.current);
-        setText('');
-        clear();
+        change('');
+        input.current?.focus();
       }}
-      label="Søg efter musik" placeholder="Søg efter sange, kunstnere, albums, playlister og podcasts" />
+      label="Søg efter musik" placeholder="Søg efter sang, kunstner eller album" />
   );
 }
 
 function Search({query, destination}: {query: string; destination: string | null}) {
   const {data, error, isError, isFetching} = useSearch(query);
   const status = isError ? failureText(error) : data && !mixedCount(data) && !isFetching ? SEARCH_EMPTY : '';
-  return <SearchResults results={isError ? undefined : data} destination={destination} busy={isFetching}
-    status={status} />;
+  return <SearchResults key={query} results={isError ? undefined : data} destination={destination}
+    busy={isFetching} status={status} />;
 }
 
 // ---- Stemning and Humør ------------------------------------------------------------------------------------------
@@ -346,7 +387,7 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
     const view = scroller.getBoundingClientRect();
     const box = row?.getBoundingClientRect();
     // The row's bottom where it will be once the anchor holds the group still; never past the row's own top.
-    const below = box ? Math.min(box.bottom - shift - view.bottom, box.top - shift - view.top) : 0;
+    const below = box ? Math.min(box.bottom - shift - view.bottom, box.top - shift - view.top - 92) : 0;
     const move = shift + Math.max(0, below);
     if (move) scroller.scrollTop += move;
   }, [shown]);
@@ -356,15 +397,17 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
     const picked = group.themes.find(theme => theme.id === chosen);
     const open = group.themes.find(theme => theme.id === shown);
     return (
-      <section key={group.id} className="flex min-w-0 flex-col gap-2.5" aria-labelledby={`find-group-${group.id}`}
+      <section key={group.id} data-mood-group={group.id} className="flex min-w-0 flex-col gap-pv-s2"
+        aria-labelledby={`find-group-${group.id}`}
         ref={node => {
           if (node) sections.current.set(group.id, node);
           else sections.current.delete(group.id);
         }}>
         <ShelfHeading id={`find-group-${group.id}`} title={group.label} why={GROUP_LINE[group.id]} />
+        <ScrollArea axis="x" bare>
         <Choices
           aria-label={group.label}
-          className="flex flex-wrap gap-pv-s1"
+          className="flex w-max gap-pv-s1"
           value={picked?.id ?? null}
           onChange={id => {
             pick(group.id, id);
@@ -374,11 +417,12 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
           }}
         >
           {themes.map(theme => (
-            <Chip key={theme.id} id={theme.id}>
+            <Chip key={theme.id} id={theme.id} size="sm">
               {theme.title}
             </Chip>
           ))}
         </Choices>
+        </ScrollArea>
         {open ? <ThemeShelf key={open.id} theme={open} destination={destination} /> : null}
       </section>
     );
@@ -390,14 +434,43 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
 // The AI's shelf for right now: the moment as its title (»Til mandag eftermiddag«), the kit's »AI« tag, and the
 // add-on's short why (»Regnvejr og mandag eftermiddag«).
 function MomentShelf({shelf, title, destination}: {shelf: AiShelf; title: string; destination: string | null}) {
+  const playing = usePlaying(destination);
+  const paused = useEntity(destination)?.state === 'paused';
   return (
-    <ShelfView id={shelf.id} title={title} why={shelf.line ?? shelf.why} ai items={shelf.items}
-      destination={destination} limit={MOMENT_ITEMS} />
+    <section className="flex min-w-0 flex-col gap-pv-s2" aria-labelledby="find-moment">
+      <ShelfHeading id="find-moment" title={title} why={shelf.line ?? shelf.why} ai />
+      <MixStrip aria-label={title}>
+        {shelf.items.slice(0, MOMENT_ITEMS).map(item => (
+          <MixCover key={item.uri} title={item.name} cover={item.artwork} line={item.byline ?? ''}
+            playing={playing(item) && !paused} paused={playing(item) && paused}
+            onPress={() => { useNav.getState().openFind({kind: 'mix', title: item.name, item}); }} />
+        ))}
+      </MixStrip>
+    </section>
   );
 }
 
-// Without AI the page still follows the time of day (the old Find musik's rule): the day part's own Stemning theme
-// stands where the AI's shelf would, under the same title, without the tag; its subtitle is the theme.
+function MixDetail({item, destination}: {item: FindItem; destination: string | null}) {
+  const starting = useStarting();
+  return (
+    <>
+      <div className="flex items-center gap-pv-s3">
+        <ShelfCover src={item.artwork} />
+        <div className="flex min-w-0 flex-col items-start gap-pv-s2">
+          <p className={STATUS}>{[kindOf(item), item.byline].filter(Boolean).join(' · ')}</p>
+          <div className="flex items-center gap-pv-s2">
+            <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
+              startItem(destination, item, 'mix');
+            }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
+            <FavoriteAction item={item} />
+          </div>
+        </div>
+      </div>
+      <StartFailed source="mix" />
+    </>
+  );
+}
+
 function DayPartShelf({part, title, theme, destination}: {part: DayPart; title: string; theme: string;
   destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
@@ -454,33 +527,108 @@ export function FindMusicScreen() {
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
   const limited = !waiting && [picks, top, recent, contexts, playlists].some(read => read.error instanceof FindFailure
     && read.error.code === 'rate_limited');
+  const pages = useNav(state => state.findPages);
+  const open = useNav(state => state.openFind);
+  const back = useNav(state => state.back);
+  const page = pages.at(-1);
+  const queue = page?.kind === 'queue';
+  const [collection, select] = useState('Hør igen');
+  const favorites = useFavorites();
+  const category = page?.kind === 'collection' ? page.title : collection;
+  const history = recent.data?.items ?? [];
+  const popular = mostPlayed(contexts.data?.items ?? [], artists.data?.items ?? []);
+  const items = category === 'Favoritter' ? favorites : category === 'Mest spillet' ? popular
+    : history.length ? history : contexts.data?.items ?? [];
+  const extra = picks.data?.shelves.find(shelf => shelf.id === 'ai_artist')
+    ?? picks.data?.shelves.find(shelf => shelf.id === 'ai_season');
+  const overview = !page || (page.kind === 'search' && !query);
+  const root = useRef<HTMLElement>(null);
+  const scroll = useRef(new Map<string, number>());
+  const location = overview ? 'home' : page.kind;
+  // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
+  useLayoutEffect(() => {
+    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
+    if (!port) return;
+    port.scrollTop = scroll.current.get(location) ?? 0;
+    const save = () => { scroll.current.set(location, port.scrollTop); };
+    port.addEventListener('scroll', save, {passive: true});
+    return () => { port.removeEventListener('scroll', save); };
+  }, [location]);
+  useLayoutEffect(() => {
+    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
+    if (port && query && useNav.getState().findPages.at(-1)?.kind === 'search') port.scrollTop = 0;
+  }, [query]);
+  const empty = category === 'Favoritter' ? 'Brug hjertet til at gemme favoritter på denne skærm.'
+    : 'Her vises musik, når I har lyttet på Spotify.';
   return (
-    // No page card (PARITY decision 2): the shelves stand on the page, 28 apart, as on Hylder.
-    <section id="find-view" className="flex flex-col gap-7 pb-6" aria-labelledby="find-title">
-      <ScreenHeading id="find-title" title="Find musik"
+    <section ref={root} id="find-view" className="flex min-w-0 flex-1 flex-col pb-6" aria-labelledby="find-title">
+      <ScreenHeading id="find-title" title={page?.title ?? 'Find musik'}
         line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
-      {waiting || limited ? (
+      <div className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
+        <div className="flex items-center gap-pv-s2 pb-pv-s3">
+          <SearchField />
+          <ViewSelector screen="music" value={queue ? 'Kø' : 'Lyt nu'}
+            options={[{id: 'Lyt nu', label: 'Lyt nu'},
+              {id: 'Kø', label: <span className="flex items-center gap-2"><Glyph name="queue" size={19} />Kø</span>}]}
+            onChange={value => {
+              if (value === 'Kø') open({kind: 'queue', title: 'Kø'});
+              else if (queue) back();
+            }} />
+        </div>
+        <QueueAddNotice destination={destination} />
+        <ScrollFades at="start" />
+      </div>
+      {!destination ? <p className={STATUS} role="status">{speakerStatus(roomsKnown)}</p> : null}
+      {!queue && (waiting || limited) ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
-      <div className="-mb-7">
-        <SearchField />
-        <p className="flex min-h-7 items-center text-pv-meta text-pv-ink-2" role="status">
-          {destination ? null : speakerStatus(roomsKnown)}
-        </p>
-      </div>
-      {query ? <Search query={query} destination={destination} /> : (
+      {queue && destination ? <Queue key={destination} entityId={destination} embedded /> : null}
+      {pages.some(entry => entry.kind === 'search') && query ? <Search query={query} destination={destination} /> : null}
+      {page?.kind === 'mix' ? (
+        <div className="flex flex-col gap-10">
+          <MixDetail item={page.item} destination={destination} />
+          {moment && moment.items.length > 1 ? <ShelfView id="more-mixes" title="Andre mix"
+            items={moment.items.filter(item => item.uri !== page.item.uri)} destination={destination} /> : null}
+        </div>
+      ) : null}
+      {page?.kind === 'collection' ? (
         <>
-          <MostPlayed destination={destination}
-            items={mostPlayed(contexts.data?.items ?? [], artists.data?.items ?? [])} />
+          <TrackGrid items={items} title={category} destination={destination} detail />
+          {!items.length ? <p className={STATUS}>{empty}</p> : null}
+          <StartFailed source="quick" />
+        </>
+      ) : null}
+      <div hidden={!overview}>
+        <div className="flex min-w-0 flex-col gap-10">
           {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
             : stemning.length ? <DayPartShelf part={part} title={title} theme={theme} destination={destination} />
               : null}
+          <section className="flex flex-col gap-pv-s3">
+            <div className="flex items-center justify-between">
+              <div className="w-[390px]">
+                <Segment aria-label="Samling" value={collection} onChange={select}
+                  options={['Hør igen', 'Mest spillet', 'Favoritter'].map(id => ({id, label: id}))} />
+              </div>
+              {items.length ? <Button variant="quiet" size={44}
+                onPress={() => { open({kind: 'collection', title: collection}); }}>
+                Vis alle<Glyph name="chevron" size={16} />
+              </Button> : null}
+            </div>
+            <TrackGrid items={items.slice(0, 4)} title={collection} destination={destination} />
+            {!items.length && (collection === 'Favoritter' || !recent.isPending)
+              ? <p className={STATUS}>{empty}</p> : null}
+            <StartFailed source="quick" />
+          </section>
+          {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
+          {extra ? <ShelfView id={extra.id} title={extra.title} why={extra.line ?? extra.why} ai
+            items={extra.items} destination={destination} /> : null}
           <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
           <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
-          {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
+          {artists.data?.items.length ? <ShelfView id="artists" title="Kunstnere" why="Fra jeres Spotify"
+            items={artists.data.items} destination={destination} /> : null}
           <PlaylistsShelf read={playlists} destination={destination} />
-        </>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -12,7 +12,7 @@ import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
 import {MotionGlobalConfig} from 'motion/react';
 import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PHOTO_IN_MS, PREWARM_MS,
-  RECIPE_IDLE_MS, resetRestRound, restClock, restRound,
+  RECIPE_IDLE_MS, resetRestRound, restClock, restLift, restRound,
   useRest} from './Rest';
 import {Shell} from './Shell';
 
@@ -279,6 +279,33 @@ describe('Ro on the panel', () => {
       expect(useRest.getState().active).toBe(true);
       expect(targets()).toHaveLength(1);
     });
+
+  it.each([[1024, 1.15], [1080, 0.68], [700, 0.8]])(
+    'on a %i px frame Hjem lands before the lifted layer is removed, even if the stage is scaled by %f',
+    async (viewport, scale) => {
+      vi.stubGlobal('innerHeight', viewport);
+      try {
+        mount();
+        await flush();
+        openRest();
+        const layer = restLayer();
+        const height = 820;
+        Object.defineProperty(layer, 'offsetHeight', {value: height});
+        vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1180 * scale, height * scale));
+        const start = 700 * scale;
+        finger('pointerDown', layer, 400, start + 14);
+        finger('pointerMove', layer, 400, start);
+        finger('pointerMove', layer, 400, start - height * scale * 0.5);
+        expect(restLift.get()).toBeCloseTo(0.5);
+        finger('pointerMove', layer, 400, start - height * scale * 0.92);
+        expect(hjemScale(restLift.get())).toBe(1);
+        finger('pointerUp', layer, 400, start - height * scale * 0.92);
+        expect(useRest.getState().leave.by).toBe('swipe');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   // »En hak til sidst« (owner, 30 Nov): Hjem's scale is sampled frame by frame (60 Hz) as Ro's exit spring
   // (SPRING.nav, from the finger's place and velocity) carries Ro away, at Hjem's edge (590 px from its centre). No

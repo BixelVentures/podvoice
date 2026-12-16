@@ -610,10 +610,10 @@ async function compare(page, actual, expected) {
     await back();
     await recipes.locator('#recipe-resume').waitFor();
     await shoot('opskrifter-igang');
-    await recipes.getByRole('button', {name: 'Udforsk'}).tap();
+    await recipes.getByRole('radio', {name: 'Udforsk', checked: false}).tap();
     await recipes.getByRole('group', {name: 'Udforsk opskrifter'}).waitFor();
     await shoot('opskrifter-udforsk');
-    await recipes.getByRole('button', {name: 'Katalog'}).tap();
+    await recipes.getByRole('radio', {name: 'Katalog', checked: false}).tap();
     await recipes.getByRole('list', {name: 'Alle opskrifter'}).waitFor();
     await back();
     await home();

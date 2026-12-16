@@ -3,7 +3,7 @@
 // unavailable lamps are shown, locked and uncounted; »Sluk alt« / »Gendan lys«; a drag never switches a lamp.
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {HUE} from '../../lib/ha/fixtures/lights';
@@ -278,7 +278,12 @@ describe('Lys with Philips Hue', () => {
     expect(lightCalls()).toEqual([]);
   });
 
-  it('without a link for over 30 minutes: K-Fresh says how old the shown lamps are, on Lys and on Hjem', async () => {
+  it.each([
+    ['12:00', 'Opdateret 11.15'],
+    ['00:00', 'Opdateret i går 23.15'],
+  ] as const)('without a link for over 30 minutes: K-Fresh on Lys and Hjem at %s', async (time, expected) => {
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(new Date(`2026-12-17T${time}:00+01:00`));
     const user = userEvent.setup();
     mount();
     const panel = await openLights(user);
@@ -289,9 +294,7 @@ describe('Lys with Philips Hue', () => {
     act(() => {
       queryClient.setQueryData<Link>(haKeys.link, old => ({connected: false, generation: old?.generation ?? 0, lostAt}));
     });
-    const when = new Date(lostAt).toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit',
-      timeZone: 'Europe/Copenhagen'});
-    expect(await within(panel).findByText(`Opdateret ${when}`)).toBeTruthy();
+    expect(await within(panel).findByText(expected)).toBeTruthy();
     expect(within(panel).queryAllByText('Status ukendt')).toHaveLength(0);
   });
 

@@ -796,7 +796,7 @@ async function findMusicMoods(check, route) {
       await frame.waitForFunction(b => window.__gc.focus() !== b, before, {timeout: 4000});
       await sleep(600);
     }
-    const groups = frame.locator('#find-view [role="radiogroup"]');
+    const groups = frame.locator('#find-view [data-mood-group] [role="radiogroup"]');
     await groups.first().waitFor({state: 'visible', timeout: 8000});
     const chips = [];
     for (const group of await groups.all()) {
@@ -826,7 +826,7 @@ async function findMusicMoods(check, route) {
       const flash = flashes(seen, 1);
       if (flash.length) problems.push(`${where}: blink ${describeFlashes(flash)}`);
       if ((await locator.getAttribute('aria-checked')) !== 'true') problems.push(`${where}: valget vises ikke`);
-      const shelf = await text(frame.locator('#find-view [role="radiogroup"] + section p[role="status"]'));
+      const shelf = await text(frame.locator('#find-view [data-mood-group] [data-bare-row] p[role="status"]'));
       if (shelf) problems.push(`${where}: ${shelf}`);
       problems.push(...(await findMusicLocks(check)).map(p => `${where}: ${p}`));
     }

@@ -141,6 +141,7 @@ class PodViewPanelMusicTests(unittest.IsolatedAsyncioTestCase):
         for name in (
             "music_queue",
             "music_queue_play",
+            "music_queue_add",
             "music_move",
             "radio_state",
             "radio_command",
@@ -159,6 +160,19 @@ class PodViewPanelMusicTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result, {"ok": True, "outcome": "accepted"})
         self.assertEqual([name for name, _ in self.calls].count("control_room_queue"), 1)
+
+    async def test_queue_add_requires_a_user_and_a_native_offer(self):
+        data = {"entity_id": "media_player.kokken", "uri": URI}
+        with self.assertRaises(Unauthorized):
+            await self.call("music_queue_add", data, Context())
+        self.assertEqual(self.calls, [])
+        result = await self.call("music_queue_add", data)
+        self.assertEqual(result, {"ok": False, "outcome": "rejected", "reason": "read_only"})
+        self.assertEqual(
+            [name for name, _ in self.calls], ["get_playback_snapshot", "get_room_queue_controls"]
+        )
+        self.assertTrue(self.calls[-1][1]["queue_edit"])
+        self.assertNotIn("autoplay_preview", self.calls[-1][1])
 
     async def test_move_and_the_other_account_guard(self):
         moved = await self.call(

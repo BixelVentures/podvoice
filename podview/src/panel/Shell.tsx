@@ -120,7 +120,8 @@ function TopBar() {
     if (state.active) setSettings(false);
   }), []);
   const depth = useNav(level);
-  const under = useNav(state => state.stack.at(-2)?.screen);
+  const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
+  const under = useNav(state => detail ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
   const home = useNav(state => state.home);
   const direction = useNav(state => state.direction);
@@ -154,8 +155,8 @@ function TopBar() {
       // The bar and the strip over it (the status bar's) are the page's one colour: nothing is painted there.
       className="relative z-[3] -mx-6 mt-4 shrink-0"
       mini={playerVisible ? null : <MiniPlayer />}
-      heading={title ?? TITLES[screen]}
-      page={`${String(depth)}:${screen}`}
+      heading={detail?.title ?? title ?? TITLES[screen]}
+      page={`${String(depth)}:${screen}:${detail?.kind ?? ''}`}
       direction={direction}
       onClock={() => {
         setSettings(true);

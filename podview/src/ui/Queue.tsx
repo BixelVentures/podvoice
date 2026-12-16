@@ -7,7 +7,7 @@
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
-import {pressable, TapButton} from './Button';
+import {Button, pressable, TapButton} from './Button';
 import {CoverPlaceholder, useCover} from './Cover';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
@@ -16,6 +16,8 @@ export type QueueMark = 'playing' | 'paused' | 'starting' | null;
 
 export interface QueueCardProps {
   heading: string;
+  /** Find musik already owns scrolling, including the last queue row. */
+  embedded?: boolean;
   /** The line at the right of the heading: why there are no rows, or nothing. */
   meta?: ReactNode;
   /** Ready, loading (placeholders) or why the rows are missing (a status for assistive technology and tests). */
@@ -28,24 +30,29 @@ export interface QueueCardProps {
 }
 
 /** The queue's column: »Kø« and its line, then the card that holds the rows (it scrolls; the bottom fades). */
-export function QueueCard({heading, meta = '', status = 'ready', busy = false, action, children, className}:
+export function QueueCard({heading, meta = '', status = 'ready', busy = false, embedded = false,
+  action, children, className}:
   QueueCardProps) {
+  const id = embedded ? 'find-queue' : 'queue';
   return (
-    <section className={cx('flex min-h-0 flex-col gap-4 font-pv text-pv-ink', className)} aria-labelledby="queue-title">
-      <div className={cx('flex shrink-0 justify-between gap-4', action ? 'h-11 items-center' : 'h-8 items-baseline')}>
-        <h2 id="queue-title" className="text-2xl font-extrabold">{heading}</h2>
-        <p id="queue-meta" className={cx('min-w-0 truncate text-[15px] text-pv-ink-3', action && 'ml-auto')}
+    <section className={cx('flex min-h-0 flex-col gap-4 font-pv text-pv-ink', className)}
+      aria-labelledby={id + '-title'}>
+      <div className={cx('flex shrink-0 justify-between gap-4', action ? 'h-11 items-center' : 'h-8 items-baseline',
+        embedded && !meta && 'sr-only')}>
+        <h2 id={id + '-title'} className={embedded ? 'sr-only' : 'text-2xl font-extrabold'}>{heading}</h2>
+        <p id={id + '-meta'} className={cx('min-w-0 truncate text-[15px] text-pv-ink-3', action && 'ml-auto')}
           role="status">{meta}</p>
         {action}
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-[24px] bg-pv-surface">
+      <div className={cx('relative min-h-0 overflow-hidden rounded-[24px] bg-pv-surface', !embedded && 'flex-1')}>
         {/* A kit scroller (data-pv-scroll): a row shows its press only once the finger rests, as in every list. */}
-        <div id="queue" className="h-full overflow-y-auto overscroll-contain px-5 pt-2 pb-12" role="group"
-          aria-label={heading} aria-busy={busy} data-status={status} data-pv-scroll="y">
+        <div id={id} className={embedded ? 'px-5 py-2' : 'h-full overflow-y-auto overscroll-contain px-5 pt-2 pb-12'}
+          role="group" aria-label={heading} aria-busy={busy} data-status={status}
+          data-pv-scroll={embedded ? undefined : 'y'}>
           {children}
         </div>
-        <i className="pointer-events-none absolute inset-x-0 bottom-0 block h-12
-          bg-[linear-gradient(180deg,rgba(247,246,243,0),var(--color-pv-surface))]" aria-hidden="true" />
+        {!embedded ? <i className="pointer-events-none absolute inset-x-0 bottom-0 block h-12
+          bg-[linear-gradient(180deg,rgba(247,246,243,0),var(--color-pv-surface))]" aria-hidden="true" /> : null}
       </div>
     </section>
   );
@@ -87,21 +94,23 @@ export interface QueueRowProps {
   label: string;
   isDisabled?: boolean;
   onPress?: () => void;
+  options?: {label: string; onPress: () => void};
   ref?: Ref<HTMLButtonElement>;
   [data: `data-${string}`]: string | undefined;
 }
 
 export function QueueRow({index, title, artist, cover, mark = null, note = null, label, isDisabled = false, onPress,
-  ref, ...data}: QueueRowProps) {
+  ref, options, ...data}: QueueRowProps) {
   const current = mark === 'playing' || mark === 'paused';
   const starting = mark === 'starting';
   const reduced = useReducedMotion() ?? false;
   const art = useCover(cover);
-  return (
+  const row = (
     <TapButton
       {...data}
       ref={ref}
-      className={cx(pressable, '-mx-3 grid h-[72px] w-[calc(100%+24px)] grid-cols-[32px_56px_minmax(0,1fr)]',
+      className={cx(pressable, 'grid h-[72px] grid-cols-[32px_56px_minmax(0,1fr)]',
+        options ? '-ml-3 min-w-0 flex-1' : '-mx-3 w-[calc(100%+24px)]',
         'items-center gap-3.5 rounded-[14px] px-3 text-left data-[pressed]:bg-pv-surface-2',
         'data-[focus-visible]:outline-offset-0 data-[disabled]:opacity-100',
         index > 1 && 'shadow-[inset_0_1px_0_rgba(23,23,26,.07)]')}
@@ -132,6 +141,13 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
           {starting ? artist : note ?? artist}</span>
       </span>
     </TapButton>
+  );
+  return (
+    <>
+      {row}
+      {options ? <Button icon="options" variant="quiet" size={44} aria-label={options.label}
+        aria-haspopup="dialog" data-queue-options="" onPress={options.onPress} /> : null}
+    </>
   );
 }
 

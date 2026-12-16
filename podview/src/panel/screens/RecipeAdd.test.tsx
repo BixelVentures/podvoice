@@ -103,7 +103,8 @@ describe('Opskrifter: Tilføj opskrift', () => {
     expect(within(catalog).queryByText(/Uploadhistorik|Genvej|Del → Home Assistant/)).toBeNull();
     const grid = within(catalog).getByRole('list', {name: 'Alle opskrifter'});
     expect(grid.parentElement?.nextElementSibling ?? null).toBeNull();
-    await user.click(within(catalog).getByRole('button', {name: 'Udforsk'}));
+    await user.click(within(catalog).getByRole('radio', {name: 'Udforsk', checked: false}));
+    expect(within(catalog).getByRole('radio', {name: 'Udforsk', checked: true})).toBeTruthy();
     expect(within(catalog).getByRole('button', {name: 'Tilføj opskrift'})).toBeTruthy();
   });
 

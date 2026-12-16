@@ -70,6 +70,39 @@ describe('Pligter on the shared household board', () => {
     expect(await screen.findByRole('button', {name: /^Pligter, Alt er klaret/})).toBeTruthy();
   });
 
+  it('keeps today distinct from the chosen day and opens days from a header or a family row in Week', async () => {
+    const user = userEvent.setup();
+    const {save} = mount();
+    await user.click(await screen.findByRole('button', {name: /^Pligter, 1 tilbage/}));
+    const current = () => document.querySelector('#tasks-rail [aria-current="date"]');
+    expect(current()?.textContent).toBe('I dag');
+    await user.click(screen.getByText('Søn 20'));
+    expect(current()?.textContent).toBe('I dag');
+    expect(current()?.closest('button')?.hasAttribute('data-selected')).toBe(false);
+    await user.click(screen.getByText('Uge'));
+    const headings = within(screen.getByRole('group', {name: 'Åbn dag'})).getAllByRole('button');
+    expect(current()).toBe(headings[1]);
+    expect(headings.map(node => node.textContent)).toEqual([
+      'Man 14', 'I dag', 'Ons 16', 'Tor 17', 'Fre 18', 'Lør 19', 'Søn 20',
+    ]);
+    expect(headings.filter(node => node.getAttribute('aria-current') === 'date')).toEqual([headings[1]]);
+    const rows = [...document.querySelectorAll('#tasks-week [data-person]')];
+    expect(rows.map(node => node.getAttribute('data-person'))).toEqual(['Ida', 'Emil', 'Oscar', 'Alma']);
+    for (const row of rows) {
+      expect(row.querySelectorAll('button')).toHaveLength(7);
+      expect(row.querySelector('[aria-current="date"]')?.getAttribute('aria-label')).toContain('Tirsdag');
+    }
+    await user.click(screen.getByRole('button', {name: 'Ons 16'}));
+    expect(screen.getByText('Ons 16').closest('button')?.hasAttribute('data-selected')).toBe(true);
+    expect(document.querySelector('#tasks-day [data-person][data-selected]')).toBeNull();
+    await user.click(screen.getByText('Uge'));
+    expect(screen.queryByText('Ledig')).toBeNull();
+    await user.click(screen.getByRole('button', {name: /^Ida · Tirsdag/}));
+    expect(current()?.closest('button')?.hasAttribute('data-selected')).toBe(true);
+    expect(await screen.findByRole('button', {name: 'Klar · Dæk bord'})).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('opens a person from the week and assigns several dates in one save', async () => {
     const user = userEvent.setup();
     const {save} = mount(true);
