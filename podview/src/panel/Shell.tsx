@@ -26,7 +26,7 @@ import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
 import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
-import {FIND_MUSIC_PREFETCH} from './screens/find-music-prefetch';
+import {FIND_MUSIC_PREFETCH, PlaylistsPrefetch} from './screens/find-music-prefetch';
 import {
   FindMusicChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
 } from './screen-chunks';
@@ -324,7 +324,8 @@ function ScreensPreload() {
 
 // The warm-up reads other pages keep (panel/prefetch.tsx), in this order after Hjem's first paint, one at a time.
 const WARM_UP: readonly ComponentType[] = [
-  RobotPrefetch, QueuePrefetch, AnswersPrefetch, PhotosPrefetch, ...FIND_MUSIC_PREFETCH, ScreensPreload,
+  PlaylistsPrefetch, RobotPrefetch, QueuePrefetch, AnswersPrefetch, PhotosPrefetch,
+  ...FIND_MUSIC_PREFETCH, ScreensPreload,
 ];
 
 function WarmUp() {

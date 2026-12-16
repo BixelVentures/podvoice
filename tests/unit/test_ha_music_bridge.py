@@ -654,6 +654,40 @@ async def test_speaker_rooms_come_from_podconnect_room_rules(monkeypatch):
     assert hass.calls == [("get_targets_with_room_context", {"config_entry_id": ENTRY})]
 
 
+async def test_speaker_rooms_does_not_cache_a_failed_alias_read_as_empty(monkeypatch):
+    # PodConnect can list devices and outputs when the native player has no Spotify session.
+    hass = rooms_hass(monkeypatch, [{"kind": "observed_output", "target_id": "x"}], [])
+    response = hass.handlers["get_targets_with_room_context"]
+    response["errors"] = {"configured_alias": "unavailable"}
+    assert await module.speaker_rooms(hass) == {
+        "ok": False,
+        "speakers": [],
+        "errors": ["podconnect_unavailable"],
+    }
+    response["errors"] = {}
+    assert await module.speaker_rooms(hass) == {"ok": True, "speakers": [], "errors": []}
+    response["errors"] = {"configured_alias": "not_configured"}
+    assert await module.speaker_rooms(hass) == {"ok": True, "speakers": [], "errors": []}
+
+
+async def test_speaker_rooms_uses_valid_aliases_despite_unrelated_errors(monkeypatch):
+    targets = [{"kind": "configured_alias", "target_id": "k", "ha_area": {"id": "k", "name": "K"}}]
+    hass = rooms_hass(monkeypatch, targets, [registry_entry("media_player.homepod", "k")])
+    response = hass.handlers["get_targets_with_room_context"]
+    response["errors"] = {"spotify_device": "unavailable", "observed_output": "unavailable"}
+    assert await module.speaker_rooms(hass) == {
+        "ok": True,
+        "speakers": [{"entity_id": "media_player.homepod", "area_id": "k", "area_name": "K"}],
+        "errors": [],
+    }
+    response["errors"] = ["invalid"]
+    assert await module.speaker_rooms(hass) == {
+        "ok": False,
+        "speakers": [],
+        "errors": ["unreadable"],
+    }
+
+
 async def test_speaker_rooms_unreachable_podconnect_is_reported_not_guessed(monkeypatch):
     hass = rooms_hass(monkeypatch, [], [])
     hass.handlers["get_targets_with_room_context"] = HomeAssistantError("down")

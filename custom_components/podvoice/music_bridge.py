@@ -801,8 +801,15 @@ async def speaker_rooms(hass: HomeAssistant) -> dict:
             errors.append("podconnect_unavailable")
             continue
         targets = response.get("targets") if isinstance(response, dict) else None
-        if not isinstance(targets, list):
+        # Control reports the three independent reads separately. A missing native Spotify
+        # session can leave observed outputs intact but no aliases. That is not an empty room.
+        failures = response.get("errors", {}) if isinstance(response, dict) else None
+        if not isinstance(targets, list) or not isinstance(failures, dict):
             errors.append("unreadable")
+            continue
+        if "configured_alias" in failures:
+            if failures["configured_alias"] != "not_configured":
+                errors.append("podconnect_unavailable")
             continue
         for target in targets:
             if not isinstance(target, dict) or target.get("kind") != "configured_alias":

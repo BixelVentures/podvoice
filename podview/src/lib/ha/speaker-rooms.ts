@@ -9,6 +9,7 @@ import {haKeys, serviceResponse, useCatalog, useLink} from './transport';
 
 export const speakerRoomsSchema = z.looseObject({
   ok: z.boolean(),
+  errors: z.array(z.string()).optional(),
   speakers: z
     .array(
       z.object({
@@ -50,39 +51,61 @@ export function placeSpeakers(catalog: Catalog, placed: SpeakerRooms): Catalog {
 
 export const speakerRoomsKey = (generation: number) => [...haKeys.read, 'speaker-rooms', generation] as const;
 
-// Right after an HA restart PodConnect is not set up yet: its answer then says so (ok false, nothing placed). That
-// answer is never kept for five minutes; it is read again every few seconds until PodConnect answers.
+// When PodConnect is starting or lacks a native session, keep the last good placement and retry the read after
+// 3, 6 and 12 seconds. Back off between bursts: the same catalogue also reads Spotify's devices.
 export const SPEAKER_ROOMS_RETRY_MS = 3000;
 
+const REFRESH_MS = 5 * 60_000;
+// The bridge gives PodConnect 10 s per account. A silent webview socket may never settle at all.
+const READ_TIMEOUT_MS = 15_000;
+async function readSpeakerRooms() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      serviceResponse(
+        {domain: 'podvoice', service: 'speaker_rooms', data: {}, returnResponse: true}, speakerRoomsSchema,
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { reject(new Error('speaker_rooms_timeout')); }, READ_TIMEOUT_MS);
+      }),
+    ]);
+    if (!result.ok) throw new Error(result.reason || result.outcome);
+    if (!result.value.ok || result.value.errors?.length) throw new Error('podconnect_not_ready');
+    return result.value.speakers;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function useSpeakerRoomsRead() {
-  const {generation} = useLink();
-  return useQuery({
+  const {connected, generation} = useLink();
+  const read = useQuery({
+    enabled: connected,
     queryKey: speakerRoomsKey(generation),
-    staleTime: 5 * 60_000,
+    // Start the routine refresh before expiry so a healthy read does not blank the player.
+    staleTime: REFRESH_MS + READ_TIMEOUT_MS,
     gcTime: 30 * 60_000,
-    refetchInterval: query => (query.state.data === undefined || query.state.status === 'error'
-      ? SPEAKER_ROOMS_RETRY_MS : 5 * 60_000),
-    retry: false,
+    refetchInterval: query => query.state.status === 'error' ? 60_000 : REFRESH_MS,
+    retry: 3,
+    retryDelay: attempt => SPEAKER_ROOMS_RETRY_MS * 2 ** attempt,
     placeholderData: previous => previous,
-    queryFn: async () => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'speaker_rooms', data: {}, returnResponse: true},
-        speakerRoomsSchema,
-      );
-      if (!result.ok) throw new Error(result.reason || result.outcome);
-      if (!result.value.ok) throw new Error('podconnect_not_ready');
-      return result.value.speakers;
-    },
+    queryFn: readSpeakerRooms,
   });
+  // A failed background read still has data. A new generation can show the previous one as a placeholder.
+  // Neither is evidence that a start still belongs in the old room.
+  const known = connected && read.isSuccess && !read.isPlaceholderData && !read.isStale && !read.failureCount;
+  // Before any PodConnect placement, HA's own live registry remains usable as on initial mount.
+  const firstRead = connected && read.isPending && !read.isFetched && !read.failureCount;
+  return {data: read.data, known, firstRead};
 }
 
 export function useSpeakerRooms(): SpeakerRooms {
   return useSpeakerRoomsRead().data ?? EMPTY;
 }
 
-/** Whether PodConnect's speaker rooms have answered (since the page or HA started). */
+/** Whether PodConnect confirms this generation's placement, including a real empty list. */
 export function useSpeakerRoomsKnown(): boolean {
-  return useSpeakerRoomsRead().data !== undefined;
+  return useSpeakerRoomsRead().known;
 }
 
 const EMPTY: SpeakerRooms = [];
@@ -90,6 +113,14 @@ const EMPTY: SpeakerRooms = [];
 // The catalog every room view reads: HA's areas with PodConnect's speaker rooms on top.
 export function useRoomCatalog(): Catalog {
   const catalog = useCatalog();
-  const placed = useSpeakerRooms();
-  return placeSpeakers(catalog, placed);
+  const {data, known, firstRead} = useSpeakerRoomsRead();
+  const placed = placeSpeakers(catalog, data ?? EMPTY);
+  if (known || firstRead) return placed;
+  // Preserve room names and lights, never offer an unverified alias as a destination or silently move it
+  // back to its HA area. A confirmed empty result above restores HA's own speaker placements.
+  return {
+    ...placed,
+    rooms: placed.rooms.map(room => ({...room, players: []})),
+    unplaced: {...placed.unplaced, players: []},
+  };
 }

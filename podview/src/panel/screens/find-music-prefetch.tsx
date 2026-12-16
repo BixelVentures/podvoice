@@ -47,7 +47,8 @@ function TopArtists() {
   return null;
 }
 
-function Playlists() {
+// Also fills Hjem's music widget. Give this read an early slot in the same staggered budget.
+export function PlaylistsPrefetch() {
   usePlaylists(useReady());
   return null;
 }
@@ -64,5 +65,5 @@ function DayPartTheme() {
 }
 
 export const FIND_MUSIC_PREFETCH = [
-  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, Playlists, DayPartTheme,
+  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, DayPartTheme,
 ] as const;

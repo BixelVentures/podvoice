@@ -126,7 +126,7 @@ export const AFSPIL_DONE_MS = 700;
 // destination is ✓ at once. A refused or unknown move stays open with the product's notice. A speaker PodConnect
 // says is not available is »Ikke klar« and cannot be chosen; one whose start just failed says so and can be tried
 // again.
-export function SpeakerChoice({from, onDone, onChoose}: {from: string; onDone?: () => void;
+export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; onDone?: () => void;
   onChoose?: (id: string) => void}) {
   const context = usePickerContext(from);
   const rows = useAllSpeakers();

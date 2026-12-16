@@ -59,8 +59,23 @@ describe('Topbar mini player', () => {
     expect(actions()).toHaveLength(2);
   });
 
+  it('offers only the music shortcut while there is no destination', async () => {
+    const fake = createFakeHass();
+    fake.removeEntities([speaker, 'media_player.stue']);
+    transport.setPanel(FAKE_PANEL);
+    transport.setHass(fake.hass);
+    transport.resync();
+    render(<Providers><MiniPlayer /></Providers>);
+    expect(screen.queryByText('Ingen højttaler')).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', {name: 'Vælg musik'}));
+    expect(currentScreen(useNav.getState())).toBe('find');
+    expect(fake.calls.filter(call => call.service !== 'speaker_rooms')).toHaveLength(0);
+  });
+
   it('opens Find musik without starting the idle speaker', async () => {
     const actions = mount('idle', {media_title: undefined, media_content_id: undefined});
+    expect(screen.getByText('Køkkenalrum')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', {name: 'Vælg musik'}));
     expect(currentScreen(useNav.getState())).toBe('find');
     expect(actions()).toHaveLength(0);

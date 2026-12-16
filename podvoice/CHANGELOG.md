@@ -1,3 +1,7 @@
+## 2.1.135
+
+- PodView finder selv højttalerne igen, når PodConnect vender tilbage. Find musik viser, når der ventes på højttalere. Musik på Hjem skifter mindre under opstart. Integration 0.1.119.
+
 ## 2.1.134
 
 - Efter dvale afventer PodView igen kontakt, hvis Home Assistant ikke svarer. Integration 0.1.118.
