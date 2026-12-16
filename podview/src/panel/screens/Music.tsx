@@ -236,7 +236,7 @@ function useShownSpeaker(): {id: string | null; name: string} {
   return {id: current, name: useRoomName(current)};
 }
 
-function useRoomName(entityId: string | null): string {
+export function useRoomName(entityId: string | null): string {
   const {rooms} = useRoom();
   const entity = useEntity(entityId);
   return rooms.find(item => entityId && item.players.includes(entityId))?.name ?? nameOf(entity, entityId ?? '');

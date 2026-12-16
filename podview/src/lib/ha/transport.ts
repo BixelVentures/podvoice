@@ -60,7 +60,7 @@ export interface HaTransport {
   connected: () => boolean;
   // The entity as the cache has it now.
   read: (entityId: string) => HassEntityState | null;
-  // Called after each ingested entity (the command store confirms wishes from here).
+  // Called for a new HA observation, never just for rereading a cached entity (commands confirm wishes here).
   onEntity: (listener: (entity: HassEntityState | null, entityId: string) => void) => () => void;
   // Writes these entities from now on (and at once from the last `hass`), whatever their domain.
   watch: (entityIds: readonly string[]) => void;
@@ -73,9 +73,15 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
   let generation = 0;
   const listeners = new Set<(entity: HassEntityState | null, entityId: string) => void>();
 
-  const writeEntity = (entityId: string, raw: unknown) => {
+  let wasConnected: boolean | null = null;
+  // An open socket alone cannot make the old snapshot current. Wait for HA to hand the panel a connected hass.
+  const linked = (next: Hass) => next.connected !== false && next.connection?.connected !== false;
+  const connected = () => wasConnected === true && hass !== null && linked(hass);
+
+  const writeEntity = (entityId: string, raw: unknown, changed = true) => {
     const entity = raw === undefined ? null : readEntity(raw);
     client.setQueryData(haKeys.entity(entityId), entity);
+    if (!changed) return;
     // The cache's structurally shared copy is what everyone reads.
     const shared = client.getQueryData<HassEntityState | null>(haKeys.entity(entityId)) ?? null;
     for (const listener of listeners) listener(shared, entityId);
@@ -88,7 +94,8 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
       if (!watched(entityId)) continue;
       const raw = states[entityId];
       present.set(entityId, raw);
-      if (force || seen.get(entityId) !== raw) writeEntity(entityId, raw);
+      const changed = seen.get(entityId) !== raw;
+      if (force || changed) writeEntity(entityId, raw, changed);
     }
     for (const entityId of seen.keys()) if (!present.has(entityId)) writeEntity(entityId, undefined);
     seen = present;
@@ -97,7 +104,7 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
       registries = key;
       client.setQueryData<Catalog>(haKeys.catalog, buildCatalog(next));
     }
-    writeLink(next.connected !== false);
+    writeLink(connected());
   };
   let lostAt: number | null = null;
   let grace: ReturnType<typeof setTimeout> | null = null;
@@ -108,9 +115,9 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
     if (old?.connected === connected && old.generation === generation && old.lostAt === at) return;
     client.setQueryData<Link>(haKeys.link, {connected, generation, lostAt: at});
   };
-  const writeLink = (connected: boolean) => {
+  const writeLink = (live: boolean) => {
     const old = client.getQueryData<Link>(haKeys.link);
-    if (connected) {
+    if (live) {
       lostAt = null;
       if (grace !== null) clearTimeout(grace);
       grace = null;
@@ -122,7 +129,7 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
     if (old?.connected && LINK_GRACE.ms > 0) {
       grace ??= setTimeout(() => {
         grace = null;
-        if (hass?.connected === false) putLink(false);
+        if (!connected()) putLink(false);
       }, LINK_GRACE.ms);
       putLink(true);
       return;
@@ -131,13 +138,12 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
     putLink(false);
   };
 
-  let wasConnected: boolean | null = null;
   return {
     setHass(next) {
       hass = next;
-      const connected = next.connected !== false;
-      const reconnected = wasConnected === false && connected;
-      wasConnected = connected;
+      const live = linked(next);
+      const reconnected = wasConnected === false && live;
+      wasConnected = live;
       // HA's websocket came back (false → true): everything is read again, as after the wall woke up. Reads and
       // subscriptions keyed by the generation start over; one that failed while HA restarted gets a new try.
       if (reconnected) generation += 1;
@@ -147,12 +153,18 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
       client.setQueryData(haKeys.panel, panel?.config ?? null);
     },
     resync() {
+      if (!hass) return;
+      if (!connected()) {
+        // Reconnect refreshes once. Never restart subscriptions on an offline wake.
+        wasConnected = false;
+        writeLink(false);
+        return;
+      }
       generation += 1;
-      if (hass) ingest(hass, true);
-      else writeLink(false);
+      ingest(hass, true);
     },
     current: () => hass,
-    connected: () => hass?.connected !== false && hass !== null,
+    connected,
     read: entityId => client.getQueryData<HassEntityState | null>(haKeys.entity(entityId)) ?? null,
     onEntity(listener) {
       listeners.add(listener);

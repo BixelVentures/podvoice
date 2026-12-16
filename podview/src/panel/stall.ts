@@ -117,12 +117,18 @@ export function installStallRecorder({
   }
   // A frame asked for at a beat and still not drawn: the page runs but paints nothing (a frozen screen). One request
   // per beat, never a running loop.
-  let frameAsked = 0;
+  // Hidden pages need not draw. Never let time in the background count towards a visible frame stall.
+  let frame: {at: number; id: number} | null = null;
+  const cancelFrame = () => {
+    if (frame) win.cancelAnimationFrame(frame.id);
+    frame = null;
+  };
   const askFrame = () => {
-    if (frameAsked || typeof win.requestAnimationFrame !== 'function') return;
-    frameAsked = win.performance.now();
-    win.requestAnimationFrame(() => {
-      frameAsked = 0;
+    if (frame || typeof win.requestAnimationFrame !== 'function') return;
+    const pending = {at: win.performance.now(), id: 0};
+    frame = pending;
+    pending.id = win.requestAnimationFrame(() => {
+      if (frame === pending) frame = null;
     });
   };
   // Counted every 30 s at most: the strings it reads are the page's largest.
@@ -163,7 +169,7 @@ export function installStallRecorder({
       canvasKpx: Math.round(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0) / 1000),
       anims: typeof doc.getAnimations === 'function' ? doc.getAnimations().length : -1,
       storageKb: storageKb(),
-      frameWaitMs: frameAsked ? Math.round(now - frameAsked) : 0,
+      frameWaitMs: frame ? Math.round(now - frame.at) : 0,
       connected: source.connected(),
       uptimeS: Math.round((now - started) / 1000),
       visible: doc.visibilityState === 'visible',
@@ -237,8 +243,9 @@ export function installStallRecorder({
   const renew = renewer(source);
   const beat = win.setInterval(() => {
     renew();
+    if (win.document.visibilityState !== 'visible') cancelFrame();
     const current = breadcrumb();
-    askFrame();
+    if (current.visible) askFrame();
     worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: current});
     longTaskMs = 0;
     if (Date.now() - lastAlive >= ALIVE_MS) {
@@ -252,21 +259,19 @@ export function installStallRecorder({
   }, BEAT_MS);
   // A clean exit (a reload, HA navigating away, the app closing the page) is not a death.
   const clean = () => {
+    cancelFrame();
     try {
       storage?.removeItem(ALIVE_KEY);
     } catch {
       // Nothing to clear.
     }
   };
-  const hidden = () => {
-    if (win.document.visibilityState !== 'visible') worker?.postMessage({type: 'beat', token: tokenOf(source),
-      crumb: {...breadcrumb(), visible: false}});
+  const shown = () => {
+    cancelFrame();
+    if (win.document.visibilityState === 'visible') shownAt = win.performance.now();
+    else worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: breadcrumb()});
   };
   win.addEventListener('pagehide', clean);
-  win.document.addEventListener('visibilitychange', hidden);
-  const shown = () => {
-    if (win.document.visibilityState === 'visible') shownAt = win.performance.now();
-  };
   win.document.addEventListener('visibilitychange', shown);
   win.addEventListener('pageshow', shown);
   return () => {
@@ -277,7 +282,6 @@ export function installStallRecorder({
     win.document.removeEventListener('visibilitychange', shown);
     win.removeEventListener('pageshow', shown);
     win.removeEventListener('pagehide', clean);
-    win.document.removeEventListener('visibilitychange', hidden);
     observer?.disconnect();
     worker?.terminate();
     clean();

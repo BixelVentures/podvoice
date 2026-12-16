@@ -85,6 +85,46 @@ describe('the wall flight recorder', () => {
     stop();
   });
 
+  it('counts only visible frame time and still catches a real freeze after returning', () => {
+    vi.useFakeTimers();
+    let state: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+    const waits: number[] = [];
+    vi.stubGlobal('Worker', class {
+      postMessage({crumb}: {crumb: {visible: boolean; frameWaitMs: number}}) {
+        if (crumb.visible) waits.push(crumb.frameWaitMs);
+      }
+      terminate() { /* no background work */ }
+    });
+    const stop = installStallRecorder({win: window, storage: memory(), source,
+      crumb: () => ({screen: 'home', rest: false, bundle: 'b', wishes: 0})});
+    try {
+      vi.advanceTimersByTime(1000);
+      state = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(12_000);
+      state = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(1000);
+      expect(waits).toEqual([0, 0]);
+      expect(cancel).toHaveBeenCalledWith(1);
+      expect(frames).toHaveLength(2);
+      frames[0]?.(0); // A late callback from before suspension cannot clear the new measurement.
+      vi.advanceTimersByTime(5000);
+      expect(waits.at(-1)).toBe(5000);
+      frames[1]?.(0);
+      vi.advanceTimersByTime(1000);
+      expect(waits.at(-1)).toBe(0);
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
+    expect(cancel).toHaveBeenCalledWith(3);
+  });
+
   it('each beat says what holds memory: canvases and their pixels, pictures with a source, storage, a frame wait',
     () => {
       vi.useFakeTimers();

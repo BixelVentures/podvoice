@@ -39,7 +39,19 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     laast: {prim: '81 %', ctx: 'Låst · 313 km', level: 0.81},
     ikkeforbundet: {prim: 'Ikke forbundet', ctx: 'Kræver tilslutning', level: 0},
   },
+  pligter: {
+    aktiv: {prim: '5 tilbage', ctx: '3 af 8 klaret'},
+    klar: {prim: 'Alt er klaret', ctx: '8 af 8 klaret'},
+    tom: {prim: 'Ingen pligter', ctx: 'I dag'},
+    ikketilg: {prim: 'Tjek tavlen', ctx: 'Åbn pligter'},
+  },
   musik: {
+    playlister: {size: 'L', prim: 'Playlister', ctx: 'Fra jeres bibliotek',
+      musicRows: ['Fredagsbar', 'Søndagsmorgen i køkkenet', 'Julehygge']
+        .map(name => ({name, uri: name, artwork: null}))},
+    seneste: {size: 'L', prim: 'Hør igen', ctx: 'Senest spillet',
+      musicRows: [{name: 'Kind of Blue', uri: 'album', artwork: null}]},
+    soeg: {size: 'L', prim: 'Find musik', ctx: 'Søg efter sange og kunstnere', musicRows: []},
     tom: {prim: 'Hjem fra skole', ctx: 'Til eftermiddagen', tile: 'music'},
     ikketilg: {prim: 'Vælg musik', ctx: 'Dine playlister', tile: 'disc'},
     // The S widget holds 132 px a line (G7 #18): copy that fits, never »Regnvejr og t…«.

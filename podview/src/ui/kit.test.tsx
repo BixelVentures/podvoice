@@ -116,6 +116,24 @@ describe('the kit', () => {
     vi.useRealTimers();
   });
 
+  it('A-Topbar: the mini replaces only weather and aligns with Svar and the running timer', async () => {
+    const open = vi.fn();
+    const timer = vi.fn();
+    const svar = vi.fn();
+    render(<Topbar heading="Hjem" onRest={() => undefined} clock="14.30" date="Man. 9. nov."
+      svar={{onPress: svar, current: false}} weather={{temperature: '7°', condition: 'Let skyet', glyph: 'cloud'}}
+      timer={{count: '3:42', name: 'Pasta', left: 0.5, onPress: timer}}
+      mini={<button onClick={open}>Musik</button>} />);
+    expect(screen.queryByRole('button', {name: /^Vejr:/})).toBeNull();
+    await userEvent.click(screen.getByRole('button', {name: 'Musik'}));
+    for (const name of ['Timer 3:42, Pasta', 'Se tidligere svar']) {
+      const button = screen.getByRole('button', {name});
+      expect(button.classList.contains('h-12')).toBe(true);
+      await userEvent.click(button);
+    }
+    expect([open.mock.calls.length, timer.mock.calls.length, svar.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+
   it('A-Topbar: one chip in the first third (a fault before the timer), each with its own press', async () => {
     const timer = vi.fn();
     const alert = vi.fn();
@@ -259,6 +277,11 @@ describe('the kit', () => {
     // + Robot's two direct actions, + Musik's longest AI pick (48 characters: two lines as its siblings, the context
     // line »Dagens valg« with the AI tag always standing; the owner, 6 Dec).
     expect(widgets.getAllByRole('button').length).toBe(count + 3);
+    const library = widgets.getByRole('button', {name: /^Musik, Playlister/});
+    expect(library.querySelector('[data-material="notes"]')).toBeTruthy();
+    expect(library.textContent).toContain('Søndagsmorgen i køkkenet');
+    const tasks = widgets.getByRole('button', {name: /^Pligter, 5 tilbage/});
+    expect(tasks.querySelector('[data-material="check"]')).toBeTruthy();
     const pick = widgets.getByRole('button', {name: /^Musik, Regnvejrsjazz til en stille torsdag eftermiddag$/});
     expect(pick.querySelector('[data-widget-prim="two"]')?.className).toMatch(/line-clamp-2/);
     const ctx = pick.querySelector<HTMLElement>('[data-widget-ctx]');

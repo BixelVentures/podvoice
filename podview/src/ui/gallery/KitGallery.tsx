@@ -32,7 +32,7 @@ import {ChoiceTile, DeviceNote, DeviceRow, FoldRow, Hero, ToggleCard} from '../T
 
 const BOX: Record<string, string> = {S: 'h-[220px] w-[172px]', M: 'h-[220px] w-[360px]', L: 'h-[456px] w-[360px]'};
 const SIZE: Record<WidgetKind, 'S' | 'M' | 'L'> = {vejr: 'L', robot: 'M', lys: 'S', tesla: 'S', musik: 'S',
-  radio: 'S', opskrift: 'S', timer: 'S', svar: 'S'};
+  radio: 'S', opskrift: 'S', timer: 'S', svar: 'S', pligter: 'S'};
 
 const noop = () => undefined;
 // A cover picture for the gallery's own players (a drawn sleeve, so no album art is shipped in the repository).
@@ -237,7 +237,7 @@ export function KitGallery() {
             {(WIDGET_STATES[kind] as readonly string[]).map(state => {
               const sample = WIDGET_SAMPLES[kind][state] ?? {prim: ''};
               return (
-                <div key={state} className={BOX[SIZE[kind]]} data-gallery={`${kind}-${state}`}>
+                <div key={state} className={BOX[sample.size ?? SIZE[kind]]} data-gallery={`${kind}-${state}`}>
                   <Widget kind={kind} state={state as WidgetState} {...sample} />
                 </div>
               );

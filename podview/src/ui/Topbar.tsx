@@ -1,9 +1,10 @@
 // A-Topbar (design canvas): the 72-px bar 24 from the top. Left: on Hjem the key to Ro (moon + »Ro«), elsewhere one
-// back key: the arrow and the page's title together. Centre: Svar with its speaker grille. Right: three thirds over
-// the player column: the running timer, the weather (the way to Vejr) and the clock with the date.
+// back key: the arrow and the page's title together. Centre: Svar with its speaker grille. Right: the running timer,
+// the player (or weather) and the clock with the date.
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import type {ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
@@ -254,6 +255,8 @@ export interface TopbarProps {
   /** Svar: a tap opens it; `onHold` (opt-in) is a held press (HOLD_MS), shown as the listening colour filling the
    *  key; `charged` keeps it filled (what the hold started is starting). */
   svar: {onPress: () => void; current: boolean; onHold?: () => void; charged?: boolean};
+  /** The compact player takes the weather slot when provided by the panel. */
+  mini?: ReactNode;
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
@@ -290,7 +293,7 @@ export function voiceOfflineText(room: string): string {
 export const HOLD_MS = 500;
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className, svarLabel, voiceOffline}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel, voiceOffline, mini}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
@@ -372,10 +375,9 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
         current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
         small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
         charged={svar.charged ?? false} footnote={voiceOffline !== undefined} />
-      {/* The right side spans the player column under it (372) in three equal thirds: the running timer (or a
-          fault), the weather (the way to Vejr) and the clock with the date. An empty third keeps its place, so
-          nothing jumps when a chip comes or goes. */}
-      <div className="grid w-[372px] grid-cols-3 items-center justify-self-end" data-topbar="right">
+      {/* Reserve the chip's space even when empty so the player and clock never move. */}
+      <div className={cx('grid items-center justify-self-end',
+        mini ? 'w-[472px] grid-cols-[116px_250px_106px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
         <div className="grid min-w-0 justify-start" data-topbar="chip">
           <AnimatePresence initial={false}>
             {alert ? (
@@ -390,7 +392,8 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
               </motion.span>
             ) : timer ? (
               <motion.span key="timer" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
-                <TapButton className={cx(KEY, 'h-11 gap-2 rounded-[22px] bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
+                <TapButton className={cx(KEY, mini ? 'h-12 rounded-pv-pill' : 'h-11 rounded-[22px]',
+                  'gap-2 bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
                   aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
                   <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
@@ -406,7 +409,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
           </AnimatePresence>
         </div>
         <div className="flex min-w-0 justify-center">
-          {weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null}
+          {mini ?? (weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null)}
         </div>
         <div className="flex min-w-0 justify-end">
           {onClock ? (

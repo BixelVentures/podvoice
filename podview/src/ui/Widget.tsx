@@ -2,18 +2,19 @@
 // has the same anatomy: the head (22-px glyph, the name, a »+N« chip; owner 30 Nov: no chevron), one primary line,
 // one context line, the domain's material in the middle, and for Vejr the big temperature and the hours. Sizes
 // S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
-// surface; the state shows in the content, the material's intensity and its motion. Music, radio, recipes and
-// answers are entries, not states: always a white surface. The whole widget is one press target (React Aria Button).
+// surface. Musik L shows library rows. The whole widget is one press target (React Aria Button).
 import {AiTag} from './AiTag';
 import {pressable, TapButton} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
 import type {CarTone} from './DotMaterial';
 import {Fresh} from './Fresh';
+import {CheckMaterial, NotesMaterial} from './NotesMaterial';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx, tv} from './tv';
 
-export type WidgetKind = 'vejr' | 'robot' | 'lys' | 'tesla' | 'musik' | 'radio' | 'opskrift' | 'timer' | 'svar';
+export type WidgetKind = 'vejr' | 'robot' | 'lys' | 'tesla' | 'musik' | 'radio' | 'opskrift' | 'timer' | 'svar'
+  | 'pligter';
 export type WidgetSize = 'S' | 'M' | 'L';
 
 export const WIDGET_STATES = {
@@ -22,7 +23,8 @@ export const WIDGET_STATES = {
   lys: ['ikkeforbundet', 'taendt', 'slukket', 'ukendt'],
   tesla: ['sidstkendt', 'lader', 'klima', 'laast', 'ikkeforbundet'],
   // forslag (owner decision 25 Nov): while music plays, today's AI pick as the way to Find musik.
-  musik: ['tom', 'ikketilg', 'forslag'],
+  musik: ['tom', 'ikketilg', 'forslag', 'playlister', 'seneste', 'soeg'],
+  pligter: ['aktiv', 'tom', 'klar', 'ikketilg'],
   radio: ['vaelg', 'spiller', 'starter', 'ikketilg'],
   opskrift: ['igang', 'katalog', 'tom'],
   timer: ['start', 'startTom', 'koerer', 'pause', 'faerdig'],
@@ -57,6 +59,7 @@ const KIND: Record<WidgetKind, {label: string; glyph: GlyphName; size: WidgetSiz
     base: {material: 'bulb', fill: 'fill-pv-light-dot'}},
   tesla: {label: 'Tesla', glyph: 'car', size: 'S', surface: 'bg-pv-tesla', base: {material: 'car'}},
   musik: {label: 'Musik', glyph: 'music', size: 'S', surface: 'bg-pv-entry', base: {}},
+  pligter: {label: 'Pligter', glyph: 'check', size: 'S', surface: 'bg-pv-tasks', base: {}},
   radio: {label: 'Radio', glyph: 'radio', size: 'S', surface: 'bg-pv-entry', base: {}},
   opskrift: {label: 'Opskrifter', glyph: 'recipe', size: 'S', surface: 'bg-pv-entry', base: {}},
   timer: {label: 'Timer', glyph: 'timer', size: 'S', surface: 'bg-pv-dark',
@@ -94,7 +97,8 @@ const LOOK: {[K in WidgetKind]: Record<WidgetState<K>, Look>} = {
     laast: {car: 'parked'},
     ikkeforbundet: {prim: 'text-pv-ink-3', car: 'unknown'},
   },
-  musik: {tom: {}, ikketilg: {}, forslag: {}},
+  musik: {tom: {}, ikketilg: {}, forslag: {}, playlister: {}, seneste: {}, soeg: {}},
+  pligter: {aktiv: {}, tom: {}, klar: {}, ikketilg: {prim: 'text-pv-ink-3'}},
   radio: {vaelg: {}, spiller: {}, starter: {}, ikketilg: {muted: true, prim: 'text-pv-grey', ctx: 'text-pv-grey'}},
   opskrift: {igang: {}, katalog: {}, tom: {prim: 'text-pv-ink-3'}},
   timer: {
@@ -118,6 +122,12 @@ export interface WidgetHour {
   glyph: GlyphName;
 }
 
+interface MusicRow {
+  uri: string;
+  name: string;
+  artwork: string | null;
+}
+
 export interface WidgetProps<K extends WidgetKind = WidgetKind> {
   kind: K;
   state: WidgetState<K>;
@@ -131,6 +141,8 @@ export interface WidgetProps<K extends WidgetKind = WidgetKind> {
   more?: number;
   prim: string;
   ctx?: string;
+  /** Music L: library previews only. The whole widget opens Find musik. */
+  musicRows?: readonly MusicRow[];
   /** A coloured dot before the context line (an alert is a dot, never coloured text): a fill-* or bg-* class. */
   alert?: 'warning' | 'error';
   /** Vejr: the big temperature and the five hours. */
@@ -221,6 +233,38 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
   return null;
 }
 
+function MusicPreview({rows, prim, ctx}: {rows: readonly MusicRow[]; prim: string; ctx: string}) {
+  return (
+    <>
+      <span className="relative mt-9 flex w-[188px] flex-col">
+        <span className="text-[31px] leading-[34px] font-extrabold tracking-[-.035em]" data-widget-prim="">
+          {prim}
+        </span>
+        <span className="mt-1 line-clamp-2 text-base font-medium text-pv-music-meta" data-widget-ctx="">{ctx}</span>
+      </span>
+      <span className="relative mt-auto flex flex-col">
+        {rows.length ? <span className="mb-2 text-[15px] font-semibold text-pv-music-meta">Find musik</span> : null}
+        {rows.map(row => (
+          <span key={row.uri} className="flex h-16 items-center gap-3 border-t border-pv-ink/10">
+            <span className={cx('relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg',
+              'bg-pv-surface/60')}>
+              <Glyph name="music" size={22} />
+              {row.artwork ? <img src={row.artwork} alt="" decoding="async" draggable={false} ref={markLoaded}
+                className="absolute inset-0 size-full object-cover opacity-0 data-[loaded]:opacity-100"
+                onLoad={event => { event.currentTarget.dataset.loaded = ''; }}
+                onError={event => { delete event.currentTarget.dataset.loaded; }} /> : null}
+            </span>
+            <span className="truncate text-[17px] leading-[22px] font-bold tracking-[-.018em]">{row.name}</span>
+          </span>
+        ))}
+        {!rows.length ? <span className="border-t border-pv-ink/10 pt-4 text-[17px] font-semibold">
+          Søg i musik
+        </span> : null}
+      </span>
+    </>
+  );
+}
+
 export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const {kind, state, tone = 'farve', more = 0, prim, ctx = '', alert, big, hours, level = 0, steps, opens, id,
     description, onPress, className, action, fresh, primLines = 1, ctxLines = 1, ctxAi = false} = props;
@@ -234,12 +278,14 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const white = tone === 'hvid' && kind !== 'timer';
   const unit = kind === 'robot' ? ['robot', 'robotter'] : kind === 'lys' ? ['rum', 'rum'] : ['enhed', 'enheder'];
   const moreLabel = more ? `, ${String(more)} ${more === 1 ? (unit[0] ?? '') : (unit[1] ?? '')} mere` : '';
-  const name = [`${label}, ${prim}${moreLabel}`, description, fresh].filter(Boolean).join(' · ');
+  const rows = kind === 'musik' && size === 'L' ? props.musicRows : undefined;
+  const name = [`${label}, ${prim}${moreLabel}`, description, fresh,
+    ...(rows ? [ctx, ...rows.map(row => row.name)] : [])].filter(Boolean).join(' · ');
   const materialClass = cx(look.fill, look.opacity);
   const widget = (
     <TapButton
       {...(id ? {id} : {})}
-      className={cx(surface(), white ? 'bg-pv-entry' : meta.surface,
+      className={cx(surface(), white ? 'bg-pv-entry' : rows ? 'bg-pv-music' : meta.surface,
         kind === 'timer' ? 'text-pv-on-dark' : look.muted ? 'text-pv-grey' : 'text-pv-ink', className)}
       aria-label={name}
       data-kind={kind}
@@ -255,7 +301,8 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       ) : null}
       {look.material === 'bulb' ? <BulbMaterial className={materialClass} /> : null}
       {look.material === 'car' ? <CarMaterial level={level} tone={look.car ?? 'parked'} /> : null}
-      <Picture kind={kind} state={state} {...pick(props)} />
+      {rows ? <NotesMaterial /> : kind === 'pligter' && small ? <CheckMaterial /> :
+        <Picture kind={kind} state={state} {...pick(props)} />}
       <span className="relative z-2 flex h-[26px] items-center gap-2">
         <Glyph name={meta.glyph} size={22} stroke={1.7} />
         <span className={cx('min-w-0 truncate font-semibold', small ? 'text-base' : 'text-[17px]',
@@ -266,12 +313,13 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
             bg-pv-ink/8 px-2 text-[15px] font-bold tabular-nums">{`+${String(more)}`}</b>
         ) : null}
       </span>
+      {rows ? <MusicPreview rows={rows} prim={prim} ctx={ctx} /> : <>
       {big ? (
         <span className={cx('relative z-2 mt-[22px] text-[120px] leading-[.85] font-medium tracking-[-0.06em]',
           look.big ?? 'text-pv-ink')}>{big}</span>
       ) : null}
       {/* The fixed anatomy (K-Widget): the primary line and its context sit at the foot, over Vejr's hours, so the free
-          height stands by the big number and its material, never as a hole under »Højst · lavest« (owner, 29 Nov). */}
+          height stands by the big number, never as a hole under »Højst · lavest« (owner, 29 Nov). */}
       <span className="mt-auto flex flex-col">
         <span className="flex items-end gap-4">
         <span className="relative z-2 flex min-w-0 flex-1 flex-col">
@@ -323,6 +371,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
           ))}
         </span>
       ) : null}
+      </>}
     </TapButton>
   );
   if (!action) return widget;

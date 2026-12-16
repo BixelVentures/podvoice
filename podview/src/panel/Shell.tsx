@@ -33,6 +33,8 @@ import {
 import {Staggered} from './prefetch';
 import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
 import {LightsScreen} from './screens/Lights';
+import {TasksScreen} from './screens/Tasks';
+import {MiniPlayer} from './screens/MiniPlayer';
 import {MusicScreen, QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
 import {useHaWeather, WeatherScreen} from './screens/Weather';
@@ -51,6 +53,7 @@ const TITLES: Record<ScreenId, string> = {
   robot: 'Robotstøvsuger',
   vehicle: 'Tesla',
   answers: 'Svar',
+  tasks: 'Pligter',
   recipes: 'Opskrifter',
   recipe: 'Opskrift',
 };
@@ -74,12 +77,14 @@ const SCREENS: Record<ScreenId, ComponentType> = {
   answers: AnswersScreen,
   find: FindMusicScreen,
   radio: RadioScreen,
+  tasks: TasksScreen,
   recipes: RecipesScreen,
   recipe: RecipeScreen,
 };
 
 const ORDER: ScreenId[] = [
-  'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers', 'recipes', 'recipe',
+  'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers',
+  'tasks', 'recipes', 'recipe',
 ];
 
 // The topbar's clock and date as the wall shows them: »14.30« and »Man. 9. nov.«, read again on the minute.
@@ -106,6 +111,7 @@ function useClock() {
 
 function TopBar() {
   const screen = useNav(currentScreen);
+  const playerVisible = usePlayerVisible(screen);
   const title = useScreenTitles(state => state.titles[screen]);
   // Skærm og enhed (A-Skaerm) opens from the clock.
   const [settings, setSettings] = useState(false);
@@ -147,6 +153,7 @@ function TopBar() {
     <Topbar
       // The bar and the strip over it (the status bar's) are the page's one colour: nothing is painted there.
       className="relative z-[3] -mx-6 mt-4 shrink-0"
+      mini={playerVisible ? null : <MiniPlayer />}
       heading={title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}`}
       direction={direction}
@@ -189,10 +196,10 @@ function TopBar() {
   );
 }
 
-// The canvas's exceptions to the player column (docs/PODVIEW-PARITY.md): Opskrifter and Opskrift take the full
+// The canvas's exceptions to the player column (docs/PODVIEW-PARITY.md): recipes and tasks take the full
 // width; Ro has its own glass music card (Rest.tsx, over everything). A screen that shows a view without the player
 // only part of the time (the opened Svar card, A-SvarKort) says so while it shows it (useWithoutPlayer).
-const FULL_WIDTH: readonly ScreenId[] = ['recipes', 'recipe'];
+const FULL_WIDTH: readonly ScreenId[] = ['recipes', 'recipe', 'tasks'];
 
 export const usePlayerOptOut = create<{screens: Partial<Record<ScreenId, boolean>>}>(() => ({screens: {}}));
 
@@ -210,12 +217,16 @@ function withPlayer(id: ScreenId) {
   return !FULL_WIDTH.includes(id) && !usePlayerOptOut.getState().screens[id];
 }
 
+// Both players derive their visibility from the very same screen decision, including expanded answers.
+function usePlayerVisible(screen: ScreenId) {
+  return usePlayerOptOut(state => !FULL_WIDTH.includes(screen) && !state.screens[screen]);
+}
+
 // The player column at the right; it steps aside (a fade and 24 px) while the shown screen has no player, and is
 // never a target then. It stays mounted, so it is there at once when the next screen has it.
 function PlayerColumn({children}: {children: ReactNode}) {
   const screen = useNav(currentScreen);
-  const optOut = usePlayerOptOut(state => !!state.screens[screen]);
-  const shown = !FULL_WIDTH.includes(screen) && !optOut;
+  const shown = usePlayerVisible(screen);
   const reduced = useReducedMotion() ?? false;
   return (
     <motion.aside
@@ -399,8 +410,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
             render={id => {
               const Screen = SCREENS[id];
               return (
-                // QueueCard owns its scroll. Let a long queue shrink to the stage so the heading stays put.
-                <div className={cx('flex flex-col', id === 'music' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
+                // Queue and chores own their inner scrolling. Hjem uses the stack's persistent column scroller.
+                <div className={cx('flex flex-col',
+                  id === 'music' || id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
                   withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
                   <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
                     <Suspense fallback={null}>

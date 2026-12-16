@@ -1,0 +1,197 @@
+import {act, renderHook, waitFor} from '@testing-library/react';
+import {describe, expect, it, vi} from 'vitest';
+import {Providers} from '../../app/Providers';
+import {touchClock} from '../hooks/clock';
+import {createFakeHass} from './ha-fixture';
+import {taskDates, useTasks} from './tasks';
+import {transport} from './transport';
+
+const subscribe = 'podvoice/tasks_subscribe';
+const change = 'podvoice/tasks_change';
+const task = {id: 'a'.repeat(32), who: 1, what: 'Dæk bord', day: 0, when: 'Kl. 17.15', done: false};
+
+function first(board: ReturnType<typeof useTasks>, day = 0) {
+  const found = board.week[day]?.[0];
+  if (!found) throw new Error('Expected a task');
+  return found;
+}
+
+async function setup() {
+  touchClock();
+  const fake = createFakeHass({onChange: transport.setHass});
+  transport.setHass(fake.hass);
+  const read = vi.fn((message: Record<string, unknown>) => ({week: message.week, revision: 3, jobs: [task]}));
+  fake.subscribers.set(subscribe, read);
+  const hook = renderHook(() => useTasks(), {wrapper: Providers});
+  await waitFor(() => { expect(hook.result.current.ready).toBe(true); });
+  const writes = () => fake.ws.filter(item => item.type === change);
+  return {fake, read, writes, ...hook};
+}
+
+describe('household tasks', () => {
+  it('uses calendar days from the actual Monday across the year boundary and daylight saving', () => {
+    expect(taskDates(new Date(2027, 0, 3, 23, 59))).toEqual([
+      '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03',
+    ]);
+    expect(taskDates(new Date(2027, 2, 29, 0, 1))[0]).toBe('2027-03-29');
+  });
+
+  it('takes names from the private subscription, even without a new task revision', async () => {
+    const {fake, result, writes} = await setup();
+    expect(result.current.people).toEqual(['Barn 1', 'Barn 2', 'Voksen 1', 'Voksen 2']);
+    const people = ['Alma', 'Oscar', 'Ida', 'Emil'];
+    fake.subscribers.set(subscribe, msg => ({week: msg.week, revision: 3, jobs: [task], people}));
+    act(() => { fake.pushAll(subscribe); });
+    expect(result.current.people).toEqual(people);
+    expect(first(result.current).who).toBe(1);
+    fake.subscribers.set(subscribe, msg => ({week: msg.week, revision: 3, jobs: [task], people: ['only one']}));
+    act(() => { fake.pushAll(subscribe); });
+    expect(result.current.people).toEqual(people);
+    expect(result.current.ready).toBe(false);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it('shares the remote board and never overwrites an edit from another screen with a stale tap', async () => {
+    const {fake, read, result, writes} = await setup();
+    const other = renderHook(() => useTasks(), {wrapper: Providers});
+    const before = first(result.current);
+    expect(before.when).toBe('17:15');
+    expect(before.date).toBe(result.current.dates[0]);
+    expect(fake.ws.filter(item => item.type === subscribe)).toHaveLength(1);
+    read.mockImplementation(message => ({week: message.week, revision: 4, jobs: [{...task, who: 3}]}));
+    act(() => { fake.pushAll(subscribe); });
+    expect(first(other.result.current).who).toBe(3);
+    act(() => { result.current.remove(before); });
+    expect(writes()).toHaveLength(0);
+    expect(result.current.error).toBeTruthy();
+  });
+
+  it('queues rapid taps, displaying the latest choice until both revisions are acknowledged', async () => {
+    const {fake, result, writes} = await setup();
+    fake.commands.set(change, message => ({
+      week: message.week, revision: Number(message.revision) + 1, jobs: [{...task, done: message.revision === 3}],
+    }));
+    act(() => { result.current.update(first(result.current), {done: true}); });
+    expect(first(result.current).done).toBe(true);
+    act(() => { result.current.update(first(result.current), {done: false}); });
+    expect(first(result.current).done).toBe(false);
+    expect(writes()).toHaveLength(1);
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(writes()).toMatchObject([
+      {revision: 3, op: 'update', taskId: task.id, changes: {done: true}},
+      {revision: 4, op: 'update', taskId: task.id, changes: {done: false}},
+    ]);
+    expect(result.current.error).toBe('');
+  });
+
+  it('adds on the selected days and resolves a queued action on a newly assigned id', async () => {
+    const {fake, result, writes} = await setup();
+    const thursday = {...task, day: 3, id: 'b'.repeat(32), when: 'I løbet af dagen'};
+    const friday = {...thursday, day: 4, id: 'c'.repeat(32)};
+    fake.commands.set(change, message => ({
+      week: message.week, revision: Number(message.revision) + 1,
+      jobs: message.op === 'add' ? [task, thursday, friday] : [task, thursday],
+    }));
+    act(() => { result.current.create({who: 1, what: task.what, when: ''}, [3, 4]); });
+    const row = first(result.current, 4);
+    expect(row.when).toBe('');
+    act(() => { result.current.remove(row); });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(writes()).toMatchObject([
+      {op: 'add', days: [3, 4], who: 1, when: 'I løbet af dagen'},
+      {op: 'delete', taskId: friday.id, revision: 4},
+    ]);
+    expect(result.current.week[4]).toEqual([]);
+    expect(first(result.current, 3).id).toBe(thursday.id);
+  });
+
+  it('re-reads without replay after an unreadable receipt, a reconnect or an offline tap', async () => {
+    const {fake, result, writes} = await setup();
+    fake.commands.set(change, () => ({invalid: true}));
+    act(() => { result.current.create({what: 'Pak taske', who: 0, when: '08:10'}, [0]); });
+    await waitFor(() => { expect(result.current.error).toMatch(/ikke bekræftet/i); });
+    expect(result.current.week[0]).toHaveLength(1);
+    expect(writes()[0]?.when).toBe('Kl. 08.10');
+    act(() => { fake.setConnected(false); });
+    act(() => { result.current.remove(first(result.current)); });
+    act(() => { fake.setConnected(true); });
+    await waitFor(() => { expect(result.current.ready).toBe(true); });
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('retains an unknown outcome across a dropped connection and ignores its late reply', async () => {
+    const {fake, result, writes} = await setup();
+    let answer!: (value: unknown) => void;
+    fake.commands.set(change, () => new Promise(resolve => { answer = resolve; }));
+    act(() => { result.current.update(first(result.current), {done: true}); });
+    act(() => { result.current.update(first(result.current), {done: false}); });
+    act(() => { fake.setConnected(false); });
+    expect(result.current.ready).toBe(false);
+    act(() => { fake.setConnected(true); });
+    await waitFor(() => { expect(result.current.ready).toBe(true); });
+    await act(async () => {
+      answer({week: result.current.dates[0], revision: 4, jobs: [{...task, done: true}]});
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(first(result.current).done).toBe(false);
+    expect(result.current.error).toMatch(/ikke bekræftet/i);
+    expect(result.current.pending).toBe(false);
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('keeps the newest remote revision if an older confirmation arrives after it', async () => {
+    const {fake, result, read, writes} = await setup();
+    fake.commands.set(change, message => {
+      read.mockImplementation(m => ({week: m.week, revision: 5, jobs: [{...task, who: 3}]}));
+      fake.pushAll(subscribe);
+      return {week: message.week, revision: 4, jobs: [{...task, done: true}]};
+    });
+    act(() => { result.current.update(first(result.current), {done: true}); });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(first(result.current)).toMatchObject({done: false, who: 3});
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('requires confirmation of the intended change, not just an incremented revision', async () => {
+    const {fake, result, writes} = await setup();
+    fake.commands.set(change, message => ({week: message.week, revision: 4, jobs: [task]}));
+    act(() => { result.current.remove(first(result.current)); });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(result.current.error).toMatch(/ikke bekræftet/i);
+    expect(result.current.week[0]).toHaveLength(1);
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('rejects a stale assignment history, a mismatched date and changes to completed entries', async () => {
+    const {fake, result, writes} = await setup();
+    const before = first(result.current);
+    act(() => { result.current.remove({...before, date: '2000-01-01'}); });
+    act(() => { result.current.update({...before, previous: 3}, {who: 0}); });
+    expect(writes()).toHaveLength(0);
+    fake.subscribers.set(subscribe, message => ({week: message.week, revision: 4, jobs: [{...task, done: true}]}));
+    act(() => { fake.pushAll(subscribe); });
+    act(() => { result.current.update(first(result.current), {who: 0}); });
+    expect(writes()).toHaveLength(0);
+    expect(result.current.error).toBeTruthy();
+  });
+
+  it('unsubscribes on disconnect, ignores old pushes and does not send a held offline action', async () => {
+    const {fake, result, writes} = await setup();
+    const old = Array.from(fake.subscriptions.values()).find(entry => entry.message.type === subscribe);
+    const before = first(result.current);
+    act(() => { fake.setConnected(false); });
+    await waitFor(() => {
+      expect(Array.from(fake.subscriptions.values()).some(entry => entry.message.type === subscribe)).toBe(false);
+    });
+    act(() => {
+      old?.push({week: result.current.dates[0], revision: 100, jobs: []});
+      result.current.update(before, {done: true});
+      result.current.refresh();
+    });
+    expect(first(result.current).done).toBe(false);
+    expect(fake.ws.filter(item => item.type === subscribe)).toHaveLength(1);
+    act(() => { fake.setConnected(true); });
+    await waitFor(() => { expect(result.current.ready).toBe(true); });
+    expect(writes()).toHaveLength(0);
+  });
+});
