@@ -179,6 +179,9 @@ jobs:
         if: steps.packaging.outputs.changed == 'true'
       - uses: docker/setup-buildx-action@v3
         if: steps.packaging.outputs.changed == 'true'
+        # Same moby/buildkit:buildx-stable-1 digest, independent of the runner's Docker Hub login.
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - id: version
         if: steps.packaging.outputs.changed == 'true'
         run: |
@@ -218,6 +221,9 @@ jobs:
           fetch-depth: 2
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+        # Same moby/buildkit:buildx-stable-1 digest, independent of the runner's Docker Hub login.
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - id: version
         run: |
           echo "version=$(sed -n 's/^version: \"\(.*\)\"/\1/p' podvoice/config.yaml)" >> "$GITHUB_OUTPUT"
