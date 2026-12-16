@@ -1,3 +1,7 @@
+## 2.1.134
+
+- Efter dvale afventer PodView igen kontakt, hvis Home Assistant ikke svarer. Integration 0.1.118.
+
 ## 2.1.133
 
 - PodView får nyt Hjem, musik i topbaren på detaljesider og fælles pligter med dag og uge. Panelet tjekker forbindelsen igen efter dvale. Integration 0.1.117.

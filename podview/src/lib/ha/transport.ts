@@ -58,6 +58,8 @@ export interface HaTransport {
   current: () => Hass | null;
   // HA's websocket is up now (false before the first `hass` and while the frontend reconnects).
   connected: () => boolean;
+  // Only the existing heartbeat may probe a silent but still open socket.
+  heartbeat: () => {hass: Hass; settle: (answered: boolean) => boolean} | null;
   // The entity as the cache has it now.
   read: (entityId: string) => HassEntityState | null;
   // Called for a new HA observation, never just for rereading a cached entity (commands confirm wishes here).
@@ -76,7 +78,9 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
   let wasConnected: boolean | null = null;
   // An open socket alone cannot make the old snapshot current. Wait for HA to hand the panel a connected hass.
   const linked = (next: Hass) => next.connected !== false && next.connection?.connected !== false;
-  const connected = () => wasConnected === true && hass !== null && linked(hass);
+  const open = () => wasConnected === true && hass !== null && linked(hass);
+  let silent = false;
+  const connected = () => !silent && open();
 
   const writeEntity = (entityId: string, raw: unknown, changed = true) => {
     const entity = raw === undefined ? null : readEntity(raw);
@@ -140,9 +144,11 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
 
   return {
     setHass(next) {
-      hass = next;
       const live = linked(next);
-      const reconnected = wasConnected === false && live;
+      const fresh = next.states !== hass?.states;
+      const reconnected = live && (wasConnected === false || (silent && fresh));
+      if (!live || fresh) silent = false;
+      hass = next;
       wasConnected = live;
       // HA's websocket came back (false → true): everything is read again, as after the wall woke up. Reads and
       // subscriptions keyed by the generation start over; one that failed while HA restarted gets a new try.
@@ -154,14 +160,34 @@ export function createHaTransport(client: QueryClient = appClient): HaTransport 
     },
     resync() {
       if (!hass) return;
-      if (!connected()) {
+      if (!open()) {
         // Reconnect refreshes once. Never restart subscriptions on an offline wake.
         wasConnected = false;
         writeLink(false);
         return;
       }
+      if (silent) return;
       generation += 1;
       ingest(hass, true);
+    },
+    heartbeat() {
+      if (!hass || !open()) return null;
+      const sent = hass;
+      const at = generation;
+      return {
+        hass: sent,
+        settle(answered) {
+          if (!hass || !open() || generation !== at || sent.connection !== hass.connection) return false;
+          // New HA state is itself evidence of contact, even if the heartbeat went unanswered.
+          if (!answered && sent.states !== hass.states) return false;
+          if (answered !== connected()) {
+            silent = !answered;
+            if (answered) generation += 1;
+            writeLink(answered);
+          }
+          return true;
+        },
+      };
     },
     current: () => hass,
     connected,
