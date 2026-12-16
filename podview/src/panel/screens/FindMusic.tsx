@@ -38,7 +38,8 @@ import {
   QuickPick, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton, ShelfTileSpace,
   TopResult,
 } from '../../ui/Shelf';
-import {ScreenHeading, useStartDestination} from './Music';
+import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
+import {ScreenHeading, speakerStatus, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
 
 const SHELF_ITEMS = 12;
@@ -429,6 +430,7 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 
 export function FindMusicScreen() {
   const destination = useStartDestination();
+  const roomsKnown = useSpeakerRoomsKnown();
   const target = useEntity(destination);
   const {weather} = useCatalog();
   const query = useFindChoices(state => state.query);
@@ -456,11 +458,16 @@ export function FindMusicScreen() {
     // No page card (PARITY decision 2): the shelves stand on the page, 28 apart, as on Hylder.
     <section id="find-view" className="flex flex-col gap-7 pb-6" aria-labelledby="find-title">
       <ScreenHeading id="find-title" title="Find musik"
-        line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : 'Ingen højttaler i rummet'} />
+        line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
       {waiting || limited ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
-      <SearchField />
+      <div className="-mb-7">
+        <SearchField />
+        <p className="flex min-h-7 items-center text-pv-meta text-pv-ink-2" role="status">
+          {destination ? null : speakerStatus(roomsKnown)}
+        </p>
+      </div>
       {query ? <Search query={query} destination={destination} /> : (
         <>
           <MostPlayed destination={destination}

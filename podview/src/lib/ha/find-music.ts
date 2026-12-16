@@ -297,6 +297,20 @@ const playlistsSchema = z.union([
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
+// PodVoice allows 10 s for this read. A lost HA reply must not hold a warm-up slot and hide Hjem's recent
+// contexts forever. Time out only the read; a late answer cannot change the cache or the rate-limit indicator.
+async function readPlaylists() {
+  let handle = 0;
+  const deadline = new Promise<never>((_, reject) => {
+    handle = window.setTimeout(() => { reject(new FindFailure('podconnect_unavailable')); }, 12_000);
+  });
+  try {
+    return await Promise.race([read('music_playlists', {}, playlistsSchema), deadline]);
+  } finally {
+    window.clearTimeout(handle);
+  }
+}
+
 export function usePlaylists(enabled = true) {
   return useQuery({
     ...options,
@@ -304,7 +318,7 @@ export function usePlaylists(enabled = true) {
     queryKey: findKey('playlists'),
     enabled,
     queryFn: async () => {
-      const value = await read('music_playlists', {}, playlistsSchema);
+      const value = await readPlaylists();
       noteWaiting('playlists', value);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: value.items.filter(item => item.kind === 'playlist')};

@@ -32,7 +32,8 @@ import {wishNotice} from '../ui';
 import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
 import {Queue, useQueueRead} from './music-queue';
-import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, usePickerContext, useQueuedChoice, useSpeakerRoom, useStartFailure}
+import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
+  useSpeakerRoom, useStartFailure}
   from './music-speakers';
 import {radio as radio_} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
@@ -87,8 +88,10 @@ export function useRoomPlayer() {
   // SELECTED_IDLE_MS (podconnect.ts); else the wall's own room's speaker. Only a tap in »Afspil på« changes it: what
   // another speaker reports never does (owner, 3 Dec: »Det medieplayeren viser, er sandheden«).
   const selected = useSpeakers(state => state.nextDestination);
-  const current = selected ?? own;
-  return {room, players, states, current, own};
+  // A stored selection cannot bypass the live catalogue after a failed read or a speaker removal.
+  const available = useAllSpeakers();
+  const current = selected && !available.some(row => row.id === selected) ? null : selected ?? own;
+  return {room, players, states, current, own, available};
 }
 
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
@@ -107,14 +110,20 @@ export function useStartDestination(): string | null {
 // The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
 // named by its room (owner, 27 Nov: no rooms to choose here; the screen's room is fixed per wall). A speaker in the
 // screen's own room is also the one the player shows (a room with more than one speaker).
-function RoomSheet({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) {
-  const {room, players, current} = useRoomPlayer();
+export function speakerStatus(known: boolean) {
+  return known ? 'Ingen højttaler i rummet.' : 'Forbinder til højttalerne…';
+}
+
+function RoomSheet({isOpen, onClose, known}: {isOpen: boolean; onClose: () => void; known: boolean}) {
+  const {room, players, current, available} = useRoomPlayer();
   return (
     <Sheet id="room-picker" isOpen={isOpen} onClose={onClose} title="Afspil på">
       <SheetBody>
-        {current ? <SpeakerChoice from={current} onDone={onClose} onChoose={id => {
+        {current || (known && available.length) ? <SpeakerChoice from={current} onDone={onClose} onChoose={id => {
           if (room && players.includes(id)) usePlayerChoice.setState(state => ({byRoom: {...state.byRoom, [room.id]: id}}));
-        }} /> : null}
+        }} /> : (
+          <p id="room-options" className="text-pv-body text-pv-ink-3" role="status">{speakerStatus(known)}</p>
+        )}
       </SheetBody>
     </Sheet>
   );
@@ -396,7 +405,7 @@ export function RoomPlayer() {
   // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
-  const here_ = next ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
+  const here_ = next && next === current ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
   // A chosen speaker that has been quiet (nothing playing) for SELECTED_IDLE_MS gives the player back to the wall's
   // own room (owner rule 6, 13 Nov: a paused or stopped source keeps the player for 10 min).
   const selectedPlaying = next ? here.entity?.state === 'playing' || here.entity?.state === 'buffering' : true;
@@ -416,7 +425,7 @@ export function RoomPlayer() {
       setOpen(true);
     },
   };
-  const sheet = <RoomSheet isOpen={open} onClose={() => {
+  const sheet = <RoomSheet known={roomsKnown} isOpen={open} onClose={() => {
     setOpen(false);
   }} />;
   const findMusic = () => {

@@ -2,7 +2,7 @@
 // PodConnect's speaker rooms do not answer yet, and HA's own areas make Stue the room with the most lamps (six, no
 // placed speaker). The wall must show Køkkenalrum from its first frame, never Stue, and Lys never a count of the
 // wrong room.
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../app/Providers';
 import {resetSpeakers} from '../lib/ha/podconnect';
@@ -94,6 +94,18 @@ describe('the wall after an HA restart', () => {
       expect(screen.queryByRole('article', {name: 'Forbinder til højttalerne'})).toBeNull();
     });
     expect(new Set(seen)).toEqual(new Set(['Køkkenalrum']));
+  }, 12_000);
+
+  it('fills an already open speaker sheet when PodConnect comes back', async () => {
+    useWallRoom.setState({room: {id: 'kokken', name: 'Køkkenalrum'}});
+    mount();
+    fireEvent.click(screen.getByRole('button', {name: ROOM_KEY}));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Forbinder til højttalerne…');
+    await waitFor(() => {
+      expect(dialog.querySelector('[data-speaker-id]')).toBeTruthy();
+    }, {timeout: 7000});
+    expect(dialog.textContent).not.toContain('Forbinder til højttalerne…');
   }, 12_000);
 
   it('without a kept room it waits for PodConnect rather than guessing Stue, then keeps Køkkenalrum', async () => {

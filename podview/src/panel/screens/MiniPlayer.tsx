@@ -54,7 +54,8 @@ export function MiniPlayer() {
   const sound = isMuted(model, remembered) || volume === 0 ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
     : volume <= 0.1 ? String(Math.round(volume * 100)) + ' %' : '';
   let status = '';
-  if (!target) status = 'Ingen højttaler';
+  // Without a destination the chip is just the shortcut to Find musik.
+  if (!target) status = '';
   else if (offline) status = 'Offline';
   else if (other) status = 'Anden konto';
   else if (pending) status = 'Starter…';
@@ -86,7 +87,7 @@ export function MiniPlayer() {
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-base leading-[18px] font-bold">{title || 'Vælg musik'}</span>
-          <span className="truncate text-[14px] leading-4 font-medium text-pv-ink-3">{line}</span>
+          {line ? <span className="truncate text-[14px] leading-4 font-medium text-pv-ink-3">{line}</span> : null}
         </span>
       </TapButton>
       {title && allowed ? (
