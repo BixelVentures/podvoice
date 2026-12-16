@@ -3,7 +3,7 @@
 // binary_sensor »PodView væg online« turns off when the beats stop, and flags a wall that still runs an old bundle.
 // Alongside, the frame meter's touch summaries are folded into one »frames« report every few minutes.
 import type {HaTransport} from '../lib/ha/transport';
-import {transport as appTransport} from '../lib/ha/transport';
+import {readFailure, transport as appTransport} from '../lib/ha/transport';
 import type {Reporter} from './report';
 
 export interface HeartbeatInfo {
@@ -30,6 +30,9 @@ export async function micState(win: Window = globalThis.window): Promise<MicStat
     return 'unknown';
   }
 }
+
+// Only while visible. HA's ordinary next beat or a new state push can recover the link, with no action replay.
+const HEARTBEAT_TIMEOUT_MS = 5000;
 
 export function installHeartbeat({
   info,
@@ -58,9 +61,16 @@ export function installHeartbeat({
   };
   readMic();
   let visibleSince = startedAt;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let sequence = 0;
+  const invalidate = () => {
+    sequence += 1;
+    clearTimeout(deadline);
+  };
   const beat = (handleAnswer = true) => {
-    const hass = source.current();
-    if (!hass || !source.connected() || win.document.visibilityState !== 'visible') return;
+    if (win.document.visibilityState !== 'visible' || (!handleAnswer && !source.connected())) return;
+    const check = source.heartbeat();
+    if (!check) return;
     const {bundle, room, screen, rest} = info();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
@@ -76,12 +86,31 @@ export function installHeartbeat({
     if (room) message.room = room.slice(0, 128);
     if (mic) message.mic = mic;
     readMic();
+    if (handleAnswer) invalidate();
+    const id = sequence;
+    const current = () => id === sequence && win.document.visibilityState === 'visible';
+    let expired = false;
+    if (handleAnswer) {
+      deadline = setTimeout(() => {
+        if (!current()) return;
+        expired = true;
+        check.settle(false);
+      }, HEARTBEAT_TIMEOUT_MS);
+    }
+    const failed = (error: unknown) => {
+      // An explicit HA refusal proves contact. A lost send or timeout still needs the deadline above.
+      if (!handleAnswer || !current() || readFailure(error).outcome !== 'rejected') return;
+      clearTimeout(deadline);
+      check.settle(true);
+    };
     try {
-      void Promise.resolve(hass.callWS(message)).then(answer => {
-        if (handleAnswer) onAnswer(answer);
-      }, () => undefined);
-    } catch {
-      // The next beat tries again.
+      void Promise.resolve(check.hass.callWS(message)).then(answer => {
+        if (!handleAnswer || !current()) return;
+        clearTimeout(deadline);
+        if (check.settle(true) && !expired) onAnswer(answer);
+      }, failed);
+    } catch (error) {
+      failed(error);
     }
   };
   const schedule = () => {
@@ -93,7 +122,8 @@ export function installHeartbeat({
     }, every);
   };
   const shown = () => {
-    if (win.document.visibilityState === 'visible') {
+    if (win.document.visibilityState !== 'visible') invalidate();
+    else {
       visibleSince = win.performance.now();
       beat();
       schedule();
@@ -106,6 +136,7 @@ export function installHeartbeat({
   const first = setTimeout(beat, 1500);
   schedule();
   return () => {
+    invalidate();
     clearTimeout(timer);
     clearTimeout(first);
     unsubscribe?.();

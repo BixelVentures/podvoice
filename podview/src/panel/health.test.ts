@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createFakeHass} from '../lib/ha/ha-fixture';
-import {createHaTransport} from '../lib/ha/transport';
+import {callService, createHaTransport, haKeys} from '../lib/ha/transport';
 import {createQueryClient} from '../lib/query/client';
 import {installHeartbeat} from './health';
 
@@ -8,9 +8,16 @@ function panel() {
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
   const time = vi.spyOn(window.performance, 'now').mockReturnValue(0);
   const fake = createFakeHass();
-  const source = createHaTransport(createQueryClient());
+  const client = createQueryClient();
+  const source = createHaTransport(client);
   source.setHass(fake.hass);
-  return {time, fake, source};
+  return {time, fake, source, client};
+}
+
+function delayedAnswer() {
+  let resolve: (answer: unknown) => void = () => undefined;
+  const promise = new Promise<unknown>(done => { resolve = done; });
+  return {promise, resolve};
 }
 
 const info = {bundle: 'abc', room: 'kitchen', screen: 'home'};
@@ -19,6 +26,136 @@ describe('wall heartbeat', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('stops new commands after a silent wake and recovers on a fresh HA push without replay', async () => {
+    const {fake, source, client} = panel();
+    const onAnswer = vi.fn();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info, onAnswer});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      onAnswer.mockClear();
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      const stalled = delayedAnswer();
+      const sent = vi.spyOn(fake.hass, 'callWS').mockReturnValue(stalled.promise);
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(source.connected()).toBe(false);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false, generation: 0});
+      source.resync();
+      source.setHass({...fake.hass, language: 'en'});
+      const call = {domain: 'light', service: 'turn_on', entityId: 'light.kokken_o'} as const;
+      expect(await callService(call, source)).toMatchObject({ok: false, outcome: 'not_sent'});
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(source.read('light.kokken_o')?.state).toBe('off');
+      fake.patch('light.kokken_o', 'on');
+      source.setHass(fake.hass);
+      expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 1, lostAt: null});
+      expect(source.read('light.kokken_o')?.state).toBe('on');
+      stalled.resolve({stale: true, expected_bundle: 'old'});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onAnswer).not.toHaveBeenCalled();
+      expect(fake.calls).toHaveLength(0);
+    } finally {
+      stop();
+    }
+  });
+
+  it('can recover through the next scheduled beat while normal commands are offline', async () => {
+    const {fake, source} = panel();
+    const sent = vi.spyOn(fake.hass, 'callWS').mockReturnValueOnce(new Promise(() => undefined));
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info});
+    try {
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(source.connected()).toBe(false);
+      expect(sent).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(source.connected()).toBe(true);
+      expect(sent).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([
+    {error: {code: 3, message: 'Connection lost'}, connected: false},
+    {error: {code: 'timeout'}, connected: false},
+    {error: {code: 'unknown_command'}, connected: true},
+  ])('distinguishes a lost heartbeat from an HA refusal ($error.code)', async ({error, connected}) => {
+    const {fake, source} = panel();
+    const sent = vi.spyOn(fake.hass, 'callWS').mockRejectedValueOnce(error);
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info});
+    try {
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(source.connected()).toBe(connected);
+      expect(sent).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it('handles a synchronous send failure and recovers without retrying any action', async () => {
+    const {fake, source} = panel();
+    const sent = vi.spyOn(fake.hass, 'callWS').mockImplementationOnce(() => { throw new Error('offline'); });
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info});
+    try {
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(source.connected()).toBe(false);
+      await vi.advanceTimersByTimeAsync(53_010);
+      expect(source.connected()).toBe(true);
+      expect(sent).toHaveBeenCalledTimes(2);
+      expect(fake.calls).toHaveLength(0);
+    } finally {
+      stop();
+    }
+  });
+
+  it('allows a late answer from the same connection to recover without acting on an old bundle', async () => {
+    const {fake, source} = panel();
+    const late = delayedAnswer();
+    const onAnswer = vi.fn();
+    vi.spyOn(fake.hass, 'callWS').mockReturnValueOnce(late.promise);
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info, onAnswer});
+    try {
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(source.connected()).toBe(false);
+      late.resolve({stale: true, expected_bundle: 'old'});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(source.connected()).toBe(true);
+      expect(onAnswer).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it('does not time out fresh HA pushes or use answers after hiding or disposal', async () => {
+    const {fake, source} = panel();
+    const onAnswer = vi.fn();
+    const first = delayedAnswer();
+    const second = delayedAnswer();
+    vi.spyOn(fake.hass, 'callWS').mockReturnValueOnce(first.promise);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info, onAnswer});
+    await vi.advanceTimersByTimeAsync(1600);
+    fake.patch('light.kokken_o', 'on');
+    source.setHass(fake.hass);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(source.connected()).toBe(true);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    first.resolve({stale: true});
+    await vi.advanceTimersByTimeAsync(0);
+    vi.spyOn(fake.hass, 'callWS').mockReturnValueOnce(second.promise);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    stop();
+    second.resolve({stale: true});
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(source.connected()).toBe(true);
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 
   it('reports Ro immediately, without a stale-bundle reload, and resets only visible time after a pause', async () => {
