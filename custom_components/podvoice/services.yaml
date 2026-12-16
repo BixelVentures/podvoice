@@ -462,6 +462,21 @@ music_queue_play:
       required: true
       selector:
         text:
+music_queue_add:
+  name: Sæt i kø
+  description: Føj ét Spotify-nummer til rummets aktive kø uden at starte eller genoptage musik.
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: media_player
+          integration: podconnect
+    uri:
+      required: true
+      description: Spotify-URI for et enkelt nummer.
+      selector:
+        text:
 music_move:
   name: Flyt musik til et andet rum
   description: Flytter kontoens musik til rummet (PodConnect move_playback). Aldrig en anden Spotify-kontos musik.

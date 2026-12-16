@@ -35,6 +35,7 @@ PODCONNECT = "podconnect"
 _LOGGER = logging.getLogger(__name__)
 
 QUEUE_ACTION = "play_queue_occurrence"
+QUEUE_ADD_ACTION = "enqueue_track"
 QUEUE_PURPOSE = "queue_occurrence_v1"
 ACTIVE = frozenset({"playing", "paused", "buffering"})
 STATIONS = (
@@ -175,7 +176,7 @@ async def _observed_binding(hass: HomeAssistant, room: Room) -> tuple[dict | str
 
 
 async def _queue_controls(
-    hass: HomeAssistant, room: Room, waits: set[str] | None = None
+    hass: HomeAssistant, room: Room, waits: set[str] | None = None, *, edit: bool = False
 ) -> tuple[dict, dict] | str:
     """The room's native queue offer (PodConnect's get_room_queue_controls), or why it has none."""
     if not room.active:
@@ -200,7 +201,7 @@ async def _queue_controls(
             "homepod_id": binding["homepod_id"],
             # A single song's start has no queue of its own: Spotify's autoplay supplies what comes next. Without
             # this opt-in Speakers refuses the whole read while autoplay is pending or previewed (an empty queue).
-            "autoplay_preview": True,
+            **({"queue_edit": True} if edit else {"autoplay_preview": True}),
         },
     )
     if (
@@ -342,6 +343,142 @@ def _chosen_row(value: dict, option_id: str, uri: str) -> dict | None:
     return same[0] if len(same) == 1 else None
 
 
+def _queue_request(room: Room, value: dict, binding: dict, action: str, selection: dict) -> dict:
+    queue = value["queue"]
+    sequence, epoch = value["next_command_sequence"], value["owner_epoch"]
+    return {
+        "config_entry_id": room.config_entry_id,
+        "kind": "spotify_device",
+        "target_id": binding["target_id"],
+        "owner_epoch": epoch,
+        "expected_poll_sequence": value["poll_sequence"],
+        "request_id": f"{epoch}:{sequence}",
+        "command_sequence": sequence,
+        "action": action,
+        "args": {
+            "observation_id": queue.get("observation_id"),
+            "session_id": queue.get("session_id"),
+            "queue_revision": queue.get("queue_revision"),
+            **selection,
+        },
+        "purpose": QUEUE_PURPOSE,
+        "room_id": room.room_id,
+        "homepod_id": binding["homepod_id"],
+        "native": value.get("native"),
+        "route": value.get("route"),
+    }
+
+
+def _can_add(room: Room | None) -> bool:
+    return (
+        room is not None
+        and room.state is not None
+        and room.state.state == "playing"
+        and room.account == "own"
+        and room.source == "spotify"
+    )
+
+
+def _enqueue_offer(value: dict, binding: dict, room: Room) -> bool:
+    """Only a new native queue offer for this exact speaker and session may be edited."""
+    native, queue = value.get("native"), value.get("queue")
+    actions = value.get("actions")
+    if not isinstance(native, dict) or not isinstance(queue, dict):
+        return False
+    session, revision = queue.get("session_id"), queue.get("queue_revision")
+    return (
+        isinstance(actions, list)
+        and QUEUE_ADD_ACTION in actions
+        and isinstance(session, str)
+        and bool(session)
+        and native.get("session_id") == session
+        and native.get("target_id") == binding["target_id"]
+        and native.get("room_id") == room.room_id
+        and native.get("homepod_id") == binding["homepod_id"]
+        and isinstance(revision, int)
+        and not isinstance(revision, bool)
+        and 0 <= revision < 2**53
+        and isinstance(queue.get("observation_id"), str)
+        and re.fullmatch("[a-f0-9]{32}", queue["observation_id"]) is not None
+        and isinstance(value.get("route"), dict)
+        and bool(value["route"])
+    )
+
+
+def _same_command(reply: object, request: dict) -> bool:
+    return isinstance(reply, dict) and all(
+        reply.get(key) == request[key]
+        for key in ("config_entry_id", "owner_epoch", "request_id", "command_sequence")
+    )
+
+
+async def music_queue_add(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
+    """Append one track without playing, resuming or ever repeating a commit."""
+    rejected = {"ok": False, "outcome": "rejected"}
+    unknown = {"ok": False, "outcome": "unknown"}
+    if not isinstance(uri, str) or not _TRACK.fullmatch(uri):
+        return {**rejected, "reason": "invalid_track"}
+    room = room_of(hass, entity_id)
+    if room is None or not _can_add(room):
+        return {**rejected, "reason": "no_session"}
+    try:
+        read = await _queue_controls(hass, room, edit=True)
+        if isinstance(read, str):
+            return {**rejected, "reason": read}
+        value, binding = read
+        if not _enqueue_offer(value, binding, room):
+            return {**rejected, "reason": "read_only"}
+        request = _queue_request(room, value, binding, QUEUE_ADD_ACTION, {"track_uri": uri})
+        prepared = await podconnect(hass, "prepare_room_queue", request)
+        if (
+            not _same_command(prepared, request)
+            or prepared.get("ok") is not True
+            or not isinstance(prepared.get("prepare_id"), str)
+            or not prepared["prepare_id"]
+            or prepared.get("queue") != request["args"]
+            or prepared.get("native") != request["native"]
+            or prepared.get("route") != request["route"]
+        ):
+            return {**rejected, "reason": "not_prepared"}
+    except (LookupError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
+        return {**rejected, "reason": "unavailable"}
+
+    # While the read was in flight HA may have reassigned this entity or lost the household session.
+    current = room_of(hass, entity_id)
+    if (
+        current is None
+        or current.config_entry_id != room.config_entry_id
+        or current.room_id != room.room_id
+        or not _can_add(current)
+    ):
+        return {**rejected, "reason": "session_changed"}
+    try:
+        receipt = await podconnect(
+            hass, "control_room_queue", {**request, "prepare_id": prepared["prepare_id"]}
+        )
+    except (LookupError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
+        return unknown
+    if (
+        not _same_command(receipt, request)
+        or receipt.get("action") != QUEUE_ADD_ACTION
+        or receipt.get("target") != {"kind": "spotify_device", "target_id": binding["target_id"]}
+    ):
+        return unknown
+    if (
+        receipt.get("ok") is True
+        and receipt.get("accepted_native") is True
+        and receipt.get("outcome") == "accepted"
+    ):
+        return {"ok": True, "outcome": "confirmed"}
+    if (
+        receipt.get("ok") is False
+        and receipt.get("accepted_native") is False
+        and receipt.get("outcome") == "rejected"
+    ):
+        return rejected
+    return unknown
+
+
 async def _choose_once(
     hass: HomeAssistant, room: Room, option_id: str, uri: str
 ) -> tuple[str, dict]:
@@ -356,28 +493,9 @@ async def _choose_once(
     queue = value.get("queue")
     if QUEUE_ACTION not in (value.get("actions") or []) or not isinstance(queue, dict):
         return "rejected", {"reason": "read_only"}
-    sequence, epoch = value["next_command_sequence"], value["owner_epoch"]
-    request = {
-        "config_entry_id": room.config_entry_id,
-        "kind": "spotify_device",
-        "target_id": binding["target_id"],
-        "owner_epoch": epoch,
-        "expected_poll_sequence": value["poll_sequence"],
-        "request_id": f"{epoch}:{sequence}",
-        "command_sequence": sequence,
-        "action": QUEUE_ACTION,
-        "args": {
-            "observation_id": queue.get("observation_id"),
-            "session_id": queue.get("session_id"),
-            "queue_revision": queue.get("queue_revision"),
-            "occurrence_id": row["option_id"],
-        },
-        "purpose": QUEUE_PURPOSE,
-        "room_id": room.room_id,
-        "homepod_id": binding["homepod_id"],
-        "native": value.get("native"),
-        "route": value.get("route"),
-    }
+    request = _queue_request(
+        room, value, binding, QUEUE_ACTION, {"occurrence_id": row["option_id"]}
+    )
     prepared = await podconnect(hass, "prepare_room_queue", request)
     if (
         not isinstance(prepared, dict)
@@ -712,6 +830,12 @@ class Radio:
 # ---- Registration -----------------------------------------------------------------------------------------------
 
 QUEUE_SCHEMA = vol.Schema({vol.Required("entity_id"): _ENTITY})
+QUEUE_ADD_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): _ENTITY,
+        vol.Required("uri"): vol.All(str, vol.Match(_TRACK.pattern)),
+    }
+)
 QUEUE_PLAY_SCHEMA = vol.Schema(
     {
         vol.Required("entity_id"): _ENTITY,
@@ -841,6 +965,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await music_queue(hass, call.data["entity_id"])
 
+    async def queue_add(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await music_queue_add(hass, call.data["entity_id"], call.data["uri"])
+
     async def queue_play(call: ServiceCall) -> dict:
         await signed_in(call)
         return await music_queue_play(
@@ -884,6 +1012,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("music_shelf", shelf, SHELF_SCHEMA),
         ("music_queue", queue, QUEUE_SCHEMA),
         ("music_queue_play", queue_play, QUEUE_PLAY_SCHEMA),
+        ("music_queue_add", queue_add, QUEUE_ADD_SCHEMA),
         ("music_move", move, MOVE_SCHEMA),
         ("radio_state", radio_state, RADIO_STATE_SCHEMA),
         ("radio_command", radio_command, RADIO_COMMAND_SCHEMA),

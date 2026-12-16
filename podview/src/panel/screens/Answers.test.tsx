@@ -1,6 +1,6 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {readAnswers} from '../../lib/ha/answers';
 import {commands} from '../../lib/ha/commands';
@@ -264,13 +264,19 @@ describe('Svar on the canvas (A-SvarKort)', () => {
   });
 
   // The owner's check (27 Nov): several visual answers in one session each keep their own visual.
-  it('a session of three answers (text, weather, music) stacks three whole cards, newest on top', async () => {
+  it.each([
+    [12, 'I dag 11.59'],
+    [0, 'I går'],
+  ] as const)('a session of three answers stacks three whole cards, newest first at %i:00', async (hour, expected) => {
+    // Svar uses the display’s local date. The newest answer is exactly one minute old.
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(new Date(2026, 11, 17, hour));
     mount();
     addonAnswers.session = true;
     rereadOnWake();
     openSvar();
     const view = within(svar());
-    const row = await view.findByRole('button', {name: /^Skal jeg tage en jakke med\? · 3 svar · I dag /});
+    const row = await view.findByRole('button', {name: `Skal jeg tage en jakke med? · 3 svar · ${expected}`});
     expect(row.getAttribute('aria-current')).toBe('true');
     const stack = svar().querySelector('[data-answer-session]');
     expect(stack?.getAttribute('data-answer-session')).toBe('3');

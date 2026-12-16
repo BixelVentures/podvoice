@@ -509,6 +509,12 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
   const y = useMotionValue(0);
   const dimmed = useMotionValue(1);
   const touch = useRef<Touch | null>(null);
+  // The drag and exit spring both move in stage pixels. Keep the same measured height after release:
+  // on a scaled iPad, dividing by the viewport height leaves Hjem scaled until Ro unmounts.
+  const liftHeight = useRef(0);
+  useMotionValueEvent(y, 'change', value => {
+    restLift.set(liftOf(value, liftHeight.current));
+  });
   const settle = useRef<AnimationPlaybackControls | null>(null);
   const spot = (event: ReactPointerEvent<HTMLElement>, at: Touch) => ({
     dx: (event.clientX - at.x) / at.k, dy: (event.clientY - at.y) / at.k,
@@ -543,6 +549,7 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
         const node = event.currentTarget;
         const box = node.getBoundingClientRect();
         const height = node.offsetHeight || window.innerHeight;
+        liftHeight.current = height;
         const k = box.height > 0 && node.offsetHeight > 0 ? box.height / node.offsetHeight : 1;
         // Caught mid-way back: it goes on from where it is.
         settle.current?.stop();
@@ -709,10 +716,6 @@ function Rested({background, onWake, onOpen}: Background & {
     onTouch: () => {
       if (!showNight) touched();
     },
-  });
-  // Hjem's scale under it follows its lift (and is itself again when Ro is gone).
-  useMotionValueEvent(y, 'change', value => {
-    restLift.set(liftOf(value, window.innerHeight));
   });
   useEffect(() => {
     useRest.setState({mounted: true});

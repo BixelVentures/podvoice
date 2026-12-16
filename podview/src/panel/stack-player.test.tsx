@@ -1,0 +1,69 @@
+import {act, fireEvent, render, waitFor} from '@testing-library/react';
+import {animate, MotionGlobalConfig, useReducedMotion} from 'motion/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {TRANSITION} from '../lib/motion/tokens';
+import {mountedScreens, resetNav, useNav} from './nav';
+import type {ScreenId} from './nav';
+import {ScreenStack} from './stack';
+
+vi.mock('motion/react', async importOriginal => {
+  const motion = await importOriginal<{animate: typeof animate}>();
+  return {...motion, animate: vi.fn(motion.animate), useReducedMotion: vi.fn(() => false)};
+});
+
+const order: ScreenId[] = ['home', 'music', 'tasks', 'recipes', 'recipe', 'answers', 'find'];
+function Stack() {
+  const nav = useNav();
+  return (
+    <ScreenStack mounted={mountedScreens(nav, order)} wide={id => !['home', 'music', 'find'].includes(id)}
+      render={id => {
+        if (id === 'home') return <button data-widget="" data-opens="find">Musik</button>;
+        if (id === 'music' || id === 'find') return <img alt="" loading="lazy" />;
+        return id;
+      }} />
+  );
+}
+
+afterEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  vi.mocked(useReducedMotion).mockReturnValue(false);
+  act(() => { resetNav(); });
+  vi.clearAllMocks();
+});
+
+it.each(['tasks', 'recipes', 'recipe', 'answers'] as const)(
+  'opens the queue from %s with the player fade before the first frame, without forcing lazy cover reads',
+  from => {
+    MotionGlobalConfig.skipAnimations = false;
+    const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
+    useNav.getState().push(from);
+    render(<Stack />);
+    act(() => { useNav.getState().push('music'); });
+    expect(animate).toHaveBeenCalledWith(expect.anything(), 1, TRANSITION.fade);
+    expect(animate).toHaveBeenCalledWith(expect.anything(), 0, TRANSITION.fade);
+    expect(decode).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])('starts Find musik without waiting for cover decode or paint (reduced: %s)', async reduced => {
+  MotionGlobalConfig.skipAnimations = false;
+  vi.mocked(useReducedMotion).mockReturnValue(reduced);
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
+  const view = render(<Stack />);
+  fireEvent.pointerDown(view.getByRole('button', {name: 'Musik'}));
+  act(() => { useNav.getState().prewarm('find'); });
+  act(() => { useNav.getState().push('find'); });
+  // The lower layer waits one microtask for its sibling to register, never a frame.
+  await Promise.resolve();
+  expect(decode).not.toHaveBeenCalled();
+  for (const target of [0, 1]) {
+    expect(animate).toHaveBeenCalledWith(expect.anything(), target,
+      reduced ? TRANSITION.reduced : expect.objectContaining(TRANSITION.quick));
+  }
+  expect(!!view.container.querySelector('[data-morph="surface"]')).toBe(!reduced);
+  // An immediate reversal must not leave the clone or the hidden source behind when it lands.
+  act(() => { useNav.getState().back(); });
+  await waitFor(() => { expect(view.container.querySelector('[data-morph]')).toBeNull(); });
+  expect(view.getByRole('button', {name: 'Musik'}).style.opacity).toBe('');
+  expect(view.container.querySelector('[data-screen="find"]')?.hasAttribute('inert')).toBe(true);
+});

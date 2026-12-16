@@ -4,13 +4,14 @@
 // shows once its hero has scrolled away. Every press is a tap, never a drag's release (tap.ts); colours are the
 // recipe domain's tokens. Texts come from the screen; nothing here invents a state.
 import {
-  animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion, useTransform,
+  animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform,
 } from 'motion/react';
 import type {MotionValue, PanInfo} from 'motion/react';
 import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
-import {Button, pressable, TapButton, TapToggle} from './Button';
+import {ViewSelector} from './Controls';
+import {pressable, TapButton, TapToggle} from './Button';
 import {Stepper} from './Domain';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
@@ -119,40 +120,11 @@ export function ResumeLine({text, action, onPress, 'aria-label': label}: {text: 
 
 // ---- Katalog | Udforsk ---------------------------------------------------------------------------------------------
 
-// »Katalog« beside »Udforsk«: in from 32 px on the nav spring while it fades in; out the same way back, out of the
-// flow (where it stood), so what is left of it takes its place at once and nothing is cut.
-function SwitchSide({reduced, children}: {reduced: boolean; children: ReactNode}) {
-  const present = useIsPresent();
-  return (
-    <motion.div className={present ? undefined : 'pointer-events-none absolute right-full mr-2'}
-      initial={{x: 32, opacity: 0}} animate={{x: 0, opacity: 1}} exit={{x: 32, opacity: 0}}
-      transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
-      {children}
-    </motion.div>
-  );
-}
-
-/** The catalogue's view key, anchored at the right: in Katalog it is »Udforsk« alone; in Udforsk that key turns dark
- *  where it stands and »Katalog« slides in to its left (nav spring), so the right edge never moves. */
 export function ViewSwitch({value, onChange}: {value: 'katalog' | 'udforsk';
   onChange: (value: 'katalog' | 'udforsk') => void}) {
-  const reduced = useReducedMotion() ?? false;
-  const exploring = value === 'udforsk';
   return (
-    <div className="relative flex shrink-0 items-center gap-2" role="group" aria-label="Visning">
-      <AnimatePresence initial={false}>
-        {exploring ? (
-          <SwitchSide key="katalog" reduced={reduced}>
-            <Button variant="lys" size={44} onPress={() => {
-              onChange('katalog');
-            }}>Katalog</Button>
-          </SwitchSide>
-        ) : null}
-      </AnimatePresence>
-      <Button variant={exploring ? 'moerk' : 'lys'} size={44} aria-pressed={exploring} onPress={() => {
-        if (!exploring) onChange('udforsk');
-      }}>Udforsk</Button>
-    </div>
+    <ViewSelector screen="recipes" options={[{id: 'katalog', label: 'Katalog'}, {id: 'udforsk', label: 'Udforsk'}]}
+      value={value} onChange={onChange} />
   );
 }
 

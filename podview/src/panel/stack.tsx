@@ -1,7 +1,7 @@
 // The screen stack (docs/MOTION.md §1, P1). Each mounted screen is a layer with one motion value, `p`: how much it
 // is shown (1 shown, 0 not). A change of screen springs the two layers it concerns to their new `p` on the same
-// spring at the same moment (TRANSITION.nav), so a tap mid-flight retargets both from where they are, with the
-// velocity they have, and push and back are the same motion reversed. Every look (opacity, scale, the growing
+// spring at the same moment (nav, quick for the music widget). A tap mid-flight retargets both from their
+// current positions and velocities. Push and back are the same motion reversed. Every look (opacity, scale, the growing
 // surface) is a function of `p`, written straight to the DOM: nothing re-renders per frame.
 //
 // Two ways to change screens:
@@ -11,13 +11,13 @@
 //   the screen fades in over the surface (with an 8 px settle) in the last 40 %; the rest of Hjem recedes to .1 and
 //   .98. Back is the reverse, into the widget's rect as it is then.
 // - Everything else (Find musik from the player, Svar, a list row, Tilbage from a screen that did not grow) is a
-//   plain cross-fade of the screen above, on the same spring.
+//   plain cross-fade of the screen above. The mini player opens the queue on the player column’s fade.
 // Nothing ever passes over the player column: each screen is clipped to its area, and a screen with the player
 // keeps to its 736 column.
 //
 // Back is the topbar's »Tilbage«; there is no swipe back. Reduced motion: a short cross-fade (TRANSITION.reduced).
 //
-// A push starts two frames after the tap (the screen was built when the finger landed, data-opens prewarm): its
+// A push normally waits for two frames of prewarm (while the finger is down, data-opens): the screen's
 // first frame and the surface are laid out and painted while nothing moves yet. A back starts at once. A screen that
 // is not shown is `inert`: out of the tab order and the accessibility tree.
 import {animate, motion, MotionGlobalConfig, useMotionValue, useReducedMotion} from 'motion/react';
@@ -108,8 +108,8 @@ export function surfaceRect(p: number, widget: Rect, hjem: {w: number; h: number
 interface Layer {
   p: MotionValue<number>;
   node: () => HTMLElement | null;
-  // Built: its pictures decoded and its first frame painted (a push of it starts at once).
-  ready: Ready;
+  // A layer without a first-paint barrier is ready as soon as it mounts.
+  ready: Ready | null;
 }
 
 interface Ready {
@@ -282,7 +282,8 @@ function buildMorph(box: HTMLElement, widget: HTMLElement, hjem: HTMLElement, hj
   };
 }
 
-function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduced, layers, children}: {
+function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduced, playerFade, layers,
+  children}: {
   id: ScreenId;
   shown: boolean;
   role: Role;
@@ -293,6 +294,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   z: number;
   wide: boolean;
   reduced: boolean;
+  playerFade: boolean;
   layers: Map<ScreenId, Layer>;
   children: ReactNode;
 }) {
@@ -325,12 +327,17 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     edges(element);
   }, [edges]);
   const mode = useRef<{upper: boolean; grow: boolean; morph: Morph | null}>({upper, grow: false, morph: null});
-  const [ready] = useState(makeReady);
+  // Find's shelves reserve their cover frames and fade in each picture independently. Forcing decode()
+  // here loads the whole library on pointerdown and holds both layers for up to 150 ms plus two frames.
+  const [ready] = useState(() => id === 'find' ? null : makeReady());
   // Built ahead (prewarm on the finger landing): its pictures are decoded and its first frame painted while it waits
   // unseen, so its push starts on the first frame after the tap.
   useEffect(() => {
+    if (!ready) return;
     let first = 0, second = 0;
-    const images = [...(node.current?.querySelectorAll('img') ?? [])].map(image =>
+    // Decoding the entire queue would force off-screen lazy covers to load on pointerdown.
+    const selector = id === 'music' ? 'img:not([loading=lazy])' : 'img';
+    const images = [...(node.current?.querySelectorAll<HTMLImageElement>(selector) ?? [])].map(image =>
       typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve());
     const decoded = Promise.race([Promise.all(images), new Promise(resolve => setTimeout(resolve, DECODE_MS))]);
     void decoded.then(() => {
@@ -342,7 +349,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
     };
-  }, [ready]);
+  }, [ready, id]);
   useLayoutEffect(() => {
     layers.set(id, {p, node: () => node.current, ready});
     return () => {
@@ -403,7 +410,10 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         settle();
         return;
       }
-      move = animate(p, target, reduced ? TRANSITION.reduced : {...TRANSITION.nav, ...REST});
+      // Growing and shrinking the large music widget share the same short spring on both layers.
+      const spring = pair === 'find' && state.grow ? TRANSITION.quick : TRANSITION.nav;
+      const transition = playerFade ? TRANSITION.fade : {...spring, ...REST};
+      move = animate(p, target, reduced ? TRANSITION.reduced : transition);
       const held = holdMeter();
       done = held;
       void move.finished.then(() => {
@@ -414,11 +424,11 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     // A push of a screen that is not built yet (its pictures decoded, its first frame painted) starts once it is;
     // the screen under it waits with it. A screen built ahead (prewarm) and everything else move at once.
     // (With animations skipped, as in the unit tests, there is no first frame to wait for.)
-    const pushing = !reduced && !MotionGlobalConfig.skipAnimations && useNav.getState().direction === 1 &&
-      !useNav.getState().instant && (role === 'center' || role === 'under');
+    const pushing = !playerFade && !reduced && !MotionGlobalConfig.skipAnimations &&
+      useNav.getState().direction === 1 && !useNav.getState().instant && (role === 'center' || role === 'under');
     const start = () => {
       const top = layers.get(useNav.getState().stack.at(-1)?.screen ?? 'home');
-      if (pushing && top?.p.get() === 0 && !top.ready.is) void top.ready.promise.then(go);
+      if (pushing && top?.ready && top.p.get() === 0 && !top.ready.is) void top.ready.promise.then(go);
       else go();
     };
     // The screen on top may register later in this same commit (its layer comes after this one).
@@ -429,7 +439,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       move?.stop();
       done?.();
     };
-  }, [role, upper, pair, growOf, wide, reduced, id, p, layers, opacity, y, scale, pointer]);
+  }, [role, upper, pair, growOf, wide, reduced, playerFade, id, p, layers, opacity, y, scale, pointer]);
   // The finger on »Tilbage« (data-opens="home") builds the shrink's surface and copy ahead, unseen under the screen,
   // so the back's first frame only moves them. Unused, they are let go again.
   useEffect(() => {
@@ -490,7 +500,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
         {/* QueueCard has its own scrollport and bottom fade. A second sticky fade can cross the songs. */}
-        {id !== 'music' ? <ScrollFades at="start" /> : null}
+        {/* Find musik draws its top fade below its own sticky header. */}
+        {id !== 'music' && id !== 'find' ? <ScrollFades at="start" /> : null}
         <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center' && covering}>{children}</Shown>
@@ -551,6 +562,9 @@ export function ScreenStack({mounted, render, wide}: {
   const upperId = direction === 1 ? center : previous;
   const lowerId = direction === 1 ? under : center;
   const pair = upperId && lowerId === 'home' ? upperId : null;
+  // A full-width screen hands the right side to the room player immediately. Start both layers
+  // in that same commit so the old full-width content never waits behind the returning player.
+  const playerFade = upperId === 'music' && lowerId !== null && wide(lowerId);
   // Deeper in the stack is further down; a screen leaving stays over the one it reveals.
   const zOf = (id: ScreenId) => (screens.includes(id) ? screens.lastIndexOf(id) + 1 : screens.length + 1);
 
@@ -559,7 +573,7 @@ export function ScreenStack({mounted, render, wide}: {
       {mounted.map(id => (
         <ScreenLayer key={id} id={id} role={roleOf(id)} shown={id === initial} upper={id === upperId} z={zOf(id)}
           wide={wide(id)} reduced={reduced} grow={id === upperId || id === lowerId ? pair : null} growOf={growOf}
-          layers={layers}>
+          playerFade={playerFade && (id === upperId || id === lowerId)} layers={layers}>
           {render(id)}
         </ScreenLayer>
       ))}

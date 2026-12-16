@@ -21,6 +21,8 @@ import {cx, tv} from './tv';
 export interface SegmentOption<K extends Key> {
   id: K;
   label: ReactNode;
+  /** Today stays marked when a different date is selected. */
+  currentDate?: boolean;
   isDisabled?: boolean;
 }
 
@@ -90,7 +92,7 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
       >
         {options.map(option => (
           <TapToggle key={option.id} id={option.id} isDisabled={option.isDisabled ?? false}
-            className={segmentItem({size})}>
+            aria-current={option.currentDate ? 'date' : undefined} className={segmentItem({size})}>
             {({isSelected}) => (
               <>
                 {isSelected ? (
@@ -106,6 +108,23 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
         ))}
       </AriaToggleButtonGroup>
     </LayoutGroup>
+  );
+}
+
+/** All slots share one selected track. Each opens its column, so these are actions, not seven checked radios. */
+export function SegmentLinks<K extends Key>({options, onChange, 'aria-label': label}:
+  Pick<SegmentBase<K>, 'options' | 'onChange'> & {'aria-label': string}) {
+  return (
+    <div role="group" aria-label={label} className="flex w-full rounded-pv-pill bg-pv-ink py-1">
+      {options.map(option => (
+        <TapButton key={option.id} isDisabled={option.isDisabled ?? false}
+          aria-current={option.currentDate ? 'date' : false}
+          className={cx(segmentItem({size: 44}), 'text-pv-on-dark data-[pressed]:bg-pv-on-dark/15')}
+          onPress={() => { onChange(option.id); }}>
+          <span className="truncate">{option.label}</span>
+        </TapButton>
+      ))}
+    </div>
   );
 }
 
@@ -215,5 +234,19 @@ export function LinkField({label, value, onChange, placeholder, isReadOnly = fal
         }} />
       ) : null}
     </TextField>
+  );
+}
+
+/** The same two-way Segment on the 52 px header rail. Creation and search stay outside it. */
+export function ViewSelector<K extends Key>({screen, options, value, onChange}: {
+  screen: 'recipes' | 'tasks' | 'music';
+  options: readonly [SegmentOption<K>, SegmentOption<K>];
+  value: K | null;
+  onChange: (next: K) => void;
+}) {
+  return (
+    <div className="w-[208px] shrink-0" data-view-selector={screen}>
+      <Segment aria-label="Visning" options={options} value={value} onChange={onChange} />
+    </div>
   );
 }

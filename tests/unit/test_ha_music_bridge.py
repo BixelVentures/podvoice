@@ -312,6 +312,186 @@ async def test_an_older_podconnect_without_the_speakers_binding_stays_unobserved
     assert [service for service, _ in hass.calls] == ["get_playback_snapshot"]
 
 
+def enqueue_handlers():
+    value = queue_value(items=[], actions=["enqueue_track"])
+    value["native"].update(room_id="kitchen", target_id="engine", homepod_id="hp1")
+    value["target"] = {"kind": "spotify_device", "target_id": "engine"}
+    value["queue"]["queue_revision"] = 0
+
+    def prepare(data):
+        return {
+            "ok": True,
+            "prepare_id": "d" * 32,
+            "queue": data["args"],
+            **{
+                k: data[k]
+                for k in (
+                    "config_entry_id",
+                    "owner_epoch",
+                    "request_id",
+                    "command_sequence",
+                    "native",
+                    "route",
+                )
+            },
+        }
+
+    receipt = {
+        "ok": True,
+        "outcome": "accepted",
+        "accepted_native": True,
+        "config_entry_id": ENTRY,
+        "owner_epoch": "epoch",
+        "command_sequence": 9,
+        "request_id": "epoch:9",
+        "action": "enqueue_track",
+        "target": value["target"],
+    }
+    return {
+        "get_room_queue_controls": value,
+        "prepare_room_queue": prepare,
+        "control_room_queue": receipt,
+    }
+
+
+async def test_queue_add_commits_a_track_once_to_the_current_queue_without_playing(setup):
+    hass = setup(handlers=enqueue_handlers())
+    assert await module.music_queue_add(hass, "media_player.kokken", URI) == {
+        "ok": True,
+        "outcome": "confirmed",
+    }
+    assert [name for name, _ in hass.calls] == [
+        "get_playback_snapshot",
+        "get_room_queue_controls",
+        "prepare_room_queue",
+        "control_room_queue",
+    ]
+    _, read, prepare, commit = (data for _, data in hass.calls)
+    assert read["queue_edit"] is True and "autoplay_preview" not in read
+    assert prepare["action"] == "enqueue_track"
+    assert prepare["room_id"] == "kitchen"
+    assert prepare["args"] == {
+        "observation_id": "c" * 32,
+        "session_id": "s",
+        "queue_revision": 0,
+        "track_uri": URI,
+    }
+    assert commit == {**prepare, "prepare_id": "d" * 32}
+
+
+@pytest.mark.parametrize(
+    "uri", [None, "spotify:album:" + "A" * 22, URI + "\n", URI[:-1], "http://example.org"]
+)
+async def test_queue_add_refuses_non_tracks(setup, uri):
+    hass = setup()
+    assert (await module.music_queue_add(hass, "media_player.kokken", uri))["outcome"] == "rejected"
+    assert hass.calls == []
+
+
+@pytest.mark.parametrize(
+    ("status", "source", "account"),
+    [
+        ("idle", "spotify", "own"),
+        ("playing", "radio", "own"),
+        ("playing", None, "own"),
+        ("playing", "spotify", "other"),
+        ("playing", "spotify", "unknown"),
+    ],
+)
+async def test_queue_add_requires_our_active_spotify_room(setup, status, source, account):
+    speaker = "media_player.kokken"
+    hass = setup(
+        states={
+            speaker: state(speaker, status, podconnect_source=source, podconnect_account=account)
+        }
+    )
+    assert (await module.music_queue_add(hass, speaker, URI))["outcome"] == "rejected"
+    assert hass.calls == []
+
+
+@pytest.mark.parametrize("status", ["paused", "buffering"])
+async def test_queue_add_requires_playback_before_read_and_commit(setup, status):
+    speaker = "media_player.kokken"
+    hass = setup(handlers=enqueue_handlers())
+    hass.state_rows[speaker].state = status
+    assert (await module.music_queue_add(hass, speaker, URI))["outcome"] == "rejected"
+    assert hass.calls == []
+
+    hass.state_rows[speaker].state = "playing"
+    prepare = hass.handlers["prepare_room_queue"]
+
+    def interrupted(data):
+        hass.state_rows[speaker].state = status
+        return prepare(data)
+
+    hass.handlers["prepare_room_queue"] = interrupted
+    assert (await module.music_queue_add(hass, speaker, URI))["outcome"] == "rejected"
+    assert [name for name, _ in hass.calls] == [
+        "get_playback_snapshot",
+        "get_room_queue_controls",
+        "prepare_room_queue",
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure", ["room", "account", "session", "target", "revision", "prepare", "changed"]
+)
+async def test_queue_add_rejects_mismatched_or_lost_session_before_commit(setup, failure):
+    handlers = enqueue_handlers()
+    value = handlers["get_room_queue_controls"]
+    if failure == "room":
+        value["native"]["room_id"] = "living"
+    elif failure == "account":
+        value["config_entry_id"] = "different"
+    elif failure == "session":
+        value["native"]["session_id"] = "different"
+    elif failure == "target":
+        value["native"]["target_id"] = "different"
+    elif failure == "revision":
+        value["queue"]["queue_revision"] = -1
+    else:
+        prepare = handlers["prepare_room_queue"]
+
+        def changed(data):
+            prepared = prepare(data)
+            if failure == "prepare":
+                prepared["queue"] = {**data["args"], "track_uri": OTHER_URI}
+            else:
+                hass.state_rows["media_player.kokken"].attributes["podconnect_account"] = "other"
+            return prepared
+
+        handlers["prepare_room_queue"] = changed
+    hass = setup(handlers=handlers)
+    assert (await module.music_queue_add(hass, "media_player.kokken", URI))["outcome"] == "rejected"
+    assert "control_room_queue" not in dict(hass.calls)
+
+
+@pytest.mark.parametrize(
+    "answer", [TimeoutError(), None, {"accepted_native": False}, {"request_id": "another"}]
+)
+async def test_queue_add_requires_a_matching_native_receipt_and_never_replays(setup, answer):
+    handlers = enqueue_handlers()
+    receipt = handlers["control_room_queue"]
+    handlers["control_room_queue"] = {**receipt, **answer} if isinstance(answer, dict) else answer
+    hass = setup(handlers=handlers)
+    assert await module.music_queue_add(hass, "media_player.kokken", URI) == {
+        "ok": False,
+        "outcome": "unknown",
+    }
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
+
+
+async def test_queue_add_reports_a_native_refusal_without_retrying(setup):
+    handlers = enqueue_handlers()
+    handlers["control_room_queue"].update(ok=False, outcome="rejected", accepted_native=False)
+    hass = setup(handlers=handlers)
+    assert await module.music_queue_add(hass, "media_player.kokken", URI) == {
+        "ok": False,
+        "outcome": "rejected",
+    }
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
+
+
 async def test_queue_play_reads_again_then_prepares_and_commits_once(setup):
     hass = setup()
     result = await module.music_queue_play(hass, "media_player.kokken", OTHER_OPTION, OTHER_URI)

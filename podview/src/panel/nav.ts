@@ -9,6 +9,20 @@
 // The room: a tap on a room chip wins for the session; else the room in the panel's URL (/podview/<area_id>, so each
 // wall tablet's kiosk URL fixes its room); else the integration's default area; else the main room (room.ts).
 import {create} from 'zustand';
+import type {FindItem} from '../lib/ha/find-music';
+
+export type FindPage =
+  | {kind: 'collection'; title: string}
+  | {kind: 'mix'; title: string; item: FindItem}
+  | {kind: 'search'; title: 'Søg'}
+  | {kind: 'queue'; title: 'Kø'};
+
+// A cover tap inside Find musik is the same destination as the queue tab. Revisiting the same
+// page unwinds to it, so alternating search and queue cannot grow the stack indefinitely.
+function openPage(pages: FindPage[], page: FindPage) {
+  const at = pages.findIndex(entry => entry.kind === page.kind);
+  return at < 0 ? [...pages, page] : [...pages.slice(0, at), page];
+}
 
 export type ScreenId =
   | 'home'
@@ -31,6 +45,8 @@ export interface Route {
 
 export interface NavState {
   stack: Route[];
+  findPages: FindPage[];
+  openFind: (page: FindPage) => void;
   // 1 = forward (push), -1 = back.
   direction: 1 | -1;
   // The last change happened out of sight (under Ro): the stack shows it at once, with no move of its own.
@@ -61,6 +77,10 @@ const top = (stack: Route[]): ScreenId => stack.at(-1)?.screen ?? 'home';
 
 export const useNav = create<NavState>(set => ({
   stack: [HOME],
+  findPages: [],
+  openFind: page => {
+    set(state => ({findPages: openPage(state.findPages, page)}));
+  },
   direction: 1,
   instant: false,
   previous: null,
@@ -70,26 +90,31 @@ export const useNav = create<NavState>(set => ({
   push: screen => {
     set(state => {
       if (top(state.stack) === screen) return state;
-      return {stack: [...state.stack, {screen}], direction: 1, instant: false, previous: top(state.stack),
+      if (top(state.stack) === 'find' && screen === 'music') {
+        return {findPages: openPage(state.findPages, {kind: 'queue', title: 'Kø'})};
+      }
+      return {findPages: screen === 'find' ? [] : state.findPages, stack: [...state.stack, {screen}], direction: 1, instant: false, previous: top(state.stack),
         warm: null};
     });
   },
   back: () => {
-    set(state => (state.stack.length > 1
+    set(state => (top(state.stack) === 'find' && state.findPages.length
+      ? {findPages: state.findPages.slice(0, -1)}
+      : state.stack.length > 1
       ? {stack: state.stack.slice(0, -1), direction: -1, instant: false, previous: top(state.stack)} : state));
   },
   home: () => {
     set(state => (state.stack.length > 1
-      ? {stack: [HOME], direction: -1, instant: false, previous: top(state.stack)} : state));
+      ? {stack: [HOME], findPages: [], direction: -1, instant: false, previous: top(state.stack)} : state));
   },
   jump: screen => {
     set(state => {
       if (screen === 'home') {
-        return state.stack.length > 1 ? {stack: [HOME], direction: -1, instant: true, previous: top(state.stack)}
+        return state.stack.length > 1 ? {stack: [HOME], findPages: [], direction: -1, instant: true, previous: top(state.stack)}
           : state;
       }
       if (state.stack.length === 2 && top(state.stack) === screen) return state;
-      return {stack: [HOME, {screen}], direction: 1, instant: true, previous: top(state.stack), warm: null};
+      return {stack: [HOME, {screen}], findPages: [], direction: 1, instant: true, previous: top(state.stack), warm: null};
     });
   },
   prewarm: screen => {
@@ -108,7 +133,7 @@ export const useNav = create<NavState>(set => ({
     set(state => {
       if (state.stack.length === 1 && state.room === null) return state;
       const left = state.stack.length > 1 ? top(state.stack) : state.previous;
-      return {stack: [HOME], direction: -1, instant: false, previous: left, room: null};
+      return {stack: [HOME], findPages: [], direction: -1, instant: false, previous: left, room: null};
     });
   },
   setRoom: room => {
@@ -145,6 +170,6 @@ export function routeArea(route: unknown): string | null {
 }
 
 export function resetNav() {
-  useNav.setState({stack: [HOME], direction: 1, instant: false, previous: null, warm: null, room: null,
+  useNav.setState({stack: [HOME], findPages: [], direction: 1, instant: false, previous: null, warm: null, room: null,
     routeRoom: null});
 }

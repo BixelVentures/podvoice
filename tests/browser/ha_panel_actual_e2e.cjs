@@ -201,10 +201,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   await sleep(100);};
  const lift=()=>frame.evaluate(()=>{window.dispatchEvent(new PointerEvent('pointercancel',{pointerId:41,
   pointerType:'touch'}));});
- const transition=async(name,locator,back=true,{hold=false}={})=>{
+ const transition=async(name,locator,back=true,{hold=false,tap=()=>locator.tap()}={})=>{
   await sleep(300);
   if(hold)await rest(locator);
-  await startSampling(frame);await locator.tap();if(hold)await lift();
+  await startSampling(frame);await tap();if(hold)await lift();
   results[`${name} push`]=await collect(frame);
   if(!back)return;
   await sleep(300);await startSampling(frame);await panel.getByRole('button',{name:'Tilbage'}).tap();
@@ -293,7 +293,18 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const chores=panel.locator('#home-tasks');
  await chores.getByText('5 tilbage',{exact:true}).waitFor({timeout:3000});
  await panel.locator('#home-radio').scrollIntoViewIfNeeded();
- await transition('Pligter (cold)',chores,false,{hold:true});
+ // The tile is already visible. WebKit's trial tap can scroll Hjem to the top before the actual touch.
+ // Check the target in place and touch its centre without letting Playwright reposition the row under test.
+ await transition('Pligter (cold)',chores,false,{hold:true,tap:async()=>{
+  const tile=await chores.boundingBox();
+  assert(tile&&await chores.isEnabled());
+  assert.equal((await homeGeometry()).offset,lower.offset,'Hjem is on the scrolled row before entering Pligter');
+  assert(await chores.evaluate(node=>{
+   const {x,y,width,height}=node.getBoundingClientRect();
+   return node.contains(node.ownerDocument.elementFromPoint(x+width/2,y+height/2));
+  }),'Pligter receives the touch');
+  await page.touchscreen.tap(tile.x+tile.width/2,tile.y+tile.height/2);
+ }});
  await checkMini('Pligter');
  await mini.getByRole('button',{name:/^Åbn afspiller · Holocene/}).waitFor();
  const playerCalls=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player')
@@ -309,9 +320,39 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const completed=day.getByRole('button',{name:'Klar · Dæk bord'});
  await completed.tap();
  await day.locator('[aria-label="Klar · Dæk bord"][aria-pressed="true"]').waitFor({timeout:1500});
+ const taskRail=panel.locator('#tasks-rail');
+ const dayBounds=await taskRail.locator('[aria-label="Vælg dag"]').boundingBox();
  await panel.getByText('Uge',{exact:true}).tap();
+ const week=panel.locator('#tasks-week');
+ await week.waitFor();
+ const weekDates=taskRail.getByRole('group',{name:'Åbn dag'});
+ assert.deepEqual(await weekDates.boundingBox(),dayBounds,'the date rail stays in place');
+ const weekGrid=await panel.locator('#tasks-view').evaluate(root=>{
+  const centers=row=>[...row.querySelectorAll('button')].map(button=>{
+   const {x,width}=button.getBoundingClientRect();
+   return x+width/2;
+  });
+  return {dates:centers(root.querySelector('#tasks-rail [aria-label="Åbn dag"]')),
+   controls:root.querySelector('[data-view-selector="tasks"]').getBoundingClientRect().x,
+   rows:[...root.querySelectorAll('#tasks-week [data-person]')].map(row=>({
+    name:row.dataset.person,y:row.getBoundingClientRect().y,cells:centers(row),
+    label:row.querySelector('h3').parentElement.parentElement.getBoundingClientRect().x
+   }))};
+ });
+ assert.equal(weekGrid.dates.length,7);
+ assert.deepEqual(weekGrid.rows.map(row=>row.name),['Ida','Emil','Oscar','Alma']);
+ weekGrid.rows.forEach(({y,cells,label},i)=>{
+  if(i)assert(y>weekGrid.rows[i-1].y,'each person has their own horizontal row');
+  assert(Math.abs(label-weekGrid.controls)<1,'family names align with the controls at right');
+  assert.equal(cells.length,7);
+  cells.forEach((x,d)=>assert(Math.abs(x-weekGrid.dates[d])<1,'each day aligns with its heading'));
+ });
+ assert.equal(await week.locator('[data-person] [aria-current="date"]').count(),4);
+ assert.equal(await weekDates.locator('[aria-current="date"]').textContent(),'I dag');
+ assert(await week.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight),'all seven days fit');
  await panel.locator('#tasks-week [aria-label^="Oscar · Lørdag"]').tap();
  await day.locator('[data-person="Oscar"][data-selected="true"]').waitFor({timeout:1500});
+ assert.equal(await panel.locator('#tasks-rail [aria-current="date"]').textContent(),'I dag');
  await panel.getByRole('button',{name:'Ny pligt'}).tap();
  const sheet=panel.getByRole('dialog');
  await sheet.getByLabel('Opgave').fill('Pak sportstaske');
@@ -543,19 +584,25 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await checkMini('Opskrifter');
  assert.equal(await recipes.getByRole('list',{name:'Alle opskrifter'}).getByRole('button').count(),8,
   'the catalogue in the first frame');
- // Udforsk: the view key stays anchored at the right; »Katalog« slides in to its left, never moving it.
- const udforsk=recipes.getByRole('button',{name:'Udforsk'});
+ // Katalog and Udforsk share a stable segment while the left side of the toolbar changes.
+ const recipeViews=recipes.getByRole('radiogroup',{name:'Visning'});
+ const udforsk=recipeViews.getByRole('radio',{name:'Udforsk'});
+ const katalogKey=recipeViews.getByRole('radio',{name:'Katalog'});
+ assert.equal(await katalogKey.getAttribute('aria-checked'),'true');
+ assert.equal(await udforsk.getAttribute('aria-checked'),'false');
  const rightEdge=async()=>{const box=await udforsk.boundingBox();return Math.round(box.x+box.width);};
  const anchored=await rightEdge();
  await udforsk.tap();
- const katalogKey=recipes.getByRole('button',{name:'Katalog'});
- await katalogKey.waitFor();
+ await recipes.getByRole('group',{name:'Udforsk opskrifter'}).waitFor();
+ assert.equal(await udforsk.getAttribute('aria-checked'),'true');
+ assert.equal(await katalogKey.getAttribute('aria-checked'),'false');
  await page.waitForTimeout(700);
  assert.equal(await rightEdge(),anchored,'Udforsk keeps its right edge');
  const katalogBox=await katalogKey.boundingBox();
  assert.ok(katalogBox.x+katalogBox.width<anchored-80,'Katalog stands to the left of Udforsk');
  await katalogKey.tap();
  await recipes.getByRole('list',{name:'Alle opskrifter'}).waitFor();
+ assert.equal(await katalogKey.getAttribute('aria-checked'),'true');
  // The catalogue is in the screen's ScrollArea: its press look waits 100 ms and a scroll never presses (tap.ts).
  assert.ok(await recipes.getByRole('button',{name:/^Burgerboller/}).evaluate(node=>!!node.closest('[data-pv-scroll]')),
   'the recipe cards sit in a ScrollArea');

@@ -1,6 +1,5 @@
 // Kø (Afspiller, design canvas Musik-Koe): what comes next in the room, as PodConnect's native queue has it
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
-import {motion, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
@@ -9,8 +8,10 @@ import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANS
   from '../../lib/ha/podconnect';
 import type {QueueItem, QueueRead} from '../../lib/ha/podconnect';
 import {useEntity, useLink} from '../../lib/ha/transport';
-import {TRANSITION} from '../../lib/motion/tokens';
-import {Button, MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from '../../ui';
+import {itemSchema} from '../../lib/ha/find-music';
+import {Button, MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
+  SheetRow} from '../../ui';
+import {FavoriteAction} from './find-favorites';
 import {useNav} from '../nav';
 import {refusalReason, UNKNOWN_TEXT} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
@@ -82,10 +83,10 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 // and close together on the kit's MotionList, and it and the rows under it glide up as one block with them. The
 // numbers stay as they were until the rows above are gone (no row is ever numbered twice). A tap on row 1 pauses or
 // resumes. Radio and nothing playing have no queue.
-export function Queue({entityId}: {entityId: string}) {
+export function Queue({entityId, embedded = false}: {entityId: string; embedded?: boolean}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
   const {entity, readable, data, isError, isFetching, naming} = useQueueRead(entityId, true);
-  const reduced = useReducedMotion() ?? false;
+  const [menu, setMenu] = useState<{room: string; track: string; id: string; uri: string} | null>(null);
   const push = useNav(state => state.push);
   const play = useStore(commands.store, state => state.wishes[playKey(entityId)]);
   const wish = useStore(commands.store, state => state.wishes[queueKeyOf(entityId)]);
@@ -160,16 +161,33 @@ export function Queue({entityId}: {entityId: string}) {
     setNumbering({list, keys: shownKeys, numbers, frozen: leaving ? numbering.numbers : numbering.frozen});
   }
   const numberOf = (key: string) => numbering.frozen?.get(key) ?? numbers.get(key) ?? 0;
+  // An open menu belongs to this exact occurrence. Discard it when the room, song or queue changes.
+  const picked = embedded && menu?.room === entityId && menu.track === track
+    ? items.find(item => item.id === menu.id && item.uri === menu.uri) : undefined;
+  if (menu && !picked) setMenu(null);
+  const favorite = picked ? itemSchema.safeParse({
+    kind: 'track', uri: picked.uri, name: picked.title, byline: picked.artist, artwork: picked.artwork ?? null,
+  }).data : null;
+  const choose = (item: QueueItem) => {
+    // Never locked: a tap on another row while one starts is the newer choice (last tap wins).
+    const choice = {id: item.id, uri: item.uri, title: item.title, from: playingUri, open: true};
+    chosenRow.set(entityId, choice);
+    // A track change later than a start's wait is not this tap landing.
+    setTimeout(() => {
+      const now = chosenRow.get(entityId);
+      if (now?.id !== choice.id || now.from !== choice.from) return;
+      chosenRow.set(entityId, {...now, open: false});
+    }, CHOSEN_LANDS_MS);
+    playQueueRow(entityId, item);
+  };
+  // The stack owns the page transition. Only confirmed changes animate inside the list.
   return (
-    // The column slides 16 px up and fades in when Afspiller opens (Musik-Koe, 320 ms); never on the page's first
-    // paint (the screen is built on its first visit) and only a fade with reduced motion.
-    <motion.div className="flex min-h-0 flex-1 flex-col" initial={reduced ? {opacity: 0} : {opacity: 0, y: 16}}
-      animate={{opacity: 1, y: 0}} transition={reduced ? TRANSITION.reduced : {duration: 0.32,
-        ease: [0.2, 0.9, 0.3, 1]}}>
-      <QueueCard className="flex-1" heading="Kø" meta={meta} busy={loading && isFetching}
+    <div className={embedded ? 'flex shrink-0 flex-col' : 'flex min-h-0 flex-1 flex-col'}>
+      <QueueCard embedded={embedded} className={embedded ? 'shrink-0' : 'flex-1'}
+        heading="Kø" meta={meta} busy={loading && isFetching}
         status={loading ? 'loading' : failing ? 'error' : reason ? 'quiet' : 'ready'}
         // Afspiller's way to Find musik (G7 ruling): also when nothing plays here.
-        action={<Button variant="sekundaer" size={44} icon="disc" data-opens="find" onPress={() => {
+        action={embedded ? null : <Button variant="sekundaer" size={44} icon="disc" data-opens="find" onPress={() => {
           push('find');
         }}>Find musik</Button>}>
         {/* One list: row 1 and the queue. A row keeps its element when it moves from the queue into slot 1. */}
@@ -201,7 +219,8 @@ export function Queue({entityId}: {entityId: string}) {
             const selectable = !other;
             return (
               // A fetched batch must be tappable at its final height immediately. Keep the exit on confirmation.
-              <MotionRow enter={false} key={key} className="-mx-3 px-3">
+              <MotionRow enter={false} key={key} className={embedded
+                ? '-mx-3 flex items-center gap-4 px-3' : '-mx-3 px-3'}>
                 <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}
@@ -210,18 +229,12 @@ export function Queue({entityId}: {entityId: string}) {
                   // and changes once, to »Spiller nu«, when the speaker confirms.
                   label={`${failed ? `${failed}:` : 'Afspil'} ${copy}`}
                   isDisabled={!selectable}
+                  {...(embedded && selectable ? {options: {
+                    label: 'Flere valg · ' + copy,
+                    onPress: () => { setMenu({room: entityId, track, id: item.id, uri: item.uri}); },
+                  }} : {})}
                   onPress={() => {
-                    // Never locked: a tap on another row while one starts is the newer choice (last tap wins).
-                    if (!selectable) return;
-                    const choice = {id: item.id, uri: item.uri, title: item.title, from: playingUri, open: true};
-                    chosenRow.set(entityId, choice);
-                    // A track change later than a start's wait is not this tap landing.
-                    setTimeout(() => {
-                      const now = chosenRow.get(entityId);
-                      if (now?.id !== choice.id || now.from !== choice.from) return;
-                      chosenRow.set(entityId, {...now, open: false});
-                    }, CHOSEN_LANDS_MS);
-                    playQueueRow(entityId, item);
+                    if (selectable) choose(item);
                   }} />
               </MotionRow>
             );
@@ -230,8 +243,23 @@ export function Queue({entityId}: {entityId: string}) {
         {loading ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />) : null}
         {!loading && unnamed ? Array.from({length: unnamed}, (_, index) => items.length + 2 + index)
           .map(index => <QueuePlaceholder key={`naming:${String(index)}`} index={index} />) : null}
-        {readable && data?.status === 'empty' ? <QueueNote>Ingen sange i køen.</QueueNote> : null}
+        {readable && data?.status === 'empty' ? (
+          <QueueNote>{embedded && showCurrent ? 'Ingen flere sange i køen.' : 'Ingen sange i køen.'}</QueueNote>
+        ) : null}
       </QueueCard>
-    </motion.div>
+      {embedded && readable ? (
+        <Sheet isOpen={!!picked} title={picked?.title ?? ''} onClose={() => { setMenu(null); }}>
+          {picked ? (
+            <SheetBody>
+              <SheetRow name="Afspil nu" icon="music" detail={picked.artist} onPress={() => {
+                setMenu(null);
+                choose(picked);
+              }} />
+              {favorite ? <FavoriteAction item={favorite} label onDone={() => { setMenu(null); }} /> : null}
+            </SheetBody>
+          ) : null}
+        </Sheet>
+      ) : null}
+    </div>
   );
 }

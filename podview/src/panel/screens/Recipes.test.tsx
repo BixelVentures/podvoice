@@ -101,7 +101,9 @@ describe('Opskrifter on HA', () => {
       mount();
       await user.click(await tile());
       const catalog = view('recipes-view');
-      await user.click(within(catalog).getByRole('button', {name: 'Udforsk'}));
+      const views = within(within(catalog).getByRole('radiogroup', {name: 'Visning'}));
+      expect(views.getByRole('radio', {name: 'Katalog', checked: true})).toBeTruthy();
+      await user.click(views.getByRole('radio', {name: 'Udforsk', checked: false}));
       const flow = within(catalog).getByRole('group', {name: 'Udforsk opskrifter'});
       // No »X af Y« in Udforsk: the dots say where the flow stands.
       expect(within(catalog).queryByText(/^\d+ af \d+$/)).toBeNull();
@@ -124,7 +126,9 @@ describe('Opskrifter on HA', () => {
       });
       // The flow opens on the cover it stood on; Katalog brings the cards back.
       expect(within(flow).getByRole('button', {name: 'Åbn Chokoladegranola'})).toBeTruthy();
-      await user.click(within(catalog).getByRole('button', {name: 'Katalog'}));
+      expect(views.getByRole('radio', {name: 'Udforsk', checked: true})).toBeTruthy();
+      await user.click(views.getByRole('radio', {name: 'Katalog', checked: false}));
+      expect(views.getByRole('radio', {name: 'Katalog', checked: true})).toBeTruthy();
       expect(within(catalog).getByRole('list', {name: 'Alle opskrifter'})).toBeTruthy();
     });
 

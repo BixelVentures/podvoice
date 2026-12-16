@@ -1,3 +1,7 @@
+## 2.1.136
+
+- Find musik får fast søgning, kø, personlige mix og lokale favoritter. Pligter viser ugen vandret. Blødere skift fra Ro og miniafspilleren. Integration 0.1.120. Sæt i kø kræver PodConnect Control 0.10.63 og Speakers 0.26.136.
+
 ## 2.1.135
 
 - PodView finder selv højttalerne igen, når PodConnect vender tilbage. Find musik viser, når der ventes på højttalere. Musik på Hjem skifter mindre under opstart. Integration 0.1.119.

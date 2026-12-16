@@ -48,6 +48,12 @@ export const GLYPH = {
   house: 'M4 11l8-7 8 7v9H4zM10 20v-5h4v5',
   menu: 'M4 8h16M4 16h16',
   // The timer's steppers (old wall assets dash.svg / plus.svg) and the muted speaker's cross (A-Player).
+  headphones: 'M3 15v-3a9 9 0 0 1 18 0v3M3 14a2 2 0 0 1 2-2h2v8H5a2 2 0 0 1-2-2z' +
+    'M21 14a2 2 0 0 0-2-2h-2v8h2a2 2 0 0 0 2-2z',
+  search: 'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6',
+  heart: 'M12 21 3.8 13a5.8 5.8 0 0 1 8.2-8.2A5.8 5.8 0 0 1 20.2 13z',
+  options: 'M5 12a.7.7 0 1 1 0 .01M12 12a.7.7 0 1 1 0 .01M19 12a.7.7 0 1 1 0 .01',
+  queue: 'M3 5h18M3 11h9M3 17h6',
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   mute: 'M16 9l5 6M21 9l-5 6',
@@ -78,6 +84,7 @@ export function Glyph({name, size = 24, stroke = 1.8, className}: {
     <svg className={cx('block shrink-0', className)} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
       fill={filled ? 'currentColor' : 'none'} stroke={filled ? 'none' : 'currentColor'} strokeWidth={stroke}
       strokeLinecap="round" strokeLinejoin="round">
+      {name === 'queue' ? <path d="M16 11v9l6-4.5z" fill="currentColor" /> : null}
       <path d={filled ? FILLED[name as FilledName] : GLYPH[name as GlyphName]} />
     </svg>
   );

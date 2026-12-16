@@ -4,6 +4,7 @@ import {create} from 'zustand';
 import {useTasks} from '../../lib/ha/tasks';
 import type {Job} from '../../lib/ha/tasks';
 import {Button, cx, Glyph, Notice, pressable, ScrollArea, Segment, Sheet, TapButton, TapToggle, Widget} from '../../ui';
+import {SegmentLinks, ViewSelector} from '../../ui/Controls';
 import {useNav} from '../nav';
 
 const days = ['Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag', 'Søndag'];
@@ -46,53 +47,85 @@ export function TaskWidget() {
   );
 }
 
-function Week({board, day}: {board: Board; day: number}) {
-  const {week, dates} = board;
-  const grid = 'grid grid-cols-[128px_repeat(7,minmax(0,1fr))] gap-2';
+function Today() {
   return (
-    <div id="tasks-week" className="flex flex-1 flex-col gap-2">
-      <div className={grid}>
-        <Button size={56} variant="lys" onPress={() => { openDay(null); }}>I dag</Button>
-        {dates.map((date, i) => (
-          <TapButton key={date} aria-label={dayName(i) + ' ' + dateLabel(date)}
-            className={cx(pressable, 'flex h-14 items-center justify-between rounded-pv-l px-4 text-[17px] font-bold',
-              day === i ? 'bg-pv-dark text-pv-on-dark' : 'bg-pv-surface')}
-            onPress={() => { openDay(date); }}>
-            <span>{dayName(i).slice(0, 3)}</span><span>{dayNumber(date)}</span>
-          </TapButton>
+    <span className="inline-flex items-center gap-2">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-pv-today" />I dag
+    </span>
+  );
+}
+
+const dayOptions = ({dates, today}: Board) => dates.map((date, i) => ({
+  id: date, currentDate: i === today, label: i === today ? <Today /> : dayName(i).slice(0, 3) + ' ' + dayNumber(date),
+}));
+// The right column is the shared 208 px selector, its 16 px gap and the 44 px add key.
+const taskGrid = 'grid grid-cols-[minmax(0,1fr)_268px] gap-4';
+
+// Even an empty cell opens that person's day. The week never changes a task on a tap.
+function WeekDays({board, id}: {board: Board; id: number}) {
+  return board.dates.map((date, d) => {
+    const rows = (board.week[d] ?? []).filter(item => item.who === id);
+    const today = d === board.today;
+    const summary = rows.map(item => item.what).join(', ') || 'Ingen pligter';
+    const label = (board.people[id] ?? '') + ' · ' + dayName(d) + ' ' + dateLabel(date) + (today ? ' · I dag' : '');
+    return (
+      <TapButton key={date} aria-current={today ? 'date' : false} aria-label={label + ' · ' + summary}
+        className={cx(pressable, 'flex min-w-0 flex-col justify-center gap-1 px-2 text-left',
+          'border-l border-pv-ink/10 first:border-0 data-[pressed]:bg-pv-surface-2', today && 'bg-pv-today/5')}
+        onPress={() => { openDay(date, id); }}>
+        {rows.slice(0, 2).map(job => (
+          <span lang="da" key={job.id} className={cx('text-base leading-5 font-bold tracking-[-.015em] hyphens-auto',
+            'wrap-anywhere', rows.length === 1 ? 'line-clamp-4' : 'line-clamp-2',
+            job.done && 'text-pv-ink-3 line-through')}>{job.what}</span>
         ))}
-      </div>
+        {rows.length > 2 ? <span className="text-sm text-pv-ink-3">{rows.length - 2} flere</span> : null}
+      </TapButton>
+    );
+  });
+}
+
+function FamilyBoard({board, day, person, mode, onOpen}: {
+  board: Board; day: number; person: number | null; mode: View['mode']; onOpen: (job: Job) => void;
+}) {
+  const weekly = mode === 'week';
+  const list = weekly ? board.week.flat() : board.week[day] ?? [];
+  return (
+    <div id={weekly ? 'tasks-week' : 'tasks-day'} className={cx('min-h-0 flex-1',
+      weekly ? 'flex flex-col gap-3' : 'grid grid-cols-4 gap-4')}>
       {order.map(id => {
-        const jobs = week.flat().filter(job => job.who === id);
+        const jobs = list.filter(job => job.who === id);
+        const done = count(jobs);
+        const selected = !weekly && person === id;
         return (
-          <div key={id} className={cx(grid, 'flex-1')}>
-            <div className={cx('flex flex-col justify-center gap-2 rounded-pv-l px-4', tint[id])}>
-              <h3 className="text-[21px] font-extrabold tracking-tight">{board.people[id]}</h3>
-              <span className="text-[15px] font-semibold">{progress(jobs)}</span>
-              <span className="h-1.5 overflow-hidden rounded-full bg-pv-ink/10">
-                <span className="block h-full rounded-full bg-pv-ink"
-                  style={{width: String(100 * count(jobs) / Math.max(1, jobs.length)) + '%'}} />
+          <div key={id} data-person={board.people[id]} data-role={id < 2 ? 'barn' : 'voksen'}
+            data-selected={selected || undefined}
+            className={cx(weekly ? cx(taskGrid, 'min-h-20 flex-1') :
+              'flex min-h-[378px] flex-col overflow-hidden rounded-pv-widget bg-pv-surface shadow-pv-edge',
+              selected && 'outline-2 -outline-offset-2 outline-pv-ink')}>
+            <div className={cx('flex shrink-0 flex-col gap-3 px-5 py-4', tint[id],
+              weekly && 'order-last justify-center rounded-pv-widget shadow-pv-edge')}>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="truncate text-[23px] font-extrabold tracking-[-.035em]">{board.people[id]}</h3>
+                <span className="shrink-0 text-base font-semibold">{progress(jobs)}</span>
+              </div>
+              <span aria-hidden="true" className="flex h-1.5 w-full gap-1">
+                {jobs.length > 16 ? (
+                  <span className="w-full overflow-hidden rounded-full bg-pv-ink/15">
+                    <i className="block h-full rounded-full bg-current"
+                      style={{width: String(100 * done / jobs.length) + '%'}} />
+                  </span>
+                ) : jobs.map((job, i) => (
+                  <i key={job.id} className={cx('flex-1 rounded-full bg-current', i >= done && 'opacity-15')} />
+                ))}
               </span>
             </div>
-            {dates.map((date, d) => {
-              const rows = (week[d] ?? []).filter(item => item.who === id);
-              const summary = rows.map(item => item.what).join(', ') || 'Ingen pligter';
-              return (
-                <TapButton key={date}
-                  aria-label={board.people[id] + ' · ' + dayName(d) + ' ' + dateLabel(date) + ' · ' + summary}
-                  className={cx(pressable, 'flex min-h-[110px] min-w-0 flex-col items-start justify-center gap-2',
-                    'rounded-pv-l px-3 py-2 text-left text-[15px] font-semibold leading-[18px] shadow-pv-edge',
-                    d === day ? tint[id] : 'bg-pv-surface')}
-                  onPress={() => { openDay(date, id); }}>
-                  {rows.slice(0, 2).map(job => (
-                    <span key={job.id} className={cx('line-clamp-2 w-full break-words',
-                      job.done && 'text-pv-ink-3 line-through')}>{job.what}</span>
-                  ))}
-                  {rows.length > 2 ? <span className="text-sm text-pv-ink-3">+{rows.length - 2} mere</span> : null}
-                  {!rows.length ? <span className="text-pv-ink-3">Ledig</span> : null}
-                </TapButton>
-              );
-            })}
+            {weekly ? (
+              <div className="grid grid-cols-7 overflow-hidden rounded-pv-widget bg-pv-surface shadow-pv-edge">
+                <WeekDays board={board} id={id} />
+              </div>
+            ) : (
+              <DayJobs board={board} day={day} jobs={jobs} onOpen={onOpen} />
+            )}
           </div>
         );
       })}
@@ -100,59 +133,34 @@ function Week({board, day}: {board: Board; day: number}) {
   );
 }
 
-function Day({board, day, person, onOpen}: {
-  board: Board; day: number; person: number | null; onOpen: (job: Job) => void;
+function DayJobs({board, day, jobs, onOpen}: {
+  board: Board; day: number; jobs: Job[]; onOpen: (job: Job) => void;
 }) {
-  const list = board.week[day] ?? [];
   return (
-    <div id="tasks-day" className="grid min-h-0 flex-1 grid-cols-4 gap-4">
-      {order.map(id => {
-        const jobs = list.filter(job => job.who === id);
-        const done = count(jobs);
-        return (
-          <div key={id} data-person={board.people[id]} data-role={id < 2 ? 'barn' : 'voksen'}
-            data-selected={person === id || undefined}
-            className={cx('flex min-h-[378px] flex-col overflow-hidden rounded-pv-widget bg-pv-surface shadow-pv-edge',
-              person === id && 'outline-2 -outline-offset-2 outline-pv-ink')}>
-            <div className={cx('flex flex-col gap-3 px-5 py-4', tint[id])}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-[23px] font-extrabold tracking-[-.035em]">{board.people[id]}</h3>
-                <span className="text-base font-semibold">{progress(jobs)}</span>
-              </div>
-              <span aria-hidden="true" className="flex h-1.5 w-full gap-1">
-                {jobs.map((job, i) => (
-                  <i key={job.id} className={cx('flex-1 rounded-full bg-current', i >= done && 'opacity-15')} />
-                ))}
-              </span>
-            </div>
-            <ScrollArea key={day} fade={false} bare className="min-h-0 flex-1 px-4">
-              {jobs.map(job => (
-                <div key={job.id} className="flex min-h-[92px] items-center border-b border-pv-ink/10">
-                  <TapToggle aria-label={'Klar · ' + job.what} isDisabled={!board.ready}
-                    className={cx(pressable, 'grid h-16 w-11 shrink-0 place-items-center rounded-pv-s')}
-                    isSelected={job.done} onChange={done => { board.update(job, {done}); }}>
-                    <span className={cx('grid size-7 place-items-center rounded-full',
-                      job.done ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2px_rgba(23,23,26,.32)]')}>
-                      {job.done ? <Glyph name="check" size={18} /> : null}
-                    </span>
-                  </TapToggle>
-                  <TapButton aria-label={'Åbn pligt · ' + job.what + ' · ' + board.people[id]}
-                    className={cx(pressable, 'flex min-h-[76px] min-w-0 flex-1 flex-col items-start justify-center',
-                      'gap-1 rounded-pv-s py-3 pl-1 text-left')} onPress={() => { onOpen(job); }}>
-                    <span className={cx('w-full text-[18px] leading-[22px] font-bold tracking-[-.025em] break-words',
-                      job.done && 'text-pv-ink-3 line-through')}>{job.what}</span>
-                    <span className="text-[15px] leading-5 font-medium text-pv-ink-3">
-                      {job.moved ? 'Overtaget · ' : ''}{when(job)}
-                    </span>
-                  </TapButton>
-                </div>
-              ))}
-              {!jobs.length ? <p className="py-6 text-base font-medium text-pv-ink-3">Ingen pligter</p> : null}
-            </ScrollArea>
-          </div>
-        );
-      })}
-    </div>
+    <ScrollArea key={day} fade={false} bare className="min-h-0 flex-1 px-4">
+      {jobs.map(job => (
+        <div key={job.id} className="flex min-h-[92px] items-center border-b border-pv-ink/10">
+          <TapToggle aria-label={'Klar · ' + job.what} isDisabled={!board.ready}
+            className={cx(pressable, 'grid h-16 w-11 shrink-0 place-items-center rounded-pv-s')}
+            isSelected={job.done} onChange={done => { board.update(job, {done}); }}>
+            <span className={cx('grid size-7 place-items-center rounded-full',
+              job.done ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2px_rgba(23,23,26,.32)]')}>
+              {job.done ? <Glyph name="check" size={18} /> : null}
+            </span>
+          </TapToggle>
+          <TapButton aria-label={'Åbn pligt · ' + job.what + ' · ' + (board.people[job.who] ?? '')}
+            className={cx(pressable, 'flex min-h-[76px] min-w-0 flex-1 flex-col items-start justify-center',
+              'gap-1 rounded-pv-s py-3 pl-1 text-left')} onPress={() => { onOpen(job); }}>
+            <span className={cx('w-full text-[18px] leading-[22px] font-bold tracking-[-.025em] break-words',
+              job.done && 'text-pv-ink-3 line-through')}>{job.what}</span>
+            <span className="text-[15px] leading-5 font-medium text-pv-ink-3">
+              {job.moved ? 'Overtaget · ' : ''}{when(job)}
+            </span>
+          </TapButton>
+        </div>
+      ))}
+      {!jobs.length ? <p className="py-6 text-base font-medium text-pv-ink-3">Ingen pligter</p> : null}
+    </ScrollArea>
   );
 }
 
@@ -294,7 +302,9 @@ function TaskSheet({board, day, person, draft, setDraft}: {
               </div>
               {job.moved && previous !== undefined && previous !== job.who ? (
                 <Button size={44} variant="sekundaer" isDisabled={!canWrite}
-                  onPress={() => { transfer(previous); }}>Fortryd flytning · Tilbage til {board.people[previous]}</Button>
+                  onPress={() => { transfer(previous); }}>
+                  Fortryd flytning · Tilbage til {board.people[previous]}
+                </Button>
               ) : null}
             </>
           )}
@@ -325,35 +335,29 @@ function TaskBoard({board}: {board: Board}) {
   const {mode, date, person} = useView();
   const day = date && dates.includes(date) ? dates.indexOf(date) : today;
   const list = week[day] ?? [];
-  const options = dates.map((date, i) => ({
-    id: date, label: i === today ? 'I dag' : dayName(i).slice(0, 3) + ' ' + dayNumber(date),
-  }));
   const problem = !connected ? 'Offline. Forbind til Home Assistant for at gemme ændringer.' : error;
   return (
     <section id="tasks-view" aria-label="Pligter" className="flex min-h-0 flex-1 flex-col gap-4">
-      <div id="tasks-rail" className="flex h-[52px] shrink-0 items-center justify-between gap-4">
-        {mode === 'day' ? (
-          <div className="min-w-0 flex-1">
-            <Segment aria-label="Vælg dag" options={options} value={dates[day] ?? null}
+      <div id="tasks-rail" className={cx(taskGrid, 'h-[52px] shrink-0 items-center')}>
+        <div className="min-w-0">
+          {mode === 'day' ? (
+            <Segment aria-label="Vælg dag" options={dayOptions(board)} value={dates[day] ?? null}
               onChange={value => { openDay(value); }} />
-          </div>
-        ) : (
-          <div className="flex flex-1 items-baseline gap-4">
-            <h2 className="text-[23px] font-extrabold tracking-[-.035em]">
-              {dateLabel(dates[0])} – {dateLabel(dates[6])}
-            </h2>
-            <span className="text-base font-medium text-pv-ink-3">{progress(week.flat())} klaret</span>
-          </div>
-        )}
+          ) : (
+            <SegmentLinks aria-label="Åbn dag" options={dayOptions(board)} onChange={value => { openDay(value); }} />
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-4">
-          <div className="w-[208px]" data-view-selector="tasks">
-            <Segment aria-label="Visning" value={mode} options={[{id: 'day', label: 'Dag'}, {id: 'week', label: 'Uge'}]}
-              onChange={next => { useView.setState({mode: next}); }} />
-          </div>
+          <ViewSelector<View['mode']> screen="tasks" value={mode}
+            options={[{id: 'day', label: 'Dag'}, {id: 'week', label: 'Uge'}]}
+            onChange={next => { useView.setState({mode: next, person: null}); }} />
           <Button variant="lys" size={44} icon="plus" aria-label="Ny pligt" isDisabled={!ready || !connected}
             onPress={() => { setDraft({page: 'add', job: null}); }} />
         </div>
-        <span role="status" className="sr-only">{dayName(day)} {dateLabel(dates[day])} · {progress(list)} klaret</span>
+        <span role="status" className="sr-only">
+          {mode === 'day' ? dayName(day) + ' ' + dateLabel(dates[day]) + ' · ' + progress(list) + ' klaret'
+            : progress(week.flat()) + ' klaret i denne uge'}
+        </span>
       </div>
       {problem ? (
         <div className="flex items-center justify-between gap-3">
@@ -366,8 +370,9 @@ function TaskBoard({board}: {board: Board}) {
         <p className="text-[18px] font-semibold text-pv-ink-3">
           {loading ? 'Henter pligter…' : 'Pligterne kan ikke vises lige nu.'}
         </p>
-      ) : mode === 'week' ? <Week board={board} day={day} /> : (
-        <Day board={board} day={day} person={person} onOpen={job => { setDraft({page: 'choose', job}); }} />
+      ) : (
+        <FamilyBoard board={board} day={day} person={person} mode={mode}
+          onOpen={job => { setDraft({page: 'choose', job}); }} />
       )}
       <TaskSheet board={board} day={day} person={person} draft={draft} setDraft={setDraft} />
     </section>
