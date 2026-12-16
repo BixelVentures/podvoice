@@ -21,6 +21,7 @@ export type ScreenId =
   | 'robot'
   | 'vehicle'
   | 'answers'
+  | 'tasks'
   | 'recipes'
   | 'recipe';
 

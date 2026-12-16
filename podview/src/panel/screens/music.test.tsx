@@ -64,7 +64,7 @@ async function openSheet(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openMusic(user: ReturnType<typeof userEvent.setup>) {
-  // The player's cover opens Musik; with nothing playing, so does Hjem's »Vælg musik«.
+  // The player's cover opens Musik.
   await user.click(screen.queryByRole('button', {name: /^Vis kø/}) ?? screen.getByRole('button', {name: /^Musik/}));
   return within(musicView());
 }
@@ -1188,7 +1188,7 @@ describe('G7: music entries and routes', () => {
     expect(ownMusic(state('playing', {media_title: 'P3', podconnect_source: 'radio'}))).toBe(false);
   });
 
-  it('a speaker paused elsewhere with no track is not »away«; »Vælg musik« on Hjem opens Find musik', async () => {
+  it('a speaker paused elsewhere with no track is not »away«; Musik on Hjem opens Find musik', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
@@ -1202,29 +1202,27 @@ describe('G7: music entries and routes', () => {
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     });
     expect(document.querySelector('[data-player-state="away"]')).toBeNull();
-    await user.click(screen.getByRole('button', {name: /^Musik, Vælg musik/}));
+    await user.click(screen.getByRole('button', {name: /^Musik, (Find musik|Playlister|Hør igen)/}));
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
   });
 
-  it('while own music is paused the Musik widget is today’s AI pick (once Find musik read it); it opens Find musik',
-    async () => {
+  it('while paused, Musik opens Find musik and shows playlists on return, keeping AI picks in Find musik', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'paused', {});
     });
-    // Nothing reads the AI picks at the page's start: until Find musik has, the widget reads »Vælg musik«.
-    expect(await screen.findByRole('button', {name: /^Musik, Vælg musik/})).toBeTruthy();
-    act(() => {
-      useNav.getState().push('find');
-    });
+    expect(called('music_picks')).toHaveLength(0);
+    await user.click(screen.getByRole('button', {name: /^Musik, (Find musik|Playlister|Hør igen)/}));
+    expect(await screen.findByText('Regnvejr og torsdag aften')).toBeTruthy();
     await waitFor(() => {
       expect(called('music_picks')).toHaveLength(1);
+      expect(called('music_playlists')).toHaveLength(1);
     });
     act(() => {
       useNav.getState().back();
     });
-    const widget = await screen.findByRole('button', {name: /^Musik, Regnvejr og torsdag aften/});
+    const widget = await screen.findByRole('button', {name: /^Musik, Playlister/});
     expect(widget.getAttribute('data-opens')).toBe('find');
     await user.click(widget);
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');

@@ -1,13 +1,7 @@
-// Hjem (the design canvas's »Main«): a 4×3 grid of K-Widgets in fixed slots beside the room player. Vejr L, Robot
-// M, Lys and Tesla S, then Musik, Radio, Opskrifter and Timer; a state never moves a widget, and a domain HA does not
-// have leaves its slot empty. Every widget's content is HA's own data (the weather entity, the vacuum, the room's
-// lights and player, the car, the recipe catalogue, the timer bridge); the room is chosen at the top of the player.
+// Hjem has four fixed columns beside the room player. A domain that HA does not offer keeps its slot empty.
+// The outer scroll area belongs to Shell. Widgets keep their full size even when the last row is below the fold.
 import type {ReactNode} from 'react';
-import {usePicks} from '../../lib/ha/find-music';
 import {roomFact} from '../../lib/ha/light-rooms';
-import {roomPlayer} from '../../lib/ha/media';
-import {ownMusic} from '../../lib/ha/podconnect';
-import {useCatalog, useEntities} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
 import {weatherOverviewDetail} from '../../screens/weather/view-model';
 import {Widget} from '../../ui';
@@ -15,9 +9,11 @@ import type {GlyphName, WidgetHour} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useLightRooms} from './Lights';
+import {MusicLarge} from './MusicLarge';
 import {HA_AWAY, useRadioNow} from './radio-now';
 import {RecipesTile} from './recipes-tile';
 import {RobotTile} from './robot-tile';
+import {TaskWidget} from './Tasks';
 import {useTimerWidget} from './Timers';
 import {VehicleTile} from './vehicle-tile';
 import {todayRange, useHaWeather} from './Weather';
@@ -93,45 +89,6 @@ function LightWidget() {
 
 const STATUS_PRIM = {taendt: 'Tændt', slukket: 'Slukket', ukendt: 'Status ukendt', tom: 'Ingen lamper i rummet'};
 
-// Musik (owner decision 25 Nov, G7 ruling): the widget is the way to Find musik in every state. The player beside it
-// already shows what plays, so while the room's own music is on (playing or paused) the widget shows today's AI
-// pick (the first »ai_moment« shelf, its title and cover); otherwise, or until the pick is read, it reads »Vælg
-// musik«. Both open Find musik.
-function MusicWidget({players}: {players: string[]}) {
-  const push = useNav(state => state.push);
-  // Own music: a track playing or paused here, not another Spotify login's and not the radio.
-  const own = ownMusic(roomPlayer(useEntities(players)));
-  const {weather} = useCatalog();
-  const picks = usePicks(own, weather[0] ?? null);
-  const pick = own ? picks.data?.shelves.find(shelf => shelf.id === 'ai_moment') ?? null : null;
-  const cover = pick?.items.find(item => item.artwork)?.artwork ?? null;
-  const open = () => {
-    push('find');
-  };
-  if (pick) {
-    return (
-      <Widget
-        id="home-music"
-        kind="musik"
-        state="forslag"
-        opens="find"
-        prim={pick.title}
-        // As its siblings (the owner, 6 Dec): the title in at most two lines, the context line always, with the AI tag.
-        primLines={2}
-        ctx="Dagens valg"
-        ctxAi
-        description="Dagens AI-valg"
-        {...(cover ? {cover} : {tile: 'disc' as const})}
-        onPress={open}
-      />
-    );
-  }
-  return (
-    <Widget id="home-music" kind="musik" state="ikketilg" opens="find" prim="Vælg musik" ctx="Dine playlister"
-      tile="disc" onPress={open} />
-  );
-}
-
 // Radio (K-Widget radio): what the radio does now (radio-now.ts): »Vælg station« with the stations, the station
 // starting or playing with its logo and where, or »Ikke tilgængelig«. Always the white entry surface.
 // »P1 P3 P4 P6 P8«: every station's mark (owner 2 Dec: P8 must be there), spaced, no dots, so a wrapped line never
@@ -201,16 +158,16 @@ export function HomeScreen() {
   return (
     <section id="home-view" className="flex min-h-0 flex-1 flex-col" aria-labelledby="now-title">
       <h1 id="now-title" className="sr-only">{room ? room.name : 'Hjem'}</h1>
-      <div className="grid h-full max-h-[692px] min-h-0 grid-cols-[repeat(4,172px)]
-        grid-rows-[repeat(3,minmax(0,220px))] gap-4">
-        <Slot area="col-span-2 row-span-2"><WeatherWidget /></Slot>
+      <div className="grid shrink-0 auto-rows-[220px] grid-flow-row-dense grid-cols-[repeat(4,172px)] gap-4">
+        <Slot area="col-span-2 row-span-2 touch-pan-y"><WeatherWidget /></Slot>
         <Slot area="col-span-2"><RobotTile /></Slot>
         <Slot><LightWidget /></Slot>
         <Slot><VehicleTile /></Slot>
-        <Slot><MusicWidget players={room?.players ?? []} /></Slot>
-        <Slot><RadioWidget /></Slot>
-        <Slot><RecipesTile /></Slot>
-        <Slot><TimerWidget /></Slot>
+        <Slot area="col-span-2 row-span-2 touch-pan-y"><MusicLarge /></Slot>
+        <Slot area="touch-pan-y"><TaskWidget /></Slot>
+        <Slot area="touch-pan-y"><RecipesTile /></Slot>
+        <Slot area="touch-pan-y"><TimerWidget /></Slot>
+        <Slot area="touch-pan-y"><RadioWidget /></Slot>
       </div>
     </section>
   );

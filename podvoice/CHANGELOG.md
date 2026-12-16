@@ -1,3 +1,7 @@
+## 2.1.133
+
+- PodView får nyt Hjem, musik i topbaren på detaljesider og fælles pligter med dag og uge. Panelet tjekker forbindelsen igen efter dvale. Integration 0.1.117.
+
 ## 2.1.132
 
 - Når PodConnect har bevaret et afbrudt nummer, kan du vælge Fortsæt fra den gemte position. Afspilleren viser musikikonet, mens et cover hentes, og prøver billedet igen, hvis du vender tilbage til nummeret. Integration 0.1.116.

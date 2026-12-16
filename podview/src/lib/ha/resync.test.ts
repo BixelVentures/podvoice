@@ -1,9 +1,83 @@
 // A wake fires visibilitychange and pageshow together: one resync (one round of reads), not two.
 import {describe, expect, it, vi} from 'vitest';
+import {createQueryClient} from '../query/client';
+import {createFakeHass} from './ha-fixture';
+import {callService, createHaTransport, haKeys, LINK_GRACE} from './transport';
 import {installResync, RESYNC_QUIET_MS} from './resync';
 import type {HaTransport} from './transport';
 
 describe('resync on wake', () => {
+  it('leaves a disconnected snapshot untouched until HA reconnects, then reads once', () => {
+    const client = createQueryClient();
+    const source = createHaTransport(client);
+    const fake = createFakeHass();
+    source.setHass(fake.hass);
+    fake.setConnected(false);
+    source.setHass(fake.hass);
+    const observed = vi.fn();
+    const unwatch = source.onEntity((entity, id) => {
+      if (id === 'light.kokken_o') observed(entity);
+    });
+    const stop = installResync(source);
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pageshow'));
+      expect(observed).not.toHaveBeenCalled();
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false, generation: 0});
+      expect(source.read('light.kokken_o')?.state).toBe('off');
+      fake.patch('light.kokken_o', 'on');
+      fake.setConnected(true);
+      source.setHass(fake.hass);
+      window.dispatchEvent(new Event('pageshow'));
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true, generation: 1});
+      expect(observed).toHaveBeenCalledTimes(1);
+      expect(source.read('light.kokken_o')?.state).toBe('on');
+      expect(fake.calls).toHaveLength(0);
+      expect(fake.ws).toHaveLength(0);
+    } finally {
+      stop();
+      unwatch();
+      client.clear();
+    }
+  });
+
+  it('sees a closed HA socket before the panel gets a new hass, then waits for the fresh handoff', async () => {
+    vi.useFakeTimers();
+    const oldGrace = LINK_GRACE.ms;
+    LINK_GRACE.ms = 2000;
+    const client = createQueryClient();
+    const source = createHaTransport(client);
+    const fake = createFakeHass();
+    const socket = {...fake.hass.connection, connected: true};
+    source.setHass({...fake.hass, connection: socket});
+    const stop = installResync(source);
+    try {
+      socket.connected = false; // The latest hass still says true.
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(source.current()?.connected).toBe(true);
+      expect(source.connected()).toBe(false);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true, generation: 0});
+      vi.advanceTimersByTime(2000);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false, generation: 0});
+      socket.connected = true;
+      window.dispatchEvent(new Event('pageshow'));
+      const call = {domain: 'light', service: 'turn_on', entityId: 'light.kokken_o'} as const;
+      expect(await callService(call, source)).toMatchObject({ok: false, outcome: 'not_sent'});
+      expect(source.read('light.kokken_o')?.state).toBe('off');
+      fake.patch('light.kokken_o', 'on');
+      source.setHass({...fake.hass, connection: socket});
+      expect(source.read('light.kokken_o')?.state).toBe('on');
+      expect(client.getQueryData(haKeys.link)).toEqual({connected: true, generation: 1, lostAt: null});
+      expect(fake.calls).toHaveLength(0);
+      expect(fake.ws).toHaveLength(0);
+    } finally {
+      stop();
+      client.clear();
+      LINK_GRACE.ms = oldGrace;
+      vi.useRealTimers();
+    }
+  });
+
   it('a wake (visibilitychange and pageshow) is one resync; a later wake is another', () => {
     let at = 1000;
     const resync = vi.fn();

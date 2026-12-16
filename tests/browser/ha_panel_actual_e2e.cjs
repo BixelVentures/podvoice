@@ -149,29 +149,41 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
 
  // 1. HA data and the safe area.
  await panel.getByRole('button',{name:/^Vis kø · Holocene af Bon Iver/}).waitFor();
- // Nothing reads the AI picks at the page's start (they come only when Find musik opens): Hjem's Musik reads »Vælg musik«.
- await panel.getByRole('button',{name:/^Musik, Vælg musik/}).waitFor();
+ // The full first three rows still meet the player. Row four lives below the fold in Hjem's own scroll area.
  await panel.getByRole('article',{name:'Køkkenalrum: Spiller'}).waitFor();
  const safeTop=await frame.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--pv-safe-top'));
- assert.equal(parseFloat(safeTop),24,'HA\'s safe-area inset reaches the stage');
- // The stage fits the frame with its insets (24 top, 20 bottom): the 24 px margins absorb them, so the canvas stays
- // 1:1 with the topbar's keys 24 from the top and Hjem's three full rows (104–796) unclipped.
- const fit=await frame.evaluate(()=>{
-  const grid=document.querySelector('#home-view > .grid');const ro=document.querySelector('nav[aria-label="Visning"] button');
-  const cells=[...grid.children].map(cell=>cell.getBoundingClientRect());
-  const player=document.querySelector('aside[aria-label="Rummets musik"] article').getBoundingClientRect();
-  return {top:ro.getBoundingClientRect().top,gridTop:grid.getBoundingClientRect().top,playerTop:player.top,
-   playerBottom:player.bottom,
-   bottom:Math.max(...cells.map(r=>r.bottom)),clipped:[...grid.children].filter(cell=>{const child=cell.firstElementChild;
-    return child&&child.getBoundingClientRect().height>cell.getBoundingClientRect().height+0.5;}).length,
-   rows:grid.getBoundingClientRect().height,height:window.innerHeight};
+ assert.equal(parseFloat(safeTop),24,'HA safe-area inset reaches the stage');
+ const homeGeometry=()=>frame.evaluate(()=>{
+  const rect=node=>{
+   const {x,y,width,height}=node.getBoundingClientRect();
+   return [x,y,width,height].map(Math.round);
+  };
+  const scroller=document.querySelector('[data-screen="home"]');
+  return {
+   top:rect(document.querySelector('nav[aria-label="Visning"] button'))[1],
+   player:rect(document.querySelector('aside[aria-label="Rummets musik"] article')),
+   tiles:Object.fromEntries([...scroller.querySelectorAll('#home-view [id^="home-"]')].map(tile=>[tile.id,rect(tile)])),
+   offset:scroller.scrollTop,
+  };
  });
- assert.deepEqual([Math.round(fit.top),Math.round(fit.gridTop),Math.round(fit.bottom),fit.clipped,Math.round(fit.rows)],
-  [24,104,796,0,692],`the stage fits with the safe areas, Hjem unclipped: ${JSON.stringify(fit)}`);
- // The grid and the player share their top and bottom lines, and the margin under them equals the one above the
- // topbar's keys (owner, 27 Nov).
- assert.deepEqual([Math.round(fit.playerTop),Math.round(fit.playerBottom),Math.round(fit.top)],
-  [104,796,Math.round(820-fit.bottom)],`the grid's bottom is the player's, margins equal: ${JSON.stringify(fit)}`);
+ const fit=await homeGeometry();
+ assert.deepEqual(fit.tiles,{
+  'home-weather':[24,104,360,456],'home-robot':[400,104,360,220],
+  'home-lights':[400,340,172,220],'home-vehicle':[588,340,172,220],
+  'home-music':[24,576,360,456],'home-tasks':[400,576,172,220],'home-recipes':[588,576,172,220],
+  'home-timers':[400,812,172,220],'home-radio':[588,812,172,220],
+ },'Hjem has four fixed rows with a large music tile and no extra Svar tile');
+ assert.deepEqual([fit.top,fit.player,fit.offset],[24,[784,104,372,692],0],'safe area and player stay aligned');
+ // Hjem uses the household library. AI picks are deferred until the family opens Find musik.
+ await panel.getByRole('button',{name:/^Musik, Playlister/}).waitFor({timeout:3000});
+ await panel.locator('#home-music').getByText('Fredagsbar',{exact:true}).waitFor({timeout:3000});
+ assert.equal(await page.evaluate(()=>window.fakeHass.calls.some(c=>c.service==='music_picks')),false);
+ await panel.locator('#home-timers').scrollIntoViewIfNeeded();
+ const lower=await homeGeometry();
+ assert.deepEqual([lower.top,lower.player],[fit.top,fit.player],'only the left column scrolls');
+ assert.deepEqual([lower.offset,lower.tiles['home-timers'][1],lower.tiles['home-radio'][1]],[236,576,576]);
+ await panel.locator('[data-screen="home"]').evaluate(node=>{node.scrollTop=0;});
+ assert.deepEqual((await homeGeometry()).tiles,fit.tiles,'all tiles return to their original places');
  const css=await frame.evaluate(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('/0123456789ab/podview-panel.css')));
  assert(css,'the stylesheet is linked with the module\'s version');
 
@@ -251,22 +263,71 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const aside=panel.getByRole('complementary',{name:'Rummets musik'});
  // The wish is measured in the page, from the finger's release to the key's new name (state, not the test
  // runner's round trip to a remote browser).
- const keyLatency=async(from,to)=>{
-  const pending=frame.evaluate(([from,to])=>new Promise(resolve=>{
-   const aside=document.querySelector('aside[aria-label="Rummets musik"]');
+ const keyLatency=async(from,to,player=aside)=>{
+  const pending=player.evaluate((box,to)=>new Promise(resolve=>{
    let up=null;addEventListener('pointerup',()=>{up=performance.now();},{capture:true,once:true});
    // A tap the row never shows fails here, not at the job's timeout.
    setTimeout(()=>{resolve(Infinity);},5000);
-   new MutationObserver((_,observer)=>{if(aside.querySelector(`button[aria-label="${to}"]`)){observer.disconnect();
-    resolve(performance.now()-(up??performance.now()));}}).observe(aside,{subtree:true,attributes:true,childList:true});
-  }),[from,to]);
-  await aside.getByRole('button',{name:from}).tap();
+   new MutationObserver((_,observer)=>{if(box.querySelector(`button[aria-label="${to}"]`)){observer.disconnect();
+    resolve(performance.now()-(up??performance.now()));}}).observe(box,{subtree:true,attributes:true,childList:true});
+  }),to);
+  await player.getByRole('button',{name:from,exact:true}).tap();
   const ms=await pending;
   assert(ms<100,`${to} shown ${ms} ms after the release`);
  };
  await keyLatency('Pause','Afspil');
  await keyLatency('Afspil','Pause');
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player').length===2);
+
+ // Pligter: the same room, same session, same two explicit taps while the board is open.
+ const mini=panel.locator('[data-topbar="right"] #mini-player');
+ const checkMini=async where=>{
+  await mini.waitFor({timeout:1500});
+  assert.deepEqual(await mini.evaluate(node=>{
+   const box=node.getBoundingClientRect(),svar=document.querySelector('#open-history').getBoundingClientRect();
+   return [box.height,svar.height,box.top-svar.top];
+  }),[48,48,0],where+' has one compact player aligned with Svar');
+  assert.equal(await aside.count(),0,where+' never exposes both players');
+ };
+ assert.equal(await mini.count(),0,'Hjem keeps its large player');
+ const chores=panel.locator('#home-tasks');
+ await chores.getByText('5 tilbage',{exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-radio').scrollIntoViewIfNeeded();
+ await transition('Pligter (cold)',chores,false,{hold:true});
+ await checkMini('Pligter');
+ await mini.getByRole('button',{name:/^Åbn afspiller · Holocene/}).waitFor();
+ const playerCalls=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player')
+  .map(c=>[c.service,c.entityId]));
+ const sentBefore=(await playerCalls()).length;
+ for(const [from,to,state] of [['Pause','Afspil','paused'],['Afspil','Pause','playing']]){
+  await keyLatency(from,to,mini);
+  await page.waitForFunction(s=>window.fakeHass.hass.states['media_player.kokkenalrum'].state===s,state,{timeout:2000});
+ }
+ const day=panel.locator('#tasks-day');
+ assert.deepEqual(await day.locator('[data-person]').evaluateAll(nodes=>nodes.map(n=>n.dataset.person)),
+  ['Ida','Emil','Oscar','Alma'],'family order on the shared wall');
+ const completed=day.getByRole('button',{name:'Klar · Dæk bord'});
+ await completed.tap();
+ await day.locator('[aria-label="Klar · Dæk bord"][aria-pressed="true"]').waitFor({timeout:1500});
+ await panel.getByText('Uge',{exact:true}).tap();
+ await panel.locator('#tasks-week [aria-label^="Oscar · Lørdag"]').tap();
+ await day.locator('[data-person="Oscar"][data-selected="true"]').waitFor({timeout:1500});
+ await panel.getByRole('button',{name:'Ny pligt'}).tap();
+ const sheet=panel.getByRole('dialog');
+ await sheet.getByLabel('Opgave').fill('Pak sportstaske');
+ await sheet.getByRole('button',{name:'Tilføj pligt'}).tap();
+ await day.getByRole('button',{name:'Åbn pligt · Pak sportstaske · Oscar'}).waitFor({timeout:2000});
+ assert.deepEqual(await page.evaluate(()=>window.fakeHass.ws.filter(m=>m.type==='podvoice/tasks_change')
+  .map(m=>m.op)),['update','add'],'a tap issues one write, even as HA pushes the board');
+ await panel.getByRole('button',{name:'Tilbage'}).tap();
+ await chores.getByText('4 tilbage',{exact:true}).waitFor({timeout:1500});
+ await aside.getByRole('button',{name:'Pause'}).waitFor({timeout:1500});
+ assert.deepEqual((await playerCalls()).slice(sentBefore),[
+  ['media_pause','media_player.kokkenalrum'],['media_play','media_player.kokkenalrum'],
+ ],'the two explicit taps are the only changes to the room');
+ assert.equal((await homeGeometry()).offset,lower.offset,'Hjem remembers the scrolled row');
+ assert.equal(await mini.count(),0,'Hjem has one player again');
+ await panel.locator('[data-screen="home"]').evaluate(node=>{node.scrollTop=0;});
 
  // The other screens: the first visit is a cold mount, the next one finds the screen warm (the previous screen).
  for(const [name,tile] of [['Musik',/^Vis kø/],['Vejr',/^Vejr, Let skyet/],['Timer',/^Timer/]]){
@@ -479,6 +540,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.ok(readsBefore>=1,'the catalogue is read when the page starts');
  await transition('Opskrifter (cold)',panel.locator('#home-recipes'),false,{hold:true});
  const recipes=panel.locator('#recipes-view');
+ await checkMini('Opskrifter');
  assert.equal(await recipes.getByRole('list',{name:'Alle opskrifter'}).getByRole('button').count(),8,
   'the catalogue in the first frame');
  // Udforsk: the view key stays anchored at the right; »Katalog« slides in to its left, never moving it.
@@ -499,6 +561,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   'the recipe cards sit in a ScrollArea');
  await transition('Opskrift (cold)',recipes.getByRole('button',{name:/^Burgerboller/}),false,{hold:true});
  const recipe=panel.locator('#recipe-view');
+ await checkMini('Opskrift');
  await recipe.getByRole('button',{name:'Start opskrift'}).tap();
  await recipe.getByText('Trin 1 af 5',{exact:true}).waitFor({timeout:300});
  // A step is marked done by a tap on its circle (A-Opskrift).
@@ -537,6 +600,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:'Se tidligere svar'}).tap();
  const svar=panel.locator('#answers-view');
  await svar.getByRole('button',{name:/En rolig morgen/}).tap();
+ await checkMini('Svar');
  await page.evaluate(()=>{window.addonAnswers.live=true;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  const newer=svar.getByRole('button',{name:'Vis nyeste svar · 1 nyt svar'});
  await newer.waitFor({timeout:300});
@@ -806,11 +870,13 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.goto(base+'/ha_panel/host.html?connected=0&area=stue',{waitUntil:'load'});
  const cold=page.frameLocator('iframe');
  await cold.getByRole('heading',{level:1,name:'Stue'}).waitFor();
- // G7 #1: offline never adds a row; the Svar key says it, and the grid keeps its place (the bottom row is whole).
+ // G7 #1: offline never adds a row. The last row remains reachable with the same scroll distance.
  await cold.getByText('Forbinder til Home Assistant …').waitFor();
  assert.equal(await cold.getByText(/Sidst kendt/).count(),0,'never »Sidst kendt«');
- assert(await cold.locator('#home-timers').evaluate(node=>node.getBoundingClientRect().bottom
-  <=node.closest('main').getBoundingClientRect().bottom),'the bottom row is not clipped offline');
+ await cold.locator('#home-timers').scrollIntoViewIfNeeded();
+ assert.deepEqual(await cold.locator('#home-timers').evaluate(node=>[
+  node.closest('[data-screen]').scrollTop,Math.round(node.getBoundingClientRect().bottom),
+ ]),[236,796],'the whole bottom row is reachable offline');
  assert.equal(await cold.locator('[data-svar-state]').getAttribute('data-svar-state'),'offline',
   'the Svar key says »Forbinder til Home Assistant …« without the link (G7 #5)');
  await cold.getByRole('button',{name:/^Lys/}).tap();

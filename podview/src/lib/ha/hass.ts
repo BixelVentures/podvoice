@@ -40,6 +40,8 @@ export interface HassServiceTarget {
 
 // home-assistant-js-websocket's message subscription (forecasts, the timer bridge).
 export interface HassConnection {
+  // The HA websocket's live getter. The last panel properties can still say connected while the app is waking.
+  readonly connected?: boolean;
   subscribeMessage?: (
     callback: (message: unknown) => void,
     message: Record<string, unknown>,

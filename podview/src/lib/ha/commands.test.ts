@@ -143,6 +143,20 @@ describe('HA command lifecycle', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it('does not treat a cached entity at wake as fresh evidence for an unknown command', async () => {
+    const {fake, store, transport} = setup();
+    fake.mode = 'silent';
+    const id = 'light.kokken_o';
+    lightCommands(store).power(id, true);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().wishes[powerKey(id)]?.phase).toBe('unknown');
+    transport.resync();
+    expect(store.store.getState().wishes[powerKey(id)]?.phase).toBe('unknown');
+    fake.patch(id, 'on');
+    expect(store.store.getState().wishes[powerKey(id)]).toBeUndefined();
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('shows HA refusal as rejected and lets the next tap through', async () => {
     const {fake, store} = setup();
     fake.mode = 'refuse';
