@@ -260,3 +260,87 @@ async def test_invalid_family_content_gives_no_card_at_all(family, content, capl
     messages = [r.getMessage() for r in caplog.records if "podview card" in r.getMessage()]
     assert any("stage=invalid path=answer_summarizer" in m for m in messages)
     assert not any("stage=publish" in m for m in messages)
+
+
+def test_interactive_explanations_round_trip_from_server_to_panel_and_archive():
+    """Neither the question nor its language selects a renderer. Both ends validate the data."""
+    import json
+    import subprocess
+    from pathlib import Path
+
+    from gatekeeper.podview_receipts import validated_archive_display
+
+    variants = [
+        {"kind": "orbit", "gravity": False},
+        {"kind": "clock", "hour": 0, "minute": 59},
+        {
+            "kind": "quantity",
+            "portions": 4,
+            "items": [{"label": "Papir", "amount": 1.5, "unit": "ark"}],
+        },
+        {"kind": "breakdown", "unit": "km", "total": 42, "part": 21, "label": "Cykel"},
+        {
+            "kind": "bars",
+            "unit": "m",
+            "items": [{"label": "Bro A", "value": 20}, {"label": "Bro B", "value": 75}],
+        },
+    ]
+    rows = []
+    for i, variant in enumerate(variants):
+        card = presentation()
+        card["content"]["interaction"] = variant
+        receipt = f"{i:032x}"
+        row = dict(
+            receiptId=receipt,
+            family="concise",
+            title="Vis mig det",
+            observedAt=100,
+            content=explanation_content(card, receipt),
+            provenance={"kind": "ai_explanation"},
+        )
+        assert validated_archive_display(row) == row
+        rows.append(row)
+    bad = [
+        {"kind": "orbit", "gravity": 1},
+        {"kind": "clock", "hour": 24, "minute": 0},
+        {"kind": "clock", "hour": True, "minute": 2},
+        {"kind": "clock", "hour": 11, "minute": 30, "onClick": "start"},
+        {"kind": "quantity", "portions": 0, "items": variants[2]["items"]},
+        {"kind": "quantity", "portions": 1, "items": variants[2]["items"] * 2},
+        {"kind": "bars", "unit": "m", "items": [{"label": "A", "value": 0}]},
+        {**variants[3], "part": 43},
+        {**variants[3], "label": "<img src=x>"},
+        {**variants[3], "label": "https://example.com"},
+        {**variants[3], "label": "  "},
+        {**variants[3], "part": -1},
+        {"kind": "html", "body": "Hello"},
+    ]
+    for spec in bad:
+        card["content"]["interaction"] = spec
+        with pytest.raises(ValueError):
+            explanation_content(card, receipt)
+        invalid = {**row, "content": {**row["content"], "interaction": spec}}
+        assert validated_archive_display(invalid) is None
+    path = Path(__file__).parents[2] / "podview/src/lib/answers/owner.ts"
+    script = f"""import {{historicalAnswers}} from {json.dumps(path.as_uri())};
+import assert from 'node:assert/strict';
+let input='';for await (const chunk of process.stdin) input+=chunk;
+const {{rows, bad}}=JSON.parse(input);
+const ids=rows.map(r=>r.receiptId);
+const snapshot={{bootId:'boot',roomId:'room',capabilities:{{answerRead:true}},answerHistoryReceiptIds:ids,
+  answerHistoryRevision:1,answerHistoryRemovalRevision:0}};
+const history={{bootId:'boot',roomId:'room',schema:'podview.answer-history.v1',items:rows,receiptIds:ids,
+  revision:1,removalRevision:0}};
+const result=historicalAnswers(history,snapshot);
+assert.deepEqual(result.items.map(r=>r.content),rows.map(r=>r.content));
+for (const spec of bad) {{
+  rows[0].content.interaction=spec;
+  assert.throws(()=>historicalAnswers(history,snapshot));
+}}"""
+    subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        input=json.dumps({"rows": rows, "bad": bad}),
+        text=True,
+        timeout=10,
+        check=True,
+    )

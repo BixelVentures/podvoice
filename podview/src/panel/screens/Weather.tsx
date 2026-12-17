@@ -1,9 +1,10 @@
 // Vejr on HA: the weather entity (the integration's option, else the first HA has) and its pushed forecasts, drawn
 // by WeatherDetail (composed of the kit's A-Vejr pieces) through the observation and view model in screens/weather.
-import {useEffect} from 'react';
+import {useEffect, useMemo} from 'react';
 import {create, useStore} from 'zustand';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {UNAVAILABLE} from '../../lib/ha/hass';
+import {formatDate} from '../../lib/format/date-format';
 import {touchClock, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {ADVICE_WAIT_MS, useForecast, useWeatherAdvice, useWeatherPlace, weatherDto} from '../../lib/ha/weather';
 import type {WeatherAdviceRead} from '../../lib/ha/weather';
@@ -14,7 +15,7 @@ import {liveWeatherModel, weatherOverviewDetail} from '../../screens/weather/vie
 import {WeatherDetail} from '../../screens/weather/WeatherDetail';
 import {currentScreen, useNav} from '../nav';
 
-const dayKey = (at: number) => new Date(at).toLocaleDateString('da-DK', {timeZone: 'Europe/Copenhagen'});
+const dayKey = (at: number) => Number.isFinite(at) ? formatDate(at, {timeZone: 'Europe/Copenhagen'}) : '';
 
 // The day's high and low (»Højst 17° · lavest 9°«): HA's daily forecast for today, else today's hours in its hourly
 // forecast with the temperature now; only when neither is known, the overview's own words.
@@ -67,18 +68,22 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
   }, [entity, daily.dataUpdatedAt, hourly.dataUpdatedAt]);
   const now = useNow();
   const place = useWeatherPlace(!!entityId);
-  const dto = weatherDto(entity, daily.data, hourly.data, now, place.data ?? '', link.connected && !failed);
-  let observation = null;
-  try {
-    observation = dto ? weatherObservation(dto) : null;
-  } catch {
-    observation = null;
-  }
-  const model = liveWeatherModel(observation, {
-    connected: link.connected,
-    readStatus: failed ? 'error' : null,
-    now,
-  });
+  // Opening the page changes the advice subscription several times. Only rebuild the
+  // hourly/daily forecast when its own input changes, never for a navigation commit.
+  const model = useMemo(() => {
+    const dto = weatherDto(entity, daily.data, hourly.data, now, place.data ?? '', link.connected && !failed);
+    let observation = null;
+    try {
+      observation = dto ? weatherObservation(dto) : null;
+    } catch {
+      observation = null;
+    }
+    return liveWeatherModel(observation, {
+      connected: link.connected,
+      readStatus: failed ? 'error' : null,
+      now,
+    });
+  }, [entity, daily.data, hourly.data, now, place.data, link.connected, failed]);
   useRefreshAt(model.refreshAt ?? null);
   if (!entityId) {
     return {

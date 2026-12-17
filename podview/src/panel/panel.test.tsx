@@ -188,7 +188,7 @@ describe('PodView HA panel', () => {
 
   it('keeps the current screen during start and follows engine phases without reopening Svar', () => {
     const {container} = mount();
-    for (const [phase, label] of [['starting', 'Starter …'], ['listening', 'Jeg lytter'],
+    for (const [phase, label] of [['starting', 'Starter …'], ['listening', 'Tal nu'],
       ['thinking', 'Jeg tænker'], ['speaking', 'Jeg svarer'], ['followup', 'Jeg lytter igen']] as const) {
       act(() => { useWallTalk.setState({phase, failure: null}); });
       expect(currentScreen(useNav.getState())).toBe('home');
@@ -210,7 +210,12 @@ describe('PodView HA panel', () => {
       mount();
       await user.click(screen.getByRole('button', {name: 'Tal med Chad'}));
       expect(await screen.findByText(failure)).toBeTruthy();
-      expect(screen.queryByText('Jeg lytter')).toBeNull();
+      if (!secure) {
+        expect(screen.getByText(/Åbn Home Assistant via HTTPS/)).toBeTruthy();
+        await user.click(screen.getByRole('button', {name: 'Luk beskeden'}));
+        expect(useWallTalk.getState().phase).toBe('idle');
+      }
+      expect(screen.queryByText('Tal nu')).toBeNull();
       expect(currentScreen(useNav.getState())).toBe('home');
       act(() => { resetWallTalk(); });
       await user.click(screen.getByRole('button', {name: /^Se tidligere svar/}));

@@ -8,7 +8,7 @@ import type {AnimationPlaybackControls} from 'motion/react';
 import {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from 'react';
 import type {PointerEvent as ReactPointerEvent, ReactNode, Ref} from 'react';
 import {flushSync} from 'react-dom';
-import {TRANSITION} from '../lib/motion/tokens';
+import {SPRING, TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {pageStep} from './rest-gesture';
 import {Glyph} from './glyphs';
@@ -338,6 +338,21 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
   useLayoutEffect(() => {
     calls.current = {onDecoded, onGone, onFail};
   });
+  // A decoded landscape covers its whole backdrop. Only make its future stand-in if the
+  // photo actually comes into view, once the move has landed. Reading two neighbours'
+  // pixels back from the GPU during Ro's first frame blocks WebKit. Portraits need their
+  // side fill immediately, even while still neighbours.
+  const source = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!shown || !decoded || portrait || seenPhotos().has(layerKey)) return;
+    const timer = window.setTimeout(() => {
+      const element = source.current;
+      if (!element?.naturalWidth || element.naturalHeight > element.naturalWidth) return;
+      rememberPhoto(layerKey, element);
+      calls.current.onDecoded(layerKey, false, seenTone(layerKey));
+    }, SPRING.nav.duration * 1000);
+    return () => { window.clearTimeout(timer); };
+  }, [layerKey, shown, decoded, portrait]);
   const backdrop = useRef<HTMLCanvasElement | null>(null);
   const backdropRef = useCallback((canvas: HTMLCanvasElement | null) => {
     backdrop.current = canvas;
@@ -345,12 +360,13 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
   }, [layerKey]);
   const photoRef = useCallback((element: HTMLImageElement | null) => {
     if (!element) return;
+    source.current = element;
     let live = true;
     const done = () => {
       if (!live) return;
       // Seen before, its kept copy is already the backdrop: no drawing on the main thread while a finger may move.
       const canvas = backdrop.current;
-      if (canvas && !seenPhotos().has(layerKey)) {
+      if (canvas && element.naturalHeight > element.naturalWidth && !seenPhotos().has(layerKey)) {
         drawBackdrop(canvas, element);
         canvas.dataset.drawn = 'photo';
         remember(layerKey, canvas);
@@ -375,6 +391,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
     }
     return () => {
       live = false;
+      source.current = null;
       element.removeAttribute('src');
       calls.current.onGone(layerKey);
     };
@@ -573,9 +590,11 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const paint = useCallback(() => {
     const {current: shownNow, leaving: leavingNow, next: nextNow, previous: previousNow, reduced: still} =
       roles.current;
-    const width = widthOf();
+    // A centred photo and a dissolve need no geometry. Reading offsetWidth in
+    // this layout effect would force layout of the newly mounted Ro before paint.
     const dx = drag.current;
-    const p = Math.min(1, Math.abs(dx) / width);
+    const width = dx === 0 ? 0 : widthOf();
+    const p = width > 0 ? Math.min(1, Math.abs(dx) / width) : 0;
     const toward = dx < 0 ? nextNow : dx > 0 ? previousNow : null;
     const side = dx < 0 ? 1 : -1;
     for (const [layerKey, slide] of slides.current) {

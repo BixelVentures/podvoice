@@ -111,10 +111,14 @@ def instructions(variant):
         "afslutningsregel nedenfor gælder kun et positivt forstået skift efter en "
         "afsluttet udveksling.",
     )
+    direct_answer_rule = (
+        "bekræftede oplysninger, medmindre brugeren beder om en visuel forklaring eller\n"
+        "en afslutning allerede er delegeret."
+    )
     primary = replace_once(
         primary,
-        "bekræftede oplysninger, medmindre en afslutning allerede er delegeret.",
-        "bekræftede oplysninger, medmindre en afslutning allerede er delegeret. "
+        direct_answer_rule,
+        direct_answer_rule + " "
         "Baggrundstale og lytterreaktioner kræver ikke delegation, medmindre den "
         "positivt forståede implicitte afslutning nedenfor gælder.",
     )

@@ -105,6 +105,10 @@
   --color-pv-tesla-strong: #C3E0D3;
   --color-pv-tesla-ink: #2F6B55;
   --color-pv-scrim: rgba(27,29,28,.32);
+  /* A-Stemme. Mint is reserved for an open turn, never a request to connect. */
+  --color-pv-voice-open: #CDE8D8;
+  --color-pv-voice-ink: #17442F;
+  --color-pv-voice-warm: #FCEBDD;
   --color-pv-ai-tint: #E1E6EE;
   --color-pv-ai-ink: #26364A;
   /* The kit (design canvas »PodView Retninger«: Kit-Tokens, K-Widget, K-Btn, K-Notice, A-Topbar, A-Player). */

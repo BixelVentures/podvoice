@@ -8,6 +8,7 @@
 //
 // The room: a tap on a room chip wins for the session; else the room in the panel's URL (/podview/<area_id>, so each
 // wall tablet's kiosk URL fixes its room); else the integration's default area; else the main room (room.ts).
+import type {AnswerContext} from './wall-talk';
 import {create} from 'zustand';
 import type {FindItem} from '../lib/ha/find-music';
 
@@ -47,11 +48,15 @@ export interface Route {
   screen: ScreenId;
   // A full-width interruption (e.g. Svar) can open Kø itself. Resume the original Find page on Back.
   resumeFind?: FindPage[];
+  answer?: {id: string; presented: boolean; expanded?: string; context?: AnswerContext};
+
 }
 
 export interface NavState {
   stack: Route[];
   findPages: FindPage[];
+  openAnswer: (id: string | null, presented?: boolean, context?: AnswerContext) => void;
+  expandAnswer: (id: string | null) => void;
   openFind: (page: FindPage) => void;
   // 1 = forward (push), -1 = back.
   direction: 1 | -1;
@@ -84,6 +89,26 @@ const top = (stack: Route[]): ScreenId => stack.at(-1)?.screen ?? 'home';
 export const useNav = create<NavState>(set => ({
   stack: [HOME],
   findPages: [],
+  openAnswer: (id, presented = false, context) => {
+    set(state => {
+      const current = state.stack.at(-1);
+      if (current?.screen !== 'answers') return state;
+      const next = {...current};
+      if (id) next.answer = {id, presented, ...(context ? {context} : {})};
+      else delete next.answer;
+      return {stack: [...state.stack.slice(0, -1), next]};
+    });
+  },
+  expandAnswer: id => {
+    set(state => {
+      const current = state.stack.at(-1);
+      if (current?.screen !== 'answers' || !current.answer) return state;
+      const answer = {...current.answer};
+      if (id) answer.expanded = id;
+      else delete answer.expanded;
+      return {stack: [...state.stack.slice(0, -1), {...current, answer}]};
+    });
+  },
   openFind: page => {
     set(state => ({findPages: openPage(state.findPages, page)}));
   },
@@ -118,6 +143,15 @@ export const useNav = create<NavState>(set => ({
   back: () => {
     set(state => {
       const previous = top(state.stack);
+      const route = state.stack.at(-1);
+      if (route?.screen === 'answers' && route.answer && (route.answer.expanded || !route.answer.presented)) {
+        const next = {...route};
+        if (route.answer.expanded) {
+          next.answer = {...route.answer};
+          delete next.answer.expanded;
+        } else delete next.answer;
+        return {stack: [...state.stack.slice(0, -1), next]};
+      }
       if (previous === 'find' && state.findPages.length && !directQueue(state.findPages.at(-1))) {
         return {findPages: state.findPages.slice(0, -1)};
       }

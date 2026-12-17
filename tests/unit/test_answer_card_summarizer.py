@@ -11,10 +11,12 @@ import json
 
 import httpx
 import pytest
+from jsonschema import Draft202012Validator
 from unit.test_podview_presentation import context
 
 from gatekeeper.podview_enrichment import (
     MODEL,
+    PROVIDER_PAUSE_S,
     AnswerCardSummarizer,
     card_presentation,
     ungrounded_field,
@@ -32,6 +34,7 @@ SPOKEN = (
 )
 CARD = {
     "family": "sport-result",
+    "interaction": None,
     "title": "Real Madrid mod Girona",
     "summary": "Real Madrid vandt 2-1 hjemme",
     "match": {
@@ -428,3 +431,168 @@ async def test_luna_budget_lease_is_accounted_and_released():
             QUESTION, SPOKEN, [SOURCE]
         )
     assert len(leases) == 1 and leases[0] is not None
+
+
+def illustrated(interaction):
+    return card(
+        family="concise",
+        title="En forklaring",
+        summary="Sådan hænger det sammen",
+        match=None,
+        scorers=[],
+        interaction=interaction,
+    )
+
+
+BARS = {
+    "kind": "bars",
+    "items": [{"label": "A", "value": 20}, {"label": "B", "value": 13.5}],
+    "unit": "km",
+}
+QUANTITY = {
+    "kind": "quantity",
+    "portions": 4,
+    "items": [{"label": "Mel", "amount": 200, "unit": "g"}],
+}
+PART = {"kind": "breakdown", "total": 40, "part": 15, "unit": "kr.", "label": "Fragt"}
+CLOCK = {"kind": "clock", "hour": 8, "minute": 5}
+
+
+async def model_answer(interaction, spoken, sources):
+    def wire(request):
+        body = json.loads(request.content)
+        assert len(request.content) <= 6 * 4096
+        output = body["text"]["format"]
+        assert output["strict"] and not body["store"]
+        schema = output["schema"]
+        assert set(schema["required"]) == set(schema["properties"])
+        variants = schema["properties"]["interaction"]["anyOf"]
+        assert {v["properties"]["kind"]["enum"][0] for v in variants if "properties" in v} == {
+            "orbit",
+            "clock",
+            "quantity",
+            "breakdown",
+            "bars",
+        }
+        assert "unit" in body["input"][0]["content"]
+        return httpx.Response(200, json=luna_reply(illustrated(interaction)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        summarizer = AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        return await summarizer.summarize("Vis mig det", spoken, sources)
+
+
+@pytest.mark.parametrize(
+    "interaction, spoken, sources",
+    [
+        ({"kind": "orbit", "gravity": True}, "Tyngdekraften holder månen i sin bane.", []),
+        (CLOCK, "Mødet begynder 08.05.", []),
+        (QUANTITY, "Til 4 portioner skal du bruge 200 g mel.", []),
+        (PART, "Fragt er 15 kr. af 40 kr.", []),
+        (BARS, "A er længst.", ["A er 20 km, B er 13,5 km."]),
+        (BARS, "A er 20 km og B er 13,5 km.", ["å" * 4000] * 4),
+    ],
+)
+async def test_selected_interaction_is_strict_structured_output_with_grounded_data(
+    interaction, spoken, sources
+):
+    from gatekeeper.podview_enrichment import _CARD_SCHEMA
+
+    Draft202012Validator(_CARD_SCHEMA).validate(illustrated(interaction))
+    result = await model_answer(interaction, spoken, sources)
+    assert result["content"] == {"visualValue": "reference", "interaction": interaction}
+    assert ungrounded_field(result, spoken, sources) is None
+
+
+@pytest.mark.parametrize(
+    "interaction, spoken",
+    [
+        (CLOCK, "Mødet begynder kl. 05.08."),
+        (BARS, "A er 20 km og B er 13 km eller 5 km."),
+        (BARS, "A er 20 km og B er -13,5 km."),
+        (BARS, "A er 20 m og B er 13,5 m."),
+        (BARS, "A er 13,5 km og B er 20 km."),
+        (BARS, "A er 20 km og B er 13,5 m."),
+        (
+            {
+                "kind": "quantity",
+                "portions": 4,
+                "items": [
+                    {"label": "Mælk", "amount": 45, "unit": "ml"},
+                    {"label": "Smør", "amount": 150, "unit": "g"},
+                ],
+            },
+            "Til 4 portioner skal du bruge 150 ml mælk og 45 g smør.",
+        ),
+        (QUANTITY, "Til 4 portioner bruger du 200 g smør og 100 g mel."),
+        (QUANTITY, "Til 8 portioner bruger du 200 g mel."),
+        (QUANTITY, "Til 8 portioner bruger du 200 g mel og 4 g salt."),
+        (PART, "Fragt er 15 kr. af 400 kr."),
+        (PART, "Fragt er 15 kg af 40 kr."),
+        (PART, "Fragt er 20 kr. af 40 kr., gebyret er 15 kr."),
+        ({**PART, "part": 50}, "Fragt er 50 kr. af 40 kr."),
+        ({**CLOCK, "hour": 25}, "Klokken er 25.05."),
+        ({"kind": "orbit", "gravity": True, "extra": "Kør handling"}, "Et kredsløb."),
+        ({"kind": "bars", "unit": "km"}, "Kort og godt."),
+        (None, "Kort og godt."),
+    ],
+)
+async def test_missing_malformed_or_unsupported_visual_keeps_the_useful_text(interaction, spoken):
+    result = await model_answer(interaction, spoken, [])
+    assert result["content"] == {"visualValue": "reference"}
+    assert result["summary"] == "Sådan hænger det sammen"
+    assert ungrounded_field(result, spoken, []) is None
+
+
+def test_strict_schema_disallows_foreign_fields_and_non_concise_cards_keep_their_own_shape():
+    from gatekeeper.podview_enrichment import _CARD_SCHEMA
+
+    validator = Draft202012Validator(_CARD_SCHEMA)
+    validator.check_schema(_CARD_SCHEMA)
+    assert not validator.is_valid(illustrated({**CLOCK, "url": "x"}))
+    assert not validator.is_valid(illustrated({**PART, "total": 0}))
+    assert card_presentation(card(interaction=CLOCK)) == SPORT
+
+
+async def test_rate_limit_pauses_cards_but_next_question_recovers_without_replaying(monkeypatch):
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(monotonic=lambda: 10.0)
+    monkeypatch.setattr("gatekeeper.podview_enrichment.time", clock)
+    requests = []
+
+    def wire(request):
+        requests.append(json.loads(json.loads(request.content)["input"][1]["content"])["spørgsmål"])
+        if len(requests) == 1:
+            return httpx.Response(429)
+        return httpx.Response(200, json=luna_reply(CARD))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        model = AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        assert await model.summarize("Første", SPOKEN, []) is None
+        assert not model.available
+        assert await model.summarize("Under pausen", SPOKEN, []) is None
+        clock.monotonic = lambda: 10.0 + PROVIDER_PAUSE_S
+        assert model.available
+        assert await model.summarize(QUESTION, SPOKEN, [SOURCE]) == SPORT
+        assert requests == ["Første", QUESTION]
+
+
+async def test_selected_data_survives_real_room_publication_and_history():
+    from unit.test_podview_presentation import settle
+
+    def wire(request):
+        return httpx.Response(200, json=luna_reply(illustrated(BARS)))
+
+    owner, sink = object(), VisualReceiptOwner()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:
+        model = AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        sink.configure_card_summarizer(model)
+        assert sink.offer_completed_answer(
+            **context(owner, message="A er 20 km, B er 13,5 km.", question_context="Vis afstandene")
+        )
+        await settle(sink)
+    item = sink.snapshot("kitchen", owner)["items"][0]
+    assert item["allowedActions"] == []
+    assert item["content"]["interaction"] == BARS
+    assert sink._history["kitchen"]["items"][0]["display"]["content"]["interaction"] == BARS

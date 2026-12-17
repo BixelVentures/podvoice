@@ -5,6 +5,7 @@
 import {motion, useReducedMotion} from 'motion/react';
 import {memo} from 'react';
 import {useShown} from '../lib/motion/shown';
+import {roundedCellPath} from './cell-path';
 import {cx} from './tv';
 
 interface Square {
@@ -97,7 +98,7 @@ const Squares = memo(function Squares({dots, width, height, animate}: {
   return (
     <svg width={width} height={height} viewBox={`0 0 ${String(width)} ${String(height)}`} className="block"
       aria-hidden="true">
-      {dots.map(dot => {
+      {!animate ? <path d={dots.map(dotPath).join('')} /> : dots.map(dot => {
         const box = snap(dot.x, dot.y, dot.w);
         if (box.w <= 0 || box.h <= 0) return null;
         return (
@@ -124,10 +125,14 @@ export function CloudMaterial({className}: {className?: string}) {
 /** Robot's and Timer's arcs: 250×221 in the top right; `broken` leaves gaps (a robot fault). */
 export function ArcsMaterial({broken = false, animate, className}: {broken?: boolean; animate?: string;
   className?: string}) {
+  const shown = useShown();
+  const reduced = useReducedMotion();
   return (
     <div className={cx('pointer-events-none absolute top-0 right-0 h-[221px] w-[250px]',
       '[mask-image:linear-gradient(90deg,transparent_0,#000_110px)]', className)} aria-hidden="true">
-      <Squares dots={broken ? ARCS_BROKEN : ARCS} width={250} height={221} {...(animate ? {animate} : {})} />
+      {animate === 'animate-pv-inward' && !broken
+        ? <HeroBands bands={WIDGET_BANDS} width={250} height={221} running={shown && !reduced} />
+        : <Squares dots={broken ? ARCS_BROKEN : ARCS} width={250} height={221} {...(animate ? {animate} : {})} />}
     </div>
   );
 }
@@ -223,25 +228,36 @@ export const CarMaterial = memo(function CarMaterial({level, tone, className}: {
   level: number; tone: CarTone; className?: string;
 }) {
   const fill = Math.max(0, Math.min(1, level));
+  // The same snapped ellipses, grouped by ink. Only dots with their own animation delay
+  // need a separate DOM element and their own transform origin.
+  const groups = new Map<string, string[]>();
+  const moving = [];
+  for (const dot of CAR) {
+    const on = (dot.gx - 30) / 958 <= fill;
+    const warm = tone === 'climate' && dot.part === 'cabin';
+    const flow = tone === 'charging' && on && !warm && dot.part !== 'tire';
+    const color = dot.part === 'tire' ? 'fill-pv-ink' : warm ? 'fill-pv-timer-accent' : on ? CAR_FILL[tone]
+      : 'fill-pv-ink/10';
+    const {x, y, w, h} = snap(dot.x, dot.y, 4.4);
+    if (warm || flow) {
+      moving.push(
+        <ellipse key={`${String(x)}-${String(y)}`} cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2}
+          className={cx(color, DOT, warm ? 'animate-pv-warm' : 'animate-pv-flow', 'motion-reduce:animate-none')}
+          style={{animationDelay: `${String(Math.round(dot.gx * (warm ? 3 : 2)))}ms`}} />
+      );
+    } else {
+      const paths = groups.get(color) ?? [];
+      const arc = `a${String(w / 2)} ${String(h / 2)} 0 1 1 `;
+      paths.push(`M${String(x)} ${String(y + h / 2)}${arc}${String(w)} 0${arc}${String(-w)} 0z`);
+      groups.set(color, paths);
+    }
+  }
   return (
     <div className={cx('pointer-events-none absolute top-20 left-5 h-[52px] w-[151px] origin-top-left scale-[.88]',
       className)} aria-hidden="true">
       <svg width={151} height={52} viewBox="0 0 151 52" className="block overflow-visible">
-        {CAR.map(dot => {
-          const on = (dot.gx - 30) / 958 <= fill;
-          const warm = tone === 'climate' && dot.part === 'cabin';
-          const flow = tone === 'charging' && on && !warm && dot.part !== 'tire';
-          const color = dot.part === 'tire' ? 'fill-pv-ink' : warm ? 'fill-pv-timer-accent' : on ? CAR_FILL[tone]
-            : 'fill-pv-ink/10';
-          const animate = warm ? 'animate-pv-warm' : flow ? 'animate-pv-flow' : '';
-          const box = snap(dot.x, dot.y, 4.4);
-          return (
-            <ellipse key={`${String(dot.x)}-${String(dot.y)}`} cx={box.x + box.w / 2} cy={box.y + box.h / 2}
-              rx={box.w / 2} ry={box.h / 2}
-              className={cx(color, animate && cx(DOT, animate, 'motion-reduce:animate-none'))}
-              style={animate ? {animationDelay: `${String(Math.round(dot.gx * (warm ? 3 : 2)))}ms`} : undefined} />
-          );
-        })}
+        {[...groups].map(([color, paths]) => <path key={color} className={color} d={paths.join('')} />)}
+        {moving}
       </svg>
     </div>
   );
@@ -272,13 +288,7 @@ const HERO_ARCS = new Map<string, Square[]>();
 // height), so a path of them paints the same pixels as the rects.
 function dotPath(dot: Square) {
   const {x, y, w, h} = snap(dot.x, dot.y, dot.w);
-  if (w <= 0 || h <= 0) return '';
-  const rx = Math.min(1, w / 2);
-  const ry = Math.min(rx, h / 2);
-  const n = (value: number) => String(Math.round(value * 1000) / 1000);
-  return `M${n(x + rx)} ${n(y)}h${n(w - 2 * rx)}a${n(rx)} ${n(ry)} 0 0 1 ${n(rx)} ${n(ry)}v${n(h - 2 * ry)}` +
-    `a${n(rx)} ${n(ry)} 0 0 1 ${n(-rx)} ${n(ry)}h${n(-(w - 2 * rx))}a${n(rx)} ${n(ry)} 0 0 1 ${n(-rx)} ${n(-ry)}` +
-    `v${n(-(h - 2 * ry))}a${n(rx)} ${n(ry)} 0 0 1 ${n(rx)} ${n(-ry)}z`;
+  return roundedCellPath(x, y, w, h, 1);
 }
 
 // The hero's ~600 cells as a few paths: the cells grouped by where they are in the inward wave (BANDS steps of its
@@ -301,16 +311,22 @@ function heroBands(dots: Square[]): Band[] {
     .map(([band, paths]) => ({d: paths.join(''), delay: -((band + 0.5) / BANDS) * WAVE_S}));
 }
 
-const HeroBands = memo(function HeroBands({bands, height, running}: {
-  bands: Band[]; height: number; running: boolean;
+// Use the same wave on the tile. Cloning one running animation per dot on opening
+// otherwise blocks WebKit while it synchronises the original and the moving copy.
+const WIDGET_BANDS = heroBands(ARCS);
+const HeroBands = memo(function HeroBands({bands, width = 420, height, running}: {
+  bands: Band[]; width?: number; height: number; running: boolean;
 }) {
   return (
-    <svg width={420} height={height} viewBox={`0 0 420 ${String(height)}`} className="block" aria-hidden="true">
-      {bands.map(band => running ? (
-        <motion.path key={band.delay} d={band.d} initial={{opacity: 0.3}} animate={{opacity: [0.3, 1, 0.3]}}
-          transition={{duration: WAVE_S, ease: 'easeInOut', repeat: Infinity,
-            delay: ((band.delay % WAVE_S) + WAVE_S) % WAVE_S}} />
-      ) : <path key={band.delay} d={band.d} />)}
+    <svg width={width} height={height} viewBox={`0 0 ${String(width)} ${String(height)}`}
+      className="block" aria-hidden="true" data-breathing={running}>
+      {/* Preserve the prewarmed geometry when a hidden, running robot slides into view. */}
+      {bands.map(band => (
+        <motion.path key={band.delay} d={band.d} initial={{opacity: running ? 0.3 : 1}}
+          animate={{opacity: running ? [0.3, 1, 0.3] : 1}}
+          transition={running ? {duration: WAVE_S, ease: 'easeInOut', repeat: Infinity,
+            delay: ((band.delay % WAVE_S) + WAVE_S) % WAVE_S} : {duration: 0}} />
+      ))}
     </svg>
   );
 });

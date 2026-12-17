@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .history import History
 
 from .podview_enrichment import AnswerCardSummarizer, VisualSelector
+from .podview_presentation import validate_interaction
 from .podview_weather import MAX_CURRENT_AGE_S, MAX_RETRIEVAL_AGE_S, weather_projection
 
 _LOG = logging.getLogger("podvoice.podview")
@@ -76,6 +77,11 @@ def validated_archive_display(value: object) -> dict | None:
         if family not in additions or type(content) is not dict:
             return None
         expected = {"summary", "sources"} | additions[family]
+        if family == "concise" and "interaction" in content:
+            if value["provenance"]["kind"] != "ai_explanation":
+                return None
+            validate_interaction(content["interaction"])
+            expected.add("interaction")
         if family == "simple-diagram" and "illustration" in content:
             expected.add("illustration")
         if set(content) != expected or not text(content["summary"], 600):
@@ -587,7 +593,9 @@ class VisualReceiptOwner:
             else "not_saved"
         )
 
-    def _save_history_display(self, room: str, key: tuple, display: dict) -> None:
+    def _save_history_display(
+        self, room: str, key: tuple, display: dict, thread: str | None
+    ) -> None:
         storage = self._durable_history
         if storage is None:
             return
@@ -597,7 +605,7 @@ class VisualReceiptOwner:
             self._durable_failed = not self._resave_history(storage)
         else:
             self._durable_failed = not storage.save_visual_snapshot(
-                room, key[1], key[2], display, turn=key[3]
+                room, key[1], key[2], display, turn=key[3], thread=thread
             )
         if self._durable_failed:
             # Room id only: never the answer. The next answer tries again.
@@ -616,7 +624,12 @@ class VisualReceiptOwner:
             for row in reversed(state["items"]):
                 _owner, session, epoch = row["binding"]
                 if not storage.save_visual_snapshot(
-                    room, session, epoch, row["display"], turn=row.get("turn")
+                    room,
+                    session,
+                    epoch,
+                    row["display"],
+                    turn=row.get("turn"),
+                    thread=row.get("thread"),
                 ):
                     return False
         return True
@@ -649,6 +662,7 @@ class VisualReceiptOwner:
                     else (None, row["session"], row["epoch"]),
                     "display": row["display"],
                     "turn": row.get("turn"),
+                    "thread": row.get("thread"),
                 }
                 for row in rows
             ]
@@ -689,6 +703,7 @@ class VisualReceiptOwner:
                             "binding": (None, row["session"], row["epoch"]),
                             "display": row["display"],
                             "turn": row.get("turn"),
+                            "thread": row.get("thread"),
                         }
                         for row in rows
                     ],
@@ -763,16 +778,70 @@ class VisualReceiptOwner:
             prior["revision"] += 1
             # A card updated by a later search for the same question keeps the turn it was saved
             # under. Saving it under the new turn was refused and stopped all saving (30 Nov).
-            self._save_history_display(room_id, (*key[:3], existing.get("turn")), display)
+            self._save_history_display(
+                room_id, (*key[:3], existing.get("turn")), display, existing.get("thread")
+            )
             self._notify(room_id)
             return
-        prior["items"].insert(0, {"binding": key[:3], "display": display, "turn": key[3]})
+        thread = state.get("thread")
+        prior["items"].insert(
+            0, {"binding": key[:3], "display": display, "turn": key[3], "thread": thread}
+        )
         if len(prior["items"]) > 20:
             prior["removalRevision"] += 1
         del prior["items"][20:]
         prior["revision"] += 1
-        self._save_history_display(room_id, key, display)
+        self._save_history_display(room_id, key, display, thread)
         self._notify(room_id)
+
+    def wall_answer(self, room: str, owner: object, ref: object) -> tuple[str, str] | None:
+        """Resolve only a displayed answer. No transcript, URLs, source IDs or executable receipt."""
+        if (
+            type(ref) is not dict
+            or set(ref) not in ({"receiptId", "sessionId"}, {"receiptId", "sessionId", "turnId"})
+            or not _text(ref.get("sessionId"), 256)
+            or not _text(ref.get("receiptId"), 32)
+            or ("turnId" in ref and not _text(ref["turnId"], 160))
+        ):
+            return None
+        state = self._history_state(room, owner)
+        if not state or state["owner"] is not owner:
+            return None
+        for row in state["items"]:
+            if (
+                row["display"]["receiptId"] != ref["receiptId"]
+                or row["binding"][1] != ref["sessionId"]
+                or row.get("turn") != ref.get("turnId")
+            ):
+                continue
+            card = row["display"]
+            content = {
+                k: v
+                for k, v in card["content"].items()
+                if k not in {"sources", "image", "illustration"}
+            }
+
+            # Omit identity keys, including nested source references. Keep text as data.
+            def visible(value):
+                if isinstance(value, list):
+                    return [visible(v) for v in value]
+                if isinstance(value, dict):
+                    return {
+                        k: visible(v)
+                        for k, v in value.items()
+                        if k not in {"id", "sourceId", "url", "receiptId"}
+                    }
+                return value
+
+            text = json.dumps(
+                {"title": card["title"], "content": visible(content)}, ensure_ascii=False
+            )
+            if len(text.encode()) > 5400:
+                text = json.dumps(
+                    {"title": card["title"], "summary": content["summary"]}, ensure_ascii=False
+                )
+            return row.get("thread") or row["binding"][1], text
+        return None
 
     def history(self, room_id: str, owner: object, *, include_items: bool = True) -> dict:
         """Inert display only. The HTTP caller must enforce ingress/configured room."""
@@ -790,6 +859,7 @@ class VisualReceiptOwner:
                 {
                     **r["display"],
                     "sessionId": r["binding"][1],
+                    **({"threadId": r["thread"]} if r.get("thread") else {}),
                     **({"turnId": r["turn"]} if r.get("turn") else {}),
                 }
                 for r in state["items"]
@@ -898,6 +968,7 @@ class VisualReceiptOwner:
         current: Callable[[], bool],
         read_current: Callable[[bool], bool],
         question_context: str | None = None,
+        thread_id: str | None = None,
     ) -> bool:
         """The delegation's final answer exists (before Live speaks it): start its card now."""
         started = self._clock()
@@ -947,7 +1018,7 @@ class VisualReceiptOwner:
             _LOG.info("podview card stage=skip room=%s reason=data_answer", room_id)
             return False
         # The answer's own owner decides currency from here; a tool batch may be over already.
-        pending.update(current=current, read_current=read_current)
+        pending.update(current=current, read_current=read_current, thread=thread_id)
         pending["building_until"] = self._clock() + CARD_BUILDING_S
         prior = self._card_tasks.get(room_id)
         if prior is not None and not prior.done():
@@ -1055,6 +1126,7 @@ class VisualReceiptOwner:
                 state = {
                     "key": key,
                     "current": pending["current"],
+                    "thread": pending.get("thread"),
                     "read_current": pending["read_current"],
                     "completed": False,
                     "seen": set(),
@@ -1262,6 +1334,7 @@ class VisualReceiptOwner:
         tool_query: str | None = None,
         read_current: Callable[[bool], bool] | None = None,
         direct_weather: bool = False,
+        thread_id: str | None = None,
         delegation_id: str | None = None,
         question: str | None = None,
     ) -> bool:
@@ -1380,6 +1453,7 @@ class VisualReceiptOwner:
             )
             state: dict = {
                 "delegation_id": delegation_id,
+                "thread": thread_id,
                 "selection_offered": related.get("selection_offered", False)
                 if related is not None
                 else False,

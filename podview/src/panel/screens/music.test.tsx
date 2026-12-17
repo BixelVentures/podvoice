@@ -1301,6 +1301,23 @@ describe('G7: music entries and routes', () => {
     expect(called('play_media')).toHaveLength(0);
   });
 
+  it('prepares Lyt nu behind Hjem after a direct queue without changing the route or starting music', async () => {
+    const user = userEvent.setup();
+    mount();
+    await screen.findByRole('button', {name: /^Musik, Forslag/});
+    await openMusic(user);
+    act(() => { useNav.getState().back(); });
+    const direct = useNav.getState().findPages;
+    expect(direct.at(-1)).toMatchObject({kind: 'queue', direct: true});
+    act(() => { useNav.getState().prewarm('find'); });
+    expect(musicView().querySelector('#queue')).toBeNull();
+    expect(useNav.getState().findPages).toBe(direct);
+    expect(useNav.getState().stack.at(-1)?.screen).toBe('home');
+    act(() => { useNav.getState().forget('find'); });
+    expect(useNav.getState().findPages).toBe(direct);
+    expect(called('play_media')).toHaveLength(0);
+  });
+
   it('the cover opens Kø directly without browsing, even as playback ends', async () => {
     const user = userEvent.setup();
     mount();

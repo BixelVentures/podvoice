@@ -126,7 +126,7 @@ class History:
                 if (
                     len(line.encode("utf-8")) > 67584
                     or type(row) is not dict
-                    or set(row)
+                    or set(row) - {"thread"}
                     not in (
                         {"kind", "room", "session", "epoch", "display"},
                         {"kind", "room", "session", "epoch", "display", "turn"},
@@ -134,6 +134,10 @@ class History:
                     or (
                         "turn" in row
                         and (type(row["turn"]) is not str or not 0 < len(row["turn"]) <= 160)
+                    )
+                    or (
+                        "thread" in row
+                        and (type(row["thread"]) is not str or not 0 < len(row["thread"]) <= 256)
                     )
                     or row["kind"] != "visual_snapshot.v1"
                     or type(row["room"]) is not str
@@ -202,7 +206,14 @@ class History:
                     temporary.unlink(missing_ok=True)
 
     def save_visual_snapshot(
-        self, room: str, session: str, epoch: float, display: dict, *, turn: str | None = None
+        self,
+        room: str,
+        session: str,
+        epoch: float,
+        display: dict,
+        *,
+        turn: str | None = None,
+        thread: str | None = None,
     ) -> bool:
         """Persist a validated display copy, without a live receipt or renewed lease."""
         from .podview_receipts import validated_archive_display
@@ -214,6 +225,7 @@ class History:
             or not 0 < len(room) <= 160
             or type(session) is not str
             or not 0 < len(session) <= 256
+            or (thread is not None and (type(thread) is not str or not 0 < len(thread) <= 256))
             or (turn is not None and (type(turn) is not str or not 0 < len(turn) <= 160))
             or type(epoch) not in (int, float)
             or not 0 <= epoch < float("inf")
@@ -237,7 +249,9 @@ class History:
                 epoch,
             ):
                 return False
-            if existing is not None and existing.get("turn") != turn:
+            if existing is not None and (
+                existing.get("turn") != turn or existing.get("thread") != thread
+            ):
                 return False
             if existing is not None and existing["display"] == clean:
                 self.visual_saved = True  # Read back whole: this answer is on disk.
@@ -247,6 +261,8 @@ class History:
             )
             if turn is not None:
                 row["turn"] = turn
+            if thread is not None:
+                row["thread"] = thread
             rows = [row] + [r for r in rows if r is not existing]
             counts: dict[str, int] = {}
             bounded = []

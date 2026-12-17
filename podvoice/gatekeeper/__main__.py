@@ -380,6 +380,16 @@ def _make_talk_session(
         room_context=_room_context(wall_room) if wall_room is not None else "",
     )
     link = BrowserLink(send_json, send_bytes)
+    if wall_room is not None:
+        wall_owner = sessions[wall_room]
+
+        def resolve_answer(ref: object) -> tuple[str, str] | None:
+            cards = getattr(tools, "podview_receipts", None)
+            if cards is None or sessions.get(wall_room) is not wall_owner:
+                return None
+            return cards.wall_answer(wall_room, wall_owner, ref)
+
+        link.resolve_answer = resolve_answer
     # RELATIVE url: the browser resolves it against the panel page, so it works
     # through HA Ingress (direct :8098 stays closed); the token still gates it.
     url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")

@@ -1,6 +1,8 @@
 // Svar: the shapes the answer screens read. Answers come from the owner model (owner-answers.js, plain JS) or, in
 // the preview, from the scene model; every field is optional because the two sources fill different ones.
 
+import type {Interaction} from '../../lib/answers/content';
+
 export interface AnswerRow {
   id?: string;
   label?: string;
@@ -14,6 +16,7 @@ export interface AnswerRow {
 }
 
 export interface AnswerContent {
+  interaction?: Interaction;
   summary?: string;
   facts?: AnswerRow[];
   events?: AnswerRow[];
@@ -52,6 +55,7 @@ export interface Answer {
   receiptId?: string;
   revision?: number;
   sessionId?: string;
+  threadId?: string;
   turnId?: string;
   taskId?: string;
   inputRevision?: number;

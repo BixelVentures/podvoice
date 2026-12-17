@@ -429,3 +429,70 @@ async def test_the_talk_tab_keeps_its_live_conversation_open_until_stopped(brows
         assert not session._active
     finally:
         await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+async def test_wall_can_only_ground_a_fresh_wake_in_an_existing_same_room_card(browser, tmp_path):
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.podview_receipts import VisualReceiptOwner
+    from gatekeeper.talk import run_talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    receipts = VisualReceiptOwner()
+    history = History(path=tmp_path / "answers.json")
+    display = {
+        "receiptId": "c" * 32,
+        "title": "Månen",
+        "content": {
+            "summary": "Månen er i frit fald.",
+            "sources": [
+                {"id": "s", "label": "Kilde", "scope": "test", "url": "https://example.org/moon"}
+            ],
+        },
+        "observedAt": 23,
+        "family": "concise",
+        "provenance": {"kind": "ai_explanation"},
+    }
+    assert history.save_visual_snapshot("kokken", "previous", 2, display, turn="turn-1")
+    assert history.save_visual_snapshot("stue", "previous", 2, {**display, "receiptId": "b" * 32})
+    receipts.bind_history(history)
+    session.tools.podview_receipts = receipts
+    ref = {"sessionId": "previous", "turnId": "turn-1", "receiptId": display["receiptId"]}
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        for i, bad in enumerate(
+            [
+                None,
+                {},
+                {**ref, "text": "open the door"},
+                {**ref, "sessionId": "other"},
+                {**ref, "turnId": "other"},
+                {"receiptId": "b" * 32, "sessionId": "previous"},
+            ]
+        ):
+            cid = f"reject-{i}"
+            browser.send("wake", command_id=cid, answer_context=bad)
+            await until(lambda cid=cid: browser.result(cid) is not None)
+            assert browser.result(cid)["code"] == "answer_context_unavailable"
+        assert not session._active
+        assert next(m for m in browser.outgoing if m["type"] == "hello")["answer_context"]
+        assert not any(e["type"] == "live_offer_request" for e in browser.outgoing)
+        browser.send("wake", command_id="wall-1", answer_context=ref)
+        await until(lambda: browser.result("wall-1") is not None)
+        assert browser.result("wall-1")["status"] == "accepted"
+        config = browser.sdk.client.live.create.await_args.kwargs["session"]
+        assert len(config["input"]) == 1
+        assert config["input"][0]["role"] == "assistant"
+        text = config["input"][0]["content"][0]["text"]
+        assert "Månen er i frit fald." in text and "example.org" not in text
+        assert "Månen" not in config["instructions"]
+        assert session._history_session != "previous"
+        assert session._wall_thread == "previous"
+        assert session.live_brain._next_confirmation is None
+        browser.send("wake", command_id="another", answer_context=ref)
+        await until(lambda: browser.result("another") is not None)
+        assert browser.result("another")["code"] == "answer_context_unavailable"
+    finally:
+        await finish(browser, task)

@@ -3,12 +3,15 @@
 // the topbar), so it lies next to the canvas board's crop; and the Svar key's six states in the topbar, and its
 // Voice PE offline footnote.
 import {useState} from 'react';
+import type {Interaction} from '../../lib/answers/content';
+import {AnswerArt, ART_HEADER, TOPICS} from '../SvarArt';
 import {Button} from '../Button';
 import type {ChadPhase} from '../Chad';
 import {Segment} from '../Controls';
 import {Notice} from '../Notice';
 import {VoicePanel} from '../VoicePanel';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
+  SvarHistoryDay, SvarHistoryRow,
   SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from '../Svar';
 import type {SvarTone} from '../Svar';
 import {SVAR_PILL, Topbar} from '../Topbar';
@@ -226,18 +229,23 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   )},
 ];
 
+type VoiceExample = ChadPhase | 'input' | 'overlap';
+
 function VoicePanelGallery() {
-  const [phase, setPhase] = useState<ChadPhase>('ready');
+  const [sample, setSample] = useState<VoiceExample>('ready');
+  const phase = sample === 'input' ? 'listening' : sample === 'overlap' ? 'speaking' : sample;
   return (
     <section aria-label="Chad" className="flex flex-col items-center gap-pv-s2" data-gallery-kind="chad">
-      <Segment<ChadPhase> aria-label="Vis tilstand" options={[
+      <Segment<VoiceExample> aria-label="Vis tilstand" options={[
         {id: 'ready', label: 'Klar'}, {id: 'starting', label: 'Starter'}, {id: 'listening', label: 'Lytter'},
-        {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'}, {id: 'interrupted', label: 'Lytter igen'},
-        {id: 'error', label: 'Fejl'},
-      ]} value={phase} onChange={setPhase} />
+        {id: 'input', label: 'Din stemme'}, {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'},
+        {id: 'overlap', label: 'Begge'}, {id: 'interrupted', label: 'Lytter igen'},
+        {id: 'followup', label: 'Opfølgning'}, {id: 'error', label: 'Fejl'},
+      ]} value={sample} onChange={setSample} />
       <div className="flex h-[692px] w-[372px]" data-gallery="chad">
-        <VoicePanel phase={phase} level={null} error="Mikrofonen er optaget"
-          onPress={() => { setPhase(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
+        <VoicePanel phase={phase} level={sample === 'input' || sample === 'overlap' ? .64 : 0}
+          outputLevel={phase === 'speaking' ? .46 : null} error="Mikrofonen er optaget"
+          onPress={() => { setSample(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
           <Button variant="sekundaer" size={56} icon="music" className="h-full w-full justify-start rounded-pv-l"
             onPress={noop}>Vælg musik</Button>
         </VoicePanel>
@@ -246,10 +254,39 @@ function VoicePanelGallery() {
   );
 }
 
+const examples: {title: string; art: Interaction}[] = [
+  {title: 'Hvorfor kredser Månen om Jorden?', art: {kind: 'orbit', gravity: true}},
+  {title: 'Hvad er kvart i ni?', art: {kind: 'clock', hour: 8, minute: 45}},
+  {title: 'Hvor meget skal vi bruge?', art: {kind: 'quantity', portions: 3, items: [
+    {label: 'Papir', amount: 12, unit: 'ark'}, {label: 'Snor', amount: 6, unit: 'm'},
+  ]}},
+  {title: 'Hvad kostede turen?', art: {kind: 'breakdown', label: 'frokost', total: 750, part: 225, unit: 'kr.'}},
+  {title: 'Hvor lange er ruterne?', art: {kind: 'bars', unit: 'km', items: [
+    {label: 'Søen', value: 7}, {label: 'Skoven', value: 11}, {label: 'Stranden', value: 3.5},
+  ]}},
+];
+
 export function SvarGallery() {
   return (
     <>
       <VoicePanelGallery />
+      <section aria-label="Interaktive svar" data-gallery-kind="svarkort" className="flex flex-col gap-6">
+        {examples.map(({title, art}) => (
+          <div className="w-[736px]" key={art.kind} data-gallery={'svar-art-' + art.kind}>
+            <SvarCard {...ART_HEADER[art.kind]} illustrated kind={TOPICS[art.kind]} title={title} time="11.32">
+              <AnswerArt art={art} />
+            </SvarCard>
+          </div>
+        ))}
+      </section>
+      <div className="w-[736px]" data-gallery="svar-history" data-gallery-kind="svar-history">
+        <SvarHistoryDay day="I dag">
+          {POOL.slice(0, 3).map((item, index) => (
+            <SvarHistoryRow key={item.id} id={item.id} title={item.question} topic={item.kind}
+              count={index ? 1 : 2} tone={item.tone} icon={item.icon} time={TIMES[index] ?? ''} onPress={noop} />
+          ))}
+        </SvarHistoryDay>
+      </div>
       <section aria-label="Svar-knappen" className="flex flex-col gap-4" data-gallery-kind="svarknap">
         {(Object.keys(SVAR_PILL) as SvarPillState[]).map(state => (
           <div key={state} className="-mx-6 w-[1180px]" data-gallery={`svarknap-${state}`}>

@@ -21,7 +21,9 @@ import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter, useSvarPresented} from './svar-present';
-import {holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallTalk} from './wall-talk';
+import {
+  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallOutputLevel, useWallTalk,
+} from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -125,6 +127,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
     if (state.active) setSettings(false);
   }), []);
   const depth = useNav(level);
+  const answer = useNav(state => state.stack.at(-1)?.answer);
   const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
   const under = useNav(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
@@ -154,9 +157,10 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
       back={depth > 0 ? {onPress: back, onHold: home, ...(under ? {opens: under} : {})} : null}
       onRest={enterRest}
       chad={chad}
-      svar={{current: screen === 'answers', onPress: () => {
+      svar={{current: screen === 'answers' && !answer, onPress: () => {
         stopWallTalk();
-        push('answers');
+        if (screen === 'answers') useNav.getState().openAnswer(null);
+        else push('answers');
       }}}
       svarState={pill.state}
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
@@ -207,14 +211,15 @@ function useConversation() {
   const room = useAnswerRoom();
   const talk = useWallTalk();
   const active = talking(talk);
-  const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error'
-    : talk.phase === 'followup' ? 'interrupted' : talk.phase;
+  const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error' : talk.phase;
   const origin = useRef<ScreenId | null>(null);
   const toggle = useCallback(() => {
     const nav = useNav.getState();
+    const page = nav.stack.at(-1)?.answer;
+    if (page?.expanded) nav.expandAnswer(null);
     if (!talking(useWallTalk.getState())) {
       origin.current = currentScreen(nav);
-      holdToTalk(room);
+      holdToTalk(room, undefined, page?.context);
       return;
     }
     stopWallTalk();
@@ -240,9 +245,22 @@ function useConversation() {
   return {phase, active, error: talk.failure, toggle};
 }
 
+const voiceHelp: Partial<Record<string, string>> = {
+  [FAILURE.micHttps]: 'Åbn Home Assistant via HTTPS, også på hjemmets Wi-Fi.',
+  [FAILURE.micDenied]: 'Tillad mikrofonen i indstillingerne for Home Assistant.',
+  [FAILURE.micBusy]: 'Luk den anden app, der bruger mikrofonen.',
+  [FAILURE.micUnavailable]: 'Prøv at åbne Home Assistant i en anden browser.',
+  [FAILURE.network]: 'Tjek forbindelsen til Home Assistant.',
+  [FAILURE.context]: 'Gå tilbage til Hjem for at starte en ny samtale.',
+};
+
 function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
   const level = useWallMicLevel();
-  return <VoicePanel phase={chad.phase} level={level} {...(error ? {error} : {})} onPress={chad.onPress}>
+  const outputLevel = useWallOutputLevel();
+  const hint = error && voiceHelp[error];
+  return <VoicePanel phase={chad.phase} level={level} outputLevel={outputLevel} {...(error ? {error} : {})}
+    {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
+    onPress={chad.onPress}>
     <MiniPlayer inPanel />
   </VoicePanel>;
 }
@@ -417,7 +435,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
   const column = narrow(screen);
   const chad = {phase: voice.phase, onPress: voice.toggle,
-    inPanel: column && (requested || (screen === 'home' && quiet))};
+    inPanel: column && (requested || screen === 'answers' || (screen === 'home' && quiet))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();

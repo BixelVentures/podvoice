@@ -16,6 +16,7 @@ import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
 import {ViewSelector} from '../../ui/Controls';
 import {directQueue, useNav} from '../nav';
+import type {FindPage} from '../nav';
 import {Queue} from './music-queue';
 import {useFavorites} from './find-favorites';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
@@ -271,7 +272,7 @@ export const AUTO_SEARCH_PAUSE_MS = 400;
 
 function SearchField() {
   const input = useRef<HTMLInputElement>(null);
-  const pages = useNav(state => state.findPages);
+  const pages = useFindPages();
   const active = pages.at(-1)?.kind === 'search';
   const searching = pages.some(page => page.kind === 'search');
   const [text, setText] = useState(() => useFindChoices.getState().query ?? '');
@@ -488,12 +489,21 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
 
 // ---- The page ----------------------------------------------------------------------------------------------------
 
+// A previous direct queue can still be mounted behind Hjem. Prepare the overview on
+// the music tile's pointerdown, before the slide. A cover only preloads the chunk.
+// A cancelled touch never mutates navigation or replaces an interrupted search.
+const overviewPages: FindPage[] = [];
+function useFindPages() {
+  return useNav(state => state.warm === 'find' && directQueue(state.findPages.at(-1))
+    ? overviewPages : state.findPages);
+}
+
 export function FindMusicScreen() {
   const destination = useStartDestination();
   const roomsKnown = useSpeakerRoomsKnown();
   const target = useEntity(destination);
   const query = useFindChoices(state => state.query);
-  const pages = useNav(state => state.findPages);
+  const pages = useFindPages();
   const open = useNav(state => state.openFind);
   const push = useNav(state => state.push);
   const page = pages.at(-1);
@@ -564,7 +574,7 @@ function Listen({destination}: {destination: string | null}) {
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
   const limited = !waiting && [picks, top, recent, contexts, playlists, artists].some(read =>
     read.error instanceof FindFailure && read.error.code === 'rate_limited');
-  const pages = useNav(state => state.findPages);
+  const pages = useFindPages();
   const open = useNav(state => state.openFind);
   const page = pages.at(-1);
   const queue = page?.kind === 'queue';

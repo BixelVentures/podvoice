@@ -711,6 +711,7 @@ class ThinSession:
         # room's cards. Identity only; the other session is never called.
         self._presentation_room = presentation_room or room
         self._presentation_owner = presentation_owner
+        self._wall_thread: str | None = None
         self.attention = attention
         self.heartbeat = heartbeat
         self.brain = brain
@@ -1646,7 +1647,9 @@ class ThinSession:
         return {"ok": age < 5.0, "frames": frames, "bytes": vp.bytes_in, "age_s": round(age, 1)}
 
     # ------------------------------------------------------------- conversation
-    async def wake(self, rearm_attempt_id: str | None = None) -> None:
+    async def wake(
+        self, rearm_attempt_id: str | None = None, *, wall_answer: tuple[str, str] | None = None
+    ) -> None:
         """Snapshot mode once; an Alpha opening belongs to the same close owner."""
         if self._timer_alarm_task is not None and not self._timer_alarm_task.done():
             # No epoch/event reset may overtake old alarm drain + native rearm.
@@ -1674,7 +1677,8 @@ class ThinSession:
         task = self._live_opening_task
         if task is None or task.done():
             task = asyncio.create_task(
-                self._wake(rearm_attempt_id, live_mode=selected_live), name="thin-provider-opening"
+                self._wake(rearm_attempt_id, live_mode=selected_live, wall_answer=wall_answer),
+                name="thin-provider-opening",
             )
             self._live_opening_task = task
         try:
@@ -1696,7 +1700,13 @@ class ThinSession:
         if close_task is not None and not close_task.done():
             await asyncio.shield(close_task)
 
-    async def _wake(self, rearm_attempt_id: str | None = None, *, live_mode: bool) -> None:
+    async def _wake(
+        self,
+        rearm_attempt_id: str | None = None,
+        *,
+        live_mode: bool,
+        wall_answer: tuple[str, str] | None = None,
+    ) -> None:
         """Open ONE conversation: duck, stream mic, connect the brain. Idempotent."""
         if self._teardown_lock.locked():
             # A teardown is mid-flight: its remaining awaits (stop_streaming, brain
@@ -1832,6 +1842,7 @@ class ThinSession:
             return self._active and not self._transport_closing and self._epoch == opening_epoch
 
         self._history_session = f"{self.room}:{time.time_ns()}"
+        self._wall_thread = wall_answer[0] if wall_answer else None
         with contextlib.suppress(Exception):
             diagnostic_recorder = (
                 self.audio_trace
@@ -2102,7 +2113,10 @@ class ThinSession:
                     opening_brain.prepare_webrtc(
                         offer, answer, input_audio_enabled=self.voicepe.live_input_audio_enabled
                     )
-                await opening_brain.connect()
+                if wall_answer is not None:
+                    await opening_brain.connect(wall_answer=wall_answer[1])
+                else:
+                    await opening_brain.connect()
                 if not opening_is_current():
                     return
                 if opening_webrtc:
@@ -8026,6 +8040,7 @@ class ThinSession:
                     read_current=read_current,
                     delegation_id=delegation_id,
                     question=self._card_question(),
+                    thread_id=self._wall_thread,
                     direct_weather=(
                         len(results) == 1
                         and isinstance(source_call_id, str)
@@ -8104,6 +8119,7 @@ class ThinSession:
                 response_id=event.response_id,
                 message=message,
                 question_context=question_context,
+                thread_id=self._wall_thread,
                 current=current,
                 read_current=lambda completed: (
                     self._epoch == epoch

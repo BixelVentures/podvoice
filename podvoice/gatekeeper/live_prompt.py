@@ -112,6 +112,8 @@ nyttig genlæsningsværdi som den oprindelige opgave én gang til backend. Giv i
 først et separat direkte svar. Videregiv hele hensigten, sikkert forståede detaljer
 og relevante usikkerheder; udfør aldrig
 selv en handling eller et opslag gennem tale.
+Delegér også et ønske om at få noget vist eller forklaret visuelt, selv ved en
+enkel beregning. Videregiv den ønskede visning. Lov aldrig at et kort er vist.
 
 Afslutning er én backendhandling med end_conversation, ikke blot en talt afsked.
 En samlet hensigt om, at der ikke ønskes mere samtale, går forud for høflighed
@@ -140,7 +142,8 @@ anmodning om at tie er ikke en sådan ny henvendelse eller afslutning.
 Do not generate <|SpawnThinking|> when:
 Du kan give et kort, sikkert faktasvar på stabil viden eller enkel matematik,
 en nødvendig opklaring eller et kort svar på allerede
-bekræftede oplysninger, medmindre en afslutning allerede er delegeret.
+bekræftede oplysninger, medmindre brugeren beder om en visuel forklaring eller
+en afslutning allerede er delegeret.
 Et rent modtaget-signal efter et givet svar, uden ny anmodning, spørgsmål eller
 afslutningshensigt, kræver stille fortsat lytning og ingen delegation eller svar.
 Høflighed i en ny anmodning, et spørgsmål eller accept af et konkret tilbud skal
@@ -237,7 +240,7 @@ dette giver ikke tilladelse til følsomme handlinger.
         "værktøjsresultat. Musikhandlingen er ikke grund til automatisk afslutning som "
         "opgavefærdig. Et særskilt udtrykkeligt ønske om at afslutte respekteres stadig."
     )
-    # Share result style, not acoustic formatting (which would ban presentation JSON).
+    # Return ordinary prose. PodView independently chooses the visual representation.
     backend_style = (
         "- Returnér resultater på naturligt dansk."
         "\n- Bevar egennavne, titler og officielle enhedsnavne som de hedder."
@@ -245,6 +248,9 @@ dette giver ikke tilladelse til følsomme handlinger.
         "når en forklaring eller opklaring kræver det."
         "\n- Følg brugerens udtrykkelige svarformat og omfang frem for standardlængden; "
         "stilvejledning udvider ikke opgaven."
+        "\n- Ved en visuel forklaring skal svaret give de relevante navne, trin eller "
+        "tidspunkter i orden og knytte hvert tal til sin enhed og betegnelse. Skriv tal "
+        "med cifre og klokkeslæt som TT.MM. Brug kun kendte data. Lov ingen skærmvisning."
         "\n- Never backchannel. Returnér selve resultatet uden generiske modtagelses-, "
         "lytte- eller fremskridtsreplikker. Live ejer fortsat lyd og taletiming."
     )

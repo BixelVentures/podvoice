@@ -74,6 +74,7 @@ export interface SvarFollowUp {
 }
 
 export interface SvarCardProps {
+  illustrated?: boolean;
   tone?: SvarTone;
   icon: GlyphName;
   /** »Resultat · 8. nov.«, »Fakta«, »Vejr · i morgen«: the answer's type in its own words. */
@@ -106,7 +107,8 @@ export interface SvarCardProps {
 }
 
 export function SvarCard({tone = 'svar', icon, kind, time, title, question, long = false, followUps = [],
-  building = false, reading, notice, children, actions, enter = false, className, ...data}: SvarCardProps) {
+  illustrated = false, building = false, reading, notice, children, actions, enter = false, className, ...data
+}: SvarCardProps) {
   const reduced = useReducedMotion() ?? false;
   // Svar-Ny's `in`, `in2` and `in3` on the kit's motion tokens: 18 px up on the smooth spring with the short fade, the
   // title and the media 80 and 160 ms after the card. Reduced motion: the opacity only, short.
@@ -116,7 +118,8 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
     transition: reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: {...TRANSITION.fade, delay}, delay},
   } : {});
   const follow = followUps.length > 0;
-  const titleSize = follow ? 'text-[32px] leading-9 font-extrabold tracking-[-0.03em]'
+  const titleSize = illustrated ? 'text-[38px] leading-[42px] font-extrabold tracking-[-0.03em]'
+    : follow ? 'text-[32px] leading-9 font-extrabold tracking-[-0.03em]'
     : long ? 'text-[32px] leading-10 font-bold tracking-[-0.02em]'
       : 'text-[44px] leading-[48px] font-extrabold tracking-[-0.03em]';
   return (
@@ -159,12 +162,14 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
         ) : null}
       </MotionList>
       {building ? <Skeleton className="mt-6 h-12 w-[56%] flex-none rounded-xl" />
-        : <motion.h2 className={cx('relative mt-6 max-w-[640px] flex-none wrap-break-word', titleSize)} {...rise(0.08)}>
+        : <motion.h2 className={cx('relative mt-6 flex-none wrap-break-word',
+          !illustrated && !reading?.expanded && 'max-w-[640px]', titleSize)} {...rise(0.08)}>
           {title}</motion.h2>}
       {question ? (
         <p className="relative mt-2 flex-none truncate text-[17px] leading-6 text-pv-ink-2">{`»${question}«`}</p>
       ) : null}
-      <motion.div className={cx('relative flex flex-col', long && !building ? 'mt-0' : 'mt-6')} {...rise(0.16)}>
+      <motion.div className={cx('relative flex flex-col',
+        long && !building ? 'mt-0' : illustrated ? 'mt-3' : 'mt-6')} {...rise(0.16)}>
         {building ? <Skeleton className="h-[280px] rounded-[20px]" label="Svaret bygges" /> : children}
       </motion.div>
       {actions && !building ? <div className="relative mt-6 flex flex-none gap-4">{actions}</div> : null}
@@ -524,7 +529,6 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
   onNewer?: () => void;
   listRef?: React.Ref<HTMLDivElement>;
 }) {
-  const reduced = useReducedMotion() ?? false;
   const id = useId();
   const list = useCallback((element: HTMLElement | null) => {
     assignRef(listRef, element as HTMLDivElement | null);
@@ -536,18 +540,7 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <AnimatePresence initial={false}>
-          {newer ? (
-            // Flat (the dark key reads on the list by itself): no shadow ever lies over the rows' words.
-            <motion.div key="newer" className="absolute top-2 left-1/2 z-3 -translate-x-1/2 rounded-pv-pill"
-              initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
-              exit={{opacity: 0}}
-              transition={reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade}}>
-              <Button variant="primaer" size={44} icon="up" aria-label={`Vis nyeste svar · ${newer}`}
-                onPress={() => onNewer?.()}>{newer}</Button>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
+        <SvarNewer newer={newer ?? null} onNewer={() => onNewer?.()} />
         <div className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-[24px] bg-pv-entry
           shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]" data-answer-list="">
           <ScrollArea ref={list} role="group" aria-labelledby={id} layoutScroll gutter={false}
@@ -574,5 +567,76 @@ export function SvarStack({children, count, label, stackRef, expanded}: {
       className={cx('flex h-full max-h-[696px] flex-none flex-col gap-4', expanded ? 'w-[1144px]' : 'w-[748px]')}>
       {children}
     </ScrollArea>
+  );
+}
+
+/** History at 736 px. One touch target per conversation, with its illustration or family glyph. */
+export function SvarHistoryDay({day, children}: {day: string; children: ReactNode}) {
+  const title = useId();
+  return (
+    <section aria-labelledby={title} className="pt-6 first:pt-[17px]">
+      <h2 id={title} className="m-0 mb-3 text-[23px] leading-8 font-[720] tracking-[-.03em]">{day}</h2>
+      <div className="overflow-hidden rounded-pv-widget bg-pv-surface">{children}</div>
+    </section>
+  );
+}
+
+export function SvarHistoryRow({id, title, time, topic, count, icon, tone, illustration, onPress}: {
+  id: string; title: string; time: string; topic: string; count: number; icon: GlyphName; tone: SvarTone;
+  illustration?: ReactNode; onPress: () => void;
+}) {
+  const meta = count > 1 ? `${String(count)} svar · ${topic}` : topic;
+  return (
+    <TapButton data-answer-id={id} data-answer-row="" data-thread={id} onPress={onPress}
+      className={cx(pressable, 'relative flex h-28 w-full items-center gap-[18px] py-4 pr-[22px] pl-[18px] text-left',
+        'before:absolute before:left-28 before:right-[22px] before:top-0 before:h-px',
+        'before:bg-pv-line first:before:hidden',
+        'data-[focus-visible]:-outline-offset-4')}>
+      <span aria-hidden="true" className={cx('grid size-[76px] shrink-0 place-items-center overflow-hidden rounded-2xl',
+        SVAR_TONE[tone].bg)}>{illustration ?? <Glyph name={icon} size={34} />}</span>
+      <span className="grid min-w-0 flex-1 gap-1.5">
+        <strong className="line-clamp-2 text-[21px] leading-[1.2] font-bold tracking-[-.025em] wrap-anywhere">
+          {title}
+        </strong>
+        <span className="truncate text-base leading-5 font-medium text-pv-ink-3">{meta}</span>
+      </span>
+      {time ? (
+        <time className="shrink-0 text-base leading-5 font-medium text-pv-ink-3 tabular-nums">{time}</time>
+      ) : null}
+      <Glyph name="chevron" size={20} className="shrink-0 text-pv-ink-3" />
+    </TapButton>
+  );
+}
+
+export function SvarTurn({title, next, onPress}: {title: string; next: boolean; onPress: () => void}) {
+  const label = next ? 'Næste spørgsmål' : 'Forrige spørgsmål';
+  return (
+    <TapButton aria-label={label} onPress={onPress}
+      className={cx(pressable,
+        'mt-5 flex min-h-16 w-full items-center gap-3 border-t border-pv-ink/15 pt-4 text-left')}>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="text-[15px] leading-5 text-pv-ink-3">{label}</span>
+        <strong className="text-[18px] leading-6 wrap-break-word">{title}</strong>
+      </span>
+      <Glyph name={next ? 'chevron' : 'back'} size={21} />
+    </TapButton>
+  );
+}
+
+export function SvarNewer({newer, onNewer}: {newer: string | null; onNewer: () => void}) {
+  const reduced = useReducedMotion() ?? false;
+  return (
+        <AnimatePresence initial={false}>
+          {newer ? (
+            // Flat (the dark key reads on the list by itself): no shadow ever lies over the rows' words.
+            <motion.div key="newer" className="absolute top-2 left-1/2 z-3 -translate-x-1/2 rounded-pv-pill"
+              initial={reduced ? {opacity: 0} : {opacity: 0, y: -8}} animate={{opacity: 1, y: 0}}
+              exit={{opacity: 0}}
+              transition={reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade}}>
+              <Button variant="primaer" size={44} icon="up" aria-label={`Vis nyeste svar · ${newer}`}
+                onPress={onNewer}>{newer}</Button>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
   );
 }

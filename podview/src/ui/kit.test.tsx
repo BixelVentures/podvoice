@@ -9,7 +9,9 @@ import {
   SvarToday, SwitchMark, Topbar, Widget, WIDGET_KINDS, WIDGET_STATES,
 } from '.';
 import type {WidgetState, SVAR_PILL} from '.';
-import {DOT_COUNTS, HeroArcs} from './DotMaterial';
+import {CheckMaterial, NotesMaterial} from './NotesMaterial';
+import {Shown} from '../lib/motion/shown';
+import {CarMaterial, DOT_COUNTS, HeroArcs} from './DotMaterial';
 import {KitGallery} from './gallery/KitGallery';
 import {WIDGET_SAMPLES} from './gallery/samples';
 
@@ -34,30 +36,58 @@ describe('the kit', () => {
   it('the dot materials are the canvas algorithm: the same dots every time', () => {
     expect(DOT_COUNTS).toEqual({cloud: 602, arcs: 365, arcsBroken: 244, bulb: 141, car: 170});
     const {container} = render(<Widget kind="vejr" state="frisk" {...WIDGET_SAMPLES.vejr.frisk} prim="Skyet" />);
-    const first = [...container.querySelectorAll('rect')].map(rect => rect.outerHTML).join();
+    const cloud = (root: HTMLElement) => root.querySelector('svg[width="270"] path')?.getAttribute('d');
+    const first = cloud(container);
+    expect(first?.match(/M/g)).toHaveLength(DOT_COUNTS.cloud);
     const again = render(<Widget kind="vejr" state="frisk" prim="Skyet" />).container;
-    expect([...again.querySelectorAll('rect')].map(rect => rect.outerHTML).join()).toBe(first);
+    expect(cloud(again)).toBe(first);
+  });
+
+  it('K-Widget: only independently moving cells need individual elements during navigation', () => {
+    const {container, rerender} = render(<><NotesMaterial /><CheckMaterial />
+      <CarMaterial level={.71} tone="parked" /></>);
+    const count = (selector: string) => container.querySelectorAll(selector).length;
+    expect(count('[data-material="notes"] path')).toBe(2);
+    expect(count('[data-material="check"] path')).toBe(1);
+    expect(count('ellipse,rect')).toBe(0);
+    const cells = (selector: string) => [...container.querySelectorAll(selector)]
+      .reduce((n, node) => n + (node.getAttribute('d')?.match(/M/g)?.length ?? 0), 0);
+    expect(cells('[data-material] path')).toBe(603);
+    const car = 'svg[width="151"] path';
+    expect(cells(car)).toBe(DOT_COUNTS.car);
+    rerender(<CarMaterial level={.71} tone="charging" />);
+    const moving = count('ellipse.animate-pv-flow');
+    expect(moving).toBeGreaterThan(0);
+    expect(cells(car) + moving).toBe(DOT_COUNTS.car);
   });
 
   it('a static state never moves; a running one breathes (and reduced motion stills it)', () => {
     const resting = render(<Widget kind="robot" state="oplader" prim="Oplader" />).container;
     expect(resting.querySelector('[class*="animate-pv"]')).toBeNull();
-    const running = render(<Widget kind="robot" state="rengoer" prim="Rengør" />).container;
-    const dot = running.querySelector('rect[class*="animate-pv-inward"]');
-    expect(dot?.getAttribute('class')).toContain('motion-reduce:animate-none');
+    const tile = <Widget kind="robot" state="rengoer" prim="Rengør" />;
+    const running = render(<Shown value>{tile}</Shown>);
+    const bands = [...running.container.querySelectorAll('svg[data-breathing="true"] path')];
+    expect(bands.length).toBeLessThanOrEqual(16);
+    const cells = bands.reduce((n, node) => n + (node.getAttribute('d')?.match(/M/g)?.length ?? 0), 0);
+    expect(cells).toBe(DOT_COUNTS.arcs);
+    running.rerender(<Shown value={false}>{tile}</Shown>);
+    expect(running.container.querySelector('[data-breathing="false"]')).toBeTruthy();
   });
 
   it('the robot hero’s ~600 cells are a few band paths, still at rest and the same paths running', () => {
-    const rest = render(<HeroArcs height={300} />).container;
-    const run = render(<HeroArcs height={300} running />).container;
+    const scene = render(<HeroArcs height={300} />);
+    const rest = scene.container;
     expect(rest.querySelectorAll('rect')).toHaveLength(0);
     const paths = [...rest.querySelectorAll('path')];
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.length).toBeLessThanOrEqual(16);
     const cells = paths.reduce((sum, path) => sum + (path.getAttribute('d')?.match(/M/g)?.length ?? 0), 0);
     expect(cells).toBeGreaterThan(400);
-    expect([...run.querySelectorAll('path')].map(path => path.getAttribute('d')))
-      .toEqual(paths.map(path => path.getAttribute('d')));
+    const geometry = paths.map(path => path.getAttribute('d'));
+    scene.rerender(<HeroArcs height={300} running />);
+    const moving = [...scene.container.querySelectorAll('path')];
+    expect(moving.map(path => path.getAttribute('d'))).toEqual(geometry);
+    moving.forEach((path, i) => { expect(path).toBe(paths[i]); });
   });
 
   it('»+N« counts what the widget does not show, and a direct action is its own press', async () => {

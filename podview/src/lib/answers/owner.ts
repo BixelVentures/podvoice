@@ -49,6 +49,7 @@ export interface OwnedAnswer {
   provenance: Provenance;
   receiptId?: string;
   sessionId?: string;
+  threadId?: string;
   turnId?: string;
   taskId?: string;
   inputRevision?: number;
@@ -282,6 +283,8 @@ const ROW_KEYS = [
   'content,family,observedAt,provenance,receiptId,title',
   'content,family,observedAt,provenance,receiptId,sessionId,title',
   'content,family,observedAt,provenance,receiptId,sessionId,title,turnId',
+  'content,family,observedAt,provenance,receiptId,sessionId,threadId,title',
+  'content,family,observedAt,provenance,receiptId,sessionId,threadId,title,turnId',
 ];
 const PROVENANCE_KINDS = ['tool_result', 'ha_weather', 'owner_sources', 'ai_explanation', 'home_result'];
 
@@ -306,6 +309,7 @@ export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date
     const row = record(entry);
     const p = record(row?.provenance);
     if (!row || !ROW_KEYS.includes(Object.keys(row).sort().join(',')) ||
+      ('threadId' in row && !text(row.threadId, 256)) ||
       ('sessionId' in row && !text(row.sessionId, 256)) || ('turnId' in row && !text(row.turnId, 256)) ||
       !receipt(row.receiptId) || seen.has(row.receiptId) || !(isTypedFamily(row.family) || isVisualFamily(row.family)) ||
       !text(row.title, 160) || !finite(row.observedAt) || row.observedAt < 0 || row.observedAt * 1000 > now + 5000 ||
@@ -333,6 +337,7 @@ export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date
     return {
       id: `receipt:${receiptId}`,
       receiptId,
+      ...(row.threadId ? {threadId: row.threadId as string} : {}),
       ...(row.sessionId ? {sessionId: row.sessionId as string} : {}),
       ...(row.turnId ? {turnId: row.turnId as string} : {}),
       kind: family,
