@@ -29,6 +29,7 @@ import {z} from 'zod';
 import {recordFault} from '../lib/diagnostics/faults';
 import {callWs} from '../lib/ha/transport';
 import type {SvarPillState, VoicePhase} from '../ui';
+import {cancelPendingTaps} from '../ui/tap';
 
 export type WallTalkPhase = 'idle' | 'starting' | 'listening' | 'followup' | 'thinking' | 'speaking' | 'failed';
 
@@ -40,6 +41,7 @@ export interface WallTalkState {
 
 /** The key's words for a failure; short, they stand on the Svar key. */
 export const FAILURE = {
+  micHttps: 'Mikrofon kræver HTTPS',
   micDenied: 'Mikrofonen er ikke tilladt',
   micMissing: 'Ingen mikrofon fundet',
   micBusy: 'Mikrofonen er optaget',
@@ -161,6 +163,7 @@ export interface SpeakerLike {
 }
 
 export interface TalkDeps {
+  insecureContext?(): boolean;
   /** The signed path for an absolute HA path, or null (no link, HA refused). */
   signPath(path: string): Promise<string | null>;
   /** The page's base: a signed path is resolved against it (the iframe's base is on HA's origin). */
@@ -207,6 +210,7 @@ const signedSchema = z.object({path: z.string().min(1).max(4096)});
 
 export function browserDeps(win: Window & typeof globalThis = window): TalkDeps {
   return {
+    insecureContext: () => !win.isSecureContext,
     signPath: async path => {
       const answer = await callWs({type: 'auth/sign_path', path, expires: 30}, signedSchema);
       return answer.ok && answer.value.path.startsWith('/') ? answer.value.path : null;
@@ -666,6 +670,17 @@ class Talk {
         return;
       }
       this.#stream = stream;
+      // iOS can revoke capture independently of the socket. Never keep showing »Tal nu« for a dead track.
+      const track = stream.getAudioTracks()[0];
+      if (track?.readyState === 'ended') {
+        this.#fail(FAILURE.micUnavailable);
+        return;
+      }
+      if (track) {
+        track.onended = () => {
+          if (this.#stream === stream) this.#fail(FAILURE.micUnavailable);
+        };
+      }
       if (!this.#engaged) this.#deadline(START_TIMEOUT_MS, FAILURE.unavailable);
       this.#wake();
     } catch (error) {
@@ -1279,8 +1294,12 @@ class Talk {
     this.#stopCapture = null;
     this.#capturing = false;
     stop?.();
-    if (this.#stream) stopTracks(this.#stream);
+    const stream = this.#stream;
     this.#stream = null;
+    if (stream) {
+      for (const track of stream.getAudioTracks()) track.onended = null;
+      stopTracks(stream);
+    }
   }
 
   #fail(failure: string, code = failureCode(failure)) {
@@ -1331,7 +1350,8 @@ let deps: TalkDeps | null = null;
 // iOS plays nothing from an AudioContext until a gesture has started it: resumed and one silent sample played inside
 // the long press, it may play every reply of the conversation.
 function unlockedContext(source: TalkDeps): AudioContext | null {
-  if (!context || context.state === 'closed') context = source.createAudioContext();
+  if (context && context.state !== 'running') releaseAudio();
+  context ??= source.createAudioContext();
   if (!context) return null;
   try {
     void context.resume().catch(() => undefined);
@@ -1376,6 +1396,12 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
     showFailure(FAILURE.unknownRoom, clock);
     return;
   }
+  // The whole HA page must be secure. A permission prompt or a new connection cannot fix plain HTTP.
+  if (source.insecureContext?.()) {
+    recordFault('talk', 'blocked', 0);
+    showFailure(FAILURE.micHttps, clock);
+    return;
+  }
   const talk = new Talk(room, source, unlockedContext(source), unlockedSpeaker(source), (ended, failure) => {
     if (current === ended) current = null;
     if (failure) showFailure(failure, clock);
@@ -1399,15 +1425,55 @@ export function stopWallTalk() {
   current?.stop();
 }
 
-/** Stops the wall's talk whenever the page is hidden. Returns its removal. */
+// A suspended WebKit context can outlive the page's microphone. The next deliberate hold unlocks a new pair.
+function releaseAudio() {
+  const old = context;
+  context = null;
+  const audio = speaker;
+  speaker = null;
+  if (audio) {
+    audio.pause();
+    audio.srcObject = null;
+  }
+  if (old && old.state !== 'closed') void old.close().catch(() => undefined);
+}
+
+/** Either the HA host or the panel may be the only one told about an app switch. Focus alone can be a mic prompt. */
 export function installWallTalkGuard(doc: Document = document): () => void {
-  const hidden = () => {
-    if (doc.visibilityState === 'hidden') stopWallTalk();
-  };
-  doc.addEventListener('visibilitychange', hidden);
-  return () => {
-    doc.removeEventListener('visibilitychange', hidden);
+  const suspend = () => {
     stopWallTalk();
+    releaseAudio();
+    if (doc.defaultView) cancelPendingTaps(doc.defaultView);
+  };
+  const restored = (event: PageTransitionEvent) => {
+    if (event.persisted) suspend();
+  };
+  const watch = (page: Document) => {
+    const win = page.defaultView;
+    const hidden = () => {
+      if (page.visibilityState === 'hidden') suspend();
+    };
+    page.addEventListener('visibilitychange', hidden);
+    page.addEventListener('freeze', suspend);
+    win?.addEventListener('pagehide', suspend);
+    win?.addEventListener('pageshow', restored);
+    return () => {
+      page.removeEventListener('visibilitychange', hidden);
+      page.removeEventListener('freeze', suspend);
+      win?.removeEventListener('pagehide', suspend);
+      win?.removeEventListener('pageshow', restored);
+    };
+  };
+  const remove = watch(doc);
+  let removeHost: (() => void) | undefined;
+  try {
+    const host = doc.defaultView?.parent.document;
+    if (host && host !== doc) removeHost = watch(host);
+  } catch { /* A cross-origin host is inaccessible. */ }
+  return () => {
+    remove();
+    removeHost?.();
+    suspend();
   };
 }
 

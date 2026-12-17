@@ -1,3 +1,8 @@
+## 2.1.138
+
+- Svar frigiver mikrofonen ved appskift. Et nyt hold starter en ny samtale. Lokal HTTP kræver skift til HTTPS.
+  Integration 0.1.122.
+
 ## 2.1.137
 
 - Ved retur til PodView frigives afbrudte tryk og overgange. Ufuldstændige opskriftslinks stopper ikke andre importer.

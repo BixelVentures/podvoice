@@ -62,6 +62,7 @@ function fakeStream() {
   const track = {
     enabled: true,
     readyState: 'live',
+    onended: null as (() => void) | null,
     stop: vi.fn(() => {
       track.readyState = 'ended';
     }),
@@ -82,6 +83,7 @@ function fakeContext() {
     currentTime: 0,
     destination: {},
     resume: vi.fn(() => Promise.resolve()),
+    close: vi.fn(() => Promise.resolve()),
     createBuffer: (_channels: number, length: number, rate: number) => {
       const data = new Float32Array(length);
       return {duration: length / rate, getChannelData: () => data};
@@ -96,7 +98,7 @@ function fakeContext() {
     createMediaStreamSource: vi.fn(() => routed),
   };
   const routed = {connect: vi.fn(), disconnect: vi.fn()};
-  return {context: context as unknown as AudioContext, sources, routed, createMediaStreamSource:
+  return {context, sources, routed, createMediaStreamSource:
     context.createMediaStreamSource};
 }
 
@@ -227,7 +229,7 @@ function setup({mic = 'ok', signed = true, webrtc = true, refusePlay = false}:
       return socket;
     },
     getUserMedia,
-    createAudioContext: () => context,
+    createAudioContext: () => context as unknown as AudioContext,
     fetch: vi.fn((url: string) => {
       fetches.push(url);
       return reply ? Promise.resolve(reply) : Promise.reject(new Error('offline'));
@@ -447,12 +449,109 @@ describe('the wall talk', () => {
   it('a hidden page closes the microphone at once', async () => {
     const fake = await listening();
     const remove = installWallTalkGuard(document);
-    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
-    document.dispatchEvent(new Event('visibilitychange'));
-    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
-    remove();
-    expect(phase()).toBe('idle');
-    expect(fake.track.stop).toHaveBeenCalled();
+    try {
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(phase()).toBe('idle');
+      expect(fake.track.stop).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+      remove();
+    }
+  });
+
+  it.each(['pagehide', 'freeze', 'pageshow'])('releases capture on %s without visibilitychange', async event => {
+    const remove = installWallTalkGuard(document);
+    try {
+      const fake = await listening();
+      if (event === 'freeze') document.dispatchEvent(new Event(event));
+      else window.dispatchEvent(Object.assign(new Event(event), {persisted: true}));
+      expect(phase()).toBe('idle');
+      expect(fake.track.stop).toHaveBeenCalledTimes(1);
+      expect(fake.stopCapture).toHaveBeenCalledTimes(1);
+      expect(fake.socket().closedWith).toBe(1000);
+      expect(fake.context.close).toHaveBeenCalledTimes(1);
+      expect(fake.speaker.pause).toHaveBeenCalled();
+      expect(fake.speaker.srcObject).toBeNull();
+      const next = setup();
+      holdToTalk('kokken', next.deps);
+      await settle();
+      expect(next.context.resume).toHaveBeenCalledTimes(1);
+      expect(next.speaker.play).toHaveBeenCalledTimes(1);
+      expect(next.getUserMedia).toHaveBeenCalledTimes(1);
+    } finally { remove(); }
+  });
+
+  it('retires an idle audio context on departure, even if the conversation ended first', async () => {
+    const remove = installWallTalkGuard(document);
+    try {
+      const fake = await listening();
+      stopWallTalk();
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pagehide'));
+      expect(fake.context.close).toHaveBeenCalledTimes(1);
+      const next = setup();
+      window.dispatchEvent(new Event('pageshow'));
+      holdToTalk('kokken', next.deps);
+      await settle();
+      expect(next.context.resume).toHaveBeenCalledTimes(1);
+    } finally { remove(); }
+  });
+
+  it('HA hiding during a permission prompt fences the late stream without touching the next hold', async () => {
+    const panel = new EventTarget() as Document;
+    const child = Object.assign(new EventTarget(), {parent: window, document: panel});
+    Object.assign(panel, {defaultView: child, visibilityState: 'visible'});
+    const remove = installWallTalkGuard(panel);
+    try {
+      const fake = setup();
+      let allow!: (stream: MediaStream) => void;
+      fake.getUserMedia.mockImplementation(() => new Promise(resolve => { allow = resolve; }));
+      holdToTalk('kokken', fake.deps);
+      await settle();
+      fake.socket().open();
+      fake.socket().server({type: 'hello'});
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      expect(phase()).toBe('starting');
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(phase()).toBe('idle');
+      expect(fake.getUserMedia).toHaveBeenCalledTimes(1);
+      const next = await listening();
+      allow(fake.stream);
+      await settle();
+      expect(fake.track.stop).toHaveBeenCalledTimes(1);
+      expect(fake.socket().json().some(message => message.type === 'wake')).toBe(false);
+      expect(next.track.stop).not.toHaveBeenCalled();
+      expect(phase()).toBe('listening');
+    } finally {
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+      remove();
+    }
+  });
+
+  it('a hold after an unannounced interruption does not reuse the stale iOS context', async () => {
+    const old = await listening();
+    stopWallTalk();
+    old.context.state = 'interrupted';
+    const next = await listening();
+    expect(old.context.close).toHaveBeenCalledTimes(1);
+    expect(next.context.resume).toHaveBeenCalledTimes(1);
+    expect(next.capture).toHaveBeenCalledWith(next.context, next.stream, expect.any(Function));
+  });
+
+  it('a microphone ended by iOS no longer says Tal nu, and the next hold starts afresh', async () => {
+    const fake = await listening();
+    fake.track.readyState = 'ended';
+    fake.track.onended?.();
+    expect(phase()).toBe('failed');
+    expect(fake.socket().closedWith).toBe(1000);
+    const next = await listening();
+    expect(next.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(phase()).toBe('listening');
   });
 
   it('no room for the wall is said, and nothing is opened', async () => {
@@ -541,6 +640,23 @@ async function liveListening(options: Parameters<typeof setup>[0] = {}) {
 }
 
 describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
+  it('an app switch detaches Live and no old audio or activity returns with the page', async () => {
+    const remove = installWallTalkGuard(document);
+    try {
+      const fake = await liveListening();
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pageshow'));
+      fake.socket().server({type: 'live_ready', ...identity});
+      await vi.advanceTimersByTimeAsync(ACTIVITY_MS * 2);
+      expect(fake.peer().closed).toBe(true);
+      expect(fake.track.stop).toHaveBeenCalledTimes(1);
+      expect(fake.speaker.srcObject).toBeNull();
+      expect(sent(fake, 'live_activity')).toEqual([]);
+      expect(fake.getUserMedia).toHaveBeenCalledTimes(1);
+      expect(phase()).toBe('idle');
+    } finally { remove(); }
+  });
+
   it('offers its microphone silent, with the provider’s event channel, only once ICE has gathered', async () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);
