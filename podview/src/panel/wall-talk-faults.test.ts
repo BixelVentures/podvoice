@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {holdToTalk, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, useWallTalk} from './wall-talk';
+import {browserDeps, holdToTalk, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, useWallTalk} from './wall-talk';
 import type {SocketLike, TalkDeps} from './wall-talk';
 
 const report = vi.hoisted(() => vi.fn());
@@ -42,6 +42,23 @@ describe('Wall talk outcome reporting', () => {
     stopWallTalk();
     resetWallTalk();
     vi.useRealTimers();
+  });
+
+  it('blocks plain HTTP before requesting capture or a signed session, and rechecks on the next hold', () => {
+    const page = {isSecureContext: false};
+    const {deps} = fixture();
+    const media = vi.spyOn(deps, 'getUserMedia');
+    const sign = vi.spyOn(deps, 'signPath');
+    const audio = vi.spyOn(deps, 'createAudioContext');
+    const source = Object.assign(browserDeps(page as Window & typeof globalThis), deps);
+    holdToTalk('private-room', source);
+    expect(useWallTalk.getState().failure).toBe('Mikrofon kræver HTTPS');
+    expect(report.mock.calls).toEqual([['talk', 'blocked', 0]]);
+    for (const spy of [media, sign, audio]) expect(spy).not.toHaveBeenCalled();
+    page.isSecureContext = true;
+    holdToTalk('private-room', source);
+    expect(media).toHaveBeenCalledTimes(1);
+    expect(sign).toHaveBeenCalledTimes(1);
   });
 
   it('reports one established talk with time to listening, not the length of the conversation', async () => {

@@ -293,6 +293,25 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(reply["success"])
 
+    async def test_ipad_mic_expires_even_while_desktop_keeps_sending(self):
+        entity_id, entity = self.sensor()
+        start = dt_util.utcnow()
+        with patch.object(panel_ws, "utcnow", return_value=start) as clock:
+            await self.heartbeat(self.digest, uptime_s=42, ipad_app=True, mic="insecure")
+            await self.heartbeat(self.digest, uptime_s=2, mic="granted")
+            state = self.hass.states.get(entity_id)
+            self.assertEqual(state.attributes["mic"], "granted")
+            self.assertEqual(state.attributes["ipad_mic"], "insecure")
+            clock.return_value = start + timedelta(seconds=120)
+            await self.heartbeat(self.digest, uptime_s=71, mic="granted")
+            clock.return_value = start + timedelta(seconds=181)
+            entity._tick(clock.return_value)
+            state = self.hass.states.get(entity_id)
+            self.assertEqual(state.state, "on")
+            self.assertIsNone(state.attributes["ipad_mic"])
+            await self.heartbeat(self.digest, uptime_s=3, ipad_app=True, mic="prompt")
+            self.assertEqual(self.hass.states.get(entity_id).attributes["ipad_mic"], "prompt")
+
     async def test_heartbeat_follows_a_new_bundle_after_reload(self):
         entity_id, _ = self.sensor()
         old = self.digest

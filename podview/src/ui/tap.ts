@@ -104,15 +104,20 @@ function install(win: Window) {
   // WebKit can suspend the panel mid-press without sending up/cancel. Finish only this document's
   // outstanding pointers through the same document listener React Aria uses to end a press. A release
   // would activate the control (e.g. Svar); a cancellation clears its hold timer without a command.
-  const interrupt = () => {
-    for (const pointerId of [...tracks.keys()]) {
-      win.document.dispatchEvent(new PointerEvent('pointercancel', {pointerId, bubbles: true}));
-    }
-  };
+  const interrupt = () => { cancelPendingTaps(win); };
   win.document.addEventListener('visibilitychange', () => {
     if (win.document.visibilityState === 'hidden') interrupt();
   });
   win.addEventListener('pagehide', interrupt);
+}
+
+// The containing HA page can be suspended without WebKit dispatching pagehide in this frame.
+export function cancelPendingTaps(win: Window): void {
+  const tracks = installed.get(win);
+  if (!tracks?.size) return;
+  for (const pointerId of [...tracks.keys()]) {
+    win.document.dispatchEvent(new PointerEvent('pointercancel', {pointerId, bubbles: true}));
+  }
 }
 
 /** Starts following pointers in this window (the kit's pressables call it on mount; it is idempotent). */

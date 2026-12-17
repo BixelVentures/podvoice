@@ -53,6 +53,11 @@ export function installHeartbeat({
   startedAt?: number;
 }): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Diagnostic hint only. Desktop-mode iPads identify as Macs. Send no device ID or user agent.
+  const nav = win.navigator;
+  const ipadApp = nav.userAgent.includes('Home Assistant/') &&
+    (nav.platform === 'iPad' || nav.userAgent.includes('iPad') ||
+      (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1));
   let mic: MicState | null = null;
   const readMic = () => {
     void micState(win).then(state => {
@@ -85,6 +90,7 @@ export function installHeartbeat({
     }
     if (room) message.room = room.slice(0, 128);
     if (mic) message.mic = mic;
+    if (ipadApp) message.ipad_app = true;
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;

@@ -65,6 +65,9 @@ class PanelHealth:
         self.screen: str | None = None
         # Whether the wall could open its microphone (health.ts micState); None from an older panel.
         self.mic: str | None = None
+        # Diagnostics only. A desktop tab must not grant or revoke the iPad's reported mic status.
+        self.ipad_mic: str | None = None
+        self.ipad_at: datetime | None = None
         self.expected_bundle: str | None = None
         # The wall's flight recorder (panel_stall.py): the last reports, newest first.
         self.stalls: list[dict] = []
@@ -106,10 +109,14 @@ class PanelHealth:
         room: str | None,
         screen: str | None,
         mic: str | None = None,
+        ipad_app: bool = False,
     ) -> None:
         self.last_heartbeat = utcnow()
         self.bundle, self.uptime_s, self.room, self.screen = bundle, uptime_s, room, screen
         self.mic = mic
+        if ipad_app:
+            self.ipad_at = self.last_heartbeat
+            self.ipad_mic = mic
         self._changed()
 
 
@@ -260,6 +267,7 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Optional("room"): vol.Any(None, vol.All(str, vol.Length(max=128))),
         vol.Optional("screen"): vol.Any(None, vol.All(str, vol.Length(max=32))),
         vol.Optional("mic"): vol.In(MIC_STATES),
+        vol.Optional("ipad_app"): bool,
         vol.Optional("rest"): bool,
         vol.Optional("visible_s"): vol.All(int, vol.Range(min=0, max=100_000_000)),
     }
@@ -273,6 +281,7 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         _clean(msg.get("room"), 128) or None,
         _clean(msg.get("screen"), 32) or None,
         msg.get("mic"),
+        msg.get("ipad_app", False),
     )
     wall = hass.data.get("podvoice_wall_screen")
     if (

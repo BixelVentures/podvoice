@@ -21,7 +21,7 @@ import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
-import {holdToTalk, talkPill, useWallTalk} from './wall-talk';
+import {FAILURE, holdToTalk, talkPill, useWallTalk} from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -141,7 +141,7 @@ function TopBar() {
   const link = useLinkState();
   // The long press opens Svar at once, where the conversation's answer builds (A-SvarKort): the page is there while
   // the talk connects, not seconds later when the engine listens (owner, 8 Dec: »siden manglede da den startede«).
-  const opening = talk.phase === 'starting' || talk.phase === 'listening';
+  const opening = talk.phase === 'starting' || talk.phase === 'listening' || talk.failure === FAILURE.micHttps;
   useEffect(() => {
     if (opening && currentScreen(useNav.getState()) !== 'answers' && !useRest.getState().active) {
       useNav.getState().push('answers');

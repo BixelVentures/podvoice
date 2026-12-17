@@ -201,8 +201,12 @@ describe('PodView HA panel', () => {
     });
   });
 
-  it('holding Svar starts the wall’s talk; without a microphone the key says so and rests (the owner, 6 Dec)',
-    async () => {
+  it.each([
+    {secure: true, failure: FAILURE.micUnavailable},
+    {secure: false, failure: FAILURE.micHttps},
+  ])('holding Svar opens once and explains blocked capture (secure context $secure)', async ({secure, failure}) => {
+    vi.stubGlobal('isSecureContext', secure);
+    try {
       const user = userEvent.setup();
       mount();
       const key = screen.getByRole('button', {name: /^Se tidligere svar/});
@@ -212,9 +216,8 @@ describe('PodView HA panel', () => {
         await new Promise(resolve => setTimeout(resolve, HOLD_MS + 100));
       });
       await user.pointer({keys: '[/MouseLeft]', target: key});
-      // This page has no microphone (as a web view on plain http): said on the key, never a stuck state.
       await waitFor(() => {
-        expect([key.dataset.svarState, key.textContent]).toEqual(['fejl', FAILURE.micUnavailable]);
+        expect([key.dataset.svarState, key.textContent]).toEqual(['fejl', failure]);
       });
       // The hold opened Svar once as the talk started (8 Dec); its release did not open it a second time.
       expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
@@ -222,7 +225,10 @@ describe('PodView HA panel', () => {
         resetWallTalk();
       });
       expect(key.dataset.svarState).toBe('hvile');
-    });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('keeps only Hjem, the current and the previous screen mounted; others are built on a visit', async () => {
     const user = userEvent.setup();

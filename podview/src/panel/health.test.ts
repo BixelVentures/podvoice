@@ -28,6 +28,32 @@ describe('wall heartbeat', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    ['iPad', 5, 'Home Assistant/1', true],
+    ['MacIntel', 5, 'Home Assistant/1', true],
+    ['MacIntel', 0, 'Home Assistant/1', false],
+    ['iPhone', 5, 'Home Assistant/1', false],
+    ['iPad', 5, 'Safari', false],
+  ] as const)('reports only iPad app status for %s, touch %s and %s', async (platform, touches, agent, expected) => {
+    const {fake, source} = panel();
+    const win = Object.create(window, {
+      document: {value: document},
+      performance: {value: window.performance},
+      navigator: {value: {platform, maxTouchPoints: touches, userAgent: agent}},
+      isSecureContext: {value: false},
+    }) as Window;
+    const sent = vi.spyOn(fake.hass, 'callWS');
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info, win});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      const message = sent.mock.calls[0]?.[0];
+      expect(message).toEqual({type: 'podvoice/panel_heartbeat', ...info, uptime_s: 0, mic: 'insecure',
+        ...(expected ? {ipad_app: true} : {})});
+    } finally {
+      stop();
+    }
+  });
+
   it('stops new commands after a silent wake and recovers on a fresh HA push without replay', async () => {
     const {fake, source, client} = panel();
     const onAnswer = vi.fn();

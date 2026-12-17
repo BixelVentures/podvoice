@@ -4,6 +4,7 @@
 import {act, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
+import {installWallTalkGuard} from '../panel/wall-talk';
 import {HOLD_MS, Topbar} from './Topbar';
 
 const wait = (ms: number) => act(async () => {
@@ -99,6 +100,27 @@ describe('Svar long press', () => {
       expect(onPress).toHaveBeenCalledTimes(1);
     } finally {
       visibility.mockRestore();
+    }
+  });
+
+  it('cancels an unfinished hold when only the freeze event fires, then accepts the first fresh hold', async () => {
+    const onPress = vi.fn();
+    const onHold = vi.fn();
+    const remove = installWallTalkGuard(document);
+    try {
+      render(bar({onPress, onHold, current: false}));
+      await userEvent.pointer({keys: '[TouchA>]', target: key()});
+      expect(key().dataset.svarHold).toBe('charging');
+      act(() => { document.dispatchEvent(new Event('freeze')); });
+      await wait(HOLD_MS + 50);
+      expect(onHold).not.toHaveBeenCalled();
+      expect(key().dataset.svarHold).toBe('ready');
+      await userEvent.pointer({keys: '[TouchB>]', target: key()});
+      await wait(HOLD_MS + 50);
+      expect(onHold).toHaveBeenCalledTimes(1);
+      expect(onPress).not.toHaveBeenCalled();
+    } finally {
+      remove();
     }
   });
 

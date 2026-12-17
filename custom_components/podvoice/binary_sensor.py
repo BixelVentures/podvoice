@@ -51,6 +51,8 @@ class PodViewWallOnline(BinarySensorEntity):
         health = self._health
         last = health.last_heartbeat
         self._attr_is_on = last is not None and now - last < ONLINE_FOR
+        ipad_live = health.ipad_at is not None and now - health.ipad_at < ONLINE_FOR
+        ipad_mic = health.ipad_mic if ipad_live else None
         self._attr_extra_state_attributes = {
             "last_heartbeat": last.isoformat() if last else None,
             "bundle": health.bundle,
@@ -60,6 +62,7 @@ class PodViewWallOnline(BinarySensorEntity):
             "room": health.room,
             # Whether the wall could open its microphone (insecure = plain http, no getUserMedia).
             "mic": health.mic,
+            "ipad_mic": ipad_mic,
             # The wall's last stall, recovery or died session (panel_stall.py), kept in the history.
             "last_stall": health.stalls[0] if health.stalls else None,
             "stalls": len(health.stalls),
@@ -72,6 +75,7 @@ class PodViewWallOnline(BinarySensorEntity):
             health.stale,
             health.room,
             health.mic,
+            ipad_mic,
             last_stall,
         )
 
