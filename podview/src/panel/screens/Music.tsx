@@ -21,7 +21,7 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, chooseDestination, handoverCover, interruptedTrack, isActive, SELECTED_IDLE_MS, START_KEY, startMusic,
+import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useNow} from '../../lib/hooks/clock';
@@ -35,7 +35,7 @@ import {useQueueRead} from './music-queue';
 import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
   useSpeakerRoom, useStartFailure}
   from './music-speakers';
-import {radio as radio_} from '../../lib/ha/radio';
+import {radio as radio_, RADIO_KEY} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
 
@@ -84,10 +84,8 @@ export function useRoomPlayer() {
   const states = useEntities(players);
   const chosen = usePlayerChoice(state => (room ? state.byRoom[room.id] : undefined));
   const own = chosen && players.includes(chosen) ? chosen : (roomPlayer(states)?.entity_id ?? players[0] ?? null);
-  // The speaker chosen in »Afspil på« is the player's speaker until another is chosen or it has been quiet for
-  // SELECTED_IDLE_MS (podconnect.ts); else the wall's own room's speaker. Only a tap in »Afspil på« changes it: what
-  // another speaker reports never does (owner, 3 Dec: »Det medieplayeren viser, er sandheden«).
-  const selected = useSpeakers(state => state.nextDestination);
+  // All surfaces, the queue and the next explicit tap share one verified output.
+  const selected = useSpeakers(state => state.following ?? state.nextDestination);
   // A stored selection cannot bypass the live catalogue after a failed read or a speaker removal.
   const available = useAllSpeakers();
   const current = selected && !available.some(row => row.id === selected) ? null : selected ?? own;
@@ -359,16 +357,39 @@ function radioPlaysHere(now: RadioNow, entityId: string): boolean {
 // - radio: it plays a station;
 // - other: another Spotify login plays here (shown, never controlled; Player-AndenKonto);
 // - idle and offline.
-// The player shows one speaker: the one chosen in »Afspil på«, else the wall's room's (useRoomPlayer). Music on
-// another speaker is not shown here and never changes the speaker (owner, 3 Dec: »Den højtaler, der er valgt, er der
-// musikken kommer«); a start always goes to the speaker shown. Music moves between speakers only through »Afspil på«.
+// The shared output comes from the live PodConnect players, not a browser preference or
+// a cached queue. Observe once for the entire shell. No service call, move or storage write.
+function useSharedOutput(ids: string[], current: string | null, known: boolean) {
+  const entities = useEntities(ids);
+  const following = useSpeakers(state => state.following);
+  const choosing = useSpeakers(state => !!state.pending || !!state.queued);
+  const busy = useStore(commands.store, state => [START_KEY, MOVE_KEY, RADIO_KEY].some(key => {
+    const phase = state.wishes[key]?.phase;
+    return phase === 'sending' || phase === 'awaiting';
+  }));
+  const active = entities.filter(sharedSpotify);
+  const here = entities.find(row => row?.entity_id === current);
+  const remote = active.length === 1 ? active[0]?.entity_id : null;
+  // Don't switch during a local handover, guess between two live outputs, or replace a
+  // different login/radio in the room. Keep a followed track through pause and resync.
+  const occupied = here && isActive(here) && (accountOf(here) === 'other' ||
+    here.attributes.podconnect_source === 'radio' || enginePlaying(here.state));
+  const ended = following && here && (['idle', 'off', 'standby'].includes(here.state) ||
+    accountOf(here) === 'other' || here.attributes.podconnect_source === 'radio');
+  const output = remote && !occupied && remote !== current ? remote : ended ? null : following;
+  useEffect(() => {
+    if (known && !busy && !choosing && output !== following) useSpeakers.setState({following: output});
+  }, [known, busy, choosing, output, following]);
+}
+
 export function RoomPlayer() {
-  const {room, current} = useRoomPlayer();
+  const {room, current, available} = useRoomPlayer();
   const roomsKnown = useSpeakerRoomsKnown();
+  useSharedOutput(available.map(row => row.id), current, roomsKnown);
   const [open, setOpen] = useState(false);
   const push = useNav(state => state.push);
   const here = useControls(current);
-  const next = useSpeakers(state => state.nextDestination);
+  const next = useSpeakers(state => state.following ?? state.nextDestination);
   // A tap's item on its way (shown at once), and a start that failed (its notice).
   const pendingStart = useSpeakers(state => state.pending);
   const handover = useSpeakers(state => state.handover);
@@ -398,19 +419,13 @@ export function RoomPlayer() {
   // The key names the player's speaker: the wall's room, or the room of the speaker chosen in »Afspil på«.
   const nextRoom = useSpeakerRoom(next);
   const nextEntity = useEntity(next);
-  const here_ = next && next === current ? nextRoom ?? nameOf(nextEntity, next) : room?.name ?? null;
-  // A chosen speaker that has been quiet (nothing playing) for SELECTED_IDLE_MS gives the player back to the wall's
-  // own room (owner rule 6, 13 Nov: a paused or stopped source keeps the player for 10 min).
-  const selectedPlaying = next ? here.entity?.state === 'playing' || here.entity?.state === 'buffering' : true;
+  const here_ = next ? nextRoom ?? nameOf(nextEntity, 'Afspil på') : room?.name ?? null;
+  const state = roomsKnown && current === next ? nextEntity?.state : undefined;
   useEffect(() => {
-    if (!next || selectedPlaying) return;
-    const timer = setTimeout(() => {
-      if (useSpeakers.getState().nextDestination === next) chooseDestination(null);
-    }, SELECTED_IDLE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [next, selectedPlaying]);
+    if (!next || !state) return;
+    return watchSpeakerSelection(next, state, () =>
+      transport.connected() && transport.read(next)?.state === state);
+  }, [next, state]);
   const picker = {
     label: here_ ?? 'Afspil på',
     'aria-label': `Højttaler: ${here_ ?? 'ingen højttaler'} · Vælg højttaler`,
@@ -549,12 +564,12 @@ function ShownPlayer({entityId = null, destination, ...shown}: PlayerProps & {en
   const rows = shown.mode === 'idle' && destination !== undefined;
   const idleRows = useIdleRows(destination ?? null, rows);
   const [held, setHeld] = useState<Held | null>(null);
-  const plays = !!entityId && (shown.mode === 'mine' || shown.mode === 'radio') && shown.playing === true;
-  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.cover, shown.radio?.station]);
+  const plays = !!entityId && (shown.mode === 'mine' || shown.mode === 'radio');
+  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.cover, shown.radio?.station, shown.playing]);
   // What plays is kept while it plays (state from the previous render, as useProgress's anchor).
   if (plays && (held?.key !== key || held.entityId !== entityId)) setHeld({entityId, key, shown});
-  else if (!plays && shown.mode !== 'idle' && held) setHeld(null);
-  const holding = HANDOVER.ms > 0 && shown.mode === 'idle' && !!entityId && held?.entityId === entityId;
+  else if (!plays && (shown.mode !== 'idle' || !!entityId && !held?.shown.playing) && held) setHeld(null);
+  const holding = HANDOVER.ms > 0 && shown.mode === 'idle' && !!entityId && held?.entityId === entityId && held.shown.playing === true;
   useEffect(() => {
     if (!holding) return;
     const timer = setTimeout(() => {
@@ -564,6 +579,11 @@ function ShownPlayer({entityId = null, destination, ...shown}: PlayerProps & {en
       clearTimeout(timer);
     };
   }, [holding]);
+  // During a genuine resync keep the track, with no live controls until placement is confirmed.
+  if (held && shown['data-player-state'] === 'connecting') {
+    return <Player {...held.shown} aria-busy="true" data-player-state="connecting" disabled busy
+      status="Forbinder…" progress={null} seek={null} volume={null} />;
+  }
   if (holding) {
     return <Player {...held.shown} aria-busy="true" data-player-state="handover" pending busy progress={null}
       seek={null} />;

@@ -12,23 +12,33 @@ import {haKeys, serviceResponse, transport} from './transport';
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
 
+// recipe_import.py publishes "" for absent facts and a heading per step, including unnamed steps.
+// Keep the sparse index used by the bundled catalogue; never shift headings over unnamed steps.
+const optionalFact = (schema: z.ZodString) =>
+  z.preprocess(value => value === '' ? undefined : value, schema.optional());
+const phases = z.union([
+  z.record(z.string().regex(/^\d{1,3}$/), text(400)),
+  z.array(z.string().trim().max(400)).max(200).transform(headings =>
+    Object.fromEntries(headings.flatMap((heading, index) => heading ? [[String(index), heading] as const] : []))),
+]);
+
 export const recipeSchema = z.looseObject({
-  title: text(160),
-  steps: z.array(text(4000)).min(1).max(60),
+  title: text(256),
+  steps: z.array(text(4000)).min(1).max(200),
   categories: z.array(text(60)).max(12).optional(),
   publisher: text(120).optional(),
-  portions: text(80).optional(),
+  portions: optionalFact(text(80)),
   waiting: text(120).optional(),
   baking: text(120).optional(),
-  cookingTime: text(120).optional(),
-  totalTime: text(120).optional(),
-  description: text(1200).optional(),
-  image: url.optional(),
-  images: z.array(url).max(12).optional(),
+  cookingTime: optionalFact(text(120)),
+  totalTime: optionalFact(text(120)),
+  description: optionalFact(text(1200)),
+  image: optionalFact(url),
+  images: z.array(url).max(30).optional(),
   ingredients: z.array(text(400)).max(120).optional(),
-  groups: z.array(z.looseObject({title: text(120), lines: z.array(text(400)).max(120)})).max(20).optional(),
+  groups: z.array(z.looseObject({title: text(120), lines: z.array(text(400)).max(200)})).max(20).optional(),
   // Step index → phase title (»Æltning«), the phase starting at that step.
-  phases: z.record(z.string().regex(/^\d{1,2}$/), text(80)).optional(),
+  phases: phases.optional(),
   createdAt: z.number().optional(),
   source: z.looseObject({url, uploadedAt: z.number().optional()}),
 });
@@ -105,7 +115,7 @@ export async function deleteRecipe(client: QueryClient, url: string): Promise<Re
 const uploadSchema = z.looseObject({
   id: z.string().max(128),
   url: z.string().max(2048).optional(),
-  title: z.string().max(200).optional(),
+  title: z.string().max(256).optional(),
   status: z.string().max(40).optional(),
   message: z.string().max(400).optional(),
   // The add-on's closed reason on a rejected or failed upload (not_found, timeout, …), and on a duplicate the
@@ -212,7 +222,7 @@ const addSchema = z.union([
     id: z.string().max(128),
     status: z.string().max(40),
     reason: z.string().max(40).optional(),
-    title: z.string().max(200).optional(),
+    title: z.string().max(256).optional(),
     existing: z.string().max(2048).optional(),
   }),
   z.looseObject({ok: z.literal(false), error: z.string().max(80)}),

@@ -115,18 +115,18 @@ export function ScreenPieces() {
         <div className="grid grid-cols-3 gap-3">
           {['Kind of Blue', 'Regnvejrs-jazz', 'Søndagsmorgen', 'Radiofortællinger', 'Stille folk', 'Fokus uden ord']
             .map((title, index) => (
-              <QuickPick key={title} title={title} line={index % 2 ? 'Album' : 'Playliste'} cover={COVER} roomy
-                label={title} playing={index === 2} onPress={noop} />
+              <QuickPick key={title} title={title} line={index % 2 ? 'Album' : 'Playliste'} roomy
+                cover={index % 2 ? COVER : null} label={title} playing={index === 2} onPress={noop} />
             ))}
         </div>
         <Shelf id="gallery" title="Til torsdag eftermiddag" ai why="Regnvejr og torsdag eftermiddag">
           {['Regnvejrs-jazz', 'Klaver og te', 'Grå dag, varm lyd', 'Bossa i regnen', 'Nordisk lys'].map(title => (
-            <ShelfTile key={title} title={title} line="Playliste" cover={COVER} label={title}
+            <ShelfTile key={title} title={title} line="Playliste" cover={null} label={title}
               playing={title === 'Klaver og te'} onPress={noop} />
           ))}
         </Shelf>
         {/* A heading with a key at its right: the same title-to-subtitle spacing as one without (owner, 30 Nov). */}
-        <Shelf id="gallery-action" title="For dig" why="Det, I spiller mest"
+        <Shelf id="gallery-action" title="Fordi I hører Bon Iver" ai why="Akustiske sange til en rolig aften"
           action={<Button variant="kant" size={44}>Se alle</Button>}>
           {['Holocene', 'Flume', 'Re: Stacks'].map(title => (
             <ShelfTile key={title} title={title} line="Bon Iver" cover={COVER} label={title} onPress={noop} />

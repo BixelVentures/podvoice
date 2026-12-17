@@ -358,10 +358,60 @@ describe('Musik on the HA panel', () => {
     expect(aside.getByRole('button', {name: 'Slå lyd til'})).toBeTruthy();
   });
 
-  // Owner, 3 Dec: »Det medieplayeren viser, er sandheden … Den højtaler, der er valgt, er der musikken kommer«. Music
-  // on a speaker nobody chose in »Afspil på« is not shown, never changes the player's speaker, and its controls are not
-  // offered: the player stays the wall's room's, and a start from it goes there.
-  it('your music on a speaker nobody chose: the player stays on the wall’s room and never controls it', async () => {
+  it('a second screen follows the confirmed shared Spotify session without a local pick or a move', async () => {
+    mount(f => {
+      f.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+      f.patch('media_player.stue', 'playing', {media_title: 'Flowers', media_artist: 'Miley Cyrus',
+        media_content_id: 'spotify:track:1', podconnect_source: 'spotify', podconnect_account: 'own'});
+    });
+    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    await waitFor(() => {
+      expect(aside.getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
+    });
+    expect(aside.getByText('Flowers', {ignore: '[aria-hidden="true"] *'})).toBeTruthy();
+    expect(storedSelection()).toBeNull();
+    expect(called('music_move')).toHaveLength(0);
+    expect(called('play_media')).toHaveLength(0);
+    act(() => { fake.patch('media_player.stue', 'paused', {}); });
+    await waitFor(() => { expect(aside.getByRole('button', {name: 'Afspil'})).toBeTruthy(); });
+    act(() => { fake.patch('media_player.stue', 'idle', {media_title: undefined, media_content_id: undefined}); });
+    await waitFor(() => {
+      expect(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
+    });
+  }, 8500);
+
+  it('selecting the output already playing is silent, also when the old room still has a paused track', async () => {
+    const user = userEvent.setup();
+    mount();
+    const {speakers} = await openSheet(user);
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flowers', media_artist: 'Miley Cyrus',
+        media_content_id: 'spotify:track:1', podconnect_source: 'spotify', podconnect_account: 'own'});
+      fake.patch('media_player.kokkenalrum', 'paused', {});
+    });
+    await user.click(speakers.getByRole('button', {name: /^Stue/}));
+    expect(called('media_pause')).toHaveLength(0);
+    expect(called('media_play')).toHaveLength(0);
+    expect(called('music_move')).toHaveLength(0);
+    expect(called('play_media')).toHaveLength(0);
+  });
+
+  it('an actual reconnect retains the title and pauses command access until the room is confirmed again', async () => {
+    mount();
+    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    await aside.findByRole('button', {name: 'Pause'});
+    const title = fake.hass.states['media_player.kokkenalrum']?.attributes.media_title as string;
+    fake.handle('podvoice.speaker_rooms', () => new Promise(() => undefined));
+    act(() => { transport.resync(); });
+    await waitFor(() => {
+      expect(aside.getByRole<HTMLButtonElement>('button', {name: 'Pause'}).disabled).toBe(true);
+    });
+    expect(aside.getByText(title, {ignore: '[aria-hidden="true"] *'})).toBeTruthy();
+    expect(aside.queryByText('Vælg musik')).toBeNull();
+    expect(called('media_pause')).toHaveLength(0);
+  });
+
+  it('music with no verified account on another speaker never takes over the room', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
@@ -639,7 +689,7 @@ describe('Musik on the HA panel', () => {
     }
   });
 
-  it('Player-Tom: »Hør igen« on its own; the period’s first AI pick once Find musik has read it', async () => {
+  it('Player-Tom shares Musik L’s first AI pick before and after opening Find musik', async () => {
     queryClient.clear();
     fakeFindMusic.addon = 'up';
     const user = userEvent.setup();
@@ -647,15 +697,14 @@ describe('Musik on the HA panel', () => {
     const aside = showIdle();
     const period = discoveryPeriodLabel(Date.now());
     await aside.findByRole('group', {name: 'Hør igen'});
-    // Nothing reads the AI picks at the page's start (the lead's decision, 30 Nov): only Find musik, when it opens.
-    expect(called('music_picks')).toHaveLength(0);
-    expect(aside.queryByRole('group', {name: period})).toBeNull();
+    await aside.findByRole('group', {name: period});
+    expect(called('music_picks')).toHaveLength(1);
+    expect(called('play_media')).toHaveLength(0);
     act(() => {
       useNav.getState().push('find');
     });
-    await waitFor(() => {
-      expect(called('music_picks')).toHaveLength(1);
-    });
+    await within(musicView()).findByText('Regnvejr og torsdag aften');
+    expect(called('music_picks')).toHaveLength(1);
     act(() => {
       useNav.getState().back();
     });
@@ -700,7 +749,8 @@ describe('Musik on the HA panel', () => {
       mount();
       const aside = showIdle();
       await aside.findByRole('group', {name: 'Hør igen'});
-      expect(called('music_picks')).toHaveLength(0);
+      await screen.findByRole('button', {name: /^Musik, Playlister/});
+      expect(called('music_picks')).toHaveLength(1);
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     } finally {
@@ -713,14 +763,15 @@ describe('Musik on the HA panel', () => {
     mount();
     const aside = within(await screen.findByRole('complementary', {name: 'Rummets musik'}));
     // The page keeps Find musik's reads warm from its start (FindMusicPrefetch), once each, never twice; the AI picks
-    // share Hjem's Musik widget's key (»forslag«).
+    // are read once by Musik L even while a track is playing.
     await waitFor(() => {
       expect(called('music_shelf').filter(call => call.data.shelf === 'recently_played')).toHaveLength(1);
     });
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 50));
     });
-    for (const service of ['music_picks', 'music_moods', 'music_recent', 'music_playlists'])
+    expect(called('music_picks')).toHaveLength(1);
+    for (const service of ['music_moods', 'music_recent', 'music_playlists'])
       expect(called(service).length).toBeLessThanOrEqual(1);
     for (const name of ['recently_played', 'top_tracks'])
       expect(called('music_shelf').filter(call => call.data.shelf === name)).toHaveLength(1);
@@ -1204,39 +1255,44 @@ describe('G7: music entries and routes', () => {
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     });
     expect(document.querySelector('[data-player-state="away"]')).toBeNull();
-    await user.click(screen.getByRole('button', {name: /^Musik, (Find musik|Playlister|Hør igen)/}));
+    await user.click(screen.getByRole('button', {name: /^Musik, (AI-forslag|Find musik|Playlister|Hør igen)/}));
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
   });
 
-  it('while paused, Musik opens Find musik and shows playlists on return, keeping AI picks in Find musik', async () => {
+  it('while paused, Musik opens Find musik and keeps the same AI suggestions on return', async () => {
     const user = userEvent.setup();
     mount();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'paused', {});
     });
-    expect(called('music_picks')).toHaveLength(0);
-    await user.click(screen.getByRole('button', {name: /^Musik, (Find musik|Playlister|Hør igen)/}));
-    expect(await screen.findByText('Regnvejr og torsdag aften')).toBeTruthy();
+    const home = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    expect(called('music_picks')).toHaveLength(1);
+    await user.click(home);
+    expect(await within(musicView()).findByText('Regnvejr og torsdag aften')).toBeTruthy();
     await waitFor(() => {
-      expect(called('music_picks')).toHaveLength(1);
       expect(called('music_playlists')).toHaveLength(1);
     });
     act(() => {
       useNav.getState().back();
     });
-    const widget = await screen.findByRole('button', {name: /^Musik, Playlister/});
+    const widget = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    expect(widget.getAttribute('aria-label')).toBe(home.getAttribute('aria-label'));
     expect(widget.getAttribute('data-opens')).toBe('find');
     await user.click(widget);
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
+    expect(called('music_picks')).toHaveLength(1);
+    expect(called('play_media')).toHaveLength(0);
   });
 
   it('the cover opens Kø directly without browsing, even as playback ends', async () => {
     const user = userEvent.setup();
     mount();
+    await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    expect(called('music_picks')).toHaveLength(1);
     const view = await openMusic(user);
     expect(view.getByRole('radio', {name: 'Kø', checked: true})).toBeTruthy();
     expect(view.queryByRole('button', {name: 'Find musik'})).toBeNull();
-    expect(called('music_picks')).toHaveLength(0);
+    expect(called('music_picks')).toHaveLength(1);
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
@@ -2160,7 +2216,9 @@ describe('starts that wait, confirm or fail', () => {
     expect(useSpeakers.getState().nextDestination).toBeNull();
     // The next tap goes where the player shows: Køkkenalrum, never the room that reported for a moment.
     const [again] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
-    if (again) await user.click(again);
+    if (!again) throw new Error('missing card');
+    await user.click(again);
+    expect(again.isConnected).toBe(true);
     expect(called('play_media').map(call => call.entityId))
       .toEqual(['media_player.kokkenalrum', 'media_player.kokkenalrum']);
   });

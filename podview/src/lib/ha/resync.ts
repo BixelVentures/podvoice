@@ -28,8 +28,12 @@ export function installResync(source: HaTransport = appTransport, win: Window = 
     if (doc.visibilityState === 'visible') resync();
   };
   const focus = () => {
-    if (blurred !== null && now() - blurred >= RESYNC_QUIET_MS) visible();
+    const away = blurred !== null && now() - blurred >= RESYNC_QUIET_MS;
     blurred = null;
+    // A visible desktop window keeps receiving HA pushes while unfocused. Don't invalidate its speaker
+    // placement just because another window was in front. iPad (even in desktop mode) can resume with
+    // focus alone. Real visibility changes, pageshow and broken links still take the full recovery path.
+    if (away && (win.navigator.maxTouchPoints !== 0 || !source.connected())) visible();
   };
   const hostVisible = () => {
     if (!parent?.document.hidden) visible();

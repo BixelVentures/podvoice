@@ -50,7 +50,7 @@ describe('PodView HA panel', () => {
     expect(screen.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     // The player owns the room's track. Musik opens Find musik regardless of how far its catalogue has loaded.
     expect(screen.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/})).toBeTruthy();
-    const music = await screen.findByRole('button', {name: /^Musik, (Find musik|Playlister|Hør igen)/});
+    const music = await screen.findByRole('button', {name: /^Musik, (AI-forslag|Find musik|Playlister|Hør igen)/});
     expect(music.getAttribute('data-opens')).toBe('find');
     expect(screen.getByRole('button', {name: /^Lys, Tændt.*Natlys/})).toBeTruthy();
     expect(await screen.findByRole('button', {name: /Timer.*Start en timer/})).toBeTruthy();

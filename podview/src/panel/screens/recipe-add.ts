@@ -78,7 +78,7 @@ interface AddState {
   /** The recipes that carry »Ny«, named as `recipe` is. */
   fresh: string[];
   notice: AddNotice | null;
-  /** A recipe »Færdig« brings into view once the catalogue has it. */
+  /** A confirmed link import to bring into view as soon as the catalogue includes it. */
   reveal: string | null;
   /** The journal's saved ids already seen (null: not read yet while Opskrifter was shown). */
   seen: string[] | null;
@@ -123,7 +123,7 @@ export function clearAddNotice(id: string) {
   if (useRecipeAdd.getState().notice?.id === id) useRecipeAdd.setState({notice: null});
 }
 
-/** How the catalogue names a recipe for »Ny« and »Færdig«. */
+/** How the catalogue names a recipe for »Ny« and navigation. */
 export const recipeKey = (recipe: Recipe) => recipe.source.url;
 const titleKey = (title: string) => `title:${title}`;
 
@@ -179,12 +179,15 @@ interface Ending {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function finish(client: QueryClient, token: number, ending: Ending) {
-  const {outcome, id, title} = ending;
+  const {outcome, id} = ending;
+  let title = ending.title;
   let url = ending.url;
   const done = outcome === 'saved' || outcome === 'duplicate';
   if (outcome === 'saved' && !url && id) {
     // A save answered at once names no link: the journal's row for it does.
-    url = (await readUploadRows())?.find(row => row.id === id)?.url;
+    const row = (await readUploadRows())?.find(item => item.id === id);
+    url = row?.url;
+    title ??= row?.title;
   }
   if (done) {
     // The catalogue is read again before the answer shows, so »Åbn opskrift« finds the recipe.
@@ -199,14 +202,16 @@ async function finish(client: QueryClient, token: number, ending: Ending) {
   const seen = id && outcome === 'saved' && state.seen && !state.seen.includes(id) ? [...state.seen, id]
     : state.seen;
   const fresh = outcome === 'saved' && key && !state.fresh.includes(key) ? [...state.fresh, key] : state.fresh;
+  const reveal = done ? key : state.reveal;
   if (state.open) {
-    useRecipeAdd.setState({phase: 'result', slow: false, outcome, title: title ?? null, recipe: key, fresh, seen});
+    useRecipeAdd.setState({phase: 'result', slow: false, outcome, title: title ?? null, recipe: key, fresh, seen,
+      reveal});
     return;
   }
   // The sheet was closed meanwhile: the outcome is a notice above the grid, and the sheet starts afresh.
   const text = outcome === 'saved' ? savedText(title ?? '') : outcome === 'duplicate' ? duplicateText(title ?? '')
     : OUTCOME_TEXT[outcome];
-  useRecipeAdd.setState({...START, fresh, seen,
+  useRecipeAdd.setState({...START, fresh, seen, reveal,
     notice: {id: `add-${String(token)}`, level: done ? 'ok' : 'fejl', title: text}});
 }
 

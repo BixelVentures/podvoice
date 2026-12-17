@@ -17,7 +17,7 @@ import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
 import {itemSchema} from './find-music';
-import {revisionOf} from './media';
+import {enginePlaying, revisionOf} from './media';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, serviceResponse} from './transport';
 
@@ -46,6 +46,9 @@ export const hasTrack = (entity: HassEntityState | null) => {
 // paused with no track is not music (G7 #2: it never turns another room's player into »away«).
 export const ownMusic = (entity: HassEntityState | null) =>
   isActive(entity) && hasTrack(entity) && accountOf(entity) !== 'other' && sourceOf(entity) !== 'radio';
+export const sharedSpotify = (entity: HassEntityState | null) =>
+  entity?.state === 'playing' && accountOf(entity) === 'own' && sourceOf(entity) === 'spotify' && hasTrack(entity);
+
 /**
  * The one »playing« rule for every music tile (Find musik's shelves, its search and Hurtigt igen): the speaker
  * reports, right now, that it plays this uri (its media_content_id). PodConnect's rooms report the track only, never
@@ -336,6 +339,8 @@ export interface StartFailure {
 interface Speakers {
   // Where the next start goes (a speaker chosen in »Afspil på« this session). Null: the screen's room's speaker.
   nextDestination: string | null;
+  // Observed output on this session, never a persisted room preference.
+  following: string | null;
   queued: QueuedChoice | null;
   pending: PendingStart | null;
   failed: StartFailure | null;
@@ -352,17 +357,23 @@ export const SELECTED_IDLE_MS = 10 * 60_000;
 // It is the one source of both the speaker the player shows and where a start goes (useRoomPlayer), so after a reload
 // they are the same speaker; an older choice (e.g. Frida's room this morning) is gone and the wall's room is shown.
 export const SELECTED_KEY = 'podview.selectedSpeaker';
-export function storedSelection(): string | null {
+function savedSpeaker() {
   try {
     const raw = globalThis.localStorage.getItem(SELECTED_KEY);
-    const saved = raw ? (JSON.parse(raw) as {to?: unknown; at?: unknown}) : null;
+    const saved = raw ? (JSON.parse(raw) as {to?: unknown; at?: unknown; playing?: unknown}) : null;
     return saved && typeof saved.to === 'string' && typeof saved.at === 'number' &&
-      Date.now() - saved.at < SELECTED_IDLE_MS ? saved.to : null;
+      Number.isFinite(saved.at) && saved.at <= Date.now()
+      ? {to: saved.to, at: saved.at, playing: saved.playing === true} : null;
   } catch {
     return null;
   }
 }
-export const useSpeakers = create<Speakers>(() => ({nextDestination: storedSelection(), queued: null, pending: null,
+export function storedSelection(): string | null {
+  const saved = savedSpeaker();
+  return saved && Date.now() - saved.at < SELECTED_IDLE_MS ? saved.to : null;
+}
+
+export const useSpeakers = create<Speakers>(() => ({following: null, nextDestination: storedSelection(), queued: null, pending: null,
   failed: null, failedSpeakers: [], handover: null}));
 
 // »Afspil på« picks the player's speaker (owner rule, 13 Nov: the player owns the speaker choice; the last tap wins).
@@ -370,14 +381,44 @@ export const useSpeakers = create<Speakers>(() => ({nextDestination: storedSelec
 // playing, paused or stopped). Once nothing has played on it for SELECTED_IDLE_MS the player goes back to the
 // wall's own room (RoomPlayer's reset), so a pause in a child's room never lingers on the wall for long.
 export function chooseDestination(to: string | null) {
-  useSpeakers.setState({nextDestination: to});
+  useSpeakers.setState({nextDestination: to, following: null});
+  saveDestination(to);
+}
+
+function saveDestination(to: string | null, playing = false) {
   try {
-    if (to) globalThis.localStorage.setItem(SELECTED_KEY, JSON.stringify({to, at: Date.now()}));
+    if (to) globalThis.localStorage.setItem(SELECTED_KEY, JSON.stringify({to, at: Date.now(), playing}));
     else globalThis.localStorage.removeItem(SELECTED_KEY);
   } catch {
     // Without storage the choice lives until the page reloads.
   }
 }
+
+// A reload must measure silence, not the age of the tap. Refresh only an explicit selection while that
+// speaker is playing. A disconnected client or an incomplete catalogue cannot establish ten quiet minutes.
+export function watchSpeakerSelection(to: string, state: string, confirmed: () => boolean): () => void {
+  const current = () => useSpeakers.getState().nextDestination === to && confirmed();
+  const remember = () => {
+    if (current() && savedSpeaker()?.to === to) saveDestination(to, true);
+  };
+  if (enginePlaying(state)) {
+    remember();
+    const interval = setInterval(remember, 60_000);
+    return () => { clearInterval(interval); };
+  }
+  if (!['idle', 'paused', 'off', 'standby'].includes(state)) return () => undefined;
+  const saved = savedSpeaker();
+  const same = saved?.to === to;
+  if (same && saved.playing && current()) saveDestination(to);
+  const elapsed = same && !saved.playing ? Date.now() - saved.at : 0;
+  const timer = setTimeout(() => {
+    if (!current()) return;
+    if (savedSpeaker()?.to === to) saveDestination(null);
+    useSpeakers.setState({nextDestination: null});
+  }, Math.max(0, SELECTED_IDLE_MS - elapsed));
+  return () => { clearTimeout(timer); };
+}
+
 // A start was sent: the chosen speaker stays the player's (kept for the existing callers; nothing to spend).
 export function consumeDestination() {
   // The choice is the player's speaker, not a one-shot: a start never moves the player away from it.
@@ -493,6 +534,12 @@ export function speakerPicker(store: CommandStore = appCommands, commands = musi
     }
     useSpeakers.setState(current => ({queued: null, failed: null,
       failedSpeakers: current.failedSpeakers.filter(id => id !== to)}));
+    // A tap on the output already playing the account is selection, never a handover
+    // from a stale/paused origin. Re-read at the tap, including deferred choices.
+    if (sharedSpotify(store.source.read(to))) {
+      chooseDestination(to);
+      return 'here' as const;
+    }
     if (context.from && context.from !== to && ownMusic(context.entity)) {
       // The music moves, and the player follows it to the speaker it moves to.
       chooseDestination(to);

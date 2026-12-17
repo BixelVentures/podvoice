@@ -4,47 +4,29 @@
 // itself, the search's top result, and the 56-px search field above the shelves (PARITY decision 5) with its clear
 // key. Presentational: the screen gives the items and presses.
 import {motion, useReducedMotion} from 'motion/react';
-import {useId, useRef, useState} from 'react';
+import {useId, useRef} from 'react';
 import type {ReactNode, RefObject, SyntheticEvent} from 'react';
 import {Input, SearchField} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {AiTag} from './AiTag';
 import {Button, pressable, TapButton} from './Button';
 import {IconKey} from './Controls';
-import {CoverPlaceholder, useCover} from './Cover';
+import {MusicArtwork} from './Cover';
 import {Glyph} from './glyphs';
 import {TAP_SLOP} from './tap';
 import {QueueBars} from './Queue';
 import {ScrollArea} from './ScrollArea';
 import {cx} from './tv';
 
-/** A cover that fades in (opacity only) once decoded; until then the tile's own surface shows. Without a picture, or
- *  when it does not load, the kit's CoverPlaceholder stands there. */
-export function ShelfCover({src, size = 136, round = false, className}: {src: string | null; size?: 64 | 136;
-  round?: boolean; className?: string}) {
-  const [ready, setReady] = useState(false);
-  const reduced = useReducedMotion();
-  const cover = useCover(src);
+/** Use the same art for every size of the same music item. */
+export function ShelfCover({title, src, size = 136, round = false, className}: {
+  title: string; src: string | null; size?: 64 | 136; round?: boolean; className?: string;
+}) {
   return (
     <span className={cx('relative block flex-none overflow-hidden bg-pv-surface-2 [transform:translateZ(0)]',
       size === 136 ? 'size-[136px]' : 'size-16', round ? 'rounded-full' : size === 136 ? 'rounded-[16px]' : '',
       className)}>
-      {cover.src ? (
-        <motion.img
-          className="pointer-events-none block size-full object-cover"
-          src={cover.src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          initial={false}
-          animate={{opacity: ready ? 1 : 0}}
-          transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
-          onLoad={() => {
-            setReady(true);
-          }}
-          onError={cover.onError}
-        />
-      ) : <CoverPlaceholder size={size === 136 ? 48 : 28} />}
+      <MusicArtwork title={title} src={src} />
     </span>
   );
 }
@@ -92,7 +74,7 @@ export function ShelfTile({title, line, cover, label, describedBy, busy = false,
       onPress={onPress}
     >
       <span className="relative">
-        <ShelfCover src={cover} round={round} className="group-data-[busy]/tile:opacity-60" />
+        <ShelfCover title={title} src={cover} round={round} className="group-data-[busy]/tile:opacity-60" />
         {playing ? <PlayingMark size={136} /> : null}
       </span>
       <strong className="truncate text-[16px] leading-[1.2] font-bold">{title}</strong>
@@ -102,12 +84,13 @@ export function ShelfTile({title, line, cover, label, describedBy, busy = false,
       </span>
     </TapButton>
   );
-  return action ? (
+  // The queue action comes and goes on a playback update. Keep the pressed tile mounted.
+  return (
     <div className="relative flex-none snap-start">
       {tile}
-      <div className="absolute top-[84px] right-2">{action}</div>
+      {action ? <div className="absolute top-[84px] right-2">{action}</div> : null}
     </div>
-  ) : tile;
+  );
 }
 
 /** A tile's place while its shelf fetches: one card's height, invisible (the page does not shrink and spring back). */
@@ -194,7 +177,7 @@ export function Shelf({id, title, ai = false, why, status, retry, busy, bare = f
   children}: ShelfProps) {
   const reduced = useReducedMotion();
   const uid = useId();
-  const described = ai && why ? `${uid}-badge ${uid}-why` : undefined;
+  const described = ai ? (why ? `${uid}-badge ${uid}-why` : `${uid}-badge`) : undefined;
   const line = status ? (
     <p className={cx('text-pv-body leading-[normal] text-pv-ink-2', bare && 'absolute inset-x-0 top-0')}
       role="status">
@@ -261,7 +244,7 @@ export function QuickPick({title, line, cover, label, busy = false, playing = fa
       onPress={onPress}
     >
       <span className={cx('relative flex-none', (roomy || action) && 'pv-qp-cover overflow-hidden')}>
-        <ShelfCover src={cover} size={64} className="group-data-[busy]/tile:opacity-60" />
+        <ShelfCover title={title} src={cover} size={64} className="group-data-[busy]/tile:opacity-60" />
         {playing ? <PlayingMark size={64} /> : null}
       </span>
       <span className={cx('flex min-w-0 flex-col', action ? 'gap-1.5' : roomy ? 'gap-1' : 'gap-0.5')}>
@@ -302,7 +285,8 @@ export function TopResult({title, line, cover, round = false, label, busy = fals
       onPress={onPress}
     >
       <span className="relative flex-none">
-        <ShelfCover src={cover} round={round} className={cx('size-28 group-data-[busy]/tile:opacity-60',
+        <ShelfCover title={title} src={cover} round={round} className={cx(
+          'size-28 group-data-[busy]/tile:opacity-60',
           !round && 'rounded-[12px]')} />
         {playing ? <PlayingMark size={64} /> : null}
       </span>
@@ -422,8 +406,8 @@ export function MixCover({title, line, cover, count, playing, paused, onPress}: 
     <TapButton aria-label={'Åbn ' + title} aria-description={state ?? undefined} onPress={onPress}
       className={cx(pressable, 'block min-w-0 shrink-0 basis-[calc((100%-48px)/3)] snap-start text-left')}>
       <span className="relative isolate block aspect-[1.46] overflow-hidden rounded-[20px] bg-pv-surface-2">
-        <ShelfCover src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
-        <span className="absolute inset-0 -z-10 bg-linear-to-b from-black/70 to-transparent" />
+        <ShelfCover title={title} src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
+        <span className="absolute inset-0 -z-10 bg-linear-to-b from-black/75 via-black/50 to-transparent" />
         <span className="mt-[7%] mx-[6%] line-clamp-2 text-[5.1cqw] leading-[.96] font-extrabold tracking-[-.05em]
           break-words text-white">{title}</span>
         {state ? (

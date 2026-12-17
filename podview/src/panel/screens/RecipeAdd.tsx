@@ -9,7 +9,7 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {TRANSITION} from '../../lib/motion/tokens';
-import {mintSetupLink} from '../../lib/ha/recipes';
+import {mintSetupLink, recipesKeyAll} from '../../lib/ha/recipes';
 import type {RecipeShortcut, RecipeUpload, RecipeUploadsRead, SetupLink} from '../../lib/ha/recipes';
 import {Button, cx, LinkField, ListRow, SheetBody, SheetRow, Sheet} from '../../ui';
 import {QrCode} from '../../ui/QrCode';
@@ -161,8 +161,8 @@ function statusOf(state: ReturnType<typeof useRecipeAdd.getState>): {text: strin
   return {text: ADD_IDLE_TEXT, error: false};
 }
 
-function AddView({onIphone, onHistory, onDone, onOpen, uploads}: {onIphone: () => void; onHistory: () => void;
-  onDone: () => void; onOpen: () => void; uploads: RecipeUploadsRead | undefined}) {
+function AddView({onIphone, onHistory, onOpen, uploads}: {onIphone: () => void; onHistory: () => void;
+  onOpen: (() => void) | null; uploads: RecipeUploadsRead | undefined}) {
   const client = useQueryClient();
   const state = useRecipeAdd();
   const input = useRef<HTMLInputElement>(null);
@@ -181,9 +181,11 @@ function AddView({onIphone, onHistory, onDone, onOpen, uploads}: {onIphone: () =
     <div className="flex flex-col gap-6">
       {ended ? (
         <div className="flex h-14 items-center justify-end gap-3" data-add-result="">
-          <Button variant="sekundaer" size={56} onPress={onDone}>Færdig</Button>
+          <Button variant="sekundaer" size={56} onPress={closeAddSheet}>Færdig</Button>
           {/* The form the focus was in is gone: the focus moves to the result's own key (Escape still closes). */}
-          <Button variant="primaer" size={56} autoFocus onPress={onOpen}>Åbn opskrift</Button>
+          <Button variant="primaer" size={56} autoFocus onPress={onOpen ?? (() => {
+            void client.invalidateQueries({queryKey: recipesKeyAll});
+          })}>{onOpen ? 'Åbn opskrift' : 'Opdatér katalog'}</Button>
         </div>
       ) : (
         <form noValidate className="flex items-center gap-pv-s2" aria-label="Tilføj opskrift fra et link" onSubmit={event => {
@@ -197,7 +199,8 @@ function AddView({onIphone, onHistory, onDone, onOpen, uploads}: {onIphone: () =
         </form>
       )}
       <p className={cx('m-0 min-h-11 text-[15px] leading-[22px]', status.error ? 'text-pv-notice-error-ink'
-        : 'text-pv-ink-2')} role="status" aria-live="polite" data-add-status="">{status.text}</p>
+        : 'text-pv-ink-2')} role="status" aria-live="polite" data-add-status="">{status.text}
+        {ended && !onOpen ? ' · Opskriften er endnu ikke synlig i kataloget.' : null}</p>
       <div className="flex flex-col gap-pv-s2">
         <SheetRow icon="phone" name="Fra iPhone" detail={PATH_DETAIL[IPHONE_PATHS[0]]} onPress={onIphone}
           data-opens="iphone" />
@@ -364,13 +367,11 @@ function HistoryView({uploads, onRetry}: {uploads: RecipeUploadsRead | undefined
 
 // ---- The sheet ------------------------------------------------------------------------------------------------------
 
-export function RecipeAddSheet({uploads, onRetryHistory, onDone, onOpen}: {
+export function RecipeAddSheet({uploads, onRetryHistory, onOpen}: {
   uploads: RecipeUploadsRead | undefined;
   onRetryHistory: () => void;
-  /** »Færdig«: the sheet closes and the recipe is brought into view. */
-  onDone: () => void;
-  /** »Åbn opskrift«. */
-  onOpen: () => void;
+  /** »Åbn opskrift« only once the matching recipe is present. */
+  onOpen: (() => void) | null;
 }) {
   const open = useRecipeAdd(state => state.open);
   const [view, setView] = useState<View>('add');
@@ -406,7 +407,7 @@ export function RecipeAddSheet({uploads, onRetryHistory, onDone, onOpen}: {
       {...(back ? {back} : {})}>
       <Pages view={view} to={to}>
         {view === 'add' ? (
-          <AddView uploads={uploads} onDone={onDone} onOpen={onOpen} onIphone={() => {
+          <AddView uploads={uploads} onOpen={onOpen} onIphone={() => {
             go('iphone');
           }} onHistory={() => {
             go('history');

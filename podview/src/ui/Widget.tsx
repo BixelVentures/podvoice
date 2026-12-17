@@ -2,11 +2,12 @@
 // has the same anatomy: the head (22-px glyph, the name, a »+N« chip; owner 30 Nov: no chevron), one primary line,
 // one context line, the domain's material in the middle, and for Vejr the big temperature and the hours. Sizes
 // S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
-// surface. Musik L shows library rows. The whole widget is one press target (React Aria Button).
+// surface. Musik L shows suggestions or library rows. The whole widget is one press target (React Aria Button).
 import {AiTag} from './AiTag';
 import {pressable, TapButton} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
 import type {CarTone} from './DotMaterial';
+import {MusicArtwork} from './Cover';
 import {Fresh} from './Fresh';
 import {CheckMaterial, NotesMaterial} from './NotesMaterial';
 import {Glyph} from './glyphs';
@@ -248,11 +249,7 @@ function MusicPreview({rows, prim, ctx}: {rows: readonly MusicRow[]; prim: strin
           <span key={row.uri} className="flex h-16 items-center gap-3 border-t border-pv-ink/10">
             <span className={cx('relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg',
               'bg-pv-surface/60')}>
-              <Glyph name="music" size={22} />
-              {row.artwork ? <img src={row.artwork} alt="" decoding="async" draggable={false} ref={markLoaded}
-                className="absolute inset-0 size-full object-cover opacity-0 data-[loaded]:opacity-100"
-                onLoad={event => { event.currentTarget.dataset.loaded = ''; }}
-                onError={event => { delete event.currentTarget.dataset.loaded; }} /> : null}
+              <MusicArtwork title={row.name} src={row.artwork} />
             </span>
             <span className="truncate text-[17px] leading-[22px] font-bold tracking-[-.018em]">{row.name}</span>
           </span>
