@@ -12,6 +12,8 @@ import type {ChadPhase} from './Chad';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx} from './tv';
+import {MicKey} from './VoicePanel';
+import type {WallMicrophone} from './VoicePanel';
 
 // Svar's grille: three calm rows of seven dots, the edge columns a little smaller (a speaker grille).
 export const GRILLE = Array.from({length: 21}, (_, index) => {
@@ -259,6 +261,7 @@ export interface TopbarProps {
   svar: {onPress: () => void; current: boolean; onHold?: () => void; charged?: boolean};
   /** One tap starts or stops the wall conversation. A full-size Chad already owns that action in the panel. */
   chad?: {
+    microphone?: WallMicrophone;
     phase: ChadPhase;
     onPress: () => void;
     inPanel: boolean;
@@ -320,10 +323,12 @@ function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
           aria-label={live ? 'Stop samtalen med Chad' : 'Tal med Chad'} onPress={chad.onPress}
           className={cx(KEY, 'h-12 w-[120px] justify-center gap-1 rounded-pv-pill pr-2 text-lg font-bold shadow-pv-key',
             live && 'bg-pv-music')}>
-          <Chad phase={chad.phase} size={52} />
+          <Chad phase={chad.microphone?.muted && ['listening', 'followup', 'interrupted'].includes(chad.phase)
+            ? 'ready' : chad.phase} size={52} />
           {live ? 'Stop' : 'Chad'}
         </TapButton>
       ) : null}
+      {live && !alone && chad.microphone ? <MicKey mic={chad.microphone} compact /> : null}
       <TapButton id="open-history" data-opens="answers" data-svar-state={state} onPress={svar.onPress}
         aria-label={ariaLabel} aria-current={svar.current ? 'page' : false}
         className={cx(pressable, 'relative flex h-12 items-center justify-center gap-2 rounded-pv-pill',

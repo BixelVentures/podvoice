@@ -1,3 +1,7 @@
+## 2.1.147
+
+- Slå mikrofonen fra og til i en samtale med Chad på skærmen. Integration 0.1.131.
+
 ## 2.1.146
 
 - Chad kan åbne sider i den aktive samtale på skærmen. Kræver indlæst integration 0.1.130.

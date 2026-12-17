@@ -232,6 +232,7 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
 type VoiceExample = ChadPhase | 'input' | 'overlap';
 
 function VoicePanelGallery() {
+  const [muted, setMuted] = useState(false);
   const [sample, setSample] = useState<VoiceExample>('ready');
   const phase = sample === 'input' ? 'listening' : sample === 'overlap' ? 'speaking' : sample;
   return (
@@ -241,11 +242,12 @@ function VoicePanelGallery() {
         {id: 'input', label: 'Din stemme'}, {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'},
         {id: 'overlap', label: 'Begge'}, {id: 'interrupted', label: 'Lytter igen'},
         {id: 'followup', label: 'Opfølgning'}, {id: 'error', label: 'Fejl'},
-      ]} value={sample} onChange={setSample} />
+      ]} value={sample} onChange={next => { setSample(next); setMuted(false); }} />
       <div className="flex h-[692px] w-[372px]" data-gallery="chad">
         <VoicePanel phase={phase} level={sample === 'input' || sample === 'overlap' ? .64 : 0}
+          microphone={{muted, toggle: () => { setMuted(value => !value); }}}
           outputLevel={phase === 'speaking' ? .46 : null} error="Mikrofonen er optaget"
-          onPress={() => { setSample(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
+          onPress={() => { setMuted(false); setSample(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
           <Button variant="sekundaer" size={56} icon="music" className="h-full w-full justify-start rounded-pv-l"
             onPress={noop}>Vælg musik</Button>
         </VoicePanel>

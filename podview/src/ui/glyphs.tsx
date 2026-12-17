@@ -3,6 +3,7 @@
 import {cx} from './tv';
 
 export const GLYPH = {
+  microphoneOff: 'M3 3l18 18M9 5a3 3 0 0 1 6 0v6M9 9v2a3 3 0 0 0 4 2.8M5 10v1a7 7 0 0 0 11.6 5.3M19 10v1q0 1.4-.5 2.5M12 18v4',
   microphone: 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4',
   cloud: 'M6 18h11a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 6 18z',
   sun: 'M7 19h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 19zM11 8a3 3 0 1 0-5.5 1.7',
