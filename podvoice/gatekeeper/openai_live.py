@@ -794,12 +794,27 @@ class OpenAILiveSession:
                     self._active(generation)
                     if startup_deadline.expired():
                         raise LiveProtocolError("live_startup_deadline_expired")
+
+                    async def send_answer() -> None:
+                        self._active(generation)
+                        if startup_deadline.expired():
+                            raise LiveProtocolError("live_startup_deadline_expired")
+                        assert self.on_webrtc_answer is not None
+                        await self.on_webrtc_answer(session_id, answer, generation)
+                        self._active(generation)
+
+                    # A mic peer can negotiate ICE/DTLS while the unmute ACK is in flight.
+                    # Both browser senders stay disabled until live_ready. A text peer must
+                    # still have a confirmed mute *before* it receives the SDP.
+                    microphone = self._webrtc_input_audio_enabled
                     await self._set_input_audio_enabled(
-                        self._webrtc_input_audio_enabled, connection, generation
+                        microphone,
+                        connection,
+                        generation,
+                        on_unmute_sent=send_answer if microphone else None,
                     )
-                    self._active(generation)
-                    assert self.on_webrtc_answer is not None
-                    await self.on_webrtc_answer(session_id, answer, generation)
+                    if not microphone:
+                        await send_answer()
                     self._active(generation)
                     if startup_deadline.expired():
                         raise LiveProtocolError("live_startup_deadline_expired")
@@ -1611,7 +1626,12 @@ class OpenAILiveSession:
             self._ready.set_result(None)
 
     async def _set_input_audio_enabled(
-        self, enabled: bool, connection: Any, generation: int
+        self,
+        enabled: bool,
+        connection: Any,
+        generation: int,
+        *,
+        on_unmute_sent: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         if self._input_audio_enabled is enabled:
             return
@@ -1628,11 +1648,26 @@ class OpenAILiveSession:
                     else connection.session.input_audio.mute
                 )
                 await method(event_id=event_id)
+                if enabled and on_unmute_sent is not None:
+                    await on_unmute_sent()
                 await waiter
+                # A rejected attachment can arrive in the same receive batch as the unmute
+                # ACK. Keep the provider's specific startup error instead of obscuring it.
+                if (
+                    on_unmute_sent is not None
+                    and generation == self._connection_generation
+                    and self._ready is not None
+                    and self._ready.done()
+                    and not self._ready.cancelled()
+                ):
+                    self._ready.result()
                 if generation != self._connection_generation or self._close_requested:
                     raise LiveProtocolError("live_audio_input_mode_superseded")
         finally:
             self._input_audio_waiters.pop(event_id, None)
+            # If answer delivery was interrupted, the reader may already have rejected the ACK.
+            if waiter.done() and not waiter.cancelled():
+                waiter.exception()
 
     async def set_input_audio_enabled(self, enabled: bool) -> None:
         if self.transport != "webrtc" or type(enabled) is not bool:

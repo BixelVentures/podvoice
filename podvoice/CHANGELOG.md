@@ -1,3 +1,7 @@
+## 2.1.144
+
+- Søg i tidligere svar og spørg Chad videre. Hurtigere opstart, tydeligt »Tal nu«, interaktive svar, jævnere overgange og bedre håndtering af appskift i Ro. Integration 0.1.128.
+
 ## 2.1.143
 
 - PodView adskiller appskift ved iPad’ens bundkant fra tryk i kiosk, samler Chad og Svar og åbner Find musik med seks genveje. Integration 0.1.127.

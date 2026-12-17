@@ -33,6 +33,7 @@ import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestCloc
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
 import type {Axis} from '../ui/rest-gesture';
+import {TAP_SLOP} from '../ui/tap';
 import {onPanelInterrupt} from './interrupt';
 import {currentScreen, useNav} from './nav';
 import type {ScreenId} from './nav';
@@ -497,8 +498,6 @@ interface Touch {
   /** It went down on a card (its own press). */
   card: boolean;
   velocity: Velocity;
-  dx: number;
-  dy: number;
 }
 
 // Ro's touches (owner, 28 Nov; rest-gesture.ts): a swipe up lifts Ro off Hjem with the finger and opens Hjem past a
@@ -555,12 +554,20 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
     const {dx, dy} = spot(event, at);
     at.velocity.add(event.timeStamp, dx, dy);
     const velocity = at.velocity.get(event.timeStamp);
-    if (at.axis === 'y') {
-      if (!cancelled && liftOpens(lifted(at, dy), velocity.y, at.height)) onOpen(velocity.y, at.height);
-      else springBack(velocity.y);
-    } else if (at.axis === 'x') {
+    // WebKit can deliver a whole swipe in pointerup. Resolve it from the original down, but
+    // never turn a system gesture, cancellation or sideways night gesture into a wake.
+    const axis = at.axis ?? axisOf(dx, dy);
+    if (at.swipe && axis === 'y' && !cancelled && liftOpens(lifted(at, dy), velocity.y, at.height)) {
+      onOpen(velocity.y, at.height);
+      return;
+    }
+    // Down can catch a returning lift. Even a tap, cancellation or photo drag must let it finish.
+    if (at.axis === 'y' || at.base !== 0 || dimmed.get() !== 1) {
+      springBack(!cancelled && at.axis === 'y' ? velocity.y : 0);
+    }
+    if (at.axis === 'x') {
       pager.current?.release(velocity.x, !cancelled);
-    } else if (!at.moved && !at.card && !cancelled) {
+    } else if (!axis && !at.moved && !at.card && !cancelled) {
       onTap();
     }
   };
@@ -586,14 +593,15 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
         touch.current = {id: event.pointerId, pointerType: event.pointerType, x: event.clientX, y: event.clientY,
           k, height, base: y.get(),
           swipe: startsSwipe(event.clientY - (box.height > 0 ? box.top : 0), box.height || height), axis: null,
-          moved: false, card, velocity: new Velocity(), dx: 0, dy: 0};
+          moved: false, card, velocity: new Velocity()};
         touch.current.velocity.add(event.timeStamp, 0, 0);
         if (!card) onTouch();
       },
       onPointerMoveCapture: (event: ReactPointerEvent<HTMLElement>) => {
         const at = touch.current;
         if (at?.id !== event.pointerId) return;
-        let {dx, dy} = spot(event, at);
+        const {dx: travelX, dy} = spot(event, at);
+        let dx = travelX;
         if (!at.axis) {
           const axis = axisOf(dx, dy);
           if (!axis) return;
@@ -601,11 +609,11 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
           // From the bottom 40 pt, or sideways at night (no photos): never a swipe.
           if (!at.swipe || (axis === 'x' && night)) return;
           at.axis = axis;
-          // It follows from here, without the slop's jump.
-          at.x = event.clientX;
-          at.y = event.clientY;
-          dx = 0;
-          dy = 0;
+          // Keep the lift's original down for distance and velocity, even on a single move.
+          if (axis === 'x') {
+            at.x = event.clientX;
+            dx = 0;
+          }
           try {
             event.currentTarget.setPointerCapture(event.pointerId);
           } catch {
@@ -617,10 +625,11 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
         at.velocity.add(event.timeStamp, dx, dy);
         if (at.axis === 'x') {
           pager.current?.move(dx);
-        } else if (reduced) {
-          dimmed.set(1 - 0.5 * liftOf(lifted(at, dy), at.height));
         } else {
-          y.set(lifted(at, dy));
+          // Only the visual offset skips the tap slop, so the first frame does not jump.
+          const offset = lifted(at, Math.sign(dy) * Math.max(0, Math.abs(dy) - TAP_SLOP));
+          if (reduced) dimmed.set(1 - 0.5 * liftOf(offset, at.height));
+          else y.set(offset);
         }
       },
       onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => {
@@ -773,7 +782,10 @@ function Rested({background, onWake, onOpen}: Background & {
     const panel = background.current;
     if (!shown || !panel) return;
     panel.setAttribute('inert', '');
+    const root = panel.ownerDocument.documentElement;
+    root.setAttribute('data-pv-rest', '');
     return () => {
+      root.removeAttribute('data-pv-rest');
       panel.removeAttribute('inert');
     };
   }, [background, shown]);

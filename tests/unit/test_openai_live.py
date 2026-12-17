@@ -3359,3 +3359,61 @@ async def test_old_reader_rejects_late_event_after_stop_and_new_generation(late)
     assert session._connection_generation == 2 and session._connection is fresh
     assert session.final_usage_seconds is None and session.usage_snapshot() == before
     await session.close()
+
+
+async def test_mic_peer_negotiates_during_unmute_ack_but_cannot_become_ready_without_it():
+    session, sdk, _ = webrtc_provider(timeout_s=1)
+    answered = asyncio.Event()
+    sdk.session.input_audio.unmute.side_effect = None
+
+    async def deliver_answer(*_):
+        sdk.session.input_audio.unmute.assert_awaited_once()
+        await sdk.acknowledge()
+        answered.set()
+
+    session.on_webrtc_answer = AsyncMock(side_effect=deliver_answer)
+    startup = asyncio.create_task(session.connect())
+    try:
+        # The browser can now start ICE even when the provider hasn't replied to unmute.
+        await asyncio.wait_for(answered.wait(), 0.5)
+        exact = sdk.session.input_audio.unmute.await_args.kwargs["event_id"]
+        await session._handle({"type": "session.started", "session": {"id": "session_live"}}, 1)
+        await session._handle({"type": "session.input_audio.unmuted", "client_event_id": exact}, 0)
+        await session._handle({"type": "session.input_audio.muted", "client_event_id": exact}, 1)
+        await session._handle({"type": "session.input_audio.unmuted", "client_event_id": "x"}, 1)
+        await asyncio.sleep(0)
+        assert session._attachment_acked and session.provider_session_started
+        assert not startup.done() and not session._ready.done()
+        assert session._input_audio_enabled is None
+        await session._handle({"type": "session.input_audio.unmuted", "client_event_id": exact}, 1)
+        await startup
+        assert session._ready.done() and session._input_audio_enabled is True
+        session.on_webrtc_answer.assert_awaited_once()
+    finally:
+        await session.close()
+        await asyncio.gather(startup, return_exceptions=True)
+
+
+async def test_mic_peer_close_during_unmute_ack_retires_the_offer_and_ignores_late_ack():
+    session, sdk, budget = webrtc_provider(timeout_s=1)
+    answered = asyncio.Event()
+    sdk.session.input_audio.unmute.side_effect = None
+
+    async def deliver_answer(*_):
+        await sdk.acknowledge()
+        answered.set()
+
+    session.on_webrtc_answer = AsyncMock(side_effect=deliver_answer)
+    startup = asyncio.create_task(session.connect())
+    try:
+        await asyncio.wait_for(answered.wait(), 0.5)
+        exact = sdk.session.input_audio.unmute.await_args.kwargs["event_id"]
+    finally:
+        await session.close()
+        await asyncio.gather(startup, return_exceptions=True)
+    await session._handle({"type": "session.input_audio.unmuted", "client_event_id": exact}, 1)
+    assert session._input_audio_enabled is None and not session._input_audio_waiters
+    assert session._connection is None and sdk.released
+    session.on_webrtc_answer.assert_awaited_once()
+    sdk.session.close.assert_awaited_once()
+    assert not budget.snapshot(session.api_key, session.backend_model)["production_sessions"]

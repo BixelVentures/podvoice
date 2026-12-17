@@ -229,18 +229,23 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   )},
 ];
 
+type VoiceExample = ChadPhase | 'input' | 'overlap';
+
 function VoicePanelGallery() {
-  const [phase, setPhase] = useState<ChadPhase>('ready');
+  const [sample, setSample] = useState<VoiceExample>('ready');
+  const phase = sample === 'input' ? 'listening' : sample === 'overlap' ? 'speaking' : sample;
   return (
     <section aria-label="Chad" className="flex flex-col items-center gap-pv-s2" data-gallery-kind="chad">
-      <Segment<ChadPhase> aria-label="Vis tilstand" options={[
+      <Segment<VoiceExample> aria-label="Vis tilstand" options={[
         {id: 'ready', label: 'Klar'}, {id: 'starting', label: 'Starter'}, {id: 'listening', label: 'Lytter'},
-        {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'}, {id: 'interrupted', label: 'Lytter igen'},
-        {id: 'error', label: 'Fejl'},
-      ]} value={phase} onChange={setPhase} />
+        {id: 'input', label: 'Din stemme'}, {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'},
+        {id: 'overlap', label: 'Begge'}, {id: 'interrupted', label: 'Lytter igen'},
+        {id: 'followup', label: 'Opfølgning'}, {id: 'error', label: 'Fejl'},
+      ]} value={sample} onChange={setSample} />
       <div className="flex h-[692px] w-[372px]" data-gallery="chad">
-        <VoicePanel phase={phase} level={null} error="Mikrofonen er optaget"
-          onPress={() => { setPhase(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
+        <VoicePanel phase={phase} level={sample === 'input' || sample === 'overlap' ? .64 : 0}
+          outputLevel={phase === 'speaking' ? .46 : null} error="Mikrofonen er optaget"
+          onPress={() => { setSample(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
           <Button variant="sekundaer" size={56} icon="music" className="h-full w-full justify-start rounded-pv-l"
             onPress={noop}>Vælg musik</Button>
         </VoicePanel>

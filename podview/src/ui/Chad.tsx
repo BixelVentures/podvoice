@@ -4,7 +4,7 @@ import {useShown} from '../lib/motion/shown';
 import {DUR, SPRING, springParams} from '../lib/motion/tokens';
 import {cx} from './tv';
 
-export type ChadPhase = 'ready' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'error' | 'interrupted';
+export type ChadPhase = 'ready' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'error' | 'interrupted' | 'followup';
 
 interface ChadProps {
   phase: ChadPhase;
@@ -123,17 +123,22 @@ function atEase(age: number) {
 }
 
 function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
-  const input = phase === 'listening' ? level : 0;
+  const input = phase === 'listening' || phase === 'followup' || phase === 'interrupted' ? level : 0;
   const output = phase === 'speaking' ? level : 0;
   const breathe = sin(t * 1.67 + .12 * sin(t * .71));
   let x = 4, y = -5, lean = .021, height = 1, eye = 19, smile = 1;
   switch (phase) {
     case 'starting':
-      x = -9; y = -19; lean = -.08; height = .95 - .12 * pulse(t - .11, .13); eye = 15;
+      x = -9; y = -19; lean = -.08; height = .94 - .11 * pulse(t - .11, .13); eye = 15;
+      x += 16 * sin(t * 3);
+      break;
+    case 'followup':
+      x = -10 - 13 * input; y = -6 - 7 * input; lean = -.06 - .05 * input;
+      height = 1 + .044 * input; eye = 20 + 4 * input;
       break;
     case 'listening':
       x = -30 - 14 * input; y = -7 - 8 * input; lean = -.14 - .073 * input;
-      height = 1.04 + .067 * input; eye = 21 + 5 * input;
+      height = 1.04 + .044 * pulse(t - .22, .14) + .067 * input; eye = 21 + 5 * input;
       break;
     case 'thinking':
       x = 39 + 5 * sin(t * 2); y = -31; lean = .18 + .019 * sin(t * 2); height = .97; smile = 0;
@@ -143,8 +148,8 @@ function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
       break;
     case 'interrupted': {
       const duck = pulse(t - .07, .105) - .11 * pulse(t - .30, .14);
-      x = -48; y = -13 + 29 * duck; lean = -.26 + .2 * duck;
-      height = 1.02 - .19 * duck; eye = 24; smile = .28;
+      x = -24 - 17 * input; y = -9 + 25 * duck; lean = -.13 + .15 * duck;
+      height = 1.02 - .16 * duck + .06 * input; eye = 22; smile = .93 - .58 * duck;
       break;
     }
     case 'error':
@@ -164,7 +169,8 @@ function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
     height: height + .014 * breathe, lift: (1 - height) * 147 - 2.2 * breathe, eye, happy: 0, blink,
   };
   return {...face, input, output, smile, error: Number(phase === 'error'), start: Number(phase === 'starting'),
-    listen: Number(phase === 'listening'), think: Number(phase === 'thinking'), speak: Number(phase === 'speaking')};
+    listen: Number(phase === 'listening' || phase === 'interrupted' || phase === 'followup'),
+    think: Number(phase === 'thinking'), speak: Number(phase === 'speaking')};
 }
 
 type Pose = ReturnType<typeof pose>;
@@ -255,6 +261,11 @@ function draw(c: Pen, t: number, p: Pose, small: boolean) {
   c.restore();
   const k = small ? 1.44 : 1;
   for (let i = 0; i < 3; i++) {
+    if (p.start > .01) {
+      const beat = .5 + .5 * cos(t * 4 - i * 1.6);
+      const r = (4 + 5 * beat) * k * p.start;
+      dot(c, 222 + 28 * i, 69 - 6 * beat, r, r, accent);
+    }
     if (p.listen > .01) {
       const r = (4.5 + 6 * p.input) * k * p.listen;
       dot(c, 27 + i * 27 + p.input * 4, 96 + 17 * i + p.input * 3, r, r, accent);
@@ -275,6 +286,7 @@ function draw(c: Pen, t: number, p: Pose, small: boolean) {
 /** The surrounding control owns the accessible name, status and all interaction. */
 export function Chad({phase, size, className, level = 0}: ChadProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const lastPhase = useRef(phase);
   const shown = useShown();
   const reduced = useReducedMotion() === true || MotionGlobalConfig.skipAnimations === true;
   const sample = useEffectEvent(() => Number.isFinite(level) ? clamp(level) : 0);
@@ -287,18 +299,26 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
       interpolate.current = null;
       return;
     }
+    // A direct hand-off to listening gets a single nod. The normal follow-up stays still.
+    const handoff = phase === 'listening' && lastPhase.current === 'speaking';
+    lastPhase.current = phase;
     let running = false;
     let since = 0;
     let last = 0;
-    const still = reduced || (small && phase === 'ready') || phase === 'error';
+    const still = reduced || (small && phase === 'ready');
     const paint = (now: number) => {
       const t = (now - since) / 1000;
-      const target = pose(phase, t, reduced ? 0 : sample(), small);
+      const gesture = handoff && !reduced && t < SPRING.smooth.duration ? 'interrupted' : phase;
+      const target = pose(gesture, t, reduced ? 0 : Math.sqrt(sample()), small);
       const current = interpolate.current?.(target, (now - last) / 1000) ?? target;
       draw(c, t, current, small);
       last = now;
     };
     const update = ({timestamp}: {timestamp: number}) => {
+      if (phase === 'error' && timestamp - since > 600) {
+        cancelFrame(update);
+        return;
+      }
       if (running && timestamp - last >= (phase === 'ready' ? 32 : 15)) paint(timestamp);
     };
     const pause = () => {

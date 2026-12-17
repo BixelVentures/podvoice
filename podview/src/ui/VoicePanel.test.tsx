@@ -21,13 +21,13 @@ it('keeps a single accessible Chad target including the text and stop key, separ
   await userEvent.click(screen.getByText('Vælg musik'));
   expect(voice).toHaveBeenCalledTimes(1);
   expect(music).toHaveBeenCalledTimes(1);
-  for (const [phase, status] of [['starting', 'Starter …'], ['listening', 'Jeg lytter'],
+  for (const [phase, status] of [['starting', 'Starter …'], ['listening', 'Tal nu'],
     ['thinking', 'Jeg tænker'], ['speaking', 'Jeg svarer'], ['interrupted', 'Jeg lytter igen']] as const) {
     view.rerender(panel(phase));
     expect(screen.getByRole('button', {name: 'Stop samtalen med Chad'})).toBe(action);
     expect(action.textContent).toContain(status);
     expect(action.querySelector('canvas')).toBe(face);
-    await userEvent.click(screen.getByText('Stop'));
+    await userEvent.click(screen.getByText('Tryk på Chad for at stoppe'));
   }
   view.rerender(panel('error'));
   expect(action.textContent).toContain('Mikrofonen er optaget');
@@ -54,4 +54,25 @@ it('never invents a microphone level and distinguishes measured silence from abs
     rerender(panel('speaking', invalid));
     expect(meter()).toBeNull();
   }
+});
+
+it('waits for the gate, then gives a visual and verbal cue. A follow-up stays open without the interruption nod', () => {
+  const panel = (phase: ChadPhase) =>
+    <VoicePanel phase={phase} level={.7} outputLevel={.2} onPress={vi.fn()}>{null}</VoicePanel>;
+  const view = render(panel('starting'));
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('Starter …');
+  expect(view.container.querySelector('[data-mic-level]')).toBeNull();
+  const face = view.container.querySelector('canvas');
+  view.rerender(panel('listening'));
+  expect(status.textContent).toBe('Tal nu');
+  expect(status.querySelector('svg')).toBeTruthy();
+  expect(view.container.querySelector('[data-mic-level]')).toBeTruthy();
+  view.rerender(panel('followup'));
+  expect(status.textContent).toBe('Jeg lytter igen');
+  expect(view.container.querySelector('[data-chad-phase="followup"]')).toBeTruthy();
+  view.rerender(panel('ready'));
+  expect(view.container.querySelector('canvas')).toBe(face);
+  expect(status.textContent).toBe('Tryk for at tale');
+  expect(view.container.querySelector('[data-mic-level]')).toBeNull();
 });

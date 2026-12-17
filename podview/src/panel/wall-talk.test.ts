@@ -5,7 +5,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   ACTIVITY_MS, FAILURE, FAILURE_SHOW_MS, holdToTalk, ICE_TIMEOUT_MS, installWallTalkGuard, LIVE_START_TIMEOUT_MS,
   liveAudioStats, pcmFramer, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, talkPill, useWallMicLevel, useWallTalk,
-  wavDataStart,
+  useWallOutputLevel, wavDataStart,
 } from './wall-talk';
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
   './wall-talk';
@@ -772,6 +772,60 @@ async function liveListening(options: Parameters<typeof setup>[0] = {}) {
 }
 
 describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
+  it('keeps received level separate from the mic and clears it on a hold', async () => {
+    const fake = await liveListening();
+    const peer = fake.peer();
+    peer.receiver.getStats = () => Promise.resolve(stats([{type: 'inbound-rtp', kind: 'audio', id: 'rx',
+      timestamp: peer.energy, totalAudioEnergy: peer.energy / 4, totalSamplesDuration: peer.energy, audioLevel: .6}]));
+    fake.socket().server({type: 'state', state: 'AI_SPEAKING'});
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(.6);
+    expect(useWallMicLevel.getState()).toBe(.2);
+    fake.speaker.muted = true;
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBeNull();
+    fake.speaker.muted = false;
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(.6);
+    fake.socket().server({type: 'live_hold', rotation_token: 'r1', ...identity});
+    expect(useWallOutputLevel.getState()).toBeNull();
+  });
+
+  it('uses advancing receiver energy for RMS and distinguishes silence from missing evidence', async () => {
+    const fake = await liveListening({refusePlay: true});
+    const peer = fake.peer();
+    let energy = 0;
+    peer.receiver.getStats = () => Promise.resolve(stats([{type: 'inbound-rtp', kind: 'audio', id: 'rx',
+      timestamp: peer.energy, totalAudioEnergy: energy, totalSamplesDuration: peer.energy}]));
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBeNull();
+    energy = .25;
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(.5);
+    expect(sent(fake, 'live_activity').at(-1)?.output).toMatchObject({audio_level: null});
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(0);
+    peer.receiver.getStats = () => Promise.reject(new Error('missing receiver stats'));
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBeNull();
+    expect(phase()).toBe('listening');
+  });
+
+  it('expires a stuck receiver sample and cannot revive it after stop', async () => {
+    const fake = await liveListening();
+    await vi.advanceTimersByTimeAsync(2 * ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(1);
+    let finish!: (value: StatsLike) => void;
+    fake.peer().receiver.getStats = () => new Promise(resolve => { finish = resolve; });
+    await vi.advanceTimersByTimeAsync(4 * ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBeNull();
+    stopWallTalk();
+    finish(stats([{type: 'inbound-rtp', kind: 'audio', id: 'in', timestamp: 3000,
+      totalAudioEnergy: 3, totalSamplesDuration: 4, audioLevel: .9}]));
+    await settle();
+    expect(useWallOutputLevel.getState()).toBeNull();
+  });
+
   it('exposes only the local measured level and clears it on a hold', async () => {
     const fake = await liveListening();
     expect(useWallMicLevel.getState()).toBeNull();
@@ -1041,6 +1095,96 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(fake.cue).not.toHaveBeenCalled();
   });
 
+  it('overlaps 320 ms of local ICE with a 450 ms wall handshake without advancing the listening gate', async () => {
+    const fake = setup();
+    const started = Date.now();
+    // Simulate ordinary full gathering, including a late candidate on a second interface.
+    const create = fake.deps.createPeer.bind(fake.deps);
+    fake.deps.createPeer = () => {
+      const pc = create();
+      if (!pc) throw new Error('test peer unavailable');
+      const describe = pc.setLocalDescription.bind(pc);
+      pc.setLocalDescription = async description => {
+        await describe(description);
+        setTimeout(() => { fake.peer().gathered(); }, 320);
+      };
+      return pc;
+    };
+    holdToTalk('kokken', fake.deps);
+    await vi.advanceTimersByTimeAsync(350);
+    fake.socket().open();
+    expect(sent(fake, 'live_offer')).toHaveLength(0);
+    fake.socket().server({type: 'hello'});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent(fake, 'wake')).toHaveLength(1);
+    expect(sent(fake, 'live_offer')).toHaveLength(0);
+    fake.socket().server({type: 'live_offer_request', attempt_id: 'a1', connection_id: CONNECTION});
+    await settle();
+    while (!sent(fake, 'live_offer').length && Date.now() - started < 900) {
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(sent(fake, 'live_offer')).toHaveLength(1);
+    const offeredAt = Date.now() - started;
+    expect(fake.peers).toHaveLength(1);
+    expect(fake.track.enabled).toBe(false);
+    expect(phase()).toBe('starting');
+    fake.socket().server({type: 'live_answer', sdp: 'v=0 answer', ...identity});
+    await vi.advanceTimersByTimeAsync(500);
+    fake.peer().channels[0]?.event({type: 'session.started', session: {id: 's1'}});
+    expect(fake.cue).not.toHaveBeenCalled();
+    fake.socket().server({type: 'live_ready', ...identity});
+    expect(phase()).toBe('listening');
+    expect([offeredAt, Date.now() - started]).toEqual([450, 950]);
+    expect(fake.cue).toHaveBeenCalledOnce();
+  });
+
+  it('closes unused local negotiation on stop, preserving a fresh retry', async () => {
+    const fake = setup();
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    const pending = fake.peer();
+    expect(pending.iceGatheringState).toBe('gathering');
+    expect(fake.track.enabled).toBe(false);
+    stopWallTalk();
+    expect(pending.closed).toBe(true);
+    expect(pending.channels[0]?.close).toHaveBeenCalledOnce();
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    const retry = await liveListening();
+    pending.gathered();
+    await vi.advanceTimersByTimeAsync(ICE_TIMEOUT_MS);
+    expect(sent(fake, 'live_offer')).toHaveLength(0);
+    expect(sent(fake, 'wake')).toHaveLength(0);
+    expect(sent(retry, 'live_offer')).toHaveLength(1);
+    expect(phase()).toBe('listening');
+  });
+
+  it('ignores a local offer promise resolved after the wall was hidden', async () => {
+    const fake = setup();
+    const pc = new FakePeer();
+    let finishOffer: (() => void) | undefined;
+    pc.createOffer = () => new Promise(resolve => {
+      finishOffer = () => { resolve({type: 'offer', sdp: 'v=0 stale'}); };
+    });
+    fake.deps.createPeer = () => pc;
+    const remove = installWallTalkGuard(document);
+    try {
+      holdToTalk('kokken', fake.deps);
+      await settle();
+      fake.socket().open();
+      fake.socket().server({type: 'hello'});
+      fake.socket().server({type: 'live_offer_request', attempt_id: 'a1', connection_id: CONNECTION});
+      window.dispatchEvent(new Event('pagehide'));
+      expect(finishOffer).toBeDefined();
+      finishOffer?.();
+      await settle();
+      expect(pc.localDescription).toBeNull();
+      expect(pc.closed).toBe(true);
+      expect(sent(fake, 'live_offer')).toHaveLength(0);
+      expect(fake.track.stop).toHaveBeenCalledOnce();
+      expect(phase()).toBe('idle');
+    } finally { remove(); }
+  });
+
   it('ICE that never completes is given up as a fault', async () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);
@@ -1161,6 +1305,15 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(sent(fake, 'live_resumed')).toEqual([{type: 'live_resumed', rotation_token: 'r1', capture_ready: true,
       attempt_id: 'a2', provider_session_id: 's2', generation: 2}]);
     expect(phase()).toBe('listening');
+  });
+
+  it('does not stay thinking indefinitely if IDLE is lost after the final stop', async () => {
+    const fake = await liveListening();
+    fake.socket().server({type: 'live_stop', ...identity});
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.lost});
+    expect(sent(fake, 'live_stopped')).toHaveLength(1);
+    expect(sent(fake, 'wake')).toHaveLength(1);
   });
 
   it('the engine’s live_stop closes the peer and the microphone and is answered exactly', async () => {

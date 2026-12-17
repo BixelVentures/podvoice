@@ -8,7 +8,7 @@ function panel() {
   // The runner disables iframe navigation. Use independent window and document event targets.
   const frame = document.createElement('div');
   document.body.append(frame);
-  const doc = Object.assign(new EventTarget(), {hidden: false});
+  const doc = Object.assign(new EventTarget(), {hidden: false, documentElement: document.createElement('html')});
   const win = Object.assign(new EventTarget(), {parent: window, document: doc, frameElement: frame}) as
     unknown as Window;
   cleanup.push(() => { frame.remove(); });
@@ -45,8 +45,75 @@ function wall(userAgent = 'Home Assistant/2026.12', touches = 5) {
   vi.stubGlobal('innerWidth', 1373);
   vi.stubGlobal('innerHeight', 954);
   const bounds = vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1373, 954));
-  return {win, bounds};
+  return {win, bounds, frame};
 }
+
+const edge = () => document.querySelector<HTMLElement>('[data-podview-system-edge]');
+
+it('keeps the kiosk edge across a fractional bottom gap, but never over a shorter HA panel', () => {
+  const {win, bounds} = wall();
+  bounds.mockReturnValue(new DOMRect(0, 0, 1373, 947.984));
+  cleanup.push(installHostLock(win));
+  expect(document.body.style.minHeight).toBe('954px');
+  expect(edge()).not.toBeNull();
+  bounds.mockReturnValue(new DOMRect(0, 0, 1373, 914));
+  window.dispatchEvent(new Event('resize'));
+  expect(edge()).toBeNull();
+  expect(document.body.style.minHeight).toBe('');
+});
+
+it('does not pull the gesture origin out from under an app switch and repairs a lost edge on host return', () => {
+  const {win, frame} = wall();
+  cleanup.push(installHostLock(win));
+  const first = edge();
+  expect(first).not.toBeNull();
+  Object.assign(win.document, {hidden: true});
+  win.document.dispatchEvent(new Event('visibilitychange'));
+  expect(edge()).toBe(first);
+  first?.remove();
+  Object.assign(win.document, {hidden: false});
+  window.dispatchEvent(new Event('focus'));
+  expect(edge()).not.toBeNull();
+  expect(edge()).not.toBe(first);
+  frame.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(edge()).toBeNull();
+  frame.hidden = false;
+  window.dispatchEvent(new Event('pageshow'));
+  expect(edge()).not.toBeNull();
+  frame.remove();
+  window.dispatchEvent(new Event('focus'));
+  expect(edge()).toBeNull();
+});
+
+it('gives only visible Ro its 40 pt gesture margin, scaled inside the cards, without replacing the edge', async () => {
+  const {win, bounds} = wall();
+  const root = win.document.documentElement;
+  cleanup.push(installHostLock(win));
+  const first = edge();
+  expect(first?.style.height).toBe('18px');
+  root.setAttribute('data-pv-rest', '');
+  await vi.waitFor(() => { expect(edge()?.style.height).toBe('40px'); });
+  vi.stubGlobal('innerWidth', 590);
+  vi.stubGlobal('innerHeight', 410);
+  bounds.mockReturnValue(new DOMRect(0, 0, 590, 410));
+  window.dispatchEvent(new Event('resize'));
+  expect(edge()?.style.height).toBe('20px');
+  root.removeAttribute('data-pv-rest');
+  await vi.waitFor(() => { expect(edge()?.style.height).toBe('12px'); });
+  expect(edge()).toBe(first);
+});
+
+it('does not let focus or delayed Ro updates in a replaced frame steal the new host edge', async () => {
+  const first = wall(), replacement = wall();
+  cleanup.push(installHostLock(first.win), installHostLock(replacement.win));
+  const current = edge();
+  first.win.document.documentElement.setAttribute('data-pv-rest', '');
+  window.dispatchEvent(new Event('focus'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(edge()).toBe(current);
+  expect(edge()?.style.height).toBe('18px');
+});
 
 it('keeps HA as tall as the fullscreen Companion iframe after app return, rotation and a second app switch', () => {
   const {win, bounds} = wall();

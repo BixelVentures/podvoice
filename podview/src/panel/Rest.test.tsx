@@ -7,7 +7,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {PHOTOS_REFRESH_MS} from '../lib/ha/photos';
 import {transport} from '../lib/ha/transport';
 import {CAROUSEL_MS} from '../ui/Rest';
-import {resetTapGuard} from '../ui/tap';
+import {resetTapGuard, TAP_SLOP} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
 import {MotionGlobalConfig} from 'motion/react';
@@ -384,7 +384,7 @@ describe('Ro on the panel', () => {
         Object.defineProperty(layer, 'offsetHeight', {value: height});
         vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1180 * scale, height * scale));
         const start = 700 * scale;
-        finger('pointerDown', layer, 400, start + 14);
+        finger('pointerDown', layer, 400, start + TAP_SLOP * scale);
         finger('pointerMove', layer, 400, start);
         finger('pointerMove', layer, 400, start - height * scale * 0.5);
         expect(restLift.get()).toBeCloseTo(0.5);
@@ -437,6 +437,61 @@ describe('Ro on the panel', () => {
     // 60 px in 48 ms: thrown.
     swipe([600, 600], [600, 540], {steps: 3});
     expect(useRest.getState().active).toBe(false);
+  });
+
+  it.each([0, 1])('opens from the whole lift even if WebKit delivers only %i move events', async steps => {
+    mount();
+    await flush();
+    openRest();
+    swipe([600, 600], [600, 300], {steps, pause: true});
+    expect(useRest.getState().active).toBe(false);
+    expect(screen.getByRole('main').closest('[inert]')).toBeNull();
+  });
+
+  it('counts the first move in a short throw, but never opens on a cancelled lift', async () => {
+    mount();
+    await flush();
+    openRest();
+    const layer = restLayer();
+    finger('pointerDown', layer, 600, 600);
+    advance(16);
+    fireEvent.pointerCancel(layer, {pointerId: 1, pointerType: 'touch', clientX: 600, clientY: 210});
+    expect(useRest.getState().active).toBe(true);
+    swipe([600, 600], [600, 540], {steps: 1});
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it('never treats a coalesced edge or sideways night gesture as a wake or a tap', async () => {
+    vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+    mount();
+    await flush();
+    openRest();
+    swipe([600, window.innerHeight - 20], [600, 100], {steps: 0});
+    swipe([600, 400], [100, 400], {steps: 0});
+    expect(restLayer().dataset.rest).toBe('night');
+    swipe([600, 600], [600, 200], {steps: 0});
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it.each(['tap', 'cancel', 'horizontal'])('settles the lift after a %s during spring-back', async next => {
+    mount();
+    await flush();
+    openRest();
+    MotionGlobalConfig.skipAnimations = false;
+    try {
+      const layer = restLayer();
+      swipe([600, 600], [600, 490], {steps: 3, pause: true});
+      expect(restLift.get()).toBeGreaterThan(0);
+      finger('pointerDown', layer, 600, 400);
+      if (next === 'horizontal') finger('pointerMove', layer, 520, 400);
+      if (next === 'cancel') fireEvent.pointerCancel(layer, {pointerId: 1, pointerType: 'touch'});
+      else finger('pointerUp', layer, next === 'horizontal' ? 520 : 600, 400);
+      vi.useRealTimers();
+      await waitFor(() => { expect(restLift.get()).toBe(0); }, {timeout: 1800});
+      expect(useRest.getState().active).toBe(true);
+    } finally {
+      MotionGlobalConfig.skipAnimations = true;
+    }
   });
 
   it('a swipe that starts in the bottom 40 pt (the iPad’s home gesture) never opens, nor taps', async () => {

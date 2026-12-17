@@ -22,7 +22,7 @@ import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter, useSvarPresented} from './svar-present';
 import {
-  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallTalk,
+  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallOutputLevel, useWallTalk,
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
@@ -211,8 +211,7 @@ function useConversation() {
   const room = useAnswerRoom();
   const talk = useWallTalk();
   const active = talking(talk);
-  const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error'
-    : talk.phase === 'followup' ? 'interrupted' : talk.phase;
+  const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error' : talk.phase;
   const origin = useRef<ScreenId | null>(null);
   const toggle = useCallback(() => {
     const nav = useNav.getState();
@@ -257,8 +256,9 @@ const voiceHelp: Partial<Record<string, string>> = {
 
 function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
   const level = useWallMicLevel();
+  const outputLevel = useWallOutputLevel();
   const hint = error && voiceHelp[error];
-  return <VoicePanel phase={chad.phase} level={level} {...(error ? {error} : {})}
+  return <VoicePanel phase={chad.phase} level={level} outputLevel={outputLevel} {...(error ? {error} : {})}
     {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
     onPress={chad.onPress}>
     <MiniPlayer inPanel />
