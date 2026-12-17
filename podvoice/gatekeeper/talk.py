@@ -1237,7 +1237,10 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
             await session.stop(reason="panel")
             if interrupted is not None:
                 await asyncio.gather(interrupted, return_exceptions=True)
-            succeeded = True
+            # A wall can have another explicit start waiting on this receipt. Thin can
+            # return from stop with incomplete cleanup, while the old session still owns Live.
+            wall = isinstance(link, BrowserLink) and link.wall_current is not None
+            succeeded = not wall or not (session._teardown_incomplete or session._active)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

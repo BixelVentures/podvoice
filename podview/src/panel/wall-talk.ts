@@ -63,6 +63,8 @@ export const FAILURE = {
 export const FAILURE_SHOW_MS = 4000;
 /** The engine has this long to say hello and the microphone this long to open before the start is given up. */
 export const START_TIMEOUT_MS = 8000;
+/** The engine gives the adapter 2 s for silence. Never hold the next deliberate start indefinitely. */
+export const STOP_RECEIPT_MS = 2500;
 /** From the wake until the engine says the conversation listens: its own provider connect is bounded at 8 s
  *  (gatekeeper/constants.py CONNECT_TIMEOUT_S), the WebRTC handshake runs inside that. */
 export const LIVE_START_TIMEOUT_MS = 15_000;
@@ -641,6 +643,7 @@ function measuredLevel(stats: ReturnType<typeof liveAudioStats>, previous: Stats
 
 class Talk {
   #socket: SocketLike | null = null;
+  #previousStop = stopping;
   #stream: MediaStream | null = null;
   #stopCapture: (() => void) | null = null;
   #capturing = false;
@@ -662,6 +665,7 @@ class Talk {
   #reply: Reply | null = null;
   #outRate = RATE;
   #clipAt = 0;
+  readonly #clips = new Set<AudioBufferSourceNode>();
   #local: LocalOffer | null = null;
   #peer: Peer | null = null;
   #retired: string[] = [];
@@ -700,8 +704,7 @@ class Talk {
   /** The owner's stop (a new hold, leaving the page): the engine closes the conversation as for »stop«. */
   stop() {
     if (this.#ended) return;
-    this.#send({type: 'stop'});
-    this.#end(null);
+    this.#end(null, undefined, true);
   }
 
   /** The user's gate only restricts the engine's. A toggle never opens a pending, held or disconnected peer. */
@@ -822,6 +825,19 @@ class Talk {
     if (!signed || typeof signed !== 'string') {
       this.#fail(FAILURE.unavailable);
       return;
+    }
+    // HA retires the previous wall socket as soon as the new one opens. Prepare media and
+    // sign in parallel, but let the previous Stop finish before replacing its receipt channel.
+    const previous = this.#previousStop;
+    if (previous) {
+      if (previous.expired()) previous.finish();
+      const result = await previous.done;
+      this.#previousStop = null;
+      if (this.isEnded()) return;
+      if (result === 'rejected') {
+        this.#fail(FAILURE.refused);
+        return;
+      }
     }
     let socket: SocketLike;
     try {
@@ -1487,6 +1503,8 @@ class Talk {
     const at = Math.max(context.currentTime + 0.03, this.#clipAt);
     source.start(at);
     this.#clipAt = at + buffer.duration;
+    this.#clips.add(source);
+    source.onended = () => { this.#clips.delete(source); };
   }
 
   #send(message: Record<string, unknown>) {
@@ -1524,7 +1542,7 @@ class Talk {
 
   // One verdict at the terminal transition. An explicit stop or takeover has none. For a successful talk
   // measure the wait until the engine engaged, not the time spent speaking.
-  #end(failure: string | null, outcome?: TalkOutcome) {
+  #end(failure: string | null, outcome?: TalkOutcome, requested = false) {
     if (this.#ended) return;
     this.#ended = true;
     this.#navigation?.close();
@@ -1535,22 +1553,91 @@ class Talk {
     }
     this.deps.clearTimeout(this.#timer);
     this.#timer = null;
+    const peer = this.#peer;
+    const tracks = this.#stream?.getTracks() ?? [];
+    const reply = this.#reply;
     this.#closePeer();
     this.#closeMic();
     this.#stopReply();
+    if (requested) {
+      for (const source of this.#clips) {
+        try { source.stop(); } catch { /* Already ended. */ }
+        source.disconnect();
+      }
+      this.#clips.clear();
+    }
     const socket = this.#socket;
     this.#socket = null;
     if (socket) {
-      socket.onmessage = null;
-      socket.onclose = null;
-      try {
-        socket.close(1000);
-      } catch {
-        // Already closed.
-      }
+      if (requested && this.#woke && socket.readyState === 1) {
+        drainStop(socket, this.deps, peer, tracks.every(track => track.readyState === 'ended'), reply);
+      } else closeSocket(socket);
     }
     this.onEnd(this, failure);
   }
+}
+
+function closeSocket(socket: SocketLike) {
+  socket.onmessage = socket.onclose = socket.onerror = null;
+  try { socket.close(1000); } catch { /* Already closed. */ }
+}
+
+type StopResult = 'accepted' | 'rejected' | 'unknown';
+let stopping: {done: Promise<StopResult>; finish: () => void; expired: () => boolean} | null = null;
+
+// No microphone, output, navigation or session UI survives here. The old socket can only acknowledge
+// the engine's exact shutdown requests and receive the result of its own Stop. Never retry a lost Stop.
+function drainStop(socket: SocketLike, deps: TalkDeps, peer: Peer | null, tracksStopped: boolean, reply: Reply | null) {
+  const command = 'stop-' + Math.random().toString(36).slice(2);
+  const started = deps.now();
+  let resolve!: (value: StopResult) => void;
+  const promise = new Promise<StopResult>(done => { resolve = done; });
+  const finish = (result: StopResult = 'unknown') => {
+    if (stopping?.done !== promise) return;
+    stopping = null;
+    deps.clearTimeout(timeout);
+    closeSocket(socket);
+    resolve(result);
+  };
+  const timeout = deps.setTimeout(finish, STOP_RECEIPT_MS);
+  stopping = {done: promise, finish, expired: () => deps.now() - started >= STOP_RECEIPT_MS};
+  socket.onerror = () => { finish(); };
+  socket.onclose = event => {
+    if (stopping?.done !== promise) return;
+    // A different wall took over before this one could restart. Do not steal its session back.
+    if (event.code === 4409) current?.stop();
+    finish();
+  };
+  const send = (packet: Record<string, unknown>) => {
+    try { socket.send(JSON.stringify(packet)); } catch { finish(); }
+  };
+  socket.onmessage = ({data}) => {
+    if (stopping?.done !== promise || typeof data !== 'string') return;
+    let message: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(data);
+      if (!parsed || typeof parsed !== 'object') return;
+      message = parsed as Record<string, unknown>;
+    } catch { return; }
+    if (message.type === 'command_result' && message.command_id === command &&
+        (message.status === 'accepted' || message.status === 'rejected')) {
+      finish(message.status);
+    } else if (message.type === 'live_stop' && peer && message.connection_id === peer.connectionId &&
+        message.attempt_id === peer.attemptId &&
+        (peer.providerSessionId === null || (message.provider_session_id === peer.providerSessionId &&
+          message.generation === peer.generation))) {
+      send({type: 'live_stopped', attempt_id: peer.attemptId, provider_session_id: message.provider_session_id ?? null,
+        generation: message.generation ?? null, rotation_token: message.rotation_token ?? null,
+        tracks_stopped: tracksStopped, peer_closed: peer.pc.connectionState === 'closed'});
+    } else if (message.type === 'stop_playback' && typeof message.stop_id === 'string') {
+      const mine = !reply || (message.playback_id === reply.id && message.playback_connection === reply.connection &&
+        message.playback_generation === reply.generation);
+      send({type: 'playback_stopped', stop_id: message.stop_id, playback_id: message.playback_id ?? null,
+        playback_connection: message.playback_connection, playback_generation: message.playback_generation,
+        peer_id: message.peer_id ?? null, stopped: mine, source_detached: mine});
+    }
+  };
+  send({type: 'stop', command_id: command});
 }
 
 function stopTracks(stream: MediaStream) {
@@ -1714,6 +1801,7 @@ export function installWallTalkGuard(doc: Document = document): () => void {
 
 /** Forget the talk, its context and its failure (tests). */
 export function resetWallTalk() {
+  stopping?.finish();
   clearLevels();
   current = null;
   context = null;
