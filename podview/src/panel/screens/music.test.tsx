@@ -46,6 +46,11 @@ function mount(before?: (fake: FakeHass) => void) {
   );
 }
 
+// The idle room player is available beside details. On Hjem the quiet room now shows Chad instead.
+function showRoomPlayer() {
+  act(() => { useNav.getState().push('weather'); });
+}
+
 const mounted = (selector: string) => {
   const element = document.querySelector<HTMLElement>(selector);
   if (!element) throw new Error(`${selector} is not mounted`);
@@ -249,6 +254,7 @@ describe('Musik on the HA panel', () => {
   it('while nothing plays a speaker tap is the next start’s destination, and Find musik starts there', async () => {
     const user = userEvent.setup();
     mount();
+    showRoomPlayer();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
       fake.patch('media_player.stue', 'idle', {});
@@ -364,7 +370,7 @@ describe('Musik on the HA panel', () => {
       f.patch('media_player.stue', 'playing', {media_title: 'Flowers', media_artist: 'Miley Cyrus',
         media_content_id: 'spotify:track:1', podconnect_source: 'spotify', podconnect_account: 'own'});
     });
-    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    const aside = within(await screen.findByRole('complementary', {name: 'Rummets musik'}));
     await waitFor(() => {
       expect(aside.getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
     });
@@ -375,6 +381,8 @@ describe('Musik on the HA panel', () => {
     act(() => { fake.patch('media_player.stue', 'paused', {}); });
     await waitFor(() => { expect(aside.getByRole('button', {name: 'Afspil'})).toBeTruthy(); });
     act(() => { fake.patch('media_player.stue', 'idle', {media_title: undefined, media_content_id: undefined}); });
+    await screen.findByRole('complementary', {name: 'Chad'});
+    showRoomPlayer();
     await waitFor(() => {
       expect(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     });
@@ -414,6 +422,7 @@ describe('Musik on the HA panel', () => {
   it('music with no verified account on another speaker never takes over the room', async () => {
     const user = userEvent.setup();
     mount();
+    showRoomPlayer();
     act(() => {
       fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
         media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
@@ -437,6 +446,7 @@ describe('Musik on the HA panel', () => {
   it('your music paused on another speaker is not offered: the wall never resumes another room', async () => {
     const user = userEvent.setup();
     mount();
+    showRoomPlayer();
     act(() => {
       fake.patch('media_player.stue', 'paused', {media_title: 'Holocene', media_artist: 'Bon Iver',
         media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
@@ -541,6 +551,7 @@ describe('Musik on the HA panel', () => {
 
   // Player-Tom (A-Player »idle«): the empty player reads its own rows, with Find musik's queries (one cache).
   const showIdle = () => {
+    showRoomPlayer();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
       fake.patch('media_player.stue', 'idle', {});
@@ -560,6 +571,7 @@ describe('Musik on the HA panel', () => {
         podconnect_source: null, podconnect_account: 'unknown', podconnect_interrupted: interrupted});
       hass.patch('media_player.stue', 'idle', {});
     });
+    showRoomPlayer();
     return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   };
 
@@ -749,10 +761,11 @@ describe('Musik on the HA panel', () => {
       mount();
       const aside = showIdle();
       await aside.findByRole('group', {name: 'Hør igen'});
-      await screen.findByRole('button', {name: /^Musik, Playlister/});
       expect(called('music_picks')).toHaveLength(1);
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
+      act(() => { useNav.getState().back(); });
+      await screen.findByRole('button', {name: /^Musik, Playlister/});
     } finally {
       fakeFindMusic.addon = 'up';
     }
@@ -1196,18 +1209,21 @@ describe('the player: one source, its own place, never empty in a hand-over (own
       });
       expect(card().getAttribute('data-player-state')).toBe('handover');
       await waitFor(() => {
-        expect(card().getAttribute('data-player-state')).toBe('idle');
+        expect(screen.getByRole('complementary', {name: 'Chad'})).toBeTruthy();
       });
+      showRoomPlayer();
+      expect(card().getAttribute('data-player-state')).toBe('idle');
       expect(within(card()).getByText('Vælg musik')).toBeTruthy();
     } finally {
       HANDOVER.ms = 0;
     }
   });
 
-  it('a pause is not a hand-over: paused, then stopped, shows the empty player at once', () => {
+  it('a pause is not a hand-over: paused, then stopped, shows the empty player at once', async () => {
     HANDOVER.ms = 8000;
     try {
       mount();
+      await screen.findByRole('button', {name: 'Pause'});
       act(() => {
         fake.patch('media_player.kokkenalrum', 'paused', {});
       });
@@ -1215,6 +1231,9 @@ describe('the player: one source, its own place, never empty in a hand-over (own
         fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
           media_content_id: undefined});
       });
+      // A room read is asynchronous, but the 8-second hold must not gate a stop after a pause.
+      await screen.findByRole('complementary', {name: 'Chad'});
+      showRoomPlayer();
       expect(card().getAttribute('data-player-state')).toBe('idle');
     } finally {
       HANDOVER.ms = 0;
@@ -1250,10 +1269,8 @@ describe('G7: music entries and routes', () => {
       fake.patch('media_player.stue', 'paused', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
-    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
-    await waitFor(() => {
-      expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
-    });
+    const aside = within(await screen.findByRole('complementary', {name: 'Chad'}));
+    expect(aside.getByRole('button', {name: 'Vælg musik'})).toBeTruthy();
     expect(document.querySelector('[data-player-state="away"]')).toBeNull();
     await user.click(screen.getByRole('button', {name: /^Musik, (Forslag|Find musik|Playlister|Hør igen)/}));
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
@@ -1969,6 +1986,7 @@ describe('the queue follows the room’s engine', () => {
         });
         useNav.getState().setRouteRoom('kontor');
       });
+      showRoomPlayer();
       expect(await screen.findByRole('article', {name: 'Forbinder til højttalerne'})).toBeTruthy();
       expect(screen.queryByRole('article', {name: 'Ingen højttaler i rummet'})).toBeNull();
       expect(await screen.findByRole('article', {name: /^Køkkenalrum HomePod: /}, {timeout: 7000})).toBeTruthy();
@@ -1993,6 +2011,7 @@ describe('starts that wait, confirm or fail', () => {
 
   const player = () => within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   const quiet = () => {
+    showRoomPlayer();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});

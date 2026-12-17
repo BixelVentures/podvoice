@@ -31,12 +31,27 @@ async function findMusicSteps(page, {sleep, assert}) {
   await views.getByRole('radio', {name: 'Lyt nu'}).tap();
   await selected('Lyt nu');
 
-  const collection = find.getByRole('radiogroup', {name: 'Samling'});
+  const shortcuts = find.getByRole('region', {name: 'Genveje'});
+  const picks = shortcuts.getByRole('button');
+  await picks.nth(5).waitFor();
+  assert.equal(await find.getByRole('radiogroup', {name: 'Samling'}).count(), 0);
+  assert.deepEqual(await picks.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), [
+    'Afspil Fredagsbar · Playliste', 'Afspil Søndagsmorgen i køkkenet · Playliste', 'Afspil Julehygge · Playliste',
+    'Afspil Bon Iver · Kunstner', 'Afspil Phoebe Bridgers · Kunstner', 'Afspil Agnes Obel · Kunstner',
+  ]);
+  const top = await shortcuts.boundingBox();
+  const heading = await find.locator('#find-moment').boundingBox();
+  assert.ok(top.y + top.height < heading.y, 'shortcuts precede the AI mixes');
+  const searchTop = (await find.getByRole('searchbox').boundingBox()).y;
   const again = find.getByRole('group', {name: 'Hør igen', exact: true}).getByRole('button', {name: /^Afspil /});
-  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  await shortcuts.waitFor();
   await again.nth(3).waitFor();
   assert.equal(await again.count(), 4);
-  await find.getByRole('button', {name: 'Vis alle', exact: true}).tap();
+  const more = find.getByRole('button', {name: 'Vis alle', exact: true});
+  await more.evaluate(el => el.scrollIntoView({block: 'center'}));
+  await sleep(250);
+  assert.equal((await find.getByRole('searchbox').boundingBox()).y, searchTop, 'search stays pinned over Hør igen');
+  await more.tap();
   await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
   await selected('Lyt nu');
   assert.equal(await again.count(), 5);
@@ -50,7 +65,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
   assert.equal(await again.count(), 5);
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
-  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  await shortcuts.waitFor();
   assert.equal(await again.count(), 4);
 
   // The AI's first shelf opens a mix without interrupting the speaker, even when a second AI shelf is present.
@@ -62,6 +77,8 @@ async function findMusicSteps(page, {sleep, assert}) {
   await shelf.getByText('Regnvejr og torsdag aften', {exact: true}).waitFor();
   await find.getByRole('group', {name: 'Fordi I hører Bon Iver'}).waitFor();
   assert.equal((await calls('music_picks')).length, 1, 'AI picks are read once');
+  await moment.evaluate(el => el.scrollIntoView({block: 'center'}));
+  await sleep(250);
   await moment.getByRole('button', {name: 'Åbn Rainy Jazz'}).tap();
   await selected('Lyt nu');
   const playMix = find.getByRole('button', {name: 'Afspil nu', exact: true});
@@ -154,19 +171,14 @@ async function findMusicSteps(page, {sleep, assert}) {
   // The × clears the search; the shelves come back.
   await find.getByRole('button', {name: 'Ryd', exact: true}).tap();
   await results.waitFor({state: 'detached', timeout: 1000});
-  await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
+  await shortcuts.waitFor();
   await find.getByRole('button', {name: 'Luk', exact: true}).tap();
   await selected('Lyt nu');
-  await collection.getByRole('radio', {name: 'Mest spillet'}).tap();
-  const most = find.getByRole('group', {name: 'Mest spillet', exact: true}).getByRole('button', {name: /^Afspil /});
-  await most.nth(3).waitFor({timeout: 1000});
-  assert.equal(await most.count(), 4);
-  await find.getByRole('button', {name: 'Vis alle', exact: true}).tap();
-  await most.nth(5).waitFor();
-  assert.equal(await most.count(), 6);
-  assert.match(await most.nth(5).getAttribute('aria-label'), /^Afspil Sufjan Stevens/);
-  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
-  await collection.getByRole('radio', {name: 'Mest spillet', checked: true}).waitFor();
+  await shortcuts.waitFor();
+  assert.equal(await picks.count(), 6);
+  assert.equal(await find.getByRole('radio', {name: 'Mest spillet'}).count(), 0);
+  assert.equal((await calls('music_top_artists')).length, 1, 'artist shortcuts share the library read');
+  assert.equal((await calls('music_playlists')).length, 1, 'playlist shortcuts share the library read');
 
   await sleep(200);
   assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]

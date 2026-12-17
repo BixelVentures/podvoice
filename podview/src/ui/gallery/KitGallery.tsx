@@ -279,13 +279,19 @@ export function KitGallery() {
       </section>
       <section aria-label="Topbar" className="-mx-6 flex flex-col gap-4" data-gallery="topbar">
         <Topbar heading="Hjem" onRest={noop} svar={{onPress: noop, current: false}}
+          chad={{phase: 'ready', inPanel: false, onPress: noop}}
           weather={{temperature: '8°', condition: 'Skyet', glyph: 'sun'}} clock="14.30" date="Man. 9. nov." />
         <Topbar heading="Lys" back={{onPress: noop}} onRest={noop} svar={{onPress: noop, current: false}}
+          chad={{phase: 'listening', inPanel: true, onPress: noop}}
           weather={{temperature: '8°', condition: 'Skyet', glyph: 'sun'}} clock="14.30" date="Man. 9. nov." />
         <Topbar heading="Tesla" back={{onPress: noop}} onRest={noop} svar={{onPress: noop, current: false}}
+          chad={{phase: 'ready', inPanel: false, onPress: noop}}
           weather={{temperature: '8°', condition: 'Skyet', glyph: 'sun'}} clock="14.30" date="Man. 9. nov."
           timer={{count: '3:42', name: 'Pasta', left: 0.97, onPress: noop}}
           alert={{text: 'Robotfejl', domain: 'Robot', onPress: noop}} />
+        <Topbar heading="Burgerboller" back={{onPress: noop}} onRest={noop} svar={{onPress: noop, current: false}}
+          chad={{phase: 'speaking', inPanel: false, onPress: noop}} clock="14.30" date="Man. 9. nov."
+          timer={{count: '30:00', name: 'Hævning', left: 1, onPress: noop}} />
       </section>
       <section aria-label="Stemme" className="flex flex-wrap gap-4" data-gallery="voice">
         {(['rest', 'ripple', 'sweep', 'voice', 'chat'] as const).map(phase => (

@@ -221,6 +221,8 @@ export interface QuickPickProps {
   disabled?: boolean;
   /** The roomy card (88 high, the cover inset); opt-in. */
   roomy?: boolean;
+  /** Prefer a line break between names to automatic hyphenation. */
+  properName?: boolean;
   /** A separately pressable key beside the title. */
   action?: ReactNode;
   onPress: () => void;
@@ -230,7 +232,7 @@ export interface QuickPickProps {
  *  `roomy` (opt-in, the owner 6 Dec: »klemte«): 88 high, the cover inset 12 from the card's edges with its own
  *  corners, so a two-line title and its line breathe. */
 export function QuickPick({title, line, cover, label, busy = false, playing = false, disabled = false, roomy = false,
-  action, onPress}: QuickPickProps) {
+  action, properName = false, onPress}: QuickPickProps) {
   const main = (
     <TapButton
       className={cx(pressable, 'group/tile flex min-w-0 items-center overflow-hidden text-left text-pv-ink',
@@ -251,7 +253,8 @@ export function QuickPick({title, line, cover, label, busy = false, playing = fa
         {/* Up to two lines (»Børnejul - De Bedste Julesange For Børn«), never cut mid-title on one. */}
         {/* Roomy: a long word is hyphenated the Danish way (»Søndags-|morgen«), never split at a bare letter. */}
         <span lang={roomy || action ? 'da' : undefined} className={cx('line-clamp-2 text-[16px] font-bold break-words',
-          roomy || action ? 'leading-[21px] hyphens-auto' : 'leading-5')}>
+          roomy || action ? 'leading-[21px]' : 'leading-5',
+          properName ? 'hyphens-none' : (roomy || action) && 'hyphens-auto')}>
           {title}</span>
         {playing ? <span className="truncate text-[13px] leading-4 font-bold">Spiller</span>
           : line ? (

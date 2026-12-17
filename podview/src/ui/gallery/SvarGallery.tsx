@@ -3,7 +3,11 @@
 // the topbar), so it lies next to the canvas board's crop; and the Svar key's six states in the topbar, and its
 // Voice PE offline footnote.
 import {useState} from 'react';
+import {Button} from '../Button';
+import type {ChadPhase} from '../Chad';
+import {Segment} from '../Controls';
 import {Notice} from '../Notice';
+import {VoicePanel} from '../VoicePanel';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
   SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from '../Svar';
 import type {SvarTone} from '../Svar';
@@ -222,9 +226,30 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   )},
 ];
 
+function VoicePanelGallery() {
+  const [phase, setPhase] = useState<ChadPhase>('ready');
+  return (
+    <section aria-label="Chad" className="flex flex-col items-center gap-pv-s2" data-gallery-kind="chad">
+      <Segment<ChadPhase> aria-label="Vis tilstand" options={[
+        {id: 'ready', label: 'Klar'}, {id: 'starting', label: 'Starter'}, {id: 'listening', label: 'Lytter'},
+        {id: 'thinking', label: 'Tænker'}, {id: 'speaking', label: 'Svarer'}, {id: 'interrupted', label: 'Lytter igen'},
+        {id: 'error', label: 'Fejl'},
+      ]} value={phase} onChange={setPhase} />
+      <div className="flex h-[692px] w-[372px]" data-gallery="chad">
+        <VoicePanel phase={phase} level={null} error="Mikrofonen er optaget"
+          onPress={() => { setPhase(phase === 'ready' || phase === 'error' ? 'starting' : 'ready'); }}>
+          <Button variant="sekundaer" size={56} icon="music" className="h-full w-full justify-start rounded-pv-l"
+            onPress={noop}>Vælg musik</Button>
+        </VoicePanel>
+      </div>
+    </section>
+  );
+}
+
 export function SvarGallery() {
   return (
     <>
+      <VoicePanelGallery />
       <section aria-label="Svar-knappen" className="flex flex-col gap-4" data-gallery-kind="svarknap">
         {(Object.keys(SVAR_PILL) as SvarPillState[]).map(state => (
           <div key={state} className="-mx-6 w-[1180px]" data-gallery={`svarknap-${state}`}>

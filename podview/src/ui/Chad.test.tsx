@@ -1,0 +1,105 @@
+import {fireEvent, render} from '@testing-library/react';
+import {frame, frameSteps, MotionGlobalConfig, prefersReducedMotion} from 'motion/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {Shown} from '../lib/motion/shown';
+import {Chad} from './Chad';
+
+const initialMotion = prefersReducedMotion.current;
+
+afterEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  prefersReducedMotion.current = initialMotion;
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+function canvas() {
+  const gradient = {addColorStop: vi.fn()};
+  const ctx = {canvas: {width: 644},
+    createLinearGradient: () => gradient, createRadialGradient: () => gradient, beginPath: vi.fn(),
+    save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
+    translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), ellipse: vi.fn(), stroke: vi.fn(), fill: vi.fn(),
+    moveTo: vi.fn(), quadraticCurveTo: vi.fn(),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  return ctx;
+}
+
+it('shares a decorative face across states, with a sparser dot field at topbar size', () => {
+  const ctx = canvas();
+  const view = render(<Chad phase="ready" size={52} className="shrink-0" />);
+  const face = view.container.querySelector('canvas');
+  expect(face?.getAttribute('aria-hidden')).toBe('true');
+  expect(face?.classList.contains('shrink-0')).toBe(true);
+  expect(face?.style.width).toBe('52px');
+  expect(view.queryByRole('button')).toBeNull();
+  const dots = ctx.ellipse.mock.calls.length;
+  expect(dots).toBeGreaterThan(100);
+  ctx.ellipse.mockClear();
+  view.rerender(<Chad phase="listening" size={322} />);
+  expect(view.container.querySelector('canvas')).toBe(face);
+  expect(face?.style.height).toBe('322px');
+  expect(ctx.ellipse.mock.calls.length).toBeGreaterThan(3 * dots);
+  expect(ctx.save.mock.calls.length).toBe(ctx.restore.mock.calls.length);
+});
+
+it('stops on hide, resumes once and detaches the Motion callback when the screen leaves', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update');
+  const cancel = vi.spyOn(frameSteps.update, 'cancel');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const scene = (shown: boolean) => <Shown value={shown}><Chad phase="ready" size={322} /></Shown>;
+  const view = render(scene(false));
+  expect(ctx.clearRect).not.toHaveBeenCalled();
+  view.rerender(scene(true));
+  expect(update).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(cancel).toHaveBeenCalledWith(update.mock.calls[0]?.[0]);
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('pageshow'));
+  expect(update).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(cancel).toHaveBeenCalledWith(update.mock.calls[1]?.[0]);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(update).toHaveBeenCalledTimes(2);
+});
+
+it('paints each phase once with reduced motion, without chasing live levels', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  prefersReducedMotion.current = true;
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update');
+  const view = render(<Chad phase="ready" size={322} />);
+  for (const phase of ['starting', 'listening', 'thinking', 'speaking', 'interrupted', 'error'] as const) {
+    view.rerender(<Chad phase={phase} size={322} level={0} />);
+    view.rerender(<Chad phase={phase} size={322} level={1} />);
+  }
+  expect(ctx.clearRect).toHaveBeenCalledTimes(7);
+  expect(update).not.toHaveBeenCalled();
+});
+
+it('opens the mouth only for measured output, without restarting Motion per sample', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update');
+  const view = render(<Chad phase="speaking" size={52} />);
+  const step = update.mock.calls[0]?.[0];
+  const opening = () => {
+    const curves = ctx.quadraticCurveTo.mock.calls;
+    return Number(curves.at(-1)?.[1]) - Number(curves.at(-2)?.[1]);
+  };
+  expect(opening()).toBe(0);
+  const now = performance.now();
+  step?.({timestamp: now + 240, delta: 16, isProcessing: true});
+  expect(opening()).toBe(0);
+  view.rerender(<Chad phase="speaking" size={52} level={1} />);
+  step?.({timestamp: now + 540, delta: 16, isProcessing: true});
+  expect(opening()).toBeGreaterThan(30);
+  view.rerender(<Chad phase="speaking" size={52} level={Number.NaN} />);
+  step?.({timestamp: now + 1000, delta: 16, isProcessing: true});
+  expect(opening()).toBeLessThan(1);
+  expect(update).toHaveBeenCalledTimes(1);
+});

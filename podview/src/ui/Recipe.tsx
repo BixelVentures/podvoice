@@ -10,7 +10,7 @@ import type {MotionValue, PanInfo} from 'motion/react';
 import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
-import {ViewSelector} from './Controls';
+import {Segment, ViewSelector} from './Controls';
 import {pressable, TapButton, TapToggle} from './Button';
 import {Stepper} from './Domain';
 import {Glyph} from './glyphs';
@@ -479,6 +479,14 @@ export function RecipeTextKey({children, onPress, id, busy = false}: {children: 
 }
 
 export interface RecipeHeroProps {
+  /** While the voice panel shares the page, the topbar owns the title and this row switches the visible list. */
+  compact?: {
+    pane: 'steps' | 'ingredients';
+    select: (pane: 'steps' | 'ingredients') => void;
+    done: readonly number[];
+    total: number;
+    step: number;
+  } | null;
   title: string;
   /** Over the title (»5 trin«, »Trin 2 af 5«). */
   label: string;
@@ -499,8 +507,35 @@ export interface RecipeHeroProps {
 /** A-Opskrift's hero, 221 high on the recipe tint: the photo 160 with its source, the label, the title 40/800 and the
  *  description; at the right one ordered column, 320 wide, standing on the photo's foot: the facts, the portions,
  *  and the primary action at its full width. */
-export function RecipeHero({title, label, publisher, description, facts, image, children, action, id}:
+export function RecipeHero({title, label, publisher, description, facts, image, children, action, id, compact}:
   RecipeHeroProps) {
+  if (compact) {
+    const {pane, select, done, total, step} = compact;
+    return (
+      <section id={id} className="flex flex-col gap-2 rounded-pv-widget bg-pv-recipe px-6 py-2.5 shadow-pv-edge">
+        <h2 id={id ? `${id}-title` : undefined} className="sr-only">{title}</h2>
+        <div className="flex items-center gap-4">
+          <span className="shrink-0 text-xl font-extrabold tracking-tight" role="status">{label}</span>
+          {/* Beyond twenty 3px marks and their 4px gaps, use just the explicit step count. */}
+          {!action && total <= 20 && (
+            <span className="flex w-[140px] shrink-0 gap-1" aria-hidden="true">
+              {Array.from({length: total}, (_, index) => (
+                <i key={index} className={cx('h-1.5 min-w-0 flex-1 rounded-full', done.includes(index)
+                  ? 'bg-pv-ink' : index + 1 === step ? 'bg-pv-recipe-now' : 'bg-pv-recipe-ahead')} />
+              ))}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-pv-recipe-meta">{facts}</span>
+          {action}
+          <div className="w-[260px] shrink-0">
+            <Segment aria-label="Vis i opskriften" value={pane} onChange={select} className="bg-pv-recipe-ink/10"
+              options={[{id: 'steps', label: 'Trin'}, {id: 'ingredients', label: 'Ingredienser'}]} />
+          </div>
+        </div>
+        {children}
+      </section>
+    );
+  }
   return (
     <section id={id} aria-labelledby={id ? `${id}-title` : undefined}
       className="grid h-[221px] shrink-0 grid-cols-[160px_minmax(0,1fr)_320px] items-center gap-[22px] rounded-pv-widget
@@ -571,6 +606,8 @@ export type StepState = 'done' | 'current' | 'todo';
 
 export interface StepRowProps {
   number: number;
+  /** While talking, completed steps with a heading need only their heading. */
+  compact?: boolean;
   /** The step's phase (»Hvile og hævning«), when the recipe names one here. */
   heading?: string | null;
   text: string;
@@ -588,7 +625,7 @@ export interface StepRowProps {
  *  A change moves only by transform and opacity: the words take their new size at once and a layout animation
  *  carries them there from where and how large they were (the canvas's 250 ms, `quick`), the row and its mark and
  *  timer travel by position, and the tint and ring fade. Nothing animates font-size, padding or a shadow. */
-export function StepRow({number, heading, text, state, onToggle, isInteractive = true, timer}: StepRowProps) {
+export function StepRow({number, heading, text, state, onToggle, isInteractive = true, timer, compact}: StepRowProps) {
   const done = state === 'done';
   const current = state === 'current';
   const reduced = useReducedMotion() ?? false;
@@ -620,10 +657,12 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
             current ? 'text-[22px] leading-7' : 'text-[17px] leading-[22px]', done ? 'text-pv-ink-3 line-through' : '')}>
           {heading}</motion.span>
       ) : null}
-      <motion.span layout={layout} transition={move} style={{originX: 0, originY: 0}}
-        className={cx('leading-[1.4] transition-colors duration-[250ms] ease-pv-out',
-          'motion-reduce:transition-none', current ? 'text-[19px] text-pv-step-now' : 'text-[15px] text-pv-ink-3',
-          done && 'line-through')}>{text}</motion.span>
+      {compact && done && heading ? null : (
+        <motion.span layout={layout} transition={move} style={{originX: 0, originY: 0}}
+          className={cx('leading-[1.4] transition-colors duration-[250ms] ease-pv-out',
+            'motion-reduce:transition-none', current ? 'text-[19px] text-pv-step-now' : 'text-[15px] text-pv-ink-3',
+            done && 'line-through')}>{text}</motion.span>
+      )}
     </>
   );
   const label = done ? `Trin ${String(number)} er færdigt` : `Markér trin ${String(number)} færdigt`;

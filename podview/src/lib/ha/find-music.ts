@@ -273,8 +273,7 @@ export function useRecentContexts(enabled = true) {
   });
 }
 
-// The short-term top artists (podvoice.music_top_artists: Spotify's last ~4 weeks): »Mest spillet« fills its six with
-// them. The integration keeps them six hours; the page as long as its other reads.
+// The shortcuts and the artist shelf share Spotify's short-term top artists (the last four weeks).
 export function useTopArtists(enabled = true) {
   return useQuery({
     ...options,
@@ -284,7 +283,7 @@ export function useTopArtists(enabled = true) {
       const value = await read('music_top_artists', {}, playlistsSchema);
       noteWaiting('top-artists', value);
       if (!value.ok) throw new FindFailure(value.error);
-      return {items: value.items.filter(item => item.kind === 'artist')};
+      return {items: libraryItems(value.items, 'artist')};
     },
   });
 }
@@ -322,7 +321,7 @@ export function usePlaylists(enabled = true) {
       const value = await readPlaylists();
       noteWaiting('playlists', value);
       if (!value.ok) throw new FindFailure(value.error);
-      return {items: value.items.filter(item => item.kind === 'playlist')};
+      return {items: libraryItems(value.items, 'playlist')};
     },
   });
 }
@@ -457,22 +456,15 @@ export function distinctTracks(items: readonly FindItem[], limit: number): FindI
   return [...first, ...rest].slice(0, limit);
 }
 
-/**
- * »Mest spillet« (the six tiles): Spotify's account-wide data only, every device. The contexts (playlists, albums,
- * artists) of the recently played window, most plays first (`play_count`; while PodConnect does not count them every
- * context is one play, so the newest first), then the short-term top artists (about four weeks) to fill the six,
- * each once. Nothing from the AI.
- */
-export function mostPlayed(contexts: readonly FindItem[], artists: readonly FindItem[], limit = 6): FindItem[] {
-  const played = contexts.filter(item => item.kind === 'playlist' || item.kind === 'album' || item.kind === 'artist')
-    .map((item, index) => ({item, index}))
-    .sort((a, b) => (b.item.play_count ?? 1) - (a.item.play_count ?? 1) || a.index - b.index)
-    .map(({item}) => item);
-  const rows: FindItem[] = [];
-  for (const item of [...played, ...artists]) {
-    if (rows.length < limit && !rows.some(row => row.uri === item.uri)) rows.push(item);
-  }
-  return rows;
+// Keep the first occurrence in Spotify's order for both the shortcuts and the full shelves.
+function libraryItems(items: FindItem[], kind: 'playlist' | 'artist'): FindItem[] {
+  return items.filter((item, index) => item.kind === kind && items.findIndex(row => row.uri === item.uri) === index);
+}
+
+/** Up to three of each, using spare places for more of the other kind. The two URI namespaces are disjoint. */
+export function musicShortcuts(playlists: readonly FindItem[], artists: readonly FindItem[]): FindItem[] {
+  const first = playlists.slice(0, Math.max(3, 6 - artists.length));
+  return [...first, ...artists.slice(0, 6 - first.length)];
 }
 
 /** »Fortsæt med at lytte«: the contexts first, then what was played on its own, each album once. */

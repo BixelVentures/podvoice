@@ -186,45 +186,36 @@ describe('PodView HA panel', () => {
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'find']);
   });
 
-  it('the wall’s talk opens Svar the moment it starts, before the engine listens (the owner, 8 Dec)', async () => {
-    mount();
-    expect(currentScreen(useNav.getState())).toBe('home');
-    act(() => {
-      useWallTalk.setState({phase: 'starting', failure: null});
-    });
-    await waitFor(() => {
-      expect(currentScreen(useNav.getState())).toBe('answers');
-    });
-    expect(await screen.findByText('Et øjeblik…')).toBeTruthy();
-    act(() => {
-      resetWallTalk();
-    });
+  it('keeps the current screen during start and follows engine phases without reopening Svar', () => {
+    const {container} = mount();
+    for (const [phase, label] of [['starting', 'Starter …'], ['listening', 'Jeg lytter'],
+      ['thinking', 'Jeg tænker'], ['speaking', 'Jeg svarer'], ['followup', 'Jeg lytter igen']] as const) {
+      act(() => { useWallTalk.setState({phase, failure: null}); });
+      expect(currentScreen(useNav.getState())).toBe('home');
+      expect(container.querySelector('#chad-panel-action')?.textContent).toContain(label);
+      expect(container.querySelector('#open-talk')).toBeNull();
+      expect(container.querySelector('#panel-mini-player')).toBeTruthy();
+    }
+    act(() => { resetWallTalk(); });
+    expect(container.querySelector('#open-talk')).toBeTruthy();
   });
 
   it.each([
     {secure: true, failure: FAILURE.micUnavailable},
     {secure: false, failure: FAILURE.micHttps},
-  ])('holding Svar opens once and explains blocked capture (secure context $secure)', async ({secure, failure}) => {
+  ])('one tap on Chad explains blocked capture in place (secure context $secure)', async ({secure, failure}) => {
     vi.stubGlobal('isSecureContext', secure);
     try {
       const user = userEvent.setup();
       mount();
-      const key = screen.getByRole('button', {name: /^Se tidligere svar/});
-      expect(key.dataset.svarHold).toBe('ready');
-      await user.pointer({keys: '[MouseLeft>]', target: key});
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, HOLD_MS + 100));
-      });
-      await user.pointer({keys: '[/MouseLeft]', target: key});
-      await waitFor(() => {
-        expect([key.dataset.svarState, key.textContent]).toEqual(['fejl', failure]);
-      });
-      // The hold opened Svar once as the talk started (8 Dec); its release did not open it a second time.
-      expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
-      act(() => {
-        resetWallTalk();
-      });
-      expect(key.dataset.svarState).toBe('hvile');
+      await user.click(screen.getByRole('button', {name: 'Tal med Chad'}));
+      expect(await screen.findByText(failure)).toBeTruthy();
+      expect(screen.queryByText('Jeg lytter')).toBeNull();
+      expect(currentScreen(useNav.getState())).toBe('home');
+      act(() => { resetWallTalk(); });
+      await user.click(screen.getByRole('button', {name: /^Se tidligere svar/}));
+      expect(currentScreen(useNav.getState())).toBe('answers');
+      expect(useWallTalk.getState().phase).toBe('idle');
     } finally {
       vi.unstubAllGlobals();
     }

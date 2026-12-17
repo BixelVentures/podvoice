@@ -28,6 +28,8 @@ export const GLYPH = {
   prev: 'M6 5v14M19 5.5v13L8.5 12z',
   restart: 'M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5',
   up: 'M12 19V5M6 11l6-6 6 6',
+  expand: 'M3 9V3H9M21 15V21H15M3 3L10 10M21 21L14 14',
+  collapse: 'M3 9H9V3M21 15H15V21M9 9L3 3M15 15L21 21',
   lock: 'M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z',
   unlock: 'M7 11V7a5 5 0 0 1 9.6-2M5 11h14v10H5z',
   // A-Tesla's trunk (a side view; open: the hatch lifted) and A-Robot's base actions (empty, wash, dry).

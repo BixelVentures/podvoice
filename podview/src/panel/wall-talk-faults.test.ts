@@ -5,13 +5,14 @@ import type {SocketLike, TalkDeps} from './wall-talk';
 const report = vi.hoisted(() => vi.fn());
 vi.mock('../lib/diagnostics/faults', () => ({recordFault: report}));
 
-// A clock and a socket only. No devices, audio context, network or samples.
+// Simulated capture, clock and relay. No real devices, audio context, network or samples.
 function fixture() {
   const socket: SocketLike = {
     binaryType: '', readyState: 1, onopen: null, onmessage: null, onclose: null, onerror: null,
     send: vi.fn(), close: vi.fn(),
   };
-  const stream = {getTracks: () => [], getAudioTracks: () => []} as unknown as MediaStream;
+  const track = {readyState: 'live', enabled: true, getSettings: () => ({}), stop: vi.fn()};
+  const stream = {getTracks: () => [track], getAudioTracks: () => [track]} as unknown as MediaStream;
   const deps: TalkDeps = {
     now: Date.now,
     setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -20,8 +21,11 @@ function fixture() {
     base: () => 'https://example.invalid/',
     openSocket: () => socket,
     getUserMedia: () => Promise.resolve(stream),
-    createAudioContext: () => null, createPeer: () => null, createSpeaker: () => null,
-    fetch: vi.fn(), capture: vi.fn(),
+    createAudioContext: () => ({state: 'running', resume: () => Promise.resolve(),
+      createBuffer: vi.fn(), createBufferSource: () => ({connect: vi.fn(), start: vi.fn()}),
+    } as unknown as AudioContext),
+    createPeer: () => null, createSpeaker: () => null,
+    fetch: vi.fn(), capture: () => Promise.resolve(vi.fn()),
   };
   const send = (message: Record<string, unknown>) => { socket.onmessage?.({data: JSON.stringify(message)}); };
   const state = (name: string) => { send({type: 'state', state: name}); };
@@ -30,7 +34,14 @@ function fixture() {
     holdToTalk('private-room', deps);
     await vi.advanceTimersByTimeAsync(0);
   };
-  return {deps, start, send, state, close};
+  const listen = async () => {
+    send({type: 'hello'});
+    send({type: 'mic', on: true});
+    state('LISTENING');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useWallTalk.getState().phase).toBe('listening');
+  };
+  return {deps, start, send, state, close, listen};
 }
 
 describe('Wall talk outcome reporting', () => {
@@ -69,7 +80,9 @@ describe('Wall talk outcome reporting', () => {
     state('THINKING');
     expect(report).not.toHaveBeenCalled();
     vi.advanceTimersByTime(137);
+    send({type: 'mic', on: true});
     state('LISTENING');
+    await vi.advanceTimersByTimeAsync(0);
     vi.advanceTimersByTime(550);
     state('AI_SPEAKING');
     state('LOUNGE_WINDOW');
@@ -79,11 +92,11 @@ describe('Wall talk outcome reporting', () => {
   });
 
   it('ignores stop, second hold and takeover, including after listening', async () => {
-    const {start, deps, close, state} = fixture();
+    const {start, deps, close, listen} = fixture();
     await start();
     holdToTalk('private-room', deps);
     await start();
-    state('LISTENING');
+    await listen();
     stopWallTalk();
     await start();
     close(4409);
@@ -127,9 +140,9 @@ describe('Wall talk outcome reporting', () => {
     });
 
   it('reports a dropped link without altering the existing idle UI', async () => {
-    const {start, state, close} = fixture();
+    const {start, listen, close} = fixture();
     await start();
-    state('LISTENING');
+    await listen();
     vi.advanceTimersByTime(180);
     close(1006);
     expect(useWallTalk.getState().phase).toBe('idle');
@@ -146,18 +159,18 @@ describe('Wall talk outcome reporting', () => {
   });
 
   it('does not lose a reply failure when the relay closes normally', async () => {
-    const {start, send, state, close} = fixture();
+    const {start, send, listen, close} = fixture();
     await start();
-    state('LISTENING');
+    await listen();
     send({type: 'play', url: '/unexpected-private-path', playback_id: 'private-id'});
     close(1000);
     expect(report.mock.calls).toEqual([['talk', 'error', 0]]);
   });
 
   it('does not report a clean end when the engine reported a failure after listening', async () => {
-    const {start, send, state} = fixture();
+    const {start, send, state, listen} = fixture();
     await start();
-    state('LISTENING');
+    await listen();
     send({type: 'error', error: 'private server text', code: 'untrusted value'});
     state('IDLE');
     expect(report.mock.calls).toEqual([['talk', 'error', 0]]);

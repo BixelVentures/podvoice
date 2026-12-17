@@ -273,3 +273,35 @@ it.each([
   expect(touch(win)).toBe(true);
   expect(touch(window)).toBe(true);
 });
+
+it('reserves one transparent swipe origin only while a full-screen iPad HA panel owns the host', () => {
+  const edges = () => document.querySelectorAll<HTMLElement>('[data-podview-system-edge]');
+  for (const {win} of [wall('Safari'), wall('Home Assistant/2026.12', 0)]) {
+    const stop = installHostLock(win);
+    expect(edges()).toHaveLength(0);
+    stop();
+  }
+  const {win, bounds} = wall();
+  const stop = installHostLock(win);
+  cleanup.push(stop);
+  for (let i = 0; i < 3; i++) {
+    expect(edges()).toHaveLength(1);
+    expect(edges()[0]?.getAttribute('aria-hidden')).toBe('true');
+    expect(edges()[0]?.style.background).toBe('transparent');
+    win.dispatchEvent(new Event('pagehide'));
+    expect(edges()).toHaveLength(0);
+    win.dispatchEvent(new Event('pageshow'));
+  }
+  bounds.mockReturnValue(new DOMRect(0, 56, 1373, 898));
+  window.dispatchEvent(new Event('resize'));
+  expect(edges()).toHaveLength(0);
+  bounds.mockReturnValue(new DOMRect(0, 0, 1373, 954));
+  window.dispatchEvent(new Event('resize'));
+  expect(edges()).toHaveLength(1);
+  const replacement = installHostLock(wall().win);
+  cleanup.push(replacement);
+  stop();
+  expect(edges()).toHaveLength(1);
+  replacement();
+  expect(edges()).toHaveLength(0);
+});
