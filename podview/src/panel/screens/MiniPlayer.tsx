@@ -1,4 +1,4 @@
-// The top bar reads the same speaker, start, radio and command wishes as Musik. Only the separate transport key
+// The top bar and Chad panel read the same speaker, start, radio and command wishes as Musik. Only the transport key
 // acts on a speaker. The title stays navigable even if the state is stale or belongs to someone else.
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
@@ -10,12 +10,13 @@ import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
 import {MusicArtwork} from '../../ui/Cover';
 import {useNav} from '../nav';
+import {stopWallTalk} from '../wall-talk';
 import {useRoomName, useRoomPlayer, useShownPlayer} from './Music';
 import {useRadioNow} from './radio-now';
 
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
-export function MiniPlayer() {
+export function MiniPlayer({inPanel = false}: {inPanel?: boolean}) {
   const {current} = useRoomPlayer();
   const {connected} = useLink();
   const pending = useSpeakers(state => state.pending);
@@ -73,29 +74,39 @@ export function MiniPlayer() {
   else if (model.state === 'off') status = 'Slukket';
 
   const line = [status, room].filter(Boolean).join(' · ');
+  const subtitle = !inPanel || status || radioHere ? line : title ? model?.artist || room : '';
   const allowed = target && target === current && !offline && !other && !pending && !moving && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));
   const label = title ? 'Åbn afspiller · ' + title : 'Vælg musik';
   const route = radioHere ? 'radio' : title ? 'music' : 'find';
   return (
-    <div id="mini-player" className="flex h-12 w-full items-center gap-1 rounded-pv-pill bg-pv-surface
-      pr-0.5 pl-1.5 shadow-pv-key">
+    <div id={inPanel ? 'panel-mini-player' : 'mini-player'} className={cx('flex w-full items-center',
+      inPanel ? 'h-[72px] gap-3 rounded-[20px] bg-pv-surface-2 px-3'
+        : 'h-12 gap-1 rounded-pv-pill bg-pv-surface pr-0.5 pl-1.5 shadow-pv-key')}>
       <TapButton aria-label={status ? label + ' · ' + line : label} data-opens={route}
-        className={cx(pressable, 'flex h-full min-w-0 flex-1 items-center gap-2 rounded-pv-pill text-left')}
-        onPress={() => { useNav.getState().push(route); }}>
-        <span className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-pv-music">
+        className={cx(pressable, 'flex h-full min-w-0 flex-1 items-center text-left',
+          inPanel ? 'gap-3 rounded-pv-s' : 'gap-2 rounded-pv-pill')}
+        onPress={() => {
+          if (inPanel) stopWallTalk();
+          useNav.getState().push(route);
+        }}>
+        <span className={cx('relative grid shrink-0 place-items-center overflow-hidden',
+          inPanel ? 'size-11 rounded-xl' : 'size-9 rounded-full', (!inPanel || title) && 'bg-pv-music')}>
           {title && !radioHere ? <MusicArtwork title={title} src={picture} />
             : picture ? <img className="size-full object-cover" src={picture} alt="" />
-              : <Glyph name="music" size={22} />}
+              : <Glyph name="music" size={inPanel ? 26 : 22} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-base leading-[18px] font-bold">{title || 'Vælg musik'}</span>
-          {line ? <span className="truncate text-[14px] leading-4 font-medium text-pv-ink-3">{line}</span> : null}
+          <span className={cx('truncate font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
+            {title || 'Vælg musik'}
+          </span>
+          {subtitle ? <span className={cx('truncate font-medium text-pv-ink-3',
+            inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</span> : null}
         </span>
       </TapButton>
       {title && allowed ? (
-        <Button size={44} variant="primaer" className="border-4 border-transparent bg-clip-padding"
+        <Button size={44} variant="primaer" className={inPanel ? '' : 'border-4 border-transparent bg-clip-padding'}
           icon={broadcast ? 'stop' : playing ? 'pause' : 'play'} busy={waiting(play)}
           aria-label={broadcast ? 'Stop radio' : playing ? 'Pause' : 'Afspil'}
           onPress={() => {

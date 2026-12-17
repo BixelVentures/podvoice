@@ -2,7 +2,7 @@
 // transitions are stack.tsx; Tilbage in the topbar is the way back (there is no swipe back). A tap mid-transition
 // retargets at once (the stack is already the new one).
 import {motion, useReducedMotion, useTransform} from 'motion/react';
-import {Suspense, useEffect, useRef, useState} from 'react';
+import {Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
 import {create} from 'zustand';
 import {Shown} from '../lib/motion/shown';
@@ -20,8 +20,8 @@ import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './R
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
-import {SvarPresenter} from './svar-present';
-import {FAILURE, holdToTalk, talkPill, useWallTalk} from './wall-talk';
+import {SvarPresenter, useSvarPresented} from './svar-present';
+import {holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallTalk} from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -35,6 +35,8 @@ import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
 import {LightsScreen} from './screens/Lights';
 import {TasksScreen} from './screens/Tasks';
 import {MiniPlayer} from './screens/MiniPlayer';
+import {VoicePanel} from '../ui/VoicePanel';
+import type {ChadPhase} from '../ui/Chad';
 import {QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
 import {useHaWeather, WeatherScreen} from './screens/Weather';
@@ -107,9 +109,14 @@ function useClock() {
   return {time, date: date.charAt(0).toLocaleUpperCase('da-DK') + date.slice(1)};
 }
 
-function TopBar() {
+interface VoiceControl {
+  phase: ChadPhase;
+  inPanel: boolean;
+  onPress: () => void;
+}
+
+function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boolean}) {
   const screen = useNav(currentScreen);
-  const playerVisible = usePlayerVisible(screen);
   const title = useScreenTitles(state => state.titles[screen]);
   // Skærm og enhed (A-Skaerm) opens from the clock.
   const [settings, setSettings] = useState(false);
@@ -130,23 +137,8 @@ function TopBar() {
   // A running timer is a chip on every page but Timer; a robot fault is a badge on every page but Robot.
   const timer = useTimerWidget();
   const robot = useRobotWidget();
-  // The Svar key shows the voice's phase (the add-on's sensor) and, when the room's Voice PE is offline, a footnote
-  // badge (Kit-SvarKnap). A long press talks from the wall (wall-talk.ts): while that conversation runs, the key
-  // shows the engine's state for it.
-  const room = useAnswerRoom();
-  const talk = useWallTalk();
-  const own = talkPill(talk);
-  const roomPill = useSvarPill();
-  const pill = own ?? roomPill;
+  const pill = useSvarPill();
   const link = useLinkState();
-  // The long press opens Svar at once, where the conversation's answer builds (A-SvarKort): the page is there while
-  // the talk connects, not seconds later when the engine listens (owner, 8 Dec: »siden manglede da den startede«).
-  const opening = talk.phase === 'starting' || talk.phase === 'listening' || talk.failure === FAILURE.micHttps;
-  useEffect(() => {
-    if (opening && currentScreen(useNav.getState()) !== 'answers' && !useRest.getState().active) {
-      useNav.getState().push('answers');
-    }
-  }, [opening]);
   return (
     <>
     <Topbar
@@ -161,16 +153,15 @@ function TopBar() {
       }}
       back={depth > 0 ? {onPress: back, onHold: home, ...(under ? {opens: under} : {})} : null}
       onRest={enterRest}
+      chad={chad}
       svar={{current: screen === 'answers', onPress: () => {
+        stopWallTalk();
         push('answers');
-      }, onHold: () => {
-        holdToTalk(room);
-      }, charged: talk.phase === 'starting'}}
+      }}}
       svarState={pill.state}
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
-      {...(own?.label ? {svarLabel: own.label} : {})}
       {...(pill.voice ? {voice: pill.voice} : {})}
-      {...(roomPill.voiceOffline === undefined ? {} : {voiceOffline: roomPill.voiceOffline})}
+      {...(pill.voiceOffline === undefined ? {} : {voiceOffline: pill.voiceOffline})}
       {...(screen === 'weather' ? {} : {onWeather: () => {
         push('weather');
       }})}
@@ -212,32 +203,76 @@ export function useWithoutPlayer(id: ScreenId, active: boolean) {
   }, [id, active]);
 }
 
-function withPlayer(id: ScreenId) {
-  return !FULL_WIDTH.includes(id) && !usePlayerOptOut.getState().screens[id];
+function useConversation() {
+  const room = useAnswerRoom();
+  const talk = useWallTalk();
+  const active = talking(talk);
+  const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error'
+    : talk.phase === 'followup' ? 'interrupted' : talk.phase;
+  const origin = useRef<ScreenId | null>(null);
+  const toggle = useCallback(() => {
+    const nav = useNav.getState();
+    if (!talking(useWallTalk.getState())) {
+      origin.current = currentScreen(nav);
+      holdToTalk(room);
+      return;
+    }
+    stopWallTalk();
+    // Only undo a live answer presented over the screen where this conversation began.
+    if (origin.current && currentScreen(nav) === 'answers' && useSvarPresented.getState().shown?.answer &&
+      nav.stack.at(-2)?.screen === origin.current) nav.back();
+    origin.current = null;
+  }, [room]);
+  useEffect(() => {
+    if (!active) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !modalOpen()) toggle();
+    };
+    const off = useRest.subscribe(state => {
+      if (state.active) stopWallTalk();
+    });
+    window.addEventListener('keydown', escape);
+    return () => {
+      off();
+      window.removeEventListener('keydown', escape);
+    };
+  }, [active, toggle]);
+  return {phase, active, error: talk.failure, toggle};
 }
 
-// Both players derive their visibility from the very same screen decision, including expanded answers.
-function usePlayerVisible(screen: ScreenId) {
-  return usePlayerOptOut(state => !FULL_WIDTH.includes(screen) && !state.screens[screen]);
+function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
+  const level = useWallMicLevel();
+  return <VoicePanel phase={chad.phase} level={level} {...(error ? {error} : {})} onPress={chad.onPress}>
+    <MiniPlayer inPanel />
+  </VoicePanel>;
 }
 
-// The player column at the right; it steps aside (a fade and 24 px) while the shown screen has no player, and is
-// never a target then. It stays mounted, so it is there at once when the next screen has it.
-function PlayerColumn({children}: {children: ReactNode}) {
-  const screen = useNav(currentScreen);
-  const shown = usePlayerVisible(screen);
+function PlayerColumn({shown, chad, error, children}: {
+  shown: boolean; chad: VoiceControl; error: string | null; children: ReactNode;
+}) {
   const reduced = useReducedMotion() ?? false;
   return (
     <motion.aside
       className="absolute top-4 right-0 bottom-6 z-[2] flex w-[372px] min-w-0 flex-col"
-      aria-label="Rummets musik"
+      aria-label={chad.inPanel ? 'Chad' : 'Rummets musik'}
       aria-hidden={shown ? undefined : true}
       initial={false}
-      animate={shown ? {opacity: 1, x: 0} : {opacity: 0, x: reduced ? 0 : 24}}
+      animate={shown ? {opacity: 1, x: 0, visibility: 'visible'} :
+        {opacity: 0, x: reduced ? 0 : 24, transitionEnd: {visibility: 'hidden'}}}
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
-      {children}
+      <div className="absolute inset-0 flex flex-col" hidden={chad.inPanel}
+        style={{display: chad.inPanel ? 'none' : undefined}}>
+        {children}
+      </div>
+      {chad.inPanel ? (
+        <motion.div className="flex min-h-0 flex-1 flex-col"
+          initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
+          transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+          <WallVoice chad={chad} error={error} />
+        </motion.div>
+      ) : null}
     </motion.aside>
   );
 }
@@ -345,7 +380,7 @@ function useIdleHome() {
       installIdleHome({
         seconds: () => seconds,
         // Not while a dialog or sheet is open or a command is on its way (the old wall page's rule).
-        busy: () => modalOpen() || commandPending(),
+        busy: () => modalOpen() || commandPending() || talking(useWallTalk.getState()),
         onIdle: () => {
           // Svar, an open recipe and Find musik stay (an answer is read, someone cooks or picks music; the old wall
           // page's rule); Ro comes later over them (Rest.tsx).
@@ -374,7 +409,16 @@ export const NO_WEATHER_TEXT = 'Se vejret';
 export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const mounted = useNav(useShallow(state => mountedScreens(state, ORDER)));
   // A screen's width follows its player opt-out (the opened Svar card takes the player's column).
-  usePlayerOptOut(state => state.screens);
+  const optOut = usePlayerOptOut(state => state.screens);
+  const screen = useNav(currentScreen);
+  const [quiet, setQuiet] = useState(false);
+  const voice = useConversation();
+  const requested = voice.active || voice.phase === 'error';
+  const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
+  const column = narrow(screen);
+  const chad = {phase: voice.phase, onPress: voice.toggle,
+    inPanel: column && (requested || (screen === 'home' && quiet))};
+  const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
   usePrewarm();
@@ -401,7 +445,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       <Shown value={!covered}>
       <motion.div ref={background} className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
-        <TopBar />
+        <TopBar chad={chad} playerVisible={column} />
         {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar (the screen's own first
             spacer, stack.tsx) and 24 above the bottom. The screens' stack spans the whole width; a screen with the
             player keeps to the 736 column, one without it (FULL_WIDTH) takes all 1132, and the player steps aside
@@ -409,27 +453,39 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
         <main className="relative flex min-h-0 flex-1 flex-col pb-6" aria-label="PodView">
           <ScreenStack
             mounted={mounted}
-            wide={id => !withPlayer(id)}
+            wide={id => !narrow(id)}
             render={id => {
               const Screen = SCREENS[id];
+              // Park fixed-width boards while talking. The cooking view has a real compact layout.
+              const parked = requested && (id === 'tasks' || id === 'recipes' ||
+                (id === 'recipe' && !voice.active));
+              const width = narrow(id) && !parked ? 'w-[736px]' : 'w-[1132px]';
+              const content = (
+                <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
+                  <Suspense fallback={null}>
+                    <Screen />
+                  </Suspense>
+                </ScreenBoundary>
+              );
+              // The stack already animates every screen. Only a fixed-width board needs to slide
+              // independently when Chad arrives. Keep the same wrapper across both phases.
+              if (!FULL_WIDTH.includes(id)) {
+                return <div className={cx('flex flex-[1_0_auto] flex-col', width)}>{content}</div>;
+              }
               return (
-                // Chores own their inner scrolling. Hjem uses the stack's persistent column scroller.
-                <div className={cx('flex flex-col',
-                  id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
-                  withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
-                  <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-                    <Suspense fallback={null}>
-                      <Screen />
-                    </Suspense>
-                  </ScreenBoundary>
-                </div>
+                <motion.div initial={false} inert={parked}
+                  animate={{x: parked ? -396 : 0, opacity: parked ? 0.6 : 1}}
+                  transition={reduced ? TRANSITION.reduced : TRANSITION.nav}
+                  className={cx('flex flex-col', width, id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]')}>
+                  {content}
+                </motion.div>
               );
             }}
           />
           <ScrollHairline />
-          <PlayerColumn>
+          <PlayerColumn shown={column} chad={chad} error={voice.error}>
             <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-              <RoomPlayer />
+              <RoomPlayer onQuiet={setQuiet} />
             </ScreenBoundary>
           </PlayerColumn>
         </main>

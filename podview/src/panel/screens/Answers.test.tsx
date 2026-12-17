@@ -10,7 +10,8 @@ import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
-import {Shell} from '../Shell';
+import {Shell, usePlayerOptOut} from '../Shell';
+import {useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
 import {svarRowTime, svarThreads, svarThreadTitle} from './svar-model';
 import type {Answer} from '../../screens/answers/types';
@@ -224,6 +225,85 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       fake.patch('sensor.podvoice_voice_phase', value, {rooms});
     });
   };
+
+  it('expands one answer in place and preserves its step, reading position and history on return', async () => {
+    const user = userEvent.setup();
+    mount();
+    addonAnswers.forms = true;
+    rereadOnWake();
+    openSvar();
+    const view = within(svar());
+    const row = await view.findByRole('button', {name: /^Fold et papirfly/});
+    await user.click(row);
+    await user.click(view.getByRole('button', {name: 'Næste trin'}));
+    const step = view.getByText('Trin 2 af 4');
+    const card = step.closest('article');
+    const list = card?.closest<HTMLElement>('[data-answer-session]');
+    if (!list) throw new Error('missing stack');
+    list.scrollTop = 90;
+    const button = view.getByRole('button', {name: 'Fuld skærm'});
+    expect(card?.querySelector('header button')).toBe(button);
+    await user.click(button);
+    expect(view.getByRole('button', {name: 'Vis mindre'})).toBe(button);
+    expect(view.queryByRole('button', {name: /^Fold et papirfly/})).toBeNull();
+    expect(view.getByText('Trin 2 af 4')).toBe(step);
+    expect(card?.classList.contains('w-full')).toBe(true);
+    expect(list.scrollTop).toBe(0);
+    await user.click(button);
+    expect(list.scrollTop).toBe(90);
+    expect(view.getByRole('button', {name: /^Fold et papirfly/})).toBe(row);
+    expect(view.getByText('Trin 2 af 4')).toBe(step);
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
+  });
+
+  it('focuses an older card in the same thread, and back closes Svar without a second navigation step', async () => {
+    const user = userEvent.setup();
+    mount();
+    addonAnswers.session = true;
+    rereadOnWake();
+    openSvar();
+    const view = within(svar());
+    const weather = await view.findByRole('button', {name: 'Se vejret'});
+    const card = weather.closest('article');
+    if (!card) throw new Error('missing weather answer');
+    await user.click(within(card).getByRole('button', {name: 'Fuld skærm'}));
+    expect(view.getAllByRole('article')).toEqual([card]);
+    expect(view.queryByRole('button', {name: 'Åbn afspiller'})).toBeNull();
+    act(() => { useNav.getState().back(); });
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
+    openSvar();
+    expect(view.getAllByRole('article')).toHaveLength(3);
+    expect(view.getByRole('heading', {name: 'Tidligere svar'})).toBeTruthy();
+  });
+
+  it('keeps the live card during talk, through full width and after Chad returns its column', async () => {
+    const user = userEvent.setup();
+    mount();
+    addonAnswers.live = true;
+    rereadOnWake();
+    openSvar();
+    const view = within(svar());
+    const expand = await view.findByRole('button', {name: 'Fuld skærm'});
+    const card = expand.closest('article');
+    try {
+      act(() => { useWallTalk.setState({phase: 'speaking'}); });
+      expect(usePlayerOptOut.getState().screens.answers).toBe(false);
+      expect(view.queryByRole('heading', {name: 'Tidligere svar'})).toBeNull();
+      addonAnswers.pending = true;
+      pushAnswers();
+      await waitFor(() => { expect(answerRows()[0]?.getAttribute('data-live')).toBe('true'); });
+      expect(view.getByRole('button', {name: 'Fuld skærm'})).toBe(expand);
+      await user.click(expand);
+      expect(usePlayerOptOut.getState().screens.answers).toBe(true);
+      await user.click(view.getByRole('button', {name: 'Vis med Chad'}));
+      expect(usePlayerOptOut.getState().screens.answers).toBe(false);
+    } finally {
+      act(() => { useWallTalk.setState({phase: 'idle'}); });
+    }
+    expect(view.getByRole('heading', {name: 'Tidligere svar'})).toBeTruthy();
+    expect(view.getByRole('button', {name: 'Fuld skærm'}).closest('article')).toBe(card);
+    expect(usePlayerOptOut.getState().screens.answers).toBe(true);
+  });
 
   it('»I dag« takes the player’s column (the player steps aside); with no answers the player stays', async () => {
     mount();

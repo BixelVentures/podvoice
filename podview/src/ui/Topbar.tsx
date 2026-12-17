@@ -1,12 +1,14 @@
 // A-Topbar (design canvas): the 72-px bar 24 from the top. Left: on Hjem the key to Ro (moon + »Ro«), elsewhere one
-// back key: the arrow and the page's title together. Centre: Svar with its speaker grille. Right: the running timer,
-// the player (or weather) and the clock with the date.
+// back key: the arrow and the page's title together. Centre: Chad and Svar, with the timer to their left.
+// Right: the player (or weather) and the clock with the date.
 import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReducedMotion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
+import {Chad} from './Chad';
+import type {ChadPhase} from './Chad';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx} from './tv';
@@ -255,6 +257,12 @@ export interface TopbarProps {
   /** Svar: a tap opens it; `onHold` (opt-in) is a held press (HOLD_MS), shown as the listening colour filling the
    *  key; `charged` keeps it filled (what the hold started is starting). */
   svar: {onPress: () => void; current: boolean; onHold?: () => void; charged?: boolean};
+  /** One tap starts or stops the wall conversation. A full-size Chad already owns that action in the panel. */
+  chad?: {
+    phase: ChadPhase;
+    onPress: () => void;
+    inPanel: boolean;
+  };
   /** The compact player takes the weather slot when provided by the panel. */
   mini?: ReactNode;
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
@@ -292,11 +300,52 @@ export function voiceOfflineText(room: string): string {
 /** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
+// Two independent actions, not a radio group. Svar always opens history, even on a long press.
+function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
+  chad: NonNullable<TopbarProps['chad']>;
+  svar: TopbarProps['svar'];
+  state: SvarPillState | undefined;
+  label: string;
+  ariaLabel: string;
+  footnote: boolean;
+}) {
+  const live = ['starting', 'listening', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
+  const status = state && state !== 'hvile' ? SVAR_PILL[state].key : null;
+  const alone = chad.inPanel;
+  return (
+    <div data-topbar="chad" className={cx('flex items-center justify-center rounded-pv-pill',
+      !alone && 'h-14 bg-pv-line p-1')}>
+      {!alone ? (
+        <TapButton id="open-talk" data-chad-phase={chad.phase}
+          aria-label={live ? 'Stop samtalen med Chad' : 'Tal med Chad'} onPress={chad.onPress}
+          className={cx(KEY, 'h-12 w-[120px] justify-center gap-1 rounded-pv-pill pr-2 text-lg font-bold shadow-pv-key',
+            live && 'bg-pv-music')}>
+          <Chad phase={chad.phase} size={52} />
+          {live ? 'Stop' : 'Chad'}
+        </TapButton>
+      ) : null}
+      <TapButton id="open-history" data-opens="answers" data-svar-state={state} onPress={svar.onPress}
+        aria-label={ariaLabel} aria-current={svar.current ? 'page' : false}
+        className={cx(pressable, 'relative flex h-12 items-center justify-center gap-2 rounded-pv-pill',
+          'text-[17px] leading-5 font-semibold text-pv-ink-2',
+          alone ? 'bg-pv-line px-[17px]' : 'w-20',
+          svar.current && 'bg-pv-ink text-pv-on-dark',
+          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
+        {alone && !status ? <Glyph name="answer" size={20} /> : null}
+        {label}
+        {footnote ? <VoiceOfflineBadge /> : null}
+      </TapButton>
+    </div>
+  );
+}
+
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className, svarLabel, voiceOffline, mini}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel, voiceOffline, mini, chad}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
+  const ariaLabel = ['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
+    ...(voiceOffline === undefined ? [] : [voiceOfflineText(voiceOffline)])].join(' · ');
   const reduced = useReducedMotion() ?? false;
   const chip = reduced ? {initial: {opacity: 0}, animate: {opacity: 1}, exit: {opacity: 0}} : CHIP_IN;
   const chipTransition = reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade};
@@ -313,101 +362,109 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
   const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.fade;
   const side = {variants: PAGE_SIDE, custom, initial: 'enter', animate: 'shown', exit: 'exit',
     transition: sideTransition} as const;
+  const statusChip = (
+    <div data-topbar="chip" className={cx('grid justify-start', chad ? 'mx-4 shrink-0' : 'min-w-0')}>
+      <AnimatePresence initial={false}>
+        {alert ? (
+          <motion.span key="alert" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
+            <TapButton className={cx(KEY, 'h-11 gap-1.5 rounded-[22px] bg-pv-danger-tint pr-3 pl-2',
+              'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
+              aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
+              <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
+                font-extrabold text-white">!</span>
+              <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
+            </TapButton>
+          </motion.span>
+        ) : timer ? (
+          <motion.span key="timer" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
+            <TapButton className={cx(KEY, mini || chad ? 'h-12 rounded-pv-pill' : 'h-11 rounded-[22px]',
+              'gap-2 bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark', chad && 'min-w-[104px] justify-center gap-1.5 px-2')}
+              aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
+              <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
+                <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-accent" strokeWidth={3}
+                  strokeLinecap="round" transform="rotate(-90 12 12)"
+                  strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
+                    ring.toFixed(1)} />
+              </svg>
+              <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
+            </TapButton>
+          </motion.span>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
   return (
     <nav aria-label="Visning" className={cx('grid h-[72px] grid-cols-[1fr_auto_1fr] items-center bg-pv-bg px-6',
       'font-pv text-pv-ink', className)}>
-      <div className="relative flex min-w-0 items-center">
-        <AnimatePresence initial={false} custom={custom}>
-          {back ? (
-            // The whole left side is one back key (arrow and title): as wide as the player column under the right
-            // side (372), the bar's full height less 8, so it is never a small target.
-            <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
-              <TapButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
-                'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
-                onPressStart={() => {
-                  held.current = false;
-                  clearTimeout(holdTimer.current);
-                  const hold = back.onHold;
-                  if (hold) {
-                    holdTimer.current = setTimeout(() => {
-                      held.current = true;
-                      hold();
-                    }, HOLD_MS);
-                  }
-                }}
-                onPressEnd={() => {
-                  clearTimeout(holdTimer.current);
-                }}
-                onPress={() => {
-                  if (held.current) {
+      <div className="flex min-w-0 items-center">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <AnimatePresence initial={false} custom={custom}>
+            {back ? (
+              // The back key (arrow and title) yields space to the timer without covering its touch target.
+              <Leaving key="back" centred {...side} className="flex w-[372px] max-w-full">
+                <TapButton className={cx(pressable, 'flex h-16 w-full min-w-0 items-center gap-3.5 rounded-pv-l',
+                  'text-pv-ink')} aria-label="Tilbage" data-opens={back.opens} data-topbar="back"
+                  onPressStart={() => {
                     held.current = false;
-                    return;
-                  }
-                  back.onPress();
-                }}>
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
-                  shadow-pv-key" aria-hidden="true">
-                  <Glyph name="back" size={22} stroke={2} />
-                </span>
-                <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">
-                  <AnimatePresence initial={false} custom={custom}>
-                    <Leaving key={page ?? heading} {...side} className="block truncate text-[22px] font-semibold
-                      tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
-                  </AnimatePresence>
-                </span>
-              </TapButton>
-            </Leaving>
-          ) : (
-            <Leaving key="rest" centred {...side} className="flex shrink-0">
-              <TapButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
-                'shadow-pv-key')} aria-label="Gå til Ro" data-navigation="rest" onPress={onRest}>
-                <Glyph name="moon" size={24} />
-                <span className="text-lg font-semibold">Ro</span>
-              </TapButton>
-            </Leaving>
-          )}
-        </AnimatePresence>
-        <h1 id="header-title" tabIndex={-1} className="sr-only">{heading}</h1>
-      </div>
-      <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
-        ariaLabel={['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
-          ...(voiceOffline === undefined ? [] : [voiceOfflineText(voiceOffline)])].join(' · ')}
-        current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
-        small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
-        charged={svar.charged ?? false} footnote={voiceOffline !== undefined} />
-      {/* Reserve the chip's space even when empty so the player and clock never move. */}
-      <div className={cx('grid items-center justify-self-end',
-        mini ? 'w-[472px] grid-cols-[116px_250px_106px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
-        <div className="grid min-w-0 justify-start" data-topbar="chip">
-          <AnimatePresence initial={false}>
-            {alert ? (
-              <motion.span key="alert" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
-                <TapButton className={cx(KEY, 'h-11 gap-1.5 rounded-[22px] bg-pv-danger-tint pr-3 pl-2',
-                  'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
-                  aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
-                  <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
-                    font-extrabold text-white">!</span>
-                  <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
+                    clearTimeout(holdTimer.current);
+                    const hold = back.onHold;
+                    if (hold) {
+                      holdTimer.current = setTimeout(() => {
+                        held.current = true;
+                        hold();
+                      }, HOLD_MS);
+                    }
+                  }}
+                  onPressEnd={() => {
+                    clearTimeout(holdTimer.current);
+                  }}
+                  onPress={() => {
+                    if (held.current) {
+                      held.current = false;
+                      return;
+                    }
+                    back.onPress();
+                  }}>
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-pv-s bg-pv-surface
+                    shadow-pv-key" aria-hidden="true">
+                    <Glyph name="back" size={22} stroke={2} />
+                  </span>
+                  <span className="relative grid min-w-0 flex-1 text-left" aria-hidden="true">
+                    <AnimatePresence initial={false} custom={custom}>
+                      <Leaving key={page ?? heading} {...side} className="block truncate text-[22px] font-semibold
+                        tracking-[-0.01em] whitespace-nowrap">{heading}</Leaving>
+                    </AnimatePresence>
+                  </span>
                 </TapButton>
-              </motion.span>
-            ) : timer ? (
-              <motion.span key="timer" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">
-                <TapButton className={cx(KEY, mini ? 'h-12 rounded-pv-pill' : 'h-11 rounded-[22px]',
-                  'gap-2 bg-pv-ink pr-3.5 pl-2.5 text-pv-on-dark')}
-                  aria-label={`Timer ${timer.count}, ${timer.name}`} data-opens="timers" onPress={timer.onPress}>
-                  <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
-                    <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-accent" strokeWidth={3}
-                      strokeLinecap="round" transform="rotate(-90 12 12)"
-                      strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
-                        ring.toFixed(1)} />
-                  </svg>
-                  <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
+              </Leaving>
+            ) : (
+              <Leaving key="rest" centred {...side} className="flex shrink-0">
+                <TapButton className={cx(KEY, 'h-14 min-w-24 justify-center gap-2.5 rounded-[28px] pr-[22px] pl-4',
+                  'shadow-pv-key')} aria-label="Gå til Ro" data-navigation="rest" onPress={onRest}>
+                  <Glyph name="moon" size={24} />
+                  <span className="text-lg font-semibold">Ro</span>
                 </TapButton>
-              </motion.span>
-            ) : null}
+              </Leaving>
+            )}
           </AnimatePresence>
+          <h1 id="header-title" tabIndex={-1} className="sr-only">{heading}</h1>
         </div>
+        {chad ? statusChip : null}
+      </div>
+      {chad ? (
+        <ChadControls chad={chad} svar={svar} state={svarState} label={label} ariaLabel={ariaLabel}
+          footnote={voiceOffline !== undefined} />
+      ) : (
+        <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
+          ariaLabel={ariaLabel} current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
+          small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
+          charged={svar.charged ?? false} footnote={voiceOffline !== undefined} />
+      )}
+      <div className={cx('grid items-center justify-self-end',
+        chad ? (mini ? 'w-[372px] grid-cols-[250px_106px] justify-end gap-3' : 'w-[248px] grid-cols-2')
+          : mini ? 'w-[472px] grid-cols-[116px_250px_106px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
+        {chad ? null : statusChip}
         <div className="flex min-w-0 justify-center">
           {mini ?? (weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null)}
         </div>

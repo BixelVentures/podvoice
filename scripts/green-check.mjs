@@ -120,6 +120,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // card, its room key (»Højttaler: Køkkenalrum · Vælg højttaler«, which opens »Afspil på«: one list of speakers), and
 // »Vis kø«, the way to Kø inside Find musik. The sheet is a dialog holding #room-options.
 const PLAYER = 'aside[aria-label="Rummets musik"]';
+const CHAD_FIND = '#panel-mini-player [data-opens="find"]';
 const PLAYER_CARD = `${PLAYER} article`;
 const ROOM_CHIP = `${PLAYER} button[aria-haspopup="dialog"]`;
 const QUEUE_KEY = `${PLAYER} button[data-opens="music"]`;
@@ -573,6 +574,7 @@ async function speakerPicker(check) {
 // pick), else the empty player's »Find musik«. Null when neither is shown.
 async function findRoute(check) {
   await check.home();
+  if (await check.count(CHAD_FIND)) return [CHAD_FIND];
   const opens = await check.frame.locator('#home-music').getAttribute('data-opens', {timeout: 3000}).catch(() => null);
   if (opens === 'find') return ['#home-music'];
   if (await check.count(`${PLAYER} [data-opens="find"]`)) return [`${PLAYER} [data-opens="find"]`];
@@ -671,6 +673,8 @@ async function silentChecks(check, kitchen) {
   if (await check.count(QUEUE_KEY)) {
     await check.visit('afspiller + højttalervælger', 'K1 H6', QUEUE_KEY, {screen: 'find', extra: player});
     await check.visit('afspiller + kø', 'K7', QUEUE_KEY, {screen: 'find', reopen: true, extra: player});
+  } else if (await check.count(CHAD_FIND)) {
+    await check.visit('højttalervælger', 'H6', CHAD_FIND, {screen: 'find', extra: () => speakerPicker(check)});
   } else {
     const problems = await speakerPicker(check);
     check.record('højttalervælger', 'H6', problems.length ? 'fejl' : 'ok',

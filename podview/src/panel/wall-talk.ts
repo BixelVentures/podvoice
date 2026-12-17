@@ -1,4 +1,4 @@
-// A long press on Svar (the owner, 6 Dec 2026): a long press on the Svar key listens exactly as the room's Voice PE
+// A deliberate voice gesture starts a conversation on the wall, as the room's Voice PE
 // does after its wake word. The wall is the device: its microphone goes to PodVoice's own talk engine and the engine
 // runs the conversation (it listens, answers, takes follow-ups and ends on silence), as for the puck.
 //
@@ -69,6 +69,10 @@ const RATE = 24000;
 const FRAME = 480; // 20 ms at 24 kHz
 
 export const useWallTalk = create<WallTalkState>(() => ({phase: 'idle', failure: null}));
+
+/** Sender level from the existing WebRTC measurements, 0..1. Absent evidence is not silence.
+ *  Keep samples outside the navigation store so only the microphone meter repaints. */
+export const useWallMicLevel = create<number | null>(() => null);
 
 /** A talk is running (from the hold until it ends). */
 export const talking = (state: WallTalkState) => state.phase !== 'idle' && state.phase !== 'failed';
@@ -608,6 +612,7 @@ class Talk {
   #micOn = false;
   #hello = false;
   #engaged = false;
+  #interruptedPhase: WallTalkPhase | null = null;
   readonly #startedAt: number;
   #establishedMs = 0;
   #replyFailed = false;
@@ -672,15 +677,16 @@ class Talk {
       this.#stream = stream;
       // iOS can revoke capture independently of the socket. Never keep showing »Tal nu« for a dead track.
       const track = stream.getAudioTracks()[0];
-      if (track?.readyState === 'ended') {
-        this.#fail(FAILURE.micUnavailable);
+      if (!track || track.readyState === 'ended') {
+        this.#fail(track ? FAILURE.micUnavailable : FAILURE.micMissing);
         return;
       }
-      if (track) {
-        track.onended = () => {
-          if (this.#stream === stream) this.#fail(FAILURE.micUnavailable);
-        };
-      }
+      track.onended = () => {
+        if (this.#stream === stream) this.#fail(FAILURE.micUnavailable);
+      };
+      track.onmute = track.onunmute = () => {
+        if (this.#stream === stream) this.#captureReady();
+      };
       if (!this.#engaged) this.#deadline(START_TIMEOUT_MS, FAILURE.unavailable);
       this.#wake();
     } catch (error) {
@@ -703,6 +709,7 @@ class Talk {
         return;
       }
       this.#stopCapture = stop;
+      this.#captureReady();
     } catch {
       if (!this.#ended) this.#fail(FAILURE.micUnavailable);
     }
@@ -830,15 +837,16 @@ class Talk {
   }
 
   #mic(on: boolean) {
+    // A PCM gate cannot enable a Live sender. Only its matching live_ready can do that.
+    if (on && (!this.#woke || this.#peer)) return;
+    const closing = this.#micOn || this.#engaged;
     this.#micOn = on;
     if (on) {
       void this.#startCapture();
-      this.#engage();
-      this.#ready();
       return;
     }
     // The engine closed the microphone: so does the wall (it is never open without the engine listening).
-    if (this.#engaged) this.#closeMic();
+    if (closing) this.#closeMic();
   }
 
   #state(state: string) {
@@ -849,10 +857,14 @@ class Talk {
       return;
     }
     const phase = STATES[state];
-    if (!phase) return;
-    // While a Live conversation connects the engine says THINKING; the key still says it is starting.
-    if (!this.#engaged && state === 'THINKING') return;
-    this.#engage();
+    // The engine can already be LISTENING while a browser track is still silent or an AudioWorklet loads.
+    if (!phase || !this.#engaged) return;
+    if (this.#interruptedPhase) {
+      this.#interruptedPhase = phase;
+      return;
+    }
+    if (useWallTalk.getState().phase === 'starting') return;
+    if ((phase === 'listening' || phase === 'followup') && !this.#canListen()) return;
     useWallTalk.setState({phase});
   }
 
@@ -863,10 +875,39 @@ class Talk {
     }, ms);
   }
 
-  /** The microphone is open: a talk still starting now listens, and says so with the tone (once per talk). */
-  #ready() {
+  #canListen() {
+    const track = this.#track();
+    if (!track?.enabled || track.muted || track.readyState !== 'live') return false;
+    return this.#peer ? this.#peer.ready && !this.#peer.held : this.#micOn && !!this.#stopCapture;
+  }
+
+  /** iOS may temporarily mute a live track. Keep the same session, never reopen a closed microphone. */
+  #captureReady() {
+    if (this.#peer ? !this.#peer.ready : !this.#stopCapture) return;
+    if (!this.#canListen()) {
+      useWallMicLevel.setState(null);
+      const phase = useWallTalk.getState().phase;
+      if (phase !== 'starting') {
+        this.#interruptedPhase = phase;
+        useWallTalk.setState({phase: 'starting'});
+        this.#deadline(START_TIMEOUT_MS, FAILURE.micUnavailable);
+      }
+      return;
+    }
     if (useWallTalk.getState().phase !== 'starting') return;
-    useWallTalk.setState({phase: 'listening'});
+    if (!this.#engaged) this.#establishedMs = this.deps.now() - this.#startedAt;
+    this.#engaged = true;
+    this.deps.clearTimeout(this.#timer);
+    this.#timer = null;
+    const peer = this.#peer;
+    if (peer?.rotationToken) {
+      this.#send({type: 'live_resumed', rotation_token: peer.rotationToken,
+        capture_ready: true, ...Talk.#identity(peer)});
+      peer.rotationToken = null;
+    }
+    const phase = this.#interruptedPhase ?? 'listening';
+    this.#interruptedPhase = null;
+    useWallTalk.setState({phase});
     if (this.#cued || !this.context) return;
     this.#cued = true;
     try {
@@ -874,14 +915,6 @@ class Talk {
     } catch {
       // The tone is a courtesy: the key says »Tal nu« without it.
     }
-  }
-
-  #engage() {
-    if (this.#engaged) return;
-    this.#engaged = true;
-    this.#establishedMs = this.deps.now() - this.#startedAt;
-    this.deps.clearTimeout(this.#timer);
-    this.#timer = null;
   }
 
   // --- Live over WebRTC ---------------------------------------------------------------------------------------------
@@ -1065,19 +1098,14 @@ class Talk {
     const peer = this.#peer;
     if (!this.#current(peer) || peer.held || !this.#matches(peer, message) || peer.ready) return;
     const track = this.#track();
-    if (!peer.offeredMicrophone || !track) {
+    if (!peer.offeredMicrophone || !track || !peer.providerSessionId || peer.generation === null) {
       this.#liveFault(peer);
       return;
     }
     peer.ready = true;
     track.enabled = true;
     this.#startActivity(peer);
-    this.#engage();
-    this.#ready();
-    if (peer.rotationToken) {
-      this.#send({type: 'live_resumed', rotation_token: peer.rotationToken,
-        capture_ready: track.readyState === 'live' && track.enabled, ...Talk.#identity(peer)});
-    }
+    this.#captureReady();
   }
 
   // The engine rotates the provider session: the microphone goes silent until the next peer is ready. The wall keeps
@@ -1092,6 +1120,9 @@ class Talk {
     this.#stopActivity(peer);
     for (const track of this.#stream?.getAudioTracks() ?? []) track.enabled = false;
     this.#hold = {token, attemptId: peer.attemptId, connectionId: peer.connectionId};
+    this.#interruptedPhase = null;
+    useWallTalk.setState({phase: 'starting'});
+    this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.lost);
     this.#send({type: 'live_held', rotation_token: token, capture_held: true, ...Talk.#identity(peer)});
   }
 
@@ -1165,6 +1196,7 @@ class Talk {
   }
 
   #stopActivity(peer: Peer) {
+    useWallMicLevel.setState(null);
     this.deps.clearTimeout(peer.activityTimer);
     peer.activityTimer = null;
     peer.activityEpoch += 1;
@@ -1190,6 +1222,16 @@ class Talk {
       const report = (result: PromiseSettledResult<StatsLike | null>) =>
         result.status === 'fulfilled' ? result.value : null;
       const inStats = liveAudioStats(live(input) ? report(results[0]) : null, 'media-source', peer.inputStats);
+      // Some senders expose accumulated energy only. Derive a local RMS for one advancing source interval
+      // without changing the observation sent to the engine.
+      const current = inStats.mark;
+      const previous = peer.inputStats;
+      let level = inStats.row.audio_level;
+      if (level === null && current && current.generation === previous?.generation) {
+        const power = (current.energy - previous.energy) / (current.duration - previous.duration);
+        if (power <= 1) level = Math.sqrt(power);
+      }
+      useWallMicLevel.setState(this.#canListen() && typeof level === 'number' ? level : null);
       if (inStats.mark) peer.inputStats = inStats.mark;
       const outStats = liveAudioStats(report(results[1]), 'inbound-rtp', peer.outputStats);
       if (outStats.mark) peer.outputStats = outStats.mark;
@@ -1204,6 +1246,7 @@ class Talk {
         input: inStats.row, output: outStats.row, render, ...Talk.#identity(peer)});
     } catch {
       // An observation that fails never faults the conversation.
+      if (sampling()) useWallMicLevel.setState(null);
     } finally {
       peer.activityBusy = false;
       if (sampling()) this.#startActivity(peer);
@@ -1290,6 +1333,9 @@ class Talk {
 
   #closeMic() {
     this.#micOn = false;
+    useWallMicLevel.setState(null);
+    const phase = useWallTalk.getState().phase;
+    if (!this.#ended && (phase === 'listening' || phase === 'followup')) useWallTalk.setState({phase: 'thinking'});
     const stop = this.#stopCapture;
     this.#stopCapture = null;
     this.#capturing = false;
@@ -1297,7 +1343,7 @@ class Talk {
     const stream = this.#stream;
     this.#stream = null;
     if (stream) {
-      for (const track of stream.getAudioTracks()) track.onended = null;
+      for (const track of stream.getAudioTracks()) track.onended = track.onmute = track.onunmute = null;
       stopTracks(stream);
     }
   }
@@ -1479,6 +1525,7 @@ export function installWallTalkGuard(doc: Document = document): () => void {
 
 /** Forget the talk, its context and its failure (tests). */
 export function resetWallTalk() {
+  useWallMicLevel.setState(null);
   current = null;
   context = null;
   speaker = null;

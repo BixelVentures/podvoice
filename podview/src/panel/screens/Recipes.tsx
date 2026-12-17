@@ -1,6 +1,6 @@
 // Opskrifter on HA (the canvas's A-Opskrifter, Opskrifter-Bog, A-Opskrift and Opskrift-TimerKoerer), composed from the
 // kit (src/ui/Recipe.tsx): the PodVoice add-on's recipe catalog (lib/ha/recipes.ts) and the wall's cooking session
-// (screens/recipe/session.ts). Both pages take the full width (no player) and scroll as one page.
+// (screens/recipe/session.ts). A recipe folds into one column while the voice panel is open.
 // - Katalog: the »I gang« band (O4), a category segment with counts and five columns of photo cards.
 //   Udforsk shows the same catalogue as a Cover Flow. Both views share the Katalog | Udforsk segment.
 // - Opskrift: the hero (»Trin N af M · af <kilde>«, the facts, the portion stepper and the recipe's key), the
@@ -13,7 +13,7 @@
 // with »Gå til«; this one then only reads until »Start denne i stedet«. Step, ticks and portions survive navigation
 // and reloads (O5); »Afslut opskrift« and »Nulstil opskrift« end the session in the catalogue and on Hjem at once (O7).
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -30,6 +30,7 @@ import {useRecipeSession} from '../../screens/recipe/session';
 import {currentScreen, useNav} from '../nav';
 import {useStickyFollow, useStickyHero} from '../sticky';
 import {useScreenTitle} from '../titles';
+import {talking, useWallTalk} from '../wall-talk';
 import {useLink} from '../../lib/ha/transport';
 import {Notice, wishNotice} from '../ui';
 import {
@@ -373,15 +374,17 @@ function Ingredients({recipe, factor, scaled, interactive, onTouch}: {recipe: Re
   );
 }
 
-function Steps({recipe, cooking, interactive, onTouch, footer}: {recipe: Recipe; cooking: boolean;
-  interactive: boolean; onTouch: () => void; footer?: ReactNode}) {
+function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
+  recipe: Recipe; cooking: boolean; compact: boolean; interactive: boolean; onTouch: () => void; footer?: ReactNode;
+}) {
   const id = recipeId(recipe);
   const done = useRecipeSession(state => (state.session?.id === id ? state.session.steps : null)) ?? [];
   const toggle = useRecipeSession(state => state.toggleStep);
   const timers = useStepTimers(recipe);
   const current = cooking ? recipe.steps.findIndex((_, index) => !done.includes(index)) : -1;
   return (
-    <Card tone="kit" inset="none" className="flex flex-col gap-2.5 p-6" aria-labelledby="recipe-steps-title">
+    <Card tone="kit" inset="none" aria-labelledby="recipe-steps-title"
+      className={cx('flex flex-col gap-2.5 py-6', compact ? 'px-[34px]' : 'px-6')}>
       <SectionTitle id="recipe-steps-title">Sådan gør du</SectionTitle>
       <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
         {recipe.steps.map((step, index) => {
@@ -392,7 +395,7 @@ function Steps({recipe, cooking, interactive, onTouch, footer}: {recipe: Recipe;
           return (
             <li key={index} data-step={index + 1} data-current={state === 'current' ? 'true' : undefined}
               data-done={state === 'done' ? 'true' : undefined}>
-              <StepRow number={index + 1} heading={phaseAt(recipe, index)} text={step} state={state}
+              <StepRow number={index + 1} heading={phaseAt(recipe, index)} text={step} state={state} compact={compact}
                 isInteractive={interactive} onToggle={() => {
                   onTouch();
                   toggle(index);
@@ -419,6 +422,26 @@ export const DELETE_FAILED_TEXT = 'Opskriften blev ikke slettet. Prøv igen.';
 export const DELETE_TEXT = 'Den kan ikke gendannes.';
 export const DELETE_UNKNOWN_TEXT = 'Det er uvist, om opskriften blev slettet. Se kataloget, før I prøver igen.';
 
+// Keep the full page and each compact list at their own position in the stack's single scroll area.
+function useRecipePane(id: string | null) {
+  const compact = useWallTalk(talking);
+  const [pane, select] = useState<'steps' | 'ingredients'>('steps');
+  if (!compact && pane !== 'steps') select('steps');
+  const root = useRef<HTMLElement>(null);
+  const positions = useRef({id, wide: 0, steps: 0, ingredients: 0});
+  const layout = compact ? pane : 'wide';
+  useLayoutEffect(() => {
+    const port = root.current?.closest<HTMLElement>('[data-screen="recipe"]');
+    if (!port) return;
+    if (positions.current.id !== id) positions.current = {id, wide: 0, steps: 0, ingredients: 0};
+    port.scrollTop = positions.current[layout];
+    const save = () => { positions.current[layout] = port.scrollTop; };
+    port.addEventListener('scroll', save, {passive: true});
+    return () => { port.removeEventListener('scroll', save); };
+  }, [layout, id]);
+  return {root, compact, pane, select};
+}
+
 export function RecipeScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
   const client = useQueryClient();
@@ -440,6 +463,7 @@ export function RecipeScreen() {
   const [last, setLast] = useState<Recipe | null>(found);
   if (found && found !== last) setLast(found);
   const recipe = found ?? (!shown && last && recipeId(last) === openId ? last : null);
+  const {root, compact, pane, select} = useRecipePane(recipe ? openId : null);
   const follow = useStickyFollow();
   const {heroRef, past, main} = useStickyHero();
   useScreenTitle('recipe', recipe?.title ?? null);
@@ -487,7 +511,8 @@ export function RecipeScreen() {
       finish();
     }}>Afslut opskrift</Button>
   );
-  const action = cooking ? (allDone ? finishKey(56) : null) : startKey(56);
+  const size = compact ? 44 : 56;
+  const action = cooking ? (allDone ? finishKey(size) : null) : startKey(size);
   const reset = cooking ? (
     <RecipeTextKey id="recipe-reset" onPress={() => {
       setAsking('reset');
@@ -514,9 +539,9 @@ export function RecipeScreen() {
   };
   const deleteProblem = deleting?.url === id ? deleting.problem : null;
   return (
-    <section id="recipe-view" className="flex flex-[1_0_auto] flex-col gap-4 pb-8 font-pv text-pv-ink"
+    <section ref={root} id="recipe-view" className="flex flex-[1_0_auto] flex-col gap-4 pb-8 font-pv text-pv-ink"
       aria-labelledby="recipe-hero-title">
-      {main ? createPortal(
+      {main && !compact ? createPortal(
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-full">
           <StickyLine isShown={past && shown} surface="recipe" dot="recipe" label={`${recipe.title}, opskriften`}
             className="pointer-events-auto" title={recipe.title}
@@ -529,9 +554,11 @@ export function RecipeScreen() {
             open(other);
           }} />
       ) : null}
-      <div ref={heroRef}>
+      <div ref={heroRef} className={compact ? 'sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4' : undefined}>
         <RecipeHero id="recipe-hero" title={recipe.title} label={label} publisher={recipe.publisher}
-          description={recipe.description} facts={facts} image={imageOf(recipe)} action={action}>
+          description={recipe.description} facts={compact && cooking ? locked ?? '' : facts}
+          compact={compact ? {pane, select, ...progress, done: cooking ? session.steps : NO_STEPS} : null}
+          image={imageOf(recipe)} action={action}>
           {portions && count && !cooking ? (
             <PortionStepper value={count} unit={portions.unit} min={portions.min} max={portions.max}
               step={portions.step} onChange={value => {
@@ -540,10 +567,15 @@ export function RecipeScreen() {
           ) : null}
         </RecipeHero>
       </div>
-      <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4">
-        <Ingredients recipe={recipe} factor={factor} scaled={!!portions && count !== portions.base}
-          interactive={interactive} onTouch={touch} />
-        <Steps recipe={recipe} cooking={cooking} interactive={interactive} onTouch={touch} footer={reset} />
+      <div className={compact ? '' : 'grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4'}>
+        <div hidden={compact && pane !== 'ingredients'}>
+          <Ingredients recipe={recipe} factor={factor} scaled={!!portions && count !== portions.base}
+            interactive={interactive} onTouch={touch} />
+        </div>
+        <div hidden={compact && pane !== 'steps'}>
+          <Steps recipe={recipe} cooking={cooking} compact={compact} interactive={interactive}
+            onTouch={touch} footer={reset} />
+        </div>
       </div>
       {/* The very bottom of the page: a quiet key, and only through the kit's confirmation (never by a swipe). */}
       <div className="mt-4 flex flex-col items-center gap-2">

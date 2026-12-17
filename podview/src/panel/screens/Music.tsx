@@ -11,7 +11,7 @@
 // as the old wall page did (live-music-selection-view.js pendingPlayer): its cover, title and artist, until the
 // speaker plays it (then the speaker's own state, the same cover), or until it fails (the previous state again, the
 // notice »Kunne ikke starte på …«; the player stays on the speaker it shows, and the next start goes there too).
-import {useEffect, useState} from 'react';
+import {useEffect, useLayoutEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
@@ -382,7 +382,7 @@ function useSharedOutput(ids: string[], current: string | null, known: boolean) 
   }, [known, busy, choosing, output, following]);
 }
 
-export function RoomPlayer() {
+export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {}) {
   const {room, current, available} = useRoomPlayer();
   const roomsKnown = useSpeakerRoomsKnown();
   useSharedOutput(available.map(row => row.id), current, roomsKnown);
@@ -539,7 +539,8 @@ export function RoomPlayer() {
   };
   return (
     <>
-      <ShownPlayer {...shown} {...dom} entityId={current} destination={current} />
+      <ShownPlayer {...shown} {...dom} entityId={current} destination={current}
+        {...(onQuiet && !open && !failure && roomsKnown && live && idleHere ? {onQuiet} : {})} />
       {sheet}
     </>
   );
@@ -559,7 +560,9 @@ interface Held {
   key: string;
   shown: PlayerProps;
 }
-function ShownPlayer({entityId = null, destination, ...shown}: PlayerProps & {entityId?: string | null;
+function ShownPlayer({entityId = null, destination, onQuiet, ...shown}: PlayerProps & {
+  onQuiet?: (quiet: boolean) => void;
+  entityId?: string | null;
   destination?: string | null}) {
   const rows = shown.mode === 'idle' && destination !== undefined;
   const idleRows = useIdleRows(destination ?? null, rows);
@@ -579,6 +582,13 @@ function ShownPlayer({entityId = null, destination, ...shown}: PlayerProps & {en
       clearTimeout(timer);
     };
   }, [holding]);
+  // The actual displayed mode decides whether Chad can take this space. A transient idle
+  // report during handover must not displace the track or its pending indicator.
+  useLayoutEffect(() => {
+    if (!onQuiet || !rows || holding) return;
+    onQuiet(true);
+    return () => { onQuiet(false); };
+  }, [onQuiet, rows, holding]);
   // During a genuine resync keep the track, with no live controls until placement is confirmed.
   if (held && shown['data-player-state'] === 'connecting') {
     return <Player {...held.shown} aria-busy="true" data-player-state="connecting" disabled busy

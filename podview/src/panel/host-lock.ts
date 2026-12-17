@@ -26,6 +26,19 @@ function hostWindow(win: Window): Window | null {
   }
 }
 
+// Start the system swipe in HA, outside the embedded document. In Companion kiosk a cancelled
+// bottom swipe originating in the iframe can leave the page without any subsequent touches.
+// Stay inside the canvas bottom padding (24/1180), with no paint, focus or gesture handlers.
+function systemEdge(doc: Document) {
+  const edge = doc.createElement('div');
+  edge.setAttribute('data-podview-system-edge', '');
+  edge.setAttribute('aria-hidden', 'true');
+  edge.style.cssText = 'position:fixed;inset:auto 0 0;height:min(18px,2vw);z-index:2147483647;' +
+    'pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;background:transparent';
+  doc.body.appendChild(edge);
+  return edge;
+}
+
 // HA may attach the replacement iframe before disconnecting its predecessor. The owner has to live
 // on their shared document: module-local state is private to each iframe.
 const owner = Symbol.for('podview.host-lock');
@@ -59,6 +72,7 @@ export function installHostLock(win: Window = window): () => void {
     if (release && height === next) return;
     doc[owner]?.();
     height = next;
+    const edge = height ? systemEdge(doc) : null;
     const elements = [doc.documentElement, doc.body];
     const styles = {overflow: 'hidden', 'overscroll-behavior': 'none', ...(height ? {'min-height': height} : {})};
     const kept = elements.flatMap(node => Object.entries(styles).map(([name, locked]) => ({
@@ -77,6 +91,7 @@ export function installHostLock(win: Window = window): () => void {
     host.addEventListener('touchmove', hold, {passive, capture: true});
     if (wall) host.addEventListener('resize', sync);
     release = () => {
+      edge?.remove();
       if (wall) host.removeEventListener('resize', sync);
       host.removeEventListener('touchmove', hold, {capture: true});
       for (const {node, name, value, priority, locked} of kept) {

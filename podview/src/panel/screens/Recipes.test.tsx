@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -10,6 +10,7 @@ import {transport} from '../../lib/ha/transport';
 import {useRecipeSession} from '../../screens/recipe/session';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
+import {useWallTalk} from '../wall-talk';
 import {DELETE_FAILED_TEXT, DELETE_UNKNOWN_TEXT, ERROR_TEXT} from './Recipes';
 
 let fake: FakeHass;
@@ -51,6 +52,7 @@ async function openBurger(user: ReturnType<typeof userEvent.setup>) {
 
 describe('Opskrifter on HA', () => {
   beforeEach(() => {
+    useWallTalk.setState({phase: 'idle', failure: null});
     resetNav();
     commands.store.setState({wishes: {}});
     recipesState.mode = 'ready';
@@ -261,6 +263,43 @@ describe('Opskrifter on HA', () => {
     await user.click(within(view('recipe-view')).getByRole('button', {name: 'Nulstil opskrift'}));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Nulstil'}));
     expect(within(view('recipe-view')).getByRole('button', {name: '630 g hvedemel'})).toBeTruthy();
+  });
+
+  it('keeps recipe progress, portions, a single timer and the wide scroll position across a talk', async () => {
+    const user = userEvent.setup();
+    mount();
+    const page = await openBurger(user);
+    const scroll = page.closest<HTMLElement>('[data-screen="recipe"]');
+    if (!scroll) throw Error('Missing recipe scroll area');
+    const button = (name: string | RegExp) => within(page).getByRole('button', {name});
+    const talk = (phase: 'listening' | 'thinking' | 'speaking' | 'idle') => {
+      act(() => { useWallTalk.setState({phase}); });
+    };
+    talk('listening');
+    await user.click(button('Flere stk.'));
+    await user.click(button('Start opskrift'));
+    await user.click(button('Markér trin 1 færdigt'));
+    talk('idle');
+    await user.click(button('Start timer på 30 min'));
+    const timer = await within(page).findByRole('button', {name: /^Timer kører/});
+    scroll.scrollTop = 216;
+    fireEvent.scroll(scroll);
+    talk('thinking');
+    expect(within(page).getByRole('radio', {name: 'Trin', checked: true})).toBeTruthy();
+    expect(within(page).getByText('Trin 2 af 5')).toBeTruthy();
+    expect(within(page).getByText('20 stk.')).toBeTruthy();
+    expect(within(page).queryByRole('heading', {name: 'Ingredienser'})).toBeNull();
+    expect(button(/^Timer kører/)).toBe(timer);
+    await user.click(within(page).getByRole('radio', {name: 'Ingredienser'}));
+    talk('speaking');
+    expect(within(page).queryByRole('heading', {name: 'Sådan gør du'})).toBeNull();
+    await user.click(button('840 g hvedemel'));
+    talk('idle');
+    expect(scroll.scrollTop).toBe(216);
+    expect(button('840 g hvedemel').getAttribute('aria-pressed')).toBe('true');
+    expect(button(/^Timer kører/)).toBe(timer);
+    expect(page.querySelector('[data-current]')?.getAttribute('data-step')).toBe('2');
+    expect(fake.calls.filter(call => call.service === 'timer_command_v2')).toHaveLength(1);
   });
 
   it('O3: a step that names a time starts a timer on the bridge with one tap and shows it running', async () => {

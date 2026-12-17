@@ -88,6 +88,8 @@ export interface SvarCardProps {
   followUps?: readonly SvarFollowUp[];
   /** »Svarkort · bygges«: the title and the media wait in their own places. */
   building?: boolean;
+  /** A full-width reading view of this card. The caller owns the choice and the adjacent column. */
+  reading?: {expanded: boolean; hidden: boolean; collapseLabel: string; toggle: () => void};
   /** A K-Notice above the title (afbrudt, offline, fejl). */
   notice?: ReactNode;
   /** The media surface (SvarMedia or a form); none for a text answer. */
@@ -104,7 +106,7 @@ export interface SvarCardProps {
 }
 
 export function SvarCard({tone = 'svar', icon, kind, time, title, question, long = false, followUps = [],
-  building = false, notice, children, actions, enter = false, className, ...data}: SvarCardProps) {
+  building = false, reading, notice, children, actions, enter = false, className, ...data}: SvarCardProps) {
   const reduced = useReducedMotion() ?? false;
   // Svar-Ny's `in`, `in2` and `in3` on the kit's motion tokens: 18 px up on the smooth spring with the short fade, the
   // title and the media 80 and 160 ms after the card. Reduced motion: the opacity only, short.
@@ -118,8 +120,10 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
     : long ? 'text-[32px] leading-10 font-bold tracking-[-0.02em]'
       : 'text-[44px] leading-[48px] font-extrabold tracking-[-0.03em]';
   return (
-    <motion.article aria-label={building ? 'Svarer…' : kind} data-answer-card="" {...data} {...rise(0)}
-      className={cx('relative flex w-[736px] flex-none flex-col overflow-hidden rounded-[24px]',
+    <motion.article aria-label={building ? 'Svarer…' : kind} data-answer-card="" hidden={reading?.hidden}
+      {...data} {...rise(0)}
+      className={cx('relative flex-none flex-col overflow-hidden rounded-[24px]', reading?.hidden ? 'hidden' : 'flex',
+        reading?.expanded ? 'w-full' : 'w-[736px]',
         'p-8 font-pv text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', SVAR_TONE[building ? 'svar' : tone].bg,
         className)}>
       <CornerDots tone={building ? 'svar' : tone} />
@@ -127,6 +131,11 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
         <Glyph name={building ? 'answer' : icon} size={20} />
         <span className="truncate text-[15px] font-semibold text-pv-ink-2">{building ? 'Svarer…' : kind}</span>
         <time className="flex-none font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</time>
+        {reading ? (
+          <Button size="round" variant="lys" className="ml-auto" icon={reading.expanded ? 'collapse' : 'expand'}
+            aria-label={reading.expanded ? reading.collapseLabel : 'Fuld skærm'}
+            aria-expanded={reading.expanded} onPress={reading.toggle} />
+        ) : null}
       </header>
       {/* A follow-up and a notice open in the card (A-SvarKort: »opfølgning … i SAMME kort«) on the kit's one list
           motion: the card grows with them on the smooth spring, so the answer under them glides down. */}
@@ -506,7 +515,8 @@ export function SvarMini({id, title, time, current, live, count = 1, onPress}: S
  * outgrow the column. »↑ N nye svar« floats 8 under the card's top, centred; it never pushes the list and enters on
  * the snappy spring.
  */
-export function SvarToday({title, children, newer, onNewer, listRef}: {
+export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
+  hidden?: boolean;
   title: string;
   children: ReactNode;
   /** »1 nyt svar« / »2 nye svar«, or nothing. */
@@ -520,8 +530,8 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
     assignRef(listRef, element as HTMLDivElement | null);
   }, [listRef]);
   return (
-    <aside className="flex h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4 font-pv text-pv-ink"
-      aria-labelledby={id}>
+    <aside hidden={hidden} className={cx('h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4',
+      'font-pv text-pv-ink', hidden ? 'hidden' : 'flex')} aria-labelledby={id}>
       <header className="flex h-8 flex-none items-center">
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
       </header>
@@ -555,12 +565,13 @@ export function SvarToday({title, children, newer, onNewer, listRef}: {
  * height, the cards of one conversation stacked newest on top, 16 apart (the kit's gap), each at its own height. It
  * scrolls when the cards outgrow it, the indicator in its own lane in the gap beside the list.
  */
-export function SvarStack({children, count, label, stackRef}: {children: ReactNode; count: number; label: string;
-  stackRef?: React.Ref<HTMLElement>}) {
+export function SvarStack({children, count, label, stackRef, expanded}: {
+  children: ReactNode; count: number; label: string; stackRef?: React.Ref<HTMLElement>; expanded?: boolean;
+}) {
   return (
     <ScrollArea {...(stackRef ? {ref: stackRef} : {})} aria-label={label} data-answer-session={String(count)}
-      // 736 of cards and the indicator's 12 px lane beside them (the lane's negative margin keeps the row's layout).
-      className="flex h-full max-h-[696px] w-[748px] flex-none flex-col gap-4">
+      // 736 or 1132 of cards and the indicator's 12 px lane beside them.
+      className={cx('flex h-full max-h-[696px] flex-none flex-col gap-4', expanded ? 'w-[1144px]' : 'w-[748px]')}>
       {children}
     </ScrollArea>
   );

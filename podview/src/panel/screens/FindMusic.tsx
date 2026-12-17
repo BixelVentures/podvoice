@@ -1,4 +1,4 @@
-// Find musik 4. One sticky toolbar, one navigation history, and the same queue and room as the player.
+// Find musik. One sticky toolbar, one navigation history, and the same queue and room as the player.
 import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {useSpeakerFault} from '../../lib/diagnostics/speaker';
@@ -6,18 +6,18 @@ import {commands} from '../../lib/ha/commands';
 import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
-  KIND_LABEL, mixedCount, mostPlayed, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices,
+  KIND_LABEL, mixedCount, musicShortcuts, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices,
   useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
   useTopArtists,
 } from '../../lib/ha/find-music';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
-import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, Segment} from '../../ui';
+import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
 import {ViewSelector} from '../../ui/Controls';
 import {directQueue, useNav} from '../nav';
 import {Queue} from './music-queue';
-import {FavoriteAction, useFavorites} from './find-favorites';
+import {useFavorites} from './find-favorites';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
   QuickPick, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton, ShelfTileSpace,
@@ -130,10 +130,7 @@ function TrackGrid({items, destination, title, detail = false}: {items: readonly
         <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
           label={labelOf(item, kindOf(item))} busy={starting === item.uri} playing={playing(item)}
           disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
-          action={<div className="flex items-center gap-pv-s1">
-            {detail || title === 'Favoritter' ? <FavoriteAction item={item} /> : null}
-            <QueueAdd item={item} destination={destination} />
-          </div>} />
+          action={<QueueAdd item={item} destination={destination} />} />
       ))}
     </div>
   );
@@ -153,20 +150,23 @@ function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read
   );
 }
 
-// »Fortsæt med at lytte« (Hylder): what was listened to as contexts (playlists, albums, artists, podcasts), newest
-// first and each once, then the tracks played on their own (Spotify often names one context only), each album once.
-// Without contexts it is the recently played tracks; while the contexts are read the shelf keeps its place.
-function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<typeof useRecentContexts>;
-  tracks: ReturnType<typeof useLibraryShelf>; destination: string | null}) {
-  const items = contexts.data?.items;
-  if (contexts.isPending) return null;
-  if (items?.length) {
-    return (
-      <ShelfView id="recent-contexts" title={SHELVES[1].label} destination={destination}
-        items={continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS)} />
-    );
-  }
-  return <LibraryShelf shelf={SHELVES[1]} read={tracks} destination={destination} />;
+function Shortcuts({items, destination}: {items: FindItem[]; destination: string | null}) {
+  const starting = useStarting();
+  const playing = usePlaying(destination);
+  if (!items.length) return null;
+  return (
+    <>
+      <section aria-label="Genveje" className="grid grid-cols-3 gap-x-pv-s3 gap-y-pv-s2">
+        {items.map(item => (
+          <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
+            properName={item.kind === 'artist'} label={labelOf(item, kindOf(item))}
+            busy={starting === item.uri} playing={playing(item)} disabled={!destination}
+            onPress={() => { startItem(destination, item, 'shortcuts'); }} />
+        ))}
+      </section>
+      <StartFailed source="shortcuts" />
+    </>
+  );
 }
 
 // ---- Search ------------------------------------------------------------------------------------------------------
@@ -226,7 +226,6 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
                 label={labelOf(top, top.kind === 'track' ? top.byline ?? '' : KIND_LABEL[top.kind])}
                 busy={starting === top.uri} playing={playing(top)} disabled={!destination}
                 onPress={() => { startItem(destination, top, 'search'); }} />
-              <FavoriteAction item={top} />
               <QueueAdd item={top} destination={destination} />
               </div>
             </section>
@@ -237,7 +236,7 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
               <div className="grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2" role="group" aria-label="Sange">
                 {songs.map(item => (
                   <QuickPick key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
-                    action={<><FavoriteAction item={item} /><QueueAdd item={item} destination={destination} /></>}
+                    action={<QueueAdd item={item} destination={destination} />}
                     label={labelOf(item, item.byline ?? '')} busy={starting === item.uri} playing={playing(item)}
                     disabled={!destination} onPress={() => { startItem(destination, item, 'search'); }} />
                 ))}
@@ -449,12 +448,9 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
         <ShelfCover src={item.artwork} title={item.name} />
         <div className="flex min-w-0 flex-col items-start gap-pv-s2">
           <p className={STATUS}>{[kindOf(item), item.byline].filter(Boolean).join(' · ')}</p>
-          <div className="flex items-center gap-pv-s2">
-            <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
-              startItem(destination, item, 'mix');
-            }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
-            <FavoriteAction item={item} />
-          </div>
+          <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
+            startItem(destination, item, 'mix');
+          }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
         </div>
       </div>
       <StartFailed source="mix" />
@@ -566,24 +562,22 @@ function Listen({destination}: {destination: string | null}) {
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
   const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
-  const limited = !waiting && [picks, top, recent, contexts, playlists].some(read => read.error instanceof FindFailure
-    && read.error.code === 'rate_limited');
+  const limited = !waiting && [picks, top, recent, contexts, playlists, artists].some(read =>
+    read.error instanceof FindFailure && read.error.code === 'rate_limited');
   const pages = useNav(state => state.findPages);
   const open = useNav(state => state.openFind);
   const page = pages.at(-1);
   const queue = page?.kind === 'queue';
-  const [collection, select] = useState('Hør igen');
+  const shortcuts = musicShortcuts(playlists.data?.items ?? [], artists.data?.items ?? []);
   const favorites = useFavorites();
-  const category = page?.kind === 'collection' ? page.title : collection;
   const history = recent.data?.items ?? [];
-  const popular = mostPlayed(contexts.data?.items ?? [], artists.data?.items ?? []);
-  const items = category === 'Favoritter' ? favorites : category === 'Mest spillet' ? popular
-    : history.length ? history : contexts.data?.items ?? [];
+  const previous = contexts.data?.items ?? [];
+  const items = history.length ? history : previous;
+  const collection = 'Hør igen';
   const extra = picks.data?.shelves.find(shelf => shelf.id === 'ai_artist')
     ?? picks.data?.shelves.find(shelf => shelf.id === 'ai_season');
   const overview = !page || (page.kind === 'search' && !query);
-  const empty = category === 'Favoritter' ? 'Brug hjertet til at gemme favoritter på denne skærm.'
-    : 'Her vises musik, når I har lyttet på Spotify.';
+  const empty = 'Her vises musik, når I har lyttet på Spotify.';
   return (
     <>
       {!queue && (waiting || limited) ? (
@@ -599,37 +593,41 @@ function Listen({destination}: {destination: string | null}) {
       ) : null}
       {page?.kind === 'collection' ? (
         <>
-          <TrackGrid items={items} title={category} destination={destination} detail />
+          <TrackGrid items={items} title={collection} destination={destination} detail />
           {!items.length ? <p className={STATUS}>{empty}</p> : null}
           <StartFailed source="quick" />
         </>
       ) : null}
       <div hidden={!overview}>
         <div className="flex min-w-0 flex-col gap-10">
+          <Shortcuts items={shortcuts} destination={destination} />
           {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
             : dayTheme ? <DayPartShelf part={part} title={title} destination={destination} />
               : null}
-          <section className="flex flex-col gap-pv-s3">
-            <div className="flex items-center justify-between">
-              <div className="w-[390px]">
-                <Segment aria-label="Samling" value={collection} onChange={select}
-                  options={['Hør igen', 'Mest spillet', 'Favoritter'].map(id => ({id, label: id}))} />
-              </div>
-              {items.length ? <Button variant="quiet" size={44}
-                onPress={() => { open({kind: 'collection', title: collection}); }}>
-                Vis alle<Glyph name="chevron" size={16} />
-              </Button> : null}
-            </div>
-            <TrackGrid items={items.slice(0, 4)} title={collection} destination={destination} />
-            {!items.length && (collection === 'Favoritter' || !recent.isPending)
-              ? <p className={STATUS}>{empty}</p> : null}
-            <StartFailed source="quick" />
-          </section>
           {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
           {extra ? <ShelfView id={extra.id} title={extra.title} why={extra.line ?? extra.why} ai
             items={extra.items} destination={destination} /> : null}
           <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
-          <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
+          {items.length ? (
+            <section className="flex flex-col gap-pv-s3">
+              <ShelfHeading id="recent-six" title={collection} action={items.length > 4 ? (
+                <Button variant="quiet" size={44} onPress={() => { open({kind: 'collection', title: collection}); }}>
+                  Vis alle<Glyph name="chevron" size={16} />
+                </Button>
+              ) : null} />
+              <TrackGrid items={items.slice(0, 4)} title={collection} destination={destination} />
+              <StartFailed source="quick" />
+            </section>
+          ) : recent.isError ? (
+            <ShelfView id="recent" title={collection} items={[]} destination={destination}
+              status="Historikken kunne ikke hentes." retry={() => void recent.refetch()} />
+          ) : null}
+          {history.length && previous.length ? (
+            <ShelfView id="recent-contexts" title={SHELVES[1].label} destination={destination}
+              items={continueItems(previous, [], SHELF_ITEMS)} />
+          ) : null}
+          {favorites.length ? <ShelfView id="favorites" title="Favoritter" items={favorites}
+            destination={destination} limit={favorites.length} /> : null}
           {artists.data?.items.length ? <ShelfView id="artists" title="Kunstnere"
             items={artists.data.items} destination={destination} /> : null}
           <PlaylistsShelf read={playlists} destination={destination} />

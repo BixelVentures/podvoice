@@ -6,7 +6,7 @@
 // data-answer-state). »Kilder« folds the sources out; »Se vejret« and »Åbn afspiller« open their screens. The steps
 // and the checklist are stepped and ticked on the card itself; nothing on the card sends anything to the house.
 import {useState} from 'react';
-import type {ReactNode} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 import {isTypedFamily, isVisualFamily, validateTypedAnswerContent, validateVisualContent} from '../../lib/answers/content';
 import type {Source, TypedContent, VisualContent} from '../../lib/answers/content';
 import {weatherFacts} from '../../lib/answers/weather-display';
@@ -238,12 +238,13 @@ export interface AnswerCardProps {
   note?: ReactNode;
   /** It replaces another card on the shown screen: it enters (SvarCard `enter`). */
   enter?: boolean;
+  reading?: ComponentProps<typeof SvarCard>['reading'];
   /** Extra classes on the card. */
   className?: string;
 }
 
 export function AnswerCard({answer, checklist, followUps = [], connected, failed = false, onOpen, note, enter = false,
-  className}: AnswerCardProps) {
+  className, reading}: AnswerCardProps) {
   const admitted = admit(answer);
   const historical = answer.historical === true;
   const state = historical ? 'ready' : connected ? (answer.readStatus ?? answer.status ?? 'ready') : 'offline';
@@ -284,7 +285,7 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       title={title} question={question} long={answer.kind === 'concise'} followUps={follow}
       notice={note ?? stateNotice(state, failed)} data-answer-id={answer.id} data-answer-family={answer.kind}
       data-answer-state={state} actions={actions.length ? actions : undefined} enter={enter}
-      {...(className ? {className} : {})}>
+      {...(reading ? {reading} : {})} {...(className ? {className} : {})}>
       {!admitted ? (
         <p className="text-[17px] leading-6 text-pv-ink-2" role="status">Visningen kunne ikke læses.</p>
       ) : admitted.typed ? (

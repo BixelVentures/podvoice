@@ -7,7 +7,7 @@
 // »Svarkort · bygges«. A row opens another answer here; nothing is sent. The voice's own status lives only in the
 // Svar key (useSvarPill, from the add-on's sensor.podvoice_voice_phase). The add-on being stopped or busy is said in
 // PodView's own words, keeps the answers already read, and touches nothing else on the panel.
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useReducedMotion} from 'motion/react';
 import {useAnswers} from '../../lib/ha/answers';
 import {panelEndpoints} from '../../lib/ha/timers';
@@ -20,6 +20,7 @@ import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useWithoutPlayer} from '../Shell';
 import {useSvarPresented} from '../svar-present';
+import {talking, useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
 import {svarClock, svarPill, svarRowTime, svarThreads, svarThreadTitle, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
@@ -165,13 +166,14 @@ export function todayRows(threads: readonly SvarThread[], live: ReadonlySet<stri
     : rows;
 }
 
-function TodayList({threads, current, live, building, onOpen}: {threads: readonly SvarThread[];
+function TodayList({threads, current, live, building, hidden, onOpen}: {
+  threads: readonly SvarThread[]; hidden: boolean;
   current: string | null; live: ReadonlySet<string>; building: string | null; onOpen: (id: string) => void}) {
   const ids = threads.map(thread => thread.id);
   const {count, seeAll, list} = useNewer(ids, current);
   const now = new Date();
   return (
-    <SvarToday title="Tidligere svar" newer={count ? svarNewLabel(count) : null}
+    <SvarToday title="Tidligere svar" hidden={hidden} newer={count ? svarNewLabel(count) : null}
       listRef={list} onNewer={() => {
         const newest = threads[0];
         seeAll();
@@ -219,25 +221,46 @@ function useChecklists(room: string | null, answers: readonly Answer[]) {
   });
 }
 
+// A live answer and its saved version share the same reading state.
+const answerKey = (answer: Answer) => answer.receiptId ?? answer.id;
+
 // One voice session (owner, 27 Nov: several visual answers in the same session; 30 Nov: each as tall as its content,
 // clearly apart): its cards in the answer column, the newest on top, each keeping its own visual. The column scrolls
 // when they outgrow it; an answer that joins the session while it is open glides it back to its top, where it enters.
-function Session({thread, enter, connected, failed, note, onOpen, checklist}: {
+function Session({thread, enter, connected, failed, note, onOpen, checklist, speaking, expanded, setExpanded}: {
+  speaking: boolean; expanded: string | null; setExpanded: (id: string | null) => void;
   thread: SvarThread; enter: boolean; checklist: ReturnType<typeof useChecklists>;
   connected: boolean; failed: boolean; note: AnswerCardProps['note']; onOpen: AnswerCardProps['onOpen']}) {
   const reduced = useReducedMotion() ?? false;
   const stack = useRef<HTMLElement | null>(null);
   const answers = [...thread.followUps, thread.main];
-  const top = answers[0]?.id;
+  const top = answerKey(answers[0] ?? thread.main);
+  const focus = expanded ?? (speaking ? top : null);
+  const position = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const node = stack.current;
+    if (!node) return;
+    if (expanded) node.scrollTop = 0;
+    else if (position.current !== null) {
+      node.scrollTop = position.current;
+      position.current = null;
+    }
+  }, [expanded]);
   useEffect(() => {
     stack.current?.scrollTo({top: 0, behavior: reduced ? 'auto' : 'smooth'});
   }, [top, reduced]);
   const own = {connected, ...(onOpen ? {onOpen} : {})};
-  const label = answers.length > 1 ? `${String(answers.length)} svar i samme samtale` : 'Svar';
+  const label = !focus && answers.length > 1 ? `${String(answers.length)} svar i samme samtale` : 'Svar';
   return (
-    <SvarStack count={answers.length} label={label} stackRef={stack}>
+    <SvarStack count={focus ? 1 : answers.length} label={label} stackRef={stack} expanded={!!expanded}>
       {answers.map((answer, index) => (
-        <AnswerCard key={answer.id} {...own} answer={answer}
+        <AnswerCard key={answerKey(answer)} {...own} answer={answer}
+          reading={{expanded: expanded === answerKey(answer), hidden: !!focus && focus !== answerKey(answer),
+            collapseLabel: speaking ? 'Vis med Chad' : 'Vis mindre',
+            toggle: () => {
+              if (!expanded) position.current = stack.current?.scrollTop ?? 0;
+              setExpanded(expanded ? null : answerKey(answer));
+            }}}
           {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
           enter={index === 0 && enter} failed={index === 0 && failed} note={index === 0 ? note : null} />
       ))}
@@ -262,8 +285,19 @@ export function AnswersScreen() {
   // A chosen answer no longer on the list (a live one that was replaced) gives way to the newest.
   const picked = threadOf(threads, chosen);
   const thread = picked ?? threads[0] ?? null;
-  // While the add-on builds the next visual answer, the card waits for it, unless an older answer is being read.
-  const waiting = building && !picked;
+  const speaking = useWallTalk(talking);
+  const inStack = useNav(state => state.stack.some(route => route.screen === 'answers'));
+  const [reading, setReading] = useState<{key: string; top: string} | null>(null);
+  const session = thread ? [...thread.followUps, thread.main] : [];
+  const top = thread ? answerKey(thread.followUps[0] ?? thread.main) : null;
+  // A new turn must not hide behind an older expanded card, even in the same conversation.
+  const expanded = reading?.key ?? null;
+  if (reading && (!inStack || reading.top !== top || !session.some(item => answerKey(item) === expanded))) {
+    setReading(null);
+  }
+  const setExpanded = (key: string | null) => { setReading(key && top ? {key, top} : null); };
+  // Allow the live card to stay while its next turn is built.
+  const waiting = building && !picked && !expanded && !session.some(item => live.has(item.id));
   const state = answersState({
     connected: link.connected,
     loading: !data,
@@ -273,7 +307,7 @@ export function AnswersScreen() {
     empty: data?.ok === true && !answers.length,
   });
   const listed = threads.length > 0;
-  useWithoutPlayer('answers', listed);
+  useWithoutPlayer('answers', !!expanded || (listed && !speaking));
   // The card on the screen's first paint is simply there; a card that replaces it (a new answer, another one
   // chosen, the building card giving way) enters (Svar-Ny). Derived while rendering, from the previous card.
   const card = !listed ? 'empty' : waiting ? 'building' : thread ? (thread.followUps[0] ?? thread.main).id : 'none';
@@ -300,7 +334,8 @@ export function AnswersScreen() {
       ) : waiting ? (
         <BuildingCard enter={changed} />
       ) : thread ? (
-        <Session key={thread.id} thread={thread} enter={changed} connected={link.connected} checklist={checklist}
+        <Session key={rowKey(thread)} thread={thread} enter={changed} connected={link.connected} checklist={checklist}
+          expanded={expanded} setExpanded={setExpanded} speaking={speaking}
           failed={phase === 'error' && thread.id === threads[0]?.id}
           note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           onOpen={screen => {
@@ -309,6 +344,7 @@ export function AnswersScreen() {
       ) : null}
       {listed ? (
         <TodayList threads={threads} current={waiting ? null : thread?.id ?? null} live={live}
+          hidden={!!expanded || speaking}
           building={building ? buildingSession : null} onOpen={id => {
             setChosen(id.startsWith('building:') ? null : id);
           }} />
