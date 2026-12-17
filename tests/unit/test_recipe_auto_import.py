@@ -650,3 +650,24 @@ def test_share_without_link_logs_only_field_names_and_types(caplog):
     with caplog.at_level(logging.INFO, logger="podvoice.podview"):
         logging.getLogger("podvoice.podview").info("recipe_submission_fields %s", shape)
     assert "Mormor" not in caplog.text
+
+
+def test_restart_skips_incomplete_submissions_without_losing_other_imports(tmp_path):
+    path = tmp_path / "catalog.json"
+    store = RecipeSubmissions(path)
+    receipt = store.submit(URL)
+    store.begin_import(receipt["id"])
+    state = json.loads(path.read_text())
+    incomplete = {
+        "pending": {"url": "https://example.test/incomplete"},
+        "missing": {"id": "missing"},
+        "mismatch": {"id": receipt["id"], "url": URL},
+        "broken": None,
+    }
+    state["submissions"] = {**incomplete, **state["submissions"]}
+    path.write_text(json.dumps(state))
+
+    assert RecipeSubmissions(path).pending_urls() == [URL]
+    saved = json.loads(path.read_text())["submissions"]
+    assert saved[receipt["id"]]["status"] == "received"
+    assert all(saved[key] == value for key, value in incomplete.items())
