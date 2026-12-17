@@ -22,7 +22,8 @@ import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter, useSvarPresented} from './svar-present';
 import {
-  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallOutputLevel, useWallTalk,
+  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, toggleWallMicMute,
+  useWallMicLevel, useWallOutputLevel, useWallTalk,
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
@@ -38,6 +39,7 @@ import {LightsScreen} from './screens/Lights';
 import {TasksScreen} from './screens/Tasks';
 import {MiniPlayer} from './screens/MiniPlayer';
 import {VoicePanel} from '../ui/VoicePanel';
+import type {WallMicrophone} from '../ui/VoicePanel';
 import type {ChadPhase} from '../ui/Chad';
 import {QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
@@ -112,6 +114,7 @@ function useClock() {
 }
 
 interface VoiceControl {
+  microphone: WallMicrophone;
   phase: ChadPhase;
   inPanel: boolean;
   onPress: () => void;
@@ -242,7 +245,7 @@ function useConversation() {
       window.removeEventListener('keydown', escape);
     };
   }, [active, toggle]);
-  return {phase, active, board: talk.board, error: talk.failure, toggle};
+  return {phase, active, muted: !!talk.muted, board: talk.board, error: talk.failure, toggle};
 }
 
 const voiceHelp: Partial<Record<string, string>> = {
@@ -260,7 +263,7 @@ function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
   const hint = error && voiceHelp[error];
   return <VoicePanel phase={chad.phase} level={level} outputLevel={outputLevel} {...(error ? {error} : {})}
     {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
-    onPress={chad.onPress}>
+    microphone={chad.microphone} onPress={chad.onPress}>
     <MiniPlayer inPanel />
   </VoicePanel>;
 }
@@ -435,7 +438,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const requested = (voice.active && !board) || voice.phase === 'error';
   const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
   const column = narrow(screen);
-  const chad = {phase: voice.phase, onPress: voice.toggle,
+  const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
     inPanel: column && (requested || screen === 'answers' || (screen === 'home' && quiet))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();

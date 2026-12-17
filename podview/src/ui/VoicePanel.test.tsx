@@ -76,3 +76,29 @@ it('waits for the gate, then gives a visual and verbal cue. A follow-up stays op
   expect(status.textContent).toBe('Tryk for at tale');
   expect(view.container.querySelector('[data-mic-level]')).toBeNull();
 });
+
+it('keeps mic mute separate from stop and hides listening prompts and levels until unmuted', async () => {
+  const toggle = vi.fn(), stop = vi.fn();
+  const panel = (phase: ChadPhase, muted: boolean) =>
+    <VoicePanel phase={phase} level={.7} microphone={{muted, toggle}} onPress={stop}>{null}</VoicePanel>;
+  const view = render(panel('starting', false));
+  const key = screen.getByRole('button', {name: 'Slå mikrofon fra'});
+  await userEvent.click(key);
+  expect(toggle).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
+  for (const phase of ['listening', 'interrupted', 'followup'] as const) {
+    view.rerender(panel(phase, true));
+    expect(screen.getByRole('status').textContent).toBe('Mikrofon slukket');
+    expect(view.container.querySelector('[data-mic-level]')).toBeNull();
+    expect(key.getAttribute('aria-pressed')).toBe('true');
+  }
+  view.rerender(panel('speaking', true));
+  expect(screen.getByRole('status').textContent).toBe('Jeg svarer');
+  await userEvent.click(screen.getByRole('button', {name: 'Slå mikrofon til'}));
+  expect(toggle).toHaveBeenCalledTimes(2);
+  expect(stop).not.toHaveBeenCalled();
+  view.rerender(panel('listening', false));
+  expect(screen.getByRole('status').textContent).toBe('Tal nu');
+  view.rerender(panel('ready', false));
+  expect(key.isConnected).toBe(false);
+});

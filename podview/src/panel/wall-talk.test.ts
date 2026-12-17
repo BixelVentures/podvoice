@@ -4,7 +4,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   ACTIVITY_MS, FAILURE, FAILURE_SHOW_MS, holdToTalk, ICE_TIMEOUT_MS, installWallTalkGuard, LIVE_START_TIMEOUT_MS,
-  liveAudioStats, pcmFramer, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, talkPill, useWallMicLevel, useWallTalk,
+  liveAudioStats, pcmFramer, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, talkPill, toggleWallMicMute, useWallMicLevel, useWallTalk,
   useWallOutputLevel, wavDataStart,
 } from './wall-talk';
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
@@ -828,6 +828,147 @@ async function liveListening(options: Parameters<typeof setup>[0] = {}) {
   return fake;
 }
 
+describe('muting only the microphone of this wall talk', () => {
+  const muted = () => !!useWallTalk.getState().muted;
+
+  it('gates all tracks before a late grant, including the first PCM frame, until explicit unmute', async () => {
+    toggleWallMicMute();
+    expect(muted()).toBe(false);
+    const fake = setup({webrtc: false});
+    const second = fakeStream();
+    fake.stream.getAudioTracks = () => [...fake.stream.getTracks(), ...second.stream.getTracks()];
+    holdToTalk('kokken', fake.deps);
+    toggleWallMicMute();
+    expect(phase()).toBe('starting');
+    expect(muted()).toBe(true);
+    await settle();
+    expect(fake.track.enabled).toBe(false);
+    expect(second.track.enabled).toBe(false);
+    fake.socket().open();
+    fake.socket().server({type: 'hello'});
+    fake.socket().server({type: 'mic', on: true});
+    await settle();
+    fake.socket().server({type: 'mic', on: true});
+    fake.frame(new ArrayBuffer(16));
+    expect(fake.socket().frames()).toEqual([]);
+    expect(fake.cue).not.toHaveBeenCalled();
+    expect(fake.track.enabled).toBe(false);
+    expect(phase()).toBe('listening');
+    toggleWallMicMute();
+    expect(fake.track.enabled).toBe(true);
+    fake.frame(new ArrayBuffer(16));
+    expect(fake.socket().frames()).toHaveLength(1);
+    toggleWallMicMute();
+    fake.frame(new ArrayBuffer(16));
+    expect(fake.socket().frames()).toHaveLength(1);
+    stopWallTalk();
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    expect(muted()).toBe(false);
+  });
+
+  it('does not open a pending sender, give a misleading cue or let a PCM gate override Live', async () => {
+    const fake = await offered();
+    toggleWallMicMute();
+    toggleWallMicMute();
+    expect(fake.track.enabled).toBe(false);
+    toggleWallMicMute();
+    fake.socket().server({type: 'live_answer', sdp: 'v=0 answer', ...identity});
+    await settle();
+    fake.socket().server({type: 'live_ready', ...identity});
+    fake.socket().server({type: 'mic', on: true});
+    expect(muted()).toBe(true);
+    expect(fake.track.enabled).toBe(false);
+    expect(fake.cue).not.toHaveBeenCalled();
+    expect(fake.capture).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(LIVE_START_TIMEOUT_MS);
+    expect(phase()).toBe('listening');
+    toggleWallMicMute();
+    expect(fake.track.enabled).toBe(true);
+  });
+
+  it('keeps the reply and output level, suppressing the sender meter through reconnect and iOS interruptions', async () => {
+    const fake = await liveListening();
+    const peer = fake.peer();
+    peer.receiver.getStats = () => Promise.resolve(stats([{type: 'inbound-rtp', kind: 'audio', id: 'rx',
+      timestamp: Date.now(), totalAudioEnergy: Date.now() / 4000, totalSamplesDuration: Date.now() / 1000, audioLevel: .6}]));
+    fake.socket().server({type: 'state', state: 'AI_SPEAKING'});
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallMicLevel.getState()).toBe(.2);
+    const remote = fake.speaker.srcObject;
+    toggleWallMicMute();
+    expect(useWallMicLevel.getState()).toBeNull();
+    expect(fake.track.enabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallOutputLevel.getState()).toBe(.6);
+    expect(sent(fake, 'live_activity').at(-1)?.input).toMatchObject({status: 'unknown'});
+    expect(phase()).toBe('speaking');
+    peer.connectionState = 'disconnected';
+    peer.onconnectionstatechange?.();
+    expect(phase()).toBe('starting');
+    toggleWallMicMute();
+    expect(fake.track.enabled).toBe(false);
+    toggleWallMicMute();
+    peer.connectionState = 'connected';
+    peer.onconnectionstatechange?.();
+    fake.track.muted = true;
+    fake.track.onmute?.();
+    fake.track.muted = false;
+    fake.track.enabled = true; // A resumed capture must still honour the user's toggle.
+    fake.track.onunmute?.();
+    expect(phase()).toBe('speaking');
+    expect(fake.track.enabled).toBe(false);
+    expect(muted()).toBe(true);
+    expect(fake.speaker.srcObject).toBe(remote);
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    expect(useWallMicLevel.getState()).toBeNull();
+    toggleWallMicMute();
+    expect(fake.track.enabled).toBe(true);
+    expect(fake.getUserMedia).toHaveBeenCalledOnce();
+  });
+
+  it('drops measurements from before the mute even if unmuted before stats return', async () => {
+    const fake = await liveListening();
+    const sender = fake.peer().sender;
+    if (!sender) throw Error('missing sender');
+    let finish!: (data: StatsLike) => void;
+    sender.getStats = () => new Promise(resolve => { finish = resolve; });
+    await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+    toggleWallMicMute();
+    toggleWallMicMute();
+    finish(stats([{type: 'media-source', kind: 'audio', id: 'old', timestamp: 1100, totalAudioEnergy: 1,
+      totalSamplesDuration: 2, audioLevel: .8}]));
+    await settle();
+    expect(useWallMicLevel.getState()).toBeNull();
+    expect(sent(fake, 'live_activity').at(-1)?.input).toMatchObject({status: 'unknown'});
+  });
+
+  it('preserves the disconnected deadline while muted, and a new conversation starts unmuted', async () => {
+    const fake = await liveListening();
+    toggleWallMicMute();
+    fake.peer().connectionState = 'disconnected';
+    fake.peer().onconnectionstatechange?.();
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+    expect(useWallTalk.getState().failure).toBe(FAILURE.lost);
+    expect(muted()).toBe(false);
+    const next = await liveListening();
+    expect(next.track.enabled).toBe(true);
+    expect(muted()).toBe(false);
+  });
+
+  it.each(['ignore', 'throw'])('fails closed if a device refuses to mute (%s)', async mode => {
+    const fake = await liveListening();
+    Object.defineProperty(fake.track, 'enabled', {
+      get: () => true,
+      set: () => { if (mode === 'throw') throw Error('cannot mute'); },
+    });
+    toggleWallMicMute();
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    expect(fake.peer().closed).toBe(true);
+    expect(useWallTalk.getState().failure).toBe(FAILURE.micUnavailable);
+    expect(muted()).toBe(false);
+  });
+});
+
 describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
   it('keeps received level separate from the mic and clears it on a hold', async () => {
     const fake = await liveListening();
@@ -1333,8 +1474,9 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(fake.cue).toHaveBeenCalledTimes(1);
   });
 
-  it('a provider rotation holds the microphone silent and resumes on the next peer', async () => {
+  it.each([false, true])('a provider rotation resumes with the previous microphone setting (muted=%s)', async muted => {
     const fake = await liveListening();
+    if (muted) toggleWallMicMute();
     fake.socket().server({type: 'live_hold', rotation_token: 'r1', ...identity});
     fake.socket().server({type: 'state', state: 'LISTENING'});
     expect(phase()).toBe('starting');
@@ -1358,7 +1500,8 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     fake.socket().server({type: 'live_answer', sdp: 'v=0 answer', ...next});
     await settle();
     fake.socket().server({type: 'live_ready', ...next});
-    expect(fake.track.enabled).toBe(true);
+    expect(fake.track.enabled).toBe(!muted);
+    expect(!!useWallTalk.getState().muted).toBe(muted);
     expect(sent(fake, 'live_resumed')).toEqual([{type: 'live_resumed', rotation_token: 'r1', capture_ready: true,
       attempt_id: 'a2', provider_session_id: 's2', generation: 2}]);
     expect(phase()).toBe('listening');
