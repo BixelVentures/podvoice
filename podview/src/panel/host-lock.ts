@@ -16,29 +16,78 @@ function hostWindow(win: Window): Window | null {
   }
 }
 
+// HA may attach the replacement iframe before disconnecting its predecessor. The owner has to live
+// on their shared document: module-local state is private to each iframe.
+const owner = Symbol.for('podview.host-lock');
+type HostDocument = Document & {[owner]?: () => void};
+
 export function installHostLock(win: Window = window): () => void {
   const host = hostWindow(win);
   if (!host) return () => undefined;
-  const doc = host.document;
-  const elements: HTMLElement[] = [doc.documentElement, doc.body];
-  const kept = elements.map(node => STYLES.map(name => [name, node.style.getPropertyValue(name),
-    node.style.getPropertyPriority(name)] as const));
-  for (const node of elements) {
-    node.style.setProperty('overflow', 'hidden', 'important');
-    node.style.setProperty('overscroll-behavior', 'none', 'important');
+  const doc: HostDocument = host.document;
+  const frame = win.frameElement;
+  const inner = win.document;
+  let away = false;
+  let collapsed = false;
+  let release: (() => void) | undefined;
+
+  function visible() {
+    return !away && !collapsed && !inner.hidden && (!frame || (frame.isConnected && !frame.closest('[hidden]')));
   }
-  // A move that starts on HA's page (outside the panel's iframe) is never a scroll there.
-  const hold = (event: TouchEvent) => {
-    if (event.cancelable && event.touches.length === 1) event.preventDefault();
-  };
-  host.addEventListener('touchmove', hold, {passive: false, capture: true});
-  return () => {
-    host.removeEventListener('touchmove', hold, {capture: true});
-    elements.forEach((node, index) => {
-      for (const [name, value, priority] of kept[index] ?? []) {
+  function sync() {
+    if (!visible()) {
+      release?.();
+      return;
+    }
+    if (release || !host) return;
+    doc[owner]?.();
+    const elements = [doc.documentElement, doc.body];
+    const kept = elements.flatMap(node => STYLES.map(name => ({
+      node, name, value: node.style.getPropertyValue(name), priority: node.style.getPropertyPriority(name),
+      locked: name === 'overflow' ? 'hidden' : 'none',
+    })));
+    for (const {node, name, locked} of kept) node.style.setProperty(name, locked, 'important');
+    const hold = (event: TouchEvent) => {
+      // HA can park the iframe without dispatching a pagehide. Never swallow the first move outside it.
+      if (frame && (!frame.isConnected || frame.closest('[hidden]'))) {
+        release?.();
+        return;
+      }
+      if (event.cancelable && event.touches.length === 1) event.preventDefault();
+    };
+    host.addEventListener('touchmove', hold, {passive: false, capture: true});
+    release = () => {
+      host.removeEventListener('touchmove', hold, {capture: true});
+      for (const {node, name, value, priority, locked} of kept) {
+        if (node.style.getPropertyValue(name) !== locked || node.style.getPropertyPriority(name) !== 'important')
+          continue;
         if (value) node.style.setProperty(name, value, priority);
         else node.style.removeProperty(name);
       }
-    });
+      Reflect.deleteProperty(doc, owner);
+      release = undefined;
+    };
+    doc[owner] = release;
+  }
+  const hide = () => { away = true; release?.(); };
+  const show = () => { away = false; sync(); };
+  win.addEventListener('pagehide', hide);
+  win.addEventListener('pageshow', show);
+  inner.addEventListener('visibilitychange', sync);
+  // A page switch inside HA can hide the frame with CSS without changing document.visibilityState.
+  const Observer = doc.defaultView?.ResizeObserver;
+  const observer = frame && Observer ? new Observer(([entry]) => {
+    if (!entry) return;
+    collapsed = !entry.contentRect.width || !entry.contentRect.height;
+    sync();
+  }) : null;
+  if (frame) observer?.observe(frame);
+  sync();
+  return () => {
+    observer?.disconnect();
+    win.removeEventListener('pagehide', hide);
+    win.removeEventListener('pageshow', show);
+    inner.removeEventListener('visibilitychange', sync);
+    hide();
   };
 }

@@ -18,13 +18,42 @@ export function installResync(source: HaTransport = appTransport, win: Window = 
     last = at;
     source.resync();
   };
+  // Companion can resume HA's document without sending the same event to its custom iframe.
+  // Only listen to a same-origin parent. A short focus change inside HA is not a sleep cycle.
+  let parent: Window | null = null;
+  let blurred: number | null = null;
+  const blur = () => { blurred ??= now(); };
   const visible = () => {
+    blurred = null;
     if (doc.visibilityState === 'visible') resync();
   };
+  const focus = () => {
+    if (blurred !== null && now() - blurred >= RESYNC_QUIET_MS) visible();
+    blurred = null;
+  };
+  const hostVisible = () => {
+    if (!parent?.document.hidden) visible();
+  };
+  try {
+    if (win.parent !== win) {
+      win.parent.document.addEventListener('visibilitychange', hostVisible);
+      parent = win.parent;
+    }
+  } catch { /* Cross-origin hosts cannot be observed. */ }
+  const windows = parent ? [win, parent] : [win];
+  for (const target of windows) {
+    target.addEventListener('blur', blur);
+    target.addEventListener('focus', focus);
+    target.addEventListener('pageshow', visible);
+  }
   doc.addEventListener('visibilitychange', visible);
-  win.addEventListener('pageshow', resync);
   return () => {
     doc.removeEventListener('visibilitychange', visible);
-    win.removeEventListener('pageshow', resync);
+    parent?.document.removeEventListener('visibilitychange', hostVisible);
+    for (const target of windows) {
+      target.removeEventListener('blur', blur);
+      target.removeEventListener('focus', focus);
+      target.removeEventListener('pageshow', visible);
+    }
   };
 }

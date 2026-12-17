@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import * as faults from '../lib/diagnostics/faults';
 import {ALIVE_KEY, installStallRecorder, noteRebuild, RELOAD_WHY_KEY} from './stall';
 
 const source = {
@@ -85,6 +86,65 @@ describe('the wall flight recorder', () => {
     stop();
   });
 
+  it('rearms the worker on wake before resync, without waiting for a DOM scan or another timer', () => {
+    vi.useFakeTimers();
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const messages: {crumb: Record<string, unknown>}[] = [];
+    vi.stubGlobal('Worker', class {
+      postMessage(message: {crumb: Record<string, unknown>}) { messages.push(message); }
+      terminate() { /* no background work */ }
+    });
+    const storage = memory();
+    const onResync = vi.fn(() => messages.at(-1)?.crumb.visible);
+    document.addEventListener('visibilitychange', onResync);
+    const stop = installStallRecorder({win: window, storage, source,
+      crumb: () => ({screen: 'home', rest: true, bundle: 'b', wishes: 0})});
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(12_000);
+      const scan = vi.spyOn(document, 'getElementsByTagName');
+      state.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(onResync).toHaveLastReturnedWith(true);
+      expect(messages.at(-1)?.crumb).toMatchObject({visible: true, rest: true, shownAgoS: 0});
+      expect(JSON.parse(storage.getItem(ALIVE_KEY) ?? '{}')).toMatchObject({crumb: {visible: true, shownAgoS: 0}});
+      expect(scan).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event('pagehide'));
+      vi.advanceTimersByTime(6000);
+      expect(messages.at(-1)?.crumb.visible).toBe(false);
+      expect(storage.getItem(ALIVE_KEY)).toBeNull();
+      window.dispatchEvent(new Event('pageshow'));
+      expect(messages.at(-1)?.crumb.visible).toBe(true);
+    } finally {
+      stop();
+      document.removeEventListener('visibilitychange', onResync);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('records the first visible frame after the app returns once, excluding sleep and cold load', () => {
+    vi.useFakeTimers();
+    const note = vi.spyOn(faults, 'recordFault');
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+    const stop = installStallRecorder({win: window, storage: memory(), source,
+      crumb: () => ({screen: 'home', rest: true, bundle: 'b', wishes: 0})});
+    try {
+      window.dispatchEvent(new Event('pageshow'));
+      frames[0]?.(0);
+      state.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(60_000);
+      state.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pageshow'));
+      vi.advanceTimersByTime(750);
+      for (const frame of frames) frame(0);
+      expect(note).toHaveBeenCalledExactlyOnceWith('resume_frame', 'slow', 750);
+    } finally { stop(); }
+  });
+
   it('counts only visible frame time and still catches a real freeze after returning', () => {
     vi.useFakeTimers();
     let state: DocumentVisibilityState = 'visible';
@@ -93,13 +153,14 @@ describe('the wall flight recorder', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
     const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
     const waits: number[] = [];
+    const onFrameWait = vi.fn();
     vi.stubGlobal('Worker', class {
       postMessage({crumb}: {crumb: {visible: boolean; frameWaitMs: number}}) {
         if (crumb.visible) waits.push(crumb.frameWaitMs);
       }
       terminate() { /* no background work */ }
     });
-    const stop = installStallRecorder({win: window, storage: memory(), source,
+    const stop = installStallRecorder({win: window, storage: memory(), source, onFrameWait,
       crumb: () => ({screen: 'home', rest: false, bundle: 'b', wishes: 0})});
     try {
       vi.advanceTimersByTime(1000);
@@ -109,15 +170,18 @@ describe('the wall flight recorder', () => {
       state = 'visible';
       document.dispatchEvent(new Event('visibilitychange'));
       vi.advanceTimersByTime(1000);
-      expect(waits).toEqual([0, 0]);
+      expect(waits).toEqual([0, 0, 1000]);
+      expect(onFrameWait).toHaveBeenLastCalledWith(1000);
       expect(cancel).toHaveBeenCalledWith(1);
       expect(frames).toHaveLength(2);
       frames[0]?.(0); // A late callback from before suspension cannot clear the new measurement.
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(4000);
       expect(waits.at(-1)).toBe(5000);
+      expect(onFrameWait).toHaveBeenLastCalledWith(5000);
       frames[1]?.(0);
       vi.advanceTimersByTime(1000);
       expect(waits.at(-1)).toBe(0);
+      expect(onFrameWait).toHaveBeenLastCalledWith(0);
     } finally {
       stop();
       vi.unstubAllGlobals();
@@ -197,6 +261,35 @@ describe('the flight recorder worker', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.resetModules();
+  });
+
+  it('never treats hiding as recovery, and detects a blocked first second after a wake', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      () => Promise.resolve(new Response('{}')));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await import('./stall-worker');
+      const send = (type: string, visible: boolean) => {
+        self.onmessage?.(new MessageEvent('message', {data: {type, token: 'token', crumb: {visible}}}));
+      };
+      send('beat', true);
+      vi.advanceTimersByTime(5000);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      send('beat', false);
+      vi.advanceTimersByTime(12_000);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      send('visibility', true);
+      vi.advanceTimersByTime(4999);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body as string)).toMatchObject({kind: 'stall', gapMs: 5000});
+      send('visibility', false);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('a page that beats but draws no frame for 5 s is reported as a stall once, and its recovery after', async () => {

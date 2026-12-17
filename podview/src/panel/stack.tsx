@@ -110,6 +110,7 @@ interface Layer {
   node: () => HTMLElement | null;
   // A layer without a first-paint barrier is ready as soon as it mounts.
   ready: Ready | null;
+  finish?: () => void;
 }
 
 interface Ready {
@@ -415,7 +416,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       const held = holdMeter();
       done = held;
       void move.finished.then(() => {
-        if (p.get() === target) settle();
+        if (!cancelled && p.get() === target) settle();
         held();
       }, held);
     };
@@ -429,13 +430,24 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       if (pushing && top?.ready && top.p.get() === 0 && !top.ready.is) void top.ready.promise.then(go);
       else go();
     };
+    const layer = layers.get(id);
+    const stop = () => {
+      cancelled = true;
+      move?.stop();
+      done?.();
+    };
+    if (layer) layer.finish = () => {
+      if (cancelled || (p.get() === target && !state.morph)) return;
+      stop();
+      p.jump(target);
+      settle();
+    };
     // The screen on top may register later in this same commit (its layer comes after this one).
     if (pushing && role === 'under') void Promise.resolve().then(start);
     else start();
     return () => {
-      cancelled = true;
-      move?.stop();
-      done?.();
+      if (layer) delete layer.finish;
+      if (!cancelled) stop();
     };
   }, [role, upper, pair, growOf, wide, reduced, playerFade, id, p, layers, opacity, y, scale, pointer]);
   // The finger on »Tilbage« (data-opens="home") builds the shrink's surface and copy ahead, unseen under the screen,
@@ -527,11 +539,26 @@ export function ScreenStack({mounted, render, wide}: {
   // The screen on the stack's first render is simply there.
   const [initial] = useState(center);
   useEffect(() => {
+    // WebKit may discard a first-paint callback or suspend a spring when switching apps. The old
+    // layer is already inert, so land the committed route without waiting for another animation.
+    const interrupt = () => {
+      pressed = null;
+      for (const layer of layers.values()) {
+        if (layer.ready && !layer.ready.is) layer.ready.done();
+        layer.finish?.();
+      }
+    };
     window.addEventListener('pointerdown', notePress, {capture: true, passive: true});
+    window.addEventListener('pagehide', interrupt);
+    window.addEventListener('pageshow', interrupt);
+    document.addEventListener('visibilitychange', interrupt);
     return () => {
       window.removeEventListener('pointerdown', notePress, {capture: true});
+      window.removeEventListener('pagehide', interrupt);
+      window.removeEventListener('pageshow', interrupt);
+      document.removeEventListener('visibilitychange', interrupt);
     };
-  }, []);
+  }, [layers]);
   // A push from Hjem grows from the widget the finger pressed (when it opens that screen); any other push fades.
   // Decided once per push, by the first of its two layers to start moving (in their layout effects).
   const [growOf] = useState(() => {

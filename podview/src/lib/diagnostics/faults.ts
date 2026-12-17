@@ -11,7 +11,7 @@ const actions = new Set([
   'start', 'move', 'play', 'skip', 'volume', 'mute', 'seek', 'queue_jump', 'queue_add', 'light', 'timer', 'robot',
   'vehicle', 'task_read', 'task_write', 'command', 'radio', 'search', 'picks', 'library', 'queue_read', 'weather',
   'photos', 'recipes', 'answers', 'talk', 'link', 'tap', 'page', 'navigation', 'ro_open', 'ro_close', 'scroll',
-  'press', 'render', 'speaker',
+  'press', 'render', 'speaker', 'resume_frame',
 ]);
 const codes = new Set([
   'ok', 'unknown', 'unconfirmed', 'rejected', 'not_sent', 'timeout', 'unreadable', 'offline', 'unavailable',

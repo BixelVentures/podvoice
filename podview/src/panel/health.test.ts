@@ -2,7 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createFakeHass} from '../lib/ha/ha-fixture';
 import {callService, createHaTransport, haKeys} from '../lib/ha/transport';
 import {createQueryClient} from '../lib/query/client';
-import {installHeartbeat} from './health';
+import {installHeartbeat, installUpkeep} from './health';
 
 function panel() {
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
@@ -221,5 +221,84 @@ describe('wall heartbeat', () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe('a visible panel can be wedged while React still commits', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  function setup() {
+    vi.useFakeTimers();
+    const reload = vi.fn();
+    const canRecover = vi.fn(() => true);
+    const reachable = vi.fn(() => Promise.resolve(true));
+    const linked = vi.fn(() => true);
+    const upkeep = installUpkeep({safe: () => false, touchedAt: () => 0, blank: () => false, reload,
+      storage: localStorage, visible: () => true, canRecover, linked, reachable});
+    return {reload, canRecover, reachable, linked, upkeep};
+  }
+
+  it('ignores a single suspended timer gap and recovers a continuously blocked frame only once', async () => {
+    const {reload, upkeep, canRecover} = setup();
+    try {
+      upkeep.frameWait(60_000);
+      upkeep.frameWait(0);
+      expect(reload).not.toHaveBeenCalled();
+      canRecover.mockReturnValue(false);
+      for (let i = 1; i <= 10; i++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        upkeep.frameWait(i * 1000);
+      }
+      expect(reload).not.toHaveBeenCalled();
+      canRecover.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      upkeep.frameWait(11_000);
+      upkeep.frameWait(12_000);
+      expect(reload).toHaveBeenCalledExactlyOnceWith('frames');
+    } finally { upkeep.dispose(); }
+  });
+
+  it('distinguishes a stale host from an unreachable Green, and discards late probes on hide', async () => {
+    const {linked, reachable, reload, upkeep} = setup();
+    try {
+      linked.mockReturnValue(false);
+      reachable.mockResolvedValue(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reachable).not.toHaveBeenCalled();
+      upkeep.resume();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(reachable).toHaveBeenCalledTimes(1);
+      expect(reload).not.toHaveBeenCalled();
+      let finish: (value: boolean) => void = vi.fn();
+      reachable.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      upkeep.suspend();
+      finish(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reload).not.toHaveBeenCalled();
+      reachable.mockResolvedValue(true);
+      upkeep.resume();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(reload).toHaveBeenCalledExactlyOnceWith('host');
+    } finally { upkeep.dispose(); }
+  });
+
+  it('leaves a normal HA reconnect alone and cleans up the probe on disposal', async () => {
+    const {linked, reachable, reload, upkeep} = setup();
+    linked.mockReturnValue(false);
+    upkeep.resume();
+    await vi.advanceTimersByTimeAsync(9000);
+    linked.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    linked.mockReturnValue(false);
+    upkeep.resume();
+    upkeep.dispose();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(reachable).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

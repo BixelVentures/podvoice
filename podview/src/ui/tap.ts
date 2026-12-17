@@ -47,9 +47,8 @@ function flash(control: HTMLElement) {
     {scale: '1', filter: 'brightness(1)'}], {duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)'});
 }
 
-const tracks = new Map<number, Track>();
 let last: {far: boolean; at: number} | null = null;
-const installed = new WeakSet<Window>();
+const installed = new WeakMap<Window, Map<number, Track>>();
 // When each scroller last scrolled, and the scroll before that.
 const scrolled = new WeakMap<EventTarget, {last: number; before: number}>();
 
@@ -64,7 +63,8 @@ function onMovingList(target: EventTarget | null, now: number): boolean {
 
 function install(win: Window) {
   if (installed.has(win)) return;
-  installed.add(win);
+  const tracks = new Map<number, Track>();
+  installed.set(win, tracks);
   const options = {capture: true, passive: true};
   // A scroll does not bubble; the window still hears it on the way down.
   win.addEventListener('scroll', event => {
@@ -101,6 +101,18 @@ function install(win: Window) {
   };
   win.addEventListener('pointerup', end, options);
   win.addEventListener('pointercancel', end, options);
+  // WebKit can suspend the panel mid-press without sending up/cancel. Finish only this document's
+  // outstanding pointers through the same document listener React Aria uses to end a press. A release
+  // would activate the control (e.g. Svar); a cancellation clears its hold timer without a command.
+  const interrupt = () => {
+    for (const pointerId of [...tracks.keys()]) {
+      win.document.dispatchEvent(new PointerEvent('pointercancel', {pointerId, bubbles: true}));
+    }
+  };
+  win.document.addEventListener('visibilitychange', () => {
+    if (win.document.visibilityState === 'hidden') interrupt();
+  });
+  win.addEventListener('pagehide', interrupt);
 }
 
 /** Starts following pointers in this window (the kit's pressables call it on mount; it is idempotent). */
@@ -130,7 +142,7 @@ export function tapOnly<A extends unknown[]>(handler: ((...args: A) => void) | u
 /** For tests: forget the last release. */
 export function resetTapGuard(): void {
   last = null;
-  tracks.clear();
+  if (typeof window !== 'undefined') installed.get(window)?.clear();
 }
 
 installTapGuard();

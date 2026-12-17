@@ -298,6 +298,9 @@ export function copenhagenClock(at: number): {day: string; hour: number} {
 export interface Upkeep {
   /** The React root went silent and was rebuilt (watchdog.ts): silent again soon after, the page reloads. */
   rebuilt: () => void;
+  frameWait: (ms: number) => void;
+  suspend: () => void;
+  resume: () => void;
   check: () => void;
   dispose: () => void;
 }
@@ -312,6 +315,9 @@ export function installUpkeep({
   now = () => Date.now(),
   visible = () => globalThis.document.visibilityState === 'visible',
   checkMs = UPKEEP_CHECK_MS,
+  canRecover = () => true,
+  linked = () => true,
+  reachable,
 }: {
   /** The wall is idle enough for the daily reload (Ro, untouched 90 s, linked, nothing on its way, no dialog). */
   safe: () => boolean;
@@ -327,6 +333,9 @@ export function installUpkeep({
   now?: () => number;
   visible?: () => boolean;
   checkMs?: number;
+  canRecover?: () => boolean;
+  linked?: () => boolean;
+  reachable?: () => Promise<boolean>;
 }): Upkeep {
   const started = copenhagenClock(now());
   let blankSince: number | null = null;
@@ -348,18 +357,52 @@ export function installUpkeep({
       return false;
     }
   };
+  let disposed = false;
+  let slowAt: number | null = null;
+  let lastFrameCheck = 0;
+  let session = 0;
+  let wakeAt: number | null = null;
+  let probeAt = 0;
+  let probing = false;
+  const suspend = () => {
+    session++;
+    wakeAt = null;
+    blankSince = slowAt = null;
+    probing = false;
+  };
   const recover = (at: number, why: string) => {
+    if (disposed || !visible() || !canRecover()) return;
     if (at - touchedAt() < UNTOUCHED_MS) return;
     const last = Number(read(RECOVERY_RELOAD_KEY));
     if (Number.isFinite(last) && at - last < RECOVERY_EVERY_MS) return;
     if (allowed() && mark(RECOVERY_RELOAD_KEY, String(at))) reload(why);
   };
+  // A closed HA connection at wake needs a fresh host handoff. Never bless the old snapshot or
+  // resend a command. A positive HTTP check distinguishes a stranded host from a network outage.
+  const checkHost = (at: number) => {
+    if (wakeAt === null || !reachable || probing || at < probeAt) return;
+    if (linked() || at - wakeAt > 180_000) {
+      wakeAt = null;
+      return;
+    }
+    if (!canRecover() || !allowed() || at - touchedAt() < UNTOUCHED_MS) return;
+    const wake = session;
+    probing = true;
+    probeAt = at + 30_000;
+    void reachable().then(ok => {
+      if (wake !== session || disposed) return;
+      if (ok && !linked()) recover(now(), 'host');
+    }).catch(() => undefined).finally(() => {
+      if (wake === session) probing = false;
+    });
+  };
   const check = () => {
     if (!visible()) {
-      blankSince = null;
+      suspend();
       return;
     }
     const at = now();
+    checkHost(at);
     if (blank()) {
       blankSince ??= at;
       if (at - blankSince >= BLANK_MS) {
@@ -375,6 +418,22 @@ export function installUpkeep({
   };
   const handle = setInterval(check, checkMs);
   return {
+    suspend,
+    resume() {
+      suspend();
+      wakeAt = now();
+      probeAt = wakeAt + 15_000;
+    },
+    frameWait(ms) {
+      // A delayed timer on its own only means the app slept. Require consecutive visible
+      // samples from the flight recorder while the same frame still has not been painted.
+      const at = now();
+      if (ms < BLANK_MS || !visible() || at - lastFrameCheck > 2500) slowAt = null;
+      lastFrameCheck = at;
+      if (ms < BLANK_MS || !visible() || disposed) return;
+      slowAt ??= at;
+      if (at - slowAt >= BLANK_MS && linked()) recover(at, 'frames');
+    },
     rebuilt() {
       const at = now();
       if (rebuiltAt !== null && at - rebuiltAt < RECOVERY_EVERY_MS) recover(at, 'silent');
@@ -382,6 +441,8 @@ export function installUpkeep({
     },
     check,
     dispose() {
+      disposed = true;
+      suspend();
       clearInterval(handle);
     },
   };
