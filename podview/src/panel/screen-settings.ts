@@ -11,6 +11,8 @@ export const NIGHT_UNTIL = '07:00';
 
 export interface ScreenSettings {
   autoDim: boolean;
+  webDimDeviceId: string | null;
+  setWebDimDeviceId: (id: string | null) => void;
   /** »HH:MM«, Copenhagen. */
   nightFrom: string;
   nightUntil: string;
@@ -30,6 +32,8 @@ export const useScreenSettings = create<ScreenSettings>()(
   persist(
     set => ({
       autoDim: true,
+      webDimDeviceId: null,
+      setWebDimDeviceId: webDimDeviceId => { set({webDimDeviceId}); },
       nightFrom: NIGHT_FROM,
       nightUntil: NIGHT_UNTIL,
       setAutoDim: autoDim => {
@@ -40,6 +44,7 @@ export const useScreenSettings = create<ScreenSettings>()(
       },
     }),
     {name: 'podview.screen-settings.v1', storage,
-      partialize: state => ({autoDim: state.autoDim, nightFrom: state.nightFrom, nightUntil: state.nightUntil})},
+      partialize: state => ({webDimDeviceId: state.webDimDeviceId,
+        autoDim: state.autoDim, nightFrom: state.nightFrom, nightUntil: state.nightUntil})},
   ),
 );

@@ -12,6 +12,7 @@ export interface HeartbeatInfo {
   room: string | null;
   screen: string;
   rest?: boolean;
+  webDimDeviceId?: string | null;
 }
 
 /** Whether the wall could open its microphone (a long press on Svar talking to PodVoice, 6 Dec 2026): »insecure«
@@ -81,6 +82,13 @@ function watchIpadReturns(win: Window) {
 // Only while visible. HA's ordinary next beat or a new state push can recover the link, with no action replay.
 const HEARTBEAT_TIMEOUT_MS = 5000;
 
+// Desktop-mode iPads identify as Macs. A platform hint never grants access to hardware.
+export function isIpadCompanion(nav: Navigator) {
+  return nav.userAgent.includes('Home Assistant/') &&
+    (nav.platform === 'iPad' || nav.userAgent.includes('iPad') ||
+      (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1));
+}
+
 export function installHeartbeat({
   info,
   subscribeRest,
@@ -100,11 +108,7 @@ export function installHeartbeat({
   startedAt?: number;
 }): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // Diagnostic hint only. Desktop-mode iPads identify as Macs. Send no device ID or user agent.
-  const nav = win.navigator;
-  const ipadApp = nav.userAgent.includes('Home Assistant/') &&
-    (nav.platform === 'iPad' || nav.userAgent.includes('iPad') ||
-      (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1));
+  const ipadApp = isIpadCompanion(win.navigator);
   const stopReturns = ipadApp ? watchIpadReturns(win) : null;
   let mic: MicState | null = null;
   const readMic = () => {
@@ -124,7 +128,7 @@ export function installHeartbeat({
     if (win.document.visibilityState !== 'visible' || (!handleAnswer && !source.connected())) return;
     const check = source.heartbeat();
     if (!check) return;
-    const {bundle, room, screen, rest} = info();
+    const {bundle, room, screen, rest, webDimDeviceId} = info();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
       type: 'podvoice/panel_heartbeat',
@@ -139,6 +143,7 @@ export function installHeartbeat({
     if (room) message.room = room.slice(0, 128);
     if (mic) message.mic = mic;
     if (ipadApp) message.ipad_app = true;
+    if (ipadApp && rest && webDimDeviceId) message.web_dim_device_id = webDimDeviceId;
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;

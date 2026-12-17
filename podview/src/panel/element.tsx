@@ -28,7 +28,10 @@ import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
 import {useRest} from './Rest';
 import {installHostLock} from './host-lock';
-import {installWebKiosk} from './web-kiosk';
+import {wallKey} from '../lib/ha/wall';
+import type {WallScreen} from '../lib/ha/wall';
+import {useScreenSettings} from './screen-settings';
+import {getWebKioskSnapshot, installWebKiosk} from './web-kiosk';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
@@ -301,8 +304,16 @@ export class PodViewPanel extends HTMLElement {
         },
         info: () => {
           const nav = useNav.getState();
+          const {autoDim, webDimDeviceId} = useScreenSettings.getState();
+          const web = getWebKioskSnapshot();
+          const wall = queryClient.getQueryData<WallScreen>(wallKey);
+          // A saved opt-in survives a missing first reading after a restart. Green rechecks the live sensor,
+          // device and user before each dispatch. Never include a hint with an older integration.
+          const dim = web.available && web.enabled && autoDim && wall?.auto_dim && !wall.dims_screen &&
+            wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
+            webDimDeviceId && webDimDeviceId === wall.device.device_id;
           return {bundle: runningBundleId() || 'dev', room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
-            rest: useRest.getState().active};
+            webDimDeviceId: dim ? webDimDeviceId : null, rest: useRest.getState().active};
         },
       }),
     );

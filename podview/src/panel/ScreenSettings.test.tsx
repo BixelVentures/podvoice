@@ -1,3 +1,4 @@
+import * as kioskApi from './web-kiosk';
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -55,6 +56,8 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     photoAlbum.reset();
   });
   afterEach(() => {
+    vi.restoreAllMocks();
+    useScreenSettings.setState({webDimDeviceId: null});
     vi.useRealTimers();
   });
 
@@ -82,6 +85,37 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull();
     });
+  });
+
+  it.each([true, false])('web kiosk reports actual wake and gates night dimming on sensor %s', async sensor => {
+    vi.spyOn(kioskApi, 'getWebKioskSnapshot').mockReturnValue({
+      available: true, enabled: true, wake: sensor ? 'held' : 'unavailable',
+    });
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/1');
+    const user = userEvent.setup();
+    mount();
+    act(() => {
+      fake.patch(WALL.kiosk, 'off');
+      if (!sensor) fake.removeEntities([WALL.brightness]);
+    });
+    const sheet = await openSheet(user);
+    expect(within(sheet).getByText(sensor ? 'Skærmen holdes tændt' : /Automatisk lås/)).toBeTruthy();
+    await user.click(await within(sheet).findByRole('button', {name: 'Natskærm, 21.00–07.00'}));
+    const view = within(await screen.findByRole('dialog', {name: 'Natskærm'}));
+    expect(view.queryByRole('slider')).toBeNull();
+    if (sensor) {
+      const key = await view.findByRole('switch', {name: 'Dæmp iPad i Ro'});
+      await user.click(key);
+      expect(useScreenSettings.getState().webDimDeviceId).toBe('device-ipad');
+      expect(await view.findByRole('slider', {name: 'Lysstyrke om natten'})).toBeTruthy();
+      await user.click(key);
+      expect(useScreenSettings.getState().webDimDeviceId).toBeNull();
+    } else {
+      expect(await view.findByText(/Sensorer/)).toBeTruthy();
+      expect(view.queryByRole('switch', {name: 'Dæmp iPad i Ro'})).toBeNull();
+    }
+    expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
   });
 
   it('without kiosk mode there is no brightness slider; nothing is faked', async () => {

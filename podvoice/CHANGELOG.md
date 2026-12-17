@@ -1,3 +1,8 @@
+## 2.1.149
+
+- PodView i fuld skærm beder om at holde skærmen tændt og dæmper billeder i Ro om natten.
+  En registreret iPad med lysmåling kan vælge natlysstyrke uden appens kiosk. Integration 0.1.133.
+
 ## 2.1.148
 
 - Chad lukker den gamle samtale før hurtig genstart. Panelets hjørner har samme baggrund som skærmen. Integration 0.1.132.

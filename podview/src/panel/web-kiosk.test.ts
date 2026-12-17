@@ -26,7 +26,7 @@ function panel(initial = false) {
     Object.defineProperty(frame, 'localName', {value: 'iframe'});
     container.append(frame);
     const win = Object.assign(new EventTarget(), {
-      frameElement: frame, parent: window, localStorage,
+      frameElement: frame, parent: window, localStorage, document: Object.assign(new EventTarget(), {hidden: false}),
     }) as unknown as Window;
     const stop = installWebKiosk(win);
     cleanup.push(stop);
@@ -45,7 +45,7 @@ afterEach(() => {
 it('opts in per browser, not on app switching, and returns HA to its prior setting on navigation', () => {
   const {attach, sent} = panel();
   const {win, stop} = attach();
-  expect(getWebKioskSnapshot()).toEqual({available: true, enabled: false});
+  expect(getWebKioskSnapshot()).toEqual({available: true, enabled: false, wake: 'off'});
   const notify = vi.fn();
   const unsubscribe = subscribeWebKiosk(notify);
   cleanup.push(unsubscribe);
@@ -71,7 +71,7 @@ it('opts in per browser, not on app switching, and returns HA to its prior setti
   expect(sent.at(-1)).toBe(true);
   setWebKiosk(false);
   expect(sent.at(-1)).toBe(false);
-  expect(getWebKioskSnapshot()).toEqual({available: true, enabled: false});
+  expect(getWebKioskSnapshot()).toEqual({available: true, enabled: false, wake: 'off'});
 });
 
 it('leaves existing kiosk and a later Companion kiosk request alone, keeping the local switch usable', () => {
@@ -134,4 +134,137 @@ it('works for the current page if private browsing blocks storage', () => {
   setWebKiosk(true);
   setWebKiosk(false);
   expect(sent).toEqual([true, false]);
+});
+
+function screenLock() {
+  const lock = Object.assign(new EventTarget(), {
+    released: false,
+    release: vi.fn(() => {
+      lock.released = true;
+      lock.dispatchEvent(new Event('release'));
+      return Promise.resolve();
+    }),
+  });
+  return lock;
+}
+
+function mockWakeLock() {
+  const request = vi.fn<(kind: string) => Promise<ReturnType<typeof screenLock>>>();
+  const original = Object.getOwnPropertyDescriptor(navigator, 'wakeLock');
+  Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {request}});
+  cleanup.push(() => {
+    if (original) Object.defineProperty(navigator, 'wakeLock', original);
+    else Reflect.deleteProperty(navigator, 'wakeLock');
+  });
+  return request;
+}
+
+const wake = () => getWebKioskSnapshot().wake;
+
+it('holds the screen only for the visible opted-in panel, including after app return and navigation', async () => {
+  const request = mockWakeLock();
+  const locks = [screenLock(), screenLock(), screenLock(), screenLock()] as const;
+  for (const lock of locks) request.mockResolvedValueOnce(lock);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const {attach, sent} = panel();
+  const {stop} = attach();
+  expect(request).not.toHaveBeenCalled();
+  setWebKiosk(true);
+  expect(request).toHaveBeenCalledWith('screen');
+  expect(wake()).toBe('pending');
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('focus'));
+  expect(locks[0].release).toHaveBeenCalledTimes(1);
+  expect(wake()).toBe('off');
+  expect(sent).toEqual([true]);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('focus'));
+  window.dispatchEvent(new Event('pageshow'));
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  expect(request).toHaveBeenCalledTimes(2);
+  history.replaceState(null, '', '/lovelace');
+  window.dispatchEvent(new Event('location-changed'));
+  expect(locks[1].release).toHaveBeenCalledTimes(1);
+  expect(wake()).toBe('off');
+  history.replaceState(null, '', '/podview');
+  window.dispatchEvent(new Event('popstate'));
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  setWebKiosk(false);
+  expect(locks[2].release).toHaveBeenCalledTimes(1);
+  expect(wake()).toBe('off');
+  setWebKiosk(true);
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  stop();
+  window.dispatchEvent(new Event('focus'));
+  expect(locks[3].release).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(wake()).toBe('off');
+});
+
+it('reports a rejected or revoked lock without a request loop and retries on return', async () => {
+  const request = mockWakeLock();
+  const lock = screenLock();
+  request.mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(lock);
+  panel().attach();
+  setWebKiosk(true);
+  await vi.waitFor(() => { expect(wake()).toBe('unavailable'); });
+  window.dispatchEvent(new Event('location-changed'));
+  expect(request).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event('focus'));
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  await lock.release();
+  expect(wake()).toBe('unavailable');
+  window.dispatchEvent(new Event('location-changed'));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(getWebKioskSnapshot().enabled).toBe(true);
+});
+
+it('discards a late grant after cleanup, even when the new panel is already visible', async () => {
+  const request = mockWakeLock();
+  const late = screenLock();
+  let grant!: (lock: typeof late) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { grant = resolve; }));
+  const {attach} = panel();
+  const {stop} = attach();
+  setWebKiosk(true);
+  window.dispatchEvent(new Event('focus'));
+  expect(request).toHaveBeenCalledTimes(1);
+  stop();
+  request.mockResolvedValueOnce(screenLock());
+  attach();
+  grant(late);
+  await vi.waitFor(() => { expect(late.release).toHaveBeenCalledTimes(1); });
+  expect(wake()).toBe('held');
+});
+
+it('reports an unsupported host without disabling kiosk', () => {
+  mockWakeLock();
+  Object.defineProperty(navigator, 'wakeLock', {value: undefined});
+  const {attach, sent} = panel();
+  attach();
+  setWebKiosk(true);
+  expect(wake()).toBe('unavailable');
+  expect(sent).toEqual([true]);
+});
+
+it('waits out a pending request across a lock and reopens exactly once on return', async () => {
+  const request = mockWakeLock();
+  const stale = screenLock();
+  let grant!: (lock: typeof stale) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { grant = resolve; })).mockResolvedValueOnce(screenLock());
+  const {win} = panel().attach();
+  setWebKiosk(true);
+  win.dispatchEvent(new Event('pagehide'));
+  expect(wake()).toBe('off');
+  win.dispatchEvent(new Event('pageshow'));
+  window.dispatchEvent(new Event('focus'));
+  expect(wake()).toBe('pending');
+  expect(request).toHaveBeenCalledTimes(1);
+  grant(stale);
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  expect(stale.release).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
 });

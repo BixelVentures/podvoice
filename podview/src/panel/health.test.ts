@@ -55,6 +55,27 @@ describe('wall heartbeat', () => {
     }
   });
 
+  it.each([
+    ['Home Assistant/1', true, 'registered', true],
+    ['Safari', true, 'registered', false],
+    ['Home Assistant/1', false, 'registered', false],
+    ['Home Assistant/1', true, null, false],
+  ] as const)('limits dimming to opted-in iPad Ro (%s, %s, %s)', async (agent, rest, webDimDeviceId, allowed) => {
+    const {fake, source} = panel();
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
+    const sent = vi.spyOn(fake.hass, 'callWS');
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => ({...info, rest, webDimDeviceId})});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(sent.mock.calls[0]?.[0]).toBeDefined();
+      if (allowed) expect(sent.mock.calls[0]?.[0]).toHaveProperty('web_dim_device_id', 'registered');
+      else expect(sent.mock.calls[0]?.[0]).not.toHaveProperty('web_dim_device_id');
+    } finally {
+      stop();
+    }
+  });
+
   it.each(['Home Assistant/1', 'Safari'])('counts only first trusted iPad return signals in %s', agent => {
     const {source} = panel();
     const log = vi.spyOn(faults, 'recordFault');

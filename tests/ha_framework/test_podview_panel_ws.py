@@ -278,6 +278,30 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             activity.assert_called_with(self.viewer.id, False, 66, 41)
             reconcile.assert_awaited_once()
 
+    async def test_web_dimming_needs_an_ipad_heartbeat_and_never_uses_the_native_wall_fallback(
+        self,
+    ):
+        wall = self.hass.data["podvoice_wall_screen"]
+        with (
+            patch.object(wall, "web_dim_activity", return_value=True) as web,
+            patch.object(wall, "panel_activity", return_value=False) as native,
+            patch.object(wall, "async_reconcile") as reconcile,
+        ):
+            beat = dict(uptime_s=75, rest=True, visible_s=50, web_dim_device_id="dev-ipad")
+            await self.heartbeat(self.digest, **beat)
+            web.assert_not_called()
+            native.assert_not_called()
+            reconcile.assert_not_awaited()
+            await self.heartbeat(self.digest, ipad_app=True, **beat)
+            web.assert_called_once_with(self.viewer.id, "dev-ipad", True, 75, 50)
+            native.assert_not_called()
+            reconcile.assert_awaited_once()
+            web.return_value = False
+            await self.heartbeat(self.digest, ipad_app=True, uptime_s=80, rest=False, visible_s=55)
+            web.assert_called_with(self.viewer.id, None, False, 80, 55)
+            native.assert_called_once_with(self.viewer.id, False, 80, 55)
+            reconcile.assert_awaited_once()
+
     async def test_heartbeat_carries_whether_the_wall_could_open_its_microphone(self):
         """6 Dec 2026: a long press on Svar is to talk to PodVoice; first the wall says whether it could (plain
         http has no microphone). The state changes the sensor at once; an unknown value is refused."""

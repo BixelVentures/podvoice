@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "podvoice_wall_under_test"
 
@@ -127,10 +129,15 @@ wall_screen = _load()
 class States:
     def __init__(self, values: dict[str, str]) -> None:
         self.values = values
+        self.reported_at = datetime.now(UTC)
 
     def get(self, entity_id):
         value = self.values.get(entity_id)
-        return SimpleNamespace(entity_id=entity_id, state=value) if value is not None else None
+        if value is None:
+            return None
+        return SimpleNamespace(
+            entity_id=entity_id, state=value, last_reported=self.reported_at, attributes={}
+        )
 
     def async_all(self, domain):
         return [self.get(key) for key in sorted(self.values) if key.startswith(domain + ".")]
@@ -270,6 +277,183 @@ async def _screen(hour: int, minute: int = 0):
 
 def _levels(hass) -> list[int | float]:
     return [data["data"]["level"] for _service, data in hass.services.sent]
+
+
+IPAD_LEVEL = "sensor.fam_ipad_kiosk_brightness"
+IPAD_MODE = "binary_sensor.fam_ipad_kiosk_mode"
+
+
+async def _web_screen():
+    hass, clock, store, screen = await _screen(22)
+    hass.states.values[IPAD_MODE] = "off"
+    for key in (IPAD_MODE, IPAD_LEVEL):
+        REG.entities[key] = SimpleNamespace(
+            entity_id=key,
+            device_id="dev-ipad",
+            config_entry_id="entry-app-ipad",
+            platform="mobile_app",
+        )
+    return hass, clock, store, screen
+
+
+def _web_beat(screen, device_id="dev-ipad", rest=True, uptime=90, visible=60, user="user-fam"):
+    return screen.web_dim_activity(user, device_id, rest, uptime, visible)
+
+
+async def test_web_dimming_advertises_only_the_registered_ipad_without_reselecting_a_wall():
+    hass, _clock, _store, screen = await _web_screen()
+    screen.wall = None
+    result = screen.answer(wall_screen.wall_for_user(hass, "user-fam"), "user-fam")
+    assert result["web_dim_device_id"] == "dev-ipad"
+    assert not result["kiosk"] and not result["dims_screen"]
+    fallback = {**result["device"], "source": "rule"}
+    assert screen.answer(fallback, "user-fam")["web_dim_device_id"] is None
+    for user in ("user-guest", "user-anna", "user-mads"):
+        assert (
+            screen.answer(wall_screen.wall_for_user(hass, user), user)["web_dim_device_id"] is None
+        )
+    assert not _web_beat(screen, user="user-guest")
+    assert not _web_beat(screen, device_id="dev-anna")
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    assert screen.wall is None and screen.sent is None
+    screen.wall = wall_screen.wall_for_user(hass, "user-mads")
+    assert not _web_beat(screen)
+    assert screen.wall["device_id"] == "dev-mads"
+
+
+async def test_switching_to_native_kiosk_cancels_the_web_request_and_preserves_native_dimming():
+    hass, _clock, _store, screen = await _web_screen()
+    assert _web_beat(screen)
+    hass.states.values[IPAD_MODE] = "on"
+    await screen.async_reconcile()
+    assert _levels(hass) == []
+    assert not _web_beat(screen)
+    assert screen.panel_activity("user-fam", True, 50, 50)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    assert screen.sent["level"] == 10
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing",
+        "unknown",
+        "nan",
+        "out_of_range",
+        "stale",
+        "wrong_device",
+        "wrong_entry",
+        "no_notify",
+        "not_ipad",
+        "not_off",
+        "other_ipad",
+        "other_owner",
+        "notify_collision",
+    ],
+)
+async def test_web_dimming_fails_closed_even_when_registration_changes_after_the_beat(change):
+    hass, _clock, _store, screen = await _web_screen()
+    assert _web_beat(screen)
+    entries = hass.config_entries.async_entries("mobile_app")
+    if change == "missing":
+        del REG.entities[IPAD_LEVEL]
+    elif change in ("unknown", "nan", "out_of_range"):
+        hass.states.values[IPAD_LEVEL] = "101" if change == "out_of_range" else change
+    elif change == "stale":
+        hass.states.reported_at -= wall_screen.LIVE
+    elif change == "wrong_device":
+        REG.entities[IPAD_MODE].device_id = "dev-mads"
+    elif change == "wrong_entry":
+        REG.entities[IPAD_LEVEL].config_entry_id = "entry-app-anna"
+    elif change == "no_notify":
+        hass.services.names.clear()
+    elif change == "not_ipad":
+        REG.devices["dev-ipad"].model = "iPhone 16"
+    elif change == "not_off":
+        hass.states.values[IPAD_MODE] = "unavailable"
+    elif change == "other_ipad":
+        REG.devices["dev-mads"].model = "iPad14,3"
+        entries[2].data["user_id"] = "user-fam"
+    elif change == "other_owner":
+        entries[0].data["user_id"] = "user-mads"
+    elif change == "notify_collision":
+        entries[2].data["device_name"] = "Fam iPad"
+    await screen.async_reconcile()
+    assert not _levels(hass)
+    assert not _web_beat(screen)
+    assert screen.answer(screen.wall, "user-fam")["web_dim_device_id"] is None
+
+
+async def test_web_night_dimming_requires_a_current_settled_rest_report_each_time(monkeypatch):
+    hass, clock, _store, screen = await _web_screen()
+    await screen.async_sync()
+    assert not _web_beat(screen, visible=0)
+    assert not _web_beat(screen, uptime=1)
+    assert not _web_beat(screen, rest=False)
+    assert _web_beat(screen)
+    assert not _web_beat(screen, device_id=None)
+    await screen.async_reconcile()
+    assert _web_beat(screen)
+    assert not _web_beat(screen, rest=False)
+    await screen.async_reconcile()
+    assert _web_beat(screen)
+    clock.set(12)
+    await screen.async_reconcile()
+    assert not _web_beat(screen)
+    clock.set(23)
+    assert _web_beat(screen)
+    await screen.async_update({"auto_dim": False})
+    assert not _web_beat(screen)
+    await screen.async_update({"auto_dim": True})
+    assert _web_beat(screen)
+    now = datetime.now(UTC) + wall_screen.LIVE
+    hass.states.reported_at = now
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    await screen.async_reconcile()
+    assert not _levels(hass)
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_web_no_blind_retry_without_new_device_evidence(monkeypatch, fails):
+    hass, _clock, store, screen = await _web_screen()
+    hass.services.follows = False
+    hass.services.fail = fails
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    expected = [] if fails else [10]
+    assert _levels(hass) == expected
+    hass.services.fail = False
+    screen = wall_screen.WallScreen(hass, store, now=_clock)
+    await screen.async_load()
+    now = datetime.now(UTC) + wall_screen.HOLD_GAP
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == expected
+    # A new report repeating the old value is not proof the first request succeeded.
+    hass.states.reported_at = now
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == expected
+    hass.states.values[IPAD_LEVEL] = "10"
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == expected
+    hass.states.values[IPAD_LEVEL] = "55"
+    hass.states.reported_at += timedelta(seconds=1)
+    now += timedelta(seconds=1)
+    await screen.async_reconcile()
+    assert _levels(hass) == expected
+    assert _web_beat(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [*expected, 10]
+    assert store.data["wall"]["device_id"] == "dev-ipad"
 
 
 async def test_by_day_nothing_is_ever_sent():
