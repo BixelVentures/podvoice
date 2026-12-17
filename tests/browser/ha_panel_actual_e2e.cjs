@@ -931,6 +931,41 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
 
+ // Companion can suspend the host mid-push. Model a dropped paint batch, with only the
+ // outer document receiving the lifecycle events. After resume the next push must work too.
+ await frame.waitForFunction(()=>document.querySelector('[data-screen=home][data-place=center]')?.getAnimations().length===0);
+ await frame.evaluate(()=>{
+  const raf=window.requestAnimationFrame,pending=new Set(),host=parent.document;
+  window.requestAnimationFrame=cb=>{
+   const id=raf.call(window,t=>{pending.delete(id);cb(t);});
+   pending.add(id);
+   return id;
+  };
+  const observer=new MutationObserver(()=>{
+   if(!document.querySelector('[data-screen=lights][data-place=center]'))return;
+   observer.disconnect();
+   window.requestAnimationFrame=raf;
+   for(const id of pending)cancelAnimationFrame(id);
+   Object.defineProperty(host,'visibilityState',{configurable:true,value:'hidden'});
+   host.dispatchEvent(new parent.Event('visibilitychange'));
+   window.droppedOnHide=pending.size;
+  });
+  observer.observe(document.documentElement,{childList:true,attributes:true,subtree:true});
+ });
+ await panel.locator('#home-lights').tap();
+ await frame.waitForFunction(()=>window.droppedOnHide!==undefined);
+ assert(await frame.evaluate(()=>{
+  delete parent.document.visibilityState;
+  parent.document.dispatchEvent(new parent.Event('visibilitychange'));
+  return window.droppedOnHide>0;
+ }),'dropped a paint request on the way into Lys');
+ for(let turn=0;turn<2;turn++){
+  if(turn)await panel.locator('#home-lights').tap();
+  await panel.getByRole('button',{name:/^Lamper/}).tap();
+  await panel.getByRole('button',{name:'Tilbage'}).tap();
+  await panel.locator('#home-lights').waitFor();
+ }
+
  // 8. Reload while HA is disconnected (HA also tears a hidden panel down after 5 min: a cold start).
  state.failBundle=0;
  await page.goto(base+'/ha_panel/host.html?connected=0&area=stue',{waitUntil:'load'});

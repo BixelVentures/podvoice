@@ -26,9 +26,11 @@ import type {ReactNode} from 'react';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
+import {resumeMotionFrame} from '../lib/motion/panel-frame';
 import {Shown, useShown} from '../lib/motion/shown';
 import {EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
+import {onPanelInterrupt} from './interrupt';
 import {useNav} from './nav';
 import type {ScreenId} from './nav';
 
@@ -547,16 +549,13 @@ export function ScreenStack({mounted, render, wide}: {
         if (layer.ready && !layer.ready.is) layer.ready.done();
         layer.finish?.();
       }
+      resumeMotionFrame();
     };
     window.addEventListener('pointerdown', notePress, {capture: true, passive: true});
-    window.addEventListener('pagehide', interrupt);
-    window.addEventListener('pageshow', interrupt);
-    document.addEventListener('visibilitychange', interrupt);
+    const stop = onPanelInterrupt(interrupt);
     return () => {
       window.removeEventListener('pointerdown', notePress, {capture: true});
-      window.removeEventListener('pagehide', interrupt);
-      window.removeEventListener('pageshow', interrupt);
-      document.removeEventListener('visibilitychange', interrupt);
+      stop();
     };
   }, [layers]);
   // A push from Hjem grows from the widget the finger pressed (when it opens that screen); any other push fades.

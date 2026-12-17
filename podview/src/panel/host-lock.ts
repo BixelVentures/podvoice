@@ -1,8 +1,9 @@
 // HA's own page around the panel. With embed_iframe the panel's iframe sits in HA's frontend, whose document can still
 // rubber-band and, at its top, pull the Companion app's refresh control: on the wall the whole page moved under a
 // finger (owner, 30 Nov). While PodView is shown, HA's html and body (same origin, so the panel may) neither scroll nor
-// overscroll, and a touch that reaches HA's page outside the panel moves nothing (the panel's own document has its scroll
-// guard, ui/scroll-guard.ts). Everything is put back as it was when the panel leaves.
+// overscroll. The panel uses the same guard policy in both documents. Everything is restored when it leaves.
+import {cssOverscrollOnly} from '../ui/scroll-guard';
+
 const STYLES = ['overflow', 'overscroll-behavior'] as const;
 
 function hostWindow(win: Window): Window | null {
@@ -27,6 +28,8 @@ export function installHostLock(win: Window = window): () => void {
   const doc: HostDocument = host.document;
   const frame = win.frameElement;
   const inner = win.document;
+  // On modern iPads, keep only a passive detach check. CSS still locks HA's viewport.
+  const passive = cssOverscrollOnly(win);
   let away = false;
   let collapsed = false;
   let release: (() => void) | undefined;
@@ -53,9 +56,9 @@ export function installHostLock(win: Window = window): () => void {
         release?.();
         return;
       }
-      if (event.cancelable && event.touches.length === 1) event.preventDefault();
+      if (!passive && event.cancelable && event.touches.length === 1) event.preventDefault();
     };
-    host.addEventListener('touchmove', hold, {passive: false, capture: true});
+    host.addEventListener('touchmove', hold, {passive, capture: true});
     release = () => {
       host.removeEventListener('touchmove', hold, {capture: true});
       for (const {node, name, value, priority, locked} of kept) {
