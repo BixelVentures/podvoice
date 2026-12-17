@@ -1,17 +1,9 @@
 // Skærm og enhed (the canvas's A-Skaerm), a kit Sheet over the page; the topbar's clock opens it, as the old wall
 // page's did. It shows only what the panel can really do (owner, 27 Nov; the rules: docs/PODVIEW-RULES.md), in grouped
 // rows as the iPad's own Settings: one row height (64), the kit's quiet surface per group, hairlines between rows.
-// Lysstyrke is the wall's real screen brightness through the Home Assistant Companion app's kiosk mode
-// (lib/ha/wall.ts): it reads the app's kiosk brightness sensor and sends `kiosk_set_brightness` once at the end of a
-// drag. HA accepting that proves nothing: when the sensor has not reported the level within 10 s the row says the iPad
-// did not answer and how to fix it, and the slider shows what the sensor says, never the wish (owner, 30 Nov). Without
-// kiosk mode there is no slider, only the line that says how to get one: nothing is faked. The wall is the device the
-// integration names (podvoice.wall: the signed-in user's own Companion device).
-// Natskærm (on by default; it was »Automatisk dæmpning«) is kept in the integration: from its »Fra« to its »Til«
-// (21.00–07.00 unless set) Ro is its night screen, a clock on black (screen-settings.ts mirrors it for Rest.tsx), and
-// with kiosk mode the integration dims the screen to »Lysstyrke om natten« and restores the day level when the night
-// ends. The row switches it and pushes its own view inside the sheet (the navigation spring; »Tilbage« in the header,
-// no swipe back). Fotoalbum is one row: the title, one line under it (the album's name, then the count and the last
+// The slider is the requested night level, not proof of a hardware change. The integration owns the schedule.
+// Web kiosk additionally requires opt-in on the registered iPad. Day brightness stays with iPadOS.
+// Fotoalbum is one row: the title, one line under it (the album's name, then the count and the last
 // read, »Henter …«, what »Hent nu« found, or what went wrong) and »Hent nu«; the album's link is never
 // shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it), the
 // Companion device, the link to Home Assistant (»Prøv igen« without it, G3), the room (»Rum«) and »Version«
@@ -30,6 +22,7 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
   pressable} from '../ui';
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
+import {isIpadCompanion} from './health';
 import {useScreenSettings} from './screen-settings';
 import {getWebKioskSnapshot, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
@@ -121,6 +114,11 @@ type NightField = keyof WallSettings;
 function useNight(screen: WallScreen | undefined) {
   const client = useQueryClient();
   const local = useScreenSettings();
+  const kiosk = useSyncExternalStore(subscribeWebKiosk, getWebKioskSnapshot);
+  const web = kiosk.available && kiosk.enabled && !screen?.dims_screen;
+  const ipad = web && isIpadCompanion(navigator);
+  const eligible = ipad ? screen?.web_dim_device_id : null;
+  const opted = !!eligible && local.webDimDeviceId === eligible;
   const [draft, setDraft] = useState<WallSettings>({});
   const [saving, setSaving] = useState<NightField[]>([]);
   const [failed, setFailed] = useState(false);
@@ -157,7 +155,10 @@ function useNight(screen: WallScreen | undefined) {
     from: draft.night_from ?? screen?.night_from ?? local.nightFrom,
     until: draft.night_until ?? screen?.night_until ?? local.nightUntil,
     level: draft.night_brightness ?? screen?.night_brightness ?? null,
-    dims: screen?.dims_screen === true,
+    web, ipad, eligible, opted,
+    remembered: !!local.webDimDeviceId && (!eligible || opted),
+    setDim: (on: boolean) => { local.setWebDimDeviceId(on && eligible ? eligible : null); },
+    dims: screen?.dims_screen === true || opted,
     saving,
     failed,
     change,
@@ -204,6 +205,12 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
   const controllable = !!device?.notify && kiosk?.state === 'on';
   const [about, setAbout] = useState(false);
   const webKiosk = useSyncExternalStore(subscribeWebKiosk, getWebKioskSnapshot);
+  const wakeText = {
+    off: 'Sidemenuen er skjult',
+    pending: 'Beder om at holde skærmen tændt …',
+    held: 'Skærmen holdes tændt',
+    unavailable: isIpadCompanion(navigator) ? 'Vælg Automatisk lås → Aldrig på iPad’en' : 'Kan ikke holde skærmen tændt',
+  };
   const wifi = wifiOf(ssid ?? null);
   const name = device ? [device.model, device.name].filter((part, index, all) => part && all.indexOf(part) === index)
     .join(' · ') : '';
@@ -216,9 +223,13 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
           <ListRow tone="line" className={cx(ROW, 'justify-between')}>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={TITLE}>PodView i fuld skærm</span>
-              <span className={DETAIL}>Skjul sidemenuen på denne skærm</span>
+              <span className={DETAIL} role="status">{webKiosk.enabled
+                ? wakeText[webKiosk.wake] : 'Skjul sidemenuen på denne skærm'}</span>
             </span>
-            <SwitchKey aria-label="PodView i fuld skærm" isSelected={webKiosk.enabled} onChange={setWebKiosk} />
+            <SwitchKey aria-label="PodView i fuld skærm" isSelected={webKiosk.enabled} onChange={on => {
+              if (!on) night.setDim(false);
+              setWebKiosk(on);
+            }} />
           </ListRow>
         ) : null}
       </Group>
@@ -293,6 +304,11 @@ function TimeRow({label, value, other, on, pending, onChange}: {label: string; v
 
 // Natskærm's own view: the switch and what it does, then »Fra«, »Til« and (with kiosk mode) »Lysstyrke om natten«.
 function NightView({night}: {night: Night}) {
+  let note = night.dims ? NIGHT_NOTE : NIGHT_NOTE_NO_KIOSK;
+  if (night.web) {
+    note = night.opted ? 'Ro beder iPad’en om den valgte lysstyrke om natten.'
+      : 'Om natten viser Ro et ur på sort baggrund og dæmper billederne.';
+  }
   return (
     <div className="flex flex-col gap-pv-s3" data-night-view="">
       <div className="flex flex-col gap-pv-s1">
@@ -303,7 +319,7 @@ function NightView({night}: {night: Night}) {
               onChange={on => { night.change({auto_dim: on}); }} />
           </ListRow>
         </Group>
-        <p className={cx(DETAIL, 'm-0 px-pv-s3')}>{night.dims ? NIGHT_NOTE : NIGHT_NOTE_NO_KIOSK}</p>
+        <p className={cx(DETAIL, 'm-0 px-pv-s3')}>{note}</p>
       </div>
       <Group>
         <TimeRow label="Fra" value={night.from} other={night.until} on={night.on}
@@ -312,6 +328,21 @@ function NightView({night}: {night: Night}) {
         <TimeRow label="Til" value={night.until} other={night.from} on={night.on}
           pending={night.saving.includes('night_until')}
           onChange={time => { night.change({night_until: time}, 600); }} />
+        {night.ipad ? (
+          <ListRow tone="line" className={cx(ROW, 'justify-between')}>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className={TITLE}>Dæmp iPad i Ro</span>
+              {!night.eligible ? <span className={DETAIL}>
+                Tjek Kiosk Brightness under Sensorer i HA-appen.
+              </span> : null}
+            </span>
+            {night.eligible || night.remembered ? (
+              <SwitchKey aria-label="Dæmp iPad i Ro" isSelected={night.remembered}
+                isDisabled={!night.on && !night.remembered} dim={!night.eligible}
+                onChange={night.setDim} />
+            ) : null}
+          </ListRow>
+        ) : null}
         {night.dims ? (
           <ListRow tone="line" className={cx(ROW, 'flex-col items-stretch justify-center gap-0 py-pv-s2')}>
             <span className={cx(TITLE, !night.on && 'text-pv-ink-3')} aria-hidden="true">Lysstyrke om natten</span>
@@ -421,7 +452,7 @@ export function ScreenSettings({isOpen, onClose}: {isOpen: boolean; onClose: () 
     <Sheet id="screen-settings" isOpen={isOpen} onClose={onClose} title={pushed ? 'Natskærm' : 'Skærm og enhed'}
       {...(pushed ? {back: <Button variant="sekundaer" size={44} icon="back" autoFocus
         onPress={() => { go('main'); }}>Tilbage</Button>} : {})}
-      {...(kiosk || pushed ? {} : {description: NO_KIOSK_TEXT})}>
+      {...(kiosk || pushed || night.web ? {} : {description: NO_KIOSK_TEXT})}>
       <Pages view={view}>
         {pushed ? <NightView night={night} /> : <Main night={night} returned={returned}
           onNight={() => { go('night'); }} />}

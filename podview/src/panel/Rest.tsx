@@ -20,10 +20,11 @@ import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
   useReducedMotion} from 'motion/react';
 import type {AnimationPlaybackControls} from 'motion/react';
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
+import {getWebKioskSnapshot, subscribeWebKiosk} from './web-kiosk';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {formatDate} from '../lib/format/date-format';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
@@ -415,7 +416,8 @@ function Hint({on}: {on: boolean}) {
   );
 }
 
-function Day({onOpen, hint, pager, onPhoto}: {onOpen: (screen: ScreenId) => void; hint: boolean;
+function Day({onOpen, hint, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
+  onOpen: (screen: ScreenId) => void; hint: boolean;
   pager: RefObject<CarouselPager | null>; onPhoto?: (() => void) | undefined}) {
   // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
   const photos = useRestPhotos(false);
@@ -435,6 +437,8 @@ function Day({onOpen, hint, pager, onPhoto}: {onOpen: (screen: ScreenId) => void
       <PhotoCarousel photos={photos} resume={resume} pager={pager} onRound={round => {
         if (round.order.length > 0) opening.round = round;
       }} {...(onPhoto ? {onShown: onPhoto} : {})} />
+      {dimPhoto ? <div data-night-photo="" aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-black/70" /> : null}
       <motion.span className="pointer-events-none absolute top-9 left-12" initial={false}
         animate={{transform: `translate3d(${String(x)}px, ${String(y)}px, 0)`}}
         transition={reduced ? {duration: 0} : {duration: 2, ease: 'easeInOut'}}>
@@ -668,6 +672,7 @@ function Rested({background, onWake, onOpen}: Background & {
   const awake = useRest(state => state.awake);
   const leave = useRest(state => state.leave);
   const showNight = night && !awake;
+  const webKiosk = useSyncExternalStore(subscribeWebKiosk, getWebKioskSnapshot);
   // The idle timer's calm way in (CALM_IN): held unseen over Hjem, which stays in use, until Ro's first photo shows
   // under it (its own <img> decoded and faded in), or until the wait's bound; then one slow cross-fade. The night
   // screen has no photo to wait for.
@@ -817,7 +822,7 @@ function Rested({background, onWake, onOpen}: Background & {
         // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
         exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
         {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
-          : <Day onOpen={onOpen} hint={hint} pager={pager}
+          : <Day dimPhoto={night && webKiosk.enabled} onOpen={onOpen} hint={hint} pager={pager}
             onPhoto={calm ? () => { setPhotoDecoded(true); } : undefined} />}
       </motion.div>
       {/* For a screen reader and a keyboard: the swipe's own key. */}

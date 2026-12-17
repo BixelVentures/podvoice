@@ -86,6 +86,7 @@ const wallSchema = z.looseObject({
   night_until: z.string().regex(/^\d{2}:\d{2}$/).catch('07:00'),
   kiosk: z.boolean(),
   dims_screen: z.boolean(),
+  web_dim_device_id: z.string().min(1).max(64).nullish(),
 });
 export type WallScreen = z.infer<typeof wallSchema>;
 export const wallKey = [...haKeys.read, 'wall'] as const;

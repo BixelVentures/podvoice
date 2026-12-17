@@ -59,6 +59,7 @@ export function installWallService(fake: FakeHass): void {
     return {response: {ok: true, auto_dim: wallSettings.autoDim, day_brightness: wallSettings.dayBrightness,
       night_brightness: wallSettings.nightBrightness, night_from: wallSettings.nightFrom,
       night_until: wallSettings.nightUntil, kiosk, dims_screen: present && kiosk,
+      web_dim_device_id: present && fake.hass.states[WALL.kiosk]?.state === 'off' ? 'device-ipad' : null,
       device: present ? {slug: 'ipad_kokken', device_id: 'device-ipad', name: 'Køkken-iPad', model: 'iPad Air',
         notify: WALL.notify, brightness: WALL.brightness, kiosk_mode: WALL.kiosk, source: 'user'} : null}};
   });

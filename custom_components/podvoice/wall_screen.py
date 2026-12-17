@@ -18,6 +18,9 @@ wall whose panel is on screen and settled (a recent heartbeat from a page that h
 reached the Companion app while it came back from the home screen froze it, and one sent to a closed app arrives as
 Apple pushes that land all at once. The time listener at ``night_from``, the sensor, the settled panel heartbeat,
 the 5-minute check and Home Assistant's start all run the same rule.
+
+With native kiosk explicitly off, only an opted-in, settled iPad Companion heartbeat can request a single
+check. Neither a server timer nor another panel can extend that grant or select a different wall.
 """
 
 from __future__ import annotations
@@ -170,6 +173,49 @@ def wall_for_user(hass: HomeAssistant, user_id: str | None) -> dict | None:
     return rule[0] if rule else None
 
 
+def _web_ipad(hass: HomeAssistant, user_id: str) -> dict | None:
+    """Resolve the one registered iPad. Never infer ownership from entity names or fall back to another user."""
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    entries = hass.config_entries.async_entries("mobile_app")
+    tablets = [
+        (entry, device)
+        for entry in entries
+        if entry.data.get("user_id") == user_id
+        for device in dr.async_entries_for_config_entry(devices, entry.entry_id)
+        if (device.model or "").lower().startswith("ipad")
+    ]
+    if len(tablets) != 1:
+        return None
+    entry, tablet = tablets[0]
+    # Companion names the notify service from device_name. A collision, rename or ambiguous registry fails closed.
+    slug = slugify(entry.data.get("device_name") or "")
+    if not slug or sum(slugify(e.data.get("device_name") or "") == slug for e in entries) != 1:
+        return None
+    device = _device_info(hass, slug, tablet.id, "user")
+    if not device["notify"]:
+        return None
+    for key in ("brightness", "kiosk_mode"):
+        entity = entities.async_get(device[key])
+        if (
+            not entity
+            or entity.device_id != tablet.id
+            or entity.platform != "mobile_app"
+            or entity.config_entry_id != entry.entry_id
+        ):
+            return None
+    mode = hass.states.get(device["kiosk_mode"])
+    reading = hass.states.get(device["brightness"])
+    if not mode or mode.state != "off" or mode.attributes.get("restored"):
+        return None
+    if not reading or reading.attributes.get("restored"):
+        return None
+    value = float(reading.state)
+    if not 0 <= value <= 100 or not timedelta(0) <= dt_util.utcnow() - reading.last_reported < LIVE:
+        return None
+    return device
+
+
 class WallScreen:
     """Natskærm's stored settings and its one rule."""
 
@@ -186,6 +232,8 @@ class WallScreen:
         self.wall: dict | None = None
         # The last night level sent: {"level", "at" (ISO time)}.
         self.sent: dict | None = None
+        self._web_request: tuple[str, str, datetime] | None = None
+        self._web_attempt: dict | None = None
         # None until a panel reports Ro. Never persist view/liveness across HA restarts.
         self._in_ro: bool | None = None
         self._settled_at: datetime | None = None
@@ -204,6 +252,7 @@ class WallScreen:
             "night_brightness": self.night_brightness,
             "wall": self.wall,
             "sent": dict(self.sent) if self.sent else None,
+            "web_attempt": dict(self._web_attempt) if self._web_attempt else None,
         }
 
     async def async_load(self) -> None:
@@ -224,6 +273,14 @@ class WallScreen:
             sent = data.get("sent")
             if isinstance(sent, dict) and _level(sent.get("level")) and _when(sent.get("at")):
                 self.sent = {"level": sent["level"], "at": sent["at"]}
+            attempt = data.get("web_attempt")
+            if (
+                isinstance(attempt, dict)
+                and _level(attempt.get("level"))
+                and (at := _when(attempt.get("at")))
+                and at.tzinfo is not None
+            ):
+                self._web_attempt = dict(attempt)
 
     async def _async_save(self) -> None:
         data = self._data()
@@ -237,8 +294,9 @@ class WallScreen:
     def kiosk(self) -> bool:
         return self.wall is not None and _kiosk_on(self.hass, self.wall)
 
-    async def _send(self, level: int) -> bool:
-        wall = self.wall
+    async def _send(self, level: int, wall: dict | None = None) -> bool:
+        if wall is None:
+            wall = self.wall
         notify = f"mobile_app_{wall['slug']}" if wall else None
         if not wall or not notify or not self.hass.services.has_service("notify", notify):
             return False
@@ -258,6 +316,67 @@ class WallScreen:
             _LOGGER.info("PodView wall brightness not sent: %s", type(err).__name__)
             return False
         return True
+
+    def _web_device(self, user_id: str | None) -> dict | None:
+        if not user_id:
+            return None
+        try:
+            device = _web_ipad(self.hass, user_id)
+        except Exception:
+            # Missing/invalid states or registries never grant brightness access.
+            return None
+        if (
+            device
+            and self.wall
+            and (
+                self.wall.get("device_id") != device["device_id"]
+                or self.wall.get("slug") != device["slug"]
+            )
+        ):
+            return None
+        return device
+
+    @callback
+    def web_dim_activity(
+        self, user_id: str, device_id: str | None, rest: bool, uptime_s: int, visible_s: int
+    ) -> bool:
+        """One heartbeat authorizes one check. Leaving Ro, suspending or opting out cancels queued work."""
+        if self._web_request and self._web_request[0] == user_id:
+            self._web_request = None
+        if not device_id or not rest or min(uptime_s, visible_s) < SETTLED_S or not self.night():
+            return False
+        device = self._web_device(user_id)
+        if not device or device["device_id"] != device_id:
+            return False
+        self._web_request = (user_id, device_id, dt_util.utcnow())
+        return True
+
+    async def _apply_web_request(self, request: tuple[str, str, datetime]) -> None:
+        user_id, device_id, at = request
+        now = dt_util.utcnow()
+        if not self.night() or not timedelta(0) <= now - at < LIVE:
+            return
+        device = self._web_device(user_id)
+        if not device or device["device_id"] != device_id:
+            return
+        reading = self.hass.states.get(device["brightness"])
+        value = round(float(reading.state))
+        target = self.night_brightness
+        last = self._web_attempt
+        if last and last.get("device_id") == device_id and last["level"] == target:
+            sent_at = datetime.fromisoformat(last["at"])
+            if reading.last_reported <= sent_at:
+                return
+            if value == target:
+                last["confirmed"] = True
+            if last.get("confirmed") is not True or now - sent_at < HOLD_GAP:
+                return
+        if value == target:
+            return
+        # A notify return (even success) is not evidence that the iPad changed. Reserve the attempt before
+        # dispatch, including on timeout. No retry until this device actually reported the requested level.
+        self._web_attempt = {"device_id": device_id, "level": target, "at": now.isoformat()}
+        await self._send(target, device)
 
     @callback
     def panel_activity(self, user_id: str, rest: bool, uptime_s: int, visible_s: int) -> bool:
@@ -339,6 +458,11 @@ class WallScreen:
         """The one rule: at night, send the night level when the wall is not at it (at most once per HOLD_GAP), and
         only to a live, settled wall. By day nothing."""
         async with self._lock:
+            if self._web_request:
+                request, self._web_request = self._web_request, None
+                await self._apply_web_request(request)
+                await self._async_save()
+                return
             level = self.wanted()
             if level is not None and self.kiosk() and self.wall_live():
                 now = self._now()
@@ -406,11 +530,13 @@ class WallScreen:
             self.schedule()
         await self.async_reconcile()
 
-    def answer(self, device: dict | None) -> dict:
+    def answer(self, device: dict | None, user_id: str | None = None) -> dict:
         kiosk = device is not None and _kiosk_on(self.hass, device)
+        tablet = self._web_device(user_id) if device and device.get("source") == "user" else None
         return {
             "ok": True,
             "device": device,
+            "web_dim_device_id": tablet["device_id"] if tablet and tablet == device else None,
             "auto_dim": self.auto_dim,
             "day_brightness": None,  # Gone (the iPad's own); kept for panels that still read it.
             "night_brightness": self.night_brightness,
@@ -451,7 +577,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
                 screen._settled_at = None
             screen.watch()
         await screen.async_update(dict(call.data))
-        return screen.answer(device)
+        return screen.answer(device, user.id)
 
     hass.services.async_register(
         DOMAIN,

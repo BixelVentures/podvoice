@@ -1,3 +1,4 @@
+import * as kioskApi from './web-kiosk';
 import {act, createEvent, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
@@ -596,6 +597,26 @@ describe('Ro on the panel', () => {
     await flush();
     openRest();
     expect(screen.queryByRole('button', {name: /^Åbn Musik/})).toBeNull();
+  });
+
+  it('web kiosk softens only the night photo without covering controls', async () => {
+    const mock = vi.spyOn(kioskApi, 'getWebKioskSnapshot').mockReturnValue({
+      available: true, enabled: true, wake: 'unavailable',
+    });
+    try {
+      vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+      mount();
+      await flush();
+      openRest();
+      expect(document.querySelector('[data-night-photo]')).toBeNull();
+      tap(600, 400);
+      expect(document.querySelector('[data-night-photo]')?.classList.contains('pointer-events-none')).toBe(true);
+      expect(document.querySelector('[data-rest-player]')).not.toBeNull();
+      advance(NIGHT_WAKE_MS);
+      expect(document.querySelector('[data-night-photo]')).toBeNull();
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   it('at night (21–07) Ro is the night screen: no photo, no cards; a tap wakes Foto-Ro, not Hjem', async () => {
