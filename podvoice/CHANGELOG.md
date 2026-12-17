@@ -1,3 +1,8 @@
+## 2.1.139
+
+- PodView følger den aktive Spotify-højttaler på tværs af skærme og bevarer afspilleren ved fokusskift.
+- Musik får forslag og omslag. Gemte linkopskrifter vises straks i kataloget. Integration 0.1.123.
+
 ## 2.1.138
 
 - Svar frigiver mikrofonen ved appskift. Et nyt hold starter en ny samtale. Lokal HTTP kræver skift til HTTPS.
