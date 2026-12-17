@@ -36,6 +36,15 @@ export function installScrollGuard(win: Window = window): void {
   // cancelled anyway), and a held touch stays held, so a list is never read again frame by frame.
   let from: {x: number; y: number} | null = null;
   let held = false;
+  const release = () => {
+    from = null;
+    held = false;
+  };
+  // WebKit can put the app away mid-gesture, without delivering its final touchend.
+  win.addEventListener('touchend', release, {passive: true, capture: true});
+  win.addEventListener('touchcancel', release, {passive: true, capture: true});
+  win.addEventListener('pagehide', release);
+  win.document.addEventListener('visibilitychange', release);
   win.addEventListener('touchstart', event => {
     const touch = event.touches[0];
     from = event.touches.length === 1 && touch ? {x: touch.clientX, y: touch.clientY} : null;

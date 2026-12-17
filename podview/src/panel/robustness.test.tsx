@@ -503,7 +503,7 @@ describe('HA’s page around the panel', () => {
     document.body.style.setProperty('overflow', 'auto');
     try {
       // The panel's iframe: its parent is HA's page (here the test's window).
-      const inner = {parent: window} as unknown as Window;
+      const inner = Object.assign(new EventTarget(), {parent: window, document}) as unknown as Window;
       const release = installHostLock(inner);
       expect(document.documentElement.style.getPropertyValue('overscroll-behavior')).toBe('none');
       expect(document.body.style.getPropertyValue('overflow')).toBe('hidden');

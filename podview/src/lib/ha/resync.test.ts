@@ -94,3 +94,32 @@ describe('resync on wake', () => {
     }
   });
 });
+
+it('refreshes on a host-only return or sustained blur, never on ordinary focus changes', () => {
+  let at = 1000;
+  const resync = vi.fn();
+  const host = new EventTarget();
+  Object.assign(host, {document: new EventTarget()});
+  const child = new EventTarget() as Window;
+  Object.assign(child, {parent: host, document});
+  const stop = installResync({resync} as unknown as HaTransport, child, () => at);
+  try {
+    host.dispatchEvent(new Event('pageshow'));
+    expect(resync).toHaveBeenCalledTimes(1);
+    child.dispatchEvent(new Event('pageshow'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    at += 2500;
+    child.dispatchEvent(new Event('focus'));
+    child.dispatchEvent(new Event('blur'));
+    at += 100;
+    child.dispatchEvent(new Event('focus'));
+    expect(resync).toHaveBeenCalledTimes(1);
+    child.dispatchEvent(new Event('blur'));
+    at += 3500;
+    child.dispatchEvent(new Event('focus'));
+    expect(resync).toHaveBeenCalledTimes(2);
+  } finally { stop(); }
+  at += 3000;
+  host.dispatchEvent(new Event('pageshow'));
+  expect(resync).toHaveBeenCalledTimes(2);
+});

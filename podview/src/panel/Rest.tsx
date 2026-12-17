@@ -20,7 +20,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
   useReducedMotion} from 'motion/react';
 import type {AnimationPlaybackControls} from 'motion/react';
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
@@ -479,6 +479,7 @@ function Night({onShow}: {onShow: () => void}) {
 
 interface Touch {
   id: number;
+  pointerType: string;
   x: number;
   y: number;
   /** Client px to Ro's own px (the stage may be drawn scaled). */
@@ -516,6 +517,30 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
     restLift.set(liftOf(value, liftHeight.current));
   });
   const settle = useRef<AnimationPlaybackControls | null>(null);
+  // WebKit may suspend a finger without an up or cancel. Discard the drag, never finish it as a tap,
+  // a page change or a lift into Hjem. Reset now: a backgrounded page cannot rely on an animation frame.
+  const interrupt = useCallback(() => {
+    const at = touch.current;
+    if (!at) return;
+    touch.current = null;
+    if (at.axis === 'x') pager.current?.release(0, false);
+    settle.current?.stop();
+    settle.current = null;
+    y.set(0);
+    dimmed.set(1);
+  }, [pager, y, dimmed]);
+  useEffect(() => {
+    window.addEventListener('blur', interrupt);
+    window.addEventListener('pagehide', interrupt);
+    window.addEventListener('pageshow', interrupt);
+    document.addEventListener('visibilitychange', interrupt);
+    return () => {
+      window.removeEventListener('blur', interrupt);
+      window.removeEventListener('pagehide', interrupt);
+      window.removeEventListener('pageshow', interrupt);
+      document.removeEventListener('visibilitychange', interrupt);
+    };
+  }, [interrupt]);
   const spot = (event: ReactPointerEvent<HTMLElement>, at: Touch) => ({
     dx: (event.clientX - at.x) / at.k, dy: (event.clientY - at.y) / at.k,
   });
@@ -545,7 +570,12 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
     y, dimmed,
     handlers: {
       onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
-        if (touch.current || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (touch.current) {
+          // No lifecycle event either: a new primary pointer of this type means the old one ended.
+          if (!event.isPrimary || event.pointerType !== touch.current.pointerType) return;
+          interrupt();
+        }
         const node = event.currentTarget;
         const box = node.getBoundingClientRect();
         const height = node.offsetHeight || window.innerHeight;
@@ -555,7 +585,8 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
         settle.current?.stop();
         settle.current = null;
         const card = event.target instanceof Element && event.target.closest('button') !== null;
-        touch.current = {id: event.pointerId, x: event.clientX, y: event.clientY, k, height, base: y.get(),
+        touch.current = {id: event.pointerId, pointerType: event.pointerType, x: event.clientX, y: event.clientY,
+          k, height, base: y.get(),
           swipe: startsSwipe(event.clientY - (box.height > 0 ? box.top : 0), box.height || height), axis: null,
           moved: false, card, velocity: new Velocity(), dx: 0, dy: 0};
         touch.current.velocity.add(event.timeStamp, 0, 0);
@@ -593,6 +624,10 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
         } else {
           y.set(lifted(at, dy));
         }
+      },
+      onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => {
+        // A child loses its implicit capture when the layer takes over a swipe. That is still our gesture.
+        if (event.target === event.currentTarget && event.pointerId === touch.current?.id) interrupt();
       },
       onPointerUpCapture: (event: ReactPointerEvent<HTMLElement>) => {
         end(event, false);

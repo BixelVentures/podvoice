@@ -18,7 +18,7 @@ import {installFrameMeter} from '../lib/diagnostics/frame-meter';
 import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
 import {installResync} from '../lib/ha/resync';
-import {installWallTalkGuard} from './wall-talk';
+import {installWallTalkGuard, useWallTalk} from './wall-talk';
 import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
 import {RootBoundary} from './boundary';
@@ -195,6 +195,17 @@ export class PodViewPanel extends HTMLElement {
       safe: () => useRest.getState().active && Date.now() - this.#touchedWall >= DAILY_RELOAD_IDLE_MS &&
         transport.connected() && !onTheirWay() && !doc.querySelector('[role="dialog"], [role="alertdialog"]'),
       touchedAt: () => this.#touchedWall,
+      linked: transport.connected,
+      canRecover: () => !onTheirWay() && ['idle', 'failed'].includes(useWallTalk.getState().phase) &&
+        !doc.querySelector('[role="dialog"], [role="alertdialog"], input:focus, textarea:focus, [contenteditable]:focus'),
+      reachable: async () => {
+        const bundle = runningBundleId();
+        if (!bundle || !this.isConnected || !win.navigator.onLine) return false;
+        const response = await win.fetch(`/podvoice_static/frontend/${bundle}/podview-panel.css`, {
+          method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+        });
+        return response.ok && response.headers.get('content-type')?.startsWith('text/css') === true;
+      },
       // The shell's own box has no layout (or React left nothing): nothing is drawn on the wall.
       blank: () => !this.firstElementChild?.getClientRects().length,
       reload: why => {
@@ -213,6 +224,18 @@ export class PodViewPanel extends HTMLElement {
       visible: () => doc.visibilityState === 'visible',
     });
     this.#upkeep = upkeep;
+    const wake = () => {
+      if (doc.visibilityState === 'visible') upkeep.resume();
+      else upkeep.suspend();
+    };
+    doc.addEventListener('visibilitychange', wake);
+    win.addEventListener('pagehide', upkeep.suspend);
+    win.addEventListener('pageshow', wake);
+    this.#cleanup.push(() => {
+      doc.removeEventListener('visibilitychange', wake);
+      win.removeEventListener('pagehide', upkeep.suspend);
+      win.removeEventListener('pageshow', wake);
+    });
     const meter = installFrameMeter(win);
     const touched = () => {
       this.#touchedAt = win.performance.now();
@@ -238,7 +261,7 @@ export class PodViewPanel extends HTMLElement {
       installLastKnown(),
       installErrorReporting(reporter, win),
       installStallRecorder({
-        win,
+        win, onFrameWait: upkeep.frameWait,
         storage: (() => {
           try {
             return win.localStorage;

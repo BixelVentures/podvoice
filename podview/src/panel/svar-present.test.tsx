@@ -127,6 +127,17 @@ describe('a voice answer on the wall', () => {
     expect(shown()).toBe('answers');
   });
 
+  it('an interrupted touch cannot keep future answers hidden after switching apps', async () => {
+    await start();
+    fireEvent.pointerDown(document.body, {pointerId: 23, pointerType: 'touch'});
+    fireEvent.pointerDown(document.body, {pointerId: 24, pointerType: 'touch'});
+    fireEvent(window, new Event('pagehide'));
+    fireEvent(window, new Event('pageshow'));
+    advance(PRESENT_QUIET_MS + 100);
+    await answer();
+    expect(shown()).toBe('answers');
+  });
+
   it('a finger that keeps touching holds the answer back; it opens as soon as the finger leaves', async () => {
     await start();
     fireEvent.pointerDown(document.body, {pointerId: 1});

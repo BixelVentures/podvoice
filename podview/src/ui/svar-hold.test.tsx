@@ -72,6 +72,36 @@ describe('Svar long press', () => {
     expect([onPress.mock.calls.length, onHold.mock.calls.length]).toEqual([0, 0]);
   });
 
+  it.each(['visibilitychange', 'pagehide'])('interrupts the hold on %s even without a lift', async event => {
+    const onPress = vi.fn();
+    const onHold = vi.fn();
+    render(bar({onPress, onHold, current: false}));
+    await userEvent.pointer({keys: '[TouchA>]', target: key()});
+    expect(key().dataset.svarHold).toBe('charging');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      act(() => {
+        if (event === 'visibilitychange') {
+          visibility.mockReturnValue('hidden');
+          document.dispatchEvent(new Event(event));
+          visibility.mockReturnValue('visible');
+          document.dispatchEvent(new Event(event));
+        } else {
+          window.dispatchEvent(new Event(event));
+          window.dispatchEvent(new Event('pageshow'));
+        }
+      });
+      await wait(HOLD_MS + 50);
+      expect(onHold).not.toHaveBeenCalled();
+      expect(onPress).not.toHaveBeenCalled();
+      expect(key().dataset.svarHold).toBe('ready');
+      await userEvent.pointer({keys: '[TouchB]', target: key()});
+      expect(onPress).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it('charged keeps the key filled while what the hold started is starting', () => {
     render(bar({onPress: () => undefined, onHold: () => undefined, charged: true, current: false}));
     expect(key().dataset.svarHold).toBe('charging');

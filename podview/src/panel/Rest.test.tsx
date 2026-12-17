@@ -79,8 +79,8 @@ const restLayer = () => {
 };
 // A finger's event, stamped with the fake clock's time (the velocity is read from event.timeStamp).
 type Kind = 'pointerDown' | 'pointerMove' | 'pointerUp';
-function finger(kind: Kind, target: Element, x: number, y: number) {
-  const event = createEvent[kind](target, {pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x,
+function finger(kind: Kind, target: Element, x: number, y: number, pointerId = 1) {
+  const event = createEvent[kind](target, {pointerId, pointerType: 'touch', isPrimary: true, clientX: x,
     clientY: y});
   Object.defineProperty(event, 'timeStamp', {value: Date.now()});
   act(() => {
@@ -279,6 +279,97 @@ describe('Ro on the panel', () => {
       expect(useRest.getState().active).toBe(true);
       expect(targets()).toHaveLength(1);
     });
+
+  it.each(['visibilitychange', 'pagehide', 'blur', 'lostpointercapture'])(
+    'discards an unfinished lift on %s, including a delayed release, and accepts the next swipe', async kind => {
+      mount();
+      await flush();
+      openRest();
+      const layer = restLayer();
+      finger('pointerDown', layer, 400, 600, 7);
+      finger('pointerMove', layer, 400, 570, 7);
+      finger('pointerMove', layer, 400, 220, 7);
+      expect(restLift.get()).toBeGreaterThan(0.25);
+      if (kind === 'visibilitychange') {
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        fireEvent(document, new Event(kind));
+        visibility.mockReturnValue('visible');
+        fireEvent(document, new Event(kind));
+        visibility.mockRestore();
+      } else if (kind === 'lostpointercapture') {
+        fireEvent.lostPointerCapture(layer, {pointerId: 7, pointerType: 'touch'});
+      } else fireEvent(window, new Event(kind));
+      expect(restLift.get()).toBe(0);
+      finger('pointerUp', layer, 400, 220, 7);
+      expect(useRest.getState().active).toBe(true);
+      swipe([600, 600], [600, 300], {pause: true});
+      expect(useRest.getState().active).toBe(false);
+      expect(screen.getByRole('main').closest('[inert]')).toBeNull();
+    });
+
+  it('releases a horizontal drag on app switch without paging and resumes the carousel timer', async () => {
+    mount();
+    await flush();
+    openRest();
+    await settle();
+    const layer = restLayer();
+    const shown = () => document.querySelector('[data-photo]')?.getAttribute('data-photo');
+    const first = shown();
+    expect(first).toBeTruthy();
+    finger('pointerDown', layer, 800, 400, 7);
+    finger('pointerMove', layer, 770, 400, 7);
+    finger('pointerMove', layer, 250, 400, 7);
+    fireEvent(window, new Event('blur'));
+    finger('pointerUp', layer, 250, 400, 7);
+    await settle();
+    expect(shown()).toBe(first);
+    advance(CAROUSEL_MS + 100);
+    await settle();
+    expect(shown()).not.toBe(first);
+    swipe([600, 600], [600, 300], {pause: true});
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it('recovers on a new primary touch even if WebKit sent no lifecycle or release event', async () => {
+    mount();
+    await flush();
+    openRest();
+    finger('pointerDown', restLayer(), 600, 400, 7);
+    swipe([600, 600], [600, 300], {pause: true});
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it('keeps the original lift when a second finger lands or a child hands capture to Ro', async () => {
+    mount();
+    await flush();
+    openRest();
+    const layer = restLayer();
+    const child = document.getElementById('photo-view');
+    if (!child) throw new Error('No photo layer');
+    finger('pointerDown', child, 400, 600);
+    finger('pointerMove', child, 400, 570);
+    finger('pointerMove', layer, 400, 220);
+    fireEvent.lostPointerCapture(child, {pointerId: 1, pointerType: 'touch'});
+    fireEvent.pointerDown(layer, {pointerId: 2, pointerType: 'touch', isPrimary: false});
+    fireEvent.lostPointerCapture(layer, {pointerId: 2, pointerType: 'touch'});
+    expect(restLift.get()).toBeGreaterThan(0.25);
+    finger('pointerUp', layer, 400, 220);
+    expect(useRest.getState().active).toBe(false);
+  });
+
+  it('a lost night touch is not a tap when the finger lifts after resume', async () => {
+    vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+    mount();
+    await flush();
+    openRest();
+    const layer = restLayer();
+    finger('pointerDown', layer, 600, 400, 7);
+    fireEvent(window, new Event('pageshow'));
+    finger('pointerUp', layer, 600, 400, 7);
+    expect(restLayer().dataset.rest).toBe('night');
+    tap(600, 400);
+    expect(restLayer().dataset.rest).toBe('day');
+  });
 
   it.each([[1024, 1.15], [1080, 0.68], [700, 0.8]])(
     'on a %i px frame Hjem lands before the lifted layer is removed, even if the stage is scaled by %f',

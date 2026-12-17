@@ -6,7 +6,7 @@
 const STALL_MS = 5000;
 
 interface Beat {
-  type: 'beat';
+  type: 'beat' | 'visibility';
   token: string;
   crumb: Record<string, unknown> & {visible?: boolean; frameWaitMs?: number};
 }
@@ -29,11 +29,17 @@ function send(body: Record<string, unknown>) {
 const frozen = (beat: Beat['crumb']) => beat.visible !== false && (beat.frameWaitMs ?? 0) >= STALL_MS;
 
 self.onmessage = (event: MessageEvent<Partial<Beat> | null>) => {
-  if (event.data?.type !== 'beat') return;
+  if (event.data?.type !== 'beat' && event.data?.type !== 'visibility') return;
   const now = Date.now();
   const next = event.data.crumb ?? {};
   if (event.data.token) token = event.data.token;
   last = now;
+  // A visibility boundary restarts the clock. Neither hiding nor returning proves the screen recovered.
+  if (next.visible === false || event.data.type === 'visibility') {
+    stalledSince = 0;
+    crumb = next;
+    return;
+  }
   if (frozen(next)) {
     // The script beats but nothing is drawn: reported once, as a stall, with the beat that says so.
     crumb = next;

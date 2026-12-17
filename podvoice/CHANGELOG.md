@@ -1,5 +1,6 @@
 ## 2.1.137
 
+- Ved retur til PodView frigives afbrudte tryk og overgange. Ufuldstændige opskriftslinks stopper ikke andre importer.
 - Samme kø fra cover, miniafspiller og Find musik. PodView samler fejlkoder og svartider lokalt på Green i op til 14 dage. Integration 0.1.121.
 
 ## 2.1.136

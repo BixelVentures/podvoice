@@ -2,6 +2,7 @@
 // to a Web Worker (stall-worker.ts): the screen, Ro, the last tap and how long ago, the DOM's size, the HA link. A main
 // thread that stops for 5 s is reported to HA by the worker; a page that was killed (no clean exit) reports its last
 // breadcrumb on the next load. HA logs each report and shows the last on »PodView væg online« (panel_stall.py).
+import {recordFault} from '../lib/diagnostics/faults';
 import type {HaTransport} from '../lib/ha/transport';
 import {transport as appTransport} from '../lib/ha/transport';
 
@@ -76,11 +77,13 @@ export function installStallRecorder({
   win,
   crumb,
   source = appTransport,
+  onFrameWait,
   storage,
 }: {
   win: Window;
   crumb: () => Crumb;
   source?: HaTransport;
+  onFrameWait?: (ms: number) => void;
   storage: Storage | null;
 }): () => void {
   const started = win.performance.now();
@@ -124,12 +127,21 @@ export function installStallRecorder({
     if (frame) win.cancelAnimationFrame(frame.id);
     frame = null;
   };
+  // A first frame is evidence that WebKit scheduled a paint, not proof of touch or HA connectivity.
+  let left = false;
+  let resumedAt: number | null = null;
   const askFrame = () => {
     if (frame || typeof win.requestAnimationFrame !== 'function') return;
     const pending = {at: win.performance.now(), id: 0};
     frame = pending;
     pending.id = win.requestAnimationFrame(() => {
-      if (frame === pending) frame = null;
+      if (frame !== pending) return;
+      frame = null;
+      if (resumedAt !== null && win.document.visibilityState === 'visible') {
+        const elapsed = win.performance.now() - resumedAt;
+        resumedAt = null;
+        recordFault('resume_frame', elapsed >= 500 ? 'slow' : 'ok', elapsed);
+      }
     });
   };
   // Counted every 30 s at most: the strings it reads are the page's largest.
@@ -152,29 +164,16 @@ export function installStallRecorder({
       return -1;
     }
   };
-  const breadcrumb = () => {
+  const snapshot = (visible: boolean) => {
     const now = win.performance.now();
-    const doc = win.document;
-    const memory = (win.performance as {memory?: {usedJSHeapSize?: number}}).memory;
-    // What holds memory on the wall (2 Dec, a WebView killed on Ro): canvases and their pixels, pictures with a
-    // source, running animations (each a layer), and what the page keeps in localStorage.
-    const canvases = Array.from(doc.getElementsByTagName('canvas'));
     return {
       ...crumb(),
       tap,
       tapAgoS: tapAt ? Math.round((now - tapAt) / 1000) : -1,
-      dom: doc.getElementsByTagName('*').length,
-      imgs: doc.querySelectorAll('img').length,
-      imgSrc: doc.querySelectorAll('img[src]').length,
-      canvases: canvases.length,
-      canvasKpx: Math.round(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0) / 1000),
-      anims: typeof doc.getAnimations === 'function' ? doc.getAnimations().length : -1,
-      storageKb: storageKb(),
       frameWaitMs: frame ? Math.round(now - frame.at) : 0,
       connected: source.connected(),
       uptimeS: Math.round((now - started) / 1000),
-      visible: doc.visibilityState === 'visible',
-      ...(memory?.usedJSHeapSize ? {heapMb: Math.round(memory.usedJSHeapSize / 1e6)} : {}),
+      visible,
       longTaskMs,
       taps,
       hostTaps,
@@ -183,6 +182,24 @@ export function installStallRecorder({
       topNav,
       nested,
       rebuilds,
+    };
+  };
+  const breadcrumb = () => {
+    const doc = win.document;
+    const memory = (win.performance as {memory?: {usedJSHeapSize?: number}}).memory;
+    // What holds memory on the wall (2 Dec, a WebView killed on Ro): canvases and their pixels, pictures with a
+    // source, running animations (each a layer), and what the page keeps in localStorage.
+    const canvases = Array.from(doc.getElementsByTagName('canvas'));
+    return {
+      ...snapshot(doc.visibilityState === 'visible'),
+      dom: doc.getElementsByTagName('*').length,
+      imgs: doc.querySelectorAll('img').length,
+      imgSrc: doc.querySelectorAll('img[src]').length,
+      canvases: canvases.length,
+      canvasKpx: Math.round(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0) / 1000),
+      anims: typeof doc.getAnimations === 'function' ? doc.getAnimations().length : -1,
+      storageKb: storageKb(),
+      ...(memory?.usedJSHeapSize ? {heapMb: Math.round(memory.usedJSHeapSize / 1e6)} : {}),
     };
   };
   const report = (body: Record<string, unknown>) => {
@@ -240,9 +257,18 @@ export function installStallRecorder({
   } catch {
     worker = null;
   }
+  let pageHidden = false;
   let lastAlive = 0;
+  const save = (current: ReturnType<typeof snapshot>) => {
+    try {
+      storage?.setItem(ALIVE_KEY, JSON.stringify({at: Date.now(), crumb: current}));
+    } catch {
+      // Without storage a killed page is not reported; stalls still are.
+    }
+  };
   const renew = renewer(source);
   const beat = win.setInterval(() => {
+    if (pageHidden) return;
     renew();
     if (win.document.visibilityState !== 'visible') cancelFrame();
     const current = breadcrumb();
@@ -251,12 +277,9 @@ export function installStallRecorder({
     longTaskMs = 0;
     if (Date.now() - lastAlive >= ALIVE_MS) {
       lastAlive = Date.now();
-      try {
-        storage?.setItem(ALIVE_KEY, JSON.stringify({at: lastAlive, crumb: current}));
-      } catch {
-        // Without storage a killed page is not reported; stalls still are.
-      }
+      save(current);
     }
+    if (current.visible) onFrameWait?.(current.frameWaitMs);
   }, BEAT_MS);
   // A clean exit (a reload, HA navigating away, the app closing the page) is not a death.
   const clean = () => {
@@ -267,24 +290,44 @@ export function installStallRecorder({
       // Nothing to clear.
     }
   };
-  const shown = () => {
+  // Arm the worker before the first foreground resync can block JS. No DOM census or storage scan on wake.
+  const visibility = (visible: boolean) => {
     cancelFrame();
-    if (win.document.visibilityState === 'visible') shownAt = win.performance.now();
-    else worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: breadcrumb()});
+    if (visible) {
+      shownAt = win.performance.now();
+      if (left) resumedAt = shownAt;
+    } else resumedAt = null;
+    left = !visible;
+    const current = snapshot(visible);
+    worker?.postMessage({type: 'visibility', token: tokenOf(source), crumb: current});
+    if (!pageHidden) save(current);
+    if (visible) askFrame();
+    onFrameWait?.(0);
   };
-  win.addEventListener('pagehide', clean);
-  win.document.addEventListener('visibilitychange', shown);
-  win.addEventListener('pageshow', shown);
+  const shown = () => {
+    const visible = win.document.visibilityState === 'visible';
+    if (visible) pageHidden = false;
+    visibility(visible);
+  };
+  const hide = () => {
+    pageHidden = true;
+    visibility(false);
+    clean();
+  };
+  win.addEventListener('pagehide', hide, true);
+  win.document.addEventListener('visibilitychange', shown, true);
+  win.addEventListener('pageshow', shown, true);
   return () => {
     win.clearInterval(beat);
     if (diedTimer !== undefined) win.clearTimeout(diedTimer);
     win.removeEventListener('pointerdown', onTap, {capture: true});
     host?.removeEventListener('pointerdown', countHostTap, {capture: true});
-    win.document.removeEventListener('visibilitychange', shown);
-    win.removeEventListener('pageshow', shown);
-    win.removeEventListener('pagehide', clean);
+    win.document.removeEventListener('visibilitychange', shown, true);
+    win.removeEventListener('pageshow', shown, true);
+    win.removeEventListener('pagehide', hide, true);
     observer?.disconnect();
     worker?.terminate();
     clean();
+    onFrameWait?.(0);
   };
 }

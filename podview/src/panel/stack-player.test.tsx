@@ -67,3 +67,42 @@ it.each([false, true])('starts Find musik without waiting for cover decode or pa
   expect(view.getByRole('button', {name: 'Musik'}).style.opacity).toBe('');
   expect(view.container.querySelector('[data-screen="find"]')?.hasAttribute('inert')).toBe(true);
 });
+
+it('resumes a cold push even if WebKit drops its queued first-paint frames while away', async () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const view = render(<Stack />);
+  const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+  try {
+    act(() => { useNav.getState().push('tasks'); });
+    await act(async () => { await Promise.resolve(); });
+    expect(frames).toHaveBeenCalled();
+  } finally {
+    frames.mockRestore();
+  }
+  const current = view.container.querySelector<HTMLElement>('[data-screen="tasks"]');
+  expect(current?.style.pointerEvents).toBe('none');
+  expect(view.container.querySelector('[data-screen="home"]')?.hasAttribute('inert')).toBe(true);
+  fireEvent(window, new Event('pageshow'));
+  await waitFor(() => { expect(current?.style.pointerEvents).toBe('auto'); });
+  expect(current?.style.opacity).toBe('1');
+  expect(useNav.getState().stack.at(-1)?.screen).toBe('tasks');
+});
+
+it('settles an interrupted widget grow and removes its clone without waiting for a stopped spring', async () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const view = render(<Stack />);
+  const stop = vi.fn();
+  const stalled = {stop, finished: new Promise<void>(() => undefined)} as unknown as ReturnType<typeof animate>;
+  vi.mocked(animate).mockReturnValueOnce(stalled).mockReturnValueOnce(stalled);
+  fireEvent.pointerDown(view.getByRole('button', {name: 'Musik'}));
+  act(() => { useNav.getState().push('find'); });
+  await Promise.resolve();
+  expect(view.container.querySelector('[data-morph="surface"]')).toBeTruthy();
+  fireEvent(document, new Event('visibilitychange'));
+  expect(view.container.querySelector('[data-morph]')).toBeNull();
+  expect(stop).toHaveBeenCalledTimes(2);
+  const current = view.container.querySelector<HTMLElement>('[data-screen="find"]');
+  await waitFor(() => { expect(current?.style.pointerEvents).toBe('auto'); });
+  act(() => { useNav.getState().back(); });
+  await waitFor(() => { expect(view.getByRole('button', {name: 'Musik'}).style.opacity).toBe(''); });
+});
