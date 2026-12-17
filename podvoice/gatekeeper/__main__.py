@@ -390,6 +390,7 @@ def _make_talk_session(
             return cards.wall_answer(wall_room, wall_owner, ref)
 
         link.resolve_answer = resolve_answer
+        link.wall_current = lambda: sessions.get(wall_room) is wall_owner
     # RELATIVE url: the browser resolves it against the panel page, so it works
     # through HA Ingress (direct :8098 stays closed); the token still gates it.
     url = f"reply/{TALK_ROOM}.flac" + (f"?t={reply_token}" if reply_token else "")

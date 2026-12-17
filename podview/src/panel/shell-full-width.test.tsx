@@ -6,6 +6,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {resetNav, useNav} from './nav';
 import {Shell} from './Shell';
+import {resetWallTalk, useWallTalk} from './wall-talk';
 
 it('hands off to exactly one mini player only while the room player is hidden', async () => {
   resetNav();
@@ -40,4 +41,30 @@ it('hands off to exactly one mini player only while the room player is hidden', 
   }
   act(() => { nav.home(); });
   expect(count()).toBe(0);
+});
+
+it('keeps a board opened by voice usable with Stop in the topbar and returns to the panel on back', async () => {
+  resetNav();
+  const fake = createFakeHass();
+  transport.setPanel(FAKE_PANEL);
+  transport.setHass(fake.hass);
+  transport.resync();
+  const {container, unmount} = render(<Providers><Shell /></Providers>);
+  try {
+    act(() => {
+      useWallTalk.setState({phase: 'followup', board: true});
+      useNav.getState().push('tasks');
+    });
+    await waitFor(() => { expect(container.querySelector('#tasks-view')).toBeTruthy(); });
+    expect(container.querySelector('#tasks-view')?.closest('[inert]')).toBeNull();
+    expect(container.querySelector('#open-talk')?.textContent).toContain('Stop');
+    expect(container.querySelectorAll('#mini-player')).toHaveLength(1);
+    act(() => { useNav.getState().back(); });
+    expect(useWallTalk.getState().phase).toBe('followup');
+    expect(container.querySelector('#panel-mini-player')).toBeTruthy();
+    expect(container.querySelector('#open-talk')).toBeNull();
+  } finally {
+    unmount();
+    resetWallTalk();
+  }
 });

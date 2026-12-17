@@ -56,6 +56,7 @@ PANEL_TYPES = frozenset(
         "ping",
         "playback_stopped",
         "mic_config",
+        "navigate_result",
         # The Live WebRTC handshake and its reports (the Talk tab's; gatekeeper/talk.py run_talk).
         "live_offer",
         "live_started",
@@ -174,11 +175,15 @@ async def _addon_to_panel(talk: _Talk) -> int:
             if len(message.data) > MAX_ADDON_FRAME:
                 continue
             text = message.data
-            if '"play"' in text:
+            if '"play"' in text or '"hello"' in text:
                 with contextlib.suppress(ValueError):
                     data = json.loads(text)
                     if isinstance(data, dict) and data.get("type") == "play":
                         data["url"] = talk.announce(data.get("url"))
+                        text = json.dumps(data)
+                    elif isinstance(data, dict) and data.get("type") == "hello":
+                        # Only this relay can guarantee that navigation acknowledgements pass back.
+                        data["wall_navigation"] = True
                         text = json.dumps(data)
             await talk.panel.send_str(text)
         elif message.type == WSMsgType.BINARY:

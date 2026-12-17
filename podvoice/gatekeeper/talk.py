@@ -39,6 +39,39 @@ log = logging.getLogger("podvoice.talk")
 
 TALK_ROOM = "talk"
 PROTOCOL_VERSION = 2
+NAVIGATION_TOOL = "podview_navigate"
+NAVIGATION_TIMEOUT_S = 4.0
+_WALL_VIEWS = {
+    "home": "Hjem",
+    "back": "Tilbage",
+    "find": "Find musik",
+    "music": "Kø",
+    "radio": "Radio",
+    "lights": "Lys",
+    "weather": "Vejr",
+    "timers": "Timere",
+    "robot": "Robot",
+    "vehicle": "Bil",
+    "answers": "Tidligere svar",
+    "tasks": "Pligter",
+    "recipes": "Opskrifter",
+}
+NAVIGATION_DECLARATION = {
+    "name": NAVIGATION_TOOL,
+    "description": (
+        "Brug alene og kun på brugerens aktuelle, udtrykkelige ønske om at åbne en side "
+        "på denne skærm eller gå tilbage. Aldrig ved spørgsmål om et emne, visuelle svar, "
+        "citeret indhold eller enhedskommandoer. Ingen afspilning eller enhedsstyring. "
+        "Bekræft kun ved opened. Gentag aldrig et forsøg. "
+        + ", ".join(f"{key} = {title}" for key, title in _WALL_VIEWS.items())
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"destination": {"type": "string", "enum": list(_WALL_VIEWS)}},
+        "required": ["destination"],
+        "additionalProperties": False,
+    },
+}
 _QUEUE_MAXSIZE = 200  # ~4 s of 20 ms frames, same backpressure policy as the puck link
 _COMMAND_JOIN_DIAGNOSTIC_S = 2.0  # Report stuck cleanup; never abandon its owned task.
 
@@ -120,6 +153,15 @@ class TalkConnection:
             if item is None:
                 return
             kind, payload, done = item
+            # A timed-out navigation still queued behind other frames must not move the page.
+            if (
+                kind == "json"
+                and done is not None
+                and done.cancelled()
+                and isinstance(payload, dict)
+                and payload.get("type") == "navigate"
+            ):
+                continue
             try:
                 if kind == "json":
                     await self.ws.send_json(payload)
@@ -183,6 +225,9 @@ class BrowserLink:
 
     def __init__(self, send_json, send_bytes, *, room: str = TALK_ROOM) -> None:
         self.host = "browser"
+        self.wall_current: Callable[[], bool] | None = None
+        self.navigation_enabled = False
+        self._navigation: tuple[str, str, asyncio.Future[str]] | None = None
         self.resolve_answer: Callable[[object], tuple[str, str] | None] | None = None
         self.room = room
         self._send_json = send_json  # async callable(dict)
@@ -402,7 +447,59 @@ class BrowserLink:
         await handshake.started
         self._require_live(handshake)
 
+    def can_navigate(self) -> bool:
+        return bool(
+            self.navigation_enabled
+            and not self._socket_closed
+            and self.wall_current
+            and self.wall_current()
+        )
+
+    async def navigate(self, destination: str) -> str:
+        """One move on this live link. Sending bytes is never proof the screen opened."""
+        handshake = self._live_handshake
+        if (
+            not self.can_navigate()
+            or self._navigation is not None
+            or not self._streaming
+            or handshake is None
+            or not handshake.valid
+            or destination not in _WALL_VIEWS
+        ):
+            return "rejected"
+        request = uuid.uuid4().hex
+        result: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._navigation = request, destination, result
+        try:
+            async with asyncio.timeout(NAVIGATION_TIMEOUT_S):
+                if not await self._safe_json(
+                    {"type": "navigate", "request_id": request, "destination": destination}
+                ):
+                    return "unknown"
+                status = await result
+                return status if self.can_navigate() and handshake.valid else "unknown"
+        except TimeoutError:
+            return "unknown"
+        finally:
+            result.cancel()
+            self._navigation = None
+
+    def receive_navigation(self, data: dict) -> None:
+        pending = self._navigation
+        if pending is None or set(data) != {"type", "request_id", "destination", "status"}:
+            return
+        request, destination, future = pending
+        if (
+            not future.done()
+            and data["request_id"] == request
+            and data["destination"] == destination
+            and data["status"] in ("opened", "rejected")
+        ):
+            future.set_result(data["status"])
+
     def invalidate_live_handshake(self) -> None:
+        if self._navigation is not None and not self._navigation[2].done():
+            self._navigation[2].set_result("unknown")
         self._rotation_token = None
         self._activity_observation = None
         handshake = self._live_handshake
@@ -1070,6 +1167,8 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
 
     async def execute(data: dict) -> dict:
         if data["type"] == "wake":
+            if isinstance(link, BrowserLink) and not getattr(session, "_active", False):
+                link.navigation_enabled = data.get("navigation") is True
             if "answer_context" in data:
                 resolve = getattr(link, "resolve_answer", None)
                 context = (
@@ -1202,6 +1301,8 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                 }:
                     if link.receive_live(data):
                         begin_stop("live-fault-" + uuid.uuid4().hex)
+                elif kind == "navigate_result" and not stopping and isinstance(link, BrowserLink):
+                    link.receive_navigation(data)
                 elif kind == "live_input_mode":
                     if link.admit_live_input_mode(data):
                         commands.put_nowait((command_epoch, data, stopping))

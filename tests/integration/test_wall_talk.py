@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import WSMsgType
@@ -283,6 +284,7 @@ async def test_the_wall_long_press_holds_a_live_conversation_over_webrtc(browser
         assert kinds.index("live_offer_request") < kinds.index("live_answer")
         assert "live_ready" in kinds  # the wall's microphone is let in only now
         assert session._active and session._live_webrtc and link._streaming
+        assert "podview_navigate" not in session.brain._validators
         assert session.sm.state is State.LISTENING
         assert "live-firmware-unavailable" not in caplog.text
         # The room's music ducks as for its Voice PE.
@@ -419,9 +421,10 @@ async def test_the_talk_tab_keeps_its_live_conversation_open_until_stopped(brows
     )
     task = asyncio.create_task(run_talk(browser, session, link))
     try:
-        browser.send("wake", command_id="tab-1")
+        browser.send("wake", command_id="tab-1", navigation=True)
         await until(lambda: browser.result("tab-1") is not None)
         assert session._active and session._live_webrtc
+        assert "podview_navigate" not in session.brain._validators
         await asyncio.sleep(session.voice_window_knobs.question_window_s * 2)
         assert session._active
         browser.send("stop", command_id="stop")
@@ -494,5 +497,134 @@ async def test_wall_can_only_ground_a_fresh_wake_in_an_existing_same_room_card(b
         browser.send("wake", command_id="another", answer_context=ref)
         await until(lambda: browser.result("another") is not None)
         assert browser.result("another")["code"] == "answer_context_unavailable"
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+@pytest.mark.parametrize("status", ["opened", "rejected", "timeout"])
+async def test_wall_navigation_needs_matching_visible_ack_and_never_uses_ha(
+    browser, monkeypatch, status
+):
+    from test_talk_webrtc import finish
+    from test_thin_live import emit, until
+    from unit.test_openai_live import call, created, terminal
+
+    from gatekeeper import talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    task = asyncio.create_task(talk.run_talk(browser, session, link))
+    try:
+        session.tools.dispatch = AsyncMock()
+        browser.send("wake", command_id="wall", navigation=True)
+        await until(lambda: browser.result("wall") is not None)
+        assert "podview_navigate" in session.brain._validators
+        if status == "timeout":
+            monkeypatch.setattr(talk, "NAVIGATION_TIMEOUT_S", 0.05)
+        await emit(
+            browser.sdk,
+            {
+                "type": "session.input_transcript.delta",
+                "delta": "Åbn vejret",
+                "start_ms": 1,
+                "end_ms": 200,
+            },
+            created(),
+            call(name="podview_navigate", arguments='{"destination":"weather"}'),
+            terminal(),
+        )
+
+        def moves():
+            return [event for event in browser.outgoing if event["type"] == "navigate"]
+
+        await until(lambda: bool(moves()))
+        [move] = moves()
+        assert move["destination"] == "weather"
+        request = move["request_id"]
+        assert len(request) == 32 and int(request, 16) >= 0
+        browser.send("navigate_result", request_id="other", destination="weather", status="opened")
+        browser.send("navigate_result", request_id=request, destination="home", status="opened")
+        browser.send(
+            "navigate_result", request_id=request, destination="weather", status="accepted"
+        )
+        await asyncio.sleep(0)
+        assert browser.sdk.response.item.create.await_count == 0
+        if status != "timeout":
+            browser.send(
+                "navigate_result", request_id=request, destination="weather", status=status
+            )
+        await until(lambda: browser.sdk.response.item.create.await_count == 1)
+        result = str(browser.sdk.response.item.create.await_args.kwargs["item"]["output"])
+        assert (
+            "opened"
+            if status == "opened"
+            else "navigation_rejected"
+            if status == "rejected"
+            else "navigation_unknown"
+        ) in result
+        browser.send("navigate_result", request_id=request, destination="weather", status="opened")
+        await asyncio.sleep(0)
+        assert moves() == [move] and browser.sdk.response.item.create.await_count == 1
+        # A provider continuation after a lost receipt may not repeat the operation.
+        await emit(
+            browser.sdk,
+            created("r2"),
+            call(call_id="c2", name="podview_navigate", arguments='{"destination":"weather"}'),
+            terminal("r2"),
+        )
+        await until(lambda: browser.sdk.response.item.create.await_count == 2)
+        assert moves() == [move]
+        assert "navigation_rejected" in str(
+            browser.sdk.response.item.create.await_args.kwargs["item"]["output"]
+        )
+        session.tools.dispatch.assert_not_awaited()
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+@pytest.mark.parametrize("reason", ["saved", "owner_changed", "stale"])
+async def test_wall_navigation_never_replays_previous_input_or_targets_a_replaced_wall(
+    browser, reason
+):
+    from test_talk_webrtc import finish
+    from test_thin_live import emit, until
+    from unit.test_openai_live import call, created, terminal
+
+    from gatekeeper.talk import run_talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        extra = {}
+        if reason == "saved":
+            link.resolve_answer = lambda ref: ("previous", "Gå tilbage")
+            extra = {"answer_context": {"receiptId": "c" * 32}}
+        browser.send("wake", command_id="wall", navigation=True, **extra)
+        await until(lambda: browser.result("wall") is not None)
+        assert "podview_navigate" in session.brain._validators
+        if reason == "owner_changed":
+            link.wall_current = lambda: False
+        await emit(browser.sdk, created())
+        await until(lambda: "r1" in session._live_backend_revisions)
+        if reason == "stale":
+            await emit(
+                browser.sdk,
+                {
+                    "type": "session.input_transcript.delta",
+                    "delta": "Nej, vent",
+                    "start_ms": 1,
+                    "end_ms": 900,
+                },
+            )
+            await until(lambda: session._live_input_revision > 0)
+        await emit(
+            browser.sdk,
+            call(name="podview_navigate", arguments='{"destination":"back"}'),
+            terminal(),
+        )
+        await until(lambda: browser.sdk.response.item.create.await_count == 1)
+        assert not any(event["type"] == "navigate" for event in browser.outgoing)
+        assert session._live_review is None
     finally:
         await finish(browser, task)

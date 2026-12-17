@@ -18,7 +18,7 @@
 // (integration, build and bundle) for diagnostics.
 import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactNode} from 'react';
 import {useEntities, useLink, usePanelConfig, transport} from '../lib/ha/transport';
 import {albumError, albumLine, refreshLine, usePhotoAlbum, useRefreshPhotos} from '../lib/ha/photos';
@@ -31,6 +31,7 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
 import {useScreenSettings} from './screen-settings';
+import {getWebKioskSnapshot, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
 export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
 export const KIOSK_OFF_NOTE = 'Slå kiosktilstand til i Home Assistant-appen på væggen for at styre lysstyrken herfra.';
@@ -202,6 +203,7 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
   const diagnostics = useDiagnostics();
   const controllable = !!device?.notify && kiosk?.state === 'on';
   const [about, setAbout] = useState(false);
+  const webKiosk = useSyncExternalStore(subscribeWebKiosk, getWebKioskSnapshot);
   const wifi = wifiOf(ssid ?? null);
   const name = device ? [device.model, device.name].filter((part, index, all) => part && all.indexOf(part) === index)
     .join(' · ') : '';
@@ -210,6 +212,15 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
       <Group>
         {/* Lysstyrke by day is the iPad's own (owner, 6 Dec 2026); only Natskærm sets and holds a level. */}
         <NightRow night={night} onOpen={onNight} returned={returned} />
+        {webKiosk.available ? (
+          <ListRow tone="line" className={cx(ROW, 'justify-between')}>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className={TITLE}>PodView i fuld skærm</span>
+              <span className={DETAIL}>Skjul sidemenuen på denne skærm</span>
+            </span>
+            <SwitchKey aria-label="PodView i fuld skærm" isSelected={webKiosk.enabled} onChange={setWebKiosk} />
+          </ListRow>
+        ) : null}
       </Group>
       {night.failed ? <p className={cx(DETAIL, 'm-0 -mt-pv-s2 px-pv-s3')} role="status">{UNSAVED_TEXT}</p> : null}
       <Group>

@@ -28,6 +28,7 @@ import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
 import {useRest} from './Rest';
 import {installHostLock} from './host-lock';
+import {installWebKiosk} from './web-kiosk';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
@@ -258,6 +259,7 @@ export class PodViewPanel extends HTMLElement {
       // The long-press conversation: a hidden page or a panel going away closes the microphone at once.
       installWallTalkGuard(doc),
       installHostLock(win),
+      installWebKiosk(win),
       installLastKnown(),
       installErrorReporting(reporter, win),
       installStallRecorder({

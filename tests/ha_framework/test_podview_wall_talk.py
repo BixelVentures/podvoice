@@ -137,6 +137,19 @@ class WallTalkTests(unittest.IsolatedAsyncioTestCase):
             clip = await socket.receive()
         self.assertEqual((clip.type, clip.data), (WSMsgType.BINARY, b"\x07" * 480))
 
+    async def test_only_the_wall_acknowledgement_passes_back_to_the_engine(self):
+        socket = await self.open_talk()
+        hello = await self.next_json(socket)
+        self.assertIs(hello["wall_navigation"], True)
+        request = {"type": "navigate", "request_id": "a" * 32, "destination": "weather"}
+        await self.engine.sockets[0].send_json(request)
+        self.assertEqual(await self.next_json(socket), request)
+        await socket.send_json(request)  # Only the engine can ask the wall to move.
+        receipt = {**request, "type": "navigate_result", "status": "opened"}
+        await socket.send_json(receipt)
+        await self.until(lambda: bool(self.engine.received))
+        self.assertEqual(self.engine.received, [receipt])
+
     async def test_a_reply_is_fetched_once_through_ha_without_the_add_on_token(self):
         socket = await self.open_talk()
         await self.next_json(socket)
