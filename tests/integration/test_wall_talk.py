@@ -292,6 +292,9 @@ async def test_the_wall_long_press_holds_a_live_conversation_over_webrtc(browser
         assert {call["room"] for call in ducking.engage_calls} == {"kokken"}
         browser.send("stop", command_id="stop")
         await until(lambda: browser.result("stop") is not None)
+        assert browser.result("stop")["status"] == "accepted"
+        assert not session._teardown_incomplete
+        assert session.brain._lease is None
         assert not session._active and link._live_handshake is None
     finally:
         await finish(browser, task)
@@ -626,5 +629,29 @@ async def test_wall_navigation_never_replays_previous_input_or_targets_a_replace
         await until(lambda: browser.sdk.response.item.create.await_count == 1)
         assert not any(event["type"] == "navigate" for event in browser.outgoing)
         assert session._live_review is None
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
+async def test_wall_stop_does_not_confirm_release_after_missing_peer_ack(browser):
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    browser.stop_ack = False
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="wall-1")
+        await until(lambda: browser.result("wall-1") is not None)
+        assert browser.result("wall-1")["status"] == "accepted"
+        browser.send("stop", command_id="close-1")
+        await until(lambda: any(m["type"] == "live_stop" for m in browser.outgoing))
+        assert browser.result("close-1") is None
+        link.live_socket_closed()
+        await until(lambda: browser.result("close-1") is not None)
+        assert browser.result("close-1")["status"] == "rejected"
     finally:
         await finish(browser, task)

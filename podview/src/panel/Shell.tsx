@@ -288,7 +288,7 @@ function PlayerColumn({shown, chad, error, children}: {
         {children}
       </div>
       {chad.inPanel ? (
-        <motion.div className="flex min-h-0 flex-1 flex-col"
+        <motion.div className="flex min-h-0 flex-1 flex-col bg-pv-bg"
           initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
           <WallVoice chad={chad} error={error} />

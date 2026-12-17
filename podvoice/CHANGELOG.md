@@ -1,3 +1,7 @@
+## 2.1.148
+
+- Chad lukker den gamle samtale før hurtig genstart. Panelets hjørner har samme baggrund som skærmen. Integration 0.1.132.
+
 ## 2.1.147
 
 - Slå mikrofonen fra og til i en samtale med Chad på skærmen. Integration 0.1.131.

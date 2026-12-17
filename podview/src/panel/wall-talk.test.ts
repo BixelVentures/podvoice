@@ -4,8 +4,8 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   ACTIVITY_MS, FAILURE, FAILURE_SHOW_MS, holdToTalk, ICE_TIMEOUT_MS, installWallTalkGuard, LIVE_START_TIMEOUT_MS,
-  liveAudioStats, pcmFramer, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, talkPill, toggleWallMicMute, useWallMicLevel, useWallTalk,
-  useWallOutputLevel, wavDataStart,
+  liveAudioStats, pcmFramer, resetWallTalk, START_TIMEOUT_MS, STOP_RECEIPT_MS, stopWallTalk, talkPill, toggleWallMicMute,
+  useWallMicLevel, useWallTalk, useWallOutputLevel, wavDataStart,
 } from './wall-talk';
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
   './wall-talk';
@@ -630,7 +630,8 @@ describe('the wall talk', () => {
   it('a hold while it runs stops it as the puck’s button does', async () => {
     const fake = await listening();
     holdToTalk('kokken', fake.deps);
-    expect(fake.socket().json().at(-1)).toEqual({type: 'stop'});
+    expect(fake.socket().json().at(-1)?.type).toBe('stop');
+    expect(sent(fake, 'stop')[0]?.command_id).toMatch(/^stop-/);
     expect(phase()).toBe('idle');
     expect(fake.track.stop).toHaveBeenCalled();
   });
@@ -658,6 +659,8 @@ describe('the wall talk', () => {
       expect(phase()).toBe('idle');
       expect(fake.track.stop).toHaveBeenCalledTimes(1);
       expect(fake.stopCapture).toHaveBeenCalledTimes(1);
+      expect(fake.socket().closedWith).toBeNull();
+      fake.socket().server({type: 'command_result', command_id: sent(fake, 'stop')[0]?.command_id, status: 'accepted'});
       expect(fake.socket().closedWith).toBe(1000);
       expect(fake.context.close).toHaveBeenCalledTimes(1);
       expect(fake.speaker.pause).toHaveBeenCalled();
@@ -725,6 +728,7 @@ describe('the wall talk', () => {
   it('a hold after an unannounced interruption does not reuse the stale iOS context', async () => {
     const old = await listening();
     stopWallTalk();
+    old.socket().server({type: 'command_result', command_id: sent(old, 'stop')[0]?.command_id, status: 'accepted'});
     old.context.state = 'interrupted';
     const next = await listening();
     expect(old.context.close).toHaveBeenCalledTimes(1);
@@ -827,6 +831,128 @@ async function liveListening(options: Parameters<typeof setup>[0] = {}) {
   fake.socket().server({type: 'state', state: 'LISTENING', connection_id: CONNECTION});
   return fake;
 }
+
+describe('a stopped wall only retains the receipt channel', () => {
+  it('detaches Live at once, confirms its exact retired peer, and releases a prepared start on the Stop receipt', async () => {
+    const old = await liveListening();
+    const socket = old.socket();
+    stopWallTalk();
+    const command = sent(old, 'stop')[0]?.command_id;
+    expect(phase()).toBe('idle');
+    expect(old.track.readyState).toBe('ended');
+    expect(old.peer().closed).toBe(true);
+    expect(old.speaker.srcObject).toBeNull();
+    expect(socket.closedWith).toBeNull();
+    const next = setup();
+    holdToTalk('kokken', next.deps);
+    await settle();
+    expect(next.getUserMedia).toHaveBeenCalledOnce();
+    expect(next.track.enabled).toBe(false);
+    expect(next.sockets).toHaveLength(0);
+    socket.server({type: 'command_result', command_id: 'old', status: 'accepted'});
+    socket.server({type: 'state', state: 'IDLE'});
+    socket.server({type: 'live_stop', ...identity, connection_id: 'other'});
+    socket.server({type: 'live_stop', ...identity, generation: 4});
+    socket.server({type: 'live_ready', ...identity});
+    socket.server({type: 'play', url: '/api/podvoice/wall_talk/reply/abcdefghijklmnopqrstuvwx'});
+    expect(old.fetches).toEqual([]);
+    expect(sent(old, 'live_stopped')).toHaveLength(0);
+    socket.server({type: 'live_stop', ...identity});
+    expect(sent(old, 'live_stopped')).toEqual([{type: 'live_stopped', attempt_id: 'a1', provider_session_id: 's1',
+      generation: 1, rotation_token: null, tracks_stopped: true, peer_closed: true}]);
+    expect(socket.closedWith).toBeNull();
+    expect(next.sockets).toHaveLength(0);
+    socket.server({type: 'command_result', command_id: command, status: 'accepted'});
+    await settle();
+    expect(socket.closedWith).toBe(1000);
+    expect(next.sockets).toHaveLength(1);
+    next.socket().open();
+    next.socket().server({type: 'hello'});
+    expect(sent(next, 'wake')).toHaveLength(1);
+    expect(sent(old, 'stop')).toHaveLength(1);
+    expect(phase()).toBe('starting');
+  });
+
+  it('stops local PCM sources immediately and confirms the same reply over the original socket', async () => {
+    const fake = await listening();
+    const socket = fake.socket();
+    fake.setReply(new Response(streamingWav(960), {headers: {'Content-Type': 'audio/wav'}}));
+    const reply = {playback_id: 'reply', playback_connection: 'conn', playback_generation: 7};
+    socket.server({type: 'play', url: '/api/podvoice/wall_talk/reply/abcdefghijklmnopqrstuvwx', ...reply});
+    await settle();
+    await settle();
+    socket.onmessage?.({data: new ArrayBuffer(16)});
+    const clip = fake.sources.at(-1);
+    stopWallTalk();
+    expect(clip?.stop).toHaveBeenCalledOnce();
+    expect(fake.stopCapture).toHaveBeenCalledOnce();
+    socket.server({type: 'stop_playback', stop_id: 's1', ...reply, playback_generation: 5});
+    expect(sent(fake, 'playback_stopped').at(-1)).toMatchObject({stopped: false, source_detached: false});
+    socket.server({type: 'stop_playback', stop_id: 's2', ...reply});
+    expect(sent(fake, 'playback_stopped').at(-1)).toMatchObject({...reply, stop_id: 's2', stopped: true,
+      source_detached: true});
+    socket.server({type: 'command_result', command_id: sent(fake, 'stop')[0]?.command_id, status: 'accepted'});
+    expect(socket.closedWith).toBe(1000);
+  });
+
+  it.each(['timeout', 'drop', 'error', 'rejected'])('releases the pending stop once on %s without replay', async end => {
+    const old = await listening();
+    stopWallTalk();
+    const next = setup();
+    holdToTalk('kokken', next.deps);
+    await settle();
+    await vi.advanceTimersByTimeAsync(STOP_RECEIPT_MS - 1);
+    expect(next.sockets).toHaveLength(0);
+    if (end === 'timeout') await vi.advanceTimersByTimeAsync(1);
+    if (end === 'drop') old.socket().drop(1006);
+    if (end === 'error') old.socket().onerror?.();
+    if (end === 'rejected') old.socket().server({type: 'command_result',
+      command_id: sent(old, 'stop')[0]?.command_id, status: 'rejected'});
+    await settle();
+    expect(sent(old, 'stop')).toHaveLength(1);
+    expect(old.socket().closedWith).toBe(1000);
+    if (end === 'rejected') {
+      expect(next.sockets).toHaveLength(0);
+      expect(next.track.stop).toHaveBeenCalledOnce();
+      expect(useWallTalk.getState().failure).toBe(FAILURE.refused);
+    } else {
+      expect(next.sockets).toHaveLength(1);
+      next.socket().open();
+      next.socket().server({type: 'hello'});
+      expect(sent(next, 'wake')).toHaveLength(1);
+    }
+  });
+
+  it('does not steal a different wall’s takeover during a rapid restart', async () => {
+    const old = await liveListening();
+    stopWallTalk();
+    const next = setup();
+    holdToTalk('kokken', next.deps);
+    await settle();
+    old.socket().drop(4409);
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+    expect(next.sockets).toHaveLength(0);
+    expect(next.track.stop).toHaveBeenCalledOnce();
+    expect(phase()).toBe('idle');
+  });
+
+  it('never sends a pending wake if the page hides while the previous Stop is being confirmed', async () => {
+    const remove = installWallTalkGuard(document);
+    try {
+      const old = await liveListening();
+      stopWallTalk();
+      const next = setup();
+      holdToTalk('kokken', next.deps);
+      await settle();
+      window.dispatchEvent(new Event('pagehide'));
+      old.socket().server({type: 'command_result', command_id: sent(old, 'stop')[0]?.command_id, status: 'accepted'});
+      await vi.advanceTimersByTimeAsync(STOP_RECEIPT_MS);
+      expect(next.track.stop).toHaveBeenCalledOnce();
+      expect(next.sockets).toHaveLength(0);
+      expect(phase()).toBe('idle');
+    } finally { remove(); }
+  });
+});
 
 describe('muting only the microphone of this wall talk', () => {
   const muted = () => !!useWallTalk.getState().muted;
@@ -1184,7 +1310,8 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(fake.speaker.srcObject).toBeNull();
     expect(fake.peer().closed).toBe(true);
     expect(fake.track.stop).toHaveBeenCalled();
-    expect(fake.socket().json().at(-1)).toEqual({type: 'stop'});
+    expect(fake.socket().json().at(-1)?.type).toBe('stop');
+    expect(sent(fake, 'stop')[0]?.command_id).toMatch(/^stop-/);
   });
 
   it('an element that refuses to play routes the voice through the long press’s AudioContext', async () => {
