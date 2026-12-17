@@ -1,11 +1,14 @@
 import {QueryObserver} from '@tanstack/react-query';
 import {describe, expect, it, vi} from 'vitest';
+import {recordFault} from '../diagnostics/faults';
 import {createQueryClient} from '../query/client';
 import {createFakeHass} from './ha-fixture';
 import {queueKey, trackKey} from './podconnect';
 import {addToQueue, canQueue} from './queue-add';
 import {createHaTransport, haKeys} from './transport';
 import type {Link} from './transport';
+
+vi.mock('../diagnostics/faults', () => ({recordFault: vi.fn()}));
 
 const room = 'media_player.kokkenalrum';
 const uri = 'spotify:track:1234567890123456789012';
@@ -26,6 +29,21 @@ function setup() {
 }
 
 describe('Add a track to a native queue', () => {
+  it('records queue policy and a replaced session separately from insertion failures', async () => {
+    vi.mocked(recordFault).mockClear();
+    const {fake, add} = setup();
+    for (const reason of ['read_only', 'session_changed']) {
+      fake.handle('podvoice.music_queue_add', () => ({response: {ok: false, outcome: 'rejected', reason}}));
+      await add();
+    }
+    fake.handle('podvoice.music_queue_add', () => receipt);
+    await add();
+    expect(vi.mocked(recordFault).mock.calls).toEqual([
+      ['queue_add', 'policy', expect.any(Number)], ['queue_add', 'conflict', expect.any(Number)],
+      ['queue_add', 'ok', expect.any(Number)],
+    ]);
+  });
+
   it('sends just one targeted insert, never play, and refreshes only that queue on confirmation', async () => {
     const {fake, client, key, add} = setup();
     const other = queueKey('media_player.stue', 'song', 0);

@@ -11,14 +11,14 @@ vi.mock('motion/react', async importOriginal => {
   return {...motion, animate: vi.fn(motion.animate), useReducedMotion: vi.fn(() => false)};
 });
 
-const order: ScreenId[] = ['home', 'music', 'tasks', 'recipes', 'recipe', 'answers', 'find'];
+const order: ScreenId[] = ['home', 'tasks', 'recipes', 'recipe', 'answers', 'find'];
 function Stack() {
   const nav = useNav();
   return (
-    <ScreenStack mounted={mountedScreens(nav, order)} wide={id => !['home', 'music', 'find'].includes(id)}
+    <ScreenStack mounted={mountedScreens(nav, order)} wide={id => !['home', 'find'].includes(id)}
       render={id => {
         if (id === 'home') return <button data-widget="" data-opens="find">Musik</button>;
-        if (id === 'music' || id === 'find') return <img alt="" loading="lazy" />;
+        if (id === 'find') return <img alt="" loading="lazy" />;
         return id;
       }} />
   );

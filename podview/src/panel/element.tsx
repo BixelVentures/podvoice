@@ -11,6 +11,9 @@ import {lazy, Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Root} from 'react-dom/client';
 import {Providers} from '../app/Providers';
+import {installFaults, isTestPanel} from '../lib/diagnostics/faults';
+import {installReadDiagnostics} from '../lib/diagnostics/reads';
+import {queryClient} from '../lib/query/client';
 import {installFrameMeter} from '../lib/diagnostics/frame-meter';
 import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
@@ -68,6 +71,7 @@ export class PodViewPanel extends HTMLElement {
   #cleanup: (() => void)[] = [];
   #watchdog: Watchdog | null = null;
   #reporter: Reporter | null = null;
+  #flushFaults: (() => void) | null = null;
   #connected = false;
   // When a finger or key last touched the wall (performance.now()): a stale bundle reloads only when it is idle.
   #touchedAt = 0;
@@ -94,7 +98,10 @@ export class PodViewPanel extends HTMLElement {
   set hass(value: Hass) {
     transport.setHass(value);
     const connected = value.connected !== false;
-    if (connected && !this.#connected) this.#reporter?.flush();
+    if (connected && !this.#connected) {
+      this.#reporter?.flush();
+      this.#flushFaults?.();
+    }
     this.#connected = connected;
   }
 
@@ -162,6 +169,18 @@ export class PodViewPanel extends HTMLElement {
     const win = doc.defaultView ?? window;
     // The stage reads HA's safe-area insets (styles/app.css maps them) whenever they change.
     win.dispatchEvent(new Event('pv-safe-area'));
+    const testPanel = isTestPanel(win);
+    const faults = installFaults({source: transport, win, context: () => {
+      const nav = useNav.getState();
+      const screen = useRest.getState().active ? 'rest' : currentScreen(nav);
+      const queue = screen === 'find' && nav.findPages.at(-1)?.kind === 'queue';
+      return {screen: queue ? 'queue' : screen, bundle: runningBundleId().slice(0, 12)};
+    }});
+    this.#flushFaults = faults.flush;
+    this.#cleanup.push(installReadDiagnostics(queryClient), () => {
+      this.#flushFaults = null;
+      faults.dispose();
+    });
     const reporter = createReporter({context: () => ({bundle: runningBundleId(), room: useNav.getState().routeRoom})});
     this.#reporter = reporter;
     this.#watchdog = createWatchdog({
@@ -229,7 +248,8 @@ export class PodViewPanel extends HTMLElement {
         })(),
         crumb: () => {
           const nav = useNav.getState();
-          return {screen: currentScreen(nav), rest: useRest.getState().active, bundle: runningBundleId().slice(0, 12),
+          return {screen: currentScreen(nav), rest: useRest.getState().active,
+            bundle: testPanel ? '' : runningBundleId().slice(0, 12),
             wishes: Object.keys(commands.store.getState().wishes).length};
         },
       }),
@@ -241,6 +261,7 @@ export class PodViewPanel extends HTMLElement {
           if (state.active !== before.active) beat();
         }),
         onAnswer: answer => {
+          this.#flushFaults?.();
           const nav = useNav.getState();
           reloadForStaleBundle({
             answer,

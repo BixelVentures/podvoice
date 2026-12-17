@@ -12,6 +12,7 @@ import {z} from 'zod';
 import {queryClient as appClient} from '../query/client';
 import {buildCatalog, catalogKey, EMPTY_CATALOG} from './catalog';
 import {readHaError} from './errors';
+import type {HaFailure} from './errors';
 import type {Catalog} from './catalog';
 import type {Hass, HassEntityState, HassPanel} from './hass';
 import {domainOf, readEntity} from './hass';
@@ -259,9 +260,9 @@ export function usePanelConfig(): Record<string, unknown> | null {
 // refused, with HA's reason in short Danish. A call the websocket library never sent is »not sent«. Only a call with no
 // answer (the socket dropped with it in flight, a timeout, a message saying the outcome is not known) is unknown.
 export type FailedOutcome = 'rejected' | 'unknown' | 'not_sent';
-export type CallOutcome = {ok: true; response: unknown} | {ok: false; outcome: FailedOutcome; reason: string};
+export type CallOutcome = {ok: true; response: unknown} | ({ok: false} & HaFailure);
 
-export function readFailure(error: unknown): {outcome: FailedOutcome; reason: string} {
+export function readFailure(error: unknown): HaFailure {
   return readHaError(error);
 }
 
@@ -310,7 +311,7 @@ export async function serviceResponse<T>(
   call: ServiceCall & {returnResponse: true},
   schema: z.ZodType<T>,
   source: HaTransport = transport,
-): Promise<{ok: true; value: T} | {ok: false; outcome: FailedOutcome; reason: string}> {
+): Promise<{ok: true; value: T} | ({ok: false} & HaFailure)> {
   const result = await callService(call, source);
   if (!result.ok) return result;
   const response = (result.response as {response?: unknown} | null)?.response;
@@ -336,7 +337,7 @@ export async function callWs<T>(
   message: Record<string, unknown>,
   schema: z.ZodType<T>,
   source: HaTransport = transport,
-): Promise<{ok: true; value: T} | {ok: false; outcome: FailedOutcome; reason: string}> {
+): Promise<{ok: true; value: T} | ({ok: false} & HaFailure)> {
   const hass = source.current();
   if (!hass || !source.connected()) return {ok: false, outcome: 'not_sent', reason: 'not_connected'};
   try {

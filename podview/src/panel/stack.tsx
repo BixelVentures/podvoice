@@ -335,9 +335,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   useEffect(() => {
     if (!ready) return;
     let first = 0, second = 0;
-    // Decoding the entire queue would force off-screen lazy covers to load on pointerdown.
-    const selector = id === 'music' ? 'img:not([loading=lazy])' : 'img';
-    const images = [...(node.current?.querySelectorAll<HTMLImageElement>(selector) ?? [])].map(image =>
+    const images = [...(node.current?.querySelectorAll<HTMLImageElement>('img') ?? [])].map(image =>
       typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve());
     const decoded = Promise.race([Promise.all(images), new Promise(resolve => setTimeout(resolve, DECODE_MS))]);
     void decoded.then(() => {
@@ -499,14 +497,13 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         layoutScroll
         style={{opacity, y, scale, pointerEvents: pointer}}
       >
-        {/* QueueCard has its own scrollport and bottom fade. A second sticky fade can cross the songs. */}
         {/* Find musik draws its top fade below its own sticky header. */}
-        {id !== 'music' && id !== 'find' ? <ScrollFades at="start" /> : null}
+        {id !== 'find' ? <ScrollFades at="start" /> : null}
         <div aria-hidden="true" className="h-4 shrink-0" />
         <ScreenMotion value={moving}>
           <Shown value={role === 'center' && covering}>{children}</Shown>
         </ScreenMotion>
-        {id !== 'music' ? <ScrollFades at="end" /> : null}
+        <ScrollFades at="end" />
       </motion.div>
     </div>
   );
@@ -564,7 +561,7 @@ export function ScreenStack({mounted, render, wide}: {
   const pair = upperId && lowerId === 'home' ? upperId : null;
   // A full-width screen hands the right side to the room player immediately. Start both layers
   // in that same commit so the old full-width content never waits behind the returning player.
-  const playerFade = upperId === 'music' && lowerId !== null && wide(lowerId);
+  const playerFade = upperId === 'find' && lowerId !== null && wide(lowerId);
   // Deeper in the stack is further down; a screen leaving stays over the one it reveals.
   const zOf = (id: ScreenId) => (screens.includes(id) ? screens.lastIndexOf(id) + 1 : screens.length + 1);
 

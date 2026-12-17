@@ -51,7 +51,7 @@ const mounted = (selector: string) => {
   if (!element) throw new Error(`${selector} is not mounted`);
   return element;
 };
-const musicView = () => mounted('#music-view');
+const musicView = () => mounted('#find-view');
 const called = (service: string) => fake.calls.filter(call => call.service === service);
 
 // »Afspil på« is the room key's sheet: one list of speakers (the room key on the player, docs/PODVIEW-PARITY.md
@@ -419,7 +419,8 @@ describe('Musik on the HA panel', () => {
       // The title shown now (a title on its way out may still fade beside it).
       await user.click([...article.querySelectorAll('span.text-2xl')].at(-1) ?? article);
       await waitFor(() => {
-        expect(useNav.getState().stack.at(-1)?.screen, article.getAttribute('aria-label') ?? '').toBe('music');
+        expect(useNav.getState().stack.at(-1)?.screen, article.getAttribute('aria-label') ?? '').toBe('find');
+        expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
       });
     };
     await openFrom(() => {
@@ -1059,7 +1060,8 @@ describe('the player: one source, its own place, never empty in a hand-over (own
     mount();
     await user.click(within(card()).getByRole('button', {name: /^Vis kø/}));
     await waitFor(() => {
-      expect(useNav.getState().stack.at(-1)?.screen).toBe('music');
+      expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
+      expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
     });
     act(() => {
       useNav.getState().home();
@@ -1070,7 +1072,7 @@ describe('the player: one source, its own place, never empty in a hand-over (own
     await waitFor(() => {
       expect(useNav.getState().stack.at(-1)?.screen).toBe('radio');
     });
-    expect(useNav.getState().stack.map(route => route.screen)).not.toContain('music');
+    expect(useNav.getState().stack.map(route => route.screen)).not.toContain('find');
   });
 
   it('the light behind the player is read from the shown artwork, the station\'s logo too', async () => {
@@ -1228,21 +1230,25 @@ describe('G7: music entries and routes', () => {
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
   });
 
-  it('Afspiller has a »Find musik« key beside the Kø heading, also when nothing plays', async () => {
+  it('the cover opens Kø directly without browsing, even as playback ends', async () => {
     const user = userEvent.setup();
     mount();
     const view = await openMusic(user);
-    await user.click(view.getByRole('button', {name: 'Find musik'}));
-    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'music', 'find']);
+    expect(view.getByRole('radio', {name: 'Kø', checked: true})).toBeTruthy();
+    expect(view.queryByRole('button', {name: 'Find musik'})).toBeNull();
+    expect(called('music_picks')).toHaveLength(0);
     act(() => {
-      useNav.getState().back();
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
     // No session in the room: a quiet »Intet i køen«, not an error (owner, 30 Nov).
     expect(within(musicView()).getByText(QUEUE_NONE_TEXT)).toBeTruthy();
     expect(musicView().querySelector('#queue')?.getAttribute('data-status')).toBe('quiet');
-    expect(within(musicView()).getByRole('button', {name: 'Find musik'})).toBeTruthy();
+    await user.click(view.getByRole('radio', {name: 'Lyt nu'}));
+    expect(view.getByRole('radio', {name: 'Lyt nu', checked: true})).toBeTruthy();
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'find']);
+    act(() => { useNav.getState().back(); });
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
   });
 
   it('Find musik marks the tile that plays once the speaker confirms the start', async () => {
@@ -1439,7 +1445,7 @@ describe('the queue follows the room’s engine', () => {
       useNav.getState().push('music');
     });
     const view = within(musicView());
-    expect(await view.findByRole('button', {name: /Skinny Love/})).toBeTruthy();
+    expect(await view.findByRole('button', {name: /^Afspil 2 · Skinny Love/})).toBeTruthy();
     expect(view.queryByRole('button', {name: /Re: Stacks/})).toBeNull();
     expect(musicView().textContent).not.toMatch(/Nummer i køen/);
   });

@@ -2,6 +2,8 @@
 // only its explicit confirmation counts. Neither a play command nor an optimistic queue row is a fallback.
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {recordFault} from '../diagnostics/faults';
+import {failureCode} from './errors';
 import type {HassEntityState} from './hass';
 import {accountOf, hasTrack, queueKey, sourceOf, trackKey} from './podconnect';
 import {haKeys, serviceResponse} from './transport';
@@ -28,10 +30,17 @@ interface Insert {
   track: string;
 }
 
-async function send({client, source, room, uri, generation, track}: Insert): Promise<QueueOutcome> {
+async function send({client, source, room, uri, generation, track}: Insert, at: number): Promise<QueueOutcome> {
+  const finish = (outcome: QueueOutcome, code: string): QueueOutcome => {
+    recordFault('queue_add', code, Date.now() - at);
+    return outcome;
+  };
   const entity = source.read(room);
-  if (!source.connected() || !canQueue(entity, uri) || track !== trackKey(entity) ||
-    generation !== client.getQueryData<Link>(haKeys.link)?.generation) return 'not_sent';
+  if (!source.connected()) return finish('not_sent', 'not_sent');
+  if (!canQueue(entity, uri)) return finish('not_sent', 'policy');
+  if (track !== trackKey(entity) || generation !== client.getQueryData<Link>(haKeys.link)?.generation) {
+    return finish('not_sent', 'conflict');
+  }
 
   // A missing reply releases the next explicit tap. A late reply can never send another command.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,20 +51,23 @@ async function send({client, source, room, uri, generation, track}: Insert): Pro
     domain: 'podvoice', service: 'music_queue_add', data: {entity_id: room, uri}, returnResponse: true,
   }, receipt, source)]);
   clearTimeout(timer);
-  if (!result) return 'unknown';
-  if (!result.ok) return result.outcome;
+  if (!result) return finish('unknown', 'timeout');
+  if (!result.ok) return finish(result.outcome, failureCode(result));
   const answer = result.value;
   if (!answer.ok) {
-    if (answer.outcome === 'unknown') return 'unknown';
-    if (answer.reason === 'read_only') return 'read_only';
-    return answer.reason === 'no_session' || answer.reason === 'session_changed' ? 'no_session' : 'rejected';
+    if (answer.outcome === 'unknown') return finish('unknown', 'unknown');
+    if (answer.reason === 'read_only') return finish('read_only', 'policy');
+    if (answer.reason === 'no_session' || answer.reason === 'session_changed') {
+      return finish('no_session', 'conflict');
+    }
+    return finish('rejected', answer.reason === 'other_account' ? 'policy' : 'rejected');
   }
 
   // Discard a pre-insert read even on a cold cache. Only mounted queue readers refetch.
   const filter = {queryKey: queueKey(room, track, generation)};
   await client.cancelQueries(filter);
   void client.invalidateQueries(filter);
-  return 'confirmed';
+  return finish('confirmed', 'ok');
 }
 
 // Serialize per speaker, including repeated taps on the same song. Each waiting tap rechecks its original room
@@ -66,7 +78,8 @@ export function addToQueue(insert: Insert): Promise<QueueOutcome> {
   const rooms = tails.get(source) ?? new Map<string, Promise<QueueOutcome>>();
   tails.set(source, rooms);
   const previous = rooms.get(room);
-  const next = previous ? previous.then(() => send(insert)) : send(insert);
+  const at = Date.now();
+  const next = previous ? previous.then(() => send(insert, at)) : send(insert, at);
   rooms.set(room, next);
   return next.finally(() => {
     if (rooms.get(room) === next) rooms.delete(room);

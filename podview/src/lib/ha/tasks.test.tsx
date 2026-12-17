@@ -1,10 +1,13 @@
 import {act, renderHook, waitFor} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
+import {recordFault} from '../diagnostics/faults';
 import {Providers} from '../../app/Providers';
 import {touchClock} from '../hooks/clock';
 import {createFakeHass} from './ha-fixture';
 import {taskDates, useTasks} from './tasks';
 import {transport} from './transport';
+
+vi.mock('../diagnostics/faults', () => ({recordFault: vi.fn()}));
 
 const subscribe = 'podvoice/tasks_subscribe';
 const change = 'podvoice/tasks_change';
@@ -29,6 +32,19 @@ async function setup() {
 }
 
 describe('household tasks', () => {
+  it('counts the initial board once, a malformed write once and its resync without task text', async () => {
+    vi.mocked(recordFault).mockClear();
+    const {fake, result} = await setup();
+    act(() => { fake.pushAll(subscribe); });
+    fake.commands.set(change, () => ({invalid: true}));
+    act(() => { result.current.create({what: 'Private', who: 0, when: '08:10'}, [0]); });
+    await waitFor(() => { expect(result.current.error).toMatch(/ikke bekræftet/i); });
+    expect(vi.mocked(recordFault).mock.calls).toEqual([
+      ['task_read', 'ok', expect.any(Number)], ['task_write', 'unreadable', expect.any(Number)],
+      ['task_read', 'ok', expect.any(Number)],
+    ]);
+  });
+
   it('uses calendar days from the actual Monday across the year boundary and daylight saving', () => {
     expect(taskDates(new Date(2027, 0, 3, 23, 59))).toEqual([
       '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03',

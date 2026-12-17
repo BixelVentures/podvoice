@@ -55,7 +55,8 @@ describe('Topbar mini player', () => {
     ]);
     expect(currentScreen(useNav.getState())).toBe('home');
     await user.click(screen.getByRole('button', {name: /^Åbn afspiller · Holocene/}));
-    expect(currentScreen(useNav.getState())).toBe('music');
+    expect(currentScreen(useNav.getState())).toBe('find');
+    expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
     expect(actions()).toHaveLength(2);
   });
 
@@ -88,7 +89,8 @@ describe('Topbar mini player', () => {
     expect(screen.getByText('Starter… · Køkkenalrum')).toBeTruthy();
     expect(screen.getByText('Skinny Love')).toBeTruthy();
     await userEvent.click(screen.getByRole('button'));
-    expect(currentScreen(useNav.getState())).toBe('music');
+    expect(currentScreen(useNav.getState())).toBe('find');
+    expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
     expect(actions()).toHaveLength(0);
   });
 
@@ -101,7 +103,8 @@ describe('Topbar mini player', () => {
     });
     expect(screen.getByText('Ikke bekræftet · Køkkenalrum')).toBeTruthy();
     await userEvent.click(screen.getByRole('button'));
-    expect(currentScreen(useNav.getState())).toBe('music');
+    expect(currentScreen(useNav.getState())).toBe('find');
+    expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
     expect(actions()).toHaveLength(0);
   });
 
@@ -113,10 +116,10 @@ describe('Topbar mini player', () => {
   });
 
   it.each([
-    ['unavailable', {}, 'Offline', 'music'],
-    ['playing', {podconnect_account: 'other'}, 'Anden konto', 'music'],
+    ['unavailable', {}, 'Offline', 'find'],
+    ['playing', {podconnect_account: 'other'}, 'Anden konto', 'find'],
     ['playing', {podconnect_source: 'radio'}, 'Radio uafklaret', 'radio'],
-    ['paused', {supported_features: 0, volume_level: 0}, 'Lydløs', 'music'],
+    ['paused', {supported_features: 0, volume_level: 0}, 'Lydløs', 'find'],
   ] as const)('keeps navigation without transport when %s and %s', async (state, attrs, status, route) => {
     const actions = mount(state, attrs);
     expect(screen.getByText(status + ' · Køkkenalrum')).toBeTruthy();

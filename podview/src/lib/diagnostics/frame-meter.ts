@@ -6,6 +6,8 @@
 // never writes the DOM; motion is seen through CSS transition/animation events, Web Animations started during the
 // session (document.getAnimations), JavaScript motion that holds the meter (holdMeter) and scroll events. The kind
 // comes from the shown screen before and after.
+import {observeInteraction} from './interaction';
+
 const RELEASE_MAX_MS = 1500;
 const HOLD_MAX_MS = 3000;
 const QUIET_MS = 200;
@@ -137,7 +139,7 @@ export function installFrameMeter(win: Window = window): FrameMeter {
     const anchor = s.movedAfter ?? releaseAt;
     const first = s.frameTimes.find(t => t >= anchor);
     const animations = Math.max(0, running() - s.animationsBefore) + Math.max(0, s.css);
-    queue.push({
+    const measurement = {
       kind: inferKind(s.before, after, {scrolled: s.scrolled, animations}),
       from: s.before.screen,
       to: after.screen,
@@ -145,7 +147,9 @@ export function installFrameMeter(win: Window = window): FrameMeter {
       startLatencyMs: first === undefined ? null : round(Math.max(0, first - releaseAt)),
       durationMs: round(Math.min(60_000, Math.max(s.lastActivity, releaseAt) - releaseAt)),
       at: Date.now(),
-    });
+    };
+    queue.push(measurement);
+    if (!doc.hidden) observeInteraction(measurement);
     if (queue.length > QUEUE_MAX) queue.splice(0, queue.length - QUEUE_MAX);
   }
 

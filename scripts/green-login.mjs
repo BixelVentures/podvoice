@@ -43,6 +43,7 @@ export async function greenBrowserContext(browser, token, viewport = {width: 118
       if (location.origin !== new URL(url).origin || location.pathname.startsWith('/api/hassio_ingress/')) return;
       // A tool never spends the household's AI calls: Find musik reads no AI picks in this browser.
       localStorage.setItem('podview.ai', 'off');
+      localStorage.setItem('podview.test', '1');
       if (localStorage.getItem('hassTokens')) return;
       localStorage.setItem('hassTokens', JSON.stringify({
         hassUrl: url, clientId: `${url}/`, access_token: secret, token_type: 'Bearer',

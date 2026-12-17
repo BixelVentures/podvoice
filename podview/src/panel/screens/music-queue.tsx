@@ -1,4 +1,4 @@
-// Kø (Afspiller, design canvas Musik-Koe): what comes next in the room, as PodConnect's native queue has it
+// Kø (Find musik, design canvas Musik-Koe): what comes next in the room, as PodConnect's native queue has it
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
 import {useState} from 'react';
 import {useStore} from 'zustand';
@@ -9,10 +9,9 @@ import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANS
 import type {QueueItem, QueueRead} from '../../lib/ha/podconnect';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {itemSchema} from '../../lib/ha/find-music';
-import {Button, MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
+import {MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
   SheetRow} from '../../ui';
 import {FavoriteAction} from './find-favorites';
-import {useNav} from '../nav';
 import {refusalReason, UNKNOWN_TEXT} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
 
@@ -53,7 +52,7 @@ export const QUEUE_LATER_TEXT = 'Køen kommer om lidt';
 export const QUEUE_PENDING_TEXT = 'Spotify finder de næste sange…';
 // The queue of what a room plays, while it can be read: something plays or pauses there, it is not radio and not
 // another Spotify login. A new track (or a resync) is a new read (the query key carries both); `follow` while
-// Afspiller shows it (read on opening and once a minute).
+// Find musik shows it (read on opening and once a minute).
 export function useQueueRead(entityId: string | null, follow = false) {
   const entity = useEntity(entityId);
   const {generation} = useLink();
@@ -83,11 +82,10 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 // and close together on the kit's MotionList, and it and the rows under it glide up as one block with them. The
 // numbers stay as they were until the rows above are gone (no row is ever numbered twice). A tap on row 1 pauses or
 // resumes. Radio and nothing playing have no queue.
-export function Queue({entityId, embedded = false}: {entityId: string; embedded?: boolean}) {
+export function Queue({entityId}: {entityId: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
   const {entity, readable, data, isError, isFetching, naming} = useQueueRead(entityId, true);
   const [menu, setMenu] = useState<{room: string; track: string; id: string; uri: string} | null>(null);
-  const push = useNav(state => state.push);
   const play = useStore(commands.store, state => state.wishes[playKey(entityId)]);
   const wish = useStore(commands.store, state => state.wishes[queueKeyOf(entityId)]);
   const active = isActive(entity);
@@ -162,7 +160,7 @@ export function Queue({entityId, embedded = false}: {entityId: string; embedded?
   }
   const numberOf = (key: string) => numbering.frozen?.get(key) ?? numbers.get(key) ?? 0;
   // An open menu belongs to this exact occurrence. Discard it when the room, song or queue changes.
-  const picked = embedded && menu?.room === entityId && menu.track === track
+  const picked = menu?.room === entityId && menu.track === track
     ? items.find(item => item.id === menu.id && item.uri === menu.uri) : undefined;
   if (menu && !picked) setMenu(null);
   const favorite = picked ? itemSchema.safeParse({
@@ -182,14 +180,9 @@ export function Queue({entityId, embedded = false}: {entityId: string; embedded?
   };
   // The stack owns the page transition. Only confirmed changes animate inside the list.
   return (
-    <div className={embedded ? 'flex shrink-0 flex-col' : 'flex min-h-0 flex-1 flex-col'}>
-      <QueueCard embedded={embedded} className={embedded ? 'shrink-0' : 'flex-1'}
-        heading="Kø" meta={meta} busy={loading && isFetching}
-        status={loading ? 'loading' : failing ? 'error' : reason ? 'quiet' : 'ready'}
-        // Afspiller's way to Find musik (G7 ruling): also when nothing plays here.
-        action={embedded ? null : <Button variant="sekundaer" size={44} icon="disc" data-opens="find" onPress={() => {
-          push('find');
-        }}>Find musik</Button>}>
+    <div className="flex shrink-0 flex-col">
+      <QueueCard className="shrink-0" heading="Kø" meta={meta} busy={loading && isFetching}
+        status={loading ? 'loading' : failing ? 'error' : reason ? 'quiet' : 'ready'}>
         {/* One list: row 1 and the queue. A row keeps its element when it moves from the queue into slot 1. */}
         <MotionList onSettled={() => {
           setNumbering(state => (state.frozen ? {...state, frozen: null} : state));
@@ -219,8 +212,7 @@ export function Queue({entityId, embedded = false}: {entityId: string; embedded?
             const selectable = !other;
             return (
               // A fetched batch must be tappable at its final height immediately. Keep the exit on confirmation.
-              <MotionRow enter={false} key={key} className={embedded
-                ? '-mx-3 flex items-center gap-4 px-3' : '-mx-3 px-3'}>
+              <MotionRow enter={false} key={key} className="-mx-3 flex items-center gap-4 px-3">
                 <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
                   mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
                   data-playback="upcoming" data-busy={busy ? 'true' : undefined}
@@ -229,7 +221,7 @@ export function Queue({entityId, embedded = false}: {entityId: string; embedded?
                   // and changes once, to »Spiller nu«, when the speaker confirms.
                   label={`${failed ? `${failed}:` : 'Afspil'} ${copy}`}
                   isDisabled={!selectable}
-                  {...(embedded && selectable ? {options: {
+                  {...(selectable ? {options: {
                     label: 'Flere valg · ' + copy,
                     onPress: () => { setMenu({room: entityId, track, id: item.id, uri: item.uri}); },
                   }} : {})}
@@ -244,10 +236,10 @@ export function Queue({entityId, embedded = false}: {entityId: string; embedded?
         {!loading && unnamed ? Array.from({length: unnamed}, (_, index) => items.length + 2 + index)
           .map(index => <QueuePlaceholder key={`naming:${String(index)}`} index={index} />) : null}
         {readable && data?.status === 'empty' ? (
-          <QueueNote>{embedded && showCurrent ? 'Ingen flere sange i køen.' : 'Ingen sange i køen.'}</QueueNote>
+          <QueueNote>{showCurrent ? 'Ingen flere sange i køen.' : 'Ingen sange i køen.'}</QueueNote>
         ) : null}
       </QueueCard>
-      {embedded && readable ? (
+      {readable ? (
         <Sheet isOpen={!!picked} title={picked?.title ?? ''} onClose={() => { setMenu(null); }}>
           {picked ? (
             <SheetBody>

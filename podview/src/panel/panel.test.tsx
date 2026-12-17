@@ -183,7 +183,7 @@ describe('PodView HA panel', () => {
       useNav.getState().push('answers');
     });
     await user.click(await screen.findByRole('button', {name: 'Tilbage'}));
-    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'music']);
+    expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'find']);
   });
 
   it('the wall’s talk opens Svar the moment it starts, before the engine listens (the owner, 8 Dec)', async () => {
@@ -235,12 +235,12 @@ describe('PodView HA panel', () => {
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     await user.click(screen.getByRole('button', {name: /^Vis kø/}));
     // Lys is no longer current or previous: let go at once; Hjem is the previous screen.
-    expect(mounted()).toEqual(['home', 'music']);
+    expect(mounted()).toEqual(['home', 'find']);
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
-    expect(mounted()).toEqual(['home', 'music']);
+    expect(mounted()).toEqual(['home', 'find']);
     // The previous screen is let go after a while without a visit.
     act(() => {
-      useNav.getState().forget('music');
+      useNav.getState().forget('find');
     });
     expect(mounted()).toEqual(['home']);
     expect(PREVIOUS_KEEP_MS).toBeGreaterThanOrEqual(30_000);

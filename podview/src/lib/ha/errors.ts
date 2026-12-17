@@ -11,6 +11,12 @@
 export interface HaFailure {
   outcome: 'rejected' | 'unknown' | 'not_sent';
   reason: string;
+  // Keep the UI reason private, especially when HA names a room.
+  fault?: 'unavailable' | 'offline' | 'rate_limited' | 'policy' | 'conflict' | 'login';
+}
+
+export function failureCode(failure: HaFailure) {
+  return failure.reason === 'unreadable' ? 'unreadable' : failure.fault ?? failure.outcome;
 }
 
 export const NO_ANSWER = 'timeout';
@@ -30,6 +36,7 @@ interface Rule {
   domain?: string;
   key?: string;
   message?: RegExp;
+  fault?: NonNullable<HaFailure['fault']>;
   // The reason shown; null: the outcome is unknown (no answer).
   text: string | null | ((error: HaError) => string);
 }
@@ -47,39 +54,41 @@ export const RULES: readonly Rule[] = [
   {message: /\btime(d)? ?out\b|\btimeout\b/i, text: null},
 
   // ---- HA's own lack of access (before any message about access from a cloud service) -----------------------
-  {code: 'unauthorized', text: 'Ingen adgang i Home Assistant'},
+  {fault: 'policy', code: 'unauthorized', text: 'Ingen adgang i Home Assistant'},
 
   // ---- PodConnect: the family's speaker rules (ServiceValidationError with a translation key) -------------------
-  {domain: 'podconnect', key: 'room_action_not_allowed',
+  {fault: 'policy', domain: 'podconnect', key: 'room_action_not_allowed',
     text: error => `Familiens højttalerregler tillader det ikke${inRoom(error)}`},
-  {domain: 'podconnect', key: 'other_account_playing',
+  {fault: 'policy', domain: 'podconnect', key: 'other_account_playing',
     text: error => `En anden Spotify-konto spiller${inRoom(error)}`},
   {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
 
   // ---- PodConnect: media_player commands (HomeAssistantError messages) -----------------------------------------
   {message: /^Spotify rejected the command/i, text: 'Spotify afviste kommandoen'},
   {message: /^(No Spotify match for|Nothing on Spotify matches)/i, text: 'Spotify fandt intet, der passer'},
-  {message: /^Spotify target unavailable/i, text: 'Spotify kan ikke se højttaleren lige nu'},
+  {fault: 'unavailable', message: /^Spotify target unavailable/i, text: 'Spotify kan ikke se højttaleren lige nu'},
   {message: /^Current (Spotify play\/pause|playback) state/i, text: 'PodConnect kender ikke afspilningen lige nu'},
   {message: /^Selected content is unavailable on Native output/i, text: 'Det valgte kan ikke spilles på højttaleren'},
-  {message: /^(PodConnect|Native|Configured output|External source)\b.*changed$|^Superseded by a newer/i,
+  {fault: 'conflict',
+    message: /^(PodConnect|Native|Configured output|External source)\b.*changed$|^Superseded by a newer/i,
     text: 'Afspilningen skiftede imens · prøv igen'},
-  {message: /^PodConnect account entry unavailable/i, text: 'PodConnect er ikke klar lige nu'},
-  {message: /^(Native|Configured output|External source|Source selection)\b.*unavailable$/i,
+  {fault: 'unavailable', message: /^PodConnect account entry unavailable/i, text: 'PodConnect er ikke klar lige nu'},
+  {fault: 'unavailable', message: /^(Native|Configured output|External source|Source selection)\b.*unavailable$/i,
     text: 'PodConnect kan ikke nå højttaleren lige nu'},
   {message: /: start failed$/i, text: 'Højttaleren startede ikke'},
 
   // ---- Cloud services behind integrations (Tesla Fleet, Roborock, Spotify) ------------------------------------
-  {message: /rate.?limit|too many requests|\b429\b/i, text: 'For mange forespørgsler lige nu · prøv igen om lidt'},
+  {fault: 'rate_limited', message: /rate.?limit|too many requests|\b429\b/i,
+    text: 'For mange forespørgsler lige nu · prøv igen om lidt'},
   {message: /(could not|failed to|unable to) wake|wake.?up failed/i, text: 'Bilen kunne ikke vækkes'},
-  {message: /\b(vehicle|car)\b.*\b(offline|asleep)\b|\b(offline|asleep)\b.*\b(vehicle|car)\b/i,
+  {fault: 'offline', message: /\b(vehicle|car)\b.*\b(offline|asleep)\b|\b(offline|asleep)\b.*\b(vehicle|car)\b/i,
     text: 'Bilen er ikke online'},
-  {message: /\boffline\b/i, text: 'Enheden er offline'},
-  {message: /missing (the )?scope|unauthori[sz]ed|forbidden|permission denied|access denied/i,
+  {fault: 'offline', message: /\boffline\b/i, text: 'Enheden er offline'},
+  {fault: 'policy', message: /missing (the )?scope|unauthori[sz]ed|forbidden|permission denied|access denied/i,
     text: 'Ingen adgang · tilladelsen mangler'},
 
   // ---- HA's own codes, whose messages say nothing more ----------------------------------------------------------
-  {code: 'not_allowed', text: 'Home Assistant tillader ikke handlingen'},
+  {fault: 'policy', code: 'not_allowed', text: 'Home Assistant tillader ikke handlingen'},
   {code: 'not_found', message: /entity/i, text: 'Enheden findes ikke i Home Assistant'},
   {code: 'not_found', text: 'Funktionen findes ikke i Home Assistant'},
   {code: 'unknown_command', text: 'Home Assistant kender ikke kommandoen'},
@@ -131,10 +140,15 @@ export function readHaError(error: unknown): HaFailure {
   const rule = RULES.find(row => matches(row, known));
   if (rule) {
     if (rule.text === null) return {outcome: 'unknown', reason: NO_ANSWER};
-    return {outcome: 'rejected', reason: typeof rule.text === 'function' ? rule.text(known) : rule.text};
+    const reason = typeof rule.text === 'function' ? rule.text(known) : rule.text;
+    return rule.fault ? {outcome: 'rejected', reason, fault: rule.fault} : {outcome: 'rejected', reason};
   }
   const message = shortMessage(known.message);
-  return {outcome: 'rejected', reason: message ? `${REFUSED_PREFIX}: ${message}` : ''};
+  const failure: HaFailure = {outcome: 'rejected', reason: message ? `${REFUSED_PREFIX}: ${message}` : ''};
+  if (known.code === 'conflict') failure.fault = 'conflict';
+  if (known.code === 'storage_unavailable') failure.fault = 'unavailable';
+  if (known.code === 'login_required' || known.code === 'reauth_required') failure.fault = 'login';
+  return failure;
 }
 
 // The integration bridges' closed refusal codes (podvoice's music bridge: queue rows, moves), in the same words.

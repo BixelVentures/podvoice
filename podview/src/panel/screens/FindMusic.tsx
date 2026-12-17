@@ -1,6 +1,7 @@
 // Find musik 4. One sticky toolbar, one navigation history, and the same queue and room as the player.
 import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
+import {useSpeakerFault} from '../../lib/diagnostics/speaker';
 import {commands} from '../../lib/ha/commands';
 import type {AiShelf, DayPart, FindItem, LibraryShelfKind, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
@@ -14,7 +15,7 @@ import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, Segment} from '../../ui';
 import {ViewSelector} from '../../ui/Controls';
-import {useNav} from '../nav';
+import {directQueue, useNav} from '../nav';
 import {Queue} from './music-queue';
 import {FavoriteAction, useFavorites} from './find-favorites';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
@@ -505,6 +506,57 @@ export function FindMusicScreen() {
   const destination = useStartDestination();
   const roomsKnown = useSpeakerRoomsKnown();
   const target = useEntity(destination);
+  const query = useFindChoices(state => state.query);
+  const pages = useNav(state => state.findPages);
+  const open = useNav(state => state.openFind);
+  const push = useNav(state => state.push);
+  const page = pages.at(-1);
+  const queue = page?.kind === 'queue';
+  useSpeakerFault(!!destination, roomsKnown);
+  const overview = !page || (page.kind === 'search' && !query);
+  const root = useRef<HTMLElement>(null);
+  const scroll = useRef(new Map<string, number>());
+  const location = overview ? 'home' : page.kind;
+  // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
+  useLayoutEffect(() => {
+    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
+    if (!port) return;
+    port.scrollTop = scroll.current.get(location) ?? 0;
+    const save = () => { scroll.current.set(location, port.scrollTop); };
+    port.addEventListener('scroll', save, {passive: true});
+    return () => { port.removeEventListener('scroll', save); };
+  }, [location]);
+  useLayoutEffect(() => {
+    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
+    if (port && query && useNav.getState().findPages.at(-1)?.kind === 'search') port.scrollTop = 0;
+  }, [query]);
+  return (
+    <section ref={root} id="find-view" className="flex min-w-0 flex-1 flex-col pb-6" aria-labelledby="find-title">
+      <ScreenHeading id="find-title" title={page?.title ?? 'Find musik'}
+        line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
+      <div className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
+        <div className="flex items-center gap-pv-s2 pb-pv-s3">
+          <SearchField />
+          <ViewSelector screen="music" value={queue ? 'Kø' : 'Lyt nu'}
+            options={[{id: 'Lyt nu', label: 'Lyt nu'},
+              {id: 'Kø', label: <span className="flex items-center gap-2"><Glyph name="queue" size={19} />Kø</span>}]}
+            onChange={value => {
+              if (value === 'Kø') open({kind: 'queue', title: 'Kø'});
+              else if (queue) push('find');
+            }} />
+        </div>
+        <QueueAddNotice destination={destination} />
+        <ScrollFades at="start" />
+      </div>
+      {!destination ? <p className={STATUS} role="status">{speakerStatus(roomsKnown)}</p> : null}
+      {queue && destination ? <Queue key={destination} entityId={destination} /> : null}
+      {/* A direct visit to Kø needs no discovery calls, AI requests or hidden album art. */}
+      {!directQueue(page) ? <Listen destination={destination} /> : null}
+    </section>
+  );
+}
+
+function Listen({destination}: {destination: string | null}) {
   const {weather} = useCatalog();
   const query = useFindChoices(state => state.query);
   const moods = useMoods(true);
@@ -529,7 +581,6 @@ export function FindMusicScreen() {
     && read.error.code === 'rate_limited');
   const pages = useNav(state => state.findPages);
   const open = useNav(state => state.openFind);
-  const back = useNav(state => state.back);
   const page = pages.at(-1);
   const queue = page?.kind === 'queue';
   const [collection, select] = useState('Hør igen');
@@ -542,47 +593,13 @@ export function FindMusicScreen() {
   const extra = picks.data?.shelves.find(shelf => shelf.id === 'ai_artist')
     ?? picks.data?.shelves.find(shelf => shelf.id === 'ai_season');
   const overview = !page || (page.kind === 'search' && !query);
-  const root = useRef<HTMLElement>(null);
-  const scroll = useRef(new Map<string, number>());
-  const location = overview ? 'home' : page.kind;
-  // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
-  useLayoutEffect(() => {
-    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
-    if (!port) return;
-    port.scrollTop = scroll.current.get(location) ?? 0;
-    const save = () => { scroll.current.set(location, port.scrollTop); };
-    port.addEventListener('scroll', save, {passive: true});
-    return () => { port.removeEventListener('scroll', save); };
-  }, [location]);
-  useLayoutEffect(() => {
-    const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
-    if (port && query && useNav.getState().findPages.at(-1)?.kind === 'search') port.scrollTop = 0;
-  }, [query]);
   const empty = category === 'Favoritter' ? 'Brug hjertet til at gemme favoritter på denne skærm.'
     : 'Her vises musik, når I har lyttet på Spotify.';
   return (
-    <section ref={root} id="find-view" className="flex min-w-0 flex-1 flex-col pb-6" aria-labelledby="find-title">
-      <ScreenHeading id="find-title" title={page?.title ?? 'Find musik'}
-        line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
-      <div className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
-        <div className="flex items-center gap-pv-s2 pb-pv-s3">
-          <SearchField />
-          <ViewSelector screen="music" value={queue ? 'Kø' : 'Lyt nu'}
-            options={[{id: 'Lyt nu', label: 'Lyt nu'},
-              {id: 'Kø', label: <span className="flex items-center gap-2"><Glyph name="queue" size={19} />Kø</span>}]}
-            onChange={value => {
-              if (value === 'Kø') open({kind: 'queue', title: 'Kø'});
-              else if (queue) back();
-            }} />
-        </div>
-        <QueueAddNotice destination={destination} />
-        <ScrollFades at="start" />
-      </div>
-      {!destination ? <p className={STATUS} role="status">{speakerStatus(roomsKnown)}</p> : null}
+    <>
       {!queue && (waiting || limited) ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
-      {queue && destination ? <Queue key={destination} entityId={destination} embedded /> : null}
       {pages.some(entry => entry.kind === 'search') && query ? <Search query={query} destination={destination} /> : null}
       {page?.kind === 'mix' ? (
         <div className="flex flex-col gap-10">
@@ -629,6 +646,6 @@ export function FindMusicScreen() {
           <PlaylistsShelf read={playlists} destination={destination} />
         </div>
       </div>
-    </section>
+    </>
   );
 }

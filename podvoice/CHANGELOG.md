@@ -1,3 +1,7 @@
+## 2.1.137
+
+- Samme kø fra cover, miniafspiller og Find musik. PodView samler fejlkoder og svartider lokalt på Green i op til 14 dage. Integration 0.1.121.
+
 ## 2.1.136
 
 - Find musik får fast søgning, kø, personlige mix og lokale favoritter. Pligter viser ugen vandret. Blødere skift fra Ro og miniafspilleren. Integration 0.1.120. Sæt i kø kræver PodConnect Control 0.10.63 og Speakers 0.26.136.

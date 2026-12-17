@@ -321,14 +321,15 @@ export function KitGallery() {
         {(['playing', 'paused', 'starting', 'loading'] as const).map(state => (
           <div key={state} className="flex h-[520px] w-[736px]" data-gallery={`queue-${state}`}>
             <QueueCard className="flex-1" heading="Kø"
-              status={state === 'loading' ? 'loading' : 'ready'}
-              action={<Button variant="sekundaer" size={44} icon="disc" onPress={noop}>Find musik</Button>}>
+              status={state === 'loading' ? 'loading' : 'ready'}>
               <QueueRow index={1} title="Fast Car" artist="Y.V.E. 48" cover={COVER}
                 mark={state === 'starting' ? null : state === 'paused' ? 'paused' : 'playing'} label="Fast Car" />
               {state === 'loading' ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />)
                 : QUEUE.map(([title, artist], index) => (
-                  <QueueRow key={title} index={index + 2} title={title} artist={artist}
-                    mark={state === 'starting' && index === 1 ? 'starting' : null} label={title} onPress={noop} />
+                  <div key={title} className="flex items-center gap-4">
+                    <QueueRow index={index + 2} title={title} artist={artist} options={{label: 'Flere valg', onPress: noop}}
+                      mark={state === 'starting' && index === 1 ? 'starting' : null} label={title} onPress={noop} />
+                  </div>
                 ))}
             </QueueCard>
           </div>

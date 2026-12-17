@@ -26,6 +26,7 @@
 // moment and ends at rest.
 import {create} from 'zustand';
 import {z} from 'zod';
+import {recordFault} from '../lib/diagnostics/faults';
 import {callWs} from '../lib/ha/transport';
 import type {SvarPillState, VoicePhase} from '../ui';
 
@@ -489,6 +490,23 @@ function micFailure(error: unknown): string {
   return FAILURE.micUnavailable;
 }
 
+// The relay, the provider and the browser may all supply private details. Only fixed outcomes leave this client.
+type TalkOutcome = 'ok' | 'rejected' | 'timeout' | 'unreadable' | 'offline' | 'unavailable' | 'policy' | 'conflict'
+  | 'error';
+
+function failureCode(failure: string): TalkOutcome {
+  switch (failure) {
+    case FAILURE.micDenied: return 'policy';
+    case FAILURE.micBusy: return 'conflict';
+    case FAILURE.micMissing:
+    case FAILURE.micUnavailable:
+    case FAILURE.unavailable: return 'unavailable';
+    case FAILURE.unknownRoom:
+    case FAILURE.refused: return 'rejected';
+    default: return 'error';
+  }
+}
+
 const CLOSE_FAILURE: Record<number, string> = {
   1009: FAILURE.lost,
   4404: FAILURE.unknownRoom,
@@ -511,6 +529,8 @@ interface Reply {
 }
 
 // --- the Live peer (the Talk tab's openLivePeer / answerLivePeer / handleLiveMessage, for the wall) -------------------
+
+class IceTimeout extends Error {}
 
 interface StatsMark {
   id: unknown;
@@ -584,6 +604,9 @@ class Talk {
   #micOn = false;
   #hello = false;
   #engaged = false;
+  readonly #startedAt: number;
+  #establishedMs = 0;
+  #replyFailed = false;
   #ended = false;
   #woke = false;
   #wakeAccepted = false;
@@ -608,6 +631,7 @@ class Talk {
     onEnd: (talk: Talk, failure: string | null) => void) {
     this.room = room;
     this.deps = deps;
+    this.#startedAt = deps.now();
     this.context = context;
     this.speaker = speaker;
     this.onEnd = onEnd;
@@ -700,8 +724,11 @@ class Talk {
       if (this.#ended) return;
       const failure = CLOSE_FAILURE[event.code];
       if (event.code === 4409) this.#end(null); // a newer talk took over: it shows its own state
-      else if (failure) this.#fail(failure);
-      else this.#end(this.#engaged ? null : FAILURE.unavailable);
+      else if (failure) {
+        const code = event.code === 4408 ? 'timeout' : event.code === 1009 ? 'unreadable' : failureCode(failure);
+        this.#fail(failure, code);
+      } else if (this.#engaged) this.#end(null, event.code === 1000 ? 'ok' : 'offline');
+      else this.#fail(FAILURE.unavailable);
     };
     socket.onerror = () => {
       // onclose follows and says what happened.
@@ -780,6 +807,7 @@ class Talk {
         return;
       case 'error':
         if (!this.#engaged) this.#fail(message.code === 'unknown_room' ? FAILURE.unknownRoom : FAILURE.refused);
+        else this.#replyFailed = true;
         return;
       default:
         return;
@@ -801,7 +829,7 @@ class Talk {
   #state(state: string) {
     if (state === 'IDLE') {
       // A conversation the engine opened and closed again before it listened did not start.
-      if (this.#engaged) this.#end(null);
+      if (this.#engaged) this.#end(null, 'ok');
       else if (this.#wakeAccepted) this.#fail(FAILURE.refused);
       return;
     }
@@ -816,7 +844,7 @@ class Talk {
   #deadline(ms: number, failure: string) {
     this.deps.clearTimeout(this.#timer);
     this.#timer = this.deps.setTimeout(() => {
-      this.#fail(failure);
+      this.#fail(failure, 'timeout');
     }, ms);
   }
 
@@ -836,6 +864,7 @@ class Talk {
   #engage() {
     if (this.#engaged) return;
     this.#engaged = true;
+    this.#establishedMs = this.deps.now() - this.#startedAt;
     this.deps.clearTimeout(this.#timer);
     this.#timer = null;
   }
@@ -917,7 +946,7 @@ class Talk {
       if (pc.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve, reject) => {
           const timer = this.deps.setTimeout(() => {
-            reject(new Error('ice timeout'));
+            reject(new IceTimeout('ice timeout'));
           }, ICE_TIMEOUT_MS);
           peer.cancelIce = () => {
             this.deps.clearTimeout(timer);
@@ -936,8 +965,8 @@ class Talk {
       if (!sdp) throw new Error('no offer');
       peer.offeredMicrophone = true;
       this.#send({type: 'live_offer', attempt_id: attemptId, sdp, microphone: true});
-    } catch {
-      this.#liveFault(peer);
+    } catch (error) {
+      this.#liveFault(peer, error instanceof IceTimeout ? 'timeout' : 'error');
     }
   }
 
@@ -1068,11 +1097,11 @@ class Talk {
     }
   }
 
-  #liveFault(peer: Peer) {
+  #liveFault(peer: Peer, code: TalkOutcome = 'error') {
     if (!this.#current(peer) || (peer.held && peer.finalized)) return;
     this.#send({type: 'live_fault', ...Talk.#identity(peer)});
     this.#closePeer();
-    this.#fail(this.#engaged ? FAILURE.lost : FAILURE.refused);
+    this.#fail(this.#engaged ? FAILURE.lost : FAILURE.refused, code);
   }
 
   #closePeer() {
@@ -1173,6 +1202,7 @@ class Talk {
     this.#stopReply();
     const url = typeof message.url === 'string' && message.url.startsWith(`${TALK_PATH}/reply/`) ? message.url : null;
     if (!url || !this.context) {
+      this.#replyFailed = true;
       this.#send({type: 'media', state: 'fault', playback_id: id});
       return;
     }
@@ -1196,6 +1226,7 @@ class Talk {
       if (!reply.player.isStopped() && this.#reply === reply) {
         this.#reply = null;
         reply.player.stop();
+        this.#replyFailed = true;
         this.#send({type: 'media', state: 'fault', playback_id: id});
       }
     }
@@ -1252,13 +1283,19 @@ class Talk {
     this.#stream = null;
   }
 
-  #fail(failure: string) {
-    this.#end(failure);
+  #fail(failure: string, code = failureCode(failure)) {
+    this.#end(failure, code);
   }
 
-  #end(failure: string | null) {
+  // One verdict at the terminal transition. An explicit stop or takeover has none. For a successful talk
+  // measure the wait until the engine engaged, not the time spent speaking.
+  #end(failure: string | null, outcome?: TalkOutcome) {
     if (this.#ended) return;
     this.#ended = true;
+    if (outcome) {
+      const code = outcome === 'ok' && this.#replyFailed ? 'error' : outcome;
+      recordFault('talk', code, code === 'ok' ? this.#establishedMs : this.deps.now() - this.#startedAt);
+    }
     this.deps.clearTimeout(this.#timer);
     this.#timer = null;
     this.#closePeer();
@@ -1335,6 +1372,7 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
   clock.clearTimeout(failureTimer);
   failureTimer = null;
   if (!room) {
+    recordFault('talk', 'not_sent', 0);
     showFailure(FAILURE.unknownRoom, clock);
     return;
   }

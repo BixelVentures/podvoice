@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import * as diagnostics from '../diagnostics/faults';
 import {createQueryClient} from '../query/client';
 import {CONTRADICT_MS, createCommandStore, NOTICE_MS, WISH_TIMEOUT_MS} from './commands';
 import {createFakeHass} from './ha-fixture';
@@ -21,9 +22,47 @@ function setup() {
 describe('HA command lifecycle', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.spyOn(diagnostics, 'recordFault').mockImplementation(() => undefined);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('counts only the last volume and the quiet missing effect, without the room or the value', async () => {
+    const {fake, store} = setup();
+    const media = mediaCommands(store);
+    media.volume('media_player.kokkenalrum', 0.3);
+    media.volume('media_player.kokkenalrum', 0.4);
+    await vi.advanceTimersByTimeAsync(110);
+    fake.mode = 'silent';
+    media.skip('media_player.kokkenalrum', 'next');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + NOTICE_MS);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['volume', 'ok', 100], ['skip', 'unconfirmed', WISH_TIMEOUT_MS],
+    ]);
+  });
+
+  it('does not turn timeout and its late refusal into two incidents', async () => {
+    const {fake, store} = setup();
+    let reject!: (reason: unknown) => void;
+    fake.handle('light.turn_on', () => new Promise((_, fail) => { reject = fail; }));
+    lightCommands(store).power('light.kokken_o', true);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    reject({code: 'home_assistant_error', message: 'private'});
+    await vi.advanceTimersByTimeAsync(NOTICE_MS);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['light', 'timeout', WISH_TIMEOUT_MS]]);
+  });
+
+  it('keeps policy separate from faults and never reports a translated room', async () => {
+    const {fake, store} = setup();
+    fake.handle('media_player.media_next_track', () => Promise.reject(Object.assign(new Error('Private'), {
+      code: 'service_validation_error', translation_domain: 'podconnect',
+      translation_key: 'room_action_not_allowed', translation_placeholders: {room: 'Private'},
+    })));
+    mediaCommands(store).skip('media_player.kokkenalrum', 'next');
+    await vi.advanceTimersByTimeAsync(NOTICE_MS);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['skip', 'policy', expect.any(Number)]]);
   });
 
   it('shows the wish at once and ends it when HA shows the effect', async () => {
@@ -226,6 +265,7 @@ describe('HA command lifecycle', () => {
     expect(store.store.getState().wishes[key]?.phase).toBe('held');
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
     expect(store.store.getState().wishes[key]).toBeUndefined();
+    expect(diagnostics.recordFault).not.toHaveBeenCalled();
   });
 
   it('a lost connection mid-call leaves the outcome unknown', async () => {

@@ -94,7 +94,8 @@ export function installStallRecorder({
   const onTap = (event: Event) => {
     taps += 1;
     const target = event.target instanceof Element ? event.target.closest('[aria-label], button, a, [role]') : null;
-    tap = (target?.getAttribute('aria-label') ?? target?.textContent ?? '').trim().slice(0, 80);
+    // A button's label can contain a song title, task or spoken answer.
+    tap = target ? 'control' : 'surface';
     tapAt = win.performance.now();
   };
   win.addEventListener('pointerdown', onTap, {capture: true, passive: true});

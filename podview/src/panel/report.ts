@@ -3,6 +3,7 @@
 // rate-limited websocket command podvoice/panel_report (custom_components/podvoice/panel_ws.py). The page limits
 // itself too: the same message once a minute, at most a few a minute, a short queue while HA is away. A report never
 // throws and never waits; it is best effort, and it carries no entity data or user details.
+import {recordFault} from '../lib/diagnostics/faults';
 import type {HaTransport} from '../lib/ha/transport';
 import {transport as appTransport} from '../lib/ha/transport';
 
@@ -71,6 +72,10 @@ export function createReporter({
 
   return {
     report(report: Report) {
+      // Preserve counts before the text logger coalesces repetitions. Scheduled nightly reloads are normal.
+      if (report.kind !== 'frames' && !report.message.startsWith('Page reloaded (upkeep, daily')) {
+        recordFault('render', report.kind);
+      }
       if (!allowed(report)) return;
       if (deliver(report)) return;
       queue.push(report);
