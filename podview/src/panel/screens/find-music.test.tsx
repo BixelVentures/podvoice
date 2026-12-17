@@ -243,7 +243,7 @@ describe('Find musik on the HA panel', () => {
         {id: 'ai_moment', title: 'Efter regnen', why: 'Efter regnen', items},
       ]}}));
     });
-    const home = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    const home = await screen.findByRole('button', {name: /^Musik, Forslag/});
     for (const item of items.slice(0, 3)) expect(within(home).getByText(item.name)).toBeTruthy();
     for (const item of items.slice(3)) expect(within(home).queryByText(item.name)).toBeNull();
     expect(called('music_picks').map(call => call.data)).toEqual([{weather_entity: 'weather.forecast_hjem'}]);
@@ -252,7 +252,7 @@ describe('Find musik on the HA panel', () => {
     expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label')))
       .toEqual(items.map(item => `Åbn ${item.name}`));
     act(() => { useNav.getState().back(); });
-    await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    await screen.findByRole('button', {name: /^Musik, Forslag/});
     await openFind().findByRole('group', {name: dayPartTitle(Date.now())});
     expect(called('music_picks')).toHaveLength(1);
     expect(called('play_media')).toHaveLength(0);

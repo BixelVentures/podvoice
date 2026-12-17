@@ -41,7 +41,7 @@ describe('Hjem · Musik L', () => {
   it('shows the first three moment picks and shares Find musik’s read without starting playback', async () => {
     const {fake, client, ready} = mount();
     ready();
-    const tile = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    const tile = await screen.findByRole('button', {name: /^Musik, Forslag/});
     expect(tile.dataset.state).toBe('forslag');
     expect(screen.getByText(dayPartTitle(Date.now()))).toBeTruthy();
     for (const row of FAKE_PLAYLISTS.slice(0, 3)) expect(screen.getByText(row.name)).toBeTruthy();
@@ -97,7 +97,7 @@ describe('Hjem · Musik L', () => {
     ready();
     expect(await screen.findByText('Playlister')).toBeTruthy();
     expect(fake.calls.map(call => call.service)).toEqual(['music_picks']);
-    expect(screen.queryByText('AI-forslag')).toBeNull();
+    expect(screen.queryByText('Forslag')).toBeNull();
   });
 
   it('opens Find musik even without shelves, without a read or playback command', async () => {

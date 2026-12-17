@@ -39,7 +39,7 @@ export function MusicLarge() {
   return (
     <Widget id="home-music" kind="musik" size="L"
       state={moment ? 'forslag' : own ? 'playlister' : hasItems ? 'seneste' : 'soeg'}
-      prim={moment ? 'AI-forslag' : own ? 'Playlister' : hasItems ? 'Hør igen' : 'Find musik'}
+      prim={moment ? 'Forslag' : own ? 'Playlister' : hasItems ? 'Hør igen' : 'Find musik'}
       ctx={hasItems ? (stale ? 'Sidst hentet' : context) : 'Søg efter sange og kunstnere'}
       musicRows={items?.slice(0, 3) ?? []} opens="find" description="Åbn Find musik"
       onPress={() => { push('find'); }} />

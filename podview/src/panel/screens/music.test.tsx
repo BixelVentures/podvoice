@@ -1255,7 +1255,7 @@ describe('G7: music entries and routes', () => {
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
     });
     expect(document.querySelector('[data-player-state="away"]')).toBeNull();
-    await user.click(screen.getByRole('button', {name: /^Musik, (AI-forslag|Find musik|Playlister|Hør igen)/}));
+    await user.click(screen.getByRole('button', {name: /^Musik, (Forslag|Find musik|Playlister|Hør igen)/}));
     expect(useNav.getState().stack.at(-1)?.screen).toBe('find');
   });
 
@@ -1265,7 +1265,7 @@ describe('G7: music entries and routes', () => {
     act(() => {
       fake.patch('media_player.kokkenalrum', 'paused', {});
     });
-    const home = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    const home = await screen.findByRole('button', {name: /^Musik, Forslag/});
     expect(called('music_picks')).toHaveLength(1);
     await user.click(home);
     expect(await within(musicView()).findByText('Regnvejr og torsdag aften')).toBeTruthy();
@@ -1275,7 +1275,7 @@ describe('G7: music entries and routes', () => {
     act(() => {
       useNav.getState().back();
     });
-    const widget = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    const widget = await screen.findByRole('button', {name: /^Musik, Forslag/});
     expect(widget.getAttribute('aria-label')).toBe(home.getAttribute('aria-label'));
     expect(widget.getAttribute('data-opens')).toBe('find');
     await user.click(widget);
@@ -1287,7 +1287,7 @@ describe('G7: music entries and routes', () => {
   it('the cover opens Kø directly without browsing, even as playback ends', async () => {
     const user = userEvent.setup();
     mount();
-    await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    await screen.findByRole('button', {name: /^Musik, Forslag/});
     expect(called('music_picks')).toHaveLength(1);
     const view = await openMusic(user);
     expect(view.getByRole('radio', {name: 'Kø', checked: true})).toBeTruthy();
