@@ -54,7 +54,7 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     soeg: {size: 'L', prim: 'Find musik', ctx: 'Søg efter sange og kunstnere', musicRows: []},
     tom: {prim: 'Hjem fra skole', ctx: 'Til eftermiddagen', tile: 'music'},
     ikketilg: {prim: 'Vælg musik', ctx: 'Dine playlister', tile: 'disc'},
-    forslag: {size: 'L', prim: 'AI-forslag', ctx: 'Til torsdag morgen',
+    forslag: {size: 'L', prim: 'Forslag', ctx: 'Til torsdag morgen',
       musicRows: ['Rolig morgen', 'Morgenjazz', 'Kaffe og klaver']
         .map(name => ({name, uri: name, artwork: null}))},
   },

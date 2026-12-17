@@ -1,3 +1,7 @@
+## 2.1.141
+
+- Musik på Hjem viser nu »Forslag« over de samme anbefalinger. Integration 0.1.125.
+
 ## 2.1.140
 
 - PodView genoptager afbrudte skærmskift, også når kun Home Assistant får besked om appskiftet.
