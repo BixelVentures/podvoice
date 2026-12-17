@@ -25,9 +25,92 @@ function touch(target: Window, type = 'touchmove', y = 20, fingers = 1) {
 afterEach(() => {
   for (const stop of cleanup.splice(0).reverse()) stop();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.style.removeProperty('overflow');
   document.documentElement.style.removeProperty('overscroll-behavior');
+  document.body.style.removeProperty('min-height');
+  document.documentElement.style.removeProperty('min-height');
 });
+
+function wall(userAgent = 'Home Assistant/2026.12', touches = 5) {
+  const {win, frame} = panel();
+  const host = document.createElement('ha-panel-custom');
+  document.body.append(host);
+  host.append(frame);
+  cleanup.push(() => { host.remove(); });
+  Object.assign(win, {
+    navigator: {platform: 'MacIntel', userAgent, maxTouchPoints: touches},
+    CSS: {supports: () => true},
+  });
+  vi.stubGlobal('innerWidth', 1373);
+  vi.stubGlobal('innerHeight', 954);
+  const bounds = vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1373, 954));
+  return {win, bounds};
+}
+
+it('keeps HA as tall as the fullscreen Companion iframe after app return, rotation and a second app switch', () => {
+  const {win, bounds} = wall();
+  const html = document.documentElement;
+  const body = document.body;
+  html.style.setProperty('min-height', '100vh', 'important');
+  const stop = installHostLock(win);
+  cleanup.push(stop);
+  win.dispatchEvent(new Event('pagehide'));
+  expect(html.style.minHeight).toBe('100vh');
+  expect(body.style.minHeight).toBe('');
+  // On the iPad, HA's 100vh has shrunk by 6px while innerHeight and the 100dvh iframe are unchanged.
+  for (const node of [html, body]) {
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1373, 947.984));
+  }
+  const gap = () => window.innerHeight - Math.min(...[html, body].map(node =>
+    Math.max(node.getBoundingClientRect().height, node.style.minHeight.endsWith('px')
+      ? parseFloat(node.style.minHeight) : 0)));
+  expect(gap()).toBeCloseTo(6.016);
+  win.dispatchEvent(new Event('pageshow'));
+  expect(gap()).toBe(0);
+  expect(html.style.minHeight).toBe('954px');
+  expect(body.style.minHeight).toBe('954px');
+  vi.stubGlobal('innerHeight', 820);
+  bounds.mockReturnValue(new DOMRect(0, 0, 1373, 820));
+  window.dispatchEvent(new Event('resize'));
+  expect(html.style.minHeight).toBe('820px');
+  expect(body.style.minHeight).toBe('820px');
+  win.dispatchEvent(new Event('pagehide'));
+  expect(html.style.minHeight).toBe('100vh');
+  expect(html.style.getPropertyPriority('min-height')).toBe('important');
+  win.dispatchEvent(new Event('pageshow'));
+  expect(body.style.minHeight).toBe('820px');
+  body.style.minHeight = '99vh';
+  stop();
+  window.dispatchEvent(new Event('resize'));
+  expect(body.style.minHeight).toBe('99vh');
+  expect(html.style.minHeight).toBe('100vh');
+});
+
+it('removes the height floor when the panel no longer fills HA and restores it when fullscreen returns', () => {
+  const {win, bounds} = wall();
+  cleanup.push(installHostLock(win));
+  expect(document.body.style.minHeight).toBe('954px');
+  bounds.mockReturnValue(new DOMRect(32, 0, 1341, 954));
+  window.dispatchEvent(new Event('resize'));
+  expect(document.body.style.minHeight).toBe('');
+  bounds.mockReturnValue(new DOMRect(0, 56, 1373, 898));
+  window.dispatchEvent(new Event('resize'));
+  expect(document.documentElement.style.minHeight).toBe('');
+  bounds.mockReturnValue(new DOMRect(0, 0, 1373, 954));
+  window.dispatchEvent(new Event('resize'));
+  expect(document.body.style.minHeight).toBe('954px');
+});
+
+it.each([['AppleWebKit', 5], ['Home Assistant/2026.12', 0]] as const)(
+  'does not size a regular HA browser or desktop (%s, %i touches)', (ua, touches) => {
+    const {win, bounds} = wall(ua, touches);
+    cleanup.push(installHostLock(win));
+    window.dispatchEvent(new Event('resize'));
+    expect(document.body.style.minHeight).toBe('');
+    expect(bounds).not.toHaveBeenCalled();
+  },
+);
 
 it('releases HA on pagehide without a disconnect and restores the guard exactly once when visible again', () => {
   const {win} = panel();

@@ -4,7 +4,16 @@
 // overscroll. The panel uses the same guard policy in both documents. Everything is restored when it leaves.
 import {cssOverscrollOnly} from '../ui/scroll-guard';
 
-const STYLES = ['overflow', 'overscroll-behavior'] as const;
+// After an iPad app switch, HA's 100vh can shrink to 948px while both the window and PodView's
+// 100dvh frame still reach 954px. The resulting strip is outside PodView. Leave room for HA's
+// header and sidebar whenever the frame does not occupy the whole window.
+function fullscreenHeight(host: Window, frame: Element): string {
+  const box = frame.getBoundingClientRect();
+  const {innerWidth, innerHeight} = host;
+  return innerHeight > 0 && Math.abs(box.top) < 1 && Math.abs(box.left) < 1 &&
+    Math.abs(box.width - innerWidth) < 1 && Math.abs(box.height - innerHeight) < 1
+    ? `${String(innerHeight)}px` : '';
+}
 
 function hostWindow(win: Window): Window | null {
   try {
@@ -30,6 +39,9 @@ export function installHostLock(win: Window = window): () => void {
   const inner = win.document;
   // On modern iPads, keep only a passive detach check. CSS still locks HA's viewport.
   const passive = cssOverscrollOnly(win);
+  const wall = passive && win.navigator.userAgent.includes('Home Assistant/') &&
+    frame?.parentElement?.localName === 'ha-panel-custom';
+  let height = '';
   let away = false;
   let collapsed = false;
   let release: (() => void) | undefined;
@@ -42,12 +54,16 @@ export function installHostLock(win: Window = window): () => void {
       release?.();
       return;
     }
-    if (release || !host) return;
+    if (!host) return;
+    const next = wall ? fullscreenHeight(host, frame) : '';
+    if (release && height === next) return;
     doc[owner]?.();
+    height = next;
     const elements = [doc.documentElement, doc.body];
-    const kept = elements.flatMap(node => STYLES.map(name => ({
+    const styles = {overflow: 'hidden', 'overscroll-behavior': 'none', ...(height ? {'min-height': height} : {})};
+    const kept = elements.flatMap(node => Object.entries(styles).map(([name, locked]) => ({
       node, name, value: node.style.getPropertyValue(name), priority: node.style.getPropertyPriority(name),
-      locked: name === 'overflow' ? 'hidden' : 'none',
+      locked,
     })));
     for (const {node, name, locked} of kept) node.style.setProperty(name, locked, 'important');
     const hold = (event: TouchEvent) => {
@@ -59,7 +75,9 @@ export function installHostLock(win: Window = window): () => void {
       if (!passive && event.cancelable && event.touches.length === 1) event.preventDefault();
     };
     host.addEventListener('touchmove', hold, {passive, capture: true});
+    if (wall) host.addEventListener('resize', sync);
     release = () => {
+      if (wall) host.removeEventListener('resize', sync);
       host.removeEventListener('touchmove', hold, {capture: true});
       for (const {node, name, value, priority, locked} of kept) {
         if (node.style.getPropertyValue(name) !== locked || node.style.getPropertyPriority(name) !== 'important')

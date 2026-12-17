@@ -13,7 +13,7 @@
 // A horizontal list fades with a mask (a short strip; the mask only changes at an edge) on a frame that does not
 // scroll: WebKit drops a mask on the scroller itself while a finger drags it (owner, 30 Nov: both fades went while
 // a shelf was dragged), so the fades follow the scroll position only, never a touch. A screen fades with
-// ScrollFades, two sticky gradients in the page's colour that cost no frame.
+// ScrollFades, two gradients in the page's colour.
 import {motion} from 'motion/react';
 import type {HTMLMotionProps} from 'motion/react';
 import type {HTMLAttributes, ReactNode, Ref} from 'react';
@@ -55,7 +55,7 @@ export function useScrollEdges(axis: ScrollAxis, onEdge?: (edge: string) => void
       if (edge === last) return;
       last = edge;
       element.dataset.edge = edge;
-      // A horizontal list's fade frame (ScrollArea) shows the same edges.
+      // Horizontal lists and full screens mirror their edges to a frame outside native scrolling.
       const fadeFrame = element.parentElement;
       if (fadeFrame?.dataset.pvFade !== undefined) fadeFrame.dataset.edge = edge;
       report.current?.(edge);
@@ -177,14 +177,12 @@ export function ScrollArea({axis = 'y', as: Element = 'div', snap = false, fade 
   );
 }
 
-/** A screen's fades (stack.tsx): sticky strips in the page's colour at the top and bottom of its scroller, shown
- *  where there is more to see. They go first and last in the scroller; they take no space and no tap. They span the
- *  content, not the indicator's lane. The hairline under the topbar while a screen is scrolled is not the screen's:
- *  the shell draws one, the stage's full width (owner, 30 Nov; panel/Shell.tsx). */
+/** A screen's start stays with its header. Its end sits in the stack's non-scrolling frame.
+ *  Both leave the indicator's lane free and take no space or tap. */
 export function ScrollFades({at}: {at: 'start' | 'end'}) {
   return (
-    <div aria-hidden="true" className={cx('pointer-events-none sticky z-[5] mr-3 h-0 shrink-0',
-      at === 'start' ? 'top-0' : 'bottom-0')}>
+    <div aria-hidden="true" className={cx('pointer-events-none z-[5] mr-3 h-0 shrink-0',
+      at === 'start' ? 'sticky top-0' : 'absolute inset-x-0 bottom-0')}>
       <i className={cx('absolute inset-x-0 block h-6 opacity-0 transition-opacity duration-(--duration-pv-tap)',
         at === 'start'
           ? 'top-0 bg-linear-to-b from-pv-bg group-data-[edge~=start]/scroll:opacity-100'
