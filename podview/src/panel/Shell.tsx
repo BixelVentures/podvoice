@@ -242,7 +242,7 @@ function useConversation() {
       window.removeEventListener('keydown', escape);
     };
   }, [active, toggle]);
-  return {phase, active, error: talk.failure, toggle};
+  return {phase, active, board: talk.board, error: talk.failure, toggle};
 }
 
 const voiceHelp: Partial<Record<string, string>> = {
@@ -431,7 +431,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const screen = useNav(currentScreen);
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
-  const requested = voice.active || voice.phase === 'error';
+  const board = voice.board && (screen === 'recipes' || screen === 'tasks');
+  const requested = (voice.active && !board) || voice.phase === 'error';
   const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
   const column = narrow(screen);
   const chad = {phase: voice.phase, onPress: voice.toggle,

@@ -30,11 +30,14 @@ import {recordFault} from '../lib/diagnostics/faults';
 import {callWs} from '../lib/ha/transport';
 import type {SvarPillState, VoicePhase} from '../ui';
 import {cancelPendingTaps} from '../ui/tap';
+import {WallNavigation} from './wall-navigation';
 
 export type WallTalkPhase = 'idle' | 'starting' | 'listening' | 'followup' | 'thinking' | 'speaking' | 'failed';
 
 export interface WallTalkState {
   phase: WallTalkPhase;
+  /** Keep a board explicitly opened by Chad interactive while the talk continues in the topbar. */
+  board?: boolean;
   /** What went wrong, in the words the Svar key shows (phase »failed« only). */
   failure: string | null;
 }
@@ -641,6 +644,7 @@ class Talk {
   #capturing = false;
   #micOn = false;
   #hello = false;
+  #navigation: WallNavigation | null = null;
   #engaged = false;
   #interruptedPhase: WallTalkPhase | null = null;
   readonly #startedAt: number;
@@ -681,7 +685,7 @@ class Talk {
   }
 
   start() {
-    useWallTalk.setState({phase: 'starting', failure: null});
+    useWallTalk.setState({phase: 'starting', failure: null}, true);
     // iOS's first »allow the microphone?« waits for the owner; the engine then has START_TIMEOUT_MS.
     this.#deadline(MIC_PROMPT_TIMEOUT_MS, FAILURE.micUnavailable);
     // The microphone is asked for at once (inside the long press); the socket is signed and opened beside it.
@@ -813,7 +817,8 @@ class Talk {
     this.#send({type: 'mic_config', context_rate: this.context?.sampleRate ?? null,
       track_rate: settings.sampleRate ?? null, echo_cancellation: settings.echoCancellation ?? null,
       noise_suppression: settings.noiseSuppression ?? null, auto_gain_control: settings.autoGainControl ?? null});
-    this.#send({type: 'wake', ...(this.answerContext ? {answer_context: this.answerContext} : {}),
+    this.#send({type: 'wake', ...(this.#navigation ? {navigation: true} : {}),
+      ...(this.answerContext ? {answer_context: this.answerContext} : {}),
       command_id: `wall-${Math.random().toString(36).slice(2, 12)}`});
     // A Live conversation opens a WebRTC peer and the provider before it listens.
     if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
@@ -832,8 +837,22 @@ class Talk {
     } catch {
       return;
     }
+    const fresh = this.#navigation?.receive(message);
     switch (message.type) {
+      case 'navigate':
+        if (!fresh) return;
+        this.#navigation?.request(message, () => current === this && !this.#ended && this.#woke &&
+          this.#engaged && !this.#hold && this.#socket?.readyState === 1 && useWallTalk.getState().phase !== 'starting',
+          () => { useWallTalk.setState({board: true}); }, result => { this.#send(result); });
+        return;
       case 'hello':
+        if (this.#hello) return;
+        // Older HA relays silently filter navigate_result. Only advertise support on a two-way bridge.
+        if (message.wall_navigation === true && message.v === 2 && typeof message.connection_id === 'string' &&
+            /^[a-f0-9]{32}$/.test(message.connection_id) && typeof message.seq === 'number' &&
+            Number.isSafeInteger(message.seq) && message.seq > 0) {
+          this.#navigation = new WallNavigation(message.connection_id, message.seq);
+        }
         if (this.answerContext && message.answer_context !== true) {
           this.#fail(FAILURE.context);
           return;
@@ -1460,6 +1479,7 @@ class Talk {
   #end(failure: string | null, outcome?: TalkOutcome) {
     if (this.#ended) return;
     this.#ended = true;
+    this.#navigation?.close();
     this.deps.clearTimeout(this.#signTimer);
     if (outcome) {
       const code = outcome === 'ok' && this.#replyFailed ? 'error' : outcome;

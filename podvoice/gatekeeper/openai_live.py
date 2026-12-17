@@ -36,6 +36,7 @@ from .provider_budget import (
     ProviderBudgetCoordinator,
     ProviderBudgetUnavailable,
 )
+from .talk import NAVIGATION_TOOL
 from .tool_wire import realtime_function_tool
 from .voice import ToolCall
 
@@ -579,7 +580,15 @@ class OpenAILiveSession:
             )
             instructions += guard
             backend_instructions += guard
-        instructions = _primary_tool_inventory(instructions, [tool["name"] for tool in wire])
+        names = [tool["name"] for tool in wire]
+        if NAVIGATION_TOOL in names:
+            instructions += (
+                "\nKun hvis brugeren nu udtrykkeligt beder om at se en side på denne PodView-skærm "
+                "eller gå tilbage, delegér straks til podview_navigate. At åbne Kø, Lys eller Timere "
+                "ændrer intet på enhederne. Spørgsmål om indhold skal besvares uden sideskift. "
+                "Bekræft kun åbning efter opened. Gentag aldrig forsøget ved manglende bekræftelse."
+            )
+        instructions = _primary_tool_inventory(instructions, names)
         configuration: dict[str, Any] = {
             "model": self.model,
             "instructions": instructions,

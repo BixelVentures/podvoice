@@ -1,3 +1,8 @@
+## 2.1.146
+
+- Chad kan åbne sider i den aktive samtale på skærmen. Kræver indlæst integration 0.1.130.
+- PodView kan skjule sidemenuen lokalt under Skærm og enhed. Fælles afrunding på Chad-panelets lag.
+
 ## 2.1.145
 
 - Chad viser et blødere farveforløb, der fremhæver »Tal nu« og toner ud over musikfeltet. Integration 0.1.129.

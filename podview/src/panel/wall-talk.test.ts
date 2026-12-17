@@ -10,6 +10,8 @@ import {
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
   './wall-talk';
 
+import {currentScreen, resetNav, useNav} from './nav';
+
 class FakeSocket implements SocketLike {
   binaryType = 'blob';
   readyState = 0;
@@ -290,12 +292,13 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 const phase = () => useWallTalk.getState().phase;
 
 // A talk the engine has started listening in.
-async function listening() {
+async function listening(navigation = false) {
   const fake = setup();
   holdToTalk('kokken', fake.deps);
   await settle();
   fake.socket().open();
-  fake.socket().server({type: 'hello', protocol: 2, rate: 24000});
+  fake.socket().server({type: 'hello', protocol: 2, rate: 24000, wall_navigation: navigation,
+    v: 2, connection_id: 'c'.repeat(32), seq: 1});
   await settle();
   fake.socket().server({type: 'mic', on: true});
   fake.socket().server({type: 'state', state: 'LISTENING'});
@@ -310,6 +313,60 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('navigation on the speaking wall', () => {
+  const request = {type: 'navigate', v: 2, connection_id: 'c'.repeat(32), seq: 4, request_id: 'a'.repeat(32), destination: 'weather'};
+  beforeEach(() => {
+    resetNav();
+    document.body.innerHTML = '<main aria-label="PodView"></main>';
+  });
+  afterEach(() => {
+    resetWallTalk();
+    resetNav();
+    document.body.replaceChildren();
+  });
+
+  it('only advertises navigation with a two-way bridge and ignores unsolicited messages on old bridges', async () => {
+    const fake = await listening();
+    expect(fake.socket().json().find(m => m.type === 'wake')).not.toHaveProperty('navigation');
+    fake.socket().server(request);
+    expect(currentScreen(useNav.getState())).toBe('home');
+    expect(fake.socket().json().some(m => m.type === 'navigate_result')).toBe(false);
+  });
+
+  it('confirms the rendered destination once, keeps listening, and forgets pending work at stop', async () => {
+    const fake = await listening(true);
+    const socket = fake.socket();
+    expect(socket.json().find(m => m.type === 'wake')).toHaveProperty('navigation', true);
+    const replies = () => socket.json().filter(m => m.type === 'navigate_result');
+    socket.server({...request, connection_id: 'e'.repeat(32)});
+    socket.server({...request, seq: 1});
+    expect(currentScreen(useNav.getState())).toBe('home');
+    socket.server(request);
+    expect(currentScreen(useNav.getState())).toBe('weather');
+    vi.advanceTimersByTime(100);
+    expect(replies()).toEqual([]);
+    const main = document.querySelector('main');
+    if (!main) throw Error('missing main');
+    main.innerHTML = '<div data-screen="weather" data-place="center"><section id="weather-view"></section></div>';
+    const section = main.querySelector('section');
+    if (!section) throw Error('missing section');
+    vi.spyOn(section, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 80, 60)] as
+      unknown as DOMRectList);
+    vi.advanceTimersByTime(100);
+    expect(replies()).toEqual([{request_id: request.request_id, destination: 'weather', type: 'navigate_result',
+      status: 'opened'}]);
+    expect(phase()).toBe('listening');
+    socket.server({...request, seq: 5, destination: 'back'});
+    expect(currentScreen(useNav.getState())).toBe('weather');
+    socket.server({...request, seq: 6, destination: 'back', request_id: 'b'.repeat(32)});
+    expect(currentScreen(useNav.getState())).toBe('home');
+    stopWallTalk();
+    vi.advanceTimersByTime(3500);
+    expect(replies()).toHaveLength(1);
+    expect(phase()).toBe('idle');
+  });
 });
 
 describe('the wall talk', () => {

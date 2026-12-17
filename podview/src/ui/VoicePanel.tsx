@@ -70,7 +70,8 @@ export function VoicePanel({
   return (
     <section aria-label="Chad" data-voice-panel={phase}
       className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-pv-s2 overflow-hidden
-        rounded-pv-widget bg-pv-surface p-pv-s2 font-pv text-pv-ink">
+        rounded-pv-widget bg-pv-surface p-pv-s2 font-pv text-pv-ink
+        [clip-path:inset(0_round_var(--radius-pv-widget))]">
       <AnimatePresence initial={false}>
         <motion.div key={tint} aria-hidden="true" initial={{opacity: 0}} exit={{opacity: 0}}
           animate={{opacity: idle ? .5 : phase === 'starting' ? .26 : 1}}

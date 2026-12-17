@@ -208,6 +208,9 @@ export const level = (state: NavState) => state.stack.length - 1;
 // The screens that are mounted now: Hjem, the current, the previous and a prewarmed one, in a stable order.
 export function mountedScreens(state: NavState, order: readonly ScreenId[]): ScreenId[] {
   const keep = new Set<ScreenId>(['home', top(state.stack)]);
+  // A cooking detour can cross several screens and outlast the previous-screen timer.
+  // Retain the recipe's compact pane and its exact scroll positions until leaving its stack.
+  if (state.stack.some(route => route.screen === 'recipe')) keep.add('recipe');
   if (state.previous) keep.add(state.previous);
   if (state.warm) keep.add(state.warm);
   return order.filter(id => keep.has(id));

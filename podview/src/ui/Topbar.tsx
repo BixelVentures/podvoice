@@ -309,7 +309,7 @@ function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
   ariaLabel: string;
   footnote: boolean;
 }) {
-  const live = ['starting', 'listening', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
+  const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
   const status = state && state !== 'hvile' ? SVAR_PILL[state].key : null;
   const alone = chad.inPanel;
   return (

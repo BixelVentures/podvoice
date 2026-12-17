@@ -36,6 +36,7 @@ from .ha_timers import TOOLS as TIMER_TOOLS
 from .led import led_command_for
 from .playout import PlayoutClock
 from .prompt import PROMPT_VERSION, SYSTEM_PROMPT_DA
+from .talk import NAVIGATION_DECLARATION, NAVIGATION_TOOL, BrowserLink
 from .voice import (
     AudioChunk,
     Idle,
@@ -712,6 +713,8 @@ class ThinSession:
         self._presentation_room = presentation_room or room
         self._presentation_owner = presentation_owner
         self._wall_thread: str | None = None
+        self._wall_navigation_revision: int | None = None
+        self._wall_navigation_delegations: set[str] = set()
         self.attention = attention
         self.heartbeat = heartbeat
         self.brain = brain
@@ -1796,6 +1799,8 @@ class ThinSession:
         self._live_confirmation_generation = None
         self._live_backend_revisions.clear()
         self._live_backend_delegations.clear()
+        self._wall_navigation_revision = None
+        self._wall_navigation_delegations.clear()
         self._reset_live_quiet()
         self._live_idle_input_owner = None
         self._live_activity_latest = None
@@ -2065,6 +2070,7 @@ class ThinSession:
         # Lifecycle semantics are available for every provider/session, but this
         # reserved signal is handled by ThinSession and never dispatched to HA.
         reserved = {
+            NAVIGATION_TOOL,
             END_CONVERSATION_TOOL,
             WAIT_FOR_USER_TOOL,
             APPROVE_ACTION_TOOL,
@@ -2083,6 +2089,12 @@ class ThinSession:
         )
         if self.live_alpha:
             decls.append(RECONSIDER_ACTION_DECLARATION)
+        if (
+            self._wall_talk()
+            and isinstance(self.voicepe, BrowserLink)
+            and self.voicepe.can_navigate()
+        ):
+            decls.append(NAVIGATION_DECLARATION)
         self.brain.tool_declarations = decls
         if self.live_alpha:
             self.brain.confirmation_enabled = self._live_confirmation_supported()
@@ -3841,7 +3853,7 @@ class ThinSession:
         if (
             self._live_review is not None
             or len(batch.calls) != 1
-            or call.name == RECONSIDER_ACTION_TOOL
+            or call.name in {RECONSIDER_ACTION_TOOL, NAVIGATION_TOOL}
             or batch.response_id not in self._live_backend_revisions
             or not self.brain.review_batch_isolated(batch.response_id, batch.generation)
         ):
@@ -4017,6 +4029,7 @@ class ThinSession:
                         self._retire_live_review()
                         review_denial = failure("review_declined", "No action was executed.")
                 exclusive = {
+                    NAVIGATION_TOOL,
                     END_CONVERSATION_TOOL,
                     WAIT_FOR_USER_TOOL,
                     APPROVE_ACTION_TOOL,
@@ -4111,6 +4124,45 @@ class ThinSession:
                         result = {"ok": True, "data": {"decision": WAIT_FOR_USER_TOOL}}
                         if self._voice_window is not None:
                             self._voice_window.wait_for_user(time.monotonic())
+                    elif call.name == NAVIGATION_TOOL:
+                        destination = call.args.get("destination")
+                        if (
+                            not self._wall_talk()
+                            or not isinstance(self.voicepe, BrowserLink)
+                            or not self.voicepe.can_navigate()
+                            or set(call.args) != {"destination"}
+                            or not isinstance(destination, str)
+                            or revision is None
+                            or (self._wall_thread is not None and revision == 0)
+                            or revision != self._live_input_revision
+                            or revision == self._wall_navigation_revision
+                            or batch.delegation_id in self._wall_navigation_delegations
+                            or self._live_backend_orders.get(batch.response_id)
+                            != self.brain.backend_sequence
+                            or self._live_backend_control_revisions.get(batch.response_id)
+                            != self._live_control_revision
+                            or not dispatch_current()
+                            or not self.brain.tool_batch_is_admitted(
+                                batch.response_id, batch.generation
+                            )
+                        ):
+                            result = failure(
+                                "navigation_rejected", "No current request. Do not retry."
+                            )
+                        else:
+                            # Consume before sending. Even a lost receipt cannot cause a second back.
+                            self._wall_navigation_revision = revision
+                            self._wall_navigation_delegations.add(batch.delegation_id)
+                            status = await self.voicepe.navigate(destination)
+                            if status == "opened":
+                                result = {
+                                    "ok": True,
+                                    "data": {"navigation": status, "destination": destination},
+                                }
+                            else:
+                                result = failure(
+                                    "navigation_" + status, "Opening not confirmed. Do not retry."
+                                )
                     elif self.tools is None or call.name not in self._tool_declaration_hashes:
                         result = failure("stale_schema", "Tool was not declared for this session.")
                     else:
@@ -4253,6 +4305,8 @@ class ThinSession:
                     batch.response_id, results, generation=batch.generation
                 )
                 observe("returned")
+            if NAVIGATION_TOOL in names:
+                return
             self._offer_visual_receipts(
                 results,
                 epoch=epoch,
@@ -8067,6 +8121,7 @@ class ThinSession:
             or not isinstance(message, str)
             or event.status != "completed"
             or event.tool_call_count
+            or event.delegation_id in self._wall_navigation_delegations
         ):
             return
         epoch, session, provider = self._epoch, self._history_session, self.brain
