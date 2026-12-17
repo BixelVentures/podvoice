@@ -17,7 +17,8 @@ ACTIONS = frozenset(
     (
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
         "task_write command radio search picks library queue_read weather photos recipes answers talk link "
-        "tap page navigation ro_open ro_close scroll press render speaker resume_frame"
+        "tap page navigation ro_open ro_close scroll press render speaker resume_frame "
+        "ipad_return ipad_touch ipad_pointer ipad_click ipad_host_pointer"
     ).split()
 )
 CODES = frozenset(

@@ -68,7 +68,9 @@ it.each([false, true])('starts Find musik without waiting for cover decode or pa
   expect(view.container.querySelector('[data-screen="find"]')?.hasAttribute('inert')).toBe(true);
 });
 
-it('resumes a cold push even if WebKit drops its queued first-paint frames while away', async () => {
+it.each(['panel', 'host'] as const)('restores a cold push after a %s-only app switch loses its frames', async origin => {
+  const host = Object.assign(new EventTarget(), {document: new EventTarget()});
+  if (origin === 'host') vi.spyOn(window, 'parent', 'get').mockReturnValue(host as unknown as Window);
   MotionGlobalConfig.skipAnimations = false;
   const view = render(<Stack />);
   const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
@@ -82,7 +84,8 @@ it('resumes a cold push even if WebKit drops its queued first-paint frames while
   const current = view.container.querySelector<HTMLElement>('[data-screen="tasks"]');
   expect(current?.style.pointerEvents).toBe('none');
   expect(view.container.querySelector('[data-screen="home"]')?.hasAttribute('inert')).toBe(true);
-  fireEvent(window, new Event('pageshow'));
+  if (origin === 'host') host.document.dispatchEvent(new Event('visibilitychange'));
+  else fireEvent(window, new Event('pageshow'));
   await waitFor(() => { expect(current?.style.pointerEvents).toBe('auto'); });
   expect(current?.style.opacity).toBe('1');
   expect(useNav.getState().stack.at(-1)?.screen).toBe('tasks');

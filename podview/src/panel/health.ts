@@ -2,6 +2,7 @@
 // command podvoice/panel_heartbeat carries the bundle digest the wall runs, its uptime, room and screen. HA's
 // binary_sensor »PodView væg online« turns off when the beats stop, and flags a wall that still runs an old bundle.
 // Alongside, the frame meter's touch summaries are folded into one »frames« report every few minutes.
+import {recordFault} from '../lib/diagnostics/faults';
 import type {HaTransport} from '../lib/ha/transport';
 import {readFailure, transport as appTransport} from '../lib/ha/transport';
 import type {Reporter} from './report';
@@ -31,6 +32,52 @@ export async function micState(win: Window = globalThis.window): Promise<MicStat
   }
 }
 
+// The Companion host can be the only document notified of an app switch. Count each observed
+// input channel once per return. Silence (including a return without a tap) is never a failure.
+function watchIpadReturns(win: Window) {
+  const pages = [{target: win, doc: win.document}];
+  try {
+    const host = win.parent;
+    if (host !== win && host.document !== win.document) pages.push({target: host, doc: host.document});
+  } catch { /* A cross-origin host is out of scope. */ }
+  const cleanup: (() => void)[] = [];
+  const listen = (target: EventTarget, type: string, listener: EventListener) => {
+    target.addEventListener(type, listener, {capture: true, passive: true});
+    cleanup.push(() => { target.removeEventListener(type, listener, true); });
+  };
+  let away = false;
+  let seen: Set<string> | null = null;
+  const hide = () => {
+    away = true;
+    seen = null;
+  };
+  const show = () => {
+    if (!away || pages.some(page => page.doc.visibilityState !== 'visible')) return;
+    away = false;
+    seen = new Set();
+    recordFault('ipad_return', 'ok');
+  };
+  const first = (action: string) => (event: Event) => {
+    if (!seen || !event.isTrusted || seen.has(action)) return;
+    seen.add(action);
+    recordFault(action, 'ok');
+  };
+  for (const {target, doc} of pages) {
+    listen(doc, 'visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') hide();
+      else show();
+    });
+    listen(target, 'pagehide', hide);
+    listen(target, 'pageshow', show);
+    listen(target, 'pointerdown', first(target === win ? 'ipad_pointer' : 'ipad_host_pointer'));
+  }
+  listen(win, 'touchstart', first('ipad_touch'));
+  listen(win, 'click', first('ipad_click'));
+  return () => {
+    for (const remove of cleanup) remove();
+  };
+}
+
 // Only while visible. HA's ordinary next beat or a new state push can recover the link, with no action replay.
 const HEARTBEAT_TIMEOUT_MS = 5000;
 
@@ -58,6 +105,7 @@ export function installHeartbeat({
   const ipadApp = nav.userAgent.includes('Home Assistant/') &&
     (nav.platform === 'iPad' || nav.userAgent.includes('iPad') ||
       (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1));
+  const stopReturns = ipadApp ? watchIpadReturns(win) : null;
   let mic: MicState | null = null;
   const readMic = () => {
     void micState(win).then(state => {
@@ -146,6 +194,7 @@ export function installHeartbeat({
     clearTimeout(timer);
     clearTimeout(first);
     unsubscribe?.();
+    stopReturns?.();
     win.document.removeEventListener('visibilitychange', shown);
   };
 }

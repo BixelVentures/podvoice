@@ -77,6 +77,16 @@ export default defineConfig({
     'process.env.NODE_ENV': JSON.stringify('production'),
   },
   plugins: [
+    // Only Motion's shared frame batcher gets a replaceable paint request. The HA host,
+    // React and other requestAnimationFrame users keep the browser's original scheduler.
+    {
+      name: 'podview-motion-frame',
+      transform(code, id) {
+        if (!id.endsWith('/motion-dom/dist/es/frameloop/frame.mjs')) return;
+        const driver = JSON.stringify(path.join(root, 'src/lib/motion/panel-frame.ts'));
+        return 'import {requestMotionFrame as requestAnimationFrame} from ' + driver + ';\n' + code;
+      },
+    },
     react(),
     babel({presets: [reactCompilerPreset()]}),
     tailwindcss(),

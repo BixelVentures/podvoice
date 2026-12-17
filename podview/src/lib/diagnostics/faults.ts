@@ -12,6 +12,7 @@ const actions = new Set([
   'vehicle', 'task_read', 'task_write', 'command', 'radio', 'search', 'picks', 'library', 'queue_read', 'weather',
   'photos', 'recipes', 'answers', 'talk', 'link', 'tap', 'page', 'navigation', 'ro_open', 'ro_close', 'scroll',
   'press', 'render', 'speaker', 'resume_frame',
+  'ipad_return', 'ipad_touch', 'ipad_pointer', 'ipad_click', 'ipad_host_pointer',
 ]);
 const codes = new Set([
   'ok', 'unknown', 'unconfirmed', 'rejected', 'not_sent', 'timeout', 'unreadable', 'offline', 'unavailable',

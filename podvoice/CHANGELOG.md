@@ -1,3 +1,9 @@
+## 2.1.140
+
+- PodView genoptager afbrudte skærmskift, også når kun Home Assistant får besked om appskiftet.
+- På nyere iPads håndterer browseren rulning uden PodViews globale blokering af fingerbevægelser.
+- Lokal fejloversigt skelner mellem retur, berøring og klik i iPad-appen. Integration 0.1.124.
+
 ## 2.1.139
 
 - PodView følger den aktive Spotify-højttaler på tværs af skærme og bevarer afspilleren ved fokusskift.

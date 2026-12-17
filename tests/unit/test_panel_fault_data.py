@@ -82,3 +82,16 @@ def test_last_complete_day_across_midnight_and_partial_intervals():
     assert group["count_24h"] == 2 and group["attempts_24h"] == 4
     assert group["count"] == 6 and "slots" not in group
     assert report["activity"][0]["ok_24h"] == 2
+
+
+def test_ipad_return_signals_are_activity_only():
+    actions = ["ipad_return", "ipad_touch", "ipad_pointer", "ipad_click", "ipad_host_pointer"]
+    data = {}
+    for number, action in enumerate(actions):
+        batch = event(number, action=action, code="ok", max_ms=0)
+        assert pool.clean_batch(batch, NOW) == batch
+        data = pool.merge_batch(data, batch, NOW)
+    report = pool.summary(data, NOW)
+    assert not report["groups"]
+    assert {row["action"] for row in report["activity"]} == set(actions)
+    assert all(row["attempts"] is None and row["ok"] == 2 for row in report["activity"])

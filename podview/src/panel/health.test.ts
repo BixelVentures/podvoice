@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import * as faults from '../lib/diagnostics/faults';
 import {createFakeHass} from '../lib/ha/ha-fixture';
 import {callService, createHaTransport, haKeys} from '../lib/ha/transport';
 import {createQueryClient} from '../lib/query/client';
@@ -49,6 +50,58 @@ describe('wall heartbeat', () => {
       const message = sent.mock.calls[0]?.[0];
       expect(message).toEqual({type: 'podvoice/panel_heartbeat', ...info, uptime_s: 0, mic: 'insecure',
         ...(expected ? {ipad_app: true} : {})});
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['Home Assistant/1', 'Safari'])('counts only first trusted iPad return signals in %s', agent => {
+    const {source} = panel();
+    const log = vi.spyOn(faults, 'recordFault');
+    const host = Object.assign(new EventTarget(), {
+      document: Object.assign(new EventTarget(), {visibilityState: 'visible'}),
+    });
+    const child = Object.assign(new EventTarget(), {
+      document: Object.assign(new EventTarget(), {visibilityState: 'visible'}),
+      parent: host, performance: window.performance, navigator: {platform: 'iPad', userAgent: agent},
+    });
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info, win: child as unknown as Window});
+    const input = (target: EventTarget, type: string) => {
+      target.dispatchEvent(Object.defineProperty(new Event(type), 'isTrusted', {value: true}));
+    };
+    const visibility = (target: typeof host, state: string) => {
+      target.document.visibilityState = state;
+      target.document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      child.dispatchEvent(new Event('pageshow'));
+      input(child, 'click');
+      visibility(host, 'hidden');
+      input(host, 'pointerdown');
+      visibility(host, 'visible');
+      child.dispatchEvent(new Event('click'));
+      expect(log.mock.calls).toEqual(agent === 'Safari' ? [] : [['ipad_return', 'ok']]);
+      for (let i = 0; i < 2; i++) {
+        input(host, 'pointerdown');
+        for (const kind of ['touchstart', 'pointerdown', 'click']) input(child, kind);
+      }
+      visibility(child, 'hidden');
+      visibility(host, 'hidden');
+      visibility(child, 'visible');
+      visibility(host, 'visible');
+      child.dispatchEvent(new Event('pageshow'));
+      input(child, 'pointerdown');
+      child.dispatchEvent(new Event('pagehide'));
+      child.dispatchEvent(new Event('pageshow'));
+      input(child, 'click');
+      stop();
+      input(host, 'pointerdown');
+      input(child, 'touchstart');
+      expect(log.mock.calls).toEqual(agent === 'Safari' ? [] : [
+        ['ipad_return', 'ok'], ['ipad_host_pointer', 'ok'], ['ipad_touch', 'ok'], ['ipad_pointer', 'ok'],
+        ['ipad_click', 'ok'], ['ipad_return', 'ok'], ['ipad_pointer', 'ok'], ['ipad_return', 'ok'],
+        ['ipad_click', 'ok'],
+      ]);
     } finally {
       stop();
     }

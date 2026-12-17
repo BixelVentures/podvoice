@@ -1,10 +1,20 @@
 // The stage never moves under a finger (owner, 27 Nov: »no pull-to-refresh and no overscroll bounce; the whole
 // PodView stage is fixed«). html and body already say overscroll-behavior: none, but WKWebView (HA Companion) still
 // rubber-bands a touch no scroller takes, and hands a pull at a list's top on to the page (pull-to-refresh). So one
-// non-passive touchmove listener per window holds every move that no scroller under the finger can take in its
+// non-passive touchmove listener per window (except on modern iPads) holds moves no scroller can take in its
 // direction: a list scrolls as long as it has room, and past its edge nothing moves at all. A control that owns its
 // drag (a slider, Cover Flow: touch-action none) is not a scroll and is left alone; so is a pinch.
 const installed = new WeakSet<Window>();
+
+// WebKit #306598: an active touchmove listener can leave iOS waiting forever for a gesture reply.
+// On iPad, including desktop mode, let the stage and HA host contain overscroll in CSS instead.
+// A native edge bounce may still occur in Companion. Losing touch throughout the app is worse.
+export function cssOverscrollOnly(win: {navigator?: Navigator; CSS?: Partial<Pick<typeof CSS, 'supports'>>}): boolean {
+  const nav = win.navigator;
+  if (!nav || !(nav.platform === 'iPad' || nav.userAgent.includes('iPad') ||
+    (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1))) return false;
+  return win.CSS?.supports?.('overscroll-behavior', 'none') === true;
+}
 
 /** Whether `node` can still scroll for a finger moving by (dx, dy) (a finger moving down scrolls towards the top). */
 export function canScroll(node: Element, dx: number, dy: number, win: Window): boolean {
@@ -30,7 +40,7 @@ export function takesMove(target: Element | null, dx: number, dy: number, win: W
 }
 
 export function installScrollGuard(win: Window = window): void {
-  if (installed.has(win)) return;
+  if (installed.has(win) || cssOverscrollOnly(win)) return;
   installed.add(win);
   // One decision per touch, on its first move: a scroll that has started is the browser's (its later moves cannot be
   // cancelled anyway), and a held touch stays held, so a list is never read again frame by frame.

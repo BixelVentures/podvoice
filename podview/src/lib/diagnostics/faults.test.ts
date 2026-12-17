@@ -180,3 +180,14 @@ it('falls back to memory when local storage is unavailable', async () => {
     storage.mockRestore();
   }
 });
+
+it('batches iPad return counters without event details', async () => {
+  sender = open();
+  const actions = ['ipad_return', 'ipad_touch', 'ipad_pointer', 'ipad_click', 'ipad_host_pointer'];
+  for (const action of actions) recordFault(action, 'ok');
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS).toHaveBeenCalledTimes(1);
+  expect(callWS.mock.calls[0]?.[0].rows).toEqual(actions.map(action => ({
+    screen: 'find', action, code: 'ok', count: 1, max_ms: 0,
+  })));
+});

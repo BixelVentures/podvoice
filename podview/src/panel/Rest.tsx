@@ -32,6 +32,7 @@ import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestCloc
 import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
 import type {Axis} from '../ui/rest-gesture';
+import {onPanelInterrupt} from './interrupt';
 import {currentScreen, useNav} from './nav';
 import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
@@ -531,14 +532,10 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
   }, [pager, y, dimmed]);
   useEffect(() => {
     window.addEventListener('blur', interrupt);
-    window.addEventListener('pagehide', interrupt);
-    window.addEventListener('pageshow', interrupt);
-    document.addEventListener('visibilitychange', interrupt);
+    const stop = onPanelInterrupt(interrupt);
     return () => {
       window.removeEventListener('blur', interrupt);
-      window.removeEventListener('pagehide', interrupt);
-      window.removeEventListener('pageshow', interrupt);
-      document.removeEventListener('visibilitychange', interrupt);
+      stop();
     };
   }, [interrupt]);
   const spot = (event: ReactPointerEvent<HTMLElement>, at: Touch) => ({

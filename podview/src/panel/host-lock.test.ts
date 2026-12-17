@@ -141,3 +141,52 @@ it('releases the parent when HA collapses the iframe without pagehide, and disco
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  ['iPad', 'iPad', 5],
+  ['desktop-mode iPad', 'MacIntel', 5],
+  ['iPad user agent', '', 1],
+] as const)('keeps both scroll guards free of blocking touch listeners on a modern %s', (_, platform, points) => {
+  const {win, frame} = panel();
+  Object.assign(win, {
+    navigator: {platform, userAgent: platform ? 'AppleWebKit' : 'iPad AppleWebKit', maxTouchPoints: points},
+    CSS: {supports: (name: string, value: string) => name === 'overscroll-behavior' && value === 'none'},
+  });
+  const outside = vi.spyOn(window, 'addEventListener');
+  const inside = vi.spyOn(win, 'addEventListener');
+  installScrollGuard(win);
+  cleanup.push(installHostLock(win));
+  for (let n = 0; n < 2; n++) {
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.documentElement.style.getPropertyValue('overscroll-behavior')).toBe('none');
+    touch(win, 'touchstart', 0);
+    expect(touch(win)).toBe(false);
+    expect(touch(window)).toBe(false);
+    win.dispatchEvent(new Event('pagehide'));
+    expect(document.body.style.overflow).not.toBe('hidden');
+    win.dispatchEvent(new Event('pageshow'));
+  }
+  for (const [type, , options] of [...inside.mock.calls, ...outside.mock.calls]) {
+    if (type === 'touchmove' || type === 'touchstart') expect(options).toMatchObject({passive: true});
+  }
+  frame.remove();
+  expect(touch(window)).toBe(false);
+  expect(document.body.style.overflow).not.toBe('hidden');
+});
+
+it.each([
+  ['older iPad', 'iPad', 5, false],
+  ['desktop Mac', 'MacIntel', 0, true],
+  ['other touch device', 'Linux', 5, true],
+] as const)('retains the edge guard in the panel and host on an %s', (_, platform, points, supported) => {
+  const {win} = panel();
+  Object.assign(win, {
+    navigator: {platform, userAgent: 'AppleWebKit', maxTouchPoints: points},
+    CSS: {supports: () => supported},
+  });
+  installScrollGuard(win);
+  cleanup.push(installHostLock(win));
+  touch(win, 'touchstart', 0);
+  expect(touch(win)).toBe(true);
+  expect(touch(window)).toBe(true);
+});
