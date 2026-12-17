@@ -122,6 +122,7 @@ describe('Find musik on the HA panel', () => {
     expectView(find, 'Lyt nu');
     expect((field as HTMLInputElement).value).toBe('flume');
     expect(await find.findByRole('button', {name: 'Afspil Flume · Bon Iver'})).toBeTruthy();
+    expect(find.queryByRole('button', {name: /Gem som favorit|Fjern fra favoritter/})).toBeNull();
     expect(searches()).toEqual([{query: 'flume', kind: 'all'}]);
     expect(called('play_media')).toHaveLength(0);
   });
@@ -144,18 +145,29 @@ describe('Find musik on the HA panel', () => {
     expect(called('music_shelf')).toHaveLength(2);
   });
 
-  it('a saved mix appears in Favoritter on this display and removing it never plays it', async () => {
-    const user = userEvent.setup();
-    const find = mount();
-    await user.click(await find.findByRole('button', {name: 'Åbn Rainy Jazz'}));
-    await user.click(find.getByRole('button', {name: 'Gem som favorit på denne skærm · Rainy Jazz'}));
-    await user.click(screen.getByRole('button', {name: 'Tilbage'}));
-    await user.click(find.getByRole('radio', {name: 'Favoritter'}));
-    const favorites = within(find.getByRole('group', {name: 'Favoritter'}));
-    expect(favorites.getByRole('button', {name: 'Afspil Rainy Jazz · Playliste'})).toBeTruthy();
-    await user.click(favorites.getByRole('button', {name: 'Fjern fra favoritter på denne skærm · Rainy Jazz'}));
-    expect(find.queryByRole('button', {name: 'Afspil Rainy Jazz · Playliste'})).toBeNull();
-    expect(called('play_media')).toHaveLength(0);
+  it('keeps saved mixes playable without offering heart controls in mix details or collections', async () => {
+    const key = 'podview.find-favorites.v1';
+    const saved = JSON.stringify([{...FAKE_PLAYLISTS[0], kind: 'playlist', byline: null}]);
+    localStorage.setItem(key, saved);
+    try {
+      const user = userEvent.setup();
+      const find = mount();
+      const heart = () => find.queryByRole('button', {name: /Gem som favorit|Fjern fra favoritter/});
+      await user.click(await find.findByRole('button', {name: 'Åbn Rainy Jazz'}));
+      expect(heart()).toBeNull();
+      await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+      await user.click(find.getByRole('radio', {name: 'Favoritter'}));
+      const savedMix = () => find.getByRole('button', {name: 'Afspil Rainy Jazz · Playliste'});
+      expect(savedMix()).toBeTruthy();
+      expect(heart()).toBeNull();
+      await user.click(find.getByRole('button', {name: 'Vis alle'}));
+      expect(savedMix()).toBeTruthy();
+      expect(heart()).toBeNull();
+      expect(localStorage.getItem(key)).toBe(saved);
+      expect(called('play_media')).toHaveLength(0);
+    } finally {
+      localStorage.removeItem(key);
+    }
   });
 
   it('uses a seasonal shelf as the second AI pick when there is no artist shelf', async () => {
@@ -440,6 +452,7 @@ describe('Find musik on the HA panel', () => {
     // The top result (the artist named as searched), all matching songs, then playlists, albums, artists and podcasts.
     const top = await within(results).findByRole('button', {name: 'Afspil Bon Iver · Kunstner'});
     expect(top.closest('section')?.querySelector('h2')?.textContent).toBe('Topresultat');
+    expect(within(results).queryAllByRole('button', {name: /Gem som favorit|Fjern fra favoritter/})).toHaveLength(0);
     expect(playLabels(within(results).getByRole('group', {name: 'Sange'}))).toEqual(
       FAKE_TRACKS.map(track => `Afspil ${track.title} · ${track.artist}`));
     for (const name of ['Playlister', 'Albums'])

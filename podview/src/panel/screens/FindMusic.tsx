@@ -17,7 +17,7 @@ import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, Segment} from '..
 import {ViewSelector} from '../../ui/Controls';
 import {directQueue, useNav} from '../nav';
 import {Queue} from './music-queue';
-import {FavoriteAction, useFavorites} from './find-favorites';
+import {useFavorites} from './find-favorites';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
   QuickPick, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton, ShelfTileSpace,
@@ -130,10 +130,7 @@ function TrackGrid({items, destination, title, detail = false}: {items: readonly
         <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
           label={labelOf(item, kindOf(item))} busy={starting === item.uri} playing={playing(item)}
           disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
-          action={<div className="flex items-center gap-pv-s1">
-            {detail || title === 'Favoritter' ? <FavoriteAction item={item} /> : null}
-            <QueueAdd item={item} destination={destination} />
-          </div>} />
+          action={<QueueAdd item={item} destination={destination} />} />
       ))}
     </div>
   );
@@ -226,7 +223,6 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
                 label={labelOf(top, top.kind === 'track' ? top.byline ?? '' : KIND_LABEL[top.kind])}
                 busy={starting === top.uri} playing={playing(top)} disabled={!destination}
                 onPress={() => { startItem(destination, top, 'search'); }} />
-              <FavoriteAction item={top} />
               <QueueAdd item={top} destination={destination} />
               </div>
             </section>
@@ -237,7 +233,7 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
               <div className="grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2" role="group" aria-label="Sange">
                 {songs.map(item => (
                   <QuickPick key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
-                    action={<><FavoriteAction item={item} /><QueueAdd item={item} destination={destination} /></>}
+                    action={<QueueAdd item={item} destination={destination} />}
                     label={labelOf(item, item.byline ?? '')} busy={starting === item.uri} playing={playing(item)}
                     disabled={!destination} onPress={() => { startItem(destination, item, 'search'); }} />
                 ))}
@@ -449,12 +445,9 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
         <ShelfCover src={item.artwork} title={item.name} />
         <div className="flex min-w-0 flex-col items-start gap-pv-s2">
           <p className={STATUS}>{[kindOf(item), item.byline].filter(Boolean).join(' · ')}</p>
-          <div className="flex items-center gap-pv-s2">
-            <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
-              startItem(destination, item, 'mix');
-            }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
-            <FavoriteAction item={item} />
-          </div>
+          <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
+            startItem(destination, item, 'mix');
+          }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
         </div>
       </div>
       <StartFailed source="mix" />
@@ -582,7 +575,7 @@ function Listen({destination}: {destination: string | null}) {
   const extra = picks.data?.shelves.find(shelf => shelf.id === 'ai_artist')
     ?? picks.data?.shelves.find(shelf => shelf.id === 'ai_season');
   const overview = !page || (page.kind === 'search' && !query);
-  const empty = category === 'Favoritter' ? 'Brug hjertet til at gemme favoritter på denne skærm.'
+  const empty = category === 'Favoritter' ? 'Ingen gemte favoritter på denne skærm.'
     : 'Her vises musik, når I har lyttet på Spotify.';
   return (
     <>

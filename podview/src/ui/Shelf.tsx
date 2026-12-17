@@ -400,16 +400,22 @@ interface MixCoverProps {
 
 /** Covers open a collection. Only the supplied session can show a play or pause marker. */
 export function MixCover({title, line, cover, count, playing, paused, onPress}: MixCoverProps) {
+  // Keep the title inside the dark part of the artwork, even when it needs extra lines.
+  const titleSize = title.length > 30 ? 'text-[3.1cqw] line-clamp-5'
+    : title.length > 16 ? 'text-[4cqw] line-clamp-4' : 'text-[4.3cqw] line-clamp-3';
   const state = playing ? 'Spiller' : paused ? 'På pause'
     : count == null ? null : count === 1 ? '1 sang' : String(count) + ' sange';
   return (
     <TapButton aria-label={'Åbn ' + title} aria-description={state ?? undefined} onPress={onPress}
       className={cx(pressable, 'block min-w-0 shrink-0 basis-[calc((100%-48px)/3)] snap-start text-left')}>
-      <span className="relative isolate block aspect-[1.46] overflow-hidden rounded-[20px] bg-pv-surface-2">
+      <span className="relative isolate block aspect-[4/5] overflow-hidden rounded-[20px] bg-pv-surface-2">
         <ShelfCover title={title} src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
-        <span className="absolute inset-0 -z-10 bg-linear-to-b from-black/75 via-black/50 to-transparent" />
-        <span className="mt-[7%] mx-[6%] line-clamp-2 text-[5.1cqw] leading-[.96] font-extrabold tracking-[-.05em]
-          break-words text-white">{title}</span>
+        <span className="block bg-linear-to-b from-black/90 via-black/65 via-[calc(100%-12cqw)] to-transparent
+          px-[7%] pt-[7%] pb-[12cqw]">
+          <span className={cx(titleSize, 'leading-[1.1] font-bold tracking-[-.02em] text-balance break-words text-white')}>
+            {title}
+          </span>
+        </span>
         {state ? (
           <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-pv-pill bg-pv-surface px-3 py-1.5
             text-[13px] font-bold text-pv-ink">
