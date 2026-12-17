@@ -664,7 +664,8 @@ async def test_partial_owner_first_provider_response_429_never_retries_and_relea
 async def test_partial_owner_setup_failure_releases_before_next_acquire(monkeypatch):
     ws = _QueueWS()
     http = _HTTP(ws)
-    ledger = ProviderBudgetCoordinator()
+    # Measure release in isolation. At 40k TPM even 1.5 ms of scheduler delay can refill a token.
+    ledger = ProviderBudgetCoordinator(monotonic=lambda: 100.0)
     ledger.update_rate_limits(
         "secret",
         "model",
