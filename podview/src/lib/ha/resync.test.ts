@@ -95,13 +95,13 @@ describe('resync on wake', () => {
   });
 });
 
-it('refreshes on a host-only return or sustained blur, never on ordinary focus changes', () => {
+it('refreshes on iPad host-only return or sustained blur, never on ordinary focus changes', () => {
   let at = 1000;
   const resync = vi.fn();
   const host = new EventTarget();
   Object.assign(host, {document: new EventTarget()});
   const child = new EventTarget() as Window;
-  Object.assign(child, {parent: host, document});
+  Object.assign(child, {parent: host, document, navigator: {platform: 'MacIntel', maxTouchPoints: 5}});
   const stop = installResync({resync} as unknown as HaTransport, child, () => at);
   try {
     host.dispatchEvent(new Event('pageshow'));
@@ -122,4 +122,41 @@ it('refreshes on a host-only return or sustained blur, never on ordinary focus c
   at += 3000;
   host.dispatchEvent(new Event('pageshow'));
   expect(resync).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a healthy Mac window current on refocus but still notices a closed socket and a real wake', () => {
+  let at = 0;
+  const client = createQueryClient();
+  const source = createHaTransport(client);
+  const fake = createFakeHass();
+  const socket = {...fake.hass.connection, connected: true};
+  source.setHass({...fake.hass, connection: socket});
+  const host = new EventTarget();
+  Object.assign(host, {document: new EventTarget()});
+  const child = new EventTarget() as Window;
+  Object.assign(child, {parent: host, document, navigator: {platform: 'MacIntel', maxTouchPoints: 0}});
+  const stop = installResync(source, child, () => at);
+  const refocus = () => {
+    host.dispatchEvent(new Event('blur'));
+    at += 10_000;
+    child.dispatchEvent(new Event('focus'));
+  };
+  try {
+    refocus();
+    refocus();
+    expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true, generation: 0});
+    host.dispatchEvent(new Event('pageshow'));
+    expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true, generation: 1});
+    socket.connected = false;
+    refocus();
+    expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false, generation: 1});
+    socket.connected = true;
+    expect(source.connected()).toBe(false);
+    source.setHass({...fake.hass, connection: socket});
+    expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true, generation: 2});
+    expect(fake.calls).toHaveLength(0);
+  } finally {
+    stop();
+    client.clear();
+  }
 });

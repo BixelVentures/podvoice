@@ -4,7 +4,7 @@
 // (podvoice.music_moods, the add-on's own tables), the AI's shelves (podvoice.music_picks: the add-on's search ideas
 // and reasons, real playlists from Spotify search) and the short-term top artists (podvoice.music_top_artists). Everything is read only on request and kept in the query cache: Spotify's quota is shared, so
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
-// own choices (the submitted query, the chosen theme) are UI state in one Zustand store; a new choice replaces the
+// own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
 // old one at once (last tap wins) and nothing is ever read again by itself.
 import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
@@ -205,6 +205,8 @@ export function useTheme(theme: string | null) {
     ...options,
     staleTime: Infinity,
     gcTime: Infinity,
+    // A refused warm-up is still a reply. Mounting the visible row must not retry it behind »Prøv igen«.
+    retryOnMount: false,
     queryKey: findKey('theme', theme ?? ''),
     enabled: !!theme,
     queryFn: () => search({theme: theme ?? ''}),
@@ -227,16 +229,15 @@ export function aiPicksAllowed(): boolean {
   }
 }
 
-// »AI-valgt«: read only by Find musik, while it is open (its `part`), once per day part: the add-on keeps one plan per
-// day part (at most four model calls a day) and the integration caches its answer. Every other reader (Hjem's Musik
-// widget, the empty player) passes no part and only shows what Find musik already read: it never asks, so nothing
-// reads the picks at the page's start.
+// Visible Hjem and Find musik share the add-on's plan for this day part. The idle player
+// observes the same result without initiating a request.
 export function usePicks(enabled: boolean, weatherEntity: string | null, part?: DayPart) {
   const now = useNow();
   const shown = part ?? dayPartOf(now);
   return useQuery({
     ...options,
     staleTime: Infinity,
+    retryOnMount: false,
     queryKey: findKey('picks', shown, weatherEntity ?? ''),
     enabled: enabled && part !== undefined && aiPicksAllowed(),
     queryFn: async (): Promise<{shelves: AiShelf[]; none: FindError | null}> => {
@@ -391,9 +392,8 @@ type Track = z.infer<typeof tracksSchema>['tracks'][number];
 // PodConnect's library shelves, titled as Hylder: the top tracks (»Det, I spiller mest«) and what was played last
 // (»Fortsæt med at lytte«).
 export const SHELVES = [
-  {kind: 'top', label: 'For dig', service: 'top_tracks', detail: 'Dine topsange', why: 'Det, I spiller mest'},
-  {kind: 'recent', label: 'Fortsæt med at lytte', service: 'recently_played', detail: '',
-    why: 'Det, I har spillet senest'},
+  {kind: 'top', label: 'For dig', service: 'top_tracks', detail: 'Dine topsange'},
+  {kind: 'recent', label: 'Fortsæt med at lytte', service: 'recently_played', detail: ''},
 ] as const;
 export type LibraryShelfKind = (typeof SHELVES)[number];
 
@@ -493,16 +493,16 @@ export const failureText = (error: unknown) =>
 interface FindChoices {
   // The last submitted search (trimmed), or none.
   query: string | null;
-  // The chosen Stemning/Humør theme, or none.
-  theme: string | null;
+  // Explicit choices only. Until then the first visible chip follows the current order in each row.
+  themes: Partial<Record<MoodGroup['id'], string>>;
   submit: (query: string) => void;
   clear: () => void;
-  choose: (theme: string) => void;
+  choose: (group: MoodGroup['id'], theme: string) => void;
 }
 
 export const useFindChoices = create<FindChoices>(set => ({
   query: null,
-  theme: null,
+  themes: {},
   submit: query => {
     const text = query.split(/\s+/).filter(Boolean).join(' ').slice(0, 160);
     set({query: text || null});
@@ -510,14 +510,13 @@ export const useFindChoices = create<FindChoices>(set => ({
   clear: () => {
     set({query: null});
   },
-  // Tapping the chosen theme again closes it.
-  choose: theme => {
-    set(state => ({theme: state.theme === theme ? null : theme}));
+  choose: (group, theme) => {
+    set(state => ({themes: {...state.themes, [group]: theme}}));
   },
 }));
 
 export function resetFindChoices() {
-  useFindChoices.setState({query: null, theme: null});
+  useFindChoices.setState({query: null, themes: {}});
   useFindWaiting.setState({reads: {}});
 }
 

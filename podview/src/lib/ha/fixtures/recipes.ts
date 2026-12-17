@@ -60,11 +60,11 @@ const REJECTED_PATHS: [string, string][] = [
 ];
 const FAILED_PATHS: [string, string][] = [['/nede', 'unavailable'], ['/svarer-ikke', 'timeout']];
 
-/** A recipe as the add-on publishes one (passes recipeSchema), for a link the fake saved. */
+/** recipe_import.py publishes one heading per step and empty strings for missing facts. */
 export function addedRecipe(url: string, title: string, category = 'Aftensmad'): unknown {
   return {title, categories: [category], publisher: 'Mormors køkken', portions: '4 pers.', totalTime: '40 min',
     groups: [{title: 'Ingredienser', lines: ['500 g mel', '2 dl mælk']}], steps: ['Bland det hele.', 'Bag den.'],
-    source: {url, files: []}};
+    phases: ['', 'Bagning'], description: '', image: '', images: [], cookingTime: '', source: {url, files: []}};
 }
 
 const firstLink = (text: string) => /https?:\/\/[^\s<>"']+/i.exec(text)?.[0] ?? null;

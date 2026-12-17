@@ -54,8 +54,9 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     soeg: {size: 'L', prim: 'Find musik', ctx: 'Søg efter sange og kunstnere', musicRows: []},
     tom: {prim: 'Hjem fra skole', ctx: 'Til eftermiddagen', tile: 'music'},
     ikketilg: {prim: 'Vælg musik', ctx: 'Dine playlister', tile: 'disc'},
-    // The S widget holds 132 px a line (G7 #18): copy that fits, never »Regnvejr og t…«.
-    forslag: {prim: 'Regn i aften', ctx: 'Dagens valg', primLines: 2, ctxAi: true, tile: 'disc'},
+    forslag: {size: 'L', prim: 'AI-forslag', ctx: 'Til torsdag morgen',
+      musicRows: ['Rolig morgen', 'Morgenjazz', 'Kaffe og klaver']
+        .map(name => ({name, uri: name, artwork: null}))},
   },
   radio: {
     // Radio's context line may take two lines (`ctxLines`): every station mark stands, spaced without dots; the

@@ -175,10 +175,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   'home-timers':[400,812,172,220],'home-radio':[588,812,172,220],
  },'Hjem has four fixed rows with a large music tile and no extra Svar tile');
  assert.deepEqual([fit.top,fit.player,fit.offset],[24,[784,104,372,692],0],'safe area and player stay aligned');
- // Hjem uses the household library. AI picks are deferred until the family opens Find musik.
- await panel.getByRole('button',{name:/^Musik, Playlister/}).waitFor({timeout:3000});
- await panel.locator('#home-music').getByText('Fredagsbar',{exact:true}).waitFor({timeout:3000});
- assert.equal(await page.evaluate(()=>window.fakeHass.calls.some(c=>c.service==='music_picks')),false);
+ // Hjem and Find musik share one set of suggestions for the current day part.
+ await panel.getByRole('button',{name:/^Musik, AI-forslag/}).waitFor({timeout:3000});
+ await panel.locator('#home-music').getByText('Rainy Jazz',{exact:true}).waitFor({timeout:3000});
+ assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='music_picks').length),1);
  await panel.locator('#home-timers').scrollIntoViewIfNeeded();
  const lower=await homeGeometry();
  assert.deepEqual([lower.top,lower.player],[fit.top,fit.player],'only the left column scrolls');
@@ -502,8 +502,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='volume_set'&&c.data.volume_level===0));
  await aside2.getByRole('button',{name:'Slå lyd til'}).tap();
  await aside2.getByRole('button',{name:'Slå lyd fra'}).waitFor({timeout:1000});
- assert.equal(await page.evaluate(()=>window.fakeHass.calls.some(c=>c.service==='music_picks')),false,
-  'opening the queue alone spends no AI calls');
+ assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='music_picks').length),1,
+  'opening the queue adds no AI calls');
  // The tile still opens Lyt nu after a direct queue visit.
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();

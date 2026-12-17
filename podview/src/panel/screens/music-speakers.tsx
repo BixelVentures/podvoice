@@ -133,7 +133,7 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
   const states = useEntities(rows.map(row => row.id));
   const notReady = useNotReady();
   const failedSpeakers = useSpeakers(state => state.failedSpeakers);
-  const next = useSpeakers(state => state.nextDestination);
+  const next = useSpeakers(state => state.following ?? state.nextDestination);
   const queued = useSpeakers(state => state.queued);
   const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   // The choice this sheet made: a move answers on its row until the speaker there plays it (the wish ends), then ✓;

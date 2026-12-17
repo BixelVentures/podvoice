@@ -147,7 +147,7 @@ function LibraryShelf({shelf, read, destination}: {shelf: LibraryShelfKind; read
   // Never a busy shelf without cards: it stands once its read answered (the page reads it from its start).
   if (isPending) return null;
   return (
-    <ShelfView id={shelf.kind} title={shelf.label} why={shelf.why} items={data?.items} destination={destination}
+    <ShelfView id={shelf.kind} title={shelf.label} items={data?.items} destination={destination}
       detail={shelf.detail} busy={isPending} status={failed ? 'Forslagene kunne ikke hentes.' : ''}
       retry={failed ? () => void refetch() : undefined} />
   );
@@ -162,7 +162,7 @@ function ContinueShelf({contexts, tracks, destination}: {contexts: ReturnType<ty
   if (contexts.isPending) return null;
   if (items?.length) {
     return (
-      <ShelfView id="recent-contexts" title={SHELVES[1].label} why={SHELVES[1].why} destination={destination}
+      <ShelfView id="recent-contexts" title={SHELVES[1].label} destination={destination}
         items={continueItems(items, tracks.data?.items ?? [], SHELF_ITEMS)} />
     );
   }
@@ -330,12 +330,6 @@ function Search({query, destination}: {query: string; destination: string | null
 
 // ---- Stemning and Humør ------------------------------------------------------------------------------------------
 
-// The chip rows' subtitles (every shelf has one).
-const GROUP_LINE: Record<MoodGroup['id'], string> = {
-  mood: 'Playlister til det, I laver',
-  feeling: 'Playlister efter humør',
-};
-
 function ThemeShelf({theme, destination}: {theme: {id: string; title: string}; destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(theme.id);
   // While it is read (again, after a failure) the skeleton tiles stand in the row's place, without the old status.
@@ -360,19 +354,18 @@ function scrollParent(node: HTMLElement): HTMLElement | null {
 
 function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part: DayPart;
   destination: string | null}) {
-  const chosen = useFindChoices(state => state.theme);
+  const chosen = useFindChoices(state => state.themes);
   const choose = useFindChoices(state => state.choose);
   // The chip answers in the tap's own frame; the shelf it opens follows in a deferred render, so mounting a shelf
   // never holds up the choice.
   const shown = useDeferredValue(chosen);
-  // One theme is open at a time. Choosing a Humør chip closes an open Stemning shelf above it, which would pull the
-  // chip away under the finger; the tapped group stays where it was (WebKit has no CSS scroll anchoring).
+  // Anchor only an explicit choice. Filling the initial rows must not move the page.
   const anchor = useRef<{node: HTMLElement; top: number} | null>(null);
   const sections = useRef(new Map<string, HTMLElement>());
-  const pick = (groupId: string, id: string) => {
+  const pick = (groupId: MoodGroup['id'], id: string) => {
     const node = sections.current.get(groupId);
     anchor.current = node ? {node, top: node.getBoundingClientRect().top} : null;
-    choose(id);
+    choose(groupId, id);
   };
   // In the same frame, the row the chip opened (at its final height from its first frame: its tiles or the kit's
   // skeleton tiles) is brought fully into view, in one move. A smooth scroll after the row stood would first push the
@@ -395,8 +388,10 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
   return groups.map(group => {
     // Stemning follows the time of day (the old Find musik's rule), with or without AI; Humør keeps its order.
     const themes = group.id === 'mood' ? orderByDayPart(group.themes, part) : group.themes;
-    const picked = group.themes.find(theme => theme.id === chosen);
-    const open = group.themes.find(theme => theme.id === shown);
+    const first = themes[0];
+    if (!first) return null;
+    const picked = themes.find(theme => theme.id === chosen[group.id]) ?? first;
+    const open = themes.find(theme => theme.id === shown[group.id]) ?? first;
     return (
       <section key={group.id} data-mood-group={group.id} className="flex min-w-0 flex-col gap-pv-s2"
         aria-labelledby={`find-group-${group.id}`}
@@ -404,18 +399,13 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
           if (node) sections.current.set(group.id, node);
           else sections.current.delete(group.id);
         }}>
-        <ShelfHeading id={`find-group-${group.id}`} title={group.label} why={GROUP_LINE[group.id]} />
+        <ShelfHeading id={`find-group-${group.id}`} title={group.label} />
         <ScrollArea axis="x" bare>
         <Choices
           aria-label={group.label}
           className="flex w-max gap-pv-s1"
-          value={picked?.id ?? null}
-          onChange={id => {
-            pick(group.id, id);
-          }}
-          onClear={() => {
-            if (picked) pick(group.id, picked.id);
-          }}
+          value={picked.id}
+          onChange={id => { pick(group.id, id); }}
         >
           {themes.map(theme => (
             <Chip key={theme.id} id={theme.id} size="sm">
@@ -424,7 +414,7 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
           ))}
         </Choices>
         </ScrollArea>
-        {open ? <ThemeShelf key={open.id} theme={open} destination={destination} /> : null}
+        <ThemeShelf key={open.id} theme={open} destination={destination} />
       </section>
     );
   });
@@ -456,7 +446,7 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
   return (
     <>
       <div className="flex items-center gap-pv-s3">
-        <ShelfCover src={item.artwork} />
+        <ShelfCover src={item.artwork} title={item.name} />
         <div className="flex min-w-0 flex-col items-start gap-pv-s2">
           <p className={STATUS}>{[kindOf(item), item.byline].filter(Boolean).join(' · ')}</p>
           <div className="flex items-center gap-pv-s2">
@@ -472,14 +462,14 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
   );
 }
 
-function DayPartShelf({part, title, theme, destination}: {part: DayPart; title: string; theme: string;
+function DayPartShelf({part, title, destination}: {part: DayPart; title: string;
   destination: string | null}) {
   const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
   const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
   // Never a busy shelf without cards: the page reads this theme from its start (find-music-prefetch.tsx).
   if (isFetching && !data?.length) return null;
   return (
-    <ShelfView id="daypart" title={title} why={theme} items={data} destination={destination} busy={isFetching}
+    <ShelfView id="daypart" title={title} items={data} destination={destination} busy={isFetching}
       status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
       limit={MOMENT_ITEMS} />
   );
@@ -494,7 +484,7 @@ function PlaylistsShelf({read, destination}: {read: ReturnType<typeof usePlaylis
   if (isPending || (!data?.items.length && (!failed || (error instanceof FindFailure
     && error.code === 'rate_limited')))) return null;
   return (
-    <ShelfView id="playlists" title="Jeres playlister" why="Ejet eller fulgt på Spotify" items={data?.items}
+    <ShelfView id="playlists" title="Jeres playlister" items={data?.items}
       destination={destination} busy={isPending} status={failed ? failureText(error) : ''}
       retry={failed ? () => void refetch() : undefined} />
   );
@@ -571,8 +561,7 @@ function Listen({destination}: {destination: string | null}) {
   const part = dayPartOf(now);
   const picks = usePicks(true, weather[0] ?? null, part);
   const moment = picks.data?.shelves.find(shelf => shelf.id === 'ai_moment');
-  const stemning = moods.data?.find(group => group.id === 'mood')?.themes ?? [];
-  const theme = stemning.find(row => row.id === DAY_PART_THEME[part])?.title ?? '';
+  const dayTheme = moods.data?.find(group => group.id === 'mood')?.themes.some(row => row.id === DAY_PART_THEME[part]);
   const title = dayPartTitle(now, part);
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
   const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
@@ -618,7 +607,7 @@ function Listen({destination}: {destination: string | null}) {
       <div hidden={!overview}>
         <div className="flex min-w-0 flex-col gap-10">
           {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
-            : stemning.length ? <DayPartShelf part={part} title={title} theme={theme} destination={destination} />
+            : dayTheme ? <DayPartShelf part={part} title={title} destination={destination} />
               : null}
           <section className="flex flex-col gap-pv-s3">
             <div className="flex items-center justify-between">
@@ -641,7 +630,7 @@ function Listen({destination}: {destination: string | null}) {
             items={extra.items} destination={destination} /> : null}
           <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
           <ContinueShelf contexts={contexts} tracks={recent} destination={destination} />
-          {artists.data?.items.length ? <ShelfView id="artists" title="Kunstnere" why="Fra jeres Spotify"
+          {artists.data?.items.length ? <ShelfView id="artists" title="Kunstnere"
             items={artists.data.items} destination={destination} /> : null}
           <PlaylistsShelf read={playlists} destination={destination} />
         </div>

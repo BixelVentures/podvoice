@@ -18,6 +18,23 @@ describe('Opskrifter model', () => {
     expect(readRecipes([catalogJson[0], catalogJson[0]])).toHaveLength(1);
   });
 
+  it('reads the link importer’s indexed headings and absent facts without accepting a broken source or step', () => {
+    const row = {
+      title: 'Koldskål', publisher: 'Mormor', categories: ['Sommer'], portions: '', description: '',
+      image: '', images: [], cookingTime: '', totalTime: '', steps: ['Pisk.', 'Køl ned.', 'Servér.'],
+      groups: [{title: 'Ingredienser', lines: ['1 l kærnemælk']}], phases: ['', 'Køling', ''],
+      source: {url: 'https://mormor.dk/koldskaal', files: [], uploadedAt: 123},
+    };
+    const rows = readRecipes([{...row, steps: ['']}, {...row, source: {url: ''}}, {...row, phases: [3]}, row]);
+    expect(rows).toHaveLength(1);
+    const recipe = rows[0];
+    if (!recipe) throw new Error('missing imported recipe');
+    expect(phaseAt(recipe, 0)).toBeNull();
+    expect(phaseAt(recipe, 1)).toBe('Køling');
+    expect(factsOf(recipe)).toEqual([]);
+    expect(recipe.image).toBeUndefined();
+  });
+
   it('ranks categories by count, then name, and filters the catalogue alphabetically', () => {
     expect(rankCategories(recipes).map(item => item.name)).toEqual([
       'Brød og bagværk', 'Madpakker', 'Aftensmad', 'Morgenmad',

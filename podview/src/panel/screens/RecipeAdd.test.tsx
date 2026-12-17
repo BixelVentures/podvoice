@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {
-  addState, recipesState, setupState, setupToken, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE,
+  addState, RECIPES, recipesState, setupState, setupToken, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE,
 } from '../../lib/ha/fixtures/recipes';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
@@ -143,6 +143,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
 
   it('a new link is saved: one call, Gemt, Åbn opskrift opens it and »Ny« is gone after', async () => {
     addState.title = 'Æblekage';
+    useRecipeSession.setState({category: 'Madpakker'});
     const user = userEvent.setup();
     mount();
     const add = await openSheet(user);
@@ -186,6 +187,64 @@ describe('Opskrifter: Tilføj opskrift', () => {
     expect(card.textContent).toContain('Ny');
   });
 
+  it('shows a confirmed card behind the sheet and keeps it visible after dismissing without Færdig', async () => {
+    useRecipeSession.setState({category: 'Madpakker'});
+    addState.title = 'Jordbærgrød';
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    await paste(user, 'https://mormor.dk/groed');
+    await waitFor(() => {
+      expect(status()).toBe(savedText('Jordbærgrød'));
+      expect(useRecipeSession.getState().category).toBeNull();
+    });
+    await user.keyboard('{Escape}');
+    const card = await within(view('recipes-view')).findByRole('button', {name: /^Jordbærgrød/});
+    expect(card.textContent).toContain('Ny');
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('selects the new cover in Udforsk after Luk without opening or starting it', async () => {
+    useRecipeSession.setState({mode: 'udforsk'});
+    addState.title = 'Sommersalat';
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await paste(user, 'https://mormor.dk/salat');
+    await add.findByRole('button', {name: 'Åbn opskrift'});
+    await user.click(add.getByRole('button', {name: 'Luk'}));
+    const flow = await within(view('recipes-view')).findByRole('group', {name: 'Udforsk opskrifter'});
+    const cover = await within(flow).findByRole('button', {name: 'Åbn Sommersalat'});
+    expect(cover.textContent).toContain('Ny');
+    expect(useRecipeSession.getState().open).toBeNull();
+    expect(useRecipeSession.getState().session).toBeNull();
+  });
+
+  it('keeps a matching category and catches up a stale catalogue without submitting the link again', async () => {
+    useRecipeSession.setState({category: 'Madpakker'});
+    addState.category = 'Madpakker';
+    addState.title = 'Pølsehorn';
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    let published = false;
+    fake.handle('podvoice.recipes_snapshot', () => ({
+      response: {ok: true, recipes: published ? [...RECIPES, ...recipesState.added] : RECIPES},
+    }));
+    await paste(user, 'https://mormor.dk/poelsehorn');
+    await waitFor(() => {
+      expect(status()).toContain('Gemt');
+    });
+    expect(add.queryByRole('button', {name: 'Åbn opskrift'})).toBeNull();
+    published = true;
+    await add.findByRole('button', {name: 'Åbn opskrift'});
+    await user.click(add.getByRole('button', {name: 'Færdig'}));
+    const card = await within(view('recipes-view')).findByRole('button', {name: /^Pølsehorn/});
+    expect(card.textContent).toContain('Ny');
+    expect(useRecipeSession.getState().category).toBe('Madpakker');
+    expect(adds()).toHaveLength(1);
+  });
+
   it('a slow import says Henter, then »Det tager lidt længere«, and the journal brings Gemt', async () => {
     addState.slowMs = 700;
     addState.title = 'Langsom suppe';
@@ -208,6 +267,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
   });
 
   it('closing while it fetches still brings the recipe in, marked »Ny«, with a notice', async () => {
+    useRecipeSession.setState({category: 'Madpakker'});
     addState.slowMs = 300;
     addState.title = 'Lukket suppe';
     const user = userEvent.setup();
@@ -222,6 +282,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
     const card = await within(catalog).findByRole('button', {name: /^Lukket suppe/}, {timeout: 3000});
     expect(card.textContent).toContain('Ny');
     expect(await within(catalog).findByText(savedText('Lukket suppe'))).toBeTruthy();
+    expect(adds()).toHaveLength(1);
   });
 
   it('a link already in the catalogue is a duplicate that opens the existing recipe', async () => {

@@ -8,6 +8,7 @@ import {accountOf, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '..
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
+import {MusicArtwork} from '../../ui/Cover';
 import {useNav} from '../nav';
 import {useRoomName, useRoomPlayer, useShownPlayer} from './Music';
 import {useRadioNow} from './radio-now';
@@ -20,7 +21,8 @@ export function MiniPlayer() {
   const pending = useSpeakers(state => state.pending);
   const failed = useSpeakers(state => state.failed);
   const queued = useSpeakers(state => state.queued);
-  const target = pending?.to ?? current;
+  const selected = useSpeakers(state => state.following ?? state.nextDestination);
+  const target = pending?.to ?? current ?? selected;
   const room = useRoomName(target);
   const entity = useEntity(target);
   const {model, lastKnown} = useShownPlayer(entity, target ?? '');
@@ -31,7 +33,7 @@ export function MiniPlayer() {
   const moving = move?.entityId === target && waiting(move);
   const playing = enginePlaying(wishedPlay(play) ?? model?.state);
   const other = accountOf(entity) === 'other' && isActive(entity);
-  const offline = !connected || lastKnown || !model?.available || model.state === 'unavailable';
+  const offline = !current || !connected || lastKnown || !model?.available || model.state === 'unavailable';
 
   // Only offer Stop when both the station's owner and this speaker confirm the broadcast in this room.
   const live = useRadioNow();
@@ -82,8 +84,10 @@ export function MiniPlayer() {
       <TapButton aria-label={status ? label + ' · ' + line : label} data-opens={route}
         className={cx(pressable, 'flex h-full min-w-0 flex-1 items-center gap-2 rounded-pv-pill text-left')}
         onPress={() => { useNav.getState().push(route); }}>
-        <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-pv-music">
-          {picture ? <img className="size-full object-cover" src={picture} alt="" /> : <Glyph name="music" size={22} />}
+        <span className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-pv-music">
+          {title && !radioHere ? <MusicArtwork title={title} src={picture} />
+            : picture ? <img className="size-full object-cover" src={picture} alt="" />
+              : <Glyph name="music" size={22} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-base leading-[18px] font-bold">{title || 'Vælg musik'}</span>

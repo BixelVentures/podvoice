@@ -18,7 +18,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {TRANSITION} from '../../lib/motion/tokens';
-import {deleteRecipe, useRecipeUploads} from '../../lib/ha/recipes';
+import {deleteRecipe, recipesKey, useRecipeUploads} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
@@ -40,7 +40,8 @@ import {
 import type {CoverItem, StepState} from '../../ui';
 import {RecipeAddSheet} from './RecipeAdd';
 import {
-  clearAddNotice, closeAddSheet, findAdded, isFresh, markOpened, noteJournal, openAddSheet, revealDone, useRecipeAdd,
+  addTiming, clearAddNotice, closeAddSheet, findAdded, isFresh, markOpened, noteJournal, openAddSheet, revealDone,
+  useRecipeAdd,
 } from './recipe-add';
 import {useBridgeTimers} from './Timers';
 import {
@@ -176,7 +177,7 @@ function ViewLayer({reduced, children}: {reduced: boolean; children: ReactNode})
 const VIEW_OVERLAP_S = 0.08;
 
 // The journal while Opskrifter is shown (every minute): an iPhone's new recipe reads the catalogue and gets »Ny«; and
-// »Færdig« brings the added recipe into view (»Alle« when the chosen category does not hold it).
+// a confirmed import on this panel brings the card into view however the sheet was dismissed.
 function useAddedRecipes(recipes: Recipe[], shown: string | null) {
   const client = useQueryClient();
   const {generation} = useLink();
@@ -186,12 +187,25 @@ function useAddedRecipes(recipes: Recipe[], shown: string | null) {
     if (rows) noteJournal(client, rows);
   }, [rows, client]);
   const reveal = useRecipeAdd(state => state.reveal);
+  const sheetOpen = useRecipeAdd(state => state.open);
+  const visible = useNav(currentScreen) === 'recipes';
+  const recipe = findAdded(recipes, reveal);
+  const missing = recipe ? null : reveal;
+  // The receipt can precede the updated catalogue. Catch up with bounded reads only, never repeat recipe_add.
+  useEffect(() => {
+    if (!missing || !visible) return;
+    const timers = [1, 2, 4].map(delay => setTimeout(() => {
+      void client.refetchQueries({queryKey: recipesKey(generation), type: 'active'}, {cancelRefetch: false});
+    }, delay * addTiming.pollMs));
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [client, generation, missing, visible]);
   const mode = useRecipeSession(state => state.mode);
   const setCategory = useRecipeSession(state => state.setCategory);
   const setCover = useRecipeSession(state => state.setCover);
   useEffect(() => {
-    const recipe = findAdded(recipes, reveal);
-    if (!recipe) return;
+    if (!recipe || !visible) return;
     if (mode === 'udforsk') {
       setCover(catalog(recipes, null).indexOf(recipe));
       revealDone();
@@ -201,10 +215,11 @@ function useAddedRecipes(recipes: Recipe[], shown: string | null) {
       setCategory(null);
       return;
     }
+    if (sheetOpen) return;
     revealDone();
     document.querySelector(`#recipes-view [data-recipe="${CSS.escape(recipeId(recipe))}"]`)
       ?.scrollIntoView({block: 'center', behavior: 'smooth'});
-  }, [recipes, reveal, shown, mode, setCategory, setCover]);
+  }, [recipes, recipe, shown, mode, setCategory, setCover, sheetOpen, visible]);
   return uploads;
 }
 
@@ -217,7 +232,7 @@ export function RecipesScreen() {
   const {shown} = useCategories(recipes);
   const uploads = useAddedRecipes(recipes, shown);
   const notice = useRecipeAdd(state => state.notice);
-  const added = useRecipeAdd(state => state.recipe);
+  const added = findAdded(recipes, useRecipeAdd(state => state.recipe));
   const addKey = (size: 44 | 56) => size === 44 ? (
     <Button variant="lys" size={44} icon="plus" aria-label="Tilføj opskrift" onPress={openAddSheet}
       data-opens="recipe-add" />
@@ -282,14 +297,10 @@ export function RecipesScreen() {
       ) : null}
       <RecipeAddSheet uploads={uploads.data} onRetryHistory={() => {
         void uploads.refetch();
-      }} onDone={() => {
+      }} onOpen={added ? () => {
         closeAddSheet();
-        useRecipeAdd.setState({reveal: added});
-      }} onOpen={() => {
-        const recipe = findAdded(recipes, added);
-        closeAddSheet();
-        if (recipe) open(recipe);
-      }} />
+        open(added);
+      } : null} />
     </section>
   );
 }

@@ -2,27 +2,102 @@ import {act, fireEvent, render, renderHook, screen} from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
-import {findKey, resetFindChoices, useFindWaiting, usePlaylists} from '../../lib/ha/find-music';
-import {FAKE_OWN_PLAYLISTS, fakeRecentContexts} from '../../lib/ha/fixtures/music';
+import {buildCatalog} from '../../lib/ha/catalog';
+import {
+  dayPartOf, dayPartTitle, findKey, resetFindChoices, useFindWaiting, usePicks, usePlaylists,
+} from '../../lib/ha/find-music';
+import {FAKE_OWN_PLAYLISTS, FAKE_PLAYLISTS, fakeRecentContexts} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
-import {transport} from '../../lib/ha/transport';
+import {haKeys, transport} from '../../lib/ha/transport';
+import {Shown} from '../../lib/motion/shown';
 import {createQueryClient} from '../../lib/query/client';
 import {currentScreen, resetNav, useNav} from '../nav';
 import {MusicLarge} from './MusicLarge';
 
-function mount() {
+function mount(shown = true) {
   const fake = createFakeHass();
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   const client = createQueryClient();
-  render(<Providers client={client}><MusicLarge /></Providers>);
-  return {fake, client};
+  const tile = (visible: boolean) => (
+    <Providers client={client}><Shown value={visible}><MusicLarge /></Shown></Providers>
+  );
+  const {rerender} = render(tile(shown));
+  const ready = () => {
+    act(() => {
+      client.setQueryData(haKeys.catalog, buildCatalog(fake.hass));
+      client.setQueryData(haKeys.link, {connected: true, generation: 0, lostAt: null});
+    });
+  };
+  return {fake, client, ready, show: (visible: boolean) => { rerender(tile(visible)); }};
 }
 
 describe('Hjem · Musik L', () => {
   beforeEach(() => {
     resetNav();
     resetFindChoices();
+  });
+
+  it('shows the first three moment picks and shares Find musik’s read without starting playback', async () => {
+    const {fake, client, ready} = mount();
+    ready();
+    const tile = await screen.findByRole('button', {name: /^Musik, AI-forslag/});
+    expect(tile.dataset.state).toBe('forslag');
+    expect(screen.getByText(dayPartTitle(Date.now()))).toBeTruthy();
+    for (const row of FAKE_PLAYLISTS.slice(0, 3)) expect(screen.getByText(row.name)).toBeTruthy();
+    expect(screen.queryByText('Bon Iver Radio')).toBeNull();
+    await userEvent.click(screen.getByText('Rainy Jazz'));
+    expect(currentScreen(useNav.getState())).toBe('find');
+    const {result} = renderHook(() => usePicks(true, 'weather.forecast_hjem', dayPartOf(Date.now())), {
+      wrapper: ({children}) => <Providers client={client}>{children}</Providers>,
+    });
+    expect(result.current.data?.shelves[0]?.items[0]?.name).toBe('Rainy Jazz');
+    expect(fake.calls.map(call => [call.service, call.data])).toEqual([
+      ['music_picks', {weather_entity: 'weather.forecast_hjem'}],
+    ]);
+  });
+
+  it('does not read while covered by Ro, behind a detail or in a background tab', async () => {
+    const {fake, ready, show} = mount(false);
+    ready();
+    expect(fake.calls).toEqual([]);
+    act(() => { useNav.getState().push('weather'); });
+    show(true);
+    expect(fake.calls).toEqual([]);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      fireEvent(document, new Event('visibilitychange'));
+      act(() => { useNav.getState().back(); });
+      expect(fake.calls).toEqual([]);
+    } finally {
+      hidden.mockRestore();
+      fireEvent(document, new Event('visibilitychange'));
+    }
+    await screen.findByText('Rainy Jazz');
+    expect(fake.calls.map(call => call.service)).toEqual(['music_picks']);
+  });
+
+  it('honours the local AI opt-out on a ready Home', () => {
+    localStorage.setItem('podview.ai', 'off');
+    try {
+      const {fake, ready, client} = mount();
+      ready();
+      act(() => { client.setQueryData(findKey('playlists'), {items: FAKE_OWN_PLAYLISTS}); });
+      expect(screen.getByText('Playlister')).toBeTruthy();
+      expect(fake.calls).toEqual([]);
+    } finally {
+      localStorage.removeItem('podview.ai');
+    }
+  });
+
+  it('keeps the playlist fallback when AI has no moment for this period', async () => {
+    const {fake, client, ready} = mount();
+    fake.handle('podvoice.music_picks', () => ({response: {ok: false, error: 'ai_spent_today', shelves: []}}));
+    act(() => { client.setQueryData(findKey('playlists'), {items: FAKE_OWN_PLAYLISTS}); });
+    ready();
+    expect(await screen.findByText('Playlister')).toBeTruthy();
+    expect(fake.calls.map(call => call.service)).toEqual(['music_picks']);
+    expect(screen.queryByText('AI-forslag')).toBeNull();
   });
 
   it('opens Find musik even without shelves, without a read or playback command', async () => {
@@ -133,14 +208,15 @@ describe('Hjem · Musik L', () => {
       useFindWaiting.setState({reads: {playlists: true}});
     });
     expect(screen.getByText('Sidst hentet')).toBeTruthy();
-    const cover = tile.querySelector('img');
-    if (!cover) throw new Error('no artwork');
+    const [cover, broken] = tile.querySelectorAll('img');
+    if (!cover?.parentElement || !broken?.parentElement) throw new Error('no artwork');
+    const fallback = broken.parentElement;
     fireEvent.load(cover);
-    expect(cover.dataset.loaded).toBe('');
-    fireEvent.error(cover);
-    expect(cover.dataset.loaded).toBeUndefined();
-    expect(cover.parentElement?.querySelector('svg')).toBeTruthy();
-    await userEvent.click(cover);
+    expect(cover.parentElement.querySelector('[data-cover="art"]')).toBeNull();
+    fireEvent.error(broken);
+    expect(fallback.querySelector('img')).toBeNull();
+    expect(fallback.querySelector('[data-cover="art"]')).toBeTruthy();
+    await userEvent.click(cover.parentElement);
     expect(currentScreen(useNav.getState())).toBe('find');
     expect(fake.calls).toEqual([]);
   });

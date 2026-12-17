@@ -280,6 +280,8 @@ describe('the kit', () => {
     const library = widgets.getByRole('button', {name: /^Musik, Playlister/});
     expect(library.querySelector('[data-material="notes"]')).toBeTruthy();
     expect(library.textContent).toContain('Søndagsmorgen i køkkenet');
+    const suggestions = widgets.getByRole('button', {name: /^Musik, AI-forslag/});
+    expect(suggestions.querySelectorAll('[data-cover="art"]')).toHaveLength(3);
     const tasks = widgets.getByRole('button', {name: /^Pligter, 5 tilbage/});
     expect(tasks.querySelector('[data-material="check"]')).toBeTruthy();
     const pick = widgets.getByRole('button', {name: /^Musik, Regnvejrsjazz til en stille torsdag eftermiddag$/});

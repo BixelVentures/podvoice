@@ -7,6 +7,7 @@ import {createFakeHass, FAKE_PANEL} from './ha-fixture';
 import {useRoomCatalog, useSpeakerRooms, useSpeakerRoomsKnown} from './speaker-rooms';
 import {chooseDestination} from './podconnect';
 import {transport} from './transport';
+import {installResync} from './resync';
 
 const room = {entity_id: 'media_player.kokkenalrum', area_id: 'k', area_name: 'K'};
 const missing = {ok: false, speakers: [], errors: ['podconnect_unavailable']};
@@ -51,6 +52,29 @@ describe('speaker placement when the native session is missing', () => {
     expect(result.current).toMatchObject({known: true, rows: []});
     await advance(60_000);
     expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the Mac player placed when the browser stays visible and only loses focus', async () => {
+    const {result, read, reply, fake} = await setup();
+    reply(ready);
+    await advance(3000);
+    expect(result.current.destination).toBe(room.entity_id);
+    const win = new EventTarget() as Window;
+    Object.assign(win, {document, parent: win, navigator: {platform: 'MacIntel', maxTouchPoints: 0}});
+    const stop = installResync(transport, win, Date.now);
+    try {
+      // A redundant placement read must not blank the player while waiting for the new response.
+      fake.handle('podvoice.speaker_rooms', () => new Promise(() => undefined));
+      win.dispatchEvent(new Event('blur'));
+      await advance(10_000);
+      act(() => { win.dispatchEvent(new Event('focus')); });
+      await advance(10);
+      expect(result.current).toMatchObject({
+        known: true, destination: room.entity_id, room: {players: [room.entity_id]},
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(fake.calls).toHaveLength(2);
+    } finally { stop(); }
   });
 
   it('never routes by a previous generation while waking or after an invalid reply', async () => {

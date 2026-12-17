@@ -76,6 +76,12 @@ async function findMusicSteps(page, {sleep, assert}) {
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
   await selected('Lyt nu');
 
+  // The first chip in each row is selected before any tap, with its corresponding playlists.
+  for (const name of ['Stemning', 'Humør']) {
+    const first = find.getByRole('radiogroup', {name}).getByRole('radio').first();
+    assert.equal(await first.getAttribute('aria-checked'), 'true');
+    await find.getByRole('group', {name: await first.innerText(), exact: true}).getByRole('button').first().waitFor();
+  }
   // Stemning: the chip shows the choice within 100 ms; its playlists are read once.
   const chip = find.getByRole('radiogroup', {name: 'Stemning'}).getByRole('radio', {name: 'Rolig aften', exact: true});
   // The moods stand at the bottom of the long page (Hylder): the finger reaches them after the scroll settles, so the
@@ -90,9 +96,9 @@ async function findMusicSteps(page, {sleep, assert}) {
   await find.getByRole('group', {name: 'Lounge', exact: true}).getByRole('button').first().waitFor();
   await chip.tap();
   await find.getByRole('group', {name: 'Rolig aften', exact: true}).waitFor();
-  // The page's start reads the time of day's own theme (find-music-prefetch.tsx: its shelf stands until AI-valgt
-  // comes); the chips read the rest.
-  assert.deepEqual((await calls('music_search')).map(c => c.data.theme), ['indie', 'evening_jazz', 'lounge'],
+  await find.getByRole('group', {name: 'Lounge', exact: true}).waitFor();
+  assert.deepEqual((await calls('music_search')).map(c => c.data.theme).sort(),
+    ['indie', 'jazz_lounge', 'evening_jazz', 'lounge'].sort(),
     'each theme is read once (the cache answers the second visit)');
 
   // Search: one Spotify search per submitted query; a result starts the track on the room's speaker.
