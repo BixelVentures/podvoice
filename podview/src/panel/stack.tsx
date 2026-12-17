@@ -492,7 +492,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   return (
     // The screen's area (the 736 column, or all 1132 without the player): it clips the screen and its surface, so
     // nothing passes over the player column.
-    <div ref={box} className="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden"
+    <div ref={box} data-pv-fade=""
+      className="group/scroll pointer-events-none absolute inset-y-0 left-0 overflow-hidden"
       style={{width: (wide ? WIDTH : COLUMN) + GUTTER, zIndex: z}}>
       <motion.div
         ref={scroller}
@@ -501,7 +502,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         // the topbar (the 16 px above the content is its own first spacer, so content scrolls under the shell's
         // hairline exactly at the bar's foot) and is GUTTER wider than the content, so its indicator runs in its own
         // lane, never over a card or under the player.
-        className={cx('group/scroll absolute inset-0 flex translate-z-0 flex-col bg-pv-bg will-change-transform',
+        className={cx('absolute inset-0 flex translate-z-0 flex-col bg-pv-bg will-change-transform',
           'backface-hidden', scrollClasses('y', {fade: false, gutter: false}))}
         data-pv-scroll="y"
         data-screen={id}
@@ -517,6 +518,9 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         <ScreenMotion value={moving}>
           <Shown value={role === 'center' && covering}>{children}</Shown>
         </ScreenMotion>
+      </motion.div>
+      {/* WebKit can leave sticky bottom outside a scaled scrollport after wake. Match its motion on a fixed frame. */}
+      <motion.div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{opacity, y, scale}}>
         <ScrollFades at="end" />
       </motion.div>
     </div>

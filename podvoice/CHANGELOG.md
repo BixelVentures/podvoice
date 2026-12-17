@@ -1,3 +1,7 @@
+## 2.1.142
+
+- PodView holder fuld højde i HA på iPad og lader bundtoningen følge den synlige listekant. Integration 0.1.126.
+
 ## 2.1.141
 
 - Musik på Hjem viser nu »Forslag« over de samme anbefalinger. Integration 0.1.125.

@@ -31,6 +31,30 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it.each(['home', 'find'] as const)('anchors the %s end fade outside native scrolling, following its edges',
+  async screen => {
+    if (screen === 'find') useNav.getState().push('find');
+    const view = render(<Stack />);
+    const port = view.container.querySelector<HTMLElement>(`[data-screen="${screen}"]`);
+    const frame = port?.parentElement;
+    if (!port || !frame) throw new Error('missing screen');
+    expect(port.querySelector('.sticky.bottom-0')).toBeNull();
+    const fade = frame.querySelector('.bottom-0 i');
+    expect(fade?.closest('[data-pv-scroll]')).toBeNull();
+    expect(fade?.closest('.mr-3.pointer-events-none.absolute')).toBeTruthy();
+    expect(!!port.querySelector('.sticky.top-0')).toBe(screen !== 'find');
+    Object.defineProperties(port, {clientHeight: {value: 706}, scrollHeight: {value: 1160}});
+    fireEvent.scroll(port);
+    await waitFor(() => { expect(frame.dataset.edge).toBe('end'); });
+    port.scrollTop = 90;
+    fireEvent.scroll(port);
+    await waitFor(() => { expect(frame.dataset.edge).toBe('start end'); });
+    port.scrollTop = 454;
+    fireEvent.scroll(port);
+    await waitFor(() => { expect(frame.dataset.edge).toBe('start'); });
+    expect(port.dataset.edge).toBe('start');
+  });
+
 it.each(['tasks', 'recipes', 'recipe', 'answers'] as const)(
   'opens the queue from %s with the player fade before the first frame, without forcing lazy cover reads',
   from => {
