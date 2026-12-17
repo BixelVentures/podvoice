@@ -1,3 +1,7 @@
+## 2.1.145
+
+- Chad viser et blødere farveforløb, der fremhæver »Tal nu« og toner ud over musikfeltet. Integration 0.1.129.
+
 ## 2.1.144
 
 - Søg i tidligere svar og spørg Chad videre. Hurtigere opstart, tydeligt »Tal nu«, interaktive svar, jævnere overgange og bedre håndtering af appskift i Ro. Integration 0.1.128.

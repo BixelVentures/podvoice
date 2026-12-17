@@ -76,7 +76,7 @@ export function VoicePanel({
           animate={{opacity: idle ? .5 : phase === 'starting' ? .26 : 1}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
           className={cx('pointer-events-none absolute inset-0', tint,
-            !open && '[mask-image:linear-gradient(black,transparent_94%)]')} />
+            '[mask-image:linear-gradient(#000c,#0009_24%,transparent_82%)]')} />
       </AnimatePresence>
       <motion.div aria-hidden="true" initial={false}
         animate={{opacity: open ? .38 : live ? .25 : .16, scale: reduced ? 1 : open ? 1 : 1.14}}
