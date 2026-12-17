@@ -10,6 +10,7 @@ import {
 } from '.';
 import type {WidgetState, SVAR_PILL} from '.';
 import {CheckMaterial, NotesMaterial} from './NotesMaterial';
+import {Shown} from '../lib/motion/shown';
 import {CarMaterial, DOT_COUNTS, HeroArcs} from './DotMaterial';
 import {KitGallery} from './gallery/KitGallery';
 import {WIDGET_SAMPLES} from './gallery/samples';
@@ -63,9 +64,14 @@ describe('the kit', () => {
   it('a static state never moves; a running one breathes (and reduced motion stills it)', () => {
     const resting = render(<Widget kind="robot" state="oplader" prim="Oplader" />).container;
     expect(resting.querySelector('[class*="animate-pv"]')).toBeNull();
-    const running = render(<Widget kind="robot" state="rengoer" prim="Rengør" />).container;
-    const dot = running.querySelector('rect[class*="animate-pv-inward"]');
-    expect(dot?.getAttribute('class')).toContain('motion-reduce:animate-none');
+    const tile = <Widget kind="robot" state="rengoer" prim="Rengør" />;
+    const running = render(<Shown value>{tile}</Shown>);
+    const bands = [...running.container.querySelectorAll('svg[data-breathing="true"] path')];
+    expect(bands.length).toBeLessThanOrEqual(16);
+    const cells = bands.reduce((n, node) => n + (node.getAttribute('d')?.match(/M/g)?.length ?? 0), 0);
+    expect(cells).toBe(DOT_COUNTS.arcs);
+    running.rerender(<Shown value={false}>{tile}</Shown>);
+    expect(running.container.querySelector('[data-breathing="false"]')).toBeTruthy();
   });
 
   it('the robot hero’s ~600 cells are a few band paths, still at rest and the same paths running', () => {

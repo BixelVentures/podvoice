@@ -125,10 +125,14 @@ export function CloudMaterial({className}: {className?: string}) {
 /** Robot's and Timer's arcs: 250×221 in the top right; `broken` leaves gaps (a robot fault). */
 export function ArcsMaterial({broken = false, animate, className}: {broken?: boolean; animate?: string;
   className?: string}) {
+  const shown = useShown();
+  const reduced = useReducedMotion();
   return (
     <div className={cx('pointer-events-none absolute top-0 right-0 h-[221px] w-[250px]',
       '[mask-image:linear-gradient(90deg,transparent_0,#000_110px)]', className)} aria-hidden="true">
-      <Squares dots={broken ? ARCS_BROKEN : ARCS} width={250} height={221} {...(animate ? {animate} : {})} />
+      {animate === 'animate-pv-inward' && !broken
+        ? <HeroBands bands={WIDGET_BANDS} width={250} height={221} running={shown && !reduced} />
+        : <Squares dots={broken ? ARCS_BROKEN : ARCS} width={250} height={221} {...(animate ? {animate} : {})} />}
     </div>
   );
 }
@@ -307,11 +311,15 @@ function heroBands(dots: Square[]): Band[] {
     .map(([band, paths]) => ({d: paths.join(''), delay: -((band + 0.5) / BANDS) * WAVE_S}));
 }
 
-const HeroBands = memo(function HeroBands({bands, height, running}: {
-  bands: Band[]; height: number; running: boolean;
+// Use the same wave on the tile. Cloning one running animation per dot on opening
+// otherwise blocks WebKit while it synchronises the original and the moving copy.
+const WIDGET_BANDS = heroBands(ARCS);
+const HeroBands = memo(function HeroBands({bands, width = 420, height, running}: {
+  bands: Band[]; width?: number; height: number; running: boolean;
 }) {
   return (
-    <svg width={420} height={height} viewBox={`0 0 420 ${String(height)}`} className="block" aria-hidden="true">
+    <svg width={width} height={height} viewBox={`0 0 ${String(width)} ${String(height)}`}
+      className="block" aria-hidden="true" data-breathing={running}>
       {/* Preserve the prewarmed geometry when a hidden, running robot slides into view. */}
       {bands.map(band => (
         <motion.path key={band.delay} d={band.d} initial={{opacity: running ? 0.3 : 1}}
