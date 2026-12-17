@@ -83,6 +83,7 @@ function fakeContext() {
     = [];
   const context = {
     state: 'running',
+    onstatechange: null as (() => void) | null,
     sampleRate: 48000,
     currentTime: 0,
     destination: {},
@@ -349,6 +350,33 @@ describe('the wall talk', () => {
     expect(fake.track.stop).toHaveBeenCalledOnce();
   });
 
+  it('only presents and forwards PCM while the iPad capture context is running', async () => {
+    const fake = setup();
+    fake.context.state = 'suspended';
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    fake.socket().open();
+    fake.socket().server({type: 'hello'});
+    fake.socket().server({type: 'mic', on: true});
+    await settle();
+    expect(phase()).toBe('starting');
+    expect(fake.cue).not.toHaveBeenCalled();
+    fake.context.state = 'running';
+    fake.context.onstatechange?.();
+    expect(phase()).toBe('listening');
+    fake.context.state = 'interrupted';
+    fake.context.onstatechange?.();
+    fake.frame(new ArrayBuffer(960));
+    expect(fake.socket().frames()).toHaveLength(0);
+    expect(phase()).toBe('starting');
+    fake.context.state = 'running';
+    fake.context.onstatechange?.();
+    expect(phase()).toBe('listening');
+    expect(fake.cue).toHaveBeenCalledOnce();
+    stopWallTalk();
+    expect(fake.context.onstatechange).toBeNull();
+  });
+
   it('starts on the hold: the microphone and a signed socket for the room, then the wake word', async () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);
@@ -454,6 +482,52 @@ describe('the wall talk', () => {
     holdToTalk('kokken', setup({signed: false}).deps);
     await settle();
     expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.unavailable});
+  });
+
+  it('waits briefly for HA after resume only when signing never left this page', async () => {
+    const fake = setup();
+    const sign = vi.spyOn(fake.deps, 'signPath').mockResolvedValueOnce({outcome: 'not_sent'});
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    expect(phase()).toBe('starting');
+    expect(fake.sockets).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sign).toHaveBeenCalledTimes(2);
+    expect(fake.getUserMedia).toHaveBeenCalledOnce();
+    expect(fake.sockets).toHaveLength(1);
+    fake.socket().open();
+    fake.socket().server({type: 'hello'});
+    expect(sent(fake, 'wake')).toHaveLength(1);
+  });
+
+  it('cancels the unsent signing wait on Stop and never repeats an uncertain request', async () => {
+    const fake = setup();
+    const sign = vi.spyOn(fake.deps, 'signPath').mockResolvedValueOnce({outcome: 'not_sent'});
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    stopWallTalk();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(fake.getUserMedia).toHaveBeenCalledOnce();
+    expect(fake.sockets).toHaveLength(0);
+    const next = setup();
+    const rejected = vi.spyOn(next.deps, 'signPath').mockRejectedValueOnce(new Error('unknown'));
+    holdToTalk('kokken', next.deps);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(rejected).toHaveBeenCalledOnce();
+    expect(next.sockets).toHaveLength(0);
+    expect(phase()).toBe('failed');
+  });
+
+  it('releases the microphone promptly when HA stays disconnected', async () => {
+    const fake = setup();
+    const sign = vi.spyOn(fake.deps, 'signPath').mockResolvedValue({outcome: 'not_sent'});
+    holdToTalk('kokken', fake.deps);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(useWallTalk.getState().failure).toBe(FAILURE.unavailable);
+    expect(sign).toHaveBeenCalledTimes(4);
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    expect(fake.sockets).toHaveLength(0);
   });
 
   it('an engine that never says hello is given up after START_TIMEOUT_MS', async () => {
@@ -898,6 +972,75 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.lost});
   });
 
+  it('resumes only the existing Live session after a short WebRTC interruption', async () => {
+    const fake = await liveListening();
+    const peer = fake.peer();
+    peer.connectionState = 'disconnected';
+    peer.onconnectionstatechange?.();
+    expect(phase()).toBe('starting');
+    expect(fake.track.enabled).toBe(false);
+    expect(fake.track.stop).not.toHaveBeenCalled();
+    fake.socket().server({type: 'state', state: 'AI_SPEAKING'});
+    peer.connectionState = 'connected';
+    peer.onconnectionstatechange?.();
+    expect(fake.track.enabled).toBe(true);
+    expect(phase()).toBe('speaking');
+    expect(fake.cue).toHaveBeenCalledOnce();
+    expect(sent(fake, 'wake')).toHaveLength(1);
+    expect(fake.getUserMedia).toHaveBeenCalledOnce();
+    expect(sent(fake, 'live_fault')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+    expect(phase()).toBe('speaking');
+  });
+
+  it('bounds a lost WebRTC connection and ignores reconnection after timeout', async () => {
+    const fake = await liveListening();
+    const peer = fake.peer();
+    peer.connectionState = 'disconnected';
+    const change = peer.onconnectionstatechange;
+    change?.();
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS / 2);
+    change?.();
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS / 2);
+    expect(useWallTalk.getState().failure).toBe(FAILURE.lost);
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    peer.connectionState = 'connected';
+    change?.();
+    expect(fake.track.enabled).toBe(false);
+  });
+
+  it('cannot re-enable a disconnected peer after an app switch', async () => {
+    const remove = installWallTalkGuard(document);
+    try {
+      const fake = await liveListening();
+      const peer = fake.peer();
+      peer.connectionState = 'disconnected';
+      const change = peer.onconnectionstatechange;
+      change?.();
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pageshow'));
+      peer.connectionState = 'connected';
+      change?.();
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+      expect(phase()).toBe('idle');
+      expect(fake.track.enabled).toBe(false);
+      expect(fake.track.stop).toHaveBeenCalledOnce();
+      expect(fake.getUserMedia).toHaveBeenCalledOnce();
+    } finally { remove(); }
+  });
+
+  it('reports an initially muted track as missing capture instead of a provider refusal', async () => {
+    const fake = await offered();
+    fake.socket().server({type: 'live_answer', sdp: 'v=0 answer', ...identity});
+    await settle();
+    fake.track.muted = true;
+    fake.socket().server({type: 'live_ready', ...identity});
+    await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+    expect(useWallTalk.getState().failure).toBe(FAILURE.micUnavailable);
+    expect(fake.track.stop).toHaveBeenCalledOnce();
+    expect(fake.cue).not.toHaveBeenCalled();
+  });
+
   it('ICE that never completes is given up as a fault', async () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);
@@ -910,6 +1053,26 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(sent(fake, 'live_offer')).toEqual([]);
     expect(sent(fake, 'live_fault')).toHaveLength(1);
     expect(phase()).toBe('failed');
+    expect(useWallTalk.getState().failure).toBe(FAILURE.network);
+  });
+
+  it('sends one usable local offer when ICE has candidates but WebKit never reports complete', async () => {
+    const fake = setup();
+    holdToTalk('kokken', fake.deps);
+    await settle();
+    fake.socket().open();
+    fake.socket().server({type: 'hello'});
+    fake.socket().server({type: 'live_offer_request', attempt_id: 'a1', connection_id: CONNECTION});
+    await settle();
+    const sdp = 'v=0\r\na=candidate:1 1 UDP 2113937151 192.0.2.1 5555 typ host\r\n';
+    fake.peer().localDescription = {sdp};
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(fake, 'live_offer')).toHaveLength(1);
+    fake.peer().gathered();
+    await settle();
+    expect(sent(fake, 'live_offer')).toEqual([{type: 'live_offer', attempt_id: 'a1', sdp, microphone: true}]);
+    expect(fake.track.enabled).toBe(false);
+    expect(phase()).toBe('starting');
   });
 
   it('a wall without WebRTC tells the engine at once and says the microphone cannot be used here', async () => {

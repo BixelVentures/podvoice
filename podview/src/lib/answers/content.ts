@@ -243,7 +243,86 @@ export interface TypedRow {
   sourceId: string;
 }
 
+export type Interaction =
+  | {kind: 'orbit'; gravity: boolean}
+  | {kind: 'clock'; hour: number; minute: number}
+  | {kind: 'breakdown'; unit: string; label: string; total: number; part: number}
+  | {kind: 'bars'; unit: string; items: {label: string; value: number}[]}
+  | {kind: 'quantity'; portions: number; items: {label: string; amount: number; unit: string}[]};
+
+// Mirrors validate_interaction in podview_presentation.py. Rebuild every object before rendering it.
+function interaction(raw: unknown): Interaction {
+  const block = record(raw);
+  if (!block) fail();
+  function exact(data: Json, fields: string[]) {
+    if (Object.keys(data).length !== fields.length || fields.some(key => !Object.hasOwn(data, key))) fail();
+  }
+  function label(value: unknown, limit = 40) {
+    if (typeof value !== 'string' || !value.trim() || Array.from(value).length > limit ||
+        /[<>]|:\/\//.test(value) ||
+        Array.from(value).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) fail();
+    return value;
+  }
+  function number(value: unknown, maximum: number, positive = false) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 ||
+        value > maximum || (positive && !value)) fail();
+    return value;
+  }
+  function integer(value: unknown, maximum: number, positive = false) {
+    if (!Number.isInteger(value)) fail();
+    return number(value, maximum, positive);
+  }
+  const names = new Set<string>();
+  function item(rawItem: unknown, fields: string[]) {
+    const row = record(rawItem);
+    if (!row) fail();
+    exact(row, fields);
+    const title = label(row.label);
+    const key = title.trim().toLowerCase();
+    if (names.has(key)) fail();
+    names.add(key);
+    return {row, title};
+  }
+
+  const kind = block.kind;
+  switch (kind) {
+    case 'orbit':
+      exact(block, ['kind', 'gravity']);
+      if (typeof block.gravity !== 'boolean') fail();
+      return {kind, gravity: block.gravity};
+    case 'clock':
+      exact(block, ['kind', 'hour', 'minute']);
+      return {kind, hour: integer(block.hour, 23), minute: integer(block.minute, 59)};
+    case 'breakdown': {
+      exact(block, ['kind', 'unit', 'total', 'part', 'label']);
+      const total = number(block.total, 1e9, true);
+      return {kind, label: label(block.label), unit: label(block.unit, 16), total, part: number(block.part, total)};
+    }
+    case 'bars': {
+      exact(block, ['kind', 'unit', 'items']);
+      const items = list(block.items);
+      if (!items || items.length < 2 || items.length > 6) fail();
+      return {kind, unit: label(block.unit, 16), items: items.map(value => {
+        const {row, title} = item(value, ['label', 'value']);
+        return {label: title, value: number(row.value, 1e9)};
+      })};
+    }
+    case 'quantity': {
+      exact(block, ['kind', 'portions', 'items']);
+      const items = list(block.items);
+      if (!items?.length || items.length > 6) fail();
+      return {kind, portions: integer(block.portions, 24, true), items: items.map(value => {
+        const {row, title} = item(value, ['label', 'amount', 'unit']);
+        return {label: title, amount: number(row.amount, 1e6, true), unit: label(row.unit, 16)};
+      })};
+    }
+    default:
+      return fail();
+  }
+}
+
 export interface TypedContent {
+  interaction?: Interaction;
   summary: string;
   sources: Source[];
   columns?: {id: string; label: string}[];
@@ -254,7 +333,7 @@ export interface TypedContent {
 }
 
 const TYPED_FIELDS: Readonly<Record<TypedFamily, readonly string[]>> = {
-  concise: [],
+  concise: ['interaction'],
   choices: ['items'],
   comparison: ['columns', 'items'],
   chart: ['unit', 'unitSingular', 'items'],
@@ -271,7 +350,13 @@ export function validateTypedAnswerContent(family: unknown, raw: unknown, option
   const result: TypedContent = {summary: value.summary, sources};
   const allowed = ['summary', 'sources', ...TYPED_FIELDS[family]];
   if (Object.keys(value).some(key => !allowed.includes(key))) fail();
-  if (family === 'concise') return result;
+  if (family === 'concise') {
+    if ('interaction' in value) {
+      if (!options.allowConversation) fail();
+      result.interaction = interaction(value.interaction);
+    }
+    return result;
+  }
   if (family === 'comparison') {
     const columns = rows(value.columns, 3, column => string(column.label, 80));
     result.columns = columns.map(column => ({id: str(column.id), label: str(column.label)}));

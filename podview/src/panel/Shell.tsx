@@ -21,7 +21,9 @@ import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter, useSvarPresented} from './svar-present';
-import {holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallTalk} from './wall-talk';
+import {
+  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, useWallMicLevel, useWallTalk,
+} from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
@@ -244,9 +246,21 @@ function useConversation() {
   return {phase, active, error: talk.failure, toggle};
 }
 
+const voiceHelp: Partial<Record<string, string>> = {
+  [FAILURE.micHttps]: 'Åbn Home Assistant via HTTPS, også på hjemmets Wi-Fi.',
+  [FAILURE.micDenied]: 'Tillad mikrofonen i indstillingerne for Home Assistant.',
+  [FAILURE.micBusy]: 'Luk den anden app, der bruger mikrofonen.',
+  [FAILURE.micUnavailable]: 'Prøv at åbne Home Assistant i en anden browser.',
+  [FAILURE.network]: 'Tjek forbindelsen til Home Assistant.',
+  [FAILURE.context]: 'Gå tilbage til Hjem for at starte en ny samtale.',
+};
+
 function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
   const level = useWallMicLevel();
-  return <VoicePanel phase={chad.phase} level={level} {...(error ? {error} : {})} onPress={chad.onPress}>
+  const hint = error && voiceHelp[error];
+  return <VoicePanel phase={chad.phase} level={level} {...(error ? {error} : {})}
+    {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
+    onPress={chad.onPress}>
     <MiniPlayer inPanel />
   </VoicePanel>;
 }

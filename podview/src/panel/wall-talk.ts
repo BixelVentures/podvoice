@@ -46,6 +46,7 @@ export const FAILURE = {
   micMissing: 'Ingen mikrofon fundet',
   micBusy: 'Mikrofonen er optaget',
   micUnavailable: 'Mikrofonen kan ikke bruges her',
+  network: 'Kan ikke oprette forbindelse',
   unavailable: 'PodVoice svarer ikke',
   unknownRoom: 'Rummet kendes ikke af PodVoice',
   context: 'Kan ikke fortsætte fra dette svar',
@@ -61,8 +62,9 @@ export const START_TIMEOUT_MS = 8000;
  *  (gatekeeper/constants.py CONNECT_TIMEOUT_S), the WebRTC handshake runs inside that. */
 export const LIVE_START_TIMEOUT_MS = 15_000;
 export const MIC_PROMPT_TIMEOUT_MS = 30_000;
-/** How long the wall's offer may gather its ICE candidates: the engine's whole provider connect is bounded at 8 s. */
-export const ICE_TIMEOUT_MS = 8000;
+/** Leave six of the engine's eight seconds for the provider and data-channel handshake. */
+export const ICE_TIMEOUT_MS = 2000;
+const SIGN_DELAYS_MS = [150, 300, 600];
 /** How often the Live peer's measured audio is reported (the Talk tab's cadence). */
 export const ACTIVITY_MS = 250;
 export const TALK_PATH = '/api/podvoice/wall_talk';
@@ -169,8 +171,8 @@ export interface SpeakerLike {
 
 export interface TalkDeps {
   insecureContext?(): boolean;
-  /** The signed path for an absolute HA path, or null (no link, HA refused). */
-  signPath(path: string): Promise<string | null>;
+  /** Only a request known never to have left HA's frontend can wait for reconnection. */
+  signPath(path: string): Promise<string | null | {outcome: 'not_sent'}>;
   /** The page's base: a signed path is resolved against it (the iframe's base is on HA's origin). */
   base(): string;
   openSocket(url: string): SocketLike;
@@ -218,6 +220,7 @@ export function browserDeps(win: Window & typeof globalThis = window): TalkDeps 
     insecureContext: () => !win.isSecureContext,
     signPath: async path => {
       const answer = await callWs({type: 'auth/sign_path', path, expires: 30}, signedSchema);
+      if (!answer.ok && answer.outcome === 'not_sent') return {outcome: 'not_sent'};
       return answer.ok && answer.value.path.startsWith('/') ? answer.value.path : null;
     },
     base: () => win.document.baseURI,
@@ -621,6 +624,7 @@ class Talk {
   #woke = false;
   #wakeAccepted = false;
   #timer: unknown = null;
+  #signTimer: unknown = null;
   #reply: Reply | null = null;
   #outRate = RATE;
   #clipAt = 0;
@@ -705,29 +709,41 @@ class Talk {
     try {
       if (!this.context) throw new Error('no audio context');
       const stop = await this.deps.capture(this.context, stream, frame => {
-        if (this.#micOn && this.#socket?.readyState === 1) this.#socket.send(frame);
+        if (this.#micOn && this.#canListen() && this.#socket?.readyState === 1) this.#socket.send(frame);
       });
       if (this.isEnded() || this.#stream !== stream) {
         stop();
         return;
       }
       this.#stopCapture = stop;
+      this.context.onstatechange = () => {
+        if (this.#stream === stream) this.#captureReady();
+      };
       this.#captureReady();
     } catch {
       if (!this.#ended) this.#fail(FAILURE.micUnavailable);
     }
   }
 
-  async #openSocket() {
+  async #openSocket(attempt = 0) {
     const path = `${TALK_PATH}?room=${encodeURIComponent(this.room)}`;
-    let signed: string | null = null;
+    let signed: Awaited<ReturnType<TalkDeps['signPath']>>;
     try {
       signed = await this.deps.signPath(path);
     } catch {
       signed = null;
     }
     if (this.#ended) return;
-    if (!signed) {
+    if (signed && typeof signed === 'object') {
+      const delay = SIGN_DELAYS_MS[attempt];
+      if (delay !== undefined) {
+        this.#signTimer = this.deps.setTimeout(() => {
+          if (!this.#ended) void this.#openSocket(attempt + 1);
+        }, delay);
+        return;
+      }
+    }
+    if (!signed || typeof signed !== 'string') {
       this.#fail(FAILURE.unavailable);
       return;
     }
@@ -886,7 +902,8 @@ class Talk {
   #canListen() {
     const track = this.#track();
     if (!track?.enabled || track.muted || track.readyState !== 'live') return false;
-    return this.#peer ? this.#peer.ready && !this.#peer.held : this.#micOn && !!this.#stopCapture;
+    return this.#peer ? this.#peer.ready && !this.#peer.held
+      : this.#micOn && !!this.#stopCapture && this.context?.state === 'running';
   }
 
   /** iOS may temporarily mute a live track. Keep the same session, never reopen a closed microphone. */
@@ -895,10 +912,11 @@ class Talk {
     if (!this.#canListen()) {
       useWallMicLevel.setState(null);
       const phase = useWallTalk.getState().phase;
-      if (phase !== 'starting') {
-        this.#interruptedPhase = phase;
+      if (!this.#interruptedPhase) {
+        this.#interruptedPhase = phase === 'starting' ? 'listening' : phase;
         useWallTalk.setState({phase: 'starting'});
-        this.#deadline(START_TIMEOUT_MS, FAILURE.micUnavailable);
+        const disconnected = this.#peer?.pc.connectionState === 'disconnected';
+        this.#deadline(START_TIMEOUT_MS, disconnected ? FAILURE.lost : FAILURE.micUnavailable);
       }
       return;
     }
@@ -985,7 +1003,16 @@ class Talk {
       };
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState;
-        if (state === 'failed' || state === 'disconnected' || state === 'closed') this.#liveFault(peer);
+        if (state === 'failed' || state === 'closed') {
+          this.#liveFault(peer);
+          return;
+        }
+        // A brief transport interruption is recoverable on the same peer. Never re-open a held or retired track.
+        if (!this.#current(peer) || !peer.ready || peer.held || this.#track() !== track) return;
+        if (state === 'disconnected' || state === 'connected') {
+          track.enabled = state === 'connected';
+          this.#captureReady();
+        }
       };
       const channel = pc.createDataChannel('oai-events');
       peer.channel = channel;
@@ -1002,7 +1029,10 @@ class Talk {
       if (pc.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve, reject) => {
           const timer = this.deps.setTimeout(() => {
-            reject(new IceTimeout('ice timeout'));
+            // WebKit can leave gathering open on another interface. Use only its own SDP, never invent a candidate.
+            const sdp = pc.localDescription?.sdp ?? '';
+            if (/^a=candidate:\S+ 1 udp \d+ \S+ [1-9]\d{0,4} typ (host|srflx|prflx|relay)\b/im.test(sdp)) resolve();
+            else reject(new IceTimeout('ice timeout'));
           }, ICE_TIMEOUT_MS);
           peer.cancelIce = () => {
             this.deps.clearTimeout(timer);
@@ -1111,7 +1141,7 @@ class Talk {
       return;
     }
     peer.ready = true;
-    track.enabled = true;
+    track.enabled = peer.pc.connectionState !== 'disconnected';
     this.#startActivity(peer);
     this.#captureReady();
   }
@@ -1155,7 +1185,7 @@ class Talk {
     if (!this.#current(peer) || (peer.held && peer.finalized)) return;
     this.#send({type: 'live_fault', ...Talk.#identity(peer)});
     this.#closePeer();
-    this.#fail(this.#engaged ? FAILURE.lost : FAILURE.refused, code);
+    this.#fail(this.#engaged ? FAILURE.lost : code === 'timeout' ? FAILURE.network : FAILURE.refused, code);
   }
 
   #closePeer() {
@@ -1278,7 +1308,7 @@ class Talk {
     try {
       if (this.context.state !== 'running') await this.context.resume();
       const signed = await this.deps.signPath(url);
-      if (!signed || reply.player.isStopped()) throw new Error('not signed');
+      if (typeof signed !== 'string' || !signed || reply.player.isStopped()) throw new Error('not signed');
       const response = await this.deps.fetch(new URL(signed, this.deps.base()).href, {signal: reply.player.signal});
       if (!response.ok) throw new Error('reply refused');
       await reply.player.play(response, () => {
@@ -1345,6 +1375,7 @@ class Talk {
     const phase = useWallTalk.getState().phase;
     if (!this.#ended && (phase === 'listening' || phase === 'followup')) useWallTalk.setState({phase: 'thinking'});
     const stop = this.#stopCapture;
+    if (stop && this.context) this.context.onstatechange = null;
     this.#stopCapture = null;
     this.#capturing = false;
     stop?.();
@@ -1365,6 +1396,7 @@ class Talk {
   #end(failure: string | null, outcome?: TalkOutcome) {
     if (this.#ended) return;
     this.#ended = true;
+    this.deps.clearTimeout(this.#signTimer);
     if (outcome) {
       const code = outcome === 'ok' && this.#replyFailed ? 'error' : outcome;
       recordFault('talk', code, code === 'ok' ? this.#establishedMs : this.deps.now() - this.#startedAt);
@@ -1474,7 +1506,16 @@ function showFailure(failure: string, clock: TalkDeps) {
   clock.clearTimeout(failureTimer);
   failureTimer = clock.setTimeout(() => {
     if (useWallTalk.getState().phase === 'failed') useWallTalk.setState({phase: 'idle', failure: null});
-  }, FAILURE_SHOW_MS);
+  }, failure === FAILURE.micHttps ? 12000 : FAILURE_SHOW_MS);
+}
+
+/** A second tap cannot make an HTTP page secure. Leave the music and navigation alone. */
+export function dismissInsecurePage() {
+  const state = useWallTalk.getState();
+  if (state.phase !== 'failed' || state.failure !== FAILURE.micHttps) return;
+  deps?.clearTimeout(failureTimer);
+  failureTimer = null;
+  useWallTalk.setState({phase: 'idle', failure: null});
 }
 
 /** Ends a running talk (the page hidden, the panel gone); the microphone closes at once. */

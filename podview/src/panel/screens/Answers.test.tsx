@@ -121,9 +121,14 @@ describe('Svar on the panel', () => {
     await openThread(/Hvor langt er der til Månen/);
     expect(answerRows()).toHaveLength(0);
     await waitFor(() => {
-      expect(svar().querySelector('[data-answer-card] h2')?.textContent).toBe('Hvor langt er der til Månen?');
+      expect(svar().querySelector('[data-answer-card] h2')?.textContent).toBe(
+        'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.',
+      );
     });
-    expect(visibleCard().textContent).toContain('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+    // A sourced distance is still a fact card even though its text mentions a lunar orbit.
+    expect(visibleCard().textContent).toContain('Hvor langt er der til Månen?');
+    expect(visibleCard().textContent).toContain('384.400 km');
+    expect(visibleCard().querySelector('[data-answer-art]')).toBeNull();
     await back();
     expect(await historySearch()).toHaveProperty('value', 'månen');
     expect(answerRows()).toHaveLength(1);
@@ -378,8 +383,10 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     const context = () => useNav.getState().stack.at(-1)?.answer?.context;
     expect(context()).toMatchObject({receiptId: 'c'.repeat(32), sessionId: 'session-moon'});
     const first = visibleCard();
-    expect(first.querySelector('h2')?.textContent).toBe('Hvor langt er der til Månen?');
-    expect(first.textContent).toContain('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+    expect(first.querySelector('h2')?.textContent).toBe(
+      'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.',
+    );
+    expect(first.textContent).toContain('Hvor langt er der til Månen?');
     await nextTurn();
     expect(context()).toMatchObject({receiptId: 'f'.repeat(32), sessionId: 'session-moon'});
     expect(visibleCard().textContent).toContain('Lyset fra Månen er lidt over et sekund om at nå Jorden.');

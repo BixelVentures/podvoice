@@ -13,6 +13,8 @@ interface VoicePanelProps {
   /** Latest microphone sample. This is never the level of Chad's reply. */
   level: number | null;
   error?: string;
+  hint?: string;
+  onDismiss?: () => void;
   onPress: () => void;
   children: ReactNode;
 }
@@ -47,13 +49,15 @@ function MicLevel({value}: {value: number}) {
   );
 }
 
-export function VoicePanel({phase, level, error, onPress, children}: VoicePanelProps) {
+export function VoicePanel({phase, level, error, hint, onDismiss, onPress, children}: VoicePanelProps) {
   const reduced = useReducedMotion() ?? false;
   const idle = phase === 'ready';
   const failed = phase === 'error';
   const live = !idle && !failed;
   const status = (failed && error?.trim()) || captions[phase];
-  const action = idle ? 'Tryk for at tale med Chad' : failed ? 'Prøv igen' : 'Stop samtalen med Chad';
+  const dismiss = failed ? onDismiss : undefined;
+  const action = dismiss ? 'Luk beskeden' : idle ? 'Tryk for at tale med Chad'
+    : failed ? 'Prøv igen' : 'Stop samtalen med Chad';
   const mic = live && phase !== 'starting' && level !== null && level >= 0 && level <= 1 ? level : null;
   return (
     <section aria-label="Chad" data-voice-panel={phase}
@@ -65,7 +69,8 @@ export function VoicePanel({phase, level, error, onPress, children}: VoicePanelP
           [background:radial-gradient(var(--color-pv-music-dot)_1.2px,transparent_1.5px)_center/10px_10px]
           [mask-image:radial-gradient(ellipse_72%_68%_at_50%_46%,transparent_54%,black_95%)]" />
       <TapButton id="chad-panel-action" data-chad-phase={phase} aria-label={action}
-        aria-description={idle ? undefined : status} onPress={onPress}
+        aria-description={idle ? undefined : failed && hint ? status + '. ' + hint : status}
+        onPress={dismiss ?? onPress}
         className={cx(pressable, 'relative flex min-h-0 w-full flex-1 flex-col items-center justify-center',
           'rounded-pv-s text-center motion-reduce:transition-none motion-reduce:data-[pressed]:scale-100')}>
         <motion.span layout={reduced ? false : 'position'} layoutDependency={idle}
@@ -84,9 +89,12 @@ export function VoicePanel({phase, level, error, onPress, children}: VoicePanelP
               failed && 'px-pv-s1 text-pv-body text-pv-danger')}>
             {status}
           </span>
+          {failed && hint ? (
+            <span className="px-pv-s2 text-balance text-pv-body font-medium text-pv-ink-3">{hint}</span>
+          ) : null}
           {!idle ? (
             <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px]'})}>
-              {failed ? 'Prøv igen' : <><Glyph name="stop" />Stop</>}
+              {dismiss ? 'Luk' : failed ? 'Prøv igen' : <><Glyph name="stop" />Stop</>}
             </span>
           ) : null}
         </span>

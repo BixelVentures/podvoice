@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .history import History
 
 from .podview_enrichment import AnswerCardSummarizer, VisualSelector
+from .podview_presentation import validate_interaction
 from .podview_weather import MAX_CURRENT_AGE_S, MAX_RETRIEVAL_AGE_S, weather_projection
 
 _LOG = logging.getLogger("podvoice.podview")
@@ -76,6 +77,11 @@ def validated_archive_display(value: object) -> dict | None:
         if family not in additions or type(content) is not dict:
             return None
         expected = {"summary", "sources"} | additions[family]
+        if family == "concise" and "interaction" in content:
+            if value["provenance"]["kind"] != "ai_explanation":
+                return None
+            validate_interaction(content["interaction"])
+            expected.add("interaction")
         if family == "simple-diagram" and "illustration" in content:
             expected.add("illustration")
         if set(content) != expected or not text(content["summary"], 600):

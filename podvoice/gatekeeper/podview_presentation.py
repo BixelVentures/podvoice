@@ -68,6 +68,64 @@ def _rows(value: Any, maximum: int = 8, field: str = "rows") -> list:
     return value
 
 
+def validate_interaction(value: object) -> dict:
+    """Optional read-only illustration. Only data crosses the boundary, never UI or actions."""
+    if type(value) is not dict:
+        raise InvalidPresentationField("interaction", "shape")
+
+    def number(n: Any, maximum: float, *, positive: bool = False) -> None:
+        if type(n) not in (int, float) or not 0 <= n <= maximum or (positive and n == 0):
+            raise InvalidPresentationField("interaction", "range")
+
+    def label(text: object, limit: int = 40) -> str:
+        name = _text(text, limit, "interaction.label")
+        if re.search(r"[\x00-\x1f\x7f<>]|://", name):
+            raise InvalidPresentationField("interaction.label", "markup")
+        return name.strip().lower()
+
+    kind = value.get("kind")
+    if kind == "orbit":
+        _object(value, {"kind", "gravity"})
+        if type(value["gravity"]) is not bool:
+            raise InvalidPresentationField("interaction.gravity", "type")
+    elif kind == "clock":
+        _object(value, {"kind", "hour", "minute"})
+        for key, limit in (("hour", 23), ("minute", 59)):
+            if type(value[key]) is not int or not 0 <= value[key] <= limit:
+                raise InvalidPresentationField("interaction.time", "range")
+    elif kind == "breakdown":
+        _object(value, {"kind", "unit", "total", "part", "label"})
+        label(value["label"])
+        label(value["unit"], 16)
+        number(value["total"], 1e9, positive=True)
+        number(value["part"], value["total"])
+    elif kind in ("bars", "quantity"):
+        bars = kind == "bars"
+        _object(value, {"kind", "items", "unit" if bars else "portions"})
+        if bars:
+            label(value["unit"], 16)
+        elif type(value["portions"]) is not int or not 1 <= value["portions"] <= 24:
+            raise InvalidPresentationField("interaction.portions", "range")
+        items = _rows(value["items"], 6, "interaction.items")
+        if bars and len(items) < 2:
+            raise InvalidPresentationField("interaction.items", "count")
+        labels = set()
+        for row in items:
+            _object(row, {"label", "value"} if bars else {"label", "amount", "unit"})
+            name = label(row["label"])
+            if name in labels:
+                raise InvalidPresentationField("interaction.label", "duplicate")
+            labels.add(name)
+            if bars:
+                number(row["value"], 1e9)
+            else:
+                number(row["amount"], 1e6, positive=True)
+                label(row["unit"], 16)
+    else:
+        raise InvalidPresentationField("interaction.kind", "unknown")
+    return copy.deepcopy(value)
+
+
 def owned_image_sources() -> dict:
     """Only a real pinned app illustration; absent/mutated artifact is unavailable."""
     import hashlib
@@ -126,7 +184,11 @@ def explanation_content(
     if family == "concise":
         # Semantic intent comes from the existing conversation model, never a
         # local phrase/length heuristic. Do not admit an unqualified text echo.
-        _object(raw, {"visualValue"})
+        if isinstance(raw, dict) and "interaction" in raw:
+            _object(raw, {"visualValue", "interaction"})
+            content["interaction"] = validate_interaction(raw["interaction"])
+        else:
+            _object(raw, {"visualValue"})
         if raw["visualValue"] != "reference":
             raise ValueError("concise requires explicit useful reference value")
     elif family == "sport-result":

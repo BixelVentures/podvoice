@@ -210,6 +210,11 @@ describe('PodView HA panel', () => {
       mount();
       await user.click(screen.getByRole('button', {name: 'Tal med Chad'}));
       expect(await screen.findByText(failure)).toBeTruthy();
+      if (!secure) {
+        expect(screen.getByText(/Åbn Home Assistant via HTTPS/)).toBeTruthy();
+        await user.click(screen.getByRole('button', {name: 'Luk beskeden'}));
+        expect(useWallTalk.getState().phase).toBe('idle');
+      }
       expect(screen.queryByText('Jeg lytter')).toBeNull();
       expect(currentScreen(useNav.getState())).toBe('home');
       act(() => { resetWallTalk(); });

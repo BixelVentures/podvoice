@@ -1,6 +1,8 @@
+import {roundedCellPath} from './cell-path';
+
 // The same 9 px grid as the other K-Widget materials. The artwork is static across state changes.
 function dots(columns: number, rows: number, distance: (x: number, y: number) => number, note: boolean) {
-  const cells = [];
+  const solid: string[] = [], faded: string[] = [];
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       const x = 4.5 + column * 9;
@@ -8,11 +10,11 @@ function dots(columns: number, rows: number, distance: (x: number, y: number) =>
       const d = distance(x, y);
       const size = Math.min(6.6, note ? 6.4 - d * .145 : 7.8 - d * .22);
       if (size <= .75) continue;
-      cells.push(<rect key={row * columns + column} x={x - size / 2} y={y - size / 2}
-        width={size} height={size} rx={note ? 1.15 : 1} opacity={note && d >= 0 ? .56 : 1} />);
+      const cells = note && d >= 0 ? faded : solid;
+      cells.push(roundedCellPath(x - size / 2, y - size / 2, size, size, note ? 1.15 : 1));
     }
   }
-  return cells;
+  return <><path d={solid.join('')} />{faded.length ? <path d={faded.join('')} opacity={.56} /> : null}</>;
 }
 
 const notes = dots(27, 27, (x, y) => {

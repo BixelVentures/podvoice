@@ -3,6 +3,8 @@
 // the topbar), so it lies next to the canvas board's crop; and the Svar key's six states in the topbar, and its
 // Voice PE offline footnote.
 import {useState} from 'react';
+import type {Interaction} from '../../lib/answers/content';
+import {AnswerArt, ART_HEADER, TOPICS} from '../SvarArt';
 import {Button} from '../Button';
 import type {ChadPhase} from '../Chad';
 import {Segment} from '../Controls';
@@ -247,10 +249,31 @@ function VoicePanelGallery() {
   );
 }
 
+const examples: {title: string; art: Interaction}[] = [
+  {title: 'Hvorfor kredser Månen om Jorden?', art: {kind: 'orbit', gravity: true}},
+  {title: 'Hvad er kvart i ni?', art: {kind: 'clock', hour: 8, minute: 45}},
+  {title: 'Hvor meget skal vi bruge?', art: {kind: 'quantity', portions: 3, items: [
+    {label: 'Papir', amount: 12, unit: 'ark'}, {label: 'Snor', amount: 6, unit: 'm'},
+  ]}},
+  {title: 'Hvad kostede turen?', art: {kind: 'breakdown', label: 'frokost', total: 750, part: 225, unit: 'kr.'}},
+  {title: 'Hvor lange er ruterne?', art: {kind: 'bars', unit: 'km', items: [
+    {label: 'Søen', value: 7}, {label: 'Skoven', value: 11}, {label: 'Stranden', value: 3.5},
+  ]}},
+];
+
 export function SvarGallery() {
   return (
     <>
       <VoicePanelGallery />
+      <section aria-label="Interaktive svar" data-gallery-kind="svarkort" className="flex flex-col gap-6">
+        {examples.map(({title, art}) => (
+          <div className="w-[736px]" key={art.kind} data-gallery={'svar-art-' + art.kind}>
+            <SvarCard {...ART_HEADER[art.kind]} illustrated kind={TOPICS[art.kind]} title={title} time="11.32">
+              <AnswerArt art={art} />
+            </SvarCard>
+          </div>
+        ))}
+      </section>
       <div className="w-[736px]" data-gallery="svar-history" data-gallery-kind="svar-history">
         <SvarHistoryDay day="I dag">
           {POOL.slice(0, 3).map((item, index) => (

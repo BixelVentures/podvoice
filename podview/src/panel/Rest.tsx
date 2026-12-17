@@ -25,6 +25,7 @@ import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
 import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
+import {formatDate} from '../lib/format/date-format';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestClock, Ripples, RestWeather, seenTone,
@@ -249,11 +250,11 @@ function unsettle() {
 const zone = 'Europe/Copenhagen';
 // Night is Natskærm's hours (»HH:MM«, Skærm og enhed; 21:00–07:00 unless set otherwise), across midnight or not.
 export function restClock(now: Date, from = NIGHT_FROM, until = NIGHT_UNTIL) {
-  const time = now.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit', timeZone: zone});
-  const date = now.toLocaleDateString('da-DK', {weekday: 'long', day: 'numeric', month: 'long', timeZone: zone});
-  const clock = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    timeZone: zone});
-  const minute = minutesOf(clock.format(now)) ?? 0;
+  const time = formatDate(now, {hour: '2-digit', minute: '2-digit', timeZone: zone});
+  const date = formatDate(now, {weekday: 'long', day: 'numeric', month: 'long', timeZone: zone});
+  const clock = formatDate(now, {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: zone}, 'en-GB');
+  const minute = minutesOf(clock) ?? 0;
   const start = minutesOf(from), end = minutesOf(until);
   const night = start !== null && end !== null && start !== end &&
     (start < end ? minute >= start && minute < end : minute >= start || minute < end);

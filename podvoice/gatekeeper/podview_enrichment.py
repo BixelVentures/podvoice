@@ -13,6 +13,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -624,6 +625,69 @@ _LABEL_DETAIL = {
     "properties": {"label": {"type": "string"}, "detail": {"type": "string"}},
     "required": ["label", "detail"],
 }
+
+
+def _closed_fields(**fields: dict) -> dict:
+    """Strict Responses schema. Each alternative declares its complete shape."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": fields,
+        "required": list(fields),
+    }
+
+
+def _variant(name: str, **fields: dict) -> dict:
+    return _closed_fields(kind={"type": "string", "enum": [name]}, **fields)
+
+
+_LABEL = {"type": "string", "pattern": "^.{1,40}$"}
+_UNIT = {"type": "string", "pattern": "^.{1,16}$"}
+_NONNEGATIVE = {"type": "number", "minimum": 0, "maximum": 1_000_000_000}
+_INTERACTION = {
+    "anyOf": [
+        {"type": "null"},
+        _variant("orbit", gravity={"type": "boolean"}),
+        _variant(
+            "clock",
+            hour={"type": "integer", "minimum": 0, "maximum": 23},
+            minute={"type": "integer", "minimum": 0, "maximum": 59},
+        ),
+        _variant(
+            "quantity",
+            portions={"type": "integer", "minimum": 1, "maximum": 24},
+            items={
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 6,
+                "items": _closed_fields(
+                    label=_LABEL,
+                    amount={"type": "number", "exclusiveMinimum": 0, "maximum": 1_000_000},
+                    unit=_UNIT,
+                ),
+            },
+        ),
+        _variant(
+            "breakdown",
+            unit=_UNIT,
+            total={"type": "number", "exclusiveMinimum": 0, "maximum": 1_000_000_000},
+            part=_NONNEGATIVE,
+            label=_LABEL,
+        ),
+        _variant(
+            "bars",
+            unit=_UNIT,
+            items={
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 6,
+                "items": _closed_fields(label=_LABEL, value=_NONNEGATIVE),
+            },
+        ),
+    ]
+}
+
+
 # Every family the card model may choose. fact-card and chart are not offered: their
 # values are copied by the server from a tool's own data (the data-only weather card).
 CARD_FAMILIES = (
@@ -645,6 +709,7 @@ _CARD_SCHEMA = {
         "family": {"type": "string", "enum": [*CARD_FAMILIES, "ingen"]},
         "title": {"type": "string"},
         "summary": {"type": "string"},
+        "interaction": _INTERACTION,
         "match": {
             "type": ["object", "null"],
             "additionalProperties": False,
@@ -710,6 +775,7 @@ _CARD_SCHEMA = {
         "family",
         "title",
         "summary",
+        "interaction",
         "match",
         "scorers",
         "points",
@@ -729,7 +795,8 @@ _CARD_PROMPT = (
     "forkortelser, tal, stillinger og datoer præcis som i svaret. Søgeresultaterne må kun give "
     "detaljer, der passer til svaret, aldrig modsige det. Opfind intet, og tilføj ingen fakta, der "
     "hverken står i svaret eller i søgeresultaterne. Kortet er IKKE en udskrift af talen: korte "
-    "felter, ingen lange sætninger. Vælg den ene family, der viser svaret bedst, og udfyld kun dens "
+    "felter, ingen lange sætninger. Vælg efter hvad brugeren skal forstå eller gøre, uanset emne. "
+    "Brug en ønsket visning, hvis svaret har de nødvendige data. Vælg én family og udfyld kun dens "
     'felter (andre felter: tomme lister, null eller "none"): '
     "sport-result = én kamp: match (home/away, homeScore/awayScore eller null, date, competition "
     "eller null) og scorers med hold og minut, når de står i svar eller kilder; "
@@ -739,7 +806,16 @@ _CARD_PROMPT = (
     "steps = en vejledning i rækkefølge: steps; checklist = ting at have eller gøre: items med label "
     "(detail tom); answer-timeline = en foreslået plan eller tidsforløb: events med time, label og "
     "detail; simple-diagram = hvordan noget hænger sammen: nodes med label og detail; "
-    "concise = ét kort svar, der er værd at kunne genlæse (kun title og summary); "
+    "concise = kort selvstændigt svar i title og summary, også hvis en illustration fjernes. "
+    "interaction er null undtagen ved concise, når det er nyttigt at udforske svaret. "
+    "Vælg da én kind: orbit til at vise tyngdekraftens virkning på en bane (gravity angiver "
+    "om den starter slået til), clock til at aflæse ét klokkeslæt (hour og minute), "
+    "quantity til at skalere mængder for et angivet antal portioner (portions og items med "
+    "label, amount, unit), breakdown til en del af en helhed (label, part, total, unit, "
+    "part højst total), bars til at sammenligne 2-6 tal i samme enhed (unit og items med label "
+    "og value). Brug unikke labels på højst 40 tegn og enheder på højst 16 tegn. Kopiér tal, "
+    "enheder og betegnelser fra svaret eller dets kilder. Opfind, omregn eller afrund intet. "
+    "Ved manglende data brug null. Brug comparison ved flere egenskaber eller forskellige enheder. "
     "sourced-image kun ved en forklaring om cyklens kæde/pedaler/baghjul (image=bicycle_drivetrain). "
     "family=ingen når svaret er en kvittering, en hilsen, et afslag eller ikke har noget at vise. "
     "title er emnet (højst 60 tegn); summary er én kort linje (højst 80 tegn), fx »Barcelona vandt "
@@ -759,10 +835,11 @@ class AnswerCardSummarizer:
     ) -> None:
         self.client, self._key, self.budget = client, api_key, budget
         self._disabled = False
+        self._paused_until = 0.0
 
     @property
     def available(self) -> bool:
-        return bool(self._key and not self._disabled)
+        return bool(self._key and not self._disabled and time.monotonic() >= self._paused_until)
 
     async def summarize(self, question: str | None, answer: str, sources: list[str]) -> dict | None:
         """Return a closed card presentation for the spoken answer, or None (no card)."""
@@ -770,12 +847,13 @@ class AnswerCardSummarizer:
             return None
         lease = None
         try:
+            excerpts = [{"uddrag": text[:4000]} for text in sources[:4]]
             payload = {
                 "spørgsmål": (question or "")[:400],
                 "svar": answer[:2000],
-                "søgeresultater": [{"uddrag": text} for text in sources[:4]],
+                "søgeresultater": excerpts,
             }
-            body = {
+            body: dict[str, Any] = {
                 "model": MODEL,
                 "store": False,
                 "service_tier": "default",
@@ -795,8 +873,15 @@ class AnswerCardSummarizer:
                 },
             }
             encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
-            if len(encoded) > 6 * MAX_REQUEST_BYTES:
-                return None
+            # Four full search excerpts can exceed the existing byte cap. Preserve the
+            # spoken answer and shrink excerpts together, without a second model call.
+            while len(encoded) > 6 * MAX_REQUEST_BYTES:
+                if not any(row["uddrag"] for row in excerpts):
+                    return None
+                for row in excerpts:
+                    row["uddrag"] = row["uddrag"][: len(row["uddrag"]) // 2]
+                body["input"][1]["content"] = json.dumps(payload, ensure_ascii=False)
+                encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
             lease = self.budget.production_started(self._key, MODEL, tokens=RESERVED_TOKENS)
             if not self.budget.has_capacity(lease, RESERVED_TOKENS):
                 return None
@@ -812,7 +897,10 @@ class AnswerCardSummarizer:
                 timeout=6,
                 follow_redirects=False,
             ) as response:
-                if response.status_code in {401, 403, 429}:
+                if response.status_code == 429:
+                    # Only future answers may try again. Never replay an old question.
+                    self._paused_until = time.monotonic() + PROVIDER_PAUSE_S
+                elif response.status_code in {401, 403}:
                     self._disabled = True
                 response.raise_for_status()
                 raw = bytearray()
@@ -827,7 +915,14 @@ class AnswerCardSummarizer:
             parts = messages[0].get("content", [])
             if len(parts) != 1 or parts[0].get("type") != "output_text":
                 return None
-            return card_presentation(_closed_json(parts[0]["text"]))
+            result = card_presentation(_closed_json(parts[0]["text"]))
+            if result is not None:
+                content = result["content"]
+                if "interaction" in content and not _grounded_interaction(
+                    content["interaction"], answer[:2000], [row["uddrag"] for row in excerpts]
+                ):
+                    del content["interaction"]  # Keep the independent, still checked explanation.
+            return result
         except (
             httpx.HTTPError,
             ValueError,
@@ -856,7 +951,15 @@ def _strings(value: object) -> list[str]:
 def _card_content(family: str, card: dict) -> dict | None:
     """The model's flat fields in the shape the family validator reads; None = nothing to show."""
     if family == "concise":
-        return {"visualValue": "reference"}
+        reference: dict = {"visualValue": "reference"}
+        if card.get("interaction") is not None:
+            from .podview_presentation import validate_interaction
+
+            try:
+                reference["interaction"] = validate_interaction(card["interaction"])
+            except ValueError:
+                pass  # A malformed optional visual cannot replace or suppress a useful answer.
+        return reference
     if family == "sport-result":
         if not isinstance(card.get("match"), dict):
             return None
@@ -959,6 +1062,69 @@ def _card_texts(value: object) -> list[str]:
     return []
 
 
+def _grounded_interaction(data: dict, answer: str, sources: list[str]) -> bool:
+    """Check optional visual values against the same evidence as the explanation."""
+    kind = data["kind"]
+    if kind == "orbit":
+        return True  # A schematic initial setting, no numeric claim.
+    text = "\n".join([answer, *sources]).casefold()
+    if kind == "clock":
+        # The two clock components must occur together, including any leading zero.
+        clock = rf"(?<!\d)0?{data['hour']}[.:]{data['minute']:02d}(?!\d)"
+        return re.search(clock, text) is not None
+
+    # Keep a quantity with its own unit and label. Never assemble a row from independent
+    # tokens elsewhere in the answer, or mistake a signed number or fraction for a count.
+    number = r"(?<![\d\u2212-])(?<!\d[.,:])\d+(?:[.,]\d+)?(?!\d|[.,:]\d)"
+    matches = list(re.finditer(number, text))
+
+    def literal(value: str) -> str:
+        return re.escape(value.casefold().strip().rstrip(".")) or r"(?!)"
+
+    def amounts(value: int | float):
+        expected = Decimal(str(value))
+        return (m for m in matches if Decimal(m.group().replace(",", ".")) == expected)
+
+    def paired(label: str, amount: int | float, unit: str) -> bool:
+        # Accept "200 g mel", "mel: 200 g" or "A er 20 km". Crossing another figure,
+        # sentence or list separator is ambiguous, so keep only the standalone answer.
+        name = rf"(?<!\w){literal(label)}(?!\w)"
+        suffix = rf"\s*{literal(unit)}(?!\w)\.?"
+        for m in amounts(amount):
+            after = text[m.end() : m.end() + 100]
+            if not (measurement := re.match(suffix, after)):
+                continue
+            before = text[max(0, m.start() - 112) : m.start()]
+            bridge = r"(?:[ \t]+(?!(?:og|eller|samt|men|mens|mod)\b)[^\W\d]+){0,4}[ \t:=]*"
+            if re.search(name + bridge + r"\Z", before) or re.match(
+                r"[ \t]+(?:(?:gik )?(?:til|på|for) )?" + name, after[measurement.end() :]
+            ):
+                return True
+        return False
+
+    if kind == "breakdown":
+        unit = literal(data["unit"])
+        return any(
+            re.match(rf"\s*{unit}(?!\w)", text[m.end() :]) for m in amounts(data["total"])
+        ) and paired(data["label"], data["part"], data["unit"])
+    if kind == "quantity":
+        # A coincidental "4 g salt" must not become the base for scaling a recipe for eight.
+        if not any(
+            re.search(r"\b(?:til|for|giver|antal)[: \t]+$", text[: m.start()])
+            or re.match(r"[ \t]+(?:portioner?|personer?|stk\.?|stykker)\b", text[m.end() :])
+            for m in amounts(data["portions"])
+        ):
+            return False
+    return all(
+        paired(
+            row["label"],
+            row["amount" if kind == "quantity" else "value"],
+            row["unit"] if kind == "quantity" else data["unit"],
+        )
+        for row in data["items"]
+    )
+
+
 def ungrounded_field(presentation: dict, answer: str, sources: list[str]) -> str | None:
     """Which part of a card is not backed by the spoken answer or its sources; None = grounded.
 
@@ -967,7 +1133,12 @@ def ungrounded_field(presentation: dict, answer: str, sources: list[str]) -> str
     """
     spoken = _words(answer)
     basis = _words(" ".join([answer, *sources]))
-    texts = [presentation.get("title"), presentation.get("summary"), presentation.get("content")]
+    content = presentation["content"]
+    if "interaction" in content:
+        if not _grounded_interaction(content["interaction"], answer, sources):
+            return "interaction"
+        content = {k: v for k, v in content.items() if k != "interaction"}
+    texts = [presentation.get("title"), presentation.get("summary"), content]
     for number in re.findall(r"\d+", " ".join(_card_texts(texts))):
         if not _said(number, basis):
             return "number"

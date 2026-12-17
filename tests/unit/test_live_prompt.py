@@ -157,6 +157,8 @@ def test_startup_primary_carries_official_delegation_token_in_all_branches():
                 "Do not generate <|SpawnThinking|> when:"
             )
             assert "en substantiel forklaring, sammenligning eller trinvis vejledning" in positive
+            assert "få noget vist eller forklaret visuelt" in positive
+            assert "medmindre brugeren beder om en visuel forklaring" in negative
             assert "som den oprindelige opgave én gang til backend" in positive
             assert "Giv ikke\nførst et separat direkte svar" in positive
             assert "et kort, sikkert faktasvar på stabil viden eller enkel matematik" in negative

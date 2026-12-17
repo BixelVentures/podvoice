@@ -1,16 +1,33 @@
 // Browse only what this room already knows. The query stays on the panel, including while offline.
 import {useLayoutEffect, useRef} from 'react';
+import type {Interaction} from '../../lib/answers/content';
 import {Button, ScrollArea} from '../../ui';
 import {SearchBox} from '../../ui/Shelf';
 import {SvarHistoryDay, SvarHistoryRow} from '../../ui/Svar';
 import type {Answer} from '../../screens/answers/types';
-import {AnswerThumbnail, answerArtKind, TOPICS} from './AnswerArt';
+import {admit, AnswerThumbnail, answerArtKind, artFor, TOPICS} from './AnswerArt';
 import {svarClock, svarGlyph, svarKind, svarRowTime, svarThreadTitle, svarTone} from './svar-model';
 import type {SvarThread} from './svar-model';
 
-export const LABELS = {moon: 'Månen', energy: 'Strøm', food: 'Madlavning', clock: 'Klokken'};
+export const LABELS = {
+  orbit: 'Månens bane', quantity: 'Mængder', clock: 'Klokken', breakdown: 'Fordeling', bars: 'Sammenlign',
+};
 const SEARCH = 'Søg i tidligere svar';
 const normalize = (text: string) => text.normalize().trim().toLocaleLowerCase('da-DK');
+
+// Search the same validated, visible fields as the detail. Never index internal IDs or raw interaction JSON.
+function interactionTerms(data: Interaction | null): string[] {
+  switch (data?.kind) {
+    case 'bars':
+      return [data.unit, ...data.items.map(item => item.label)];
+    case 'breakdown':
+      return [data.label, data.unit];
+    case 'quantity':
+      return data.items.flatMap(item => [item.label, item.unit]);
+    default:
+      return [];
+  }
+}
 
 /** Return the matching turn so detail opens where the requested words actually occur. */
 export function matchingAnswer(thread: SvarThread, query: string): Answer | undefined {
@@ -18,10 +35,11 @@ export function matchingAnswer(thread: SvarThread, query: string): Answer | unde
   if (!term) return thread.main;
   return [thread.main, ...thread.followUps].find(answer => {
     const data = answer.content;
-    const art = answerArtKind(answer);
+    const interaction = artFor(answer, admit(answer));
+    const art = interaction?.kind;
     const rows = [data?.facts, data?.items, data?.events, data?.nodes, data?.steps].flatMap(items => items ?? []);
     const words = [answer.title, data?.summary, data?.image?.caption, data?.illustration?.caption,
-      art ? TOPICS[art] : svarKind(answer), art ? LABELS[art] : '',
+      art ? TOPICS[art] : svarKind(answer), art ? LABELS[art] : '', ...interactionTerms(interaction),
       ...rows.flatMap(row => [row.label, row.value, row.text, row.detail, row.time, ...(row.values ?? [])])];
     return normalize(words.filter(word => typeof word === 'string' || typeof word === 'number').join(' '))
       .includes(term);

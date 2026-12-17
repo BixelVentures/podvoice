@@ -101,6 +101,25 @@ describe('PhotoCarousel', () => {
     });
   };
 
+  it('does not force a layout read on opening or decode, but measures the first swipe', async () => {
+    const pager = createRef<CarouselPager>();
+    const widths = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1024);
+    try {
+      const {container} = render(<PhotoCarousel photos={ALBUM} pager={pager} />);
+      await flush();
+      expect(container.querySelectorAll('[data-decoded=true]')).toHaveLength(3);
+      expect(widths).not.toHaveBeenCalled();
+      act(() => {
+        pager.current?.begin();
+        pager.current?.move(-90);
+      });
+      expect(widths).toHaveBeenCalled();
+      expect(slide(container, 'A-4')?.style.transform).toContain('-90.00px');
+    } finally {
+      widths.mockRestore();
+    }
+  });
+
   it('the newest first, the next decoded ahead, a minute each, every photo once a round, a new photo shows at once',
     async () => {
       const {container, rerender} = render(<PhotoCarousel photos={ALBUM} />);
@@ -188,6 +207,29 @@ describe('PhotoCarousel', () => {
       pager.current?.move(200);
     });
     expect([...container.querySelectorAll('img')]).toEqual(before);
+  });
+
+  it('decodes both neighbours without reading landscape pixels back on Ro’s opening frame', async () => {
+    instant = false;
+    const {container} = render(<PhotoCarousel photos={ALBUM} />);
+    const photos = [...container.querySelectorAll<HTMLImageElement>('[data-slide] img')];
+    expect(photos).toHaveLength(3);
+    const draws = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    try {
+      for (const img of photos) {
+        Object.defineProperties(img, {naturalWidth: {value: 1440}, naturalHeight: {value: 1000}});
+        await decode(idOf(img.src));
+        expect(img.style.opacity).toBe('1');
+      }
+      expect(draws).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      // Only the visible landscape needs a stand-in for a future visit.
+      expect(draws).toHaveBeenCalled();
+      const canvases = new Set(draws.mock.contexts);
+      expect(canvases.size).toBe(1);
+    } finally {
+      draws.mockRestore();
+    }
   });
 
   it('swiped again and again (children at the wall), at most five photos stay decoded; one that leaves lets go',

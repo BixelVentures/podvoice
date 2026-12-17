@@ -11,7 +11,8 @@ const at = (days: number) =>
   new Date(today.getFullYear(), today.getMonth(), today.getDate() - days, 9, 15).getTime() / 1000;
 const threads = svarThreads([
   {kind: 'concise', title: 'Hvorfor falder Månen ikke ned?', id: 'm', sessionId: 'space', observedAt: at(1),
-    content: {summary: 'Månen falder hele tiden mod Jorden.',
+    provenance: {kind: 'ai_explanation'},
+    content: {summary: 'Månen falder hele tiden mod Jorden.', interaction: {kind: 'orbit', gravity: true},
       sources: [{id: 's', label: 'Beskrivelse', url: 'https://example.org/', scope: 'Forklaring'}]}},
   {kind: 'concise', title: 'Og uden tyngdekraft?', id: 'm2', sessionId: 'space', observedAt: at(0),
     content: {summary: 'Så fortsætter den lige frem.'}},
@@ -76,4 +77,32 @@ it('restores the list offset on return and resets it for a new search', async ()
   await userEvent.type(screen.getByRole('searchbox'), 'm');
   expect(list.scrollTop).toBe(0);
   expect(onScrollTop).toHaveBeenLastCalledWith(0);
+});
+
+it('searches validated interaction labels and units and opens the matching turn', () => {
+  const sources = [{id: 's', label: 'Beskrivelse', url: 'https://example.org/', scope: 'Forklaring'}];
+  const base = {kind: 'concise', provenance: {kind: 'ai_explanation'}, title: 'Resultat', sessionId: 'trip'};
+  const [thread] = svarThreads([
+    {...base, id: 'scale', observedAt: 1, content: {summary: 'Bland disse farver.', sources, interaction: {
+      kind: 'quantity', portions: 3, items: [{label: 'Ultramarin', amount: 25, unit: 'milliliter'}],
+    }}},
+    {...base, id: 'price', observedAt: 2, content: {summary: 'Beløbet fordeler sig sådan.', sources, interaction: {
+      kind: 'breakdown', label: 'Forsendelse', total: 250, part: 31, unit: 'DKK',
+    }}},
+    {...base, id: 'trip', observedAt: 3, content: {summary: 'Vi gik to ture.', sources, interaction: {
+      kind: 'bars', unit: 'kilometer', items: [{label: 'Mandag', value: 1}, {label: 'Tirsdag', value: 5}],
+    }}},
+    {...base, id: 'bad', observedAt: 4, content: {summary: 'Data mangler.', sources, interaction: {
+      kind: 'breakdown', label: 'Ugyldig', total: 5, part: 20, unit: 'enheder',
+    }}},
+  ]);
+  if (!thread) throw new Error('Missing thread');
+  expect(matchingAnswer(thread, 'mandag')?.id).toBe('trip');
+  expect(matchingAnswer(thread, 'Kilometer')?.id).toBe('trip');
+  expect(matchingAnswer(thread, 'ultramarin')?.id).toBe('scale');
+  expect(matchingAnswer(thread, 'milliliter')?.id).toBe('scale');
+  expect(matchingAnswer(thread, 'forsendelse')?.id).toBe('price');
+  expect(matchingAnswer(thread, 'dkk')?.id).toBe('price');
+  expect(matchingAnswer(thread, 'ugyldig')).toBeUndefined();
+  expect(matchingAnswer(thread, 'breakdown')).toBeUndefined();
 });

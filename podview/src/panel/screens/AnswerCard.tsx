@@ -242,11 +242,7 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
   const steps = admitted?.typed && answer.kind === 'steps' ? admitted.content.steps ?? [] : [];
   const follow = followUps.map(item => ({id: item.id, question: item.title ?? '', time: svarClock(item.observedAt),
     answer: (item.content?.summary ?? '').trim() || (item.title ?? '')}));
-  // The electricity graphic already displays these two measurements. Keep the unmodified breakdown
-  // available on request, including in history where external source links stay closed.
-  const energy = art?.kind === 'energy';
   const showSources = admitted && !historical && admitted.content.sources.length > 0;
-  const sourceLabel = energy ? (sources ? 'Skjul grundlag' : 'Vis grundlag') : (sources ? 'Skjul kilder' : 'Kilder');
   const actions = [
     ...(steps.length > 1 ? [
       <SvarAction key="prev" label="Forrige trin" onPress={() => {
@@ -263,8 +259,8 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       onPress={() => {
         onOpen('music');
       }} />] : []),
-    ...(showSources || energy ? [
-      <SvarAction key="sources" label={sourceLabel} expanded={sources} onPress={() => {
+    ...(showSources ? [
+      <SvarAction key="sources" label={sources ? 'Skjul kilder' : 'Kilder'} expanded={sources} onPress={() => {
         setSources(open => !open);
       }} />,
     ] : []),
@@ -289,7 +285,7 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       ) : null}
       {!admitted ? (
         <p className="text-[17px] leading-6 text-pv-ink-2" role="status">Visningen kunne ikke læses.</p>
-      ) : energy && !sources ? null : admitted.typed ? (
+      ) : admitted.typed ? (
         <TypedBody family={answer.kind} content={admitted.content} step={step} checked={checked} onCheck={id => {
           const next = new Set(checked);
           if (next.has(id)) next.delete(id);
