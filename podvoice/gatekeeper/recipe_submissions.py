@@ -565,15 +565,23 @@ class RecipeSubmissions:
         with self._lock:
             state = self._read()
             pending = []
-            for item in state["submissions"].values():
+            for key, item in state["submissions"].items():
+                # Leave incomplete receipts untouched. Never fetch a link on behalf of another receipt.
+                if not isinstance(item, dict) or item.get("id") != key:
+                    continue
+                try:
+                    url = _source_url(item.get("url"))
+                except ValueError:
+                    continue
                 if (
-                    item["id"] not in state["recipes"]
+                    _recipe_id(url) == key
+                    and key not in state["recipes"]
                     and not item.get("rejection")
-                    and item.get("status", "received") in {"received", "importing"}
+                    and item.get("status", "received") in ("received", "importing")
                 ):
                     item["updatedAt"] = 0
                     item["status"] = "received"
-                    pending.append(item["url"])
+                    pending.append(url)
             if pending:
                 self._write(state)
                 for url in pending:
