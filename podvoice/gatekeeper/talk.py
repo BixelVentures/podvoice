@@ -27,7 +27,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
@@ -183,6 +183,7 @@ class BrowserLink:
 
     def __init__(self, send_json, send_bytes, *, room: str = TALK_ROOM) -> None:
         self.host = "browser"
+        self.resolve_answer: Callable[[object], tuple[str, str] | None] | None = None
         self.room = room
         self._send_json = send_json  # async callable(dict)
         self._send_bytes = send_bytes  # async callable(bytes)
@@ -1052,6 +1053,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
             "protocol": PROTOCOL_VERSION,
             "rate": 24000,
             "conversation": "idle",
+            **({"answer_context": True} if getattr(link, "resolve_answer", None) else {}),
         }
     )
     commands: asyncio.Queue[tuple[int, dict, bool] | None] = asyncio.Queue()
@@ -1068,7 +1070,16 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
 
     async def execute(data: dict) -> dict:
         if data["type"] == "wake":
-            await session.wake()
+            if "answer_context" in data:
+                resolve = getattr(link, "resolve_answer", None)
+                context = (
+                    resolve(data["answer_context"]) if resolve and not session._active else None
+                )
+                if context is None:
+                    return {"status": "rejected", "code": "answer_context_unavailable"}
+                await session.wake(wall_answer=context)
+            else:
+                await session.wake()
             active = bool(getattr(session, "_active", False))
             return {
                 "status": "accepted" if active else "rejected",

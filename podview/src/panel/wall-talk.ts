@@ -48,6 +48,7 @@ export const FAILURE = {
   micUnavailable: 'Mikrofonen kan ikke bruges her',
   unavailable: 'PodVoice svarer ikke',
   unknownRoom: 'Rummet kendes ikke af PodVoice',
+  context: 'Kan ikke fortsætte fra dette svar',
   refused: 'Samtalen kunne ikke starte',
   lost: 'Forbindelsen blev afbrudt',
 } as const;
@@ -631,13 +632,15 @@ class Talk {
   #cued = false;
 
   private readonly room: string;
+  private readonly answerContext: AnswerContext | undefined;
   private readonly deps: TalkDeps;
   private readonly context: AudioContext | null;
   private readonly speaker: SpeakerLike | null;
   private readonly onEnd: (talk: Talk, failure: string | null) => void;
 
   constructor(room: string, deps: TalkDeps, context: AudioContext | null, speaker: SpeakerLike | null,
-    onEnd: (talk: Talk, failure: string | null) => void) {
+    onEnd: (talk: Talk, failure: string | null) => void, answerContext?: AnswerContext) {
+    this.answerContext = answerContext;
     this.room = room;
     this.deps = deps;
     this.#startedAt = deps.now();
@@ -765,7 +768,8 @@ class Talk {
     this.#send({type: 'mic_config', context_rate: this.context?.sampleRate ?? null,
       track_rate: settings.sampleRate ?? null, echo_cancellation: settings.echoCancellation ?? null,
       noise_suppression: settings.noiseSuppression ?? null, auto_gain_control: settings.autoGainControl ?? null});
-    this.#send({type: 'wake', command_id: `wall-${Math.random().toString(36).slice(2, 12)}`});
+    this.#send({type: 'wake', ...(this.answerContext ? {answer_context: this.answerContext} : {}),
+      command_id: `wall-${Math.random().toString(36).slice(2, 12)}`});
     // A Live conversation opens a WebRTC peer and the provider before it listens.
     if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
   }
@@ -785,6 +789,10 @@ class Talk {
     }
     switch (message.type) {
       case 'hello':
+        if (this.answerContext && message.answer_context !== true) {
+          this.#fail(FAILURE.context);
+          return;
+        }
         this.#hello = true;
         if (typeof message.rate === 'number' && message.rate >= 8000 && message.rate <= 48000) {
           this.#outRate = message.rate;
@@ -794,7 +802,7 @@ class Talk {
       case 'command_result':
         if (typeof message.command_id === 'string' && message.command_id.startsWith('wall-')) {
           if (message.status === 'accepted') this.#wakeAccepted = true;
-          else this.#fail(FAILURE.refused);
+          else this.#fail(message.code === 'answer_context_unavailable' ? FAILURE.context : FAILURE.refused);
         }
         return;
       case 'mic':
@@ -1428,7 +1436,10 @@ function unlockedSpeaker(source: TalkDeps): SpeakerLike | null {
 
 /** The long press on Svar: a running talk stops (as the puck's button); otherwise one starts for `room`. Call it
  *  inside the press's own handler, so iOS counts it as the gesture that starts audio. */
-export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps = browserDeps())) {
+export interface AnswerContext {receiptId: string; sessionId: string; turnId?: string}
+
+export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps = browserDeps()),
+  answerContext?: AnswerContext) {
   const running = current;
   if (running) {
     running.stop();
@@ -1452,7 +1463,7 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
     if (current === ended) current = null;
     if (failure) showFailure(failure, clock);
     else useWallTalk.setState({phase: 'idle', failure: null});
-  });
+  }, answerContext);
   current = talk;
   talk.start();
 }

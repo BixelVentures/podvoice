@@ -404,3 +404,34 @@ async def test_history_sync_reads_all_rooms_in_one_storage_capture(tmp_path, mon
     assert sink.history("kitchen", owner)["items"] == before["kitchen"]
     assert sink.history("bedroom", owner)["items"] == []
     assert len(reads) == 1
+
+
+async def test_wall_follow_up_keeps_its_own_receipt_and_only_inherits_the_display_thread(tmp_path):
+    from gatekeeper.history import History
+
+    path = tmp_path / "history.jsonl"
+    store = selected_store()
+    owner = object()
+    store.bind_history(History(path))
+    assert offer(store, owner=owner, session_id="new", thread_id="original")
+    await store._selection
+    saved = store.history("kitchen", owner)["items"][0]
+    assert saved["sessionId"] == "new" and saved["threadId"] == "original"
+    store.close()
+    restored = VisualReceiptOwner()
+    history = History(path)
+    restored.bind_history(history)
+    assert restored.history("kitchen", owner)["items"] == [saved]
+    ref = {k: saved[k] for k in ("receiptId", "sessionId", "turnId")}
+    assert restored.wall_answer("kitchen", object(), ref) is None
+    assert restored.wall_answer("kitchen", owner, {**ref, "sessionId": "original"}) is None
+    assert restored.wall_answer("kitchen", owner, {**ref, "threadId": "original"}) is None
+    assert (
+        restored.wall_answer("kitchen", owner, {k: v for k, v in ref.items() if k != "turnId"})
+        is None
+    )
+    thread, context = restored.wall_answer("kitchen", owner, ref)
+    assert thread == "original" and "2004" in context and ref["receiptId"] not in context
+    assert restored.source("kitchen", ref["receiptId"], owner) is None
+    assert history.clear("kitchen")
+    assert restored.wall_answer("kitchen", owner, ref) is None

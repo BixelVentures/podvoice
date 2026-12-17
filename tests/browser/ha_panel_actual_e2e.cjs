@@ -665,8 +665,31 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // »↑ 1 nyt svar«, and the key jumps to it.
  await panel.getByRole('button',{name:'Se tidligere svar'}).tap();
  const svar=panel.locator('#answers-view');
- await svar.getByRole('button',{name:/En rolig morgen/}).tap();
- await checkMini('Svar');
+ const historySearch=svar.getByRole('searchbox',{name:'Søg i tidligere svar'});
+ const checkAnswerPanel=async()=>{
+  await panel.locator('#panel-mini-player').waitFor();
+  assert.equal(await panel.locator('#chad-panel-action').count(),1);
+  assert.equal(await mini.count(),0,'Chad owns the only compact player');
+  assert.equal(await aside.count(),0,'the large player is hidden while reading');
+ };
+ await historySearch.waitFor();
+ await checkAnswerPanel();
+ await historySearch.fill('morgen');
+ const morning=svar.getByRole('button',{name:/En rolig morgen/});
+ await morning.waitFor();
+ assert.equal(await svar.locator('[data-answer-row]').count(),1,'search narrows the visible conversations');
+ await morning.tap();
+ await svar.locator('[data-answer-card]').waitFor();
+ await checkAnswerPanel();
+ await svar.getByRole('button',{name:'Fuld skærm'}).tap();
+ await checkMini('Svar i fuld skærm');
+ await panel.locator('#open-talk').waitFor();
+ await panel.locator('#open-history').tap();
+ await historySearch.waitFor();
+ assert.equal(await historySearch.inputValue(),'morgen','return to the same search');
+ await morning.tap();
+ await svar.locator('[data-answer-card]').waitFor();
+ await checkAnswerPanel();
  await page.evaluate(()=>{window.addonAnswers.live=true;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  const newer=svar.getByRole('button',{name:'Vis nyeste svar · 1 nyt svar'});
  await newer.waitFor({timeout:300});
@@ -678,7 +701,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   return key.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
  await sleep(300);await startSampling(frame);await newer.tap();
  results['Svar nyt svar']=await collect(frame);
- await svar.locator('button[data-live=true][aria-current=true]').waitFor({timeout:300});
+ await panel.locator('#answers-view[data-live=true]').waitFor({timeout:300});
  await newer.waitFor({state:'hidden'});
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='answers_snapshot').length),0,
   'Svar is pushed, never read with a service call');
@@ -699,6 +722,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await svar.locator('[data-answer-card]').first().waitFor();
  await page.evaluate(()=>{window.addonAnswers.pending=false;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
+ await historySearch.waitFor();
+ await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // A new answer while away from Svar opens Svar by itself once the wall is quiet; the key never gets a dot (owner
  // 2 Dec: no unread state). The live answer read above is already seen: the add-on's next turn is a new answer.
@@ -706,6 +731,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.evaluate(()=>{window.addonAnswers.liveTurn=2;
   window.fakeHass.pushAll('podvoice/answers_subscribe');});
  await frame.waitForSelector('[data-screen="answers"][data-place="center"]',{timeout:3000});
+ await panel.locator('#answers-view[data-live=true]').waitFor();
+ await checkAnswerPanel();
  assert.equal(await panel.locator('#open-history [data-svar-dot]').count(),0,'the Svar key has no unread dot');
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();

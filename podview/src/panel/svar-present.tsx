@@ -63,6 +63,9 @@ function present(answer: string) {
   rest.stir();
   if (!rest.active && currentScreen(nav) === 'answers') {
     // Already on Svar: the card shows it; a conversation the wall opened goes back 20 s after this answer.
+    const page = nav.stack.at(-1)?.answer;
+    if (!page?.presented && !talkingNow(useWallTalk.getState())) return;
+    nav.openAnswer(answer, !page || page.presented);
     if (shown) useSvarPresented.setState({shown: {...shown, answer, at: Date.now(), since: Date.now()}});
     return;
   }
@@ -73,6 +76,7 @@ function present(answer: string) {
     nav.home();
   }
   useNav.getState().push('answers');
+  useNav.getState().openAnswer(answer, true);
   useSvarPresented.setState({shown: {answer, over, at: Date.now(), since: Date.now()}});
 }
 
@@ -182,7 +186,10 @@ export function SvarPresenter() {
       useSvarPresented.setState({shown: null});
       useRest.getState().stir();
       if (shown.over === 'rest') enterRest();
-      else useNav.getState().back();
+      else {
+        useNav.getState().openAnswer(null);
+        useNav.getState().back();
+      }
     }, AUTO_RETURN_MS);
     return () => {
       window.clearTimeout(handle);

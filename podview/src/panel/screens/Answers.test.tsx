@@ -61,8 +61,28 @@ const pushAnswers = () => {
 const svar = () => screen.getByRole('region', {name: 'Svar', hidden: true});
 // »Tidligere svar«'s rows, one per conversation.
 const answerRows = () => [...svar().querySelectorAll<HTMLElement>('[data-answer-row]')];
-// A row's time for an answer `offset` seconds from now (the fixture's times): »I dag 16.14«.
-const today = (offset: number) => svarRowTime(Math.floor(Date.now() / 1000) + offset);
+const historyKey = () => screen.getByRole('button', {name: /^Se tidligere svar/});
+const historySearch = () => within(svar()).findByRole('searchbox', {name: 'Søg i tidligere svar'});
+const showHistory = async () => {
+  await userEvent.click(historyKey());
+  return historySearch();
+};
+const back = async () => {
+  await userEvent.click(screen.getByRole('button', {name: 'Tilbage'}));
+};
+const openThread = async (name: RegExp) => {
+  await userEvent.click(await within(svar()).findByRole('button', {name}));
+};
+const nextTurn = () => userEvent.click(within(svar()).getByRole('button', {name: 'Næste spørgsmål'}));
+const previousTurn = () => userEvent.click(within(svar()).getByRole('button', {name: 'Forrige spørgsmål'}));
+const visibleCard = () => within(svar()).getByRole('article');
+const showNewest = async () => {
+  const jump = await within(svar()).findByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'});
+  expect(jump.textContent).toBe('1 nyt svar');
+  await userEvent.click(jump);
+  await waitFor(() => { expect(svar().dataset.live).toBe('true'); });
+  expect(within(svar()).queryByRole('button', {name: /Vis nyeste svar/})).toBeNull();
+};
 
 describe('Svar on the panel', () => {
   beforeEach(() => {
@@ -88,20 +108,26 @@ describe('Svar on the panel', () => {
     const view = within(svar());
     expect(await view.findByText('2 svar')).toBeTruthy();
     expect(subscriptions()[0]).toEqual({type: 'podvoice/answers_subscribe', room: 'kokken'});
-    expect(view.getByRole('heading', {level: 2, name: 'Tidligere svar'})).toBeTruthy();
-    // One line per conversation (owner, 30 Nov): its title and when it answered; no preview, no family label.
+    expect(await screen.findByRole('heading', {level: 1, name: 'Tidligere svar'})).toBeTruthy();
     const rows = answerRows();
-    expect(rows.map(row => row.textContent)).toEqual([
-      `Hvor langt er der til Månen?${today(-600)}`,
-      `En rolig morgen${today(-1200)}`,
+    expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual([
+      'Hvor langt er der til Månen?', 'En rolig morgen',
     ]);
-    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
-    // The card (A-SvarKort) draws the newest answer: its conclusion as the title, what was asked under it.
+    for (const row of rows) expect(row.querySelector('time')?.textContent).toMatch(/^\d{2}\.\d{2}$/);
+    expect(svar().querySelector('[data-answer-card]')).toBeNull();
+    const search = await historySearch();
+    await userEvent.type(search, 'månen');
+    expect(answerRows()).toHaveLength(1);
+    await openThread(/Hvor langt er der til Månen/);
+    expect(answerRows()).toHaveLength(0);
     await waitFor(() => {
-      expect(svar().querySelector('[data-answer-card] h2')?.textContent)
-        .toBe('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+      expect(svar().querySelector('[data-answer-card] h2')?.textContent).toBe('Hvor langt er der til Månen?');
     });
-    expect(svar().querySelector('[data-answer-card]')?.textContent).toContain('»Hvor langt er der til Månen?«');
+    expect(visibleCard().textContent).toContain('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+    await back();
+    expect(await historySearch()).toHaveProperty('value', 'månen');
+    expect(answerRows()).toHaveLength(1);
+    expect(useWallTalk.getState().phase).toBe('idle');
   });
 
   it('a row opens the other answer at once and sends nothing', async () => {
@@ -113,7 +139,7 @@ describe('Svar on the panel', () => {
     await waitFor(() => {
       expect(svar().querySelector('[data-answer-card]')?.textContent).toContain('»En rolig morgen«');
     });
-    expect(view.getByRole('button', {name: /En rolig morgen/}).getAttribute('aria-current')).toBe('true');
+    expect(answerRows()).toHaveLength(0);
     // Only reads: the panel's snapshot/state reads, never a command.
     const reads = new RegExp(
       '^(answers_snapshot|timer_status|speaker_rooms|robot_panel_state|vehicle_panel_state|radio_state' +
@@ -157,11 +183,10 @@ describe('Svar on the panel', () => {
     addonAnswers.live = true;
     pushAnswers();
     expect(await view.findByText('3 svar')).toBeTruthy();
-    const rows = answerRows();
-    expect(rows[0]?.getAttribute('data-live')).toBe('true');
-    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
-    // Reading the newest, the new answer takes its place: no »nye svar« key.
-    expect(view.queryByRole('button', {name: /Vis nyeste svar/})).toBeNull();
+    expect(answerRows()).toHaveLength(3);
+    expect(svar().querySelector('[data-answer-card]')).toBeNull();
+    await showNewest();
+    expect(svar().querySelector('[data-answer-card]')?.textContent).toContain('12 °C');
     expect(fake.calls.filter(call => call.domain === 'podvoice' && call.service === 'answers_snapshot')).toEqual([]);
   });
 
@@ -173,14 +198,10 @@ describe('Svar on the panel', () => {
     await user.click(await view.findByRole('button', {name: /En rolig morgen/}));
     addonAnswers.live = true;
     pushAnswers();
-    const newer = await view.findByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'});
-    expect(newer.textContent).toBe('1 nyt svar');
-    expect(view.getByRole('button', {name: /En rolig morgen/}).getAttribute('aria-current')).toBe('true');
-    await user.click(newer);
-    await waitFor(() => {
-      expect(answerRows()[0]?.getAttribute('aria-current')).toBe('true');
-    });
-    expect(view.queryByRole('button', {name: /Vis nyeste svar/})).toBeNull();
+    await view.findByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'});
+    expect(svar().querySelector('[data-answer-card]')?.textContent).toContain('»En rolig morgen«');
+    await showNewest();
+    expect(svar().querySelector('[data-answer-card]')?.textContent).toContain('12 °C');
   });
 
   it('an integration without the subscription reads once, and says when the history is not available', async () => {
@@ -210,10 +231,10 @@ describe('Svar on the canvas (A-SvarKort)', () => {
   });
   afterEach(() => {
     Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false,
-      session: false});
+      session: false, saved: false});
   });
   const player = () => document.querySelector('aside[aria-label="Rummets musik"]');
-  const key = () => screen.getByRole('button', {name: /^Se tidligere svar/});
+  const key = historyKey;
   // The key's label as it reads now: a label still fading out (aria-hidden while it leaves) is not part of it.
   const keyLabel = () => {
     const copy = key().cloneNode(true) as HTMLElement;
@@ -248,32 +269,45 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(view.queryByRole('button', {name: /^Fold et papirfly/})).toBeNull();
     expect(view.getByText('Trin 2 af 4')).toBe(step);
     expect(card?.classList.contains('w-full')).toBe(true);
+    expect(document.getElementById('open-talk')).toBeTruthy();
+    expect(document.getElementById('mini-player')).toBeTruthy();
     expect(list.scrollTop).toBe(0);
     await user.click(button);
     expect(list.scrollTop).toBe(90);
-    expect(view.getByRole('button', {name: /^Fold et papirfly/})).toBe(row);
+    expect(view.queryByRole('button', {name: /^Fold et papirfly/})).toBeNull();
+    expect(document.getElementById('panel-mini-player')).toBeTruthy();
     expect(view.getByText('Trin 2 af 4')).toBe(step);
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
   });
 
-  it('focuses an older card in the same thread, and back closes Svar without a second navigation step', async () => {
+  it('focuses an older card in the thread and returns to history from the expanded view', async () => {
     const user = userEvent.setup();
     mount();
     addonAnswers.session = true;
     rereadOnWake();
     openSvar();
     const view = within(svar());
+    await openThread(/Skal jeg tage en jakke med/);
+    await nextTurn();
     const weather = await view.findByRole('button', {name: 'Se vejret'});
     const card = weather.closest('article');
     if (!card) throw new Error('missing weather answer');
     await user.click(within(card).getByRole('button', {name: 'Fuld skærm'}));
     expect(view.getAllByRole('article')).toEqual([card]);
     expect(view.queryByRole('button', {name: 'Åbn afspiller'})).toBeNull();
-    act(() => { useNav.getState().back(); });
+    await back();
+    expect(visibleCard()).toBe(card);
+    expect(view.getByRole('button', {name: 'Fuld skærm'})).toBeTruthy();
+    await back();
+    await historySearch();
+    expect(view.queryByRole('article')).toBeNull();
+    await openThread(/Skal jeg tage en jakke med/);
+    expect(view.getAllByRole('article', {hidden: true})).toHaveLength(3);
+    expect(visibleCard().getAttribute('data-answer-family')).toBe('concise');
+    await showHistory();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Tidligere svar'})).toBeTruthy();
+    await back();
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
-    openSvar();
-    expect(view.getAllByRole('article')).toHaveLength(3);
-    expect(view.getByRole('heading', {name: 'Tidligere svar'})).toBeTruthy();
   });
 
   it('keeps the live card during talk, through full width and after Chad returns its column', async () => {
@@ -283,6 +317,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     rereadOnWake();
     openSvar();
     const view = within(svar());
+    await openThread(/Svar fra PodVoice|Observeret svar/);
     const expand = await view.findByRole('button', {name: 'Fuld skærm'});
     const card = expand.closest('article');
     try {
@@ -291,7 +326,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       expect(view.queryByRole('heading', {name: 'Tidligere svar'})).toBeNull();
       addonAnswers.pending = true;
       pushAnswers();
-      await waitFor(() => { expect(answerRows()[0]?.getAttribute('data-live')).toBe('true'); });
+      await waitFor(() => { expect(svar().dataset.live).toBe('true'); });
       expect(view.getByRole('button', {name: 'Fuld skærm'})).toBe(expand);
       await user.click(expand);
       expect(usePlayerOptOut.getState().screens.answers).toBe(true);
@@ -300,54 +335,70 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     } finally {
       act(() => { useWallTalk.setState({phase: 'idle'}); });
     }
-    expect(view.getByRole('heading', {name: 'Tidligere svar'})).toBeTruthy();
+    expect(answerRows()).toHaveLength(0);
     expect(view.getByRole('button', {name: 'Fuld skærm'}).closest('article')).toBe(card);
-    expect(usePlayerOptOut.getState().screens.answers).toBe(true);
+    expect(usePlayerOptOut.getState().screens.answers).toBe(false);
   });
 
-  it('»I dag« takes the player’s column (the player steps aside); with no answers the player stays', async () => {
+  it('gives Chad and the mini player the same column for history, detail and an empty history', async () => {
     mount();
     openSvar();
-    await within(svar()).findByText('2 svar');
-    await waitFor(() => {
-      expect(player()?.getAttribute('aria-hidden')).toBe('true');
-    });
-    act(() => {
-      useNav.getState().back();
-    });
-    await waitFor(() => {
-      expect(player()?.getAttribute('aria-hidden')).toBeNull();
-    });
+    const check = () => {
+      expect(screen.getByRole('complementary', {name: 'Chad'})).toBeTruthy();
+      expect(document.getElementById('panel-mini-player')).toBeTruthy();
+      expect(document.getElementById('mini-player')).toBeNull();
+      expect(player()).toBeNull();
+    };
+    await historySearch();
+    check();
+    await openThread(/En rolig morgen/);
+    check();
+    await back();
+    await historySearch();
+    await back();
+    await waitFor(() => { expect(player()?.getAttribute('aria-hidden')).toBeNull(); });
     addonAnswers.state = 'empty';
     rereadOnWake();
     openSvar();
     expect(await within(svar()).findByText('Ingen svar endnu')).toBeTruthy();
-    expect(player()?.getAttribute('aria-hidden')).toBeNull();
+    check();
   });
 
-  it('a follow-up is a card of its own in the session’s stack, newest on top, and one row in »I dag«', async () => {
+  it('keeps a follow-up on its own card but the whole conversation in one history row', async () => {
     mount();
     addonAnswers.followUp = true;
     rereadOnWake();
     openSvar();
     const view = within(svar());
-    await waitFor(() => {
-      expect(svar().querySelector('[data-answer-session]')?.getAttribute('data-answer-session')).toBe('2');
-    });
-    const titles = [...svar().querySelectorAll('[data-answer-card] h2')].map(node => node.textContent);
-    expect(titles).toEqual(['Lyset fra Månen er lidt over et sekund om at nå Jorden.',
-      'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.']);
-    // The conversation is one row, named by its first question, »· 2« for its two answers.
+    const row = await view.findByRole('button', {name: /Hvor langt er der til Månen/});
     expect(answerRows()).toHaveLength(2);
-    expect(view.getByRole('button', {name: `Hvor langt er der til Månen? · 2 svar · ${today(-480)}`}).textContent)
-      .toBe(`Hvor langt er der til Månen?· 2${today(-480)}`);
+    expect(row.textContent).toContain('2 svar');
+    await userEvent.click(row);
+    expect(view.getAllByRole('article', {hidden: true})).toHaveLength(2);
+    const context = () => useNav.getState().stack.at(-1)?.answer?.context;
+    expect(context()).toMatchObject({receiptId: 'c'.repeat(32), sessionId: 'session-moon'});
+    const first = visibleCard();
+    expect(first.querySelector('h2')?.textContent).toBe('Hvor langt er der til Månen?');
+    expect(first.textContent).toContain('Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.');
+    await nextTurn();
+    expect(context()).toMatchObject({receiptId: 'f'.repeat(32), sessionId: 'session-moon'});
+    expect(visibleCard().textContent).toContain('Lyset fra Månen er lidt over et sekund om at nå Jorden.');
+    await previousTurn();
+    expect(visibleCard()).toBe(first);
+    expect(context()?.receiptId).toBe('c'.repeat(32));
+    const search = await showHistory();
+    expect(context()).toBeUndefined();
+    await userEvent.type(search, 'sekund');
+    expect(answerRows()).toHaveLength(1);
+    await openThread(/Hvor langt er der til Månen/);
+    expect(visibleCard().textContent).toContain('Lyset fra Månen');
   });
 
   // The owner's check (27 Nov): several visual answers in one session each keep their own visual.
   it.each([
-    [12, 'I dag 11.59'],
-    [0, 'I går'],
-  ] as const)('a session of three answers stacks three whole cards, newest first at %i:00', async (hour, expected) => {
+    [12, 'I dag', '11.59'],
+    [0, 'I går', '23.59'],
+  ] as const)('a session of three answers visits each distinct card in order at %i:00', async (hour, day, time) => {
     // Svar uses the display’s local date. The newest answer is exactly one minute old.
     onTestFinished(() => { vi.useRealTimers(); });
     vi.setSystemTime(new Date(2026, 11, 17, hour));
@@ -356,90 +407,79 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     rereadOnWake();
     openSvar();
     const view = within(svar());
-    const row = await view.findByRole('button', {name: `Skal jeg tage en jakke med? · 3 svar · ${expected}`});
-    expect(row.getAttribute('aria-current')).toBe('true');
-    const stack = svar().querySelector('[data-answer-session]');
-    expect(stack?.getAttribute('data-answer-session')).toBe('3');
-    expect(stack?.getAttribute('data-pv-scroll')).toBe('y');
-    const cards = [...(stack?.querySelectorAll('[data-answer-card]') ?? [])];
-    expect(cards.map(card => card.getAttribute('data-answer-family')))
-      .toEqual(['sourced-image', 'fact-card', 'concise']);
-    // Each card draws its own answer: the cover's caption and »Åbn afspiller«, the measurement and »Se vejret«, the
-    // text answer as its title; none of them is folded into another card's text.
-    const [music, weather, text] = cards.map(card => within(card as HTMLElement));
-    expect(music?.getByText('Omslag · Spotify')).toBeTruthy();
-    expect(music?.getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
-    expect(weather?.getByText('Temperatur')).toBeTruthy();
-    expect(weather?.getByRole('button', {name: 'Se vejret'})).toBeTruthy();
-    expect(text?.getByRole('heading', {level: 2}).textContent)
+    const group = await view.findByRole('region', {name: day});
+    const row = within(group).getByRole('button', {name: /Skal jeg tage en jakke med/});
+    expect(row.textContent).toContain('3 svar');
+    expect(row.querySelector('time')?.textContent).toBe(time);
+    await userEvent.click(row);
+    expect(svar().querySelector('[data-answer-session]')?.getAttribute('data-pv-scroll')).toBe('y');
+    expect(view.getAllByRole('article', {hidden: true})).toHaveLength(3);
+    const first = visibleCard();
+    expect(first.getAttribute('data-answer-family')).toBe('concise');
+    expect(within(first).getByRole('heading', {level: 2}).textContent)
       .toBe('En let jakke er en god idé. Det er 15° nu og bliver køligere i aften.');
+    await nextTurn();
+    const weather = visibleCard();
+    expect(weather.getAttribute('data-answer-family')).toBe('fact-card');
+    expect(within(weather).getByText('Temperatur')).toBeTruthy();
+    expect(within(weather).getByRole('button', {name: 'Se vejret'})).toBeTruthy();
+    await nextTurn();
+    const music = visibleCard();
+    expect(music.getAttribute('data-answer-family')).toBe('sourced-image');
+    expect(within(music).getByText('Omslag · Spotify')).toBeTruthy();
+    expect(within(music).getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
     expect(svar().querySelector('[data-follow-up]')).toBeNull();
-    // A row opens its own answer: the moon answer replaces the stack, and the session's row is no longer current.
-    await userEvent.click(view.getByRole('button', {name: /Hvor langt er der til Månen/}));
-    await waitFor(() => {
-      expect(svar().querySelector('[data-answer-session]')?.getAttribute('data-answer-session')).toBe('1');
-    });
-    expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe('fact-card');
-    expect(row.getAttribute('aria-current')).toBeNull();
+    await previousTurn();
+    expect(visibleCard()).toBe(weather);
+    await previousTurn();
+    expect(visibleCard()).toBe(first);
+    await showHistory();
+    await openThread(/Hvor langt er der til Månen/);
+    expect(view.getAllByRole('article', {hidden: true})).toHaveLength(1);
+    expect(visibleCard().getAttribute('data-answer-family')).toBe('fact-card');
   });
 
-  it('while the add-on builds a visual answer the card waits as »bygges«, then the answer fills it', async () => {
+  it('shows pending inline while browsing, then opens the completed answer on request', async () => {
     mount();
     openSvar();
     const view = within(svar());
-    await view.findByText('2 svar');
+    const search = await historySearch();
     addonAnswers.pending = true;
     pushAnswers();
-    expect(await view.findByRole('status', {name: 'Svaret bygges'})).toBeTruthy();
+    expect(await view.findByText('Svarer…')).toBeTruthy();
+    expect(await historySearch()).toBe(search);
+    expect(answerRows()).toHaveLength(2);
     addonAnswers.pending = false;
     addonAnswers.live = true;
     pushAnswers();
-    await waitFor(() => {
-      expect(view.queryByRole('status', {name: 'Svaret bygges'})).toBeNull();
-    });
-    expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe('fact-card');
-  });
-
-  it('the conversation being answered stands live on top of the list and becomes its normal row in place', async () => {
-    mount();
-    openSvar();
-    const view = within(svar());
-    await view.findByText('2 svar');
-    addonAnswers.pending = true;
-    pushAnswers();
-    await waitFor(() => {
-      expect(answerRows()[0]?.getAttribute('data-live')).toBe('true');
-    });
-    const row = answerRows()[0];
-    if (!row) throw Error('no live row');
-    // The live row on top: »Svarer…« with »Nu« and the kit's pending dots at the time's place.
-    expect(row.textContent).toContain('Svarer…');
-    expect(row.querySelector('[data-answer-live]')?.textContent).toBe('Nu');
-    expect(row.querySelector('[data-answer-live] i')).toBeTruthy();
-    expect(row.querySelector('time')).toBeNull();
-    expect(row.getAttribute('aria-label')).toMatch(/· Nu$/);
+    await waitFor(() => { expect(view.queryByText('Svarer…')).toBeNull(); });
     expect(answerRows()).toHaveLength(3);
-    // The answer arrives: the same row, now with the answer's own title, still live.
-    addonAnswers.pending = false;
+    await showNewest();
+    expect(visibleCard().getAttribute('data-answer-family')).toBe('fact-card');
+  });
+
+  it('keeps the live receipt in place as it becomes a saved answer, without duplicating its history row', async () => {
+    mount();
+    openSvar();
+    await historySearch();
     addonAnswers.live = true;
     pushAnswers();
-    await waitFor(() => {
-      expect(answerRows()[0]?.textContent).toBe('Svar fra PodVoiceNu');
-    });
-    expect(answerRows()[0]).toBe(row);
-    expect(row.getAttribute('data-live')).toBe('true');
-    // The answer is done and saved: the same element becomes a normal row with its time.
+    await showNewest();
+    const card = visibleCard();
+    const id = card.dataset.answerId;
+    expect(card.textContent).toContain('12 °C');
     addonAnswers.live = false;
     addonAnswers.saved = true;
     pushAnswers();
-    await waitFor(() => {
-      expect(row.getAttribute('data-live')).toBeNull();
-    });
-    expect(answerRows()[0]).toBe(row);
-    expect(row.querySelector('[data-answer-live]')).toBeNull();
-    expect(row.querySelector('time')?.textContent).toMatch(/^I dag /);
-    expect(row.textContent).toContain('Hvor varmt er det ude?');
+    await waitFor(() => { expect(svar().dataset.live).not.toBe('true'); });
+    expect(visibleCard().dataset.answerId).toBe(id);
+    expect(visibleCard()).toBe(card);
+    expect(visibleCard().textContent).toContain('Hvor varmt er det ude?');
+    await showHistory();
     expect(answerRows()).toHaveLength(3);
+    const row = answerRows()[0];
+    expect(row?.textContent).toContain('Hvor varmt er det ude?');
+    expect(row?.querySelector('time')?.textContent).toMatch(/^\d{2}\.\d{2}$/);
     addonAnswers.saved = false;
   });
 
@@ -503,6 +543,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     openSvar();
     const view = within(svar());
     await view.findByText('2 svar');
+    await openThread(/Hvor langt er der til Månen/);
     phase('error');
     expect(await view.findByText('Svaret kom ikke frem')).toBeTruthy();
     phase('listening');
@@ -553,12 +594,15 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     await user.click(await checklist());
     await user.click(row('Papir'));
     await user.click(row('Lim'));
-    await user.click(view.getByRole('button', {name: /^Fold et papirfly/}));
+    await showHistory();
+    await openThread(/^Fold et papirfly/);
     expect(view.queryByRole('button', {name: 'Papir'})).toBeNull();
+    await showHistory();
     await user.click(await checklist());
     expect(row('Papir').getAttribute('aria-pressed')).toBe('false');
     expect(row('Lim').getAttribute('aria-pressed')).toBe('true');
 
+    await showHistory();
     addonAnswers.forms = false;
     pushAnswers();
     await waitFor(() => {
@@ -585,17 +629,21 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       'Skal jeg tage en jakke med?': ['concise', 'En let jakke'],
     } as const;
     for (const [title, [family, text]] of Object.entries(expect_)) {
-      await user.click(await view.findByRole('button', {name: new RegExp(`^${title.replace('?', '\\?')} · `)}));
+      await user.click(await view.findByRole('button', {name: new RegExp(`^${title.replace('?', '\\?')} `)}));
       await waitFor(() => {
         expect(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family')).toBe(family);
       });
       expect(svar().querySelector('[data-answer-card]')?.textContent).toContain(text);
+      await showHistory();
     }
-    const pauses = view.getAllByRole('button', {name: /^En pause uden skærm · /});
+    const pauses = () => view.getAllByRole('button', {name: /^En pause uden skærm /});
     const families = [];
-    for (const row of pauses) {
+    for (const index of pauses().keys()) {
+      const row = pauses()[index];
+      if (!row) throw Error('missing pause row');
       await user.click(row);
       families.push(svar().querySelector('[data-answer-card]')?.getAttribute('data-answer-family'));
+      await showHistory();
     }
     expect(families.sort()).toEqual(['chart', 'choices', 'comparison']);
   });

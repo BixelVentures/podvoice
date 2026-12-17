@@ -52,6 +52,7 @@ export interface Answer {
   receiptId?: string;
   revision?: number;
   sessionId?: string;
+  threadId?: string;
   turnId?: string;
   taskId?: string;
   inputRevision?: number;

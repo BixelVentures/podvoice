@@ -467,6 +467,23 @@ describe('the wall talk', () => {
     expect(fake.socket().closedWith).toBe(1000);
   });
 
+  it.each([true, false])('uses an explicit, supported answer reference only (supported=%s)', async supported => {
+    const fake = setup();
+    const ref = {receiptId: '4'.repeat(32), sessionId: 'chat', turnId: 'turn'};
+    holdToTalk('kokken', fake.deps, ref);
+    await settle();
+    fake.socket().open();
+    fake.socket().server({type: 'hello', answer_context: supported});
+    await settle();
+    const wake = fake.socket().json().find(message => message.type === 'wake');
+    if (supported) {
+      expect(wake?.answer_context).toEqual(ref);
+      fake.socket().server({type: 'command_result', command_id: wake?.command_id,
+        status: 'rejected', code: 'answer_context_unavailable'});
+    } else expect(wake).toBeUndefined();
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.context});
+  });
+
   it('a refused wake is said', async () => {
     const fake = setup();
     holdToTalk('kokken', fake.deps);

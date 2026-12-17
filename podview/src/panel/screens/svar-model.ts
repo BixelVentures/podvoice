@@ -19,8 +19,10 @@ const at = (answer: Answer) => (Number.isFinite(answer.observedAt) ? answer.obse
 /** Answers (newest first, live ones included) as threads, the newest activity first. */
 export function svarThreads(answers: readonly Answer[]): SvarThread[] {
   const groups = new Map<string, Answer[]>();
+  const roots = new Map(answers.flatMap(a => a.threadId && a.sessionId ? [[a.sessionId, a.threadId] as const] : []));
   for (const answer of answers) {
-    const key = answer.sessionId ? `session:${answer.sessionId}` : answer.id;
+    const group = answer.sessionId && (roots.get(answer.sessionId) ?? answer.sessionId);
+    const key = group ? `session:${group}` : answer.id;
     groups.set(key, [...(groups.get(key) ?? []), answer]);
   }
   return [...groups.values()].flatMap(items => {

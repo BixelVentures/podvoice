@@ -9,6 +9,7 @@ import {Segment} from '../Controls';
 import {Notice} from '../Notice';
 import {VoicePanel} from '../VoicePanel';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
+  SvarHistoryDay, SvarHistoryRow,
   SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from '../Svar';
 import type {SvarTone} from '../Svar';
 import {SVAR_PILL, Topbar} from '../Topbar';
@@ -250,6 +251,14 @@ export function SvarGallery() {
   return (
     <>
       <VoicePanelGallery />
+      <div className="w-[736px]" data-gallery="svar-history" data-gallery-kind="svar-history">
+        <SvarHistoryDay day="I dag">
+          {POOL.slice(0, 3).map((item, index) => (
+            <SvarHistoryRow key={item.id} id={item.id} title={item.question} topic={item.kind}
+              count={index ? 1 : 2} tone={item.tone} icon={item.icon} time={TIMES[index] ?? ''} onPress={noop} />
+          ))}
+        </SvarHistoryDay>
+      </div>
       <section aria-label="Svar-knappen" className="flex flex-col gap-4" data-gallery-kind="svarknap">
         {(Object.keys(SVAR_PILL) as SvarPillState[]).map(state => (
           <div key={state} className="-mx-6 w-[1180px]" data-gallery={`svarknap-${state}`}>

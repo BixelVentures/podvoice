@@ -7,7 +7,7 @@
 // and the checklist are stepped and ticked on the card itself; nothing on the card sends anything to the house.
 import {useState} from 'react';
 import type {ComponentProps, ReactNode} from 'react';
-import {isTypedFamily, isVisualFamily, validateTypedAnswerContent, validateVisualContent} from '../../lib/answers/content';
+import {admit, AnswerArt, ART_HEADER, artFor, TOPICS} from './AnswerArt';
 import type {Source, TypedContent, VisualContent} from '../../lib/answers/content';
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
@@ -19,26 +19,6 @@ import type {HomeDomain} from './svar-model';
 // The home card's disc in its domain's widget colour (as the kit's gallery shows it).
 const HOME_DISC: Record<HomeDomain, string> = {
   light: 'bg-[#F6C94E]', robot: 'bg-pv-robot', climate: 'bg-pv-weather', timer: 'bg-pv-answer', device: 'bg-pv-answer'};
-
-type Admitted = {typed: false; content: VisualContent} | {typed: true; content: TypedContent} | null;
-
-function admit(answer: Answer): Admitted {
-  const options = {
-    ownerReceiptIds: answer.ownerReceiptIds ?? [],
-    allowConversation: answer.provenance?.kind === 'ai_explanation',
-  };
-  try {
-    if (isVisualFamily(answer.kind)) {
-      return {typed: false, content: validateVisualContent(answer.kind, answer.content, options)};
-    }
-    if (isTypedFamily(answer.kind)) {
-      return {typed: true, content: validateTypedAnswerContent(answer.kind, answer.content, options)};
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
 
 // A saved answer never fetches a picture again, except the app's own illustration; a picture that fails keeps its
 // caption and credit and says so.
@@ -236,6 +216,8 @@ export interface AnswerCardProps {
   onOpen?: (screen: 'weather' | 'music') => void;
   /** What the screen says about the history (the add-on stopped, the link lost), over the card's own state. */
   note?: ReactNode;
+  /** Conversation navigation inside the same card, below the answer. */
+  footer?: ReactNode;
   /** It replaces another card on the shown screen: it enters (SvarCard `enter`). */
   enter?: boolean;
   reading?: ComponentProps<typeof SvarCard>['reading'];
@@ -244,8 +226,9 @@ export interface AnswerCardProps {
 }
 
 export function AnswerCard({answer, checklist, followUps = [], connected, failed = false, onOpen, note, enter = false,
-  className, reading}: AnswerCardProps) {
+  className, reading, footer}: AnswerCardProps) {
   const admitted = admit(answer);
+  const art = artFor(answer, admitted);
   const historical = answer.historical === true;
   const state = historical ? 'ready' : connected ? (answer.readStatus ?? answer.status ?? 'ready') : 'offline';
   const [sources, setSources] = useState(false);
@@ -255,9 +238,15 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
   const checked = checklist?.checked ?? localChecks;
   const tone = svarTone(answer);
   const {title, question} = svarTitle(answer);
+  const header = art ? ART_HEADER[art.kind] : {tone, icon: svarGlyph(answer)};
   const steps = admitted?.typed && answer.kind === 'steps' ? admitted.content.steps ?? [] : [];
   const follow = followUps.map(item => ({id: item.id, question: item.title ?? '', time: svarClock(item.observedAt),
     answer: (item.content?.summary ?? '').trim() || (item.title ?? '')}));
+  // The electricity graphic already displays these two measurements. Keep the unmodified breakdown
+  // available on request, including in history where external source links stay closed.
+  const energy = art?.kind === 'energy';
+  const showSources = admitted && !historical && admitted.content.sources.length > 0;
+  const sourceLabel = energy ? (sources ? 'Skjul grundlag' : 'Vis grundlag') : (sources ? 'Skjul kilder' : 'Kilder');
   const actions = [
     ...(steps.length > 1 ? [
       <SvarAction key="prev" label="Forrige trin" onPress={() => {
@@ -274,21 +263,33 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       onPress={() => {
         onOpen('music');
       }} />] : []),
-    ...(admitted && !historical && admitted.content.sources.length ? [
-      <SvarAction key="sources" label={sources ? 'Skjul kilder' : 'Kilder'} expanded={sources} onPress={() => {
+    ...(showSources || energy ? [
+      <SvarAction key="sources" label={sourceLabel} expanded={sources} onPress={() => {
         setSources(open => !open);
       }} />,
     ] : []),
   ];
   return (
-    <SvarCard tone={tone} icon={svarGlyph(answer)} kind={svarKind(answer)} time={svarClock(answer.observedAt)}
-      title={title} question={question} long={answer.kind === 'concise'} followUps={follow}
+    <SvarCard {...header} illustrated={!!art}
+      kind={art ? TOPICS[art.kind] : svarKind(answer)} time={svarClock(answer.observedAt)}
+      title={art && question ? question : title} question={art ? '' : question}
+      long={!art && answer.kind === 'concise'} followUps={follow}
       notice={note ?? stateNotice(state, failed)} data-answer-id={answer.id} data-answer-family={answer.kind}
       data-answer-state={state} actions={actions.length ? actions : undefined} enter={enter}
       {...(reading ? {reading} : {})} {...(className ? {className} : {})}>
+      {art ? (
+        <div className="mb-6 flex flex-col gap-6 last:mb-0">
+          {question ? (
+            <p className="max-w-[900px] text-xl leading-7 font-medium tracking-[-.01em] text-pv-ink-2 wrap-break-word">
+              {title}
+            </p>
+          ) : null}
+          <AnswerArt key={JSON.stringify([answer.id, art])} art={art} />
+        </div>
+      ) : null}
       {!admitted ? (
         <p className="text-[17px] leading-6 text-pv-ink-2" role="status">Visningen kunne ikke læses.</p>
-      ) : admitted.typed ? (
+      ) : energy && !sources ? null : admitted.typed ? (
         <TypedBody family={answer.kind} content={admitted.content} step={step} checked={checked} onCheck={id => {
           const next = new Set(checked);
           if (next.has(id)) next.delete(id);
@@ -299,7 +300,8 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       ) : (
         <VisualBody family={answer.kind} content={admitted.content} answer={answer} compact={follow.length > 0} />
       )}
-      {sources && admitted ? <SourceList sources={admitted.content.sources} /> : null}
+      {sources && showSources ? <SourceList sources={admitted.content.sources} /> : null}
+      {footer}
     </SvarCard>
   );
 }

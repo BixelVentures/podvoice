@@ -125,6 +125,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
     if (state.active) setSettings(false);
   }), []);
   const depth = useNav(level);
+  const answer = useNav(state => state.stack.at(-1)?.answer);
   const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
   const under = useNav(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
@@ -154,9 +155,10 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
       back={depth > 0 ? {onPress: back, onHold: home, ...(under ? {opens: under} : {})} : null}
       onRest={enterRest}
       chad={chad}
-      svar={{current: screen === 'answers', onPress: () => {
+      svar={{current: screen === 'answers' && !answer, onPress: () => {
         stopWallTalk();
-        push('answers');
+        if (screen === 'answers') useNav.getState().openAnswer(null);
+        else push('answers');
       }}}
       svarState={pill.state}
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
@@ -212,9 +214,11 @@ function useConversation() {
   const origin = useRef<ScreenId | null>(null);
   const toggle = useCallback(() => {
     const nav = useNav.getState();
+    const page = nav.stack.at(-1)?.answer;
+    if (page?.expanded) nav.expandAnswer(null);
     if (!talking(useWallTalk.getState())) {
       origin.current = currentScreen(nav);
-      holdToTalk(room);
+      holdToTalk(room, undefined, page?.context);
       return;
     }
     stopWallTalk();
@@ -417,7 +421,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
   const column = narrow(screen);
   const chad = {phase: voice.phase, onPress: voice.toggle,
-    inPanel: column && (requested || (screen === 'home' && quiet))};
+    inPanel: column && (requested || screen === 'answers' || (screen === 'home' && quiet))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
