@@ -1,3 +1,7 @@
+## 2.1.143
+
+- PodView adskiller appskift ved iPad’ens bundkant fra tryk i kiosk, samler Chad og Svar og åbner Find musik med seks genveje. Integration 0.1.127.
+
 ## 2.1.142
 
 - PodView holder fuld højde i HA på iPad og lader bundtoningen følge den synlige listekant. Integration 0.1.126.
