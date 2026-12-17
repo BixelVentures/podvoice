@@ -86,8 +86,8 @@ describe('the queue: a scroll is never a choice', () => {
 
   function queue() {
     const press = vi.fn();
-    render(<QueueCard heading="Kø"><QueueRow index={2} title="Sang" artist="Kunstner" label="Afspil Sang"
-      onPress={press} /></QueueCard>);
+    render(<ScrollArea id="find-scroll"><QueueCard heading="Kø"><QueueRow index={2} title="Sang" artist="Kunstner" label="Afspil Sang"
+      onPress={press} /></QueueCard></ScrollArea>);
     return {press, row: screen.getByRole('button', {name: 'Afspil Sang'})};
   }
 
@@ -111,7 +111,7 @@ describe('the queue: a scroll is never a choice', () => {
   it('a touch that stops the gliding queue does not start a row; a tap on the still queue does', () => {
     vi.useFakeTimers({toFake: ['performance', 'Date', 'setTimeout', 'clearTimeout']});
     const {press, row} = queue();
-    const list = document.getElementById('queue');
+    const list = document.getElementById('find-scroll');
     if (!list) throw Error('no queue');
     // The queue glides after a flick (it scrolls every frame) when the finger comes down.
     fireEvent.scroll(list);
@@ -132,7 +132,7 @@ describe('the queue: a scroll is never a choice', () => {
   it('a tap right after a single scroll jump (a scroll into view) starts the row', () => {
     vi.useFakeTimers({toFake: ['performance', 'Date', 'setTimeout', 'clearTimeout']});
     const {press, row} = queue();
-    const list = document.getElementById('queue');
+    const list = document.getElementById('find-scroll');
     if (!list) throw Error('no queue');
     vi.advanceTimersByTime(1000);
     fireEvent.scroll(list);
@@ -152,9 +152,9 @@ describe('the queue: a scroll is never a choice', () => {
     expect(press).toHaveBeenCalledTimes(1);
   });
 
-  it('the queue is a kit scroller: its rows show a press only once the finger rests', () => {
+  it('the queue uses Find musik’s kit scroller: its rows show a press only once the finger rests', () => {
     queue();
-    expect(document.getElementById('queue')?.dataset.pvScroll).toBe('y');
+    expect(document.getElementById('queue')?.closest('[data-pv-scroll]')?.id).toBe('find-scroll');
   });
 });
 

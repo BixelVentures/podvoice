@@ -16,43 +16,27 @@ export type QueueMark = 'playing' | 'paused' | 'starting' | null;
 
 export interface QueueCardProps {
   heading: string;
-  /** Find musik already owns scrolling, including the last queue row. */
-  embedded?: boolean;
-  /** The line at the right of the heading: why there are no rows, or nothing. */
+  /** The reason rows are missing or delayed, otherwise nothing. */
   meta?: ReactNode;
   /** Ready, loading (placeholders) or why the rows are missing (a status for assistive technology and tests). */
   status?: 'ready' | 'loading' | 'error' | 'quiet';
   busy?: boolean;
-  /** A key at the right of the heading (Afspiller's »Find musik«, G7 ruling). */
-  action?: ReactNode;
   children: ReactNode;
   className?: string;
 }
 
-/** The queue's column: »Kø« and its line, then the card that holds the rows (it scrolls; the bottom fades). */
-export function QueueCard({heading, meta = '', status = 'ready', busy = false, embedded = false,
-  action, children, className}:
-  QueueCardProps) {
-  const id = embedded ? 'find-queue' : 'queue';
+/** Find musik owns scrolling and fades. Kø is the title in the top bar, never repeated above the rows. */
+export function QueueCard({heading, meta = '', status = 'ready', busy = false, children, className}: QueueCardProps) {
   return (
     <section className={cx('flex min-h-0 flex-col gap-4 font-pv text-pv-ink', className)}
-      aria-labelledby={id + '-title'}>
-      <div className={cx('flex shrink-0 justify-between gap-4', action ? 'h-11 items-center' : 'h-8 items-baseline',
-        embedded && !meta && 'sr-only')}>
-        <h2 id={id + '-title'} className={embedded ? 'sr-only' : 'text-2xl font-extrabold'}>{heading}</h2>
-        <p id={id + '-meta'} className={cx('min-w-0 truncate text-[15px] text-pv-ink-3', action && 'ml-auto')}
-          role="status">{meta}</p>
-        {action}
-      </div>
-      <div className={cx('relative min-h-0 overflow-hidden rounded-[24px] bg-pv-surface', !embedded && 'flex-1')}>
-        {/* A kit scroller (data-pv-scroll): a row shows its press only once the finger rests, as in every list. */}
-        <div id={id} className={embedded ? 'px-5 py-2' : 'h-full overflow-y-auto overscroll-contain px-5 pt-2 pb-12'}
-          role="group" aria-label={heading} aria-busy={busy} data-status={status}
-          data-pv-scroll={embedded ? undefined : 'y'}>
+      aria-labelledby="queue-title">
+      <h2 id="queue-title" className="sr-only">{heading}</h2>
+      <p id="queue-meta" className={cx('h-8 min-w-0 truncate text-[15px] text-pv-ink-3', !meta && 'sr-only')}
+        role="status">{meta}</p>
+      <div className="relative min-h-0 overflow-hidden rounded-[24px] bg-pv-surface">
+        <div id="queue" className="px-5 py-2" role="group" aria-label={heading} aria-busy={busy} data-status={status}>
           {children}
         </div>
-        {!embedded ? <i className="pointer-events-none absolute inset-x-0 bottom-0 block h-12
-          bg-[linear-gradient(180deg,rgba(247,246,243,0),var(--color-pv-surface))]" aria-hidden="true" /> : null}
       </div>
     </section>
   );

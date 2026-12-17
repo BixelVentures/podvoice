@@ -440,7 +440,8 @@ describe('Ro on the panel', () => {
     fireEvent.click(open);
     await flush();
     expect(useRest.getState().active).toBe(false);
-    expect(currentScreen(useNav.getState())).toBe('music');
+    expect(currentScreen(useNav.getState())).toBe('find');
+    expect(useNav.getState().findPages.at(-1)?.kind).toBe('queue');
   });
 
   it('Ro’s music button is hidden at night, as on the wall page', async () => {

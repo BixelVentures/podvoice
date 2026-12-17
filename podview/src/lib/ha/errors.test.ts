@@ -10,9 +10,16 @@ const wish = (phase: Wish['phase'], reason: string): Wish =>
   ({key: 'k', entityId: null, value: null, phase, seq: 1, reason, answeredAt: 0, sentAt: 0});
 
 describe('HA errors in short Danish', () => {
+  it('classifies known faults independently of the displayed reason', () => {
+    expect(readHaError(haError('error', 'HTTP 429')).fault).toBe('rate_limited');
+    expect(readHaError(haError('conflict', 'Week has changed')).fault).toBe('conflict');
+    expect(readHaError(haError('reauth_required', 'private')).fault).toBe('login');
+    expect(readHaError(haError('unrecognized', 'private')).fault).toBeUndefined();
+  });
+
   it('reads PodConnect’s »Native route unavailable« as a refusal with its reason, not as unknown', () => {
     expect(readHaError(haError('home_assistant_error', 'Native route unavailable'))).toEqual(
-      {outcome: 'rejected', reason: 'PodConnect kan ikke nå højttaleren lige nu'});
+      {outcome: 'rejected', reason: 'PodConnect kan ikke nå højttaleren lige nu', fault: 'unavailable'});
   });
 
   it('keeps an unknown outcome only when there is no answer', () => {

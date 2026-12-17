@@ -15,18 +15,18 @@ export type FindPage =
   | {kind: 'collection'; title: string}
   | {kind: 'mix'; title: string; item: FindItem}
   | {kind: 'search'; title: 'Søg'}
-  | {kind: 'queue'; title: 'Kø'};
+  | {kind: 'queue'; title: 'Kø'; direct?: true};
 
 // A cover tap inside Find musik is the same destination as the queue tab. Revisiting the same
 // page unwinds to it, so alternating search and queue cannot grow the stack indefinitely.
 function openPage(pages: FindPage[], page: FindPage) {
   const at = pages.findIndex(entry => entry.kind === page.kind);
+  if (page.kind === 'queue' && at >= 0) return pages.slice(0, at + 1);
   return at < 0 ? [...pages, page] : [...pages.slice(0, at), page];
 }
 
 export type ScreenId =
   | 'home'
-  | 'music'
   | 'find'
   | 'radio'
   | 'lights'
@@ -39,8 +39,14 @@ export type ScreenId =
   | 'recipes'
   | 'recipe';
 
+// The player's 'music' shortcut opens Kø in Find musik. It has no screen or stack layer of its own.
+export type Destination = ScreenId | 'music';
+export const directQueue = (page?: FindPage) => page?.kind === 'queue' && page.direct === true;
+
 export interface Route {
   screen: ScreenId;
+  // A full-width interruption (e.g. Svar) can open Kø itself. Resume the original Find page on Back.
+  resumeFind?: FindPage[];
 }
 
 export interface NavState {
@@ -59,7 +65,7 @@ export interface NavState {
   room: string | null;
   // The area id in the panel's URL (/podview/<area_id>), or null.
   routeRoom: string | null;
-  push: (screen: ScreenId) => void;
+  push: (screen: Destination) => void;
   back: () => void;
   home: () => void;
   // Ro's card opens its screen: Hjem and that screen on top, set at once under Ro (only Ro's dissolve is seen).
@@ -87,25 +93,43 @@ export const useNav = create<NavState>(set => ({
   warm: null,
   room: null,
   routeRoom: null,
-  push: screen => {
+  push: destination => {
     set(state => {
-      if (top(state.stack) === screen) return state;
-      if (top(state.stack) === 'find' && screen === 'music') {
-        return {findPages: openPage(state.findPages, {kind: 'queue', title: 'Kø'})};
+      const previous = top(state.stack);
+      const queue = destination === 'music';
+      const screen = queue ? 'find' : destination;
+      if (previous === screen) {
+        if (queue) return {findPages: openPage(state.findPages, {kind: 'queue', title: 'Kø'})};
+        if (screen === 'find' && state.findPages.at(-1)?.kind === 'queue') {
+          return {findPages: state.findPages.slice(0, -1)};
+        }
+        return state;
       }
-      return {findPages: screen === 'find' ? [] : state.findPages, stack: [...state.stack, {screen}], direction: 1, instant: false, previous: top(state.stack),
-        warm: null};
+      const route: Route = previous === 'find' ? {screen, resumeFind: state.findPages} : {screen};
+      let findPages = state.findPages;
+      if (screen === 'find') {
+        const interrupted = state.stack.some(entry => entry.screen === 'find');
+        const prior = interrupted ? findPages.filter(page => page.kind !== 'queue') : [];
+        findPages = queue ? [...prior, {kind: 'queue', title: 'Kø', direct: true}] : [];
+      }
+      return {findPages, stack: [...state.stack, route], direction: 1, instant: false, previous, warm: null};
     });
   },
   back: () => {
-    set(state => (top(state.stack) === 'find' && state.findPages.length
-      ? {findPages: state.findPages.slice(0, -1)}
-      : state.stack.length > 1
-      ? {stack: state.stack.slice(0, -1), direction: -1, instant: false, previous: top(state.stack)} : state));
+    set(state => {
+      const previous = top(state.stack);
+      if (previous === 'find' && state.findPages.length && !directQueue(state.findPages.at(-1))) {
+        return {findPages: state.findPages.slice(0, -1)};
+      }
+      if (state.stack.length <= 1) return state;
+      const findPages = state.stack.at(-1)?.resumeFind ?? state.findPages;
+      return {stack: state.stack.slice(0, -1), findPages, direction: -1, instant: false, previous};
+    });
   },
   home: () => {
     set(state => (state.stack.length > 1
-      ? {stack: [HOME], findPages: [], direction: -1, instant: false, previous: top(state.stack)} : state));
+      // Keep the outgoing view intact while it fades. A new visit starts at its own destination.
+      ? {stack: [HOME], direction: -1, instant: false, previous: top(state.stack)} : state));
   },
   jump: screen => {
     set(state => {

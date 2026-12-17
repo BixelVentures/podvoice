@@ -4,6 +4,8 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
 import {z} from 'zod';
+import {recordFault} from '../diagnostics/faults';
+import {failureCode} from './errors';
 import {useNow, useRefreshAt, touchClock} from '../hooks/clock';
 import {callWs, haKeys, subscribeHa, transport, useLink} from './transport';
 import type {Link} from './transport';
@@ -93,7 +95,7 @@ function session(client: QueryClient, week: string, generation: number) {
   let serial = 0;
   let stop: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const queue: {change: Change; ids: string[]}[] = [];
+  const queue: {change: Change; ids: string[]; at: number}[] = [];
   const live = () => transport.connected() && client.getQueryData<Link>(haKeys.link)?.generation === generation;
   function show() {
     client.setQueryData<View>(queryKey, {
@@ -101,28 +103,41 @@ function session(client: QueryClient, week: string, generation: number) {
     });
   }
 
+  // Only the first queued write can have left the panel. Losing its receipt also discards later taps.
+  function discard(code: string) {
+    queue.forEach((item, i) => {
+      recordFault('task_write', i === 0 ? code : 'not_sent', Date.now() - item.at);
+    });
+    queue.length = 0;
+  }
+
   // Resubscribe for a fresh read, never to send the lost action again.
-  function read(notice = '') {
+  function read(notice = '', code = 'unconfirmed') {
     stop?.();
     clearTimeout(timer);
     ready = false;
     error = notice;
-    queue.length = 0;
+    discard(code);
     if (pushed) confirmed = pushed;
     rows = confirmed?.jobs ?? rows;
     show();
-    const failed = () => {
+    // A subscription is one read, regardless of pushes, subscribers or retries. Also report a newly broken feed.
+    const at = Date.now();
+    let waiting = true;
+    const failed = (cause: string) => {
+      if (waiting || ready) recordFault('task_read', cause, waiting ? Date.now() - at : 0);
+      waiting = false;
       error = notice || unavailable;
       ready = false;
       show();
     };
     if (!live()) return;
-    timer = setTimeout(failed, waitMs);
+    timer = setTimeout(() => { failed('timeout'); }, waitMs);
     stop = subscribeHa({type: 'podvoice/tasks_subscribe', week}, message => {
       if (!live()) return;
       const parsed = subscription.safeParse(message);
       if (!parsed.success || parsed.data.week !== week) {
-        if (!queue.length) failed();
+        if (!queue.length) failed('unreadable');
         return;
       }
       const next = parsed.data;
@@ -135,29 +150,31 @@ function session(client: QueryClient, week: string, generation: number) {
         return;
       }
       clearTimeout(timer);
+      if (waiting) recordFault('task_read', 'ok', Date.now() - at);
+      waiting = false;
       confirmed = next;
       rows = next.jobs;
       ready = true;
       if (error === unavailable) error = '';
       show();
-    }, failed);
+    }, () => { failed('unavailable'); });
   }
 
   async function send() {
     const current = queue[0];
     if (!current || !confirmed) return;
     if (!live() || taskDates(new Date())[0] !== week) {
-      read(offline);
+      read(offline, 'not_sent');
       return;
     }
     const revision = confirmed.revision;
-    timer = setTimeout(() => { read(unknown); }, waitMs);
+    timer = setTimeout(() => { read(unknown, 'timeout'); }, waitMs);
     const result = await callWs({type: 'podvoice/tasks_change', week, revision, ...current.change}, snapshot);
     if (queue[0] !== current) return;
     clearTimeout(timer);
     if (!result.ok) {
       read(result.outcome === 'unknown' ? unknown : result.outcome === 'not_sent' ? offline :
-        'Ændringen blev afvist. Tjek listen igen.');
+        'Ændringen blev afvist. Tjek listen igen.', failureCode(result));
       return;
     }
     const next = result.value;
@@ -195,11 +212,12 @@ function session(client: QueryClient, week: string, generation: number) {
         }
       }
     }
+    recordFault('task_write', 'ok', Date.now() - current.at);
     queue.shift();
     confirmed = next;
     if (pushed && pushed.revision > next.revision) {
       if (queue.length) {
-        read(conflict);
+        read(conflict, 'conflict');
         return;
       }
       confirmed = pushed;
@@ -213,16 +231,20 @@ function session(client: QueryClient, week: string, generation: number) {
   function enqueue(change: Change, job?: Job) {
     const dates = taskDates(new Date());
     if (!live() || !ready) {
+      recordFault('task_write', 'not_sent');
       error = offline;
     } else if (dates[0] !== week || (job &&
       (job.date !== dates[job.day] || !matches(job, rows.find(item => item.id === job.id))))) {
+      recordFault('task_write', 'conflict');
       error = conflict;
     } else if (job?.done && change.op === 'update' && Object.keys(change.changes).some(field => field !== 'done')) {
+      recordFault('task_write', 'policy');
       error = 'Fjern fluebenet, før du ændrer pligten.';
     } else {
       const ids: string[] = [];
       if (change.op === 'add') {
         if (rows.length + change.days.length > 256) {
+          recordFault('task_write', 'policy');
           error = 'Der er ikke plads til flere pligter i denne uge.';
           show();
           return;
@@ -239,7 +261,7 @@ function session(client: QueryClient, week: string, generation: number) {
       } else {
         rows = rows.map(item => item.id === change.taskId ? {...item, ...change.changes} as Row : item);
       }
-      queue.push({change, ids});
+      queue.push({change, ids, at: Date.now()});
       error = '';
       if (queue.length === 1) void send();
     }
@@ -277,7 +299,7 @@ function session(client: QueryClient, week: string, generation: number) {
       clearTimeout(timer);
       ready = false;
       if (queue.length) {
-        queue.length = 0;
+        discard('unknown');
         rows = pushed?.jobs ?? [];
         error = unknown;
       }

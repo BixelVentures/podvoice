@@ -41,6 +41,7 @@
 // Robot, bil, lys, timere og andre rum får aldrig en kommando. Uden --sound trykker tjekket kun på navigation og
 // læsende knapper (sider, Tilbage, »Afspil på«-listen og dens Luk, Find musiks Stemning/Humør).
 
+import {readFaults} from './green-faults.mjs';
 import {createRequire} from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -83,6 +84,8 @@ Tjek (lydløst, i panelet /podview):
   G8 (transfer fra telefonens app) er manuel; G13 springes over (ingen sult-testkrog); fysisk lyd i r6/r7
   er »afventer ejer«.
 
+--faults  Læs kun den lokale fejloversigt for 14 dage som JSON (administrator). Starter ingen browser.
+
 Login:
   Opret i HA: Profil → Sikkerhed → Langtidsholdbare adgangstokens → "green-check", kopiér det, og gem det
   i nøgleringen direkte fra udklipsholderen (prompten i "security -w" klipper ved 128 tegn):
@@ -115,11 +118,12 @@ let SECRET = null; // set once in main(); only used to redact error text
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // The room's player beside the screens (A-Player; on every screen but Ro, Opskrifter and an opened Svar card): its
 // card, its room key (»Højttaler: Køkkenalrum · Vælg højttaler«, which opens »Afspil på«: one list of speakers), and
-// »Vis kø«, the way to Afspiller (the queue). The sheet is a dialog holding #room-options.
+// »Vis kø«, the way to Kø inside Find musik. The sheet is a dialog holding #room-options.
 const PLAYER = 'aside[aria-label="Rummets musik"]';
 const PLAYER_CARD = `${PLAYER} article`;
 const ROOM_CHIP = `${PLAYER} button[aria-haspopup="dialog"]`;
 const QUEUE_KEY = `${PLAYER} button[data-opens="music"]`;
+const QUEUE = '[data-screen="find"][data-place="center"] #find-view #queue';
 const SHEET = '[role="dialog"]:has(#room-options)';
 const SHEET_CLOSE = `${SHEET} button[aria-label="Luk"]`;
 
@@ -230,11 +234,12 @@ function installProbe() {
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) return false;
     if (rect.right < 0 || rect.left > innerWidth) return false;
-    // A row below QueueCard's scrollport may still be inside the iframe. Even a partly visible row counts.
-    const queue = el.closest('#queue');
-    if (queue && queue !== el) {
-      const clip = queue.getBoundingClientRect();
-      if (rect.bottom <= clip.top || rect.top >= clip.bottom) return false;
+    // Queue rows share Find musik's column and can be clipped by its sticky toolbar.
+    const port = el.closest('#queue')?.closest('[data-screen="find"]');
+    if (port) {
+      const clip = port.getBoundingClientRect();
+      const bar = port.querySelector('[data-view-selector]')?.getBoundingClientRect();
+      if (rect.bottom <= (bar?.bottom ?? clip.top) || rect.top >= clip.bottom) return false;
     }
     const style = getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none';
@@ -565,7 +570,7 @@ async function speakerPicker(check) {
 }
 
 // The way to Find musik from Hjem as the panel offers it now: Hjem's Musik widget while music plays (today's AI
-// pick), else the empty player's »Find musik«. Null when neither is shown (e.g. paused: the widget opens Afspiller).
+// pick), else the empty player's »Find musik«. Null when neither is shown.
 async function findRoute(check) {
   await check.home();
   const opens = await check.frame.locator('#home-music').getAttribute('data-opens', {timeout: 3000}).catch(() => null);
@@ -602,12 +607,14 @@ async function upcomingProblems(check, wait = QUEUE_OPEN_MS) {
   return problems;
 }
 
-// The queue under the full player: shown while the room's speaker plays or pauses (not for radio).
+// The queue in Find musik when opened from the room's player.
 async function queueProblems(check) {
   const {frame} = check;
-  if (!(await check.count('#music-view #queue'))) return [];
+  if (await check.count(QUEUE) !== 1) return ['Find musik skal vise én kø'];
   const problems = [...(await upcomingProblems(check))];
-  const rows = await check.count('#queue button:not([data-placeholder])');
+  const selected = frame.locator('#find-view').getByRole('radio', {name: 'Kø', exact: true, checked: true});
+  if (!(await selected.isVisible())) problems.push('Kø er ikke valgt i Find musik');
+  const rows = await check.count('#queue button[data-current]');
   const empty = await check.count('#queue [data-empty]');
   const meta = await text(frame.locator('#queue-meta'));
   if (!rows && !empty) problems.push(`køen er tom uden forklaring${meta ? ` (${meta})` : ''}`);
@@ -658,12 +665,12 @@ async function silentChecks(check, kitchen) {
   if (home.length) await check.shot('hjem');
   check.record('Hjem i ro 20 s', 'S12 V1', home.length ? 'fejl' : 'ok', home.join('; '));
 
-  // The room's player sits beside every screen; its »Vis kø« opens Afspiller with the queue while its speaker plays
+  // The room's player sits beside every screen; its »Vis kø« opens Kø in Find musik while its speaker plays
   // or pauses. »Afspil på« is the room sheet from the player's room chip.
   const player = async () => [...(await queueProblems(check)), ...(await speakerPicker(check))];
   if (await check.count(QUEUE_KEY)) {
-    await check.visit('afspiller + højttalervælger', 'K1 H6', QUEUE_KEY, {screen: 'music', extra: player});
-    await check.visit('afspiller + kø', 'K7', QUEUE_KEY, {screen: 'music', reopen: true, extra: player});
+    await check.visit('afspiller + højttalervælger', 'K1 H6', QUEUE_KEY, {screen: 'find', extra: player});
+    await check.visit('afspiller + kø', 'K7', QUEUE_KEY, {screen: 'find', reopen: true, extra: player});
   } else {
     const problems = await speakerPicker(check);
     check.record('højttalervælger', 'H6', problems.length ? 'fejl' : 'ok',
@@ -934,22 +941,22 @@ async function soundChecks(check, ha, area) {
     if (error) problems.push(`stående fejltekst: "${error}"`);
     return problems;
   };
-  // The room's player beside the screens (Hjem and Afspiller show it), for the kitchen's speaker only.
+  // The room's player beside the screens (Hjem and Find musik show it), for the kitchen's speaker only.
   const card = PLAYER_CARD;
   const openPlayer = async () => {
-    if (!['home', 'music'].includes(await check.focus())) await check.home();
+    if (await check.focus() !== 'home' && !(await check.count(QUEUE))) await check.home();
     await f().locator(card).waitFor({state: 'visible', timeout: 5000});
     const name = (await f().locator(card).getAttribute('aria-label')) || '';
     if (!KITCHEN.test(name))
       throw new Error(`afspilleren står ikke på Køkkenalrum (${name || 'tom'}); intet trykket`);
   };
-  // Afspiller (the queue): the player's »Vis kø«; null when the player has none (nothing in the room's player).
+  // Find musik can show Lyt nu instead of Kø. Prove the actual queue is present before targeting any rows.
   const openQueue = async () => {
     await openPlayer();
-    if ((await check.focus()) === 'music') return true;
+    if (await check.count(QUEUE)) return true;
     if (!(await check.count(QUEUE_KEY))) return false;
     await f().locator(QUEUE_KEY).tap();
-    await f().locator('#music-view #queue').waitFor({state: 'visible', timeout: 5000}).catch(() => {});
+    await f().locator(QUEUE).waitFor({state: 'visible', timeout: 5000});
     return true;
   };
   const transport = label =>
@@ -1157,7 +1164,7 @@ async function soundChecks(check, ha, area) {
 function scenarioPanel(check, ha, kitchen) {
   const f = () => check.frame;
   const openPlayer = async () => {
-    if (!['home', 'music'].includes(await check.focus())) await check.home();
+    if (await check.focus() !== 'home' && !(await check.count(QUEUE))) await check.home();
     await f().locator(PLAYER_CARD).waitFor({state: 'visible', timeout: 5000});
     const name = (await f().locator(PLAYER_CARD).getAttribute('aria-label')) || '';
     if (!KITCHEN.test(name)) throw new Error(`afspilleren står ikke på Køkkenalrum (${name || 'tom'}); intet trykket`);
@@ -1170,10 +1177,10 @@ function scenarioPanel(check, ha, kitchen) {
       f().locator(`${PLAYER_CARD} [role="group"][aria-label="Afspilning"] button[aria-label="${label}"]`),
     openQueue: async () => {
       await openPlayer();
-      if ((await check.focus()) === 'music') return true;
+      if (await check.count(QUEUE)) return true;
       if (!(await check.count(QUEUE_KEY))) return false;
       await f().locator(QUEUE_KEY).tap();
-      return f().locator('#music-view #queue').waitFor({state: 'visible', timeout: 5000}).then(() => true, () => false);
+      return f().locator(QUEUE).waitFor({state: 'visible', timeout: 5000}).then(() => true, () => false);
     },
     openFind: async () => {
       await openPlayer();
@@ -1320,6 +1327,17 @@ async function main() {
   if (!token) {
     console.error('Intet HA-token. Se "node scripts/green-check.mjs --help" under Login.');
     return 2;
+  }
+  if (flag('--faults')) {
+    try {
+      const report = await readFaults(BASE, token);
+      const safe = redact(JSON.stringify(report), token);
+      console.log(safe);
+      return 0;
+    } catch {
+      console.error('Kunne ikke læse PodViews fejloversigt. Kontrollér Green, integration og administratoradgang.');
+      return 2;
+    }
   }
   const playwright = loadPlaywright();
   const engine = process.env.GREEN_BROWSER === 'chromium' ? 'chromium' : 'webkit';

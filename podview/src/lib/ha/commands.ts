@@ -10,6 +10,9 @@
 // a command (play/pause: PodConnect's command revision) also holds against history: a state the engine produced
 // before the tap never flips the control back.
 import {create, useStore} from 'zustand';
+import {recordFault} from '../diagnostics/faults';
+import {failureCode} from './errors';
+import type {HaFailure} from './errors';
 import type {HassEntityState} from './hass';
 import type {CallOutcome, HaTransport} from './transport';
 import {transport as appTransport} from './transport';
@@ -81,6 +84,28 @@ export const NOTICE_MS = 5000;
 // How long a newer state that contradicts an observed wish must hold before it is shown (someone else's tap).
 export const CONTRADICT_MS = 3000;
 
+// A wish key normally contains an entity id. Only the control family may leave the command owner.
+function action(key: string) {
+  if (key === 'music:start') return 'start';
+  if (key === 'music:move') return 'move';
+  if (key === 'radio:command') return 'radio';
+  if (key.startsWith('timer:')) return 'timer';
+  if (key.startsWith('vehicle:')) return 'vehicle';
+  if (key.startsWith('vacuum.')) return 'robot';
+  switch (key.split(':').at(-1)) {
+    case 'play': return 'play';
+    case 'skip': return 'skip';
+    case 'volume': return 'volume';
+    case 'mute': return 'mute';
+    case 'seek': return 'seek';
+    case 'queue': return 'queue_jump';
+    case 'scene':
+    case 'power':
+    case 'brightness': return 'light';
+    default: return 'command';
+  }
+}
+
 interface Store {
   wishes: Record<string, Wish | undefined>;
 }
@@ -115,7 +140,11 @@ export function createCommandStore(source: HaTransport = appTransport) {
     timers.delete(key);
     clearContradiction(key);
   };
-  const end = (key: string) => {
+  // A settled wish drops its confirmation predicate, even if the UI retains its notice. A late
+  // response, a new tap replacing it, or dismissal of that notice is never a second result.
+  const end = (key: string, confirmed = false) => {
+    const wish = store.getState().wishes[key];
+    if (confirmed && wish && confirms.has(key)) recordFault(action(key), 'ok', Date.now() - wish.sentAt);
     clearTimer(key);
     confirms.delete(key);
     moved.delete(key);
@@ -124,9 +153,14 @@ export function createCommandStore(source: HaTransport = appTransport) {
     put(null, key);
   };
   const current = (key: string, id: number) => store.getState().wishes[key]?.seq === id;
-  const notice = (key: string, id: number, phase: 'unknown' | 'rejected' | 'not_sent', reason: string) => {
+  const notice = (key: string, id: number, failure: HaFailure, expired = false) => {
+    const {outcome: phase, reason} = failure;
     const wish = store.getState().wishes[key];
     if (wish?.seq !== id) return;
+    if (wish.phase !== 'held' && confirms.has(key)) {
+      const code = expired ? (wish.phase === 'awaiting' ? 'unconfirmed' : 'timeout') : failureCode(failure);
+      recordFault(action(key), code, Date.now() - wish.sentAt);
+    }
     if (wish.phase === 'held' || (phase === 'unknown' && visible.has(key))) {
       // HA accepted it and shows it (the engine just never said it observed it), or the control shows the speaker's
       // own state, which is the answer: nothing to tell.
@@ -152,7 +186,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const newer = observers.get(key)?.(entity) ?? true;
     if (confirms.get(key)?.(entity)) {
       clearContradiction(key);
-      if (newer) end(key);
+      if (newer) end(key, true);
       else if (wish.phase !== 'held') put({...wish, phase: 'held'}, key);
       return;
     }
@@ -184,12 +218,12 @@ export function createCommandStore(source: HaTransport = appTransport) {
       }
       // A visible control: its effect, produced after the tap, is the answer, sent or answered.
       if (visible.has(wish.key) && (observers.get(wish.key)?.(entity) ?? true) && confirms.get(wish.key)?.(entity)) {
-        end(wish.key);
+        end(wish.key, true);
         continue;
       }
       // Before HA answered, a change is not this call's effect yet; the answer judges the state it then sees.
       if (wish.phase === 'awaiting' && confirms.get(wish.key)?.(entity)) {
-        end(wish.key);
+        end(wish.key, true);
         continue;
       }
       // The engine moved on (by this call or by anyone): the real state replaces the wish, sent or answered.
@@ -231,13 +265,13 @@ export function createCommandStore(source: HaTransport = appTransport) {
     timers.set(
       key,
       setTimeout(() => {
-        notice(key, id, 'unknown', 'timeout');
+        notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
       }, request.timeoutMs ?? WISH_TIMEOUT_MS),
     );
     void request.call().then(result => {
       if (!current(key, id)) return;
       if (!result.ok) {
-        notice(key, id, result.outcome, result.reason);
+        notice(key, id, result);
         return;
       }
       const entityId = request.entityId;
@@ -251,7 +285,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
         return;
       }
       if (observed && confirm(observed())) {
-        end(key);
+        end(key, true);
         return;
       }
       const wish = store.getState().wishes[key];
@@ -268,7 +302,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
     settle: (key: string, confirmed: boolean) => {
       const wish = store.getState().wishes[key];
       if (!wish) return;
-      if (confirmed) end(key);
+      // Vehicle confirmation dialogs also close a wish before a command reaches the car.
+      if (confirmed) end(key, wish.phase === 'awaiting');
     },
     reconcile,
     dispose: () => {

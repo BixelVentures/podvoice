@@ -13,13 +13,13 @@ import {radio} from '../lib/ha/radio';
 import {useEntity} from '../lib/ha/transport';
 import {useNow} from '../lib/hooks/clock';
 import {GlassCard} from '../ui/Rest';
-import type {ScreenId} from './nav';
+import type {Destination} from './nav';
 import {useNav} from './nav';
 import {useRest} from './Rest';
 import {useRoomPlayer, useShownPlayer} from './screens/Music';
 import {useRadioNow} from './screens/radio-now';
 
-function open(screen: ScreenId) {
+function open(screen: Destination) {
   useRest.getState().wake();
   const nav = useNav.getState();
   nav.home();

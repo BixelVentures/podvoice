@@ -166,8 +166,8 @@ async function compare(page, actual, expected) {
 
     // Hjem.
     await panel.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/}).waitFor();
-    // Nothing reads the AI picks at the page's start: Hjem's Musik reads »Vælg musik« until Find musik has read them.
-    await panel.getByRole('button', {name: /^Musik, Vælg musik/}).waitFor();
+    // Hjem shows playlists. AI picks wait until Lyt nu opens.
+    await panel.getByRole('button', {name: /^Musik, Playlister/}).waitFor();
     await shoot('hjem');
     // Lys.
     await panel.getByRole('button', {name: /^Lys/}).tap();
@@ -201,9 +201,10 @@ async function compare(page, actual, expected) {
     });
     await panel.locator('[data-svar-state=offline]').waitFor({state: 'detached'});
     await back();
-    // Afspiller with its queue, the room sheet with »Afspil på«; Find musik and Radio from Hjem's tiles.
+    // One queue under Find musik, the room sheet, then Lyt nu and Radio from Hjem's tiles.
     await panel.getByRole('button', {name: /^Vis kø/}).first().tap();
-    const music = panel.locator('[data-screen=music]');
+    const music = panel.locator('[data-screen=find][data-place=center]');
+    await music.getByRole('radio', {name: 'Kø', exact: true, checked: true}).waitFor();
     await music.getByRole('button', {name: /^Afspil 2 · /}).waitFor();
     await shoot('musik');
     await panel.getByRole('complementary', {name: 'Rummets musik'}).getByRole('button', {name: /^Højttaler: /}).tap();
@@ -217,11 +218,11 @@ async function compare(page, actual, expected) {
     await home();
     await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
     const find = panel.locator('[data-screen=find]');
-    // The AI's shelf for right now (»Til torsdag eftermiddag« with the »AI« tag), and »Mest spillet« settled: the
-    // recently played contexts and the top artists have arrived (no race).
-    await find.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
-    await find.getByRole('group', {name: 'Mest spillet'}).getByRole('button', {name: /^Afspil Sufjan Stevens/})
-      .waitFor();
+    // Opening the music widget after a direct visit to Kø restores Lyt nu and the first collection.
+    await find.getByRole('radio', {name: 'Lyt nu', exact: true, checked: true}).waitFor();
+    await find.getByRole('button', {name: 'Åbn Rainy Jazz'}).waitFor();
+    await find.getByRole('group', {name: 'Hør igen', exact: true})
+      .getByRole('button', {name: /^Afspil /}).nth(3).waitFor();
     await shoot('find-musik');
     // A row scrolled into its middle fades at both ends, on its frame that does not scroll (owner, 30 Nov: while a
     // shelf was dragged both fades went; the fades follow the scroll position only).
@@ -670,14 +671,14 @@ async function compare(page, actual, expected) {
     await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
     const plain = panel.locator('[data-screen=find]');
     await plain.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
-    await plain.getByRole('group', {name: 'Mest spillet'}).getByRole('button', {name: /^Afspil Sufjan Stevens/})
-      .waitFor();
+    await plain.getByRole('group', {name: 'Hør igen', exact: true})
+      .getByRole('button', {name: /^Afspil /}).nth(3).waitFor();
     await page.waitForFunction(() => window.fakeHass.calls.some(call => call.service === 'music_picks'));
     await shoot('find-musik-uden-ai');
     const field = plain.getByRole('searchbox', {name: 'Søg efter musik'});
     await field.tap();
     await field.fill('bon iver');
-    await plain.getByRole('button', {name: 'Søg', exact: true}).tap();
+    await field.press('Enter');
     await plain.getByRole('group', {name: 'Kunstnere'}).or(plain.getByRole('group', {name: 'Albums'})).first()
       .waitFor();
     await field.blur();

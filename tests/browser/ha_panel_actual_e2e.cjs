@@ -14,7 +14,8 @@
 // 7. The loader: HA busy (the bundle answers 503 twice) delays the panel, it never fails it.
 // 8. A reload while HA is disconnected: the cards are marked last known and a tap says »Ikke sendt«; the link
 //    coming back clears it.
-// 9. The parity screens: Musik's queue and »Afspil på« (also pulled down to close), Find musik B (AI-valgt, Stemning/Humør, search), Radio (P1 first, starter → needle, Stop in the player and on Ro),
+// 9. The parity screens: Find musik (one queue, AI-valgt, Stemning/Humør, search), »Afspil på« (pull down to close),
+//    Radio (P1 first, starter → needle, Stop in the player and on Ro),
 //    Robot (rooms, settings, recipes, journal), Bil (hero, history, wake warning, the integration's confirmation
 //    step), Svar from the topbar with a live answer and »1 nyt svar«, Ro with its music button and the full-screen
 //    timer alarm; each tap answers
@@ -314,6 +315,21 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   await keyLatency(from,to,mini);
   await page.waitForFunction(s=>window.fakeHass.hass.states['media_player.kokkenalrum'].state===s,state,{timeout:2000});
  }
+ // The same queue from the topbar, the player's cover and Ro, with Back to the actual starting screen.
+ const music=panel.locator('[data-screen="find"][data-place="center"] #find-view');
+ const checkQueue=async()=>{
+  await music.getByRole('radio',{name:'Kø',exact:true,checked:true}).waitFor({timeout:2000});
+  await music.getByRole('group',{name:'Kø',exact:true}).waitFor({timeout:2000});
+  assert.equal(await panel.locator('#queue').count(),1);
+  assert.equal(await panel.locator('[data-screen="music"]').count(),0);
+  assert(await music.getByRole('searchbox').isVisible());
+ };
+ const miniOpen=mini.getByRole('button',{name:/^Åbn afspiller/});
+ await transition('Pligter → Kø',miniOpen,false,{hold:true});
+ await checkQueue();
+ await panel.getByRole('button',{name:'Tilbage'}).tap();
+ await panel.locator('[data-screen="tasks"][data-place="center"]').waitFor();
+ await checkMini('Pligter');
  const day=panel.locator('#tasks-day');
  assert.deepEqual(await day.locator('[data-person]').evaluateAll(nodes=>nodes.map(n=>n.dataset.person)),
   ['Ida','Emil','Oscar','Alma'],'family order on the shared wall');
@@ -385,15 +401,16 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  const noLock=async where=>assert.deepEqual(await frame.evaluate(()=>
   [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]
    .map(node=>`${node.tagName}#${node.id}.${node.className}`)),[],`nothing inert after ${where}`);
- // Afspiller: the queue plays a row once; the room sheet (its »Afspil på«) opens from the player's room key and
+ // The queue plays a row once; the room sheet (its »Afspil på«) opens from the player's room key and
  // closes on taps.
  await panel.getByRole('button',{name:/^Vis kø/}).first().tap();
- const music=panel.locator('#music-view');
+ await checkQueue();
  await music.getByRole('button',{name:/^Afspil 2 · /}).waitFor();await sleep(400);
- // The stage never moves (Green, 29 Nov): only the queue's ScrollArea scrolls. A row scrolled into view (the browser
- // scrolls every scrollable ancestor, overflow: hidden included) and a row tap leave the music view where it was, and
- // nothing but a ScrollArea has a scroll offset.
- const stageAt=()=>frame.evaluate(()=>({top:Math.round(document.querySelector('#music-view').getBoundingClientRect().top),
+ // Only the Find musik column scrolls. Search, the view selector and the stage stay put.
+ const stageAt=()=>frame.evaluate(()=>({
+  top:Math.round(document.querySelector('[data-screen="find"]').getBoundingClientRect().top),
+  search:Math.round(document.querySelector('#find-view input').getBoundingClientRect().top),
+  group:Math.round(document.querySelector('#find-view [data-view-selector]').getBoundingClientRect().top),
   body:Math.round(document.body.getBoundingClientRect().top),
   scrolled:[...document.querySelectorAll('*')].filter(n=>(n.scrollTop||n.scrollLeft)&&!n.closest('[data-pv-scroll]'))
    .map(n=>`${n.tagName}#${n.id}:${n.scrollTop}`)}));
@@ -402,7 +419,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
   rows[rows.length-1]?.scrollIntoView({block:'end'});});
  await sleep(200);
  assert.deepEqual(await stageAt(),stageBefore,'the stage stays put when the queue scrolls');
- await frame.evaluate(()=>{document.querySelector('#queue [data-row]')?.scrollIntoView({block:'start'});});
+ await frame.evaluate(()=>{document.querySelector('[data-screen=find]').scrollTop=0;});
  await sleep(200);
  // G7 #4: frame by frame from the tap until the list settles: no row goes current → not current → current (row 1
  // keeps its mark until the speaker confirms), and no song is shown twice at once (the chosen row itself moves up).
@@ -485,13 +502,15 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='volume_set'&&c.data.volume_level===0));
  await aside2.getByRole('button',{name:'Slå lyd til'}).tap();
  await aside2.getByRole('button',{name:'Slå lyd fra'}).waitFor({timeout:1000});
- // Find musik and Radio open from Hjem's tiles (Afspiller has no »Vælg musik« or »Radio« pills: Musik-Koe).
+ assert.equal(await page.evaluate(()=>window.fakeHass.calls.some(c=>c.service==='music_picks')),false,
+  'opening the queue alone spends no AI calls');
+ // The tile still opens Lyt nu after a direct queue visit.
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}),false,
   {hold:true});
  await panel.locator('#find-view').getByRole('button',{name:/^Afspil /}).first().waitFor();
- // Find musik B: »AI-valgt« with its reason, Stemning/Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
+ // Find musik: »AI-valgt« with its reason, Stemning/Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
  await findMusicSteps(page,{sleep,assert});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await transition('Radio (cold)',panel.locator('#home-view').getByRole('button',{name:/^Radio, /}),false,{hold:true});
@@ -708,11 +727,11 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await rest(restOpen);
  await startSampling(frame);await restOpen.tap();await lift();
  results['Ro → Musik']=await collect(frame);
- await panel.locator('#music-view').waitFor();
+ await checkQueue();
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  await noLock('Ro musik');
- // Owner, 30 Nov: a tap on the player card that is not one of its controls (here its title) opens Afspiller, from
+ // Owner, 30 Nov: a tap on the player card that is not one of its controls (here its title) opens the queue, from
  // Hjem and from another screen, while the room plays and while it is paused.
  {const card=panel.getByRole('complementary',{name:'Rummets musik'}).locator('article').first();
   const onScreen=screen=>frame.waitForSelector(`[data-screen="${screen}"][data-place="center"]`,{timeout:3000});
@@ -720,7 +739,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    await page.evaluate(s=>{window.fakeHass.patch('media_player.kokkenalrum',s,{});},state);
    await card.locator('span.text-2xl').last().waitFor();await sleep(300);
    await card.locator('span.text-2xl').last().tap();
-   await onScreen('music');
+   await checkQueue();
    await panel.getByRole('button',{name:'Tilbage'}).tap();
    await onScreen('home');await sleep(300);
    await panel.getByRole('button',{name:/^Vejr, Let skyet/}).tap();
@@ -728,7 +747,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
    const sent=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.domain==='media_player').length);
    const before=await sent();
    await card.locator('span.text-2xl').last().tap();
-   await onScreen('music');
+   await checkQueue();
    assert.equal(await sent(),before,`a card tap (${state}) sends no player command`);
    await panel.getByRole('button',{name:'Tilbage'}).tap();await onScreen('weather');
    await panel.getByRole('button',{name:'Tilbage'}).tap();await onScreen('home');await sleep(300);
@@ -965,8 +984,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Fra iPhone«, the geometry.
  await recipeAddSteps(page,base,{sleep,assert});
 
- // Green 15 Dec: twenty upcoming songs made the outer screen scroll, moving the Kø heading and cutting
- // off the card. A full queue scrolls inside its own card; its bottom stays level with the player.
+ // The queue uses Find musik's one scrollport. The toolbar stays fixed and the last song must be
+ // completely visible above the bottom fade, level with the player even when the queue is full.
  await page.goto(base+'/ha_panel/host.html',{waitUntil:'load'});
  await page.evaluate(()=>{
   const items=Array.from({length:20},(_,i)=>({id:String(i+1).padStart(24,'a'),order:i+1,
@@ -984,22 +1003,24 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.equal(await lastSong.evaluate(song=>song.closest('#queue').scrollHeight),initialHeight,
   'incoming rows do not grow under a finger after the buttons appear');
  const geometry=()=>lastSong.evaluate(song=>{
-  const queue=song.closest('#queue'),screen=queue.closest('[data-screen="music"]');
-  const box=queue.getBoundingClientRect(),row=song.getBoundingClientRect();
+  const queue=song.closest('#queue'),screen=queue.closest('[data-screen="find"]');
+  const box=screen.getBoundingClientRect(),row=song.getBoundingClientRect();
   const player=document.querySelector('aside[aria-label="Rummets musik"] article').getBoundingClientRect();
-  return {heading:document.querySelector('#queue-title').getBoundingClientRect().top,
+  const toolbar=screen.querySelector('[data-view-selector]').getBoundingClientRect();
+  return {heading:toolbar.top,search:screen.querySelector('input').getBoundingClientRect().top,
    bottom:box.bottom,player:player.bottom,outer:screen.scrollTop,inner:queue.scrollTop,
-   visible:row.bottom<=box.bottom+1&&row.top>=box.top-1};
+   visible:row.bottom<=box.bottom+1&&row.top>=toolbar.bottom-1};
  });
  const startQueue=await geometry();
- assert(Math.abs(startQueue.bottom-startQueue.player)<1,'the long queue ends level with the player');
+ assert(Math.abs(startQueue.bottom-startQueue.player)<1,'the queue viewport ends level with the player');
  assert(!startQueue.visible,'the last song starts below the fold');
  await lastSong.evaluate(song=>song.scrollIntoView({block:'end'}));
  await sleep(200);
  const endQueue=await geometry();
- assert(endQueue.visible&&endQueue.inner>0,'the last song is reached by scrolling #queue');
- assert.equal(endQueue.outer,0,'the outer music screen never scrolls');
- assert(Math.abs(startQueue.heading-endQueue.heading)<1,'the queue heading stays put');
+ assert(endQueue.visible&&endQueue.outer>0,'the last song is reached by scrolling Find musik');
+ assert.equal(endQueue.inner,0,'no nested scroll in the queue');
+ assert(Math.abs(startQueue.heading-endQueue.heading)<1,'the queue selector stays put');
+ assert(Math.abs(startQueue.search-endQueue.search)<1,'search stays put');
  assert(Math.abs(endQueue.bottom-endQueue.player)<1,'the scrolled queue stays aligned');
 
  // 11. Reduced motion (the system setting, read when the page starts): a push is a short cross-fade, nothing slides.

@@ -6,7 +6,7 @@ import {commands} from '../../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import {resetSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
-import {currentScreen, resetNav, useNav} from '../nav';
+import {resetNav} from '../nav';
 import {Queue} from './music-queue';
 
 const room = 'media_player.kokkenalrum';
@@ -14,7 +14,7 @@ const same = {title: 'Samme sang', uri: 'spotify:track:1234567890123456789012', 
 const first = {...same, order: 1, id: 'a'.repeat(24)};
 const second = {...same, order: 2, id: 'b'.repeat(24)};
 
-function mount(embedded = true) {
+function mount() {
   const fake = createFakeHass();
   fake.handle('podvoice.music_queue', () => ({
     response: {ok: true, status: 'ready', items: [first, second], selectable: true},
@@ -23,7 +23,7 @@ function mount(embedded = true) {
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   transport.resync();
-  render(<Providers><Queue entityId={room} embedded={embedded} /></Providers>);
+  render(<Providers><Queue entityId={room} /></Providers>);
   return fake;
 }
 
@@ -38,7 +38,7 @@ describe('Kø in Find musik', () => {
     mount();
     await screen.findByRole('button', {name: /^Afspil 3 · Samme sang/});
     const queue = screen.getByRole('group', {name: 'Kø'});
-    expect(queue.id).toBe('find-queue');
+    expect(queue.id).toBe('queue');
     expect(queue.hasAttribute('data-pv-scroll')).toBe(false);
     expect(screen.queryByRole('button', {name: /Find musik|Rediger/})).toBeNull();
   });
@@ -67,14 +67,5 @@ describe('Kø in Find musik', () => {
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(fake.calls.some(call => call.service === 'music_queue_play')).toBe(false);
-  });
-
-  it('keeps the original scroll owner and Find musik shortcut in Afspiller', async () => {
-    mount(false);
-    const queue = screen.getByRole('group', {name: 'Kø'});
-    expect(queue.id).toBe('queue');
-    expect(queue.dataset.pvScroll).toBe('y');
-    await userEvent.click(screen.getByRole('button', {name: 'Find musik'}));
-    expect(currentScreen(useNav.getState())).toBe('find');
   });
 });

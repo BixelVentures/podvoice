@@ -1,0 +1,116 @@
+"""The wall writes anonymous fault counts. Only administrators can read the grouped result."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from contextlib import suppress
+from time import monotonic, time
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .panel_fault_data import clean_batch, merge_batch, prune, summary
+
+_KEY = "podvoice.panel_faults"
+_PER_MINUTE = 12
+
+
+class _Faults:
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        # Only in memory, across reconnects. Server-side watchdog reports have their own allowance.
+        self.recent: dict[str | None, deque[float]] = {}
+
+    def allow(self, user_id: str | None) -> bool:
+        now = monotonic()
+        for user, entries in list(self.recent.items()):
+            while entries and entries[0] <= now - 60:
+                entries.popleft()
+            if not entries:
+                del self.recent[user]
+        bucket = self.recent.setdefault(user_id, deque())
+        if len(bucket) >= _PER_MINUTE:
+            return False
+        bucket.append(now)
+        return True
+
+
+async def _load(hass: HomeAssistant) -> dict:
+    data = await Store(hass, 1, _KEY, private=True).async_load()
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Invalid panel fault store")
+    return data
+
+
+async def store_batch(hass: HomeAssistant, msg: dict, *, user_id: str | None = None) -> bool:
+    """Only acknowledge a batch confirmed on disk, including after a lost reply."""
+    faults: _Faults = hass.data[_KEY]
+    if not faults.allow(user_id):
+        return False
+    now = int(time())
+    batch = clean_batch(msg, now)
+    if not batch:
+        return False
+    async with faults.lock:
+        try:
+            before = await _load(hass)
+            after = merge_batch(before, batch, now)
+            if after == before:
+                return True
+            await Store(hass, 1, _KEY, private=True, atomic_writes=True).async_save(after)
+            # Store can absorb a disk error. Read through a fresh instance before clearing the client queue.
+            return await _load(hass) == after
+        except Exception:
+            # Never echo or log a submitted payload. The panel retains this batch for retry.
+            return False
+
+
+# Validate the entire payload in clean_batch, including extra keys. HA's default validation
+# errors quote invalid fields in logs and responses, which could echo private input.
+@websocket_api.websocket_command({vol.Required("type"): "podvoice/panel_faults", vol.Extra: object})
+@websocket_api.async_response
+async def ws_panel_faults(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    user = connection.user
+    stored = False
+    if user and user.is_active:
+        payload = {k: v for k, v in msg.items() if k not in ("type", "id")}
+        stored = await store_batch(hass, payload, user_id=user.id)
+    connection.send_result(msg["id"], {"stored": stored})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "podvoice/panel_fault_summary"})
+@websocket_api.async_response
+async def ws_panel_fault_summary(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    if not connection.user.is_active:
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Active admin required")
+        return
+    faults: _Faults = hass.data[_KEY]
+    async with faults.lock:
+        try:
+            data = await _load(hass)
+            now = int(time())
+            result = summary(data, now)
+        except Exception:
+            connection.send_error(msg["id"], "unknown_error", "Could not read panel faults")
+            return
+        # A quiet wall can go for weeks without writes. Maintenance must not mask a good read.
+        if data:
+            with suppress(Exception):
+                kept = prune(data, now)
+                if kept != data:
+                    await Store(hass, 1, _KEY, private=True, atomic_writes=True).async_save(kept)
+    connection.send_result(msg["id"], result)
+
+
+def register_panel_faults(hass: HomeAssistant) -> None:
+    """Called once with the other panel commands. No disk access during HA startup."""
+    hass.data[_KEY] = _Faults()
+    websocket_api.async_register_command(hass, ws_panel_faults)
+    websocket_api.async_register_command(hass, ws_panel_fault_summary)

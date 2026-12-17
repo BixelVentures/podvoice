@@ -15,7 +15,7 @@ import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
 import {installIdleHome, modalOpen} from './health';
 import {CONNECTING_TEXT, useLinkState} from './link';
-import {currentScreen, level, mountedScreens, useNav} from './nav';
+import {currentScreen, directQueue, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
@@ -35,7 +35,7 @@ import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
 import {LightsScreen} from './screens/Lights';
 import {TasksScreen} from './screens/Tasks';
 import {MiniPlayer} from './screens/MiniPlayer';
-import {MusicScreen, QueuePrefetch, RoomPlayer} from './screens/Music';
+import {QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
 import {useHaWeather, WeatherScreen} from './screens/Weather';
 import {degrees, HomeScreen, weatherGlyph} from './screens/Home';
@@ -44,7 +44,6 @@ import {installHitGuard} from '../lib/diagnostics/hit-guard';
 
 const TITLES: Record<ScreenId, string> = {
   home: 'Hjem',
-  music: 'Afspiller',
   find: 'Find musik',
   radio: 'Radio',
   lights: 'Lys',
@@ -68,7 +67,6 @@ const RecipeScreen = RecipeChunk.Screen;
 
 const SCREENS: Record<ScreenId, ComponentType> = {
   home: HomeScreen,
-  music: MusicScreen,
   lights: LightsScreen,
   weather: WeatherScreen,
   timers: TimersScreen,
@@ -83,7 +81,7 @@ const SCREENS: Record<ScreenId, ComponentType> = {
 };
 
 const ORDER: ScreenId[] = [
-  'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers',
+  'home', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers',
   'tasks', 'recipes', 'recipe',
 ];
 
@@ -121,7 +119,7 @@ function TopBar() {
   }), []);
   const depth = useNav(level);
   const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
-  const under = useNav(state => detail ? 'find' : state.stack.at(-2)?.screen);
+  const under = useNav(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
   const home = useNav(state => state.home);
   const direction = useNav(state => state.direction);
@@ -298,7 +296,10 @@ function usePrewarm() {
     const down = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target.closest('[data-opens]') : null;
       const screen = target?.getAttribute('data-opens');
-      if (screen && (ORDER as readonly string[]).includes(screen)) useNav.getState().prewarm(screen as ScreenId);
+      if (screen === 'music') {
+        // Warm only the shared code. A cover tap must not load the AI or browse shelves.
+        void FindMusicChunk.preload().catch(() => undefined);
+      } else if (screen && (ORDER as readonly string[]).includes(screen)) useNav.getState().prewarm(screen as ScreenId);
     };
     window.addEventListener('pointerdown', down, {capture: true, passive: true});
     return () => {
@@ -412,9 +413,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
             render={id => {
               const Screen = SCREENS[id];
               return (
-                // Queue and chores own their inner scrolling. Hjem uses the stack's persistent column scroller.
+                // Chores own their inner scrolling. Hjem uses the stack's persistent column scroller.
                 <div className={cx('flex flex-col',
-                  id === 'music' || id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
+                  id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]',
                   withPlayer(id) ? 'w-[736px]' : 'w-[1132px]')}>
                   <ScreenBoundary name={id} resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
                     <Suspense fallback={null}>

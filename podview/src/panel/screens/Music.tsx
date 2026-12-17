@@ -4,7 +4,7 @@
 // told, never an unknown outcome.
 // While HA briefly has no state for the player (a restart, a resync) the last known track stays, marked as such.
 // Another Spotify login playing in the room is shown, never controlled (the add-on's rule).
-// Afspiller (design canvas Musik-Koe): the room's queue in the column, the player beside it. The room key on the
+// Find musik owns the room’s queue in the column, the player beside it. The room key on the
 // player names where the music plays and opens »Afspil på«, one list of speakers (docs/PODVIEW-PARITY.md decision 1;
 // the screen's own room is fixed per wall: /podview/<area_id> or the integration's default area).
 // A tap on an item (Find musik, the idle player's rows, the queue) shows it in the player at once with a loading mark,
@@ -31,7 +31,7 @@ import {useRoom} from '../room';
 import {wishNotice} from '../ui';
 import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
-import {Queue, useQueueRead} from './music-queue';
+import {useQueueRead} from './music-queue';
 import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
   useSpeakerRoom, useStartFailure}
   from './music-speakers';
@@ -97,7 +97,7 @@ export function useRoomPlayer() {
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
 // when HA pushes a new track, never polled. The full player's first frame then has the queue, not placeholders (H6).
 export function QueuePrefetch() {
-  useQueueRead(useShownSpeaker().id);
+  useQueueRead(useStartDestination());
   return null;
 }
 
@@ -236,13 +236,6 @@ function useCoverTone(url: string | null) {
     };
   }, [url]);
   return tone?.url === url ? tone.hex : null;
-}
-
-// The speaker the player shows (useRoomPlayer's current): its queue is the one Afspiller shows and the page keeps
-// warm. Music on another speaker is never shown in its place (owner, 3 Dec: the player shows the chosen speaker).
-function useShownSpeaker(): {id: string | null; name: string} {
-  const {current} = useRoomPlayer();
-  return {id: current, name: useRoomName(current)};
 }
 
 export function useRoomName(entityId: string | null): string {
@@ -520,7 +513,7 @@ export function RoomPlayer() {
         radio_.start(station.id, destination);
       } : null,
     } : {}),
-    // The cover opens the source's own place: Spotify's queue (Afspiller), the radio's stations (Radio).
+    // The cover opens the source's own place: Spotify's queue (Find musik), the radio's stations (Radio).
     onCover: () => {
       push(mode === 'radio' ? 'radio' : 'music');
     },
@@ -590,19 +583,5 @@ export function ScreenHeading({id, title, line, className}: {id: string; title: 
       <h1 id={id} className="mt-0 mb-2.5 text-pv-title leading-[1.08] font-medium tracking-[-0.035em]">{title}</h1>
       <p className="text-pv-meta leading-[normal] text-pv-ink-3">{line}</p>
     </header>
-  );
-}
-
-// Afspiller (design canvas Musik-Koe): the room's queue in the column, the player fixed beside it (the shell's
-// column). The cover opens it; the Kø key is gone everywhere (comment 22db6e19). Its »Find musik« key sits beside the
-// Kø heading (G7 ruling), so the page is never a dead end.
-export function MusicScreen() {
-  const {id: current, name} = useShownSpeaker();
-  return (
-    <section id="music-view" className="flex h-full min-h-0 flex-1 flex-col" aria-labelledby="music-title">
-      <ScreenHeading id="music-title" title="Afspiller"
-        line={current ? `Kø · ${name}` : 'Ingen højttaler i rummet'} />
-      {current ? <Queue entityId={current} /> : null}
-    </section>
   );
 }

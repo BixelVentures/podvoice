@@ -40,6 +40,15 @@ async function findMusicSteps(page, {sleep, assert}) {
   await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
   await selected('Lyt nu');
   assert.equal(await again.count(), 5);
+  // The same cover opens Kø within the existing Find screen and Back returns to this exact collection.
+  await panel.getByRole('button', {name: /^Vis kø/}).first().tap();
+  await selected('Kø');
+  assert.equal(await panel.locator('#queue').count(), 1);
+  assert.equal(await panel.locator('#find-view').count(), 1);
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await selected('Lyt nu');
+  await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
+  assert.equal(await again.count(), 5);
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
   await collection.getByRole('radio', {name: 'Hør igen', checked: true}).waitFor();
   assert.equal(await again.count(), 4);
@@ -149,6 +158,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   await find.getByRole('button', {name: 'Vis alle', exact: true}).tap();
   await most.nth(5).waitFor();
   assert.equal(await most.count(), 6);
+  assert.match(await most.nth(5).getAttribute('aria-label'), /^Afspil Sufjan Stevens/);
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
   await collection.getByRole('radio', {name: 'Mest spillet', checked: true}).waitFor();
 

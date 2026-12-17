@@ -1,0 +1,84 @@
+"""The issue pool counts attempts, not notifications, and stores no household content."""
+
+import importlib.util
+from pathlib import Path
+
+P = Path(__file__).resolve().parents[2] / "custom_components/podvoice/panel_fault_data.py"
+spec = importlib.util.spec_from_file_location("panel_fault_data", P)
+pool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pool)
+NOW = 1_797_480_000
+
+
+def event(num=1, at=NOW, bundle="a" * 12, **kwargs):
+    row = {"action": "start", "screen": "find", "code": "unknown", "count": 2, "max_ms": 450}
+    return {"batch": f"{num:032x}", "bundle": bundle, "at": at, "rows": [row | kwargs]}
+
+
+def test_private_closed_shape():
+    for bad in [
+        event(screen="song"),
+        event(reason="irrelevant"),
+        event(action=[]),
+        event(count=True),
+        event(max_ms=-1),
+        event(code="Lyrics"),
+        event(bundle="a" * 13),
+        event(at=NOW - 90000),
+        event() | {"text": "do not keep"},
+        event() | {"rows": []},
+        event(at=NOW + 500),
+    ]:
+        assert pool.clean_batch(bad, NOW) is None
+    assert pool.clean_batch(event(), NOW) == event()
+
+
+def test_rollup_retries_new_versions_and_recovery():
+    data = {}
+    for batch in [
+        event(),
+        event(),
+        event(2, code="ok", count=6),
+        event(3, bundle="b" * 12, code="ok", count=1),
+        event(4, at=NOW - 86400, count=3, max_ms=600),
+    ]:
+        data = pool.merge_batch(data, batch, NOW)
+    report = pool.summary(data, NOW)
+    assert len(report["groups"]) == 1
+    group = report["groups"][0]
+    assert group["count"] == 5
+    assert group["attempts"] == 11
+    assert group["max_ms"] == 600
+    assert group["first"] == NOW - 86400 and group["last"] == NOW
+    assert any(item["bundle"] == "b" * 12 for item in report["activity"])
+    assert not pool.summary(data, NOW + 15 * 86400)["groups"]
+
+
+def test_priority_and_signals_are_not_duplicate_incidents():
+    data = {}
+    for batch in [
+        event(1, action="page", code="stall", count=1),
+        event(2, action="page", code="recovered", count=1),
+        event(3, action="navigation", code="slow", count=23),
+        event(4, action="library", code="unavailable"),
+    ]:
+        data = pool.merge_batch(data, batch, NOW)
+    groups = pool.summary(data, NOW)["groups"]
+    assert len(groups) == 3
+    assert groups[0]["code"] == "stall" and groups[0]["recovered"] == 1
+    assert next(g for g in groups if g["action"] == "library")["attempts"] is None
+
+
+def test_last_complete_day_across_midnight_and_partial_intervals():
+    end = NOW // 900 * 900
+    data = {}
+    for i, (offset, code) in enumerate(
+        [(-86401, "unknown"), (-86400, "unknown"), (-2, "ok"), (1, "unknown")]
+    ):
+        data = pool.merge_batch(data, event(i, at=end + offset, code=code), end + offset)
+    report = pool.summary(data, end + 2)
+    assert report["window_24h_end_exclusive"] == end
+    group = report["groups"][0]
+    assert group["count_24h"] == 2 and group["attempts_24h"] == 4
+    assert group["count"] == 6 and "slots" not in group
+    assert report["activity"][0]["ok_24h"] == 2
