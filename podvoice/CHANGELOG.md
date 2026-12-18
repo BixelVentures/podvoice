@@ -1,3 +1,7 @@
+## 2.1.150
+
+- Chad kan starte musik i samme rum uden at afbryde samtalen, når lydstyrken gendannes.
+
 ## 2.1.149
 
 - PodView i fuld skærm beder om at holde skærmen tændt og dæmper billeder i Ro om natten.
