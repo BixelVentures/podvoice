@@ -382,7 +382,11 @@ function useSharedOutput(ids: string[], current: string | null, known: boolean) 
   }, [known, busy, choosing, output, following]);
 }
 
-export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {}) {
+export function RoomPlayer({onQuiet, onCloseIdle}: {
+  onQuiet?: (quiet: boolean) => void;
+  // A deliberately opened idle player stays open while choosing a speaker.
+  onCloseIdle?: () => void;
+} = {}) {
   const {room, current, available} = useRoomPlayer();
   const roomsKnown = useSpeakerRoomsKnown();
   useSharedOutput(available.map(row => row.id), current, roomsKnown);
@@ -437,6 +441,7 @@ export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {})
     setOpen(false);
   }} />;
   const findMusic = () => {
+    onCloseIdle?.();
     push('find');
   };
   // Right after an HA restart PodConnect's speakers are not placed yet: the player says it is connecting (and resolves
@@ -446,7 +451,7 @@ export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {})
       <>
         <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
           aria-busy="true" data-player-state="connecting" status="Forbinder…"
-          {...(onQuiet && !open && !failure && !pendingStart ? {onQuiet} : {})} />
+          {...(onQuiet && (!open || onCloseIdle) && !failure && !pendingStart ? {onQuiet} : {})} />
         {sheet}
       </>
     );
@@ -541,7 +546,8 @@ export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {})
   return (
     <>
       <ShownPlayer {...shown} {...dom} entityId={current} destination={current}
-        {...(onQuiet && !open && !failure && roomsKnown && live && idleHere ? {onQuiet} : {})} />
+        {...(onQuiet && (!open || onCloseIdle) && !failure && roomsKnown && live && idleHere
+          ? {onQuiet} : {})} />
       {sheet}
     </>
   );

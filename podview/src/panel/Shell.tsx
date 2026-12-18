@@ -117,6 +117,7 @@ interface VoiceControl {
   microphone: WallMicrophone;
   phase: ChadPhase;
   inPanel: boolean;
+  openPlayer?: () => void;
   onPress: () => void;
 }
 
@@ -244,7 +245,7 @@ function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
   return <VoicePanel phase={chad.phase} level={level} outputLevel={outputLevel} {...(error ? {error} : {})}
     {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
     microphone={chad.microphone} onPress={chad.onPress}>
-    <MiniPlayer inPanel />
+    <MiniPlayer inPanel openPlayer={chad.openPlayer} />
   </VoicePanel>;
 }
 
@@ -420,8 +421,15 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const companion = !!detail && !detail.expanded && (detail.presented || requested);
   const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
   const column = narrow(screen) || (screen === 'answers' && companion);
+  // Only an explicit tap can replace a quiet panel with the room picker and resume offers.
+  // This choice belongs to the current music screen, never to the next visit or track.
+  const [playerFor, setPlayerFor] = useState<ScreenId | null>(null);
+  const manual = playerFor === screen && quiet && !requested;
+  if (playerFor && !manual) setPlayerFor(null);
+  const musicScreen = screen === 'find' || screen === 'radio';
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
-    inPanel: column && (requested || screen === 'answers' || (quiet && screen !== 'find' && screen !== 'radio'))};
+    ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(screen); }} : {}),
+    inPanel: column && (requested || screen === 'answers' || (quiet && !manual))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
@@ -496,7 +504,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
           <ScrollHairline />
           <PlayerColumn shown={column} chad={chad} error={voice.error}>
             <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-              <RoomPlayer onQuiet={setQuiet} />
+              <RoomPlayer onQuiet={setQuiet}
+                {...(manual ? {onCloseIdle: () => { setPlayerFor(null); }} : {})} />
             </ScreenBoundary>
           </PlayerColumn>
         </main>
