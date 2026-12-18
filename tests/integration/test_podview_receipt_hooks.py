@@ -602,7 +602,8 @@ async def test_actual_completed_visual_survives_history_restart_and_authorized_j
         admitted = sink.history(session.room, session)["items"][0]
         assert not tools.calls
         await session.stop(reason="model-close")
-        sink.close()
+        # Match the app cleanup hook. A visible card can still have an outstanding disk write.
+        await sink.aclose()
         # A new History and owner/boot cannot inherit a current receipt or source lease.
         restarted = VisualReceiptOwner()
         replacement, _ = owner()
