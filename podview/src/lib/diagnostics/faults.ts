@@ -50,6 +50,7 @@ const screens = new Set([
 ]);
 const actions = new Set([
   ...Object.keys(deviceEvents),
+  'card_received', 'card_rendered', 'card_display',
   'read', 'wall', 'radio_read', 'speaker_rooms',
   'vehicle_status', 'vehicle_history', 'vehicle_prepare', ...Object.values(vehicleWrites),
   'start', 'move', 'play', 'skip', 'volume', 'mute', 'seek', 'queue_jump', 'queue_add', 'light', 'timer', 'robot',

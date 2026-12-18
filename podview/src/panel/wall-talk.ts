@@ -27,6 +27,7 @@
 import {create} from 'zustand';
 import {z} from 'zod';
 import {recordFault} from '../lib/diagnostics/faults';
+import {useAnswerSession} from '../lib/ha/answers';
 import {callWs} from '../lib/ha/transport';
 import type {SvarPillState, VoicePhase} from '../ui';
 import {cancelPendingTaps} from '../ui/tap';
@@ -660,6 +661,7 @@ class Talk {
   #ended = false;
   #woke = false;
   #wakeAccepted = false;
+  #wakeId = '';
   #timer: unknown = null;
   #signTimer: unknown = null;
   #reply: Reply | null = null;
@@ -693,6 +695,7 @@ class Talk {
   }
 
   start() {
+    useAnswerSession.setState(null);
     useWallTalk.setState({phase: 'starting', failure: null}, true);
     // iOS's first »allow the microphone?« waits for the owner; the engine then has START_TIMEOUT_MS.
     this.#deadline(MIC_PROMPT_TIMEOUT_MS, FAILURE.micUnavailable);
@@ -871,6 +874,7 @@ class Talk {
   #wake() {
     if (this.#woke || !this.#hello || !this.#stream || this.#ended) return;
     this.#woke = true;
+    this.#wakeId = `wall-${Math.random().toString(36).slice(2, 12)}`;
     const track = this.#stream.getAudioTracks()[0];
     const settings = track?.getSettings() ?? {};
     this.#send({type: 'mic_config', context_rate: this.context?.sampleRate ?? null,
@@ -878,7 +882,7 @@ class Talk {
       noise_suppression: settings.noiseSuppression ?? null, auto_gain_control: settings.autoGainControl ?? null});
     this.#send({type: 'wake', ...(this.#navigation ? {navigation: true} : {}),
       ...(this.answerContext ? {answer_context: this.answerContext} : {}),
-      command_id: `wall-${Math.random().toString(36).slice(2, 12)}`});
+      command_id: this.#wakeId});
     // A Live conversation opens a WebRTC peer and the provider before it listens.
     if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
   }
@@ -924,8 +928,15 @@ class Talk {
         return;
       case 'command_result':
         if (typeof message.command_id === 'string' && message.command_id.startsWith('wall-')) {
-          if (message.status === 'accepted') this.#wakeAccepted = true;
-          else this.#fail(message.code === 'answer_context_unavailable' ? FAILURE.context : FAILURE.refused);
+          if (message.status === 'accepted') {
+            this.#wakeAccepted = true;
+            // session_id is the history key, distinct from the WebRTC provider id and any previous thread.
+            const id = message.session_id;
+            if (fresh && current === this && this.#woke && message.command_id === this.#wakeId &&
+                typeof id === 'string' && /^talk:[0-9]{1,24}$/.test(id)) {
+              useAnswerSession.setState({room: this.room, sessionId: id, until: Infinity});
+            }
+          } else this.#fail(message.code === 'answer_context_unavailable' ? FAILURE.context : FAILURE.refused);
         }
         return;
       case 'mic':
@@ -1546,6 +1557,10 @@ class Talk {
     if (this.#ended) return;
     this.#ended = true;
     this.#navigation?.close();
+    // Allow a final read-only push in flight after idle. Stop, takeover and faults cancel immediately.
+    const audience = useAnswerSession.getState();
+    if (current === this) useAnswerSession.setState(audience && outcome === 'ok' ?
+      {...audience, until: Date.now() + 15_000} : null);
     this.deps.clearTimeout(this.#signTimer);
     if (outcome) {
       const code = outcome === 'ok' && this.#replyFailed ? 'error' : outcome;
@@ -1801,6 +1816,7 @@ export function installWallTalkGuard(doc: Document = document): () => void {
 
 /** Forget the talk, its context and its failure (tests). */
 export function resetWallTalk() {
+  useAnswerSession.setState(null);
   stopping?.finish();
   clearLevels();
   current = null;

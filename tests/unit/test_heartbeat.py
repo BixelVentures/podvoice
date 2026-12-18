@@ -145,3 +145,28 @@ async def test_retarget_aba_during_held_periodic_request_preserves_periodic_owne
         await asyncio.wait_for(hb.stop(), 1)
     assert periodic.done() and first_immediate.done() and last_immediate.done()
     assert not hb._retired_beats and not hb._stopping_tasks
+
+
+async def test_reports_first_attention_failure_and_recovery_only_once(monkeypatch):
+    notices = []
+
+    def record(kind, code, *, stage, cause):
+        notices.append((kind, code, stage, cause))
+
+    monkeypatch.setattr("gatekeeper.heartbeat.record_voice_event", record)
+    att = FakeAttention(raise_exc=AttentionDown("down"))
+    hb = _hb(att)
+    hb.start("kitchen", 5, 2000)
+    try:
+        # Keep the cadence deterministic. No awaitable external service is contacted.
+        await hb._beat_once(hb._target)
+        await hb._beat_once(hb._target)
+        att.raise_exc = None
+        await hb._beat_once(hb._target)
+        await hb._beat_once(hb._target)
+        assert notices == [
+            ("voice_duck", "unavailable", "engage", "attention"),
+            ("voice_duck", "recovered", "engage", "attention"),
+        ]
+    finally:
+        await hb.stop()

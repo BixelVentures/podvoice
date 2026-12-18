@@ -73,8 +73,12 @@ const back = async () => {
 const openThread = async (name: RegExp) => {
   await userEvent.click(await within(svar()).findByRole('button', {name}));
 };
-const nextTurn = () => userEvent.click(within(svar()).getByRole('button', {name: 'Næste spørgsmål'}));
-const previousTurn = () => userEvent.click(within(svar()).getByRole('button', {name: 'Forrige spørgsmål'}));
+const questions = () => within(svar()).getByRole('group', {name: 'Samtalen'});
+const selectTurn = (index: number) => {
+  const turn = within(questions()).getAllByRole('button')[index];
+  if (!turn) throw new Error('missing question');
+  return userEvent.click(turn);
+};
 const visibleCard = () => within(svar()).getByRole('article');
 const showNewest = async () => {
   const jump = await within(svar()).findByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'});
@@ -284,6 +288,30 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
   });
 
+  it('shows only this conversation’s questions and jumps straight to any turn with Chad beside it', async () => {
+    mount();
+    addonAnswers.session = true;
+    rereadOnWake();
+    openSvar();
+    const history = await historyList();
+    expect(within(history).getByText('3 svar')).toBeTruthy();
+    await openThread(/Skal jeg tage en jakke med/);
+    const feed = within(questions());
+    expect(feed.getAllByRole('button')).toHaveLength(3);
+    expect(feed.queryByText(/Månen/)).toBeNull();
+    expect(feed.getByRole('button', {current: true}).textContent).toContain('Skal jeg');
+    await userEvent.click(feed.getByRole('button', {name: /Hvad spiller der/}));
+    expect(visibleCard().textContent).toContain('Blue');
+    expect(feed.getByRole('button', {current: true}).textContent).toContain('Hvad spiller');
+    await userEvent.click(within(visibleCard()).getByRole('button', {name: 'Fuld skærm'}));
+    expect(within(svar()).queryByRole('group', {name: 'Samtalen'})).toBeNull();
+    await back();
+    expect(within(questions()).getByRole('button', {current: true}).textContent).toContain('Hvad spiller');
+    await back();
+    await historyList();
+    expect(within(svar()).queryByRole('group', {name: 'Samtalen'})).toBeNull();
+  });
+
   it('focuses an older card in the thread and returns to history from the expanded view', async () => {
     const user = userEvent.setup();
     mount();
@@ -292,7 +320,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     openSvar();
     const view = within(svar());
     await openThread(/Skal jeg tage en jakke med/);
-    await nextTurn();
+    await selectTurn(1);
     const weather = await view.findByRole('button', {name: 'Se vejret'});
     const card = weather.closest('article');
     if (!card) throw new Error('missing weather answer');
@@ -386,10 +414,10 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.',
     );
     expect(first.textContent).toContain('Hvor langt er der til Månen?');
-    await nextTurn();
+    await selectTurn(1);
     expect(context()).toMatchObject({receiptId: 'f'.repeat(32), sessionId: 'session-moon'});
     expect(visibleCard().textContent).toContain('Lyset fra Månen er lidt over et sekund om at nå Jorden.');
-    await previousTurn();
+    await selectTurn(0);
     expect(visibleCard()).toBe(first);
     expect(context()?.receiptId).toBe('c'.repeat(32));
     await showHistory();
@@ -397,7 +425,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(answerRows()).toHaveLength(2);
     await openThread(/Hvor langt er der til Månen/);
     expect(context()?.receiptId).toBe('c'.repeat(32));
-    await nextTurn();
+    await selectTurn(1);
     expect(visibleCard().textContent).toContain('Lyset fra Månen');
   });
 
@@ -425,20 +453,20 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(first.getAttribute('data-answer-family')).toBe('concise');
     expect(within(first).getByRole('heading', {level: 2}).textContent)
       .toBe('En let jakke er en god idé. Det er 15° nu og bliver køligere i aften.');
-    await nextTurn();
+    await selectTurn(1);
     const weather = visibleCard();
     expect(weather.getAttribute('data-answer-family')).toBe('fact-card');
     expect(within(weather).getByText('Temperatur')).toBeTruthy();
     expect(within(weather).getByRole('button', {name: 'Se vejret'})).toBeTruthy();
-    await nextTurn();
+    await selectTurn(2);
     const music = visibleCard();
     expect(music.getAttribute('data-answer-family')).toBe('sourced-image');
     expect(within(music).getByText('Omslag · Spotify')).toBeTruthy();
     expect(within(music).getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
     expect(svar().querySelector('[data-follow-up]')).toBeNull();
-    await previousTurn();
+    await selectTurn(1);
     expect(visibleCard()).toBe(weather);
-    await previousTurn();
+    await selectTurn(0);
     expect(visibleCard()).toBe(first);
     await showHistory();
     await openThread(/Hvor langt er der til Månen/);

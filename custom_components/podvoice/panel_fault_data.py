@@ -28,6 +28,7 @@ DEVICE_EVENTS = {
 }
 ACTIONS = frozenset(DEVICE_EVENTS) | frozenset(
     (
+        "card_received card_rendered card_display "
         "read wall radio_read speaker_rooms "
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
         "vehicle_status vehicle_history vehicle_prepare vehicle_climate_on vehicle_climate_off "
@@ -63,7 +64,7 @@ CODES = UNKNOWN_EFFECTS | frozenset(
 MEASURED = frozenset(
     (
         "start move play skip volume mute seek queue_jump queue_add light task_write command radio talk "
-        "navigation ro_open ro_close scroll press"
+        "navigation ro_open ro_close scroll press voice_music_start"
     ).split()
 )
 
@@ -204,13 +205,18 @@ def summary(data: dict, now_s: int) -> dict:
         info["last"] = max(info["last"], row["last"])
         code = row["code"]
         if code in {"ok", "recovered"}:
+            if code == "ok":
+                info["last_ok"] = max(info.get("last_ok", 0), row["last"])
             info[code] += row["count"]
             info[code + "_24h"] += n
         if info["attempts"] is not None and code != "recovered":
             info["attempts"] += row["count"]
             info["attempts_24h"] += n
     groups = []
+    stages = []
     for key, row in counts.items():
+        if row["bundle"].startswith("podvoice-"):
+            stages.append(row | {"count_24h": recent[key]})
         if row["code"] in {"ok", "recovered"}:
             continue
         info = totals[key[:3]]
@@ -222,7 +228,7 @@ def summary(data: dict, now_s: int) -> dict:
                 "attempts_24h": info["attempts_24h"],
                 "attempts": info["attempts"],
                 "recovered": info["recovered"],
-                "last_ok": counts.get((*key[:3], "ok"), {}).get("last"),
+                "last_ok": info.get("last_ok"),
             }
         )
     groups.sort(key=lambda g: (g["priority"], -g["count"], -g["last"]))
@@ -232,5 +238,99 @@ def summary(data: dict, now_s: int) -> dict:
         "window_24h_end_exclusive": since + DAY,
         "groups": groups,
         "activity": list(totals.values()),
+        "voice_stages": stages,
         "limited": bool(data.get("trimmed") and data["trimmed"] > now_s - RETENTION),
     }
+
+
+# Only the trusted loopback read can add these actions. A panel cannot forge an
+# add-on failure, and no free-form field from the add-on can reach the report.
+VOICE_ACTIONS = {
+    "voice_music_start",
+    "voice_tool",
+    "voice_duck",
+    "card_publish",
+    "card_archive",
+    "card_revoked",
+    "card_skip",
+}
+VOICE_CODES = {
+    "ok",
+    "recovered",
+    "unavailable",
+    "unknown",
+    "rejected",
+    "unconfirmed",
+    "timeout",
+    "blocked",
+    "error",
+    "not_sent",
+    "policy",
+}
+VOICE_STAGES = set(
+    "target permission busy search setup execute stale release restore engage dispatch other".split()
+)
+VOICE_CAUSES = set(
+    (
+        "music_unavailable target_not_granted music_busy target_unavailable stale no_results "
+        "native_start_unavailable native_account_claim_required native_account_unproven "
+        "owner_replaced stale_observation awaiting_observation authentication_required forbidden "
+        "rate_limited unsupported_action malformed_response unavailable rejected outcome_unknown accepted "
+        "error timeout music_start start_refused start_unknown attention privacy stop other no_summarizer "
+        "no_loop data_answer superseded no_card stale_turn ungrounded image_context invalid room_limit "
+        "panel_cancelled revoked not_saved bad_args stale_schema unknown_room approval_denied "
+        "unknown_outcome not_ready owner_mismatch"
+    ).split()
+)
+
+
+def with_voice(data: dict, now: int, voice: Any) -> dict:
+    """Join by source on read only. A second review never increments the stored totals."""
+    if not isinstance(voice, dict) or set(voice) != {"rows", "limited"}:
+        return summary(data, now) | {"voice_status": "unavailable"}
+    if (
+        type(voice["limited"]) is not bool
+        or not isinstance(voice["rows"], list)
+        or len(voice["rows"]) > 8192
+    ):
+        return summary(data, now) | {"voice_status": "unavailable"}
+    buckets = dict(data.get("buckets", {}))
+    for index, row in enumerate(voice["rows"]):
+        if not isinstance(row, (tuple, list)) or len(row) != 9:
+            return summary(data, now) | {"voice_status": "unavailable"}
+        slot, version, action, code, stage, cause, n, first, last = row
+        if not (
+            all(isinstance(s, str) for s in (version, action, code, stage, cause))
+            and re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", version)
+            and action in VOICE_ACTIONS
+            and code in VOICE_CODES
+            and stage in VOICE_STAGES
+            and cause in VOICE_CAUSES
+            and _integer(n, 1, 1000000000)
+            and _integer(first, 1, now + 120)
+            and _integer(last, first, now + 120)
+            and type(slot) is int
+            and first // INTERVAL == last // INTERVAL == slot
+        ):
+            return summary(data, now) | {"voice_status": "unavailable"}
+        buckets[index] = {
+            "bundle": f"podvoice-{version}",
+            "screen": "answers"
+            if action.startswith("card_")
+            else "music"
+            if action != "voice_tool"
+            else "other",
+            "action": action,
+            "code": code,
+            "stage": stage,
+            "cause": cause,
+            "count": n,
+            "first": first,
+            "last": last,
+            "slots": {str(slot): n},
+            "max_ms": 0,
+        }
+    result = summary(data | {"buckets": buckets}, now)
+    result["voice_status"] = "partial" if voice["limited"] else "ok"
+    result["limited"] |= voice["limited"]
+    return result

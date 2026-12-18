@@ -127,6 +127,31 @@ _ERRORS = frozenset(
 )
 
 
+# Only an exact, pre-send Control refusal may supply a setup reason. Neither
+# free text nor command outcomes belong to this read-only protocol.
+_SETUP_ERRORS = frozenset(
+    {
+        "timeout",
+        "native_start_unavailable",
+        "native_account_claim_required",
+        "native_account_unproven",
+        "owner_replaced",
+        "stale_observation",
+        "awaiting_observation",
+        "authentication_required",
+        "forbidden",
+        "rate_limited",
+        "unsupported_action",
+        "malformed_response",
+        "unavailable",
+    }
+)
+
+
+def setup_reason(value: Any) -> str:
+    return value if isinstance(value, str) and value in _SETUP_ERRORS else "malformed_response"
+
+
 def _text(value: Any, maximum: int = 1024) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= maximum:
         raise ValueError("invalid identifier")
@@ -806,16 +831,19 @@ class MusicControlFacade:
                 isinstance(result, dict)
                 and set(result) == {"ok", "error_kind", "retry_allowed", "physical_result_verified"}
                 and result["ok"] is False
-                and result["error_kind"] == "native_account_claim_required"
+                and isinstance(result["error_kind"], str)
+                and result["error_kind"] in _SETUP_ERRORS
                 and result["retry_allowed"] is False
                 and result["physical_result_verified"] is False
             ):
-                return _failure("native_account_claim_required")
+                return _failure(result["error_kind"])
             value = _content_controls(result, account, target, room, homepod)
             action = "play_context" if context else "play_track"
             if value["status"] != "ready" or action not in value["actions"]:
                 return _failure("unsupported_action")
             return {"ok": True, "data": value}
+        except (TimeoutError, httpx.TimeoutException):
+            return _failure("timeout")
         except Exception:
             return _failure("unavailable")
 

@@ -1,3 +1,10 @@
+## 2.1.153
+
+- Chad genoptager dæmpning ved afvist musikstart i en aktiv samtale. Usikre kommandoer gentages ikke.
+- Svar bruger skærmens egen samtale, bevarer gemte kort ved normalt stop og viser samtalens spørgsmål til venstre.
+- Kortere opfølgning på skærmen efter svar og handlinger. Færre gentegninger under musikvalg.
+- Fejloversigten følger musikstart, dæmpning og svarkort fra oprettelse til visning. Integration 0.1.137.
+
 ## 2.1.152
 
 - PodView prøver igen, hvis iPad’en slipper skærmlåsen i fuldskærm. I andre apps gælder den normale lås.

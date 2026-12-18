@@ -10,10 +10,16 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
 import {z} from 'zod';
+import {create} from 'zustand';
+import {recordFault} from '../diagnostics/faults';
 import {historicalAnswers, ownedAnswers} from '../answers/owner';
 import type {Answer, AnswerSnapshot} from '../../screens/answers/types';
 import {haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
+
+// The wall's TalkConnection, not the room's Voice PE, owns this one browser conversation.
+// Only a matching receipt may open here. This local binding never goes to HA or into diagnostics.
+export const useAnswerSession = create<{room: string; sessionId: string; until: number} | null>(() => null);
 
 const historySchema = z.looseObject({
   schema: z.literal('podview.answer-history.v1'),
@@ -78,6 +84,7 @@ export function liveAnswers(push: Extract<AnswersPush, {ok: true}>, now = Date.n
     const owned = ownedAnswers(push.live, push.snapshot, 0, now) as {items: Answer[]};
     return owned.items.filter(answer => !answer.hidden);
   } catch {
+    recordFault('card_display', 'unreadable', 0, 'answers');
     return [];
   }
 }
@@ -91,15 +98,33 @@ export function buildingAnswer(push: Extract<AnswersPush, {ok: true}>, live: rea
   return !live.some(answer => answer.turnId === pending.turnId);
 }
 
+// A browser has a separate session even in a room with an idle puck. The server independently
+// binds the live projection to the receipt owner. Match this wall's signed socket and configured
+// room before validating against its conversation. Never mutate the room's HA voice state.
+function localProjection(push: Extract<AnswersPush, {ok: true}>, now: number) {
+  const {snapshot} = push;
+  const answers = snapshot.answers as {sessionId?: unknown; readOnlyCompleted?: unknown} | undefined;
+  const pending = (push.live as {pending?: {sessionId?: unknown}} | null)?.pending;
+  const binding = useAnswerSession.getState();
+  const match = (id: unknown) => !!binding && binding.until >= now &&
+    binding.room === snapshot.roomId && id === binding.sessionId;
+  const wall = typeof answers?.sessionId === 'string' && answers.sessionId.startsWith('talk:');
+  if (wall && !match(answers.sessionId)) return {...push, live: null};
+  if (!binding || answers?.readOnlyCompleted || !(wall || match(pending?.sessionId))) return push;
+  return {...push, snapshot: {...snapshot, voice: {sessionId: binding.sessionId, active: true}}};
+}
+
 // The cache value after one push: a push without the history (it did not move, or it could not be read) keeps the
 // saved answers already read.
 export function applyPush(previous: AnswersRead | undefined, push: AnswersPush, now = Date.now()): AnswersRead {
   if (!push.ok) return previous?.ok ? previous : {ok: false, error: push.error};
   const saved = push.history ? readAnswers({ok: true, history: push.history}) : null;
+  if (saved && !saved.ok) recordFault('card_display', 'unreadable', 0, 'answers');
   const answers = saved?.ok ? saved.answers : previous?.ok ? previous.answers : null;
   if (!answers) return {ok: false, error: saved && !saved.ok ? saved.error : 'unreadable'};
-  const live = liveAnswers(push, now);
-  const building = buildingAnswer(push, live);
+  const projection = localProjection(push, now);
+  const live = liveAnswers(projection, now);
+  const building = buildingAnswer(projection, live);
   const session = (push.live as {pending?: {sessionId?: string}} | null)?.pending?.sessionId;
   return {ok: true, answers, live, building, ...(building && session ? {buildingSession: session} : {})};
 }
@@ -135,6 +160,7 @@ export function subscribeAnswers(
         const parsed = pushSchema.safeParse(message);
         if (parsed.success)
           client.setQueryData<AnswersRead>(key, previous => applyPush(previous, parsed.data));
+        else recordFault('card_display', 'unreadable', 0, 'answers');
       },
       // An integration without the subscription (older than 0.1.28): the saved answers are read once.
       () => void readOnce(client, key, room, source).catch(() => undefined),

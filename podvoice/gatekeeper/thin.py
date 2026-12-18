@@ -35,6 +35,7 @@ from .execution_policy import ExecutionContext, PendingAction, Risk, assess_tool
 from .ha_timers import TOOLS as TIMER_TOOLS
 from .led import led_command_for
 from .playout import PlayoutClock
+from .podview_voice_faults import record_voice_event
 from .prompt import PROMPT_VERSION, SYSTEM_PROMPT_DA
 from .talk import NAVIGATION_DECLARATION, NAVIGATION_TOOL, BrowserLink
 from .voice import (
@@ -2418,11 +2419,26 @@ class ThinSession:
             with contextlib.suppress(Exception):
                 sink = getattr(self.tools, "podview_receipts", None)
                 if sink is not None:
+                    if (
+                        error_kind is not None
+                        or reason.startswith("error:")
+                        or reason == "live-fault"
+                    ):
+                        cause = "error"
+                    elif reason == "panel" and self._presentation_owner is not None:
+                        cause = "panel"
+                    elif reason in {"stop-word", "stop", "panel"}:
+                        cause = "stop"
+                    elif reason == "privacy":
+                        cause = "privacy"
+                    else:
+                        cause = "other"
                     sink.revoke(
                         self._presentation_room,
                         self._card_owner(),
                         self._history_session,
                         self._epoch,
+                        cause=cause,
                     )
         if reason in ("stop-word", "stop") and self.live_alpha and not self._live_webrtc:
             stop_close = getattr(self.brain, "request_stop_close", None)
@@ -2881,11 +2897,19 @@ class ThinSession:
                                 else rearm_reserve
                             ),
                         )
+                        record_voice_event(
+                            "voice_duck",
+                            "ok" if attention_ok else "unconfirmed",
+                            stage="release",
+                            cause="stop",
+                        )
                         if attention_ok and self.hub is not None:
                             self.hub.incr("attention_releases")
                             self.hub.set_level(self.room, 100)
                         if attention_ok:
                             self._voice_end_marks["music_100"] = time.monotonic()
+                else:
+                    record_voice_event("voice_duck", "unconfirmed", stage="release", cause="stop")
                 attention_complete = attention_ok
             return heartbeat_complete, attention_complete
 
@@ -4178,32 +4202,24 @@ class ThinSession:
                         )
                         stage = "dispatch"
                         observe("started")
-                        unduck = voice_rooms.MUSIC_START_UNDUCK.set(self._unduck_for_music)
-                        try:
-                            result = await self.tools.dispatch(
-                                call.name,
-                                call.args,
-                                execution_context=context,
-                                **(
-                                    {"timer_endpoint": self.room, "completed_call_id": call.id}
-                                    if self._accepts_keyword(
-                                        self.tools.dispatch, "completed_call_id"
-                                    )
-                                    else {}
-                                ),
-                                expected_declaration_sha256=self._tool_declaration_hashes[
-                                    call.name
-                                ],
-                                execution_guard=lambda read_only=read_only: (
-                                    (current() if read_only else dispatch_current())
-                                    and (read_only or revision == self._live_input_revision)
-                                    and self.brain.tool_batch_is_admitted(
-                                        batch.response_id, batch.generation
-                                    )
-                                ),
-                            )
-                        finally:
-                            voice_rooms.MUSIC_START_UNDUCK.reset(unduck)
+                        result = await self._dispatch_live_tool(
+                            call.name,
+                            call.args,
+                            execution_context=context,
+                            **(
+                                {"timer_endpoint": self.room, "completed_call_id": call.id}
+                                if self._accepts_keyword(self.tools.dispatch, "completed_call_id")
+                                else {}
+                            ),
+                            expected_declaration_sha256=self._tool_declaration_hashes[call.name],
+                            execution_guard=lambda read_only=read_only: (
+                                (current() if read_only else dispatch_current())
+                                and (read_only or revision == self._live_input_revision)
+                                and self.brain.tool_batch_is_admitted(
+                                    batch.response_id, batch.generation
+                                )
+                            ),
+                        )
                         stage = "dispatch_returned"
                         observe("returned")
                         if result.get("needs_confirmation"):
@@ -4456,9 +4472,8 @@ class ThinSession:
         if approved is None:
             self._discard_live_confirmation()
             return denied
-        unduck = voice_rooms.MUSIC_START_UNDUCK.set(self._unduck_for_music)
         try:
-            return await self.tools.dispatch(
+            return await self._dispatch_live_tool(
                 approved.action,
                 approved.args,
                 execution_context=approved.context,
@@ -4467,7 +4482,6 @@ class ThinSession:
                 execution_guard=permitted,
             )
         finally:
-            voice_rooms.MUSIC_START_UNDUCK.reset(unduck)
             if self._live_confirmation is proposal:
                 self._discard_live_confirmation()
 
@@ -5788,7 +5802,26 @@ class ThinSession:
             self._wall_quiet_from = now
             return False
         since = max(self._wall_quiet_from, self._live_last_turn_at, self._wall_output_at)
-        return now - since >= self.voice_window_knobs.window_s(self._voice_turn_kind(now))
+        kind = self._voice_turn_kind(now)
+        window = self.voice_window_knobs.window_s(kind)
+        # Chad is opened by touch. Keep the first-request window until a reply or
+        # action, and never lengthen a shorter configured window. Voice PE has its
+        # own playback evidence and keeps its native timing.
+        if kind == MEDIA:
+            window = min(window, 2.5)
+        elif kind == QUESTION:
+            window = min(window, 8.0)
+        elif kind == ANSWER and (self._wall_output_at or self._live_output_tail):
+            window = min(window, 4.0)
+        if now - since < window:
+            return False
+        _LOG.info(
+            "wall_talk_idle kind=%s quiet_ms=%d target_ms=%d",
+            kind,
+            round((now - since) * 1000),
+            round(window * 1000),
+        )
+        return True
 
     def _live_work_in_flight(self) -> bool:
         brain = self.brain
@@ -5860,15 +5893,13 @@ class ThinSession:
         self._voice_end_marks.setdefault("ring_off", time.monotonic())
         self._set_led(State.IDLE)
 
-    def _voice_duck_wanted(self, w: VoiceWindow) -> bool:
-        return w.music_ducked and not self._music_unducked
-
     def _sync_voice_duck(self) -> None:
         w = self._voice_window_live()
         if (
             w is None
             or w.state == WINDOW_CLOSING
-            or self._voice_duck_wanted(w) == self._live_duck_on
+            or self._music_unducked
+            or w.music_ducked == self._live_duck_on
         ):
             return
         if self._live_duck_task is None or self._live_duck_task.done():
@@ -5887,18 +5918,12 @@ class ThinSession:
             if (
                 w is None
                 or w.state == WINDOW_CLOSING
-                or self._voice_duck_wanted(w) == self._live_duck_on
+                or self._music_unducked
+                or w.music_ducked == self._live_duck_on
             ):
                 return
-            if self._voice_duck_wanted(w):
-                start = getattr(heartbeat, "start_with_retirement", None)
-                if callable(start) and self._attention_retired_cb is not None:
-                    start(
-                        self.room, self.duck_level, C.TTL_LISTENING_MS, self._attention_retired_cb
-                    )
-                else:
-                    heartbeat.start(self.room, self.duck_level, C.TTL_LISTENING_MS)
-                self._live_duck_on = True
+            if w.music_ducked:
+                self._start_voice_duck()
                 self._trace_event("voice_window_duck", ducked=True, state=w.state)
             else:
                 pause = getattr(heartbeat, "pause", None)
@@ -5925,15 +5950,74 @@ class ThinSession:
                     window_level_pct=w.knobs.window_level_pct,
                 )
 
-    async def _unduck_for_music(self, room: str) -> None:
-        """A voice music start in the room this conversation ducks lifts the duck for good.
+    def _start_voice_duck(self) -> None:
+        start = getattr(self.heartbeat, "start_with_retirement", None)
+        if callable(start) and self._attention_retired_cb is not None:
+            start(self.room, self.duck_level, C.TTL_LISTENING_MS, self._attention_retired_cb)
+        else:
+            self.heartbeat.start(self.room, self.duck_level, C.TTL_LISTENING_MS)
+        self._live_duck_on = True
 
-        PodConnect holds a ducked room (``hold=duck``) and its start cannot commit under it;
-        once music is asked for, the conversation must not keep it down or re-duck it.
-        """
-        if room != self._presentation_room or not self._active or self._music_unducked:
+    async def _dispatch_live_tool(self, name: str, args: dict, **kwargs: Any) -> dict:
+        """Scope a duck release to the tool that requested it, including confirmed calls."""
+        # Dispatch is serialized by _tool_lock. An earlier successful start must never
+        # be re-ducked by a later tool failure in the same conversation.
+        epoch, already_free = self._epoch, self._music_unducked
+        unduck = voice_rooms.MUSIC_START_UNDUCK.set(self._unduck_for_music)
+        try:
+            result = await self.tools.dispatch(name, args, **kwargs)
+        finally:
+            voice_rooms.MUSIC_START_UNDUCK.reset(unduck)
+        if (
+            already_free
+            or not self._music_unducked
+            or epoch != self._epoch
+            or not self._active
+            or self._transport_closing
+            or self._ending_conversation
+        ):
+            return result
+        # PodConnect must first have the room free (hold=duck blocks even setup).
+        # Only a definitive refusal gives it back. A lost receipt may mean playback
+        # is still starting. Never repeat the command or interfere with that start.
+        if result.get("possible_send") or result.get("status") == "unknown":
+            record_voice_event("voice_duck", "unconfirmed", stage="restore", cause="start_unknown")
+            return result
+        refused = (
+            result.get("ok") is False
+            and (result.get("possible_send") is False or name == "podview_radio")
+        ) or (name == "podview_radio" and result.get("status") == "rejected")
+        if refused:
+            self._music_unducked = False
+            w = self._voice_window_live()
+            if not self._live_duck_on and (w is None or w.music_ducked):
+                # WebRTC has no native follow-up window. Resume its conversation
+                # heartbeat immediately, with a fresh lease, until the normal close.
+                self._start_voice_duck()
+                if self.hub is not None:
+                    self.hub.set_level(self.room, self.duck_level)
+                record_voice_event("voice_duck", "ok", stage="restore", cause="start_refused")
+                self._trace_event("music_start_duck_resumed")
+        return result
+
+    async def _unduck_for_music(self, room: str) -> None:
+        """Yield this room for a start. Only confirmed refusal can reverse the handoff."""
+        if (
+            room != self._presentation_room
+            or not self._active
+            or self._transport_closing
+            or self._music_unducked
+        ):
             return
+        epoch = self._epoch
         self._music_unducked = True
+        # The follow-up window may already be releasing this lease. Let that
+        # request finish before deciding whether a handoff still needs one.
+        pending = self._live_duck_task
+        if pending is not None and not pending.done():
+            await asyncio.shield(pending)
+            if epoch != self._epoch or not self._active or self._transport_closing:
+                return
         pause = getattr(self.heartbeat, "pause", None)
         if not self._live_duck_on or not callable(pause):
             return
@@ -5942,8 +6026,12 @@ class ThinSession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # lease kept: the close releases it (or the TTL)
+            record_voice_event("voice_duck", "error", stage="release", cause="music_start")
             self._trace_event("music_start_unduck_failed", cause=type(exc).__name__)
             return
+        if epoch != self._epoch or not self._active or self._transport_closing:
+            return
+        record_voice_event("voice_duck", "ok", stage="release", cause="music_start")
         self._live_duck_on = False
         if self.hub is not None:
             self.hub.incr("attention_releases")

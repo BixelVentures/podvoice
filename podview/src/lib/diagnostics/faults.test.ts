@@ -254,3 +254,19 @@ it('logs only evidenced device edges, coalescing repeats without carrying device
     {screen: 'find', action: 'volume_restore_failed', code: 'unconfirmed', count: 1, max_ms: 0},
   ]);
 });
+
+it('separates receiving a live card from rendering it or losing it on screen', async () => {
+  sender = open();
+  recordFault('card_received', 'ok', 0, 'answers');
+  recordFault('card_rendered', 'ok', 0, 'answers');
+  recordFault('card_display', 'blocked', 0, 'answers');
+  recordFault('card_revoked', 'blocked', 0, 'answers'); // Only the add-on can observe a revocation.
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS.mock.calls[0]?.[0]).toMatchObject({
+    rows: [
+      {action: 'card_received', code: 'ok'},
+      {action: 'card_rendered', code: 'ok'},
+      {action: 'card_display', code: 'blocked'},
+    ],
+  });
+});

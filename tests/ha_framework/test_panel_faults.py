@@ -157,3 +157,43 @@ class FaultTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(groups[0]["count"], 1)
         self.assertEqual(groups[0]["recovered"], 1)
         self.assertEqual(groups[0]["bundle"], self.digest)
+
+    async def test_admin_reads_both_owners_without_recounting_or_assuming_empty_when_addon_down(
+        self,
+    ):
+        from custom_components.podvoice import panel_faults
+
+        admin = await self.connect(self.admin)
+        now = int(time.time())
+        voice = {
+            "rows": [
+                [
+                    now // 900,
+                    "2.1.153",
+                    "voice_music_start",
+                    "rejected",
+                    "setup",
+                    "unavailable",
+                    3,
+                    now,
+                    now,
+                ]
+            ],
+            "limited": False,
+        }
+        with patch.object(panel_faults, "_read_voice", side_effect=[voice, voice, None]) as reader:
+            self.assertEqual((await self.call(type=READ))["error"]["code"], "unauthorized")
+            reader.assert_not_called()
+            self.assertTrue((await self.call(**self.message()))["result"]["stored"])
+            for index in (1, 2):
+                await admin.send_json({"id": index, "type": READ})
+                result = (await admin.receive_json(timeout=3))["result"]
+                assert result["voice_status"] == "ok"
+                assert {g["action"]: g["count"] for g in result["groups"]} == {
+                    "voice_music_start": 3,
+                    "start": 2,
+                }
+            await admin.send_json({"id": 3, "type": READ})
+            result = (await admin.receive_json(timeout=3))["result"]
+            assert result["voice_status"] == "unavailable"
+            assert [g["action"] for g in result["groups"]] == ["start"]

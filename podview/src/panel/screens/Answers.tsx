@@ -8,7 +8,7 @@ import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/trans
 import {svarNewLabel} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
 import {Notice, SvarCard, SvarStack} from '../../ui';
-import {SvarNewer, SvarTurn} from '../../ui/Svar';
+import {SvarNewer, SvarQuestions, SvarTurn} from '../../ui/Svar';
 import {AnswerHistory, LABELS} from './AnswerHistory';
 import {answerArtKind} from './AnswerArt';
 import {useScreenTitle} from '../titles';
@@ -18,7 +18,7 @@ import {useRoom} from '../room';
 import {useWithoutPlayer} from '../Shell';
 import {talking, useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
-import {svarKind, svarPill, svarThreads, threadOf, voicePhase} from './svar-model';
+import {svarClock, svarKind, svarPill, svarThreads, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
 
@@ -144,6 +144,7 @@ function Session({thread, selected, connected, failed, note, onOpen, checklist, 
   const stack = useRef<HTMLElement | null>(null);
   const answers = [thread.main, ...thread.followUps.slice().reverse()];
   const index = answers.indexOf(selected);
+  const split = !expanded && answers.length > 1;
   const expand = useNav(state => state.expandAnswer);
   const position = useRef<number | null>(null);
   const key = answerKey(selected);
@@ -157,30 +158,42 @@ function Session({thread, selected, connected, failed, note, onOpen, checklist, 
     }
   }, [expanded]);
   useLayoutEffect(() => {
+    position.current = null;
     if (stack.current) stack.current.scrollTop = 0;
   }, [key]);
+  const titleOf = (answer: Answer) => answer.title?.trim() || answer.content?.summary?.trim() || svarKind(answer);
   const turn = (target: Answer | undefined, next: boolean) => target ? (
-    <SvarTurn title={target.title ?? target.content?.summary ?? svarKind(target)} next={next}
+    <SvarTurn title={titleOf(target)} next={next}
       onPress={() => { onTurn(target); }} />
   ) : null;
   return (
-    <SvarStack count={1} label="Svar" stackRef={stack} expanded={expanded}>
-      {answers.map(answer => (
-        <AnswerCard key={answerKey(answer)} connected={connected} {...(onOpen ? {onOpen} : {})} answer={answer}
-          reading={{expanded: expanded && answer === selected, hidden: answer !== selected,
-            collapseLabel: speaking ? 'Vis med Chad' : 'Vis mindre',
-            toggle: () => {
-              if (!expanded) position.current = stack.current?.scrollTop ?? 0;
-              expand(expanded ? null : key);
-            }}}
-          {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
-          enter={!reduced && answer === selected} failed={answer === selected && failed}
-          footer={answer === selected && answers.length > 1 ? <>
-            {turn(answers[index - 1], false)}{turn(answers[index + 1], true)}
-          </> : null}
-          note={answer === selected ? note : null} />
-      ))}
-    </SvarStack>
+    <>
+      {split ? (
+        <SvarQuestions current={key} turns={answers.map(answer => ({
+          id: answerKey(answer), title: titleOf(answer), time: svarClock(answer.observedAt),
+        }))} onChoose={id => {
+          const answer = answers.find(item => answerKey(item) === id);
+          if (answer) onTurn(answer);
+        }} />
+      ) : null}
+      <SvarStack count={answers.length} split={split} label="Svar" stackRef={stack} expanded={expanded}>
+        {answers.map(answer => (
+          <AnswerCard key={answerKey(answer)} connected={connected} {...(onOpen ? {onOpen} : {})} answer={answer}
+            reading={{expanded: expanded && answer === selected, hidden: answer !== selected,
+              collapseLabel: speaking ? 'Vis med Chad' : 'Vis mindre',
+              toggle: () => {
+                if (!expanded) position.current = stack.current?.scrollTop ?? 0;
+                expand(expanded ? null : key);
+              }}}
+            {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
+            enter={!reduced && answer === selected} failed={answer === selected && failed}
+            footer={expanded && answer === selected && answers.length > 1 ? <>
+              {turn(answers[index - 1], false)}{turn(answers[index + 1], true)}
+            </> : null}
+            note={answer === selected ? note : null} />
+        ))}
+      </SvarStack>
+    </>
   );
 }
 

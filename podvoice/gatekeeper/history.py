@@ -353,6 +353,9 @@ class History:
         self._write(rec)
         return rec
 
+    def cleared_since(self, room: str, revision: int) -> bool:
+        return revision < self._room_cleared.get(room, self._all_cleared)
+
     def persist_cards(self, revision: int, removals: list, saves: list) -> bool:
         """Worker only. A transcript fragment must never wait for the card file's fsync."""
         # Card jobs run one at a time. Announce the handoff *before* taking the file
@@ -365,7 +368,7 @@ class History:
                     if not self.remove_visual_snapshots(room, **binding):
                         return False
                 for room, session, epoch, display, turn, thread in saves:
-                    if revision < self._room_cleared.get(room, self._all_cleared):
+                    if self.cleared_since(room, revision):
                         continue  # This room was cleared after the save was offered.
                     if not self.save_visual_snapshot(
                         room, session, epoch, display, turn=turn, thread=thread

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import secrets
 from collections import deque
@@ -11,11 +12,13 @@ from time import monotonic, time
 from typing import Any
 
 import voluptuous as vol
+from aiohttp import ClientTimeout
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
-from .panel_fault_data import DEVICE_EVENTS, clean_batch, merge_batch, prune, summary
+from .panel_fault_data import DEVICE_EVENTS, clean_batch, merge_batch, prune, with_voice
 
 _KEY = "podvoice.panel_faults"
 _PER_MINUTE = 12
@@ -117,6 +120,28 @@ async def ws_panel_faults(hass: HomeAssistant, connection: Any, msg: dict) -> No
     connection.send_result(msg["id"], {"stored": stored})
 
 
+async def _read_voice(hass: HomeAssistant) -> dict | None:
+    """Never use ingress credentials. A stopped/old add-on cannot hide the panel report."""
+    try:
+        session = async_get_clientsession(hass)
+        async with session.get(
+            "http://127.0.0.1:8098/internal/voice-faults",
+            timeout=ClientTimeout(total=2),
+            headers={"X-PodVoice-Reader": "panel-fault-summary"},
+            allow_redirects=False,
+        ) as response:
+            if response.status != 200 or response.content_type != "application/json":
+                return None
+            body = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                body.extend(chunk)
+                if len(body) > 2 * 1024 * 1024:
+                    return None
+            return json.loads(body)
+    except Exception:
+        return None
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "podvoice/panel_fault_summary"})
 @websocket_api.async_response
@@ -124,12 +149,13 @@ async def ws_panel_fault_summary(hass: HomeAssistant, connection: Any, msg: dict
     if not connection.user.is_active:
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Active admin required")
         return
+    voice = await _read_voice(hass)
     faults: _Faults = hass.data[_KEY]
     async with faults.lock:
         try:
             data = await _load(hass)
             now = int(time())
-            result = summary(data, now)
+            result = with_voice(data, now, voice)
         except Exception:
             connection.send_error(msg["id"], "unknown_error", "Could not read panel faults")
             return

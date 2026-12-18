@@ -1,4 +1,4 @@
-"""A voice music start in the room the conversation ducks lifts that duck first, for good.
+"""A voice music start in the room the conversation ducks lifts that duck before setup.
 
 Green 10 Dec 2026 (2.1.125): the wall talk's »spil noget julemusik« called podview_play_music,
 found the playlist, then read the room's start descriptor while the talk still ducked
@@ -10,7 +10,8 @@ Green 8 Dec 2026: a wall Live talk ducked Køkkenalrum (heartbeat »duck 5%« ev
 the model's podview_play_music started a track there, and PodConnect, holding the room
 (``hold=duck``), failed the commit (``content_start_failed stage=c_barrier``) and left
 the room's engines stuck for 15 minutes. The conversation now lets go of its own duck
-before it starts music in that room, and does not re-duck it for the rest of the talk.
+before it starts music in that room. Only a definite refusal while the same talk
+is still active gives the lease back to the conversation.
 """
 
 import asyncio
@@ -294,4 +295,146 @@ async def test_wall_music_start_with_talk_hub_reaches_the_player_once(voice):
         (event,) = events
         assert event["music_room"] == "kitchen"
     finally:
+        await session.aclose()
+
+
+async def test_failed_setup_resumes_the_same_talks_duck_until_stop(voice, monkeypatch):
+    rig, bridge = voice
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    bridge.controls.music.setup_track.return_value = {"ok": False, "error_kind": "unavailable"}
+    session, sdk, tools, attention, _ = await _ducked_session("kitchen")
+    outcomes = []
+    notices = []
+
+    def record(action, code, *, stage, cause):
+        if action == "voice_duck":
+            notices.append((code, stage, cause))
+
+    monkeypatch.setattr("gatekeeper.thin.record_voice_event", record)
+
+    async def dispatch(*args, **kwargs):
+        result = await rig.router.dispatch(
+            "podview_play_music", {"query": "demo", "kind": "track"}, execution_context=CONTEXT
+        )
+        outcomes.append(result)
+        return result
+
+    tools.dispatch = dispatch
+    try:
+        first = session.heartbeat.lease
+        await emit(sdk, created(), call(arguments="{}"))
+        await emit(sdk, terminal())
+        await until(lambda: outcomes)
+        assert outcomes[0]["ok"] is False
+        assert notices == [("ok", "release", "music_start"), ("ok", "restore", "start_refused")]
+        bridge.controls.music.execute_track.assert_not_awaited()
+        assert not session._music_unducked
+        await until(lambda: session.heartbeat.lease and attention.session_nonce != first["session"])
+        assert session._live_duck_on
+        assert [row["op"] for row in attention.owned_calls if row.get("begin", True)] == [
+            "engage",
+            "release",
+            "engage",
+        ]
+        await session.stop()
+        assert notices[-1] == ("ok", "release", "stop")
+        assert len(attention.release_calls) == 2
+        assert attention.owned_calls[-1]["op"] == "release"
+        assert attention.owned_calls[-1]["lease"]["session"] == attention.session_nonce
+    finally:
+        await session.aclose()
+
+
+async def test_a_possible_send_does_not_reduck_or_replay():
+    session, sdk, tools, attention, _ = await _ducked_session("kitchen")
+
+    async def dispatch(*args, **kwargs):
+        await voice_rooms.unduck_for_music_start("kitchen")
+        tools.calls.append("sent")
+        return {"ok": False, "error_kind": "unknown_outcome", "possible_send": True}
+
+    tools.dispatch = dispatch
+    try:
+        await emit(sdk, created(), call(arguments="{}"))
+        await emit(sdk, terminal())
+        await until(lambda: tools.calls)
+        assert session._music_unducked and not session._live_duck_on
+        await session.stop()
+        assert tools.calls == ["sent"]
+        assert len(attention.release_calls) == 1
+    finally:
+        await session.aclose()
+
+
+async def test_a_late_refusal_cannot_reclaim_the_room_after_stop():
+    session, _sdk, tools, attention, _ = await _ducked_session("kitchen")
+    released = asyncio.Event()
+    resolve = asyncio.Event()
+
+    async def dispatch(*args, **kwargs):
+        await voice_rooms.unduck_for_music_start("kitchen")
+        released.set()
+        await resolve.wait()
+        return {"ok": False, "error_kind": "music_unavailable", "possible_send": False}
+
+    tools.dispatch = dispatch
+    task = asyncio.create_task(session._dispatch_live_tool("podview_play_music", {}))
+    try:
+        await asyncio.wait_for(released.wait(), timeout=1)
+        await session.stop()
+        resolve.set()
+        await task
+        assert session.heartbeat.lease is None
+        assert attention.owned_calls[-1]["op"] == "release"
+        assert not session._live_duck_on
+    finally:
+        resolve.set()
+        await task
+        await session.aclose()
+
+
+async def test_wall_without_voice_window_can_reclaim_the_room_after_refusal():
+    session, _sdk, tools, attention, _ = await _ducked_session("kitchen")
+    first = session.heartbeat.lease
+    session._voice_window = None  # Browser WebRTC has no native VoiceWindow.
+
+    async def dispatch(*args, **kwargs):
+        await voice_rooms.unduck_for_music_start("kitchen")
+        return {"ok": False, "error_kind": "music_unavailable", "possible_send": False}
+
+    tools.dispatch = dispatch
+    try:
+        await session._dispatch_live_tool("podview_play_music", {})
+        assert session._live_duck_on and not session._music_unducked
+        await until(lambda: session.heartbeat.lease and attention.session_nonce != first["session"])
+        await session.stop()
+        assert len(attention.release_calls) == 2
+    finally:
+        await session.aclose()
+
+
+async def test_window_does_not_duplicate_a_pending_music_release(monkeypatch):
+    session, _sdk, _tools, attention, _ = await _ducked_session("kitchen")
+    started, finish = asyncio.Event(), asyncio.Event()
+    release = attention.release
+    attempts = []
+
+    async def held_release(*args, **kwargs):
+        attempts.append("release")
+        started.set()
+        await finish.wait()
+        return await release(*args, **kwargs)
+
+    monkeypatch.setattr(attention, "release", held_release)
+    task = asyncio.create_task(session._unduck_for_music("kitchen"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        session._sync_voice_duck()
+        await asyncio.sleep(0)
+        finish.set()
+        await task
+        assert attempts == ["release"]
+    finally:
+        finish.set()
+        await task
         await session.aclose()

@@ -20,6 +20,7 @@ from typing import cast
 from . import constants as C
 from .interfaces import AttentionLike
 from .podconnect import AttentionDown, AttentionLeaseRetired, UnknownRoom, Unsupervised
+from .podview_voice_faults import record_voice_event
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class Heartbeat:
         self._lease: dict | None = None
         self._begin_expected: dict | None = None
         self._admitted = False
+        self._reported_engagement: bool | None = None
         self._on_lease_retired: Callable[[dict], None] | None = None
 
     def start(self, room: str, level: int, ttl_ms: int) -> None:
@@ -70,6 +72,7 @@ class Heartbeat:
         self._lease = None
         self._begin_expected = None
         self._admitted = False
+        self._reported_engagement = None
         self._on_lease_retired = None
         self._target = HBTarget(room, level, ttl_ms, self._gen, str(uuid.uuid4()))
         if self._task is None or self._task.done():
@@ -156,6 +159,16 @@ class Heartbeat:
         if first_error is not None:
             raise first_error
 
+    def _note_engagement(self, tgt: HBTarget, admitted: bool) -> None:
+        """One record per change in admission, never one per renewal or stale beat."""
+        if tgt.generation != self._gen or self._reported_engagement is admitted:
+            return
+        code = "unavailable"
+        if admitted:
+            code = "ok" if self._reported_engagement is None else "recovered"
+        self._reported_engagement = admitted
+        record_voice_event("voice_duck", code, stage="engage", cause="attention")
+
     async def _beat_once(self, tgt: HBTarget) -> bool | None:
         async with self._io_lock:
             if tgt.generation != self._gen:
@@ -196,8 +209,10 @@ class Heartbeat:
                 ):
                     raise AttentionDown("strict attention admission receipt missing")
                 self._admitted = True
+                self._note_engagement(tgt, True)
                 return True
             except AttentionLeaseRetired as exc:
+                self._note_engagement(tgt, False)
                 if tgt.generation != self._gen:
                     return True
                 if (
@@ -217,8 +232,12 @@ class Heartbeat:
                     self._on_lease_retired(exc.lease)
                 return None
             except (AttentionDown, Unsupervised):
+                self._note_engagement(tgt, False)
                 return False
             except UnknownRoom:
+                if tgt.generation != self._gen:
+                    return True
+                self._note_engagement(tgt, False)
                 log.warning("heartbeat: unknown room %r, stopping ducking", tgt.room)
                 self._target = None
                 return True

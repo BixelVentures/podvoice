@@ -188,3 +188,129 @@ def test_device_events_have_closed_codes_and_never_derive_no_input_from_elapsed_
     assert not pool.clean_batch(event(action="private", code="unavailable"), NOW)
     data = pool.merge_batch({}, event(action="wake_lost", code="unavailable"), NOW)
     assert [g["action"] for g in pool.summary(data, NOW + 3600)["groups"]] == ["wake_lost"]
+
+
+def test_terminal_voice_failures_are_reported_separately_from_delivery(tmp_path, monkeypatch):
+    from podvoice.gatekeeper import podview_voice_faults as voice
+
+    monkeypatch.setattr(voice, "_path", tmp_path / "voice.db")
+    monkeypatch.setattr(voice, "time", lambda: NOW)
+    for _ in range(3):
+        voice.record_voice_event(
+            "voice_music_start", "unavailable", stage="setup", cause="unavailable"
+        )
+    voice.record_voice_event("card_publish", "ok", count=3)
+    voice.record_voice_event("card_revoked", "blocked", count=3, cause="error")
+    voice.record_voice_event("voice_duck", "unconfirmed", stage="restore", cause="start_unknown")
+    voice.record_voice_event("voice_tool", "error", stage="dispatch", cause="My private song")
+    voice.record_voice_event("card_skip", "ok", cause="no_card")
+    assert voice._ACTIONS == pool.VOICE_ACTIONS
+    assert voice._CODES == pool.VOICE_CODES
+    assert voice._STAGES == pool.VOICE_STAGES
+    assert voice._CAUSES == pool.VOICE_CAUSES
+    raw = voice.read_voice_events()
+    assert "private" not in str(raw) and "secret" not in str(raw)
+    panel = {}
+    for i, action in enumerate(("card_received", "card_rendered", "card_display")):
+        batch = event(i, screen="answers", action=action, code="blocked" if i == 2 else "ok")
+        assert pool.clean_batch(batch, NOW)
+        panel = pool.merge_batch(panel, batch, NOW)
+    for _ in range(2):
+        report = pool.with_voice(panel, NOW + 1000, raw)
+        assert report["voice_status"] == "ok"
+        issues = {g["action"]: g for g in report["groups"]}
+        assert issues.keys() == {
+            "voice_music_start",
+            "voice_duck",
+            "card_revoked",
+            "voice_tool",
+            "card_display",
+        }
+        assert issues["voice_music_start"]["attempts_24h"] == 3
+        assert issues["voice_music_start"]["stage"] == "setup"
+        assert issues["voice_music_start"]["bundle"].startswith("podvoice-")
+        assert issues["card_revoked"]["count_24h"] == 3
+        assert issues["voice_tool"]["cause"] == "other"
+        success = {a["action"]: a["ok"] for a in report["activity"]}
+        assert (
+            success["card_publish"] == 3
+            and success["card_received"] == success["card_rendered"] == 2
+        )
+    assert pool.with_voice(panel, NOW, None)["voice_status"] == "unavailable"
+    assert pool.with_voice(panel, NOW, {"rows": [["private"]]})["voice_status"] == "unavailable"
+    monkeypatch.setattr(voice, "_limited", 0)
+    voice.record_voice_event("secret", "error")
+    incomplete = voice.read_voice_events()
+    assert "secret" not in str(incomplete)
+    assert pool.with_voice(panel, NOW, incomplete)["voice_status"] == "partial"
+    monkeypatch.setattr(voice, "time", lambda: NOW + 15 * 86400)
+    assert voice.read_voice_events()["rows"] == []
+
+
+async def test_local_voice_read_denies_ingress_and_lan():
+    from types import SimpleNamespace
+
+    from podvoice.gatekeeper import podview
+
+    for ip, headers in [
+        ("172.30.32.2", {}),
+        ("192.168.1.1", {}),
+        ("127.0.0.1", {"X-Remote-User-Id": "id"}),
+    ]:
+        result = await podview._voice_faults(SimpleNamespace(remote=ip, headers=headers))
+        assert result.status == 403
+
+
+async def test_dispatch_counts_refused_music_once_only_and_never_its_query(
+    tmp_path, monkeypatch, caplog
+):
+    from podvoice.gatekeeper import podview_voice_faults as voice
+    from podvoice.gatekeeper.tools import ToolRouter
+
+    monkeypatch.setattr(voice, "_path", tmp_path / "voice.db")
+    router = ToolRouter(None)
+
+    async def dispatch(name, args, **kwargs):
+        if args["owner"]:
+            voice.record_voice_event(
+                "voice_music_start", "unavailable", stage="setup", cause="unavailable"
+            )
+            return {"ok": False, "error_kind": "music_unavailable", "error": "secret room"}
+        return {"ok": False, "error_kind": "unknown_room", "error": "secret room"}
+
+    monkeypatch.setattr(router, "_dispatch_locked", dispatch)
+    for owner in (True, False):
+        await router.dispatch("podview_play_music", {"query": "secret song", "owner": owner})
+    rows = voice.read_voice_events()["rows"]
+    assert {(r[2], r[4], r[5], r[6]) for r in rows} == {
+        ("voice_music_start", "setup", "unavailable", 1),
+        ("voice_music_start", "dispatch", "unknown_room", 1),
+    }
+    assert "secret" not in str(rows) and "secret" not in caplog.text
+
+
+async def test_loopback_counts_survive_a_round_trip_and_reject_invalid_shapes(
+    tmp_path, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+
+    from podvoice.gatekeeper import podview
+    from podvoice.gatekeeper import podview_voice_faults as voice
+
+    monkeypatch.setattr(voice, "_path", tmp_path / "voice.db")
+    monkeypatch.setattr(voice, "time", lambda: NOW)
+    voice.record_voice_event("voice_duck", "ok", stage="restore", cause="start_refused")
+    request = SimpleNamespace(
+        remote="127.0.0.1", headers={"X-PodVoice-Reader": "panel-fault-summary"}
+    )
+    response = await podview._voice_faults(request)
+    assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+    counters = json.loads(response.body)
+    report = pool.with_voice({}, NOW, counters)
+    assert report["groups"] == []
+    assert report["voice_stages"][0]["cause"] == "start_refused"
+    counters["rows"][0][5] = "private"
+    report = pool.with_voice({}, NOW, counters)
+    assert report["voice_status"] == "unavailable"
+    assert "private" not in str(report)

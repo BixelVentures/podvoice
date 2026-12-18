@@ -290,3 +290,91 @@ async def test_music_options_is_only_offered_for_moves(voice, caplog):
     result = await rig.router.dispatch("podview_music_options", {}, execution_context=CONTEXT)
     assert result["ok"] is False
     assert any("podview_music_options" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("speaker", ["Køkken", "Soveværelse"])
+async def test_fresh_setup_after_poll_changed_starts_only_once(voice, monkeypatch, speaker):
+    from gatekeeper import podview_voice_music
+
+    rig, bridge = voice
+    facade = bridge.controls.music
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    facade.setup_track.side_effect = [
+        {"ok": False, "error_kind": "stale_observation"},
+        facade.setup_track.return_value,
+    ]
+    reply = await rig.router.dispatch(
+        "HassMediaSearchAndPlay",
+        {"search_query": "rolig musik", "name": speaker},
+        execution_context=CONTEXT,
+    )
+    assert reply["ok"] is True
+    assert facade.setup_track.await_count == 2
+    facade.execute_track.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("reason", "attempts", "cause"),
+    [
+        ("native_start_unavailable", 7, "native_start_unavailable"),
+        ("rate_limited", 1, "rate_limited"),
+        ("invalid SECRET", 1, "malformed_response"),
+    ],
+)
+async def test_one_terminal_setup_diagnostic_without_private_input(
+    voice, monkeypatch, reason, attempts, cause, caplog
+):
+    from gatekeeper import podview_voice_music
+
+    rig, bridge = voice
+    facade = bridge.controls.music
+    report = []
+    monkeypatch.setattr(podview_voice_music, "_SETUP_RETRY_S", 0)
+    monkeypatch.setattr(
+        podview_voice_music,
+        "record_voice_event",
+        lambda name, code, **data: report.append((name, code, data)),
+    )
+    facade.setup_track.return_value = {"ok": False, "error_kind": reason}
+    reply = await rig.router.dispatch(
+        "HassMediaSearchAndPlay",
+        {"search_query": "rolig musik"},
+        execution_context=CONTEXT,
+    )
+    assert reply["ok"] is False
+    assert facade.setup_track.await_count == attempts
+    facade.execute_track.assert_not_awaited()
+    assert report == [("voice_music_start", "unavailable", {"stage": "setup", "cause": cause})]
+    assert "SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize("stage", ["search", "setup", "execute"])
+async def test_timeout_reports_where_the_start_stopped_without_replay(voice, monkeypatch, stage):
+    from gatekeeper import podview_voice_music
+
+    rig, bridge = voice
+    facade = bridge.controls.music
+    report = []
+    monkeypatch.setattr(
+        podview_voice_music,
+        "record_voice_event",
+        lambda name, code, **data: report.append((name, code, data)),
+    )
+    if stage == "search":
+        monkeypatch.setattr(rig.router, "podview_read", AsyncMock(side_effect=TimeoutError))
+    elif stage == "setup":
+        facade.setup_track.side_effect = TimeoutError
+    else:
+        facade.execute_track.side_effect = TimeoutError
+    reply = await rig.router.dispatch(
+        "HassMediaSearchAndPlay",
+        {"search_query": "rolig musik"},
+        execution_context=CONTEXT,
+    )
+    assert reply["possible_send"] is (stage == "execute")
+    assert reply["retry_allowed"] is False
+    assert facade.execute_track.await_count == int(stage == "execute")
+    assert len(report) == 1
+    assert report[0][2]["stage"] == stage
+    assert report[0][1] == ("unknown" if stage == "execute" else "timeout")
+    assert ("music",) not in bridge.controls.busy

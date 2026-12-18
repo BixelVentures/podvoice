@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 from .podview_enrichment import AnswerCardSummarizer, VisualSelector
 from .podview_presentation import validate_interaction
+from .podview_voice_faults import record_voice_event
 from .podview_weather import MAX_CURRENT_AGE_S, MAX_RETRIEVAL_AGE_S, weather_projection
 
 _LOG = logging.getLogger("podvoice.podview")
@@ -625,10 +626,12 @@ class VisualReceiptOwner:
                     self._durable_failed = True
                     self._pending_removals = removals
                     _LOG.warning("podview answer history not saved room=%s", room)
+                    record_voice_event("card_archive", "blocked", cause="not_saved")
                 else:
                     self._pending_removals.clear()
                     if save is not None:
                         self._durable_failed = False
+                        record_voice_event("card_archive", "ok")
 
         def done(task):
             self._writes.discard(task)
@@ -659,6 +662,9 @@ class VisualReceiptOwner:
         if self._durable_failed:
             # Room id only: never the answer. The next answer tries again.
             _LOG.warning("podview answer history not saved room=%s", room)
+            record_voice_event("card_archive", "blocked", cause="not_saved")
+        else:
+            record_voice_event("card_archive", "ok")
         self._sync_history()
         return None
 
@@ -780,10 +786,15 @@ class VisualReceiptOwner:
         ):
             return None
         try:
-            if not state["current"]():
+            if not state["current"]() and not (
+                state["completed"]
+                and item.get("schema") == "podview.presentation.v1"
+                and state["read_current"](True)
+            ):
                 return None
         except Exception:
             return None
+        record_voice_event("card_publish", "ok")
         kind = item["provenance"].get("kind")
         if kind not in {
             "tool_result",
@@ -805,11 +816,13 @@ class VisualReceiptOwner:
         )
         checked_display = validated_archive_display(display)
         if checked_display is None:
+            record_voice_event("card_archive", "blocked", cause="invalid")
             return None
         display = checked_display
         key = state["key"]
         prior = self._history_state(room_id, key[0])
         if prior is None and len(self._history) >= 12:
+            record_voice_event("card_archive", "blocked", cause="room_limit")
             return None
         if prior is None or prior["owner"] is not key[0]:
             if prior is not None and self._durable_history is not None:
@@ -971,6 +984,13 @@ class VisualReceiptOwner:
         """The answer card: one quick model call per delegated answer, in parallel with speech."""
         self._summarizer = summarizer
 
+    def _supersede_card(self, room_id: str, pending: dict | None) -> None:
+        task = self._card_tasks.pop(room_id, None)
+        if task is None or task.done() or not pending or not pending.get("building_until"):
+            return  # A card already in the archive may still be flushing to disk.
+        task.cancel()
+        self._card_over(room_id, pending, "superseded")
+
     def _note_card_source(
         self,
         key: tuple,
@@ -990,9 +1010,7 @@ class VisualReceiptOwner:
         """
         pending = self._card_sources.get(room_id)
         if pending is None or not _same_answer(pending["key"], key):
-            prior = self._card_tasks.pop(room_id, None)
-            if prior is not None and not prior.done():
-                prior.cancel()  # A new question: the previous question's card is stale.
+            self._supersede_card(room_id, pending)
             pending = {
                 "key": key,
                 "current": current,
@@ -1051,11 +1069,13 @@ class VisualReceiptOwner:
             return False
         summarizer = self._summarizer
         if summarizer is None or not summarizer.available:
+            record_voice_event("card_skip", "blocked", cause="no_summarizer")
             _LOG.info("podview card stage=skip room=%s reason=no_summarizer", room_id)
             return False
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
+            record_voice_event("card_skip", "blocked", cause="no_loop")
             _LOG.info("podview card stage=skip room=%s reason=no_loop", room_id)
             return False
         key = (
@@ -1068,24 +1088,27 @@ class VisualReceiptOwner:
             input_revision,
         )
         pending = self._card_sources.get(room_id)
+        # A later answer replaces the illustration still being made, even for the same question.
+        self._supersede_card(room_id, pending)
         if pending is None or not _same_answer(pending["key"], key):
-            prior = self._card_tasks.pop(room_id, None)
-            if prior is not None and not prior.done():
-                prior.cancel()
             pending = {"key": key, "texts": [], "tools": set(), "question": None}
             self._card_sources[room_id] = pending
         if pending["tools"] - {"google_web_sogning"}:
             # Weather, music and home answers keep their own data-only card (or none).
             pending["building_until"] = 0.0
             self._notify(room_id)
+            record_voice_event("card_skip", "ok", cause="data_answer")
             _LOG.info("podview card stage=skip room=%s reason=data_answer", room_id)
             return False
         # The answer's own owner decides currency from here; a tool batch may be over already.
-        pending.update(current=current, read_current=read_current, thread=thread_id)
+        pending.update(
+            current=current,
+            read_current=read_current,
+            thread=thread_id,
+            completed=False,
+            clear_revision=self._durable_history.clear_revision if self._durable_history else 0,
+        )
         pending["building_until"] = self._clock() + CARD_BUILDING_S
-        prior = self._card_tasks.get(room_id)
-        if prior is not None and not prior.done():
-            prior.cancel()  # A later answer to the same question replaces the card being made.
         question = question_context or pending.get("question")
         _LOG.info(
             "podview card stage=start path=answer_summarizer room=%s sources=%d",
@@ -1102,6 +1125,10 @@ class VisualReceiptOwner:
         if self._card_sources.get(room_id) is pending:
             pending["building_until"] = 0.0
             self._notify(room_id)
+        # No-card decisions and provider errors are counted at the model boundary.
+        if reason != "no_card":
+            expected = reason in {"panel_cancelled", "revoked", "superseded"}
+            record_voice_event("card_skip", "ok" if expected else "blocked", cause=reason)
         _LOG.info(
             "podview card stage=skip path=answer_summarizer room=%s reason=%s", room_id, reason
         )
@@ -1123,13 +1150,23 @@ class VisualReceiptOwner:
                 return
             sources = list(pending["texts"])
             presentation = await summarizer.summarize(question, answer, sources)
+            if (
+                self._closed
+                or self._card_sources.get(room_id) is not pending
+                or self._card_tasks.get(room_id) is not asyncio.current_task()
+            ):
+                return  # Retired while awaiting a provider that swallowed cancellation.
             if presentation is None:
                 self._card_over(room_id, pending, "no_card")
                 return
-            if self._closed or self._card_sources.get(room_id) is not pending:
-                _LOG.info("podview card stage=skip room=%s reason=superseded", room_id)
+            if self._durable_history and self._durable_history.cleared_since(
+                room_id, pending["clear_revision"]
+            ):
+                self._card_over(room_id, pending, "revoked")
                 return
-            if not pending["current"]():
+            if not pending["current"]() and not (
+                pending["completed"] and pending["read_current"](True)
+            ):
                 self._card_over(room_id, pending, "stale_turn")
                 return
             family = presentation.get("family")
@@ -1182,6 +1219,9 @@ class VisualReceiptOwner:
                 return
             key = pending["key"]
             state = self._rooms.get(room_id)
+            if pending["completed"] and state is not pending["sealed_state"]:
+                self._card_over(room_id, pending, "superseded")
+                return
             if state is None or not _same_answer(state["key"], key):
                 if state is None and len(self._rooms) >= 12:
                     self._card_over(room_id, pending, "room_limit")
@@ -1191,7 +1231,7 @@ class VisualReceiptOwner:
                     "current": pending["current"],
                     "thread": pending.get("thread"),
                     "read_current": pending["read_current"],
-                    "completed": False,
+                    "completed": pending["completed"],
                     "seen": set(),
                     "items": [],
                     "revision": (state["revision"] if state else 0) + 1,
@@ -1673,42 +1713,83 @@ class VisualReceiptOwner:
         except Exception:
             return False  # Optional display cannot change speech, tool completion or close.
 
-    def revoke(self, room_id: str, owner: object, session_id: str, epoch: float) -> None:
-        """Revoke this exact owner's reads synchronously, including sealed normal-close reads."""
-        history = self._history_state(room_id, owner)
-        if history is not None and history["owner"] is owner:
-            before = len(history["items"])
-            history["items"] = [
-                r
-                for r in history["items"]
-                if not (
-                    (r["binding"][0] is None or r["binding"][0] is owner)
-                    and r["binding"][1:] == (session_id, epoch)
+    def revoke(
+        self,
+        room_id: str,
+        owner: object,
+        session_id: str,
+        epoch: float,
+        *,
+        cause: str = "other",
+    ) -> None:
+        """End live authority immediately. Only an ordinary wall stop preserves published cards."""
+
+        def bound(key: tuple) -> bool:
+            return key[0] is owner and key[1:3] == (session_id, epoch)
+
+        pending = self._card_sources.get(room_id)
+        if pending is not None and bound(pending["key"]):
+            self._card_sources.pop(room_id)
+            task = self._card_tasks.get(room_id)
+            if task is not None and not task.done() and pending.get("building_until"):
+                task.cancel()
+                self._card_over(
+                    room_id, pending, "panel_cancelled" if cause == "panel" else "revoked"
                 )
-            ]
-            removed = before - len(history["items"])
-            if removed:
-                _LOG.info("podview card stage=revoked count=%d", removed)
-                history["revision"] += 1
-                history["removalRevision"] += 1
-                if self._durable_history is not None:
-                    self._remove_history_display(room_id, session=session_id, epoch=epoch)
-                    self._sync_history()
-                self._notify(room_id)
+            self._notify(room_id)
         state = self._rooms.get(room_id)
-        if (
-            state is not None
-            and state["key"][0] is owner
-            and state["key"][1:3]
-            == (
-                session_id,
-                epoch,
-            )
-        ):
+        if state is not None and bound(state["key"]):
             self._rooms.pop(room_id)
+            if state.get("pending_task") is not None:
+                state["pending_task"].cancel()
+            self._notify(room_id)
+
+        history = self._history_state(room_id, owner)
+        if history is None or history["owner"] is not owner:
+            return
+        before = len(history["items"])
+        retained = [
+            r
+            for r in history["items"]
+            if not (
+                (r["binding"][0] is None or r["binding"][0] is owner)
+                and r["binding"][1:] == (session_id, epoch)
+            )
+        ]
+        removed = before - len(retained)
+        if not removed:
+            return
+        if cause == "panel":
+            _LOG.info("podview card stage=preserved count=%d reason=panel", removed)
+            return
+        history["items"] = retained
+        expected = cause in {"privacy", "stop"}
+        record_voice_event(
+            "card_revoked", "ok" if expected else "blocked", count=removed, cause=cause
+        )
+        _LOG.info("podview card stage=revoked count=%d", removed)
+        history["revision"] += 1
+        history["removalRevision"] += 1
+        if self._durable_history is not None:
+            self._remove_history_display(room_id, session=session_id, epoch=epoch)
+            self._sync_history()
+        self._notify(room_id)
 
     def complete(self, room_id: str, owner: object, session_id: str, epoch: float) -> None:
-        """Normal close may seal already admitted immutable reads, never pending work."""
+        """Seal admitted reads and an already final answer, never a pending tool or selection."""
+        pending = self._card_sources.get(room_id)
+        if (
+            not self._closed
+            and pending is not None
+            and pending.get("completed") is False
+            and pending["key"][0] is owner
+            and pending["key"][1:3] == (session_id, epoch)
+            and pending.get("building_until")
+            and pending["current"]()
+        ):
+            # Only the independent illustration can finish. A later input, room change,
+            # history clear or explicit stop still wins over this read-only grant.
+            pending.update(completed=True, sealed_state=self._rooms.get(room_id))
         state = self._rooms.get(room_id)
         if (
             self._closed

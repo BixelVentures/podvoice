@@ -20,7 +20,7 @@ import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './R
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
-import {SvarPresenter, useSvarPresented} from './svar-present';
+import {SvarPresenter} from './svar-present';
 import {
   dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, toggleWallMicMute,
   useWallMicLevel, useWallOutputLevel, useWallTalk,
@@ -214,21 +214,16 @@ function useConversation() {
   const talk = useWallTalk();
   const active = talking(talk);
   const phase: ChadPhase = talk.phase === 'idle' ? 'ready' : talk.phase === 'failed' ? 'error' : talk.phase;
-  const origin = useRef<ScreenId | null>(null);
   const toggle = useCallback(() => {
     const nav = useNav.getState();
     const page = nav.stack.at(-1)?.answer;
     if (page?.expanded) nav.expandAnswer(null);
     if (!talking(useWallTalk.getState())) {
-      origin.current = currentScreen(nav);
       holdToTalk(room, undefined, page?.context);
       return;
     }
+    // Stop speech, not reading. Svar keeps the displayed answer until Back or its normal idle return.
     stopWallTalk();
-    // Only undo a live answer presented over the screen where this conversation began.
-    if (origin.current && currentScreen(nav) === 'answers' && useSvarPresented.getState().shown?.answer &&
-      nav.stack.at(-2)?.screen === origin.current) nav.back();
-    origin.current = null;
   }, [room]);
   useEffect(() => {
     if (!active) return;

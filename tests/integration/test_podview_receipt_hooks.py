@@ -703,3 +703,36 @@ async def test_history_clear_disk_failure_returns_503_and_preserves_saved_rows(
         assert history._path.read_bytes() == before
         archived = await (await client.get("/view/api/answers?history=1")).json()
         assert len(archived["items"]) == 1
+
+
+async def test_wall_can_finish_illustrating_a_completed_answer_during_auto_close():
+    session, sdk, _, tools, _ = build()
+    sink = tools.podview_receipts = VisualReceiptOwner()
+    owner = session._presentation_owner = object()
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    class SlowCard(CardModel):
+        async def summarize(self, question, answer, sources):
+            entered.set()
+            await finish.wait()
+            return await super().summarize(question, answer, sources)
+
+    sink.configure_card_summarizer(SlowCard(presentation("steps")))
+    await session.start()
+    try:
+        await session.wake()
+        await session.submit_text("Hvordan folder jeg en papirflyver?", command_id="archive-input")
+        await emit(sdk, created(), assistant_item("Fold papiret på midten."), terminal())
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(session.stop(reason="app-idle-timeout"), 2)
+        assert not session._active and not sink.history(session.room, owner)["items"]
+        finish.set()
+        await settle(sink)
+        assert sink.history(session.room, owner)["items"][0]["family"] == "steps"
+        assert sink.snapshot(session.room, owner)["readOnlyCompleted"]
+        await session.stop(reason="privacy")
+        assert not sink.history(session.room, owner)["items"]
+    finally:
+        finish.set()
+        await session.aclose()
+        await sink.aclose()

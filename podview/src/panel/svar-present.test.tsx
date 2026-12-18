@@ -1,5 +1,7 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import * as diagnostics from '../lib/diagnostics/faults';
+import {useAnswerSession} from '../lib/ha/answers';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {addonAnswers, liveAnswerPush} from '../lib/ha/fixtures/addon';
@@ -93,6 +95,86 @@ describe('a voice answer on the wall', () => {
     Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false,
       session: false, saved: false, liveTurn: 1});
     vi.useRealTimers();
+  });
+
+  describe('Chad on this wall while the room Voice PE is idle', () => {
+    const sessionId = 'talk:1766677889900012345';
+    const own = {room: 'kokken', sessionId, until: Infinity};
+    afterEach(() => { useAnswerSession.setState(null); vi.restoreAllMocks(); });
+
+    async function pushWallAnswer(live: boolean, saved: boolean) {
+      Object.assign(addonAnswers, {live, saved});
+      const data = JSON.parse(JSON.stringify(liveAnswerPush()).replaceAll('session-live', sessionId)) as {
+        snapshot: {voice: {active: boolean; sessionId: string | null}};
+        history: {items: [{threadId?: string}]};
+      };
+      data.snapshot.voice = {active: false, sessionId: null};
+      if (saved) data.history.items[0].threadId = 'talk:previous';
+      fake.subscribers.set('podvoice/answers_subscribe', () => data);
+      await answer();
+    }
+
+    it.each([[true, false], [false, true], [true, true]])(
+      'opens the exact local turn once (live %s, saved %s)', async (live, saved) => {
+        await start();
+        act(() => { useAnswerSession.setState(own); });
+        await pushWallAnswer(live, saved);
+        expect(useNav.getState().stack.at(-1)?.answer?.id).toBe('e'.repeat(32));
+        expect(document.querySelector('[data-answer-card]:not([hidden])')).not.toBeNull();
+        act(() => { useNav.getState().home(); });
+        await pushWallAnswer(true, true);
+        expect(shown()).toBe('home');
+      },
+    );
+
+    it('counts delivery separately from a foreground card, without logging its content', async () => {
+      await start();
+      const report = vi.spyOn(diagnostics, 'recordFault');
+      act(() => { useAnswerSession.setState({...own, until: Date.now() + 5000}); });
+      await pushWallAnswer(false, true);
+      expect(report).toHaveBeenCalledWith('card_received', 'ok', 0, 'answers');
+      expect(report.mock.calls.filter(([action]) => action === 'card_rendered')).toHaveLength(0);
+      const card = document.querySelector<HTMLElement>('[data-answer-card]:not([hidden])');
+      if (!card) throw Error('missing foreground card');
+      vi.spyOn(card, 'getClientRects').mockReturnValue([new DOMRect(30, 30, 300, 480)] as unknown as DOMRectList);
+      advance(500);
+      expect(report).toHaveBeenCalledWith('card_rendered', 'ok', expect.any(Number), 'answers');
+    });
+
+    it('records an unreadable card without claiming it was rendered', async () => {
+      await start();
+      const report = vi.spyOn(diagnostics, 'recordFault');
+      act(() => { useAnswerSession.setState(own); });
+      await pushWallAnswer(true, true);
+      const card = document.querySelector<HTMLElement>('[data-answer-card]:not([hidden])');
+      if (!card) throw Error('missing foreground card');
+      card.dataset.answerState = 'unreadable';
+      vi.spyOn(card, 'getClientRects').mockReturnValue([new DOMRect(30, 30, 300, 480)] as unknown as DOMRectList);
+      advance(500);
+      expect(report).toHaveBeenCalledWith('card_display', 'unreadable', expect.any(Number), 'answers');
+      expect(report.mock.calls.filter(([action]) => action === 'card_rendered')).toHaveLength(0);
+    });
+
+    it('never promotes a receipt for another panel, wrong room or expired conversation', async () => {
+      await start();
+      for (const binding of [{...own, sessionId: 'talk:other'}, {...own, room: 'bad'}, {...own, until: Date.now() - 1}]) {
+        act(() => { useAnswerSession.setState(binding); });
+        await pushWallAnswer(true, true);
+        expect(shown()).toBe('home');
+      }
+    });
+
+    it('allows the last receipt in transit after natural close; a new session cancels pending display', async () => {
+      await start();
+      act(() => { useAnswerSession.setState({...own, until: Date.now() + 5000}); });
+      const dialog = opened();
+      await pushWallAnswer(false, true);
+      expect(shown()).toBe('home');
+      act(() => { useAnswerSession.setState({...own, sessionId: 'talk:next'}); });
+      dialog.remove();
+      advance(PRESENT_QUIET_MS + 50);
+      expect(shown()).toBe('home');
+    });
   });
 
   it('the answers there at the start never open Svar', async () => {

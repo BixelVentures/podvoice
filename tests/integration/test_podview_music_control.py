@@ -894,6 +894,8 @@ async def test_selected_setup_exact_account_claim_refusal_stays_pre_effect(rig, 
     expected = (
         "native_account_claim_required"
         if case == "exact"
+        else "native_start_unavailable"
+        if case == "generic"
         else "owner_replaced"
         if case == "stale"
         else "unavailable"

@@ -10,6 +10,7 @@ import {
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
   './wall-talk';
 
+import {useAnswerSession} from '../lib/ha/answers';
 import {currentScreen, resetNav, useNav} from './nav';
 
 class FakeSocket implements SocketLike {
@@ -325,6 +326,31 @@ describe('navigation on the speaking wall', () => {
     resetWallTalk();
     resetNav();
     document.body.replaceChildren();
+  });
+
+  it('binds answers only to this acknowledged wake and clears ownership on manual Stop', async () => {
+    const fake = await listening(true);
+    const socket = fake.socket();
+    const command = socket.json().find(m => m.type === 'wake');
+    const ack = {type: 'command_result', command_id: command?.command_id, status: 'accepted',
+      v: 2, connection_id: 'c'.repeat(32), seq: 4, session_id: 'talk:1766677889900012345'};
+    socket.server({...ack, connection_id: 'a'.repeat(32)});
+    socket.server({...ack, command_id: 'wall-other', seq: 3});
+    expect(useAnswerSession.getState()).toBeNull();
+    socket.server(ack);
+    expect(useAnswerSession.getState()).toEqual({room: 'kokken', sessionId: ack.session_id, until: Infinity});
+    stopWallTalk();
+    expect(useAnswerSession.getState()).toBeNull();
+  });
+
+  it('keeps only a short final-delivery window when the server ends the conversation', async () => {
+    const fake = await listening(true);
+    const socket = fake.socket();
+    const command = socket.json().find(m => m.type === 'wake');
+    socket.server({type: 'command_result', command_id: command?.command_id, status: 'accepted',
+      v: 2, connection_id: 'c'.repeat(32), seq: 4, session_id: 'talk:1766677889900012345'});
+    socket.server({type: 'state', state: 'IDLE'});
+    expect(useAnswerSession.getState()?.until).toBe(Date.now() + 15_000);
   });
 
   it('only advertises navigation with a two-way bridge and ignores unsolicited messages on old bridges', async () => {

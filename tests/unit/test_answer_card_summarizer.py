@@ -600,3 +600,37 @@ async def test_selected_data_survives_real_room_publication_and_history():
     assert item["allowedActions"] == []
     assert item["content"]["interaction"] == BARS
     assert sink._history["kitchen"]["items"][0]["display"]["content"]["interaction"] == BARS
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        (httpx.Response(200, json=luna_reply(CARD)), ("card_publish", "ok", None)),
+        (
+            httpx.Response(200, json=luna_reply({**CARD, "family": "ingen"})),
+            ("card_skip", "ok", "no_card"),
+        ),
+        (httpx.Response(429), ("card_skip", "blocked", "rate_limited")),
+        (httpx.Response(500), ("card_skip", "blocked", "error")),
+        (httpx.Response(200, text="bad json"), ("card_skip", "blocked", "malformed_response")),
+    ],
+)
+async def test_one_sanitized_result_per_card_distinguishes_policy_from_fault(
+    monkeypatch, reply, expected
+):
+    events = []
+
+    def report(action, code, *, cause=None):
+        events.append((action, code, cause))
+
+    monkeypatch.setattr("gatekeeper.podview_enrichment.record_voice_event", report)
+    monkeypatch.setattr("gatekeeper.podview_receipts.record_voice_event", report)
+    owner, store = object(), VisualReceiptOwner()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: reply)) as client:
+        store.configure_card_summarizer(
+            AnswerCardSummarizer(client, "inert-key", budget=ProviderBudgetCoordinator())
+        )
+        search(owner, store)
+        assert answer(owner, store)
+        await settle(store)
+    assert events == [expected]
