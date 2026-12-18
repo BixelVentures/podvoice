@@ -422,6 +422,26 @@ music_recent:
 music_playlists:
   name: Find musik »Jeres playlister«
   description: Kontoens egne og fulgte Spotify-playlister fra PodConnect (første side), gemt i 15 minutter.
+music_collection:
+  name: Find musik »Numre«
+  description: Hent op til 20 numre fra en Spotify-playliste eller et album via PodConnect uden at afspille noget.
+  fields:
+    uri:
+      name: Spotify-URI for playliste eller album
+      required: true
+      selector:
+        text:
+    offset:
+      name: Startposition
+      description: Brug næste position fra forrige svar. Første side starter ved 0.
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 9999
+          step: 1
+          mode: box
 music_top_artists:
   name: Find musik »Mest spillet«
   description: Kontoens topkunstnere de sidste cirka fire uger fra PodConnect, gemt i seks timer.

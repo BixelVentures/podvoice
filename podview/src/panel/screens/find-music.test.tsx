@@ -71,8 +71,25 @@ function expectView(find: ReturnType<typeof openFind>, label: 'Lyt nu' | 'Kø') 
   expect(views.getByRole('radio', {name: label, checked: true})).toBeTruthy();
 }
 
-function playLabels(group: HTMLElement) {
-  return within(group).getAllByRole('button', {name: /^Afspil /}).map(tile => tile.getAttribute('aria-label'));
+function tileLabels(group: HTMLElement) {
+  return within(group).getAllByRole('button', {name: /^(?:Afspil|Åbn) /}).map(tile => tile.getAttribute('aria-label'));
+}
+
+function expectThreePlaylists(group: HTMLElement) {
+  const labels = tileLabels(group);
+  expect(labels).toHaveLength(3);
+  for (const label of labels) expect(label).toMatch(/^Åbn .+ · Playliste$/);
+}
+
+async function startCollection(user: ReturnType<typeof userEvent.setup>, find: ReturnType<typeof openFind>,
+  tile: HTMLElement) {
+  const starts = called('play_media').length;
+  await user.click(tile);
+  const play = await find.findByRole('button', {name: 'Afspil alle'});
+  expect(called('play_media')).toHaveLength(starts);
+  expect(play.hasAttribute('disabled')).toBe(false);
+  await user.click(play);
+  expect(called('play_media')).toHaveLength(starts + 1);
 }
 
 describe('Find musik on the HA panel', () => {
@@ -102,7 +119,7 @@ describe('Find musik on the HA panel', () => {
     await user.click(await find.findByRole('button', {name: 'Åbn Rainy Jazz'}));
     expectView(find, 'Lyt nu');
     expect(called('play_media')).toHaveLength(0);
-    await user.click(find.getByRole('button', {name: 'Afspil nu'}));
+    await user.click(find.getByRole('button', {name: 'Afspil alle'}));
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
       ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[0]?.uri, media_content_type: 'playlist'}],
     ]);
@@ -133,7 +150,7 @@ describe('Find musik on the HA panel', () => {
     const songs = [...FAKE_TRACKS].reverse().map(track => `Afspil ${track.title} · ${track.artist}`);
     await find.findByRole('heading', {name: 'Hør igen'});
     expect(find.queryByRole('radiogroup', {name: 'Samling'})).toBeNull();
-    const recent = () => playLabels(find.getByRole('group', {name: 'Hør igen'}));
+    const recent = () => tileLabels(find.getByRole('group', {name: 'Hør igen'}));
     await waitFor(() => { expect(recent()).toEqual(songs.slice(0, 4)); });
     await user.click(find.getByRole('button', {name: 'Vis alle'}));
     expectView(find, 'Lyt nu');
@@ -157,7 +174,7 @@ describe('Find musik on the HA panel', () => {
       expect(heart()).toBeNull();
       await user.click(screen.getByRole('button', {name: 'Tilbage'}));
       const savedMix = within(find.getByRole('group', {name: 'Favoritter'}));
-      expect(savedMix.getByRole('button', {name: 'Afspil Rainy Jazz · Playliste'})).toBeTruthy();
+      expect(savedMix.getByRole('button', {name: 'Åbn Rainy Jazz · Playliste'})).toBeTruthy();
       expect(find.queryByRole('radio', {name: 'Favoritter'})).toBeNull();
       expect(heart()).toBeNull();
       expect(localStorage.getItem(key)).toBe(saved);
@@ -177,7 +194,7 @@ describe('Find musik on the HA panel', () => {
     });
     const season = await find.findByRole('group', {name: 'Op mod jul'});
     expect(find.getByText('Snart jul')).toBeTruthy();
-    expect(playLabels(season)).toEqual(['Afspil Cozy Acoustic · Playliste']);
+    expect(tileLabels(season)).toEqual(['Åbn Cozy Acoustic · Playliste']);
     expect(called('music_picks')).toHaveLength(1);
   });
 
@@ -193,9 +210,9 @@ describe('Find musik on the HA panel', () => {
     const cards = within(moment).getAllByRole('button');
     expect(cards.map(card => card.getAttribute('aria-label'))).toEqual(
       FAKE_PLAYLISTS.map(row => `Åbn ${row.name}`));
-    // The second AI shelf is an ordinary shelf and still starts directly.
+    // Playlists on the second AI shelf open the same details as in the library.
     const artists = find.getByRole('group', {name: 'Fordi I hører Bon Iver'});
-    expect(playLabels(artists)).toEqual(FAKE_PLAYLISTS.slice(3, 5).map(row => `Afspil ${row.name} · Playliste`));
+    expect(tileLabels(artists)).toEqual(FAKE_PLAYLISTS.slice(3, 5).map(row => `Åbn ${row.name} · Playliste`));
     for (const card of within(artists).getAllByRole('button')) {
       expect(within(card).getByText('Playliste')).toBeTruthy();
       expect(description(card)).toBe('AI Fordi I hører meget Bon Iver.');
@@ -298,7 +315,7 @@ describe('Find musik on the HA panel', () => {
       expect(within(group).getByRole('radio', {name, checked: true})).toBeTruthy();
       const shelf = await find.findByRole('group', {name});
       expect(shelf.closest('[data-mood-group]')).toBe(group.closest('[data-mood-group]'));
-      await waitFor(() => { expect(playLabels(shelf)).toHaveLength(3); });
+      await waitFor(() => { expectThreePlaylists(shelf); });
       expect(find.getAllByText(name).filter(node => !node.closest('.sr-only'))).toHaveLength(1);
     };
     await selected(stemning, themes[0]?.title ?? '?');
@@ -324,7 +341,7 @@ describe('Find musik on the HA panel', () => {
     });
     await find.findByRole('radio', {name: 'Musik til madlavningen', checked: true});
     const shelf = await find.findByRole('group', {name: 'Musik til madlavningen'});
-    await waitFor(() => { expect(playLabels(shelf)).toHaveLength(3); });
+    await waitFor(() => { expectThreePlaylists(shelf); });
     expect(find.queryByRole('radiogroup', {name: 'Humør'})).toBeNull();
     expect(called('music_search').map(call => call.data)).toEqual([{theme: 'cooking'}]);
   });
@@ -341,7 +358,7 @@ describe('Find musik on the HA panel', () => {
     expect(reads()).toHaveLength(1);
     fakeFindMusic.rateLimited = false;
     await user.click(retry);
-    await waitFor(() => { expect(playLabels(section)).toHaveLength(3); });
+    await waitFor(() => { expectThreePlaylists(section); });
     expect(reads()).toHaveLength(2);
   });
 
@@ -450,7 +467,7 @@ describe('Find musik on the HA panel', () => {
     const top = await within(results).findByRole('button', {name: 'Afspil Bon Iver · Kunstner'});
     expect(top.closest('section')?.querySelector('h2')?.textContent).toBe('Topresultat');
     expect(within(results).queryAllByRole('button', {name: /Gem som favorit|Fjern fra favoritter/})).toHaveLength(0);
-    expect(playLabels(within(results).getByRole('group', {name: 'Sange'}))).toEqual(
+    expect(tileLabels(within(results).getByRole('group', {name: 'Sange'}))).toEqual(
       FAKE_TRACKS.map(track => `Afspil ${track.title} · ${track.artist}`));
     for (const name of ['Playlister', 'Albums'])
       expect(within(results).getByRole('group', {name})).toBeTruthy();
@@ -465,10 +482,16 @@ describe('Find musik on the HA panel', () => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
     });
     await user.click(top);
-    const album = within(within(results).getByRole('group', {name: 'Albums'})).getAllByRole('button')[0];
-    if (album) await user.click(album);
+    const albums = within(results).getByRole('group', {name: 'Albums'});
+    const album = within(albums).getByRole('button', {name: 'Åbn For Emma, Forever Ago · Album'});
+    await startCollection(user, find, album);
+    await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+    const restored = await find.findByRole('group', {name: 'Søgeresultater'});
+    const restoredField = find.getByRole<HTMLInputElement>('searchbox', {name: 'Søg efter musik'});
+    expect(restoredField.value).toBe('bon iver');
+    expect(searches()).toEqual([{query: 'bon iver', kind: 'all'}]);
     // A podcast is its show, started as a context too (»Podcast« is what it is).
-    const show = within(within(results).getByRole('group', {name: 'Podcasts'}))
+    const show = within(within(restored).getByRole('group', {name: 'Podcasts'}))
       .getByRole('button', {name: 'Afspil Bon Iver Sessions · Podcast'});
     await user.click(show);
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
@@ -481,15 +504,15 @@ describe('Find musik on the HA panel', () => {
     // The × clears the text and the results; the shelves come back.
     await user.click(find.getByRole('button', {name: 'Ryd'}));
     expect(find.getByRole('button', {name: 'Luk'})).toBeTruthy();
-    expect((field as HTMLInputElement).value).toBe('');
+    expect(restoredField.value).toBe('');
     expect(find.queryByRole('group', {name: 'Søgeresultater'})).toBeNull();
     expect(await find.findByRole('group', {name: 'For dig'})).toBeTruthy();
     // Escape does the same.
-    await user.type(field, 'flume{Enter}');
+    await user.type(restoredField, 'flume{Enter}');
     expect(await find.findByRole('group', {name: 'Søgeresultater'})).toBeTruthy();
-    await user.type(field, '{Escape}');
+    await user.type(restoredField, '{Escape}');
     expect(find.queryByRole('group', {name: 'Søgeresultater'})).toBeNull();
-    expect((field as HTMLInputElement).value).toBe('');
+    expect(restoredField.value).toBe('');
   });
 
   it('typing searches by itself from two letters once the typing pauses; an emptied field brings the shelves back',
@@ -602,17 +625,18 @@ describe('Find musik on the HA panel', () => {
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
     });
-    const artist = await find.findByRole('group', {name: 'Fordi I hører Bon Iver'});
-    const [first, second] = within(artist).getAllByRole('button');
-    if (!first || !second) throw new Error('no cards');
+    const shelf = () => find.findByRole('group', {name: 'Fordi I hører Bon Iver'});
+    const first = within(await shelf()).getByRole('button', {name: 'Åbn Bon Iver Radio · Playliste'});
     // Both playlists start with the same fixture track. Keep the first start pending until the next tap
     // instead of racing the fixture's 60 ms response on a busy runner.
     fake.mode = 'silent';
-    await user.click(first);
+    await startCollection(user, find, first);
+    await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+    const second = within(await shelf()).getByRole('button', {name: 'Åbn Indie Folk · Playliste'});
     expect(commands.store.getState().wishes['music:start']?.value).toBe(FAKE_PLAYLISTS[3]?.uri);
     expect(second.hasAttribute('disabled')).toBe(false);
     fake.mode = 'confirm';
-    await user.click(second);
+    await startCollection(user, find, second);
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
       ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[3]?.uri, media_content_type: 'playlist'}],
       ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[4]?.uri, media_content_type: 'playlist'}],
@@ -630,17 +654,18 @@ describe('Find musik on the HA panel', () => {
   it('two playlists with the same first track need a fresh start after the second tap', async () => {
     const user = userEvent.setup();
     const find = mount();
-    const artist = await find.findByRole('group', {name: 'Fordi I hører Bon Iver'});
-    const [first, second] = within(artist).getAllByRole('button');
-    if (!first || !second) throw new Error('no cards');
-    await user.click(first);
+    const shelf = () => find.findByRole('group', {name: 'Fordi I hører Bon Iver'});
+    const first = within(await shelf()).getByRole('button', {name: 'Åbn Bon Iver Radio · Playliste'});
+    await startCollection(user, find, first);
     const room = 'media_player.kokkenalrum';
     await waitFor(() => {
       expect(fake.hass.states[room]?.attributes.media_content_id).toBe(FAKE_TRACKS[0]?.uri);
       expect(commands.store.getState().wishes['music:start']).toBeUndefined();
     });
+    await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+    const second = within(await shelf()).getByRole('button', {name: 'Åbn Indie Folk · Playliste'});
     fake.mode = 'silent';
-    await user.click(second);
+    await startCollection(user, find, second);
     // The original playing state and an older position anchor cannot confirm the second start.
     act(() => {
       fake.patch(room, 'playing', {media_position: 0, media_position_updated_at: new Date(0).toISOString()});
@@ -657,37 +682,36 @@ describe('Find musik on the HA panel', () => {
   // nothing; the page's one scroll jump was taken for a gliding list. A touch right after one jump is a tap.
   it('a tile tapped right after the page scrolled it into view starts it on the room’s speaker', async () => {
     const find = mount();
-    const artist = await find.findByRole('group', {name: 'Fordi I hører Bon Iver'});
-    const [tile] = within(artist).getAllByRole('button');
-    const page = artist.closest<HTMLElement>('[data-pv-scroll]');
-    if (!tile || !page) throw new Error('no tile');
+    const artists = await find.findByRole('group', {name: 'Kunstnere'});
+    const tile = within(artists).getByRole('button', {name: 'Afspil Bon Iver · Kunstner'});
+    const page = artists.closest<HTMLElement>('[data-pv-scroll]');
+    if (!page) throw new Error('no scroll container');
     fireEvent.scroll(page);
     const touch = {pointerId: 41, clientX: 40, clientY: 40, pointerType: 'touch'};
     fireEvent.pointerDown(tile, touch);
     fireEvent.pointerUp(tile, touch);
     fireEvent.click(tile);
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
-      ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[3]?.uri, media_content_type: 'playlist'}],
+      ['media_player.kokkenalrum', {media_content_id: FAKE_TOP_ARTISTS[0]?.uri, media_content_type: 'playlist'}],
     ]);
   });
 
-  it('Fortsæt med at lytte shows what was listened to as contexts, newest first; a tap plays the context', async () => {
+  it('Fortsæt med at lytte shows recent contexts newest first; Afspil alle starts the album', async () => {
     const user = userEvent.setup();
     const find = mount();
     const shelf = await find.findByRole('group', {name: 'Fortsæt med at lytte'});
-    const cards = await within(shelf).findAllByRole('button');
     // The recently played tracks already have their own Hør igen section.
     await waitFor(() => {
       expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual([
-        'Afspil Kind of Blue · Album · i går', 'Afspil Søndagsmorgen · Playliste · i dag',
+        'Åbn Kind of Blue · Album · i går', 'Åbn Søndagsmorgen · Playliste · i dag',
         'Afspil Radiofortællinger · Podcast']);
     });
     expect(called('music_recent')).toHaveLength(1);
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
     });
-    const [album] = cards;
-    if (album) await user.click(album);
+    const album = within(shelf).getByRole('button', {name: 'Åbn Kind of Blue · Album · i går'});
+    await startCollection(user, find, album);
     const [kindOfBlue] = fakeRecentContexts();
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
       ['media_player.kokkenalrum', {media_content_id: kindOfBlue?.uri, media_content_type: 'playlist'}]]);
@@ -729,22 +753,25 @@ describe('Find musik on the HA panel', () => {
     expect(find.queryByText('Forslagene kunne ikke hentes.')).toBeNull();
   });
 
-  it('»Jeres playlister« shows the account’s own playlists, read once and kept; a tap plays the playlist', async () => {
+  it('»Jeres playlister« reads playlists once and starts the chosen one from details', async () => {
     const user = userEvent.setup();
     const find = mount();
     const shelf = await find.findByRole('group', {name: 'Jeres playlister'});
     expect(find.queryByText('Ejet eller fulgt på Spotify')).toBeNull();
     await waitFor(() => {
       expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual(
-        FAKE_OWN_PLAYLISTS.map(row => `Afspil ${row.name} · Playliste`));
+        FAKE_OWN_PLAYLISTS.map(row => `Åbn ${row.name} · Playliste`));
     });
     act(() => {
       useNav.getState().back();
       useNav.getState().push('find');
     });
     expect(called('music_playlists')).toHaveLength(1);
-    await user.click(within(shelf).getByRole('button', {name: /^Afspil Fredagsbar/}));
-    expect(called('play_media').at(-1)?.data).toMatchObject({media_content_id: FAKE_OWN_PLAYLISTS[0]?.uri});
+    const library = await find.findByRole('group', {name: 'Jeres playlister'});
+    await startCollection(user, find, within(library).getByRole('button', {name: 'Åbn Fredagsbar · Playliste'}));
+    expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
+      ['media_player.kokkenalrum', {media_content_id: FAKE_OWN_PLAYLISTS[0]?.uri, media_content_type: 'playlist'}],
+    ]);
   });
 
   it('an account without playlists has no »Jeres playlister« shelf', async () => {
@@ -818,20 +845,29 @@ describe('Find musik on the HA panel', () => {
     expect(find.queryByRole('button', {name: 'Andre forslag'})).toBeNull();
   });
 
-  it('opens with three playlists and three artists before the mixes, and one tap starts each on the room', async () => {
+  it('starts each of six shortcuts on the room, playlists from details and artists directly', async () => {
     const user = userEvent.setup();
     const find = mount();
     const grid = await find.findByRole('region', {name: 'Genveje'});
     const rows = [...FAKE_OWN_PLAYLISTS.slice(0, 3), ...FAKE_TOP_ARTISTS.slice(0, 3)];
     await waitFor(() => {
-      expect(playLabels(grid)).toEqual(rows.map((item, index) =>
-        `Afspil ${item.name} · ${index < 3 ? 'Playliste' : 'Kunstner'}`));
+      expect(tileLabels(grid)).toEqual(rows.map((item, index) =>
+        index < 3 ? `Åbn ${item.name} · Playliste` : `Afspil ${item.name} · Kunstner`));
     });
     const mixes = find.getByRole('group', {name: dayPartTitle(Date.now())});
     expect(grid.compareDocumentPosition(mixes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(find.queryByRole('radio', {name: 'Mest spillet'})).toBeNull();
     expect(called('play_media')).toHaveLength(0);
-    for (const tile of within(grid).getAllByRole('button')) await user.click(tile);
+    for (const [index, item] of rows.entries()) {
+      const current = within(await find.findByRole('region', {name: 'Genveje'}));
+      if (index < 3) {
+        const tile = current.getByRole('button', {name: `Åbn ${item.name} · Playliste`});
+        await startCollection(user, find, tile);
+        await user.click(screen.getByRole('button', {name: 'Tilbage'}));
+      } else {
+        await user.click(current.getByRole('button', {name: `Afspil ${item.name} · Kunstner`}));
+      }
+    }
     expect(called('play_media').map(call => [call.entityId, call.data])).toEqual(rows.map(item =>
       ['media_player.kokkenalrum', {media_content_id: item.uri, media_content_type: 'playlist'}]));
     expect(called('music_playlists')).toHaveLength(1);
@@ -847,7 +883,7 @@ describe('Find musik on the HA panel', () => {
     });
     const grid = await find.findByRole('region', {name: 'Genveje'});
     await waitFor(() => {
-      expect(playLabels(grid)).toEqual(['Afspil Fredagsbar · Playliste',
+      expect(tileLabels(grid)).toEqual(['Åbn Fredagsbar · Playliste',
         ...FAKE_TOP_ARTISTS.map(row => `Afspil ${row.name} · Kunstner`)]);
     });
   });
@@ -861,7 +897,7 @@ describe('Find musik on the HA panel', () => {
       });
     });
     const grid = await find.findByRole('region', {name: 'Genveje'});
-    expect(playLabels(grid)).toEqual(FAKE_TOP_ARTISTS.map(row => `Afspil ${row.name} · Kunstner`));
+    expect(tileLabels(grid)).toEqual(FAKE_TOP_ARTISTS.map(row => `Afspil ${row.name} · Kunstner`));
     await user.click(within(grid).getByRole('button', {name: 'Afspil Phoebe Bridgers · Kunstner'}));
     expect(await find.findByText(/Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
     expect(called('play_media')).toHaveLength(1);
@@ -875,9 +911,9 @@ describe('Find musik on the HA panel', () => {
       hass.handle('podvoice.music_top_artists', () => ({response: {ok: true, items: []}}));
     });
     const grid = await find.findByRole('region', {name: 'Genveje'});
-    expect(playLabels(grid)).toEqual(items.slice(0, 6).map(row => `Afspil ${row.name} · Playliste`));
+    expect(tileLabels(grid)).toEqual(items.slice(0, 6).map(row => `Åbn ${row.name} · Playliste`));
     const library = find.getByRole('group', {name: 'Jeres playlister'});
-    expect(playLabels(library)).toHaveLength(items.length);
+    expect(tileLabels(library)).toHaveLength(items.length);
   });
 
   it('keeps discovery usable without shortcuts and never invents them from AI or history', async () => {

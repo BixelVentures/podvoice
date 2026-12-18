@@ -296,7 +296,7 @@ describe('Musik on the HA panel', () => {
       expect(within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button', {name: /Afspil Holocene/}))
         .toHaveLength(1);
       expect(within(find.getByRole('group', {name: 'Fortsæt med at lytte'}))
-        .getAllByRole('button', {name: /Afspil Kind of Blue/})).toHaveLength(1);
+        .getAllByRole('button', {name: /^Åbn Kind of Blue · Album/})).toHaveLength(1);
     });
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     act(() => {

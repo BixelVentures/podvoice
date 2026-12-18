@@ -153,6 +153,10 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.contexts ? fakeRecentContexts() : []}));
   fake.handle('podvoice.music_top_artists', () => answer({ok: true, items: FAKE_TOP_ARTISTS}));
+  fake.handle('podvoice.music_collection', data => answer({
+    ok: true, uri: data.uri, offset: data.offset, total: FAKE_TRACKS.length, next_offset: null,
+    items: FAKE_TRACKS.map(row => ({kind: 'track', uri: row.uri, name: row.title, byline: row.artist, artwork: null})),
+  }));
   fake.handle('podvoice.music_playlists', () => answer({ok: true,
     ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}),
     items: fakeFindMusic.playlists ? FAKE_OWN_PLAYLISTS : []}));
