@@ -751,3 +751,28 @@ async def test_a_duplicate_row_names_the_existing_link(site, store):
     row = history(store)[0]
     assert row["status"] == "duplicate" and row["existing"] == saved["source"]["url"]
     assert "reason" not in row
+
+
+async def test_disconnect_between_durable_receipt_and_import_start(site, store, monkeypatch):
+    site.pages["/received"] = jsonld("Modtaget")
+    written, release = asyncio.Event(), asyncio.Event()
+    real_thread = asyncio.to_thread
+
+    async def hold_receipt(fn, *args, **kwargs):
+        result = await real_thread(fn, *args, **kwargs)
+        if fn == store.submit:
+            written.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(asyncio, "to_thread", hold_receipt)
+    request = asyncio.create_task(share(store, {"url": site.base + "/received"}))
+    await asyncio.wait_for(written.wait(), timeout=3)
+    assert history(store)[0]["status"] == "received"
+    request.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    await settled()
+    assert history(store)[0]["status"] == "saved"
+    assert site.hits["/received"] == 1

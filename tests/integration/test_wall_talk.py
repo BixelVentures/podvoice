@@ -280,6 +280,13 @@ async def test_the_wall_long_press_holds_a_live_conversation_over_webrtc(browser
             browser.send("wake", command_id="wall-1")
             await until(lambda: browser.result("wall-1") is not None)
         assert browser.result("wall-1")["status"] == "accepted"
+        options = browser.sdk.client.live.create.call_args.kwargs
+        assert options["session"]["model"] == "gpt-live-1.2"
+        assert options["session"]["delegation"]["responses"]["model"] == "gpt-6-sol"
+        assert "requested_model': 'gpt-live-1.2'" in caplog.text
+        assert options["session"]["audio"]["output"]["voice"] == "marin"
+        assert options["transport"]["type"] == "webrtc"
+        assert session.brain.usage_snapshot()["model"] == "gpt-live-1.2"
         kinds = [event["type"] for event in browser.outgoing]
         # The live transport handshake ran: the engine asked for the wall's offer and answered it.
         assert "live_offer_request" in kinds and "live_answer" in kinds
@@ -523,6 +530,7 @@ async def test_wall_can_only_ground_a_fresh_wake_in_an_existing_same_room_card(b
         await until(lambda: browser.result("wall-1") is not None)
         assert browser.result("wall-1")["status"] == "accepted"
         config = browser.sdk.client.live.create.await_args.kwargs["session"]
+        assert config["model"] == "gpt-live-1.2"
         assert len(config["input"]) == 1
         assert config["input"][0]["role"] == "assistant"
         text = config["input"][0]["content"][0]["text"]
@@ -687,5 +695,108 @@ async def test_wall_stop_does_not_confirm_release_after_missing_peer_ack(browser
         link.live_socket_closed()
         await until(lambda: browser.result("close-1") is not None)
         assert browser.result("close-1")["status"] == "rejected"
+    finally:
+        await finish(browser, task)
+
+
+async def test_wall_preparation_only_accepts_local_ha_and_never_opens_talk():
+    prepare = AsyncMock(return_value={"token": "t" * 43, "ttl_s": 120})
+    talk = AsyncMock()
+    app = create_app(StatusHub(), dict(ROOMS), make_talk=talk, prepare_talk=prepare)
+    async with TestClient(TestServer(app)) as client:
+        route = "/api/talk/prepare"
+        body = {"room": "kokken", "owner": "a" * 64, "sdp": "v=0\r\noffer"}
+        headers = {"X-PodVoice-Reader": "live-prepare"}
+        assert (await client.post(route, json=body)).status == 403
+        assert (
+            await client.post(
+                route, json=body, headers=dict(headers, **{"X-Remote-User-Id": "user"})
+            )
+        ).status == 403
+        assert (
+            await client.post(route, json={**body, "room": "missing"}, headers=headers)
+        ).status == 400
+        prepare.assert_not_awaited()
+        result = await client.post(route, json=body, headers=headers)
+        assert result.status == 200 and "no-store" in result.headers["Cache-Control"]
+        assert (await result.json()) == prepare.return_value
+        prepare.assert_awaited_once_with(**body)
+        talk.assert_not_called()
+
+
+@pytest.mark.virtual_time
+@pytest.mark.parametrize("scenario", ["hit", "wrong-owner", "bad-replay"])
+async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
+    browser, monkeypatch, scenario
+):
+    import time
+
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.__main__ import _wall_preparation
+    from gatekeeper.live_instant import LiveTickets
+    from gatekeeper.talk import run_talk
+
+    tickets = LiveTickets()
+    offer, answer = "v=0\r\noffer", "v=0\r\nanswer"
+    monkeypatch.setattr(tickets, "_create", AsyncMock(return_value=(answer, time.time() + 900)))
+    attention = FakeAttention()
+    config = _wall_preparation(SimpleNamespace(), FakeTools(), "kokken")
+    ticket = await tickets.prepare("kokken", "a" * 64, "test", config, offer)
+    assert not attention.engage_calls
+    browser.sdk.client.live.create.assert_not_awaited()
+    browser.offer_enabled = False
+    session, link = _wall_talk(browser, attention=attention)
+    session.live_brain.instant_wall = (tickets, "kokken")
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="instant", navigation=True)
+        await until(lambda: any(x["type"] == "live_offer_request" for x in browser.outgoing))
+        attempt = next(
+            x["attempt_id"] for x in browser.outgoing if x["type"] == "live_offer_request"
+        )
+        browser.send(
+            "live_offer",
+            attempt_id=attempt,
+            microphone=True,
+            sdp=offer,
+            instant_token=ticket["token"],
+            instant_owner=("b" if scenario == "wrong-owner" else "a") * 64,
+        )
+        if scenario != "wrong-owner":
+            await until(
+                lambda: (
+                    any(x["type"] == "live_instant" for x in browser.outgoing)
+                    or browser.result("instant")
+                )
+            )
+            assert any(x["type"] == "live_instant" and x["sdp"] == answer for x in browser.outgoing)
+            assert not link._streaming
+            await browser.sdk.incoming.put(
+                {
+                    "type": "session.started",
+                    "session": {"id": "session_live"},
+                    "event_id": "other" if scenario == "bad-replay" else "evt",
+                }
+            )
+            browser.send(
+                "live_instant_started",
+                attempt_id=attempt,
+                provider_session_id="session_live",
+                event_id="evt",
+            )
+        await until(lambda: browser.result("instant") is not None)
+        assert browser.sdk.client.live.create.await_count == int(scenario == "wrong-owner")
+        if scenario == "bad-replay":
+            assert not link._streaming
+            assert not any(e["type"] == "live_ready" for e in browser.outgoing)
+            browser.sdk.session.update.assert_not_awaited()
+            browser.sdk.session.close.assert_not_awaited()
+        else:
+            assert browser.result("instant")["status"] == "accepted"
+            assert link._streaming and session._active
+            assert "podview_navigate" in session.brain._validators
+            assert sum(x["type"] == "live_ready" for x in browser.outgoing) == 1
     finally:
         await finish(browser, task)

@@ -350,6 +350,7 @@ HUB: web.AppKey[StatusHub] = web.AppKey("hub", StatusHub)
 SESSIONS: web.AppKey[dict] = web.AppKey("sessions", dict)
 CONSOLE: web.AppKey = web.AppKey("console")
 TALK: web.AppKey = web.AppKey("talk")
+PREPARE_TALK: web.AppKey = web.AppKey("prepare_talk")
 MODELS: web.AppKey = web.AppKey("models")
 SETTINGS_GET: web.AppKey = web.AppKey("settings_get")
 SETTINGS_SET: web.AppKey = web.AppKey("settings_set")
@@ -391,6 +392,7 @@ def create_app(
     podview_room_player_store: Path | None = None,
     podview_recipe_upload_token: str = "",
     podview_recipe_catalog_path: Path | None = None,
+    prepare_talk=None,
 ) -> web.Application:
     """Build the aiohttp app.
 
@@ -418,6 +420,7 @@ def create_app(
     app[SESSIONS] = sessions
     app[CONSOLE] = make_console
     app[TALK] = make_talk
+    app[PREPARE_TALK] = prepare_talk
     app[MODELS] = models_provider
     app[SETTINGS_GET] = settings_get
     app[SETTINGS_SET] = settings_set
@@ -471,6 +474,7 @@ def create_app(
             web.post("/api/control", _control),
             web.get("/api/console", _console_ws),
             web.get("/api/talk", _talk_ws),
+            web.post("/api/talk/prepare", _prepare_wall),
             web.get("/api/models", _models),
             web.get("/api/settings", _settings_get),
             web.post("/api/settings", _settings_set),
@@ -1164,6 +1168,38 @@ async def _models(request: web.Request) -> web.Response:
     if provider is None:
         return web.json_response({"default": "", "source": "none", "models": []})
     return web.json_response(provider())
+
+
+async def _prepare_wall(request: web.Request) -> web.Response:
+    """Only HA Core may prepare an offer. No talk socket, wake, history, or attention lease."""
+    from .podview import _loopback
+
+    if (
+        not _loopback(request.remote)
+        or "X-Remote-User-Id" in request.headers
+        or request.headers.get("X-PodVoice-Reader") != "live-prepare"
+    ):
+        raise web.HTTPForbidden()
+    prepare = request.app[PREPARE_TALK]
+    if prepare is None:
+        raise web.HTTPServiceUnavailable()
+    try:
+        body = await request.json()
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"owner", "room", "sdp"}
+            or not all(isinstance(value, str) for value in body.values())
+            or body["room"] not in request.app[SESSIONS]
+        ):
+            raise web.HTTPBadRequest()
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    try:
+        result = await prepare(**body)
+    except Exception as exc:
+        _LOG.info("wall instant prepare unavailable (%s)", type(exc).__name__)
+        raise web.HTTPServiceUnavailable() from None
+    return web.json_response(result, headers={"Cache-Control": "private, no-store"})
 
 
 async def _talk_ws(request: web.Request) -> web.WebSocketResponse:

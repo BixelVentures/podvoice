@@ -188,8 +188,12 @@ class Health:
     """The wall panel's heartbeat as panel_ws.PanelHealth keeps it: a shown wall beats every minute."""
 
     def __init__(self, age_s: float | None = 5, uptime_s: int | None = 600) -> None:
+        self.dim = None
         self.age_s = age_s
         self.uptime_s = uptime_s
+
+    def report_dim(self, state):
+        self.dim = state
 
     @property
     def last_heartbeat(self):
@@ -829,3 +833,29 @@ async def test_unanswered_web_dim_needs_a_new_night_and_newer_device_evidence(mo
     assert _client(screen, device=None, rest=False)
     await screen.async_reconcile()
     assert _levels(hass) == [10, 10, 61]
+
+
+async def test_web_one_percent_diagnostics_follow_the_sensor_and_never_resend():
+    hass, _clock, _store, screen = await _web_screen()
+    health = hass.data["podvoice_panel_health"]
+    hass.states.values[IPAD_LEVEL] = "60"
+    hass.services.follows = False
+    await screen.async_update({"night_brightness": 1})
+    assert not _client(screen, device=None)
+    assert health.dim == "no_request"
+    assert not _client(screen, visible=8)
+    assert health.dim == "settling"
+    for _ in range(2):
+        assert _client(screen)
+        await screen.async_reconcile()
+        assert health.dim == "dim_requested"
+    assert _levels(hass) == [0.01]
+    hass.states.values[IPAD_LEVEL] = "1"
+    hass.states.reported_at = datetime.now(UTC)
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert health.dim == "at_target"
+    assert _client(screen, device=None, rest=False)
+    await screen.async_reconcile()
+    assert health.dim == "restore_requested"
+    assert _levels(hass) == [0.01, 60]

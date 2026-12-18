@@ -40,6 +40,25 @@ def test_live_seconds_are_cumulative_final_and_restart_deduplicated(tmp_path):
     assert "transcription_seconds" not in day
 
 
+def test_live_12_and_live_1_bill_only_reported_audio_seconds(tmp_path):
+    path = tmp_path / "usage.json"
+    meter = UsageMeter(path=path)
+    meter.add_live_seconds(60, session_id="historic", generation=1, model="gpt-live-1", final=True)
+    chad = {"session_id": "panel", "generation": 1, "model": "gpt-live-1.2"}
+    assert meter.add_live_seconds(15, **chad) == pytest.approx(0.0125)
+    assert meter.add_live_seconds(90, **chad, final=True) == pytest.approx(0.0625)
+    restored = UsageMeter(path=path)
+    assert restored.add_live_seconds(90, **chad, final=True) == 0
+    assert restored.today_usd() == pytest.approx(0.125)
+    assert restored.live_cost_status()["cost_complete"]
+    assert restored.live_cost_status()["live_voice_seconds"] == 150
+
+    unknown = {"session_id": "future", "generation": 1, "model": "gpt-live-1.20"}
+    assert restored.add_live_seconds(60, **unknown, final=True) is None
+    assert restored.live_cost_status()["unpriced_live_records"] == 1
+    assert not restored.live_cost_status()["cost_complete"]
+
+
 def test_backend_exact_units_cache_write_rates_and_response_dedup(tmp_path):
     path = tmp_path / "usage.json"
     meter = UsageMeter(path=path)

@@ -1,5 +1,5 @@
 // The open conversation replaces the large player. Its music controls stay separate from the one voice action.
-import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {button, pressable, TapButton, TapToggle} from './Button';
@@ -12,6 +12,25 @@ import {cx} from './tv';
 export interface WallMicrophone {
   muted: boolean;
   toggle: () => void;
+}
+
+// Keep outgoing words out of the live region. A closed mic must never still invite speech.
+function Caption({open, children, className}: {open: boolean; children: ReactNode; className: string}) {
+  const present = useIsPresent();
+  return <motion.span aria-hidden={present ? undefined : true}
+    className={className} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+    transition={TRANSITION.reduced}>
+    {present || !open ? children : null}
+  </motion.span>;
+}
+
+function MicControl({mic}: {mic: WallMicrophone}) {
+  const present = useIsPresent();
+  return <motion.div inert={!present} aria-hidden={present ? undefined : true}
+    className={present ? 'pointer-events-auto' : 'pointer-events-none'}
+    initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}} transition={TRANSITION.reduced}>
+    <MicKey mic={mic} />
+  </motion.div>;
 }
 
 function MicKey({mic}: {mic: WallMicrophone}) {
@@ -120,30 +139,27 @@ export function VoicePanel({
         onPress={dismiss ?? onPress}
         className={cx(pressable, 'relative flex min-h-0 w-full basis-auto flex-col items-center justify-center',
           'rounded-pv-s text-center data-[pressed]:scale-100 motion-reduce:transition-none')}>
-        {/* Keep the same headroom, face and caption slots even on short screens.
-            Only the current status is announced. Never leave “Tal nu” fading over a closed mic. */}
-        <span aria-hidden="true" className={idle ? 'h-14 shrink-0' : 'hidden'} />
-        <span role="status" aria-atomic="true"
-          className={cx('flex w-full shrink-0 justify-center text-balance wrap-anywhere',
-            idle ? 'order-2 h-[72px] items-center text-pv-label font-medium text-pv-ink-2'
-              : 'h-14 items-center text-pv-title font-bold tracking-tight',
-            open && 'text-pv-voice-ink', open && phase === 'listening' && 'text-pv-value',
-            failed && 'px-pv-s1 text-pv-label text-pv-danger')}>
-          <motion.span key={status} initial={{opacity: .6}} animate={{opacity: 1}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
-            className="flex items-center justify-center gap-pv-s1">
-            {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
-            {status}
-          </motion.span>
+        {/* One fixed baseline from idle through stop. Each caption keeps its own metrics during the fade. */}
+        <span role="status" aria-atomic="true" className="relative flex h-14 w-full shrink-0 items-center justify-center">
+          <AnimatePresence initial={false}>
+            <Caption key={status} open={open} className={cx(
+              'absolute inset-0 flex items-center justify-center gap-pv-s1 text-balance wrap-anywhere',
+              idle ? 'text-pv-label font-medium text-pv-ink-2' : 'text-pv-title font-bold tracking-tight',
+              open && 'text-pv-voice-ink', open && phase === 'listening' && 'text-pv-value',
+              failed && 'px-pv-s1 text-pv-label text-pv-danger')}>
+              {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
+              {status}
+            </Caption>
+          </AnimatePresence>
         </span>
         <span className="relative min-h-0 w-full max-w-[322px] flex-1 basis-[322px] grow-0">
           <Chad phase={muted && listening ? 'ready' : phase} size={322} level={faceLevel ?? 0}
             className="absolute inset-0 m-auto max-h-full max-w-full object-contain" />
         </span>
-        {live ? (
-          <motion.span initial={{opacity: 0}} animate={{opacity: 1}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
-            className="flex h-[72px] w-full shrink-0 flex-col items-center gap-pv-s2">
+        <span className="relative flex h-[72px] w-full shrink-0 flex-col items-center">
+          <motion.span aria-hidden={!live} initial={false} animate={{opacity: live ? 1 : 0}}
+            transition={TRANSITION.reduced}
+            className="pointer-events-none absolute inset-0 flex flex-col items-center gap-pv-s2">
             <span className={cx('grid h-8 place-items-center', open && 'text-pv-voice-ink')}>
               {muted ? <span className="text-pv-body font-medium text-pv-ink-2">
                 {listening ? 'Chad kan ikke høre dig' : 'Mikrofon slukket'}
@@ -151,22 +167,20 @@ export function VoicePanel({
             </span>
             <span className="text-pv-body font-medium text-pv-ink-2">Tryk på Chad for at stoppe</span>
           </motion.span>
-        ) : failed ? (
-          <span className="flex h-[72px] shrink-0 flex-col items-center gap-pv-s2">
-            {hint ? <span className="px-pv-s2 text-balance text-pv-body font-medium text-pv-ink-2">{hint}</span> : null}
-            <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px] shrink-0'})}>
-              {dismiss ? 'Luk' : 'Prøv igen'}
+          {failed ? (
+            <span className="flex h-[72px] shrink-0 flex-col items-center gap-pv-s2">
+              {hint ? <span className="px-pv-s2 text-balance text-pv-body font-medium text-pv-ink-2">{hint}</span> : null}
+              <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px] shrink-0'})}>
+                {dismiss ? 'Luk' : 'Prøv igen'}
+              </span>
             </span>
-          </span>
-        ) : null}
+          ) : null}
+        </span>
       </TapButton>
       <div className="pointer-events-none relative my-pv-s2 flex flex-[1_0_44px] items-center justify-center">
-        {live && microphone ? (
-          <motion.div className="pointer-events-auto" initial={{opacity: 0}} animate={{opacity: 1}}
-            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
-            <MicKey mic={microphone} />
-          </motion.div>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {live && microphone ? <MicControl key="mic" mic={microphone} /> : null}
+        </AnimatePresence>
       </div>
       <div className="relative flex h-[72px] w-full shrink-0 items-center">{children}</div>
     </section>

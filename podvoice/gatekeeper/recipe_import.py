@@ -805,7 +805,16 @@ async def import_link(store, url, *, reply_within: float | None = None):
         raise
     recipe_id = _recipe_id(url)
     try:
-        receipt = await asyncio.to_thread(store.submit, url)
+        # Losing the HTTP caller cannot stop the filesystem worker. Finish the handoff
+        # to the import owner even if the request disappears during the durable write.
+        submission = asyncio.create_task(asyncio.to_thread(store.submit, url))
+        try:
+            receipt = await asyncio.shield(submission)
+        except asyncio.CancelledError:
+            receipt = await submission
+            if receipt["status"] not in {"duplicate", "saved", "rejected"}:
+                _start_import(store, url, recipe_id)
+            raise
         recipe_event("submit", receipt["status"], recipe_id=recipe_id)
         if receipt["status"] == "duplicate":
             recipe_event("duplicate", "duplicate", recipe_id=recipe_id)
@@ -813,13 +822,7 @@ async def import_link(store, url, *, reply_within: float | None = None):
         if receipt["status"] in {"saved", "rejected"}:
             recipe_event("duplicate", receipt["status"], recipe_id=recipe_id)
             return await asyncio.to_thread(store.phone_receipt, receipt["id"])
-        # Check and register with no await in between: a second share of the same link
-        # waits for the same import instead of starting another.
-        task = _RUNNING.get(recipe_id)
-        if task is None:
-            task = asyncio.create_task(_claim_and_import(store, url, recipe_id))
-            _RUNNING[recipe_id] = task
-            task.add_done_callback(_forget(recipe_id))
+        task = _start_import(store, url, recipe_id)
         if reply_within is None:
             return await asyncio.shield(task)
         done, _ = await asyncio.wait({task}, timeout=reply_within)
@@ -830,6 +833,17 @@ async def import_link(store, url, *, reply_within: float | None = None):
     except OSError:
         recipe_event("storage", "failed", recipe_id=recipe_id, reason="unavailable")
         raise
+
+
+def _start_import(store, url: str, recipe_id: str) -> asyncio.Task:
+    # Check and register with no await in between: a second share of the same link
+    # waits for the same import instead of starting another.
+    task = _RUNNING.get(recipe_id)
+    if task is None:
+        task = asyncio.create_task(_claim_and_import(store, url, recipe_id))
+        _RUNNING[recipe_id] = task
+        task.add_done_callback(_forget(recipe_id))
+    return task
 
 
 def _forget(recipe_id: str):

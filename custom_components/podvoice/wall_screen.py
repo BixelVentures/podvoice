@@ -376,6 +376,12 @@ class WallScreen:
             now -= timedelta(days=1)
         return now.date().isoformat()
 
+    def _report_dim(self, state: str) -> None:
+        # Report only the decision, never the identity, prior brightness or command payload.
+        health = self.hass.data.get(HEALTH_KEY)
+        if health is not None:
+            health.report_dim(state)
+
     @callback
     def web_dim_activity(
         self,
@@ -403,17 +409,30 @@ class WallScreen:
                 or (device_id and last.get("device_id") != device_id)
             )
         ):
+            if client_id:
+                self._report_dim("different_owner")
             return False
         release = not device_id or not rest or not self.night()
         if release:
             if not client_id or not last or last.get("client") != client_id:
+                if client_id:
+                    self._report_dim(
+                        "not_in_ro"
+                        if not rest
+                        else "outside_hours"
+                        if not self.night()
+                        else "no_request"
+                    )
                 return False
             device_id = last["device_id"]
         elif min(uptime_s, visible_s) < SETTLED_S:
+            if client_id:
+                self._report_dim("settling")
             return False
         device = self._web_device(user_id, WEB_READING_AGE if client_id else LIVE)
         if not device or device["device_id"] != device_id:
             if client_id:
+                self._report_dim("sensor_unavailable")
                 record_device_fault(self.hass, "dim_unavailable")
             return False
         self._web_request = _WebRequest(user_id, device_id, client_id, dt_util.utcnow(), release)
@@ -467,6 +486,7 @@ class WallScreen:
             if expired:
                 # A new night is a distinct request, and still needs newer device evidence.
                 if reading.last_reported <= sent:
+                    self._report_dim("awaiting_reading")
                     return
                 self._web_attempt = last = None
         if last and last.get("device_id") == request.device:
@@ -478,7 +498,10 @@ class WallScreen:
                 # change to the same level is not confirmation of our command.
                 if value != last["level"] or not sent < reading.last_reported < sent + LIVE:
                     if now - sent >= LIVE:
+                        self._report_dim(fault)
                         record_device_fault(self.hass, fault)
+                    else:
+                        self._report_dim("restore_requested" if restoring else "dim_requested")
                     return
                 last["confirmed"] = True
                 last["changed"] = getattr(
@@ -486,6 +509,7 @@ class WallScreen:
                 ).isoformat()
                 record_device_fault(self.hass, fault, active=False)
             if restoring:
+                self._report_dim("restored")
                 self._web_attempt = None
                 if request.release:
                     return
@@ -500,6 +524,7 @@ class WallScreen:
                 ):
                     last["overridden"] = True
                 if last.get("overridden"):
+                    self._report_dim("manual_override")
                     if request.release:
                         self._web_attempt = None
                     return
@@ -510,6 +535,13 @@ class WallScreen:
             return
         target = prior if request.release else min(prior, self.night_brightness)
         if target == value:
+            self._report_dim(
+                "restored"
+                if request.release
+                else "at_target"
+                if value == self.night_brightness
+                else "already_darker"
+            )
             return
         self._web_attempt = {
             "device_id": request.device,
@@ -521,7 +553,9 @@ class WallScreen:
             "prior": prior,
             "restoring": request.release,
         }
+        self._report_dim("restore_requested" if request.release else "dim_requested")
         if not await self._send(target, device):
+            self._report_dim("send_failed")
             record_device_fault(
                 self.hass, "dim_restore_failed" if request.release else "dim_unconfirmed"
             )

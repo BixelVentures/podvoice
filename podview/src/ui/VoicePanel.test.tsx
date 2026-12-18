@@ -5,6 +5,13 @@ import {Button} from './Button';
 import type {ChadPhase} from './Chad';
 import {VoicePanel} from './VoicePanel';
 
+// The outgoing caption can still be fading. Exactly one phrase must be announced.
+function announced(status = screen.getByRole('status')) {
+  const current = status.querySelectorAll(':scope > span:not([aria-hidden="true"])');
+  expect(current.length).toBe(1);
+  return current[0]?.textContent;
+}
+
 it('keeps a single accessible Chad target including the text and stop key, separate from music', async () => {
   const voice = vi.fn(), music = vi.fn();
   const panel = (phase: ChadPhase) =>
@@ -61,20 +68,20 @@ it('waits for the gate, then gives a visual and verbal cue. A follow-up stays op
     <VoicePanel phase={phase} level={.7} outputLevel={.2} onPress={vi.fn()}>{null}</VoicePanel>;
   const view = render(panel('starting'));
   const status = screen.getByRole('status');
-  expect(status.textContent).toBe('Starter …');
+  expect(announced(status)).toBe('Starter …');
   expect(view.queryByText('Vent et øjeblik')).toBeNull();
   expect(view.container.querySelector('[data-mic-level]')).toBeNull();
   const face = view.container.querySelector('canvas');
   view.rerender(panel('listening'));
-  expect(status.textContent).toBe('Tal nu');
+  expect(announced(status)).toBe('Tal nu');
   expect(status.querySelector('svg')).toBeTruthy();
   expect(view.container.querySelector('[data-mic-level]')).toBeTruthy();
   view.rerender(panel('followup'));
-  expect(status.textContent).toBe('Jeg lytter igen');
+  expect(announced(status)).toBe('Jeg lytter igen');
   expect(view.container.querySelector('[data-chad-phase="followup"]')).toBeTruthy();
   view.rerender(panel('ready'));
   expect(view.container.querySelector('canvas')).toBe(face);
-  expect(status.textContent).toBe('Tryk for at tale');
+  expect(announced(status)).toBe('Tryk for at tale');
   expect(view.container.querySelector('[data-mic-level]')).toBeNull();
 });
 
@@ -89,17 +96,34 @@ it('keeps mic mute separate from stop and hides listening prompts and levels unt
   expect(stop).not.toHaveBeenCalled();
   for (const phase of ['listening', 'interrupted', 'followup'] as const) {
     view.rerender(panel(phase, true));
-    expect(screen.getByRole('status').textContent).toBe('Mikrofon slukket');
+    expect(announced()).toBe('Mikrofon slukket');
     expect(view.container.querySelector('[data-mic-level]')).toBeNull();
     expect(key.getAttribute('aria-pressed')).toBe('true');
   }
   view.rerender(panel('speaking', true));
-  expect(screen.getByRole('status').textContent).toBe('Jeg svarer');
+  expect(announced()).toBe('Jeg svarer');
   await userEvent.click(screen.getByRole('button', {name: 'Slå mikrofon til'}));
   expect(toggle).toHaveBeenCalledTimes(2);
   expect(stop).not.toHaveBeenCalled();
   view.rerender(panel('listening', false));
-  expect(screen.getByRole('status').textContent).toBe('Tal nu');
+  expect(announced()).toBe('Tal nu');
   view.rerender(panel('ready', false));
-  expect(key.isConnected).toBe(false);
+  expect(screen.queryByRole('button', {name: /Slå mikrofon/})).toBeNull();
+  expect(!key.isConnected || !!key.closest('[inert]')).toBe(true);
+});
+
+it('keeps one fixed status above the face across a quick cancellation and restart', () => {
+  const renderPhase = (phase: ChadPhase) =>
+    <VoicePanel phase={phase} level={null} onPress={vi.fn()}>{null}</VoicePanel>;
+  const view = render(renderPhase('ready'));
+  const status = screen.getByRole('status');
+  const face = view.container.querySelector('canvas');
+  for (const phase of ['starting', 'ready', 'starting', 'listening', 'ready'] as const) {
+    view.rerender(renderPhase(phase));
+    expect(screen.getByRole('status') === status).toBe(true);
+    expect(status.classList.contains('h-14')).toBe(true);
+    expect(status.nextElementSibling?.querySelector('canvas') === face).toBe(true);
+    expect(announced(status)).toBe(phase === 'ready' ? 'Tryk for at tale' : phase === 'starting' ? 'Starter …' : 'Tal nu');
+    if (phase === 'ready') expect(view.queryByText('Tal nu')).toBeNull();
+  }
 });
