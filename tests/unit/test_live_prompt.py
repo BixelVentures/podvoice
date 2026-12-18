@@ -161,11 +161,7 @@ def test_startup_primary_carries_official_delegation_token_in_all_branches():
             assert "medmindre brugeren beder om en visuel forklaring" in negative
             assert "som den oprindelige opgave én gang til backend" in positive
             assert "Giv ikke\nførst et separat direkte svar" in positive
-            assert "korte faktasvar og enkel matematik" in positive
-            assert "uden at brugeren behøver bede om et kort" in positive
-            assert "enkel matematik" not in negative
-            assert "faktasvar på stabil viden" not in negative
-            assert "relevante tal med enheder" in config["delegation"]["responses"]["instructions"]
+            assert "et kort, sikkert faktasvar på stabil viden eller enkel matematik" in negative
             assert "en nødvendig opklaring" in negative
             assert "allerede\nbekræftede oplysninger" in negative
             assert "rent modtaget-signal" in negative
