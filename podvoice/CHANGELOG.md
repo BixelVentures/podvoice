@@ -3,6 +3,7 @@
 - Voice PE, Chad og Talk bruger nu GPT-Live 1.2 i samme motor. Integration 0.1.139.
 - Instant Connect forbereder nye samtaler på PodView uden at åbne mikrofonen.
   Ved manglende eller udløbet forberedelse bruges normal opstart med kortere ventetid i WebKit.
+- Et modtaget opskriftslink importeres også, hvis afsenderen mister forbindelsen under lagring.
 
 ## 2.1.154
 
