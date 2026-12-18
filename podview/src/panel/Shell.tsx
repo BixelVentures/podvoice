@@ -421,7 +421,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
   const column = narrow(screen) || (screen === 'answers' && companion);
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
-    inPanel: column && (requested || screen === 'answers' || (screen === 'home' && quiet))};
+    inPanel: column && (requested || screen === 'answers' || (quiet && screen !== 'find' && screen !== 'radio'))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();

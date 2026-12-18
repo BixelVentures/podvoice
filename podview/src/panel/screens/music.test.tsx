@@ -46,9 +46,9 @@ function mount(before?: (fake: FakeHass) => void) {
   );
 }
 
-// The idle room player is available beside details. On Hjem the quiet room now shows Chad instead.
+// The full idle player belongs on music surfaces. Radio keeps Find musik available to open.
 function showRoomPlayer() {
-  act(() => { useNav.getState().push('weather'); });
+  act(() => { useNav.getState().push('radio'); });
 }
 
 const mounted = (selector: string) => {
@@ -401,6 +401,31 @@ describe('Musik on the HA panel', () => {
     expect(called('media_pause')).toHaveLength(0);
     expect(called('media_play')).toHaveLength(0);
     expect(called('music_move')).toHaveLength(0);
+    expect(called('play_media')).toHaveLength(0);
+  });
+
+  it('keeps quiet detail screens on the same Chad panel until music takes over', async () => {
+    const room = 'media_player.kokkenalrum';
+    mount(f => {
+      f.patch(room, 'idle', {media_title: undefined, media_artist: undefined, media_content_id: undefined});
+    });
+    const panel = await screen.findByRole('complementary', {name: 'Chad'});
+    const face = mounted('#chad-panel-action canvas');
+    const mini = mounted('#panel-mini-player');
+    for (const id of ['weather', 'robot', 'lights', 'vehicle', 'timers'] as const) {
+      act(() => { useNav.getState().push(id); });
+      expect(panel.getAttribute('aria-label')).toBe('Chad');
+      expect(panel.querySelector('#chad-panel-action canvas') === face).toBe(true);
+      expect(panel.querySelector('#panel-mini-player') === mini).toBe(true);
+      act(() => { useNav.getState().home(); });
+    }
+    act(() => { useNav.getState().push('weather'); });
+    act(() => {
+      fake.patch(room, 'playing', {media_title: 'Flowers', media_content_id: 'spotify:track:1',
+        podconnect_source: 'spotify', podconnect_account: 'own'});
+    });
+    await within(panel).findByRole('button', {name: 'Pause'});
+    expect(panel.getAttribute('aria-label')).toBe('Rummets musik');
     expect(called('play_media')).toHaveLength(0);
   });
 

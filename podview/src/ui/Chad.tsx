@@ -129,7 +129,7 @@ function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
   let x = 4, y = -5, lean = .021, height = 1, eye = 19, smile = 1;
   switch (phase) {
     case 'starting':
-      x = -9; y = -19; lean = -.08; height = .94 - .11 * pulse(t - .11, .13); eye = 15;
+      x = -9; y = -19; lean = -.08; height = .99 - .024 * pulse(t - .15, .16); eye = 15;
       x += 16 * sin(t * 3);
       break;
     case 'followup':
@@ -138,7 +138,7 @@ function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
       break;
     case 'listening':
       x = -30 - 14 * input; y = -7 - 8 * input; lean = -.14 - .073 * input;
-      height = 1.04 + .044 * pulse(t - .22, .14) + .067 * input; eye = 21 + 5 * input;
+      height = 1.016 + .015 * pulse(t - .22, .14) + .067 * input; eye = 21 + 5 * input;
       break;
     case 'thinking':
       x = 39 + 5 * sin(t * 2); y = -31; lean = .18 + .019 * sin(t * 2); height = .97; smile = 0;
@@ -327,7 +327,9 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
         cancelFrame(update);
         return;
       }
-      if (running && last !== null && timestamp - last >= (phase === 'ready' ? 32 : 15)) paint(timestamp);
+      // Settle at full cadence before returning to the quieter idle budget.
+      const settled = phase === 'ready' && timestamp - since > SPRING.smooth.duration * 1000;
+      if (running && last !== null && timestamp - last >= (settled ? 32 : 15)) paint(timestamp);
     };
     const pause = () => {
       if (running && !still) cancelFrame(update);
