@@ -1,3 +1,7 @@
+## 2.1.156
+
+- Chad bliver i højrepanelet ved tom afspiller, også i Find musik, Kø og Radio. Tryk på Åbn afspiller for at vælge højttaler eller genoptage musik. Integration 0.1.140.
+
 ## 2.1.155
 
 - Voice PE, Chad og Talk bruger nu GPT-Live 1.2 i samme motor. Integration 0.1.139.
