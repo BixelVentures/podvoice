@@ -72,6 +72,12 @@ function install(win: Window) {
     const now = performance.now();
     scrolled.set(event.target, {last: now, before: scrolled.get(event.target)?.last ?? -Infinity});
   }, options);
+  // A finished list can take the next tap immediately. Only forget this scroller, never
+  // the decision already made on pointerdown for a finger that stopped its momentum.
+  // Browsers without scrollend keep the conservative two-scroll timing check.
+  win.addEventListener('scrollend', event => {
+    if (event.target) scrolled.delete(event.target);
+  }, options);
   win.addEventListener('pointerdown', event => {
     const now = performance.now();
     const control = scrollControl(event.target);
