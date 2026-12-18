@@ -144,6 +144,7 @@ export interface StatsLike {
 
 export interface SenderLike {
   readonly track: MediaStreamTrack | null;
+  replaceTrack?(track: MediaStreamTrack): Promise<void>;
   getStats?(): Promise<StatsLike>;
 }
 
@@ -166,6 +167,7 @@ export interface PeerLike {
   onconnectionstatechange: (() => void) | null;
   onicegatheringstatechange: (() => void) | null;
   addTrack(track: MediaStreamTrack, stream: MediaStream): SenderLike;
+  addTransceiver?(kind: 'audio', init: {direction: 'sendrecv'}): {sender: SenderLike};
   createDataChannel(label: string): ChannelLike;
   createOffer(): Promise<{type: RTCSdpType; sdp?: string}>;
   setLocalDescription(description: {type: RTCSdpType; sdp?: string}): Promise<void>;
@@ -199,6 +201,7 @@ export interface TalkDeps {
   capture(context: AudioContext, stream: MediaStream, onFrame: (frame: ArrayBuffer) => void): Promise<() => void>;
   /** A new WebRTC peer for one Live attempt, or null (no WebRTC here). */
   createPeer(): PeerLike | null;
+  prepareLive?(room: string, sdp: string): Promise<{token: string; ttl_s: number} | null>;
   /** The <audio> element for the Live peer's voice; made inside the long press. */
   createSpeaker(): SpeakerLike | null;
   /** A monotonic clock in ms (the Talk tab's performance.now()). */
@@ -229,11 +232,17 @@ export function playReadyCue(context: AudioContext) {
   }
 }
 
+const preparationSchema = z.object({token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), ttl_s: z.number().positive()});
+const providerId = /^[A-Za-z0-9_.:-]{1,256}$/;
 const signedSchema = z.object({path: z.string().min(1).max(4096)});
 
 export function browserDeps(win: Window & typeof globalThis = window): TalkDeps {
   return {
     insecureContext: () => !win.isSecureContext,
+    prepareLive: async (room, sdp) => {
+      const result = await callWs({type: 'podvoice/prepare_live', room, sdp}, preparationSchema);
+      return result.ok ? result.value : null;
+    },
     signPath: async path => {
       const answer = await callWs({type: 'auth/sign_path', path, expires: 30}, signedSchema);
       if (!answer.ok && answer.outcome === 'not_sent') return {outcome: 'not_sent'};
@@ -573,7 +582,115 @@ interface LocalOffer {
   pc: PeerLike;
   sender: SenderLike;
   channel: ChannelLike;
-  described: Promise<boolean>;
+  describedAt: Promise<number | null>;
+  instant?: {token: string; sdp: string; expires: number};
+}
+
+// Only one screen and one room can own the silent offer. There is no microphone, audio
+// context, remote description, Talk socket or wake until a deliberate press.
+let preparation: {
+  take(room: string | null, source: TalkDeps): LocalOffer | null;
+  suspend(): void;
+  resume(): void;
+} | null = null;
+let nextPrepareAt = 0;
+
+export function prepareWallTalk(room: string, source: TalkDeps = deps ?? (deps = browserDeps())) {
+  const request = source.prepareLive?.bind(source);
+  if (!request || source.insecureContext?.() || !room || current) return;
+  preparation?.suspend();
+  let idle: LocalOffer | null = null;
+  let timer: unknown = null;
+  let backoff = 60_000;
+  function visible() {
+    if (document.visibilityState !== 'visible') return false;
+    try { return window.parent.document.visibilityState === 'visible'; }
+    catch { return true; } // Inaccessible host; the panel still has its own visibility guard.
+  }
+  function suspend() {
+    source.clearTimeout(timer);
+    timer = null;
+    const local = idle;
+    idle = null;
+    if (local) {
+      local.pc.onicegatheringstatechange = null;
+      local.channel.close();
+      local.pc.close();
+    }
+  }
+  function resume() {
+    if (current || timer !== null || !visible()) return;
+    timer = source.setTimeout(() => { void begin(); }, Math.max(750, nextPrepareAt - source.now()));
+  }
+  function failed() {
+    suspend();
+    nextPrepareAt = source.now() + backoff;
+    backoff = Math.min(600_000, backoff * 2);
+    resume();
+  }
+  async function begin() {
+    timer = null;
+    if (current || !visible() || preparation !== owner || !request) return;
+    const pc = source.createPeer();
+    if (!pc) return;
+    try {
+      const sender = pc.addTransceiver?.('audio', {direction: 'sendrecv'}).sender;
+      if (!sender?.replaceTrack || sender.track) {
+        pc.close();
+        return;
+      }
+      const channel = pc.createDataChannel('oai-events');
+      const local: LocalOffer = {pc, sender, channel, describedAt: Promise.resolve(null)};
+      idle = local;
+      timer = source.setTimeout(failed, 10_000);
+      const offer = await pc.createOffer();
+      if (idle !== local) return;
+      await pc.setLocalDescription(offer);
+      if (idle !== local) return;
+      local.describedAt = Promise.resolve(source.now());
+      const gathered = async () => {
+        if (idle !== local || pc.iceGatheringState !== 'complete') return;
+        pc.onicegatheringstatechange = null;
+        const sdp = pc.localDescription?.sdp;
+        if (!sdp || sdp.length > 65_536 || current || !visible()) { suspend(); return; }
+        const sentAt = source.now();
+        nextPrepareAt = sentAt + 10_500;
+        const result = await request(room, sdp).catch(() => null);
+        if (idle !== local) return;
+        const expires = sentAt + Math.min(result?.ttl_s ?? 0, 600) * 1000;
+        if (!result || expires <= source.now()) { failed(); return; }
+        local.instant = {token: result.token, sdp, expires};
+        backoff = 60_000;
+        source.clearTimeout(timer);
+        timer = source.setTimeout(() => { suspend(); resume(); }, expires - source.now());
+      };
+      pc.onicegatheringstatechange = () => { void gathered(); };
+      await gathered();
+    } catch {
+      if (idle?.pc === pc) failed();
+      else pc.close();
+    }
+  }
+  const owner = {
+    suspend, resume,
+    take(target: string | null, clock: TalkDeps) {
+      const ready = idle?.instant && target === room && clock === source && visible() &&
+        idle.instant.expires > source.now() && idle.pc.connectionState === 'new' &&
+        idle.pc.localDescription?.sdp === idle.instant.sdp ? idle : null;
+      if (ready) idle = null;
+      suspend();
+      preparation = null;
+      return ready;
+    },
+  };
+  preparation = owner;
+  resume();
+  return () => {
+    if (preparation === owner) {
+      suspend();
+      preparation = null;
+    }
+  };
 }
 
 interface Peer {
@@ -589,6 +706,7 @@ interface Peer {
   /** The voice routed through the AudioContext (only when the element refused to play). */
   routed: AudioNode | null;
   offeredMicrophone: boolean;
+  instant: {answer?: string; started?: string} | null;
   ready: boolean;
   held: boolean;
   finalized: boolean;
@@ -669,6 +787,7 @@ class Talk {
   #clipAt = 0;
   readonly #clips = new Set<AudioBufferSourceNode>();
   #local: LocalOffer | null = null;
+  #attaching = false;
   #peer: Peer | null = null;
   #retired: string[] = [];
   /** The engine's hold of the Live capture (a provider rotation): the next offer must carry its token. */
@@ -695,6 +814,7 @@ class Talk {
   }
 
   start() {
+    this.#local = preparation?.take(this.answerContext ? null : this.room, this.deps) ?? null;
     useAnswerSession.setState(null);
     useWallTalk.setState({phase: 'starting', failure: null}, true);
     // iOS's first »allow the microphone?« waits for the owner; the engine then has START_TIMEOUT_MS.
@@ -774,9 +894,24 @@ class Talk {
         this.#captureReady();
       };
       if (!this.#engaged) this.#deadline(START_TIMEOUT_MS, FAILURE.unavailable);
+      const local = this.#local;
+      if (local?.instant) {
+        this.#attaching = true;
+        try {
+          await local.sender.replaceTrack?.(track);
+          if (local.sender.track !== track || track.enabled || this.deps.now() >= local.instant.expires) {
+            this.#discardLocal();
+          }
+        } catch {
+          this.#discardLocal(); // Nothing went to Talk yet. A normal local offer can still use this gesture.
+        } finally {
+          this.#attaching = false;
+        }
+        if (this.#ended || this.#stream !== stream) return;
+      }
       this.#wake();
       // Gather locally during HA signing, socket setup and wake. No SDP is sent from here.
-      if (!this.#ended && !this.#peer) this.#local = this.#prepareLocal(stream, track);
+      if (!this.#ended && !this.#peer) this.#local ??= this.#prepareLocal(stream, track);
     } catch (error) {
       if (!this.#ended) this.#fail(micFailure(error));
     }
@@ -872,7 +1007,7 @@ class Talk {
   }
 
   #wake() {
-    if (this.#woke || !this.#hello || !this.#stream || this.#ended) return;
+    if (this.#woke || !this.#hello || !this.#stream || this.#attaching || this.#ended) return;
     this.#woke = true;
     this.#wakeId = `wall-${Math.random().toString(36).slice(2, 12)}`;
     const track = this.#stream.getAudioTracks()[0];
@@ -954,6 +1089,7 @@ class Talk {
       case 'live_offer_request':
         void this.#openPeer(message);
         return;
+      case 'live_instant':
       case 'live_answer':
         void this.#answerPeer(message);
         return;
@@ -1094,12 +1230,12 @@ class Talk {
       const sender = pc.addTrack(track, stream);
       if (sender.track !== track) throw new Error('unexpected microphone sender');
       const channel = pc.createDataChannel('oai-events');
-      const described = pc.createOffer().then(async offer => {
-        if (this.#ended || pc.connectionState === 'closed') return false;
+      const describedAt = pc.createOffer().then(async offer => {
+        if (this.#ended || pc.connectionState === 'closed') return null;
         await pc.setLocalDescription(offer);
-        return true;
-      }).catch(() => false); // A cancelled or failed local attempt may have no waiter yet.
-      return {pc, sender, channel, described};
+        return this.deps.now();
+      }).catch(() => null); // A cancelled or failed local attempt may have no waiter yet.
+      return {pc, sender, channel, describedAt};
     } catch {
       pc.close();
       return null;
@@ -1136,7 +1272,7 @@ class Talk {
     this.#local = null; // Only this attempt owns this offer. Rotations always build fresh ones.
     const {pc, sender, channel} = local;
     const peer: Peer = {attemptId, connectionId, rotationToken: rotation, providerSessionId: null, generation: null,
-      pc, sender, receiver: null, channel, routed: null, offeredMicrophone: false, ready: false,
+      pc, sender, receiver: null, channel, routed: null, offeredMicrophone: false, instant: null, ready: false,
       held: false, finalized: false, cancelIce: null, activityTimer: null, activityBusy: false, activityEpoch: 0,
       activitySeq: 0, inputStats: null, outputStats: null};
     this.#peer = peer;
@@ -1168,20 +1304,29 @@ class Talk {
       channel.onmessage = event => {
         this.#channelMessage(peer, event.data);
       };
-      const described = await local.described;
+      const describedAt = await local.describedAt;
       if (!this.#current(peer)) return;
-      if (!described || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (describedAt === null || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.#liveFault(peer);
         return;
       }
       if (pc.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve, reject) => {
-          const timer = this.deps.setTimeout(() => {
+          // Count gathering during HA setup, but keep the original deadline if no usable UDP candidate exists.
+          const requestedAt = this.deps.now();
+          const remaining = Math.max(0, ICE_TIMEOUT_MS - (requestedAt - describedAt));
+          const check = () => {
             // WebKit can leave gathering open on another interface. Use only its own SDP, never invent a candidate.
             const sdp = pc.localDescription?.sdp ?? '';
-            if (/^a=candidate:\S+ 1 udp \d+ \S+ [1-9]\d{0,4} typ (host|srflx|prflx|relay)\b/im.test(sdp)) resolve();
+            if (/^a=candidate:\S+ 1 udp \d+ \S+ [1-9]\d{0,4} typ (host|srflx|prflx|relay)\b/im.test(sdp)) {
+              resolve();
+              return;
+            }
+            const grace = ICE_TIMEOUT_MS - (this.deps.now() - requestedAt);
+            if (grace > 0) timer = this.deps.setTimeout(check, Math.ceil(grace));
             else reject(new IceTimeout('ice timeout'));
-          }, ICE_TIMEOUT_MS);
+          };
+          let timer = this.deps.setTimeout(check, Math.ceil(remaining));
           peer.cancelIce = () => {
             this.deps.clearTimeout(timer);
             resolve();
@@ -1198,7 +1343,11 @@ class Talk {
       if (!this.#current(peer)) return;
       if (!sdp) throw new Error('no offer');
       peer.offeredMicrophone = true;
-      this.#send({type: 'live_offer', attempt_id: attemptId, sdp, microphone: true});
+      const warm = local.instant;
+      const token = warm?.sdp === sdp && warm.expires > this.deps.now() ? warm.token : null;
+      if (token) peer.instant = {};
+      this.#send({type: 'live_offer', attempt_id: attemptId, sdp, microphone: true,
+        ...(token ? {instant_token: token} : {})});
     } catch (error) {
       this.#liveFault(peer, error instanceof IceTimeout ? 'timeout' : 'error');
     }
@@ -1239,25 +1388,40 @@ class Talk {
 
   #channelMessage(peer: Peer, data: unknown) {
     if (!this.#current(peer)) return;
-    let event: {type?: unknown; session?: {id?: unknown}};
+    let event: {type?: unknown; event_id?: unknown; session?: {id?: unknown}} | null;
     try {
       event = JSON.parse(String(data)) as typeof event;
     } catch {
       this.#liveFault(peer);
       return;
     }
-    if (event.type === 'session.started') {
+    if (event?.type === 'session.started') {
       const id = event.session?.id;
+      if (peer.instant?.answer) {
+        if (peer.instant.started || typeof id !== 'string' || !providerId.test(id) ||
+            typeof event.event_id !== 'string' || !providerId.test(event.event_id)) {
+          this.#liveFault(peer);
+          return;
+        }
+        peer.instant.started = id;
+        this.#send({type: 'live_instant_started', attempt_id: peer.attemptId, provider_session_id: id,
+          event_id: event.event_id});
+        return;
+      }
       if (typeof id !== 'string' || id !== peer.providerSessionId || peer.generation === null) {
         this.#liveFault(peer);
         return;
       }
-      this.#send({type: 'live_started', event: {type: 'session.started', session: {id}}, ...Talk.#identity(peer)});
-    } else if (event.type === 'session.closed') {
+      this.#reportStarted(peer, id);
+    } else if (event?.type === 'session.closed') {
       peer.finalized = true; // the provider's finalization, never proof the wall stopped playing
-    } else if (event.type === 'error') {
+    } else if (event?.type === 'error') {
       this.#liveFault(peer);
     }
+  }
+
+  #reportStarted(peer: Peer, id: string) {
+    this.#send({type: 'live_started', event: {type: 'session.started', session: {id}}, ...Talk.#identity(peer)});
   }
 
   async #answerPeer(message: Record<string, unknown>) {
@@ -1265,13 +1429,23 @@ class Talk {
     if (!this.#current(peer) || peer.attemptId !== message.attempt_id
       || peer.connectionId !== message.connection_id) return;
     const {provider_session_id: session, generation, sdp} = message;
-    if (peer.providerSessionId !== null || typeof session !== 'string' || typeof generation !== 'number'
-      || !Number.isInteger(generation) || typeof sdp !== 'string') {
-      this.#liveFault(peer);
-      return;
+    if (!peer.offeredMicrophone || peer.providerSessionId !== null || typeof sdp !== 'string' || !sdp) {
+      this.#liveFault(peer); return;
     }
-    peer.providerSessionId = session;
-    peer.generation = generation;
+    if (message.type === 'live_instant') {
+      if (!peer.instant || peer.instant.answer) { this.#liveFault(peer); return; }
+      peer.instant.answer = sdp;
+    } else {
+      if (typeof session !== 'string' || !session || typeof generation !== 'number' ||
+          !Number.isInteger(generation)) { this.#liveFault(peer); return; }
+      const instant = peer.instant;
+      if (instant?.answer && (instant.answer !== sdp || instant.started !== session)) { this.#liveFault(peer); return; }
+      peer.providerSessionId = session;
+      peer.generation = generation;
+      peer.instant = null;
+      // The data channel saw session.started before the engine bound its sideband. Never apply the answer twice.
+      if (instant?.answer) { this.#reportStarted(peer, session); return; }
+    }
     try {
       await peer.pc.setRemoteDescription({type: 'answer', sdp});
     } catch {
@@ -1342,6 +1516,8 @@ class Talk {
   #closePeer() {
     const peer = this.#peer;
     if (!peer) return;
+    // If activation never reached confirmation, leave the next user press on the normal route.
+    if (peer.instant?.answer) nextPrepareAt = this.deps.now() + 60_000;
     this.#peer = null; // fences every callback of this peer first
     this.#retired.push(peer.attemptId);
     if (this.#retired.length > 32) this.#retired.shift();
@@ -1778,17 +1954,20 @@ function releaseAudio() {
 /** Either the HA host or the panel may be the only one told about an app switch. Focus alone can be a mic prompt. */
 export function installWallTalkGuard(doc: Document = document): () => void {
   const suspend = () => {
+    preparation?.suspend();
     stopWallTalk();
     releaseAudio();
     if (doc.defaultView) cancelPendingTaps(doc.defaultView);
   };
   const restored = (event: PageTransitionEvent) => {
     if (event.persisted) suspend();
+    preparation?.resume();
   };
   const watch = (page: Document) => {
     const win = page.defaultView;
     const hidden = () => {
       if (page.visibilityState === 'hidden') suspend();
+      else preparation?.resume();
     };
     page.addEventListener('visibilitychange', hidden);
     page.addEventListener('freeze', suspend);
@@ -1816,6 +1995,9 @@ export function installWallTalkGuard(doc: Document = document): () => void {
 
 /** Forget the talk, its context and its failure (tests). */
 export function resetWallTalk() {
+  preparation?.suspend();
+  preparation = null;
+  nextPrepareAt = 0;
   useAnswerSession.setState(null);
   stopping?.finish();
   clearLevels();

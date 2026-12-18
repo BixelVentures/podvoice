@@ -664,6 +664,37 @@ def _direct_weather_input(name: object, args: object) -> bool:
     )
 
 
+def session_declarations(tools, room: str, *, live: bool, navigate: bool) -> tuple[list, list]:
+    """The same tool contract at preparation and wake. Only wake can authorize execution."""
+    decls = list(tools.declarations()) if tools is not None else []
+    if tools is not None and hasattr(tools, "timer_declarations"):
+        decls.extend(tools.timer_declarations(room))
+    private_domain_declarations = decls
+    # Lifecycle semantics are available for every provider/session, but this
+    # reserved signal is handled by ThinSession and never dispatched to HA.
+    reserved = {
+        NAVIGATION_TOOL,
+        END_CONVERSATION_TOOL,
+        WAIT_FOR_USER_TOOL,
+        APPROVE_ACTION_TOOL,
+    }
+    if live:
+        reserved.add(RECONSIDER_ACTION_TOOL)
+    decls = [d for d in decls if d.get("name") not in reserved]
+    decls.extend(
+        (
+            LIVE_END_CONVERSATION_DECLARATION if live else END_CONVERSATION_DECLARATION,
+            LIVE_WAIT_FOR_USER_DECLARATION if live else WAIT_FOR_USER_DECLARATION,
+            APPROVE_ACTION_DECLARATION,
+        )
+    )
+    if live:
+        decls.append(RECONSIDER_ACTION_DECLARATION)
+    if navigate:
+        decls.append(NAVIGATION_DECLARATION)
+    return private_domain_declarations, decls
+
+
 class ThinSession:
     """One room, thin-engine mode. Mirrors RoomSession's outward surface
     (start/aclose/audio_health/sm/reply_bus/reply_url/voicepe/playback) so the
@@ -2058,44 +2089,20 @@ class ThinSession:
                 )
         # Tool declarations are part of session.update, which connect() sends. Setting
         # them afterwards made HA/PodConnect changes arrive one conversation late.
-        decls = list(self.tools.declarations()) if self.tools is not None else []
-        if self.tools is not None and hasattr(self.tools, "timer_declarations"):
-            decls.extend(self.tools.timer_declarations(self.room))
-        private_domain_declarations = decls
+        private_domain_declarations, decls = session_declarations(
+            self.tools,
+            self.room,
+            live=self.live_alpha,
+            navigate=self._wall_talk()
+            and isinstance(self.voicepe, BrowserLink)
+            and self.voicepe.can_navigate(),
+        )
         declaration_hasher = (
             getattr(self.tools, "declaration_hashes", None) if self.tools is not None else None
         )
         self._tool_declaration_hashes = (
-            declaration_hasher(decls) if callable(declaration_hasher) else {}
+            declaration_hasher(private_domain_declarations) if callable(declaration_hasher) else {}
         )
-        # Lifecycle semantics are available for every provider/session, but this
-        # reserved signal is handled by ThinSession and never dispatched to HA.
-        reserved = {
-            NAVIGATION_TOOL,
-            END_CONVERSATION_TOOL,
-            WAIT_FOR_USER_TOOL,
-            APPROVE_ACTION_TOOL,
-        }
-        if self.live_alpha:
-            reserved.add(RECONSIDER_ACTION_TOOL)
-        decls = [d for d in decls if d.get("name") not in reserved]
-        decls.extend(
-            (
-                LIVE_END_CONVERSATION_DECLARATION
-                if self.live_alpha
-                else END_CONVERSATION_DECLARATION,
-                LIVE_WAIT_FOR_USER_DECLARATION if self.live_alpha else WAIT_FOR_USER_DECLARATION,
-                APPROVE_ACTION_DECLARATION,
-            )
-        )
-        if self.live_alpha:
-            decls.append(RECONSIDER_ACTION_DECLARATION)
-        if (
-            self._wall_talk()
-            and isinstance(self.voicepe, BrowserLink)
-            and self.voicepe.can_navigate()
-        ):
-            decls.append(NAVIGATION_DECLARATION)
         self.brain.tool_declarations = decls
         if self.live_alpha:
             self.brain.confirmation_enabled = self._live_confirmation_supported()
@@ -2126,6 +2133,12 @@ class ThinSession:
                     opening_brain.prepare_webrtc(
                         offer, answer, input_audio_enabled=self.voicepe.live_input_audio_enabled
                     )
+                    if (
+                        wall_answer is None
+                        and self._wall_talk()
+                        and isinstance(self.voicepe, BrowserLink)
+                    ):
+                        opening_brain.instant_offer = self.voicepe.live_instant
                 if wall_answer is not None:
                     await opening_brain.connect(wall_answer=wall_answer[1])
                 else:

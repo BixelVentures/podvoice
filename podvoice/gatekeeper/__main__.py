@@ -334,6 +334,18 @@ def _saved_live_closing_guard(path: Path | None = None) -> tuple[float | None, s
     return milliseconds / 1000, reference
 
 
+def _wall_preparation(cfg: Config, tools: Any, room: str) -> dict:
+    from .talk import TALK_ROOM
+    from .thin import session_declarations
+
+    _, declarations = session_declarations(tools, TALK_ROOM, live=True, navigate=True)
+    brain = _make_live_brain(
+        cfg, declarations, input_rate=OPENAI_RATE, room_context=_room_context(room)
+    )
+    brain.confirmation_enabled = hasattr(tools, "execution_policy")
+    return brain.webrtc_configuration()
+
+
 def _make_talk_session(
     cfg: Config,
     send_json: Any,
@@ -752,9 +764,20 @@ async def run(cfg: Config) -> None:
         "s2": lambda room=None: _diag_s2(room, path=settings_path),
     }
 
+    from .live_instant import LiveTickets
+
+    tickets = LiveTickets()
+
+    async def _prepare_talk(room, owner, sdp):
+        if not cfg.openai_api_key or room not in sessions or attention is None:
+            raise ValueError("unavailable")
+        return await tickets.prepare(
+            room, owner, cfg.openai_api_key, _wall_preparation(cfg, tools, room), sdp
+        )
+
     def _make_talk(send_json, send_bytes, model=None, voice=None, room=None):
         """One Talk socket's engine (the Talk tab, or the wall's long press for ``room``)."""
-        return _make_talk_session(
+        session, link = _make_talk_session(
             cfg,
             send_json,
             send_bytes,
@@ -771,6 +794,10 @@ async def run(cfg: Config) -> None:
             reply_bus=reply_bus,
             usage=usage,
         )
+
+        if room is not None:
+            session.live_brain.instant_wall = (tickets, room)
+        return session, link
 
     live_eval = None
     live_eval_service = None
@@ -855,6 +882,7 @@ async def run(cfg: Config) -> None:
         podview_recipe_catalog_path=settings_path.parent / "podview-recipes" / "catalog.json",
         make_console=None,  # retired direct Realtime console is not a product entrypoint
         make_talk=None if cfg.settings_source_untrusted else _make_talk,
+        prepare_talk=None if cfg.settings_source_untrusted else _prepare_talk,
         models_provider=None,
         settings_get=lambda: {
             **masked(load_settings(settings_path)),  # tokens/PSK never leave the box in cleartext

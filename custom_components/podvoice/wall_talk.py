@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -24,7 +25,9 @@ import secrets
 from collections import OrderedDict
 from typing import Any
 
+import voluptuous as vol
 from aiohttp import ClientError, ClientTimeout, WSMsgType, web
+from homeassistant.components import websocket_api
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.core import HomeAssistant
@@ -60,6 +63,7 @@ PANEL_TYPES = frozenset(
         "navigate_result",
         # The Live WebRTC handshake and its reports (the Talk tab's; gatekeeper/talk.py run_talk).
         "live_offer",
+        "live_instant_started",
         "live_started",
         "live_stopped",
         "live_fault",
@@ -69,6 +73,7 @@ PANEL_TYPES = frozenset(
     }
 )
 ROOM = re.compile(r"[A-Za-z0-9_-]{1,80}")
+INSTANT_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 REPLY_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 ADDON_REPLY = re.compile(
     r"reply/(?:live/[A-Za-z0-9_-]{1,64}\.wav|[A-Za-z0-9_-]{1,64}\.flac)(?:\?t=[A-Za-z0-9_-]{1,128})?"
@@ -98,6 +103,65 @@ def _room(request: web.Request) -> str | None:
         return None
     room = query["room"]
     return room if ROOM.fullmatch(room) else None
+
+
+def _instant_owner(user_id: str) -> str:
+    """Bind the ticket to the HA login without sending the user ID to the add-on."""
+    return hashlib.sha256(user_id.encode()).hexdigest()
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "podvoice/prepare_live",
+        vol.Required("room"): vol.All(str, vol.Length(min=1, max=80)),
+        vol.Required("sdp"): vol.All(str, vol.Length(min=1, max=MAX_PANEL_OFFER)),
+    }
+)
+@websocket_api.async_response
+async def ws_prepare_live(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    """Prepare an optional ticket. An unavailable add-on leaves ordinary Talk usable."""
+    user = connection.user
+    if not user or not user.is_active or not user.id:
+        connection.send_error(msg["id"], "unauthorized", "Active user required")
+        return
+    room, sdp = msg["room"], msg["sdp"]
+    if (
+        not ROOM.fullmatch(room)
+        or room not in _rooms(hass)
+        or not sdp.isascii()
+        or not sdp.startswith(("v=0\r\n", "v=0\n"))
+        or "\x00" in sdp
+    ):
+        connection.send_error(msg["id"], "invalid_format", "Invalid Live offer")
+        return
+    try:
+        async with async_get_clientsession(hass).post(
+            f"{ADDON}/api/talk/prepare",
+            headers={"X-PodVoice-Reader": "live-prepare"},
+            json={"room": room, "sdp": sdp, "owner": _instant_owner(user.id)},
+            allow_redirects=False,
+            timeout=ClientTimeout(total=CONNECT_TIMEOUT_S),
+        ) as upstream:
+            if upstream.status == 200:
+                body = bytearray()
+                async for chunk in upstream.content.iter_chunked(MAX_PANEL_TEXT):
+                    body.extend(chunk)
+                    if len(body) > MAX_PANEL_TEXT:
+                        raise ValueError
+                result = json.loads(body)
+                if isinstance(result, dict):
+                    token, ttl = result.get("token"), result.get("ttl_s")
+                    if (
+                        isinstance(token, str)
+                        and INSTANT_TOKEN.fullmatch(token)
+                        and type(ttl) in (float, int)
+                        and 0 < ttl <= 600
+                    ):
+                        connection.send_result(msg["id"], {"token": token, "ttl_s": ttl})
+                        return
+    except (ClientError, TimeoutError, OSError, ValueError, RecursionError):
+        pass
+    connection.send_error(msg["id"], "unavailable", "Live preparation unavailable")
 
 
 class _Talk:
@@ -164,8 +228,27 @@ async def _panel_to_addon(talk: _Talk) -> int:
                 not isinstance(data, dict) or data.get("type") != "live_offer"
             ):
                 return CLOSE_TOO_BIG
-            if isinstance(data, dict) and data.get("type") in PANEL_TYPES:
-                await talk.addon.send_str(message.data)
+            if not isinstance(data, dict) or not isinstance(data.get("type"), str):
+                continue
+            if data["type"] not in PANEL_TYPES:
+                continue
+            text = message.data
+            instant = data["type"] == "live_offer" and "instant_token" in data
+            if instant or "instant_owner" in data:
+                data.pop("instant_owner", None)
+                if instant:
+                    token = data["instant_token"]
+                    if talk.user_id and isinstance(token, str) and INSTANT_TOKEN.fullmatch(token):
+                        data["instant_owner"] = _instant_owner(talk.user_id)
+                    else:
+                        # Keep the ordinary SDP offer usable even if preparation failed.
+                        data.pop("instant_token")
+                text = json.dumps(data, separators=(",", ":"))
+                if len(text) > (
+                    MAX_PANEL_OFFER if data["type"] == "live_offer" else MAX_PANEL_TEXT
+                ):
+                    return CLOSE_TOO_BIG
+            await talk.addon.send_str(text)
         else:
             break
     return CLOSE_NORMAL
@@ -315,5 +398,6 @@ class WallTalkReplyView(HomeAssistantView):
 
 
 def register_wall_talk(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_prepare_live)
     hass.http.register_view(WallTalkView())
     hass.http.register_view(WallTalkReplyView())

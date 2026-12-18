@@ -54,11 +54,15 @@ PRICES: dict[str, dict[str, float]] = {
 
 _KEEP_DAYS = 92  # ~3 months of daily rows is plenty for a home dashboard
 GPT_LIVE_TRANSCRIBE_USD_PER_MINUTE = 0.017
-# Official model pages verified 2026-09-11. Voice seconds and Responses billing
+# Voice seconds and Responses billing
 # are separate. Never send these models through the Realtime price fallback.
 # https://developers.openai.com/api/docs/models/gpt-live-1
-# https://developers.openai.com/api/docs/models/gpt-5.6-luna
+# https://developers.openai.com/api/docs/pricing#live-session-duration
+# Active audio only. No standby or video. Use the cumulative provider seconds
+# without adding a separate WebRTC initialization charge.
 GPT_LIVE_USD_PER_MINUTE = 0.05
+LIVE_VOICE_PRICING_CHECKED = "2026-12-18"
+# https://developers.openai.com/api/docs/models/gpt-5.6-luna
 LIVE_PRICING_CHECKED = "2026-09-11"
 LIVE_AUDIO_PRICING_CHECKED = "2026-10-01"
 # Standard prices verified at https://developers.openai.com/api/docs/pricing.
@@ -257,7 +261,7 @@ class UsageMeter:
         *,
         session_id: str,
         generation: int,
-        model: str = "gpt-live-1",
+        model: str = C.LIVE_VOICE_MODEL,
         final: bool = False,
         backend_complete: bool = True,
         room: str = "?",
@@ -300,7 +304,7 @@ class UsageMeter:
                     "final": False,
                     "usd": None,
                     "conflict": False,
-                    "pricing_checked": LIVE_PRICING_CHECKED,
+                    "pricing_checked": LIVE_VOICE_PRICING_CHECKED,
                     "pricing_basis": "usage_missing",
                     "backend_complete": backend_complete,
                 }
@@ -326,7 +330,7 @@ class UsageMeter:
                 "final": False,
                 "usd": None,
                 "conflict": False,
-                "pricing_checked": LIVE_PRICING_CHECKED,
+                "pricing_checked": LIVE_VOICE_PRICING_CHECKED,
                 "backend_complete": backend_complete,
             }
             self._live_sessions[key] = record
@@ -339,7 +343,7 @@ class UsageMeter:
             return 0.0 if record["usd"] is not None else None
         record["seconds"] = float(seconds)
         record["final"] = final
-        known = model == "gpt-live-1"
+        known = model in {"gpt-live-1", "gpt-live-1.2"}
         delta = (seconds - previous) / 60.0 * GPT_LIVE_USD_PER_MINUTE if known else None
         record["usd"] = seconds / 60.0 * GPT_LIVE_USD_PER_MINUTE if known else None
         record["pricing_basis"] = "per_second_estimate" if known else "model_price_unknown"

@@ -27,8 +27,10 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker
 
 from .audio import StreamResampler
+from .constants import LIVE_VOICE_MODEL
 from .data_result import MAX_TOOL_RESULT_BYTES, bounded_tool_output, tool_result_limit
 from .execution_policy import PendingAction
+from .live_instant import Activate, LiveTickets
 from .live_prompt import live_confirmation_capable_instructions, live_confirmation_instructions
 from .provider_budget import (
     PROVIDER_BUDGET,
@@ -323,7 +325,7 @@ def _invalid_json_constant(value: str) -> Any:
 class OpenAILiveSession:
     continuous_audio = True
     manual_input_response = False
-    model = "gpt-live-1"
+    model = LIVE_VOICE_MODEL
     output_rate = 24000
     max_output_tokens = 1024
     result_byte_limit = MAX_TOOL_RESULT_BYTES
@@ -359,6 +361,8 @@ class OpenAILiveSession:
         ):
             raise ValueError("invalid WebRTC offer or callback")
         self._webrtc_offer_consumed = False
+        self.instant_wall: tuple[LiveTickets, str] | None = None
+        self.instant_offer: tuple[str, str, Activate] | None = None
         self._used_webrtc_offers: set[str] = set()
         self._webrtc_offer = webrtc_offer
         self.on_webrtc_answer = on_webrtc_answer
@@ -530,10 +534,15 @@ class OpenAILiveSession:
         self._next_confirmation = proposal
         self._next_confirmation_text = snapshot
 
+    def webrtc_configuration(self) -> dict:
+        return self._configuration(preparing=True)
+
     def _configuration(
         self,
         confirmation: PendingAction | None = None,
         prior_text: tuple[tuple[str, str], ...] = (),
+        *,
+        preparing: bool = False,
     ) -> dict:
         validators: dict[str, Draft202012Validator] = {}
         wire = []
@@ -623,7 +632,7 @@ class OpenAILiveSession:
                 }
                 for role, text in prior_text
             ]
-        if self.transport == "webrtc":
+        if preparing or self.transport == "webrtc":
             del configuration["audio"]["format"]
             configuration["client"] = {
                 "data_channel": {
@@ -634,6 +643,51 @@ class OpenAILiveSession:
                 }
             }
         return configuration
+
+    async def _open_webrtc(
+        self, configuration: dict, generation: int
+    ) -> tuple[str, str | None, str | None]:
+        """Fallback is allowed only before the primary peer activates an answer."""
+        assert self.webrtc_offer is not None
+        claim, self.instant_offer = self.instant_offer, None
+        if (
+            claim
+            and self.instant_wall
+            and self._webrtc_input_audio_enabled
+            and "input" not in configuration
+        ):
+            token, owner, activate = claim
+            tickets, room = self.instant_wall
+            answer = tickets.take(
+                token, room, owner, self.api_key, configuration, self.webrtc_offer
+            )
+            self._observe_provider(
+                "live_startup",
+                stage="instant",
+                outcome="hit" if answer else "miss",
+                generation=generation,
+            )
+            if answer is not None:
+                session_id, event_id = await activate(answer)
+                return session_id, answer, event_id
+        result = await self._client.live.create(
+            session=configuration, transport={"type": "webrtc", "sdp": self.webrtc_offer}
+        )
+        return result.session.id, getattr(getattr(result, "transport", None), "sdp", None), None
+
+    @staticmethod
+    async def _verify_primary(connection: Any, session_id: str, event_id: str) -> dict:
+        # Attach read-only. Until the same start event is confirmed in the authenticated
+        # replay, neither commands nor session.close may target a browser-reported ID.
+        async with asyncio.timeout(2.5):
+            event = json.loads(await connection.recv_bytes())
+        if (
+            event.get("type") != "session.started"
+            or event.get("event_id") != event_id
+            or event.get("session", {}).get("id") != session_id
+        ):
+            raise LiveProtocolError("instant_start_mismatch")
+        return event
 
     async def connect(self, *, wall_answer: str | None = None) -> None:
         if self._startup_task is not None:
@@ -740,7 +794,10 @@ class OpenAILiveSession:
                         api_key=self.api_key, max_retries=0, timeout=self.timeout_s
                     )
                 with self._diagnostic_stage(
-                    "live_startup", "transport_connect", generation=generation
+                    "live_startup",
+                    "transport_connect",
+                    generation=generation,
+                    requested_model=self.model,
                 ):
                     if self.transport == "webrtc":
                         self._observe_private_contract(
@@ -749,17 +806,12 @@ class OpenAILiveSession:
                             configuration,
                             initial=confirmation is None and not prior_text,
                         )
-                        result = await self._client.live.create(
-                            session=configuration,
-                            transport={"type": "webrtc", "sdp": self.webrtc_offer},
+                        session_id, answer, receipt = await self._open_webrtc(
+                            configuration, generation
                         )
-                        session_id = result.session.id
                         if not isinstance(session_id, str) or not session_id:
                             raise LiveProtocolError("invalid_live_webrtc_session")
-                        self._webrtc_session_id = session_id
-                        self._usage_session_id = session_id
                         self._observe_private_contract("talk_create_return", generation)
-                        answer = getattr(getattr(result, "transport", None), "sdp", None)
                         # Even a cancellation-resistant create must leave an owned close path.
                         self._manager = self._client.live.sideband.connect(
                             session_id=session_id,
@@ -773,7 +825,16 @@ class OpenAILiveSession:
                         )
                     connection = await self._manager.__aenter__()
                 if self.transport == "webrtc":
+                    start = (
+                        await self._verify_primary(connection, session_id, receipt)
+                        if receipt
+                        else None
+                    )
+                    self._webrtc_session_id = session_id
+                    self._usage_session_id = session_id
                     self._connection = connection
+                    if start is not None:
+                        await self._handle(start, generation)
                     self._reader = asyncio.create_task(self._receive(connection, generation))
                 # An SDK await may suppress cancellation. Thin still owns and joins
                 # this opening before closing the provider; no late start may escape.

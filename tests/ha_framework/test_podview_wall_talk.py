@@ -5,6 +5,7 @@ integration checks the room and relays frames both ways to the add-on's ``/api/t
 """
 
 import asyncio
+import hashlib
 import json
 import unittest
 from unittest.mock import patch
@@ -28,10 +29,20 @@ class FakeEngine:
         self.sockets: list[web.WebSocketResponse] = []
         self.closed = asyncio.Event()
         self.reply_queries: list[dict] = []
+        self.prepared: list[dict] = []
+        self.prepared_reply = {"token": "p" * 43, "ttl_s": 90, "private": "server-only"}
+        self.prepared_status = 200
         app = web.Application()
+        app.router.add_post("/api/talk/prepare", self.prepare)
         app.router.add_get("/api/talk", self.talk)
         app.router.add_get("/reply/live/{stream}.wav", self.reply)
         self.server = TestServer(app, host="127.0.0.1")
+
+    async def prepare(self, request):
+        if request.headers.get("X-PodVoice-Reader") != "live-prepare":
+            raise web.HTTPForbidden()
+        self.prepared.append(await request.json())
+        return web.json_response(self.prepared_reply, status=self.prepared_status)
 
     async def talk(self, request):
         ws = web.WebSocketResponse()
@@ -185,6 +196,61 @@ class WallTalkTests(unittest.IsolatedAsyncioTestCase):
         await socket.send_bytes(b"\x00" * (wall_talk.MAX_PANEL_FRAME + 1))
         self.assertEqual(await self.closed_with(socket), 1009)
         await self.until(self.engine.closed.is_set)
+
+    async def test_prepared_offer_and_activation_are_bound_to_the_same_authenticated_user(self):
+        sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        reply = await self.call(type="podvoice/prepare_live", room=ROOM, sdp=sdp)
+        self.assertTrue(reply["success"], reply)
+        self.assertEqual(reply["result"], {"token": "p" * 43, "ttl_s": 90})
+        owner = hashlib.sha256(self.viewer.id.encode()).hexdigest()
+        self.assertEqual(self.engine.prepared, [{"sdp": sdp, "room": ROOM, "owner": owner}])
+        self.assertEqual(self.engine.rooms, [])
+
+        socket = await self.open_talk()
+        await self.next_json(socket)
+        offer = {"type": "live_offer", "instant_token": reply["result"]["token"], "attempt_id": "a"}
+        started = {
+            "type": "live_instant_started",
+            "attempt_id": "a",
+            "provider_session_id": "s1",
+            "event_id": "e1",
+        }
+        plain = {"type": "live_offer", "sdp": sdp}
+        for frame in (offer, started, plain, {**plain, "instant_token": "invalid"}):
+            await socket.send_json({**frame, "instant_owner": "forged"})
+        await self.until(lambda: len(self.engine.received) >= 4)
+        self.assertEqual(
+            self.engine.received, [{**offer, "instant_owner": owner}, started, plain, plain]
+        )
+
+    async def test_prepare_live_rejects_bad_offers_without_contacting_addon(self):
+        request = {"type": "podvoice/prepare_live", "room": ROOM, "sdp": "v=0\r\nm=audio 9\r\n"}
+        for change in (
+            {"owner": "forged"},
+            {"room": "other-room"},
+            {"sdp": "not-an-offer"},
+            {"sdp": "v=0\r\n" + "a" * wall_talk.MAX_PANEL_OFFER},
+        ):
+            reply = await self.call(**{**request, **change})
+            self.assertFalse(reply["success"])
+        self.assertEqual(self.engine.prepared, [])
+
+    async def test_prepare_live_failure_does_not_break_standard_talk(self):
+        request = {"type": "podvoice/prepare_live", "room": ROOM, "sdp": "v=0\r\nm=audio 9\r\n"}
+        for status, body in (
+            (503, {"error": "server-only"}),
+            (200, {"token": "server-only", "ttl_s": 90}),
+            (200, {"token": "p" * 43, "ttl_s": 601}),
+            (200, {"token": "p" * 43, "ttl_s": True}),
+            (200, {"token": "p" * 43, "ttl_s": 90, "extra": "x" * 5000}),
+        ):
+            self.engine.prepared_status = status
+            self.engine.prepared_reply = body
+            reply = await self.call(**request)
+            self.assertFalse(reply["success"])
+            self.assertNotIn("server-only", json.dumps(reply))
+        socket = await self.open_talk()
+        self.assertEqual((await self.next_json(socket))["type"], "hello")
 
     async def test_the_live_webrtc_handshake_crosses_the_relay(self):
         # Under Live the wall speaks the Talk tab's WebRTC signalling; a whole SDP offer is larger than any other text.

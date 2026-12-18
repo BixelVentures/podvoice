@@ -6,6 +6,8 @@ Everything else must agree with these. They are surfaced as add-on options
 
 from __future__ import annotations
 
+LIVE_VOICE_MODEL = "gpt-live-1.2"
+
 # --- Attention / ducking levels (HomePod volume %) ---
 DUCK_LEVEL = 0  # LISTENING / AI_SPEAKING — 0 = mute. Under half-duplex the mic is gated
 # while the assistant speaks, so it never needs to hear over the music; a clean mute reads

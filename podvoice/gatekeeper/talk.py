@@ -24,11 +24,12 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
 from aiohttp import WSMsgType
@@ -153,13 +154,13 @@ class TalkConnection:
             if item is None:
                 return
             kind, payload, done = item
-            # A timed-out navigation still queued behind other frames must not move the page.
+            # A cancelled request queued behind other frames cannot move the page or start a peer.
             if (
                 kind == "json"
                 and done is not None
                 and done.cancelled()
                 and isinstance(payload, dict)
-                and payload.get("type") == "navigate"
+                and payload.get("type") in ("navigate", "live_instant")
             ):
                 continue
             try:
@@ -203,6 +204,9 @@ class _LiveHandshake:
     input_mode_revision: int = 0
     activity_seq: int = 0
     activity_timestamp_ms: float = -1.0
+    instant: tuple[str, str] | None = field(default=None, repr=False)
+    instant_started: asyncio.Future[tuple[str, str]] | None = field(default=None, repr=False)
+    instant_send: asyncio.Task[bool] | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -380,6 +384,15 @@ class BrowserLink:
             self._require_live(handshake)
             if handshake.provider_session_id is not None:
                 raise RuntimeError("browser_live_answer_already_issued")
+            instant = handshake.instant_started
+            if instant is not None and (
+                not instant.done()
+                or instant.cancelled()
+                or instant.result()[0] != session_id
+                or not self._current_wall()
+            ):
+                raise RuntimeError("browser_live_instant_mismatch")
+            handshake.instant = None
             handshake.provider_session_id, handshake.generation = session_id, generation
             if not await self._safe_json(
                 {"type": "live_answer", "sdp": sdp, **self._live_identity(handshake)}
@@ -400,6 +413,51 @@ class BrowserLink:
             "provider_session_id": handshake.provider_session_id,
             "generation": handshake.generation,
         }
+
+    def _current_wall(self) -> bool:
+        return self.wall_current is not None and self.wall_current()
+
+    @property
+    def live_instant(
+        self,
+    ) -> tuple[str, str, Callable[[str], Awaitable[tuple[str, str]]]] | None:
+        """One wall-only activation. Its receipt is not the final Live readiness edge."""
+        handshake = self._live_handshake
+        if handshake is None or handshake.instant is None or not self._current_wall():
+            return None
+
+        async def activate(sdp: str) -> tuple[str, str]:
+            self._require_live(handshake)
+            if (
+                handshake.instant is None
+                or not self._current_wall()
+                or not isinstance(sdp, str)
+                or not sdp.startswith("v=0")
+                or len(sdp.encode()) > 65536
+            ):
+                raise RuntimeError("browser_live_instant_unavailable")
+            # Consume before the first await. Even a lost send cannot be replayed.
+            handshake.instant = None
+            receipt = handshake.instant_started = asyncio.get_running_loop().create_future()
+            # Stop also has to cancel an activation stuck in the ordered socket queue.
+            handshake.instant_send = asyncio.create_task(
+                self._safe_json(
+                    {"type": "live_instant", "attempt_id": handshake.attempt_id, "sdp": sdp}
+                )
+            )
+            try:
+                if not await handshake.instant_send:
+                    raise RuntimeError("browser_live_instant_send_failed")
+                result = await receipt
+                self._require_live(handshake)
+                if not self._current_wall():
+                    raise RuntimeError("browser_live_instant_superseded")
+                return result
+            finally:
+                handshake.instant_send = None
+                receipt.cancel()
+
+        return (*handshake.instant, activate)
 
     @property
     def live_input_audio_enabled(self) -> bool:
@@ -448,12 +506,7 @@ class BrowserLink:
         self._require_live(handshake)
 
     def can_navigate(self) -> bool:
-        return bool(
-            self.navigation_enabled
-            and not self._socket_closed
-            and self.wall_current
-            and self.wall_current()
-        )
+        return bool(self.navigation_enabled and not self._socket_closed and self._current_wall())
 
     async def navigate(self, destination: str) -> str:
         """One move on this live link. Sending bytes is never proof the screen opened."""
@@ -505,7 +558,15 @@ class BrowserLink:
         handshake = self._live_handshake
         if handshake is not None:
             handshake.valid = False
-            for future in (handshake.offer, handshake.started, handshake.resumed, handshake.held):
+            handshake.instant = None
+            for future in (
+                handshake.offer,
+                handshake.instant_started,
+                handshake.instant_send,
+                handshake.started,
+                handshake.resumed,
+                handshake.held,
+            ):
                 if future is not None and not future.done():
                     future.cancel()
 
@@ -665,7 +726,30 @@ class BrowserLink:
                 self.invalidate_live_handshake()
                 return True
             handshake.microphone = data["microphone"]
+            token, owner = data.get("instant_token"), data.get("instant_owner")
+            if (
+                handshake.microphone
+                and handshake.rotation_token is None
+                and self._current_wall()
+                and isinstance(token, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
+                and isinstance(owner, str)
+                and re.fullmatch(r"[a-f0-9]{64}", owner)
+            ):
+                handshake.instant = (token, owner)
             handshake.offer.set_result(offer)
+        elif kind == "live_instant_started":
+            receipt = handshake.instant_started
+            session_id, event_id = data.get("provider_session_id"), data.get("event_id")
+            if (
+                receipt is not None
+                and not receipt.done()
+                and isinstance(session_id, str)
+                and re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", session_id)
+                and isinstance(event_id, str)
+                and re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", event_id)
+            ):
+                receipt.set_result((session_id, event_id))
         elif kind == "live_resumed":
             if (
                 handshake.rotation_token is not None
@@ -1295,6 +1379,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                     begin_stop(data["command_id"])
                 elif kind in {
                     "live_offer",
+                    "live_instant_started",
                     "live_started",
                     "live_stopped",
                     "live_fault",

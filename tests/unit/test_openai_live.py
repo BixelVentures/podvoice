@@ -2162,7 +2162,7 @@ async def test_real_sdk_startup_backend_matches_budget_owner_and_explicit_overri
         await session.connect()
         startup = next(event for event in sdk.wire if event["type"] == "session.start")
         configuration = startup["session"]
-        assert configuration["model"] == "gpt-live-1"
+        assert configuration["model"] == "gpt-live-1.2"
         responses = configuration["delegation"]["responses"]
         assert responses["model"] == expected_model
         assert responses["max_output_tokens"] == 1024

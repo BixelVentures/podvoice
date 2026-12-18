@@ -22,7 +22,7 @@ import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
 import {
-  dismissInsecurePage, FAILURE, holdToTalk, stopWallTalk, talking, toggleWallMicMute,
+  dismissInsecurePage, FAILURE, holdToTalk, prepareWallTalk, stopWallTalk, talking, toggleWallMicMute,
   useWallMicLevel, useWallOutputLevel, useWallTalk,
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
@@ -225,7 +225,7 @@ function useConversation() {
       window.removeEventListener('keydown', escape);
     };
   }, [active, toggle]);
-  return {phase, active, muted: !!talk.muted, board: talk.board, error: talk.failure, toggle};
+  return {room, phase, active, muted: !!talk.muted, board: talk.board, error: talk.failure, toggle};
 }
 
 const voiceHelp: Partial<Record<string, string>> = {
@@ -431,6 +431,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const background = useRef<HTMLDivElement>(null);
   const resting = useRest(state => state.mounted);
   const covered = useRest(state => state.active);
+  useEffect(() => {
+    if (connected && !covered && voice.phase === 'ready' && voice.room) return prepareWallTalk(voice.room);
+  }, [connected, generation, covered, voice.phase, voice.room]);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
   // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
