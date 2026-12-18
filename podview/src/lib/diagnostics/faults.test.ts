@@ -209,3 +209,19 @@ it('accepts only closed vehicle diagnostics, including legacy batches', async ()
     {screen: 'vehicle', action: 'vehicle_climate_on', code: 'unknown_low_soc', count: 1, max_ms: 0},
   ]);
 });
+
+it('separates structural failures, never accepting arbitrary values or additional fields', async () => {
+  sender = open();
+  const detail = {stage: 'read', cause: 'object'} as const;
+  recordFault('recipes', 'error', 5, undefined, detail);
+  recordFault('recipes', 'error', 6, undefined, detail);
+  recordFault('recipes', 'error', 7, undefined, {...detail, cause: 'type_error'});
+  recordFault('recipes', 'error', 8, undefined, {...detail, cause: 'private'} as unknown as typeof detail);
+  const hostile = {...detail, token: 'private'};
+  recordFault('recipes', 'error', 9, undefined, hostile);
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS.mock.calls[0]?.[0].rows).toEqual([
+    {screen: 'find', action: 'recipes', code: 'error', count: 2, max_ms: 6, stage: 'read', cause: 'object'},
+    {screen: 'find', action: 'recipes', code: 'error', count: 1, max_ms: 7, stage: 'read', cause: 'type_error'},
+  ]);
+});

@@ -6,6 +6,7 @@
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
 // own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
 // old one at once (last tap wins) and nothing is ever read again by itself.
+import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
@@ -154,7 +155,10 @@ export const findKey = (...parts: string[]) => [...haKeys.read, 'find', ...parts
 async function read<T>(service: string, data: Record<string, unknown>, schema: z.ZodType<T>) {
   const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, schema);
   // A refused or lost call is shown as such; it is never sent again by itself.
-  if (!result.ok) throw new FindFailure(result.reason === 'unreadable' ? 'unreadable' : 'podconnect_unavailable');
+  if (!result.ok) {
+    const code = result.reason === 'unreadable' ? 'unreadable' : 'podconnect_unavailable';
+    throw queryFailure(result, new FindFailure(code));
+  }
   return result.value;
 }
 
@@ -454,7 +458,7 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
         {domain: 'podvoice', service: 'music_shelf', data: {shelf: shelf.service}, returnResponse: true},
         tracksSchema,
       );
-      if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.ok) throw queryFailure(result);
       noteWaiting(`shelf:${shelf.kind}`, result.value);
       // The same track twice on a shelf is one card.
       const items = result.value.tracks

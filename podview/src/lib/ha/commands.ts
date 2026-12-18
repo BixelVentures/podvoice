@@ -9,13 +9,14 @@
 // never told (only HA's refusal or a call that never left is). A wish for a state the engine says it produced after
 // a command (play/pause: PodConnect's command revision) also holds against history: a state the engine produced
 // before the tap never flips the control back.
+import {commandTrace, withCause} from '../diagnostics/cause';
 import {create, useStore} from 'zustand';
 import {recordFault, vehicleActivity} from '../diagnostics/faults';
 import {failureCode} from './errors';
 import type {HaFailure} from './errors';
 import type {HassEntityState} from './hass';
 import type {CallOutcome, HaTransport} from './transport';
-import {transport as appTransport} from './transport';
+import {readFailure, transport as appTransport} from './transport';
 
 // 'held': HA accepted the call and shows the wish (its own write), but the engine has not yet observed it after the
 // tap; the control shows the wish, without busy, until it does.
@@ -159,7 +160,12 @@ export function createCommandStore(source: HaTransport = appTransport) {
     if (wish?.seq !== id) return;
     if (wish.phase !== 'held' && confirms.has(key)) {
       const code = expired ? (wish.phase === 'awaiting' ? 'unconfirmed' : 'timeout') : failureCode(failure);
-      recordFault(action(wish), code, Date.now() - wish.sentAt);
+      const trace = expired
+        ? (wish.phase === 'awaiting'
+          ? {stage: 'command_confirm', cause: 'unobserved'} as const
+          : {stage: 'command_send', cause: 'timeout'} as const)
+        : commandTrace(failure);
+      recordFault(action(wish), code, Date.now() - wish.sentAt, undefined, trace);
     }
     if (wish.phase === 'held' || (phase === 'unknown' && visible.has(key))) {
       // HA accepted it and shows it (the engine just never said it observed it), or the control shows the speaker's
@@ -268,7 +274,18 @@ export function createCommandStore(source: HaTransport = appTransport) {
         notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
       }, request.timeoutMs ?? WISH_TIMEOUT_MS),
     );
-    void request.call().then(result => {
+    // A thrown adapter error is not proof of refusal. It may have happened after dispatch.
+    const interrupted = (error: unknown) => {
+      if (current(key, id) && confirms.has(key)) notice(key, id, withCause(readFailure(null), error));
+    };
+    let dispatched: Promise<CallOutcome>;
+    try {
+      dispatched = request.call();
+    } catch (error) {
+      interrupted(error);
+      return id;
+    }
+    void dispatched.then(result => {
       if (!current(key, id)) return;
       if (!result.ok) {
         notice(key, id, result);
@@ -290,7 +307,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
       }
       const wish = store.getState().wishes[key];
       if (wish?.phase === 'sending') put({...wish, phase: 'awaiting', answeredAt: Date.now()}, key);
-    });
+    }, interrupted);
     return id;
   }
 

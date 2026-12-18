@@ -5,6 +5,7 @@
 // - `resync` re-reads everything from the last `hass` and asks reads that are not pushed (forecasts, timers) again:
 //   the wall iPad sleeps, and a page coming back must not show what it knew before it slept.
 // - Commands are zod-validated before they reach hass.callService / hass.callWS; an answer is read, never resent.
+import {withCause} from '../diagnostics/cause';
 import type {QueryClient} from '@tanstack/react-query';
 import {useQueries, useQuery} from '@tanstack/react-query';
 import {useEffect} from 'react';
@@ -302,7 +303,7 @@ export async function callService(call: ServiceCall, source: HaTransport = trans
     );
     return {ok: true, response};
   } catch (error) {
-    return {ok: false, ...readFailure(error)};
+    return withCause({ok: false as const, ...readFailure(error)}, error);
   }
 }
 
@@ -344,7 +345,7 @@ export async function callWs<T>(
     const parsed = schema.safeParse(await hass.callWS(message));
     return parsed.success ? {ok: true, value: parsed.data} : {ok: false, outcome: 'unknown', reason: 'unreadable'};
   } catch (error) {
-    return {ok: false, ...readFailure(error)};
+    return withCause({ok: false as const, ...readFailure(error)}, error);
   }
 }
 

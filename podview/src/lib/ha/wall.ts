@@ -6,6 +6,7 @@
 // device); only without that answer is the wall the Companion device in kiosk mode (the first by name when there are
 // several). The sheet names that device. Nothing here is guessed: a value HA does not report
 // reads »Ikke oplyst«, and without kiosk mode there is no brightness control at all.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
@@ -102,7 +103,7 @@ export interface WallSettings {
 async function readWall(data: WallSettings & {sync?: boolean}, source: HaTransport) {
   const result = await serviceResponse({domain: 'podvoice', service: 'wall', data: {...data}, returnResponse: true},
     wallSchema, source);
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return result.value;
 }
 

@@ -8,6 +8,7 @@
 // Ro opens, the read carries `opened`, and the integration polls iCloud by day if its last poll is 5 minutes old.
 // »Hent nu« (Skærm og enhed) is `podvoice.photos_refresh`: the integration reads the album at once and answers the
 // same way.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useRef} from 'react';
@@ -71,7 +72,7 @@ async function read(service: 'photos' | 'photos_refresh', source: HaTransport,
   data: Record<string, unknown> = {}): Promise<PhotoAlbum> {
   const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, albumSchema,
     source);
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return result.value;
 }
 

@@ -4,6 +4,7 @@
 // speaker starts or stops playing radio; nothing is polled from the page and no service call is recorded. The room's
 // media_player (podconnect_source: radio) is the speaker's status and confirms a start or stop; a radio Speakers
 // cannot be reached is said so, never guessed. An integration without the subscription is read once.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
@@ -53,7 +54,7 @@ async function readRadio(source: HaTransport = appTransport): Promise<RadioState
     radioSchema,
     source,
   );
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return result.value;
 }
 

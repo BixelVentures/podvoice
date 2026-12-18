@@ -1,5 +1,7 @@
 // One tap appends one song to an existing native queue. The bridge checks the session, prepares and commits;
 // only its explicit confirmation counts. Neither a play command nor an optimistic queue row is a fallback.
+import type {FaultTrace} from '../diagnostics/cause';
+import {commandTrace} from '../diagnostics/cause';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {recordFault} from '../diagnostics/faults';
@@ -31,8 +33,9 @@ interface Insert {
 }
 
 async function send({client, source, room, uri, generation, track}: Insert, at: number): Promise<QueueOutcome> {
-  const finish = (outcome: QueueOutcome, code: string): QueueOutcome => {
-    recordFault('queue_add', code, Date.now() - at);
+  const finish = (outcome: QueueOutcome, code: string, trace?: FaultTrace): QueueOutcome => {
+    if (trace) recordFault('queue_add', code, Date.now() - at, undefined, trace);
+    else recordFault('queue_add', code, Date.now() - at);
     return outcome;
   };
   const entity = source.read(room);
@@ -51,11 +54,11 @@ async function send({client, source, room, uri, generation, track}: Insert, at: 
     domain: 'podvoice', service: 'music_queue_add', data: {entity_id: room, uri}, returnResponse: true,
   }, receipt, source)]);
   clearTimeout(timer);
-  if (!result) return finish('unknown', 'timeout');
-  if (!result.ok) return finish(result.outcome, failureCode(result));
+  if (!result) return finish('unknown', 'timeout', {stage: 'command_send', cause: 'timeout'});
+  if (!result.ok) return finish(result.outcome, failureCode(result), commandTrace(result));
   const answer = result.value;
   if (!answer.ok) {
-    if (answer.outcome === 'unknown') return finish('unknown', 'unknown');
+    if (answer.outcome === 'unknown') return finish('unknown', 'unknown', {stage: 'command_reply', cause: 'service'});
     if (answer.reason === 'read_only') return finish('read_only', 'policy');
     if (answer.reason === 'no_session' || answer.reason === 'session_changed') {
       return finish('no_session', 'conflict');

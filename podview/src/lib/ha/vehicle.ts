@@ -6,6 +6,7 @@
 // by the integration. Unlock, trunk and climate on ask for confirmation within 15 s; the other actions
 // normally go directly. Only the integration can decide whether a send is allowed or an override is required.
 // The car's own HA entity (lock, climate, cover, switch, select) is the proof; nothing is resent.
+import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
@@ -152,7 +153,7 @@ export function useVehicleHistory(deviceId: string | null, generation: number, l
           returnResponse: true},
         historySchema,
       );
-      if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.ok) throw queryFailure(result);
       return result.value;
     },
   });

@@ -8,6 +8,7 @@
 // - Errors never lock or stick: an unknown outcome is shown once, never resent, and the next tap goes through.
 // The speaker picker's own lifecycle (2.1.33): the next start's destination, a choice made while the player shows
 // the room's last report (warm-up) and a choice made while a start is on its way are each made once, later.
+import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
@@ -153,7 +154,7 @@ export function useQueue(entityId: string | null, track: string, generation: num
       const shown = client.getQueryData<QueueRead>(key);
       if (!result.ok) {
         if (shown) return shown;
-        throw new Error(result.reason || result.outcome);
+        throw queryFailure(result);
       }
       if (shown?.status === 'ready' && result.value.status !== 'ready') return shown;
       // A moment's »not yet« with nothing shown is tried again soon (the retry above), not shown for a minute.

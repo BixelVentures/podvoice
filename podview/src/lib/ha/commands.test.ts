@@ -37,6 +37,33 @@ describe('HA command lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('counts a novel transport failure once without a device id or error detail', async () => {
+    const {fake, store} = setup();
+    fake.handle('light.turn_on', () => Promise.reject(new TypeError('private token')));
+    lightCommands(store).power('light.kokken_o', true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.calls).toHaveLength(1);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['light', 'unknown', 0, undefined, {stage: 'command_send', cause: 'type_error'}],
+    ]);
+    store.dispose();
+  });
+
+  it.each([true, false])('closes an unexpected adapter failure once (sync=%s)', async sync => {
+    const {store} = setup();
+    const call = vi.fn(() => {
+      if (sync) throw new RangeError('private token');
+      return Promise.reject(new RangeError('private token'));
+    });
+    store.send({key: 'private', entityId: null, value: 'private', call, confirm: () => false});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['command', 'unknown', 0, undefined, {stage: 'command_send', cause: 'range_error'}],
+    ]);
+    store.dispose();
+  });
+
   it('counts two separate confirmed climate starts, never the confirmation prompt or dismissal', async () => {
     const {fake, store} = setup();
     fake.handle('podvoice.vehicle_command', data => ({response: data.confirmation
@@ -54,7 +81,8 @@ describe('HA command lifecycle', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fake.calls.filter(c => c.service === 'vehicle_command')).toHaveLength(4);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['vehicle_climate_on', 'unknown_service', 0], ['vehicle_climate_on', 'unknown_service', 0],
+      ['vehicle_climate_on', 'unknown_service', 0, undefined, {stage: 'command_reply', cause: 'service'}],
+      ['vehicle_climate_on', 'unknown_service', 0, undefined, {stage: 'command_reply', cause: 'service'}],
     ]);
     store.dispose();
   });
@@ -75,7 +103,9 @@ describe('HA command lifecycle', () => {
     fake.handle('podvoice.vehicle_command', () => ({response: {outcome, vehicleError}}));
     vehicleCommands(store)({car, action: 'climateOff'});
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['vehicle_climate_off', code, 0]]);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['vehicle_climate_off', code, 0, undefined, {stage: 'command_reply', cause: 'service'}],
+    ]);
     store.dispose();
   });
 
@@ -89,7 +119,8 @@ describe('HA command lifecycle', () => {
     send({car, action: 'temperature', args: {temperature: 19}});
     await vi.advanceTimersByTimeAsync(60_000);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['vehicle_prepare', 'conflict', 0], ['vehicle_temperature', 'unconfirmed', 60_000],
+      ['vehicle_prepare', 'conflict', 0, undefined, {stage: 'command_reply', cause: 'service'}],
+      ['vehicle_temperature', 'unconfirmed', 60_000, undefined, {stage: 'command_confirm', cause: 'unobserved'}],
     ]);
     store.dispose();
   });
@@ -100,7 +131,9 @@ describe('HA command lifecycle', () => {
     fake.handle('podvoice.vehicle_command', () => Promise.reject(timeout));
     vehicleCommands(store)({car, action: 'climateOn', confirmation});
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['vehicle_climate_on', 'unknown', 0]]);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['vehicle_climate_on', 'unknown', 0, undefined, {stage: 'command_send', cause: 'timeout'}],
+    ]);
     store.dispose();
   });
 
@@ -129,7 +162,8 @@ describe('HA command lifecycle', () => {
     media.skip('media_player.kokkenalrum', 'next');
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + NOTICE_MS);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['volume', 'ok', 100], ['skip', 'unconfirmed', WISH_TIMEOUT_MS],
+      ['volume', 'ok', 100],
+      ['skip', 'unconfirmed', WISH_TIMEOUT_MS, undefined, {stage: 'command_confirm', cause: 'unobserved'}],
     ]);
   });
 
@@ -141,7 +175,9 @@ describe('HA command lifecycle', () => {
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
     reject({code: 'home_assistant_error', message: 'private'});
     await vi.advanceTimersByTimeAsync(NOTICE_MS);
-    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['light', 'timeout', WISH_TIMEOUT_MS]]);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['light', 'timeout', WISH_TIMEOUT_MS, undefined, {stage: 'command_send', cause: 'timeout'}],
+    ]);
   });
 
   it('keeps policy separate from faults and never reports a translated room', async () => {
@@ -152,7 +188,9 @@ describe('HA command lifecycle', () => {
     })));
     mediaCommands(store).skip('media_player.kokkenalrum', 'next');
     await vi.advanceTimersByTimeAsync(NOTICE_MS);
-    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['skip', 'policy', expect.any(Number)]]);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['skip', 'policy', expect.any(Number), undefined, {stage: 'command_send', cause: 'validation'}],
+    ]);
   });
 
   it('shows the wish at once and ends it when HA shows the effect', async () => {

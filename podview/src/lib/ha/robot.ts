@@ -4,6 +4,7 @@
 // so its state is live; the integration pushes the rest over podvoice/robot_subscribe whenever the vacuum or a sensor
 // changes (lib/ha/pushed.ts), so nothing is polled. A command is podvoice.robot_command: sent once from the state the
 // user saw, and the vacuum entity's next state is its proof.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
@@ -236,7 +237,7 @@ export function cleaningQuery(entityId: string, generation: number) {
         {domain: 'podvoice', service: 'robot_cleaning_state', data: {entity_id: entityId}, returnResponse: true},
         cleaningSchema,
       );
-      if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.ok) throw queryFailure(result);
       return result.value;
     },
   };

@@ -11,7 +11,7 @@ import {attemptUrl, loadWithRetry, retryDelay} from './loader';
 import {RELOAD_EVERY_MS, RELOAD_KEY, RELOAD_STARTUP_MS, reloadAllowed, reloadPage} from './reload';
 import {RELOAD_WHY_KEY} from './stall';
 import {createWatchdog} from './watchdog';
-import {createReporter} from './report';
+import {createReporter, errorReport} from './report';
 import {createFakeHass} from '../lib/ha/ha-fixture';
 import {createHaTransport} from '../lib/ha/transport';
 import {createQueryClient} from '../lib/query/client';
@@ -43,7 +43,7 @@ describe('error boundaries', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByText('Skærmen kunne ikke vises')).toBeTruthy();
     expect(screen.getByText('Hjem stays')).toBeTruthy();
-    expect(reports).toEqual([expect.objectContaining({kind: 'boundary', message: 'Error: Lys broke'})]);
+    expect(reports).toEqual([expect.objectContaining({kind: 'boundary', message: 'exception'})]);
     broken = false;
     await user.click(screen.getByRole('button', {name: 'Prøv igen'}));
     expect(screen.getByText('Lys works')).toBeTruthy();
@@ -416,16 +416,21 @@ describe('reports to HA', () => {
     return {fake, reporter, step: (ms: number) => { now += ms; }};
   }
 
-  it('sends with context, once a minute per message, a few a minute in all', () => {
+  it('removes error text, locations and context before queueing or throttling', () => {
     const {fake, reporter, step} = setup();
-    reporter.report({kind: 'error', message: 'TypeError: x'});
-    reporter.report({kind: 'error', message: 'TypeError: x'});
-    expect(fake.ws).toEqual([{type: 'podvoice/panel_report', kind: 'error', message: 'TypeError: x', bundle: 'abc',
-      room: 'kokken'}]);
-    for (let i = 0; i < 10; i += 1) reporter.report({kind: 'error', message: `e${String(i)}`});
+    const report = errorReport('error', new TypeError('private'), 'private URL and stack');
+    expect(report).toEqual({kind: 'error', message: 'type_error'});
+    reporter.report(report);
+    reporter.report(errorReport('error', new TypeError('another private message')));
+    expect(fake.ws).toEqual([{type: 'podvoice/panel_report', kind: 'error', message: 'type_error', bundle: 'abc'}]);
+    reporter.report({kind: 'error', message: 'private', detail: 'private stack'});
+    for (const error of [1, {}, new SyntaxError(), new Error(), false, null]) {
+      reporter.report(errorReport('error', error));
+    }
     expect(fake.ws).toHaveLength(6);
+    expect(JSON.stringify(fake.ws)).not.toMatch(/private|kokken/);
     step(61_000);
-    reporter.report({kind: 'error', message: 'TypeError: x'});
+    reporter.report(report);
     expect(fake.ws).toHaveLength(7);
   });
 

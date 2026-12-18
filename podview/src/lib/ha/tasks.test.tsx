@@ -40,7 +40,8 @@ describe('household tasks', () => {
     act(() => { result.current.create({what: 'Private', who: 0, when: '08:10'}, [0]); });
     await waitFor(() => { expect(result.current.error).toMatch(/ikke bekræftet/i); });
     expect(vi.mocked(recordFault).mock.calls).toEqual([
-      ['task_read', 'ok', expect.any(Number)], ['task_write', 'unreadable', expect.any(Number)],
+      ['task_read', 'ok', expect.any(Number)],
+      ['task_write', 'unreadable', expect.any(Number), undefined, {stage: 'command_reply', cause: 'validation'}],
       ['task_read', 'ok', expect.any(Number)],
     ]);
   });

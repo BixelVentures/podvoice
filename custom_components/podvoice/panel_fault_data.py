@@ -15,6 +15,7 @@ SCREENS = frozenset(
 )
 ACTIONS = frozenset(
     (
+        "read wall radio_read speaker_rooms "
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
         "vehicle_status vehicle_history vehicle_prepare vehicle_climate_on vehicle_climate_off "
         "vehicle_temperature vehicle_defrost_on vehicle_defrost_off vehicle_driver_seat "
@@ -22,6 +23,15 @@ ACTIONS = frozenset(
         "task_write command radio search picks library queue_read weather photos recipes answers talk link "
         "tap page navigation ro_open ro_close scroll press render speaker resume_frame "
         "ipad_return ipad_touch ipad_pointer ipad_click ipad_host_pointer"
+    ).split()
+)
+STAGES = frozenset(
+    "command_check command_send command_reply command_confirm read read_reply read_page render".split()
+)
+CAUSES = frozenset(
+    (
+        "type_error syntax_error range_error reference_error network abort timeout validation "
+        "permission ha_service ha_other exception object text number empty other unobserved offline service"
     ).split()
 )
 UNKNOWN_EFFECTS = frozenset(
@@ -60,25 +70,27 @@ def clean_batch(msg: Any, now_s: int) -> dict | None:
     rows = msg["rows"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 32:
         return None
+    required = {"screen", "action", "code", "count", "max_ms"}
     for row in rows:
-        if not isinstance(row, dict) or row.keys() != {
-            "screen",
-            "action",
-            "code",
-            "count",
-            "max_ms",
-        }:
+        if not isinstance(row, dict) or row.keys() not in (required, required | {"stage", "cause"}):
             return None
         for key, allowed in (("screen", SCREENS), ("action", ACTIONS), ("code", CODES)):
             if not isinstance(row[key], str) or row[key] not in allowed:
                 return None
+        if "stage" in row:
+            if row["code"] in {"ok", "recovered"}:
+                return None
+            for key, allowed in (("stage", STAGES), ("cause", CAUSES)):
+                if not isinstance(row[key], str) or row[key] not in allowed:
+                    return None
         if not _integer(row["count"], 1, 10000) or not _integer(row["max_ms"], 0, 3600000):
             return None
     return msg
 
 
 def _fingerprint(row: dict) -> tuple[str, ...]:
-    return row["bundle"], row["screen"], row["action"], row["code"]
+    key = row["bundle"], row["screen"], row["action"], row["code"]
+    return (*key, row["stage"], row["cause"]) if "stage" in row else key
 
 
 def _combine(old: dict | None, row: dict) -> dict:
@@ -189,7 +201,7 @@ def summary(data: dict, now_s: int) -> dict:
         groups.append(
             row
             | {
-                "priority": _priority(key[-1]),
+                "priority": _priority(row["code"]),
                 "count_24h": recent[key],
                 "attempts_24h": info["attempts_24h"],
                 "attempts": info["attempts"],

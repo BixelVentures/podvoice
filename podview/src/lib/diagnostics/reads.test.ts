@@ -1,5 +1,8 @@
-import {QueryObserver} from '@tanstack/react-query';
+import {InfiniteQueryObserver, QueryObserver} from '@tanstack/react-query';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {createFakeHass} from '../ha/ha-fixture';
+import {callService, createHaTransport} from '../ha/transport';
+import {queryFailure} from './cause';
 import {createQueryClient} from '../query/client';
 import {recordFault} from './faults';
 import {installReadDiagnostics} from './reads';
@@ -40,7 +43,8 @@ it('reports one terminal failure after retries, then a confirmed recovery for th
   search.read.mockRejectedValue(new Error('private message'));
   await search.refresh();
   expect(search.read).toHaveBeenCalledTimes(3);
-  expect(fault.mock.calls).toEqual([['search', 'error', expect.any(Number)]]);
+  const failure = ['search', 'error', expect.any(Number), undefined, {stage: 'read', cause: 'exception'}];
+  expect(fault.mock.calls).toEqual([failure]);
   search.push({ok: true});
   await watch(['find', 'search', 'all', 'another question']).refresh();
   expect(fault).toHaveBeenCalledTimes(1);
@@ -48,11 +52,11 @@ it('reports one terminal failure after retries, then a confirmed recovery for th
   await search.refresh();
   await search.refresh();
   expect(fault.mock.calls).toEqual([
-    ['search', 'error', expect.any(Number)], ['search', 'recovered', expect.any(Number)],
+    failure, ['search', 'recovered', expect.any(Number)],
   ]);
 });
 
-it('ignores prewarm, an aborted read, unobserved reads, tasks, unknown keys and events after disposal', async () => {
+it('ignores prewarm, cancelled or hidden reads, tasks and events after disposal', async () => {
   const queue = watch(['queue', 'private room', 'private song', 1]);
   queue.read.mockRejectedValue(new Error('timeout'));
   await queue.refresh();
@@ -65,7 +69,7 @@ it('ignores prewarm, an aborted read, unobserved reads, tasks, unknown keys and 
     .catch(() => undefined);
   layer.replaceChildren();
   layer.dataset.screen = 'home';
-  for (const key of [['find', 'moods'], ['find', 'picks'], ['tasks'], ['private'], ['find', 'private']]) {
+  for (const key of [['find', 'moods'], ['find', 'picks'], ['tasks'], ['find', 'private']]) {
     const hidden = watch(key);
     hidden.read.mockRejectedValue(new Error('timeout'));
     await hidden.refresh();
@@ -89,7 +93,11 @@ it.each([
   const query = watch([...key]);
   query.read.mockRejectedValue(Object.assign(new Error('private'), {code: reason}));
   await query.refresh();
-  expect(fault.mock.calls).toEqual([[action, code, expect.any(Number)]]);
+  const cause = code === 'timeout' ? 'timeout' : code === 'offline' ? 'offline' :
+    code === 'unreadable' ? 'validation' : 'ha_other';
+  expect(fault.mock.calls).toEqual([
+    [action, code, expect.any(Number), undefined, {stage: 'read', cause}],
+  ]);
 });
 
 it('recognizes failed replies, but pending weather and optimistic recipe writes cannot signal recovery', async () => {
@@ -178,5 +186,76 @@ it('separates status and history failures and their recoveries from vehicle acti
   expect(fault.mock.calls.map(call => call.slice(0, 2))).toEqual([
     ['vehicle_status', 'unknown'], ['vehicle_history', 'unknown'],
     ['vehicle_status', 'recovered'], ['vehicle_history', 'recovered'],
+  ]);
+});
+
+it('separates unrecognised exceptions from failed results without query keys or response values', async () => {
+  layer.dataset.screen = 'recipes';
+  const query = watch(['recipes', 'private-id']);
+  query.read.mockRejectedValueOnce(new TypeError('private token'))
+    .mockResolvedValueOnce({ok: false, error: 'private detail'});
+  await query.refresh();
+  await query.refresh();
+  expect(fault.mock.calls).toEqual([
+    ['recipes', 'error', expect.any(Number), undefined, {stage: 'read', cause: 'type_error'}],
+    ['recipes', 'error', expect.any(Number), undefined, {stage: 'read_reply', cause: 'text'}],
+  ]);
+});
+
+it('keeps only the cause of an unfamiliar HA error through a query wrapper', async () => {
+  layer.dataset.screen = 'radio';
+  const transport = createHaTransport(client);
+  const fake = createFakeHass({onChange: transport.setHass});
+  transport.setHass(fake.hass);
+  fake.handle('podvoice.radio_state', () =>
+    Promise.reject(Object.assign(new Error('private token'), {code: 'private code'})));
+  const query = watch(['radio', 'private-id']);
+  query.read.mockImplementationOnce(async () => {
+    const result = await callService({domain: 'podvoice', service: 'radio_state'}, transport);
+    if (!result.ok) throw queryFailure(result);
+    return result;
+  });
+  await query.refresh();
+  expect(fault.mock.calls).toEqual([
+    ['radio_read', 'error', expect.any(Number), undefined, {stage: 'read', cause: 'ha_other'}],
+  ]);
+});
+
+it('groups future active reads without their keys and excludes hidden screens and prewarm', async () => {
+  const unknown = watch(['private topic', 'private search']);
+  unknown.read.mockRejectedValue(new SyntaxError('private'));
+  layer.dataset.place = 'left';
+  await unknown.refresh();
+  layer.dataset.place = 'center';
+  const inactive = watch(['private inactive'], 0, false);
+  inactive.read.mockRejectedValue(new Error('private'));
+  await inactive.refresh();
+  await unknown.refresh();
+  unknown.read.mockResolvedValueOnce({ok: true});
+  await unknown.refresh();
+  expect(fault.mock.calls).toEqual([
+    ['read', 'error', expect.any(Number), undefined, {stage: 'read', cause: 'syntax_error'}],
+    ['read', 'recovered', expect.any(Number)],
+  ]);
+});
+
+it('counts collection and next-page failures in the detail, with no URI or page cursor', async () => {
+  const host = Object.assign(document.createElement('div'), {id: 'find-view'});
+  host.append(Object.assign(document.createElement('div'), {hidden: true}));
+  layer.append(host);
+  const read = vi.fn<() => Promise<unknown>>().mockRejectedValueOnce(new Error('private'))
+    .mockResolvedValueOnce({items: []}).mockRejectedValueOnce(new RangeError('private'));
+  const observer = new InfiniteQueryObserver(client, {
+    queryKey: ['ha', 'read', 'find', 'collection', 'spotify:playlist:private'],
+    queryFn: read, retry: 0, initialPageParam: 0, getNextPageParam: () => 55,
+  });
+  stops.push(observer.subscribe(() => undefined));
+  await observer.refetch();
+  await observer.refetch();
+  await observer.fetchNextPage();
+  expect(fault.mock.calls).toEqual([
+    ['library', 'error', expect.any(Number), undefined, {stage: 'read', cause: 'exception'}],
+    ['library', 'recovered', expect.any(Number)],
+    ['library', 'error', expect.any(Number), undefined, {stage: 'read_page', cause: 'range_error'}],
   ]);
 });

@@ -1,5 +1,7 @@
 // Pligter: Hjem and the full screen share a single subscription and write queue for this calendar week.
 // A write always names the exact revision it was based on. Only a validated receipt advances the queue.
+import type {FaultTrace} from '../diagnostics/cause';
+import {commandTrace} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
@@ -104,20 +106,21 @@ function session(client: QueryClient, week: string, generation: number) {
   }
 
   // Only the first queued write can have left the panel. Losing its receipt also discards later taps.
-  function discard(code: string) {
+  function discard(code: string, trace?: FaultTrace) {
     queue.forEach((item, i) => {
-      recordFault('task_write', i === 0 ? code : 'not_sent', Date.now() - item.at);
+      if (trace && i === 0) recordFault('task_write', code, Date.now() - item.at, undefined, trace);
+      else recordFault('task_write', i === 0 ? code : 'not_sent', Date.now() - item.at);
     });
     queue.length = 0;
   }
 
   // Resubscribe for a fresh read, never to send the lost action again.
-  function read(notice = '', code = 'unconfirmed') {
+  function read(notice = '', code = 'unconfirmed', trace?: FaultTrace) {
     stop?.();
     clearTimeout(timer);
     ready = false;
     error = notice;
-    discard(code);
+    discard(code, trace);
     if (pushed) confirmed = pushed;
     rows = confirmed?.jobs ?? rows;
     show();
@@ -125,7 +128,11 @@ function session(client: QueryClient, week: string, generation: number) {
     const at = Date.now();
     let waiting = true;
     const failed = (cause: string) => {
-      if (waiting || ready) recordFault('task_read', cause, waiting ? Date.now() - at : 0);
+      if (waiting || ready) {
+        const trace: FaultTrace = cause === 'unreadable' ? {stage: 'read_reply', cause: 'validation'}
+          : {stage: 'read', cause: cause === 'timeout' ? 'timeout' : 'service'};
+        recordFault('task_read', cause, waiting ? Date.now() - at : 0, undefined, trace);
+      }
       waiting = false;
       error = notice || unavailable;
       ready = false;
@@ -168,13 +175,13 @@ function session(client: QueryClient, week: string, generation: number) {
       return;
     }
     const revision = confirmed.revision;
-    timer = setTimeout(() => { read(unknown, 'timeout'); }, waitMs);
+    timer = setTimeout(() => { read(unknown, 'timeout', {stage: 'command_send', cause: 'timeout'}); }, waitMs);
     const result = await callWs({type: 'podvoice/tasks_change', week, revision, ...current.change}, snapshot);
     if (queue[0] !== current) return;
     clearTimeout(timer);
     if (!result.ok) {
       read(result.outcome === 'unknown' ? unknown : result.outcome === 'not_sent' ? offline :
-        'Ændringen blev afvist. Tjek listen igen.', failureCode(result));
+        'Ændringen blev afvist. Tjek listen igen.', failureCode(result), commandTrace(result));
       return;
     }
     const next = result.value;

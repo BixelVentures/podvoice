@@ -3,6 +3,7 @@
 // HA records as an event on the Green's slow eMMC. One subscription per command and link generation, however many
 // parts of the page read it (Hjem's tile, the screen, the shell's prefetch); the cache holds the last push. An
 // integration without the command (older than this panel) is read once through its service instead.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
@@ -27,7 +28,7 @@ async function readService<T>(state: PushedState<T>, source: HaTransport): Promi
     state.schema,
     source,
   );
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return result.value;
 }
 
