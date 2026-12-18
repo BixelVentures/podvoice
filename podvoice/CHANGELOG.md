@@ -1,3 +1,10 @@
+## 2.1.151
+
+- PodView holder kun den synlige webkiosk vågen og kan prøve igen ved første tryk efter opstart.
+  Ro forbereder billedet og åbner Hjem ved et tryk. Chad bevarer sin plads ved appskift.
+- Find musik kan åbne album og playlister med PodConnect Control 0.10.64.
+  Svar vises uafhængigt af talen. Fejlrapporten skelner mellem handlinger og statusopslag. Integration 0.1.135.
+
 ## 2.1.150
 
 - Chad kan starte musik i samme rum uden at afbryde samtalen, når lydstyrken gendannes. Integration 0.1.134.
