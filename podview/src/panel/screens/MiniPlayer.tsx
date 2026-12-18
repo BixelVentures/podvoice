@@ -19,7 +19,8 @@ import {useRadioNow} from './radio-now';
 
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
-export function MiniPlayer({inPanel = false, activeOnly = false, children}: {
+export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, children}: {
+  openPlayer?: (() => void) | undefined;
   inPanel?: boolean; activeOnly?: boolean; children?: ReactNode;
 }) {
   const home = useNav(state => currentScreen(state) === 'home');
@@ -92,18 +93,21 @@ export function MiniPlayer({inPanel = false, activeOnly = false, children}: {
   const allowed = target && target === current && !offline && !other && !pending && !moving && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));
-  const label = title ? 'Åbn afspiller · ' + title : 'Vælg musik';
+  const showPlayer = !title && inPanel ? openPlayer : undefined;
+  const emptyLabel = showPlayer ? 'Åbn afspiller' : 'Vælg musik';
+  const label = title ? 'Åbn afspiller · ' + title : emptyLabel;
   const route = radioHere ? 'radio' : title ? 'music' : 'find';
   return (
     <div id={inPanel ? 'panel-mini-player' : 'mini-player'} className={cx('flex w-full items-center',
       inPanel ? 'h-[72px] gap-3 rounded-[20px] bg-pv-surface-2 px-3'
         : 'h-12 gap-1 rounded-pv-pill bg-pv-surface pr-0.5 pl-1.5 shadow-pv-key')}>
-      <TapButton aria-label={status ? label + ' · ' + line : label} data-opens={route}
+      <TapButton aria-label={status ? label + ' · ' + line : label} data-opens={showPlayer ? 'player' : route}
         className={cx(pressable, 'flex h-full min-w-0 flex-1 items-center text-left',
           inPanel ? 'gap-3 rounded-pv-s' : 'gap-2 rounded-pv-pill')}
         onPress={() => {
           if (inPanel) stopWallTalk();
-          useNav.getState().push(route);
+          if (showPlayer) showPlayer();
+          else useNav.getState().push(route);
         }}>
         <span className={cx('relative grid shrink-0 place-items-center overflow-hidden',
           inPanel ? 'size-11 rounded-xl' : 'size-9 rounded-full', (!inPanel || title) && 'bg-pv-music')}>
@@ -113,7 +117,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, children}: {
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={cx('truncate font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
-            {title || 'Vælg musik'}
+            {title || emptyLabel}
           </span>
           {subtitle ? <span className={cx('truncate font-medium text-pv-ink-3',
             inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</span> : null}

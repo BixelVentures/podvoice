@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -46,9 +46,10 @@ function mount(before?: (fake: FakeHass) => void) {
   );
 }
 
-// The full idle player belongs on music surfaces. Radio keeps Find musik available to open.
-function showRoomPlayer() {
+// The full idle player is an explicit choice on music surfaces.
+async function showRoomPlayer() {
   act(() => { useNav.getState().push('radio'); });
+  fireEvent.click(await screen.findByRole('button', {name: 'Åbn afspiller'}));
 }
 
 const mounted = (selector: string) => {
@@ -254,11 +255,11 @@ describe('Musik on the HA panel', () => {
   it('while nothing plays a speaker tap is the next start’s destination, and Find musik starts there', async () => {
     const user = userEvent.setup();
     mount();
-    showRoomPlayer();
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
       fake.patch('media_player.stue', 'idle', {});
     });
+    await showRoomPlayer();
     const {sheet, speakers} = await openSheet(user);
     await user.click(speakers.getByRole('button', {name: 'Stue'}));
     expect(called('music_move')).toHaveLength(0);
@@ -382,7 +383,7 @@ describe('Musik on the HA panel', () => {
     await waitFor(() => { expect(aside.getByRole('button', {name: 'Afspil'})).toBeTruthy(); });
     act(() => { fake.patch('media_player.stue', 'idle', {media_title: undefined, media_content_id: undefined}); });
     await screen.findByRole('complementary', {name: 'Chad'});
-    showRoomPlayer();
+    await showRoomPlayer();
     await waitFor(() => {
       expect(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     });
@@ -412,7 +413,7 @@ describe('Musik on the HA panel', () => {
     const panel = await screen.findByRole('complementary', {name: 'Chad'});
     const face = mounted('#chad-panel-action canvas');
     const mini = mounted('#panel-mini-player');
-    for (const id of ['weather', 'robot', 'lights', 'vehicle', 'timers'] as const) {
+    for (const id of ['weather', 'robot', 'lights', 'vehicle', 'timers', 'find', 'radio'] as const) {
       act(() => { useNav.getState().push(id); });
       expect(panel.getAttribute('aria-label')).toBe('Chad');
       expect(panel.querySelector('#chad-panel-action canvas') === face).toBe(true);
@@ -427,6 +428,27 @@ describe('Musik on the HA panel', () => {
     await within(panel).findByRole('button', {name: 'Pause'});
     expect(panel.getAttribute('aria-label')).toBe('Rummets musik');
     expect(called('play_media')).toHaveLength(0);
+  });
+
+  it('keeps the queue in place when opening the idle player and restores Chad on navigation', async () => {
+    const user = userEvent.setup();
+    mount(f => {
+      f.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+    });
+    const panel = await screen.findByRole('complementary', {name: 'Chad'});
+    act(() => { useNav.getState().push('music'); });
+    const queue = useNav.getState().findPages.at(-1);
+    expect(queue?.kind).toBe('queue');
+    await user.click(within(panel).getByRole('button', {name: 'Åbn afspiller'}));
+    expect(within(panel).getByRole('button', {name: /Vælg højttaler/})).toBeTruthy();
+    expect(useNav.getState().findPages.at(-1)).toBe(queue);
+    act(() => { useNav.getState().push('radio'); });
+    expect(panel.getAttribute('aria-label')).toBe('Chad');
+    act(() => { useNav.getState().back(); });
+    expect(panel.getAttribute('aria-label')).toBe('Chad');
+    expect(useNav.getState().findPages.at(-1)).toBe(queue);
+    expect(called('play_media')).toHaveLength(0);
+    expect(called('radio_command')).toHaveLength(0);
   });
 
   it('keeps Chad mounted on quiet Home during resync until a confirmed track takes over', async () => {
@@ -478,17 +500,17 @@ describe('Musik on the HA panel', () => {
   it('music with no verified account on another speaker never takes over the room', async () => {
     const user = userEvent.setup();
     mount();
-    showRoomPlayer();
     act(() => {
-      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', media_artist: 'Bon Iver',
+      fake.patch('media_player.stue', 'playing', {media_title: 'Kun i Stue', media_artist: 'Bon Iver',
         media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
+    await showRoomPlayer();
     const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
     await waitFor(() => {
       expect(aside.getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
-      expect(aside.queryByText('Holocene', {ignore: '[aria-hidden="true"] *'})).toBeNull();
+      expect(aside.queryByText('Kun i Stue', {ignore: '[aria-hidden="true"] *'})).toBeNull();
     });
     expect(aside.queryByRole('button', {name: 'Pause'})).toBeNull();
     expect(useSpeakers.getState().nextDestination).toBeNull();
@@ -502,17 +524,17 @@ describe('Musik on the HA panel', () => {
   it('your music paused on another speaker is not offered: the wall never resumes another room', async () => {
     const user = userEvent.setup();
     mount();
-    showRoomPlayer();
     act(() => {
-      fake.patch('media_player.stue', 'paused', {media_title: 'Holocene', media_artist: 'Bon Iver',
+      fake.patch('media_player.stue', 'paused', {media_title: 'Kun i Stue', media_artist: 'Bon Iver',
         media_content_id: 'spotify:track:0', podconnect_source: 'spotify'});
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
     });
+    await showRoomPlayer();
     const article = screen.getByRole('article', {name: /^Køkkenalrum/});
     // The kitchen's own track dissolves out in place (the kit's source cross-fade: hidden and inert while it goes);
     // Stue's paused track never comes in.
-    expect(within(article).queryByText('Holocene', {ignore: '[aria-hidden="true"] *'})).toBeNull();
+    expect(within(article).queryByText('Kun i Stue', {ignore: '[aria-hidden="true"] *'})).toBeNull();
     expect(within(article).queryByRole('button', {name: 'Afspil'})).toBeNull();
     expect(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     await user.click(within(article).getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'}));
@@ -606,12 +628,12 @@ describe('Musik on the HA panel', () => {
   });
 
   // Player-Tom (A-Player »idle«): the empty player reads its own rows, with Find musik's queries (one cache).
-  const showIdle = () => {
-    showRoomPlayer();
+  const showIdle = async () => {
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined});
       fake.patch('media_player.stue', 'idle', {});
     });
+    await showRoomPlayer();
     return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   };
 
@@ -620,19 +642,19 @@ describe('Musik on the HA panel', () => {
   const interrupted = {id: 'a'.repeat(32), uri: `spotify:track:${'5'.padStart(22, '0')}`, title: 'Holocene',
     artists: ['Bon Iver'], position_ms: 83_123, duration_ms: 300_000};
   const continueLabel = 'Fortsæt Holocene fra 1:23';
-  const showInterrupted = () => {
+  const showInterrupted = async () => {
     queryClient.clear();
     mount(hass => {
       hass.patch(kitchen, 'idle', {media_title: undefined, media_content_id: undefined, media_artist: undefined,
         podconnect_source: null, podconnect_account: 'unknown', podconnect_interrupted: interrupted});
       hass.patch('media_player.stue', 'idle', {});
     });
-    showRoomPlayer();
+    await showRoomPlayer();
     return within(screen.getByRole('complementary', {name: 'Rummets musik'}));
   };
 
   it('interrupted: resumes only by explicit tap, once, and waits for the real URI on that speaker', async () => {
-    const aside = showInterrupted();
+    const aside = await showInterrupted();
     const button = await aside.findByRole('button', {name: continueLabel});
     expect(aside.getByText('Fra 1:23 · Bon Iver')).toBeTruthy();
     expect(aside.queryByRole('button', {name: 'Afspil'})).toBeNull();
@@ -662,7 +684,7 @@ describe('Musik on the HA panel', () => {
 
   it('interrupted: ignores expired, invalid, offline and cross-account offers, also when a stale row is tapped',
     async () => {
-      const aside = showInterrupted();
+      const aside = await showInterrupted();
       const button = await aside.findByRole('button', {name: continueLabel});
       act(() => {
         fake.patch(kitchen, 'idle', {podconnect_interrupted: {...interrupted, id: 'b'.repeat(32)}});
@@ -697,7 +719,7 @@ describe('Musik on the HA panel', () => {
     });
 
   it('interrupted: a fresh start supersedes a recovery even if its receipt arrives last', async () => {
-    const aside = showInterrupted();
+    const aside = await showInterrupted();
     const button = await aside.findByRole('button', {name: continueLabel});
     let answer!: (receipt: object) => void;
     const old = fake.handlerOf('media_player.play_media');
@@ -726,7 +748,7 @@ describe('Musik on the HA panel', () => {
   });
 
   it('interrupted: no retry after a missing confirmation, a refusal or a reconnect', async () => {
-    const aside = showInterrupted();
+    const aside = await showInterrupted();
     const button = await aside.findByRole('button', {name: continueLabel});
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
@@ -762,7 +784,7 @@ describe('Musik on the HA panel', () => {
     fakeFindMusic.addon = 'up';
     const user = userEvent.setup();
     mount();
-    const aside = showIdle();
+    const aside = await showIdle();
     const period = discoveryPeriodLabel(Date.now());
     await aside.findByRole('group', {name: 'Hør igen'});
     await aside.findByRole('group', {name: period});
@@ -776,6 +798,7 @@ describe('Musik on the HA panel', () => {
     act(() => {
       useNav.getState().back();
     });
+    await showRoomPlayer();
     const pick = await aside.findByRole('group', {name: period});
     // One suggestion row: the first AI pick for now, a playlist (»Spotify-playliste«).
     const [suggestion, ...more] = within(pick).getAllByRole('button');
@@ -798,8 +821,9 @@ describe('Musik on the HA panel', () => {
     expect(shelf('recently_played')).toHaveLength(1);
     expect(shelf('top_tracks')).toHaveLength(1);
     expect(called('music_picks')).toHaveLength(1);
+    await user.click(await screen.findByRole('button', {name: 'Åbn afspiller'}));
     // A tap starts it on the room’s speaker; a newer tap (here on Find musik) replaces it (last tap wins).
-    if (suggestion) await user.click(suggestion);
+    await user.click(await aside.findByRole('button', {name: 'Afspil Rainy Jazz'}));
     const [track] = await within(mounted('#find-view')).findAllByRole('button', {name: /^Afspil .* · Bon Iver$/});
     if (track) await user.click(track);
     await waitFor(() => {
@@ -815,7 +839,7 @@ describe('Musik on the HA panel', () => {
     fakeFindMusic.addon = 'ai_unavailable';
     try {
       mount();
-      const aside = showIdle();
+      const aside = await showIdle();
       await aside.findByRole('group', {name: 'Hør igen'});
       expect(called('music_picks')).toHaveLength(1);
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
@@ -1267,7 +1291,7 @@ describe('the player: one source, its own place, never empty in a hand-over (own
       await waitFor(() => {
         expect(screen.getByRole('complementary', {name: 'Chad'})).toBeTruthy();
       });
-      showRoomPlayer();
+      await showRoomPlayer();
       expect(card().getAttribute('data-player-state')).toBe('idle');
       expect(within(card()).getByText('Vælg musik')).toBeTruthy();
     } finally {
@@ -1289,7 +1313,7 @@ describe('the player: one source, its own place, never empty in a hand-over (own
       });
       // A room read is asynchronous, but the 8-second hold must not gate a stop after a pause.
       await screen.findByRole('complementary', {name: 'Chad'});
-      showRoomPlayer();
+      await showRoomPlayer();
       expect(card().getAttribute('data-player-state')).toBe('idle');
     } finally {
       HANDOVER.ms = 0;
@@ -2059,7 +2083,6 @@ describe('the queue follows the room’s engine', () => {
         });
         useNav.getState().setRouteRoom('kontor');
       });
-      showRoomPlayer();
       expect(await screen.findByRole('article', {name: 'Forbinder til højttalerne'})).toBeTruthy();
       expect(screen.queryByRole('article', {name: 'Ingen højttaler i rummet'})).toBeNull();
       expect(await screen.findByRole('article', {name: /^Køkkenalrum HomePod: /}, {timeout: 7000})).toBeTruthy();
@@ -2083,13 +2106,13 @@ describe('starts that wait, confirm or fail', () => {
   });
 
   const player = () => within(screen.getByRole('complementary', {name: 'Rummets musik'}));
-  const quiet = () => {
-    showRoomPlayer();
+  const quiet = async () => {
     act(() => {
       fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined,
         media_content_id: undefined});
       fake.patch('media_player.stue', 'idle', {});
     });
+    await showRoomPlayer();
   };
   const openFind = async () => {
     act(() => {
@@ -2119,7 +2142,7 @@ describe('starts that wait, confirm or fail', () => {
   it('the chosen speaker stays the player’s: its music shows while it plays and after a pause', async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     const {sheet, speakers} = await openSheet(user);
     await user.click(speakers.getByRole('button', {name: 'Stue'}));
     await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
@@ -2149,7 +2172,7 @@ describe('starts that wait, confirm or fail', () => {
   it('a start timeout reports uncertainty without marking the speaker failed or replaying the start', async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     const find = await openFind();
     const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
     if (!card) throw new Error('no card');
@@ -2181,7 +2204,7 @@ describe('starts that wait, confirm or fail', () => {
     async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     // The owner chose Stue in »Afspil på«; PodConnect refuses to start there (Green: »r7: start failed«).
     const {sheet, speakers} = await openSheet(user);
     await user.click(speakers.getByRole('button', {name: 'Stue'}));
@@ -2274,7 +2297,7 @@ describe('starts that wait, confirm or fail', () => {
     async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     await waitFor(() => {
       expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     });
@@ -2318,7 +2341,7 @@ describe('starts that wait, confirm or fail', () => {
   it('a speaker chosen in »Afspil på« is the one the player shows, and the start goes there', async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     const {sheet, speakers} = await openSheet(user);
     await user.click(speakers.getByRole('button', {name: 'Stue'}));
     await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
@@ -2334,7 +2357,7 @@ describe('starts that wait, confirm or fail', () => {
   it('a failed start never moves the player’s speaker: it stays, and the next tap goes there again', async () => {
     const user = userEvent.setup();
     mount();
-    quiet();
+    await quiet();
     fakeSpeakers.failStart.add('media_player.kokkenalrum');
     const find = await openFind();
     const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
