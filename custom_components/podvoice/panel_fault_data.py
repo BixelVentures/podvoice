@@ -16,14 +16,23 @@ SCREENS = frozenset(
 ACTIONS = frozenset(
     (
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
+        "vehicle_status vehicle_history vehicle_prepare vehicle_climate_on vehicle_climate_off "
+        "vehicle_temperature vehicle_defrost_on vehicle_defrost_off vehicle_driver_seat "
+        "vehicle_passenger_seat vehicle_lock vehicle_unlock vehicle_trunk "
         "task_write command radio search picks library queue_read weather photos recipes answers talk link "
         "tap page navigation ro_open ro_close scroll press render speaker resume_frame "
         "ipad_return ipad_touch ipad_pointer ipad_click ipad_host_pointer"
     ).split()
 )
-CODES = frozenset(
+UNKNOWN_EFFECTS = frozenset(
     (
-        "ok unknown unconfirmed rejected not_sent timeout unreadable offline unavailable conflict login "
+        "unknown unknown_service unknown_low_soc unknown_no_response unknown_wake_failed "
+        "unknown_rate_limited unknown_policy"
+    ).split()
+)
+CODES = UNKNOWN_EFFECTS | frozenset(
+    (
+        "ok unconfirmed rejected not_sent timeout unreadable offline unavailable conflict login "
         "rate_limited policy error unhandledrejection boundary remount load slow stall recovered blocked"
     ).split()
 )
@@ -129,7 +138,7 @@ def merge_batch(data: dict, batch: dict, now_s: int) -> dict:
 
 
 def _priority(code: str) -> int:
-    if code in {"stall", "blocked", "boundary", "login", "unconfirmed", "unknown"}:
+    if code in UNKNOWN_EFFECTS or code in {"stall", "blocked", "boundary", "login", "unconfirmed"}:
         return 1
     return 3 if code in {"slow", "conflict", "rate_limited", "policy"} else 2
 

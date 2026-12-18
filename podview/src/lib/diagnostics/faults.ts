@@ -2,12 +2,31 @@
 // batch id lets HA acknowledge a second delivery without counting it twice. Only counters can ever be retried.
 import {z} from 'zod';
 import type {HaTransport} from '../ha/transport';
+import type {VehicleAction} from '../ha/vehicle';
+
+// Never derive a metric from a wish key, device, argument or error message. Keep the old
+// 'vehicle' category readable for queued batches and for unrecognised wish shapes.
+const vehicleWrites = {
+  climateOn: 'vehicle_climate_on', climateOff: 'vehicle_climate_off', temperature: 'vehicle_temperature',
+  defrostOn: 'vehicle_defrost_on', defrostOff: 'vehicle_defrost_off',
+  driverSeatHeat: 'vehicle_driver_seat', passengerSeatHeat: 'vehicle_passenger_seat',
+  lock: 'vehicle_lock', unlock: 'vehicle_unlock', rearTrunkToggle: 'vehicle_trunk',
+} as const satisfies Record<VehicleAction, string>;
+
+export function vehicleActivity(value: unknown) {
+  if (!value || typeof value !== 'object' || !('action' in value)) return 'vehicle';
+  const {action} = value;
+  if (typeof action !== 'string' || !Object.hasOwn(vehicleWrites, action)) return 'vehicle';
+  if ('preparing' in value && value.preparing === true) return 'vehicle_prepare';
+  return vehicleWrites[action as VehicleAction];
+}
 
 const screens = new Set([
   'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers', 'tasks',
   'recipes', 'recipe', 'rest', 'queue', 'other',
 ]);
 const actions = new Set([
+  'vehicle_status', 'vehicle_history', 'vehicle_prepare', ...Object.values(vehicleWrites),
   'start', 'move', 'play', 'skip', 'volume', 'mute', 'seek', 'queue_jump', 'queue_add', 'light', 'timer', 'robot',
   'vehicle', 'task_read', 'task_write', 'command', 'radio', 'search', 'picks', 'library', 'queue_read', 'weather',
   'photos', 'recipes', 'answers', 'talk', 'link', 'tap', 'page', 'navigation', 'ro_open', 'ro_close', 'scroll',
@@ -15,6 +34,8 @@ const actions = new Set([
   'ipad_return', 'ipad_touch', 'ipad_pointer', 'ipad_click', 'ipad_host_pointer',
 ]);
 const codes = new Set([
+  'unknown_service', 'unknown_low_soc', 'unknown_no_response', 'unknown_wake_failed',
+  'unknown_rate_limited', 'unknown_policy',
   'ok', 'unknown', 'unconfirmed', 'rejected', 'not_sent', 'timeout', 'unreadable', 'offline', 'unavailable',
   'conflict', 'login', 'rate_limited', 'policy', 'error', 'unhandledrejection', 'boundary', 'remount', 'load',
   'slow', 'stall', 'recovered', 'blocked',

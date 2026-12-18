@@ -404,6 +404,36 @@ describe('Bil on HA', () => {
     expect(commandCalls().map(call => call.data.action)).toEqual(['climateOn', 'climateOn']);
   });
 
+  it('Klima: low power explains the unconfirmed climate start, without assuming refusal or retrying', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'unknown', vehicleError: 'low_power_mode_low_soc'};
+    });
+    await hero();
+    await user.click(climateSwitch());
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
+    expect(await within(climateCard()).findByText('Klimastart er ikke bekræftet')).toBeTruthy();
+    expect(climateCard().textContent).toContain(
+      'Klimastart er ikke bekræftet · Lavt batteri. Bilen er i strømsparetilstand.',
+    );
+    expect(within(view()).queryByText(/tændte ikke|afviste|low_power_mode/)).toBeNull();
+    expect(commandCalls().map(call => !!call.data.confirmation)).toEqual([false, true]);
+  });
+
+  it('Klima: a low-power response to a direct stop never calls it a failed start', async () => {
+    const user = userEvent.setup();
+    mount(hass => {
+      hass.patch('climate.model_y_climate', 'heat_cool');
+      robotVehicleFake(hass).vehicleOutcome = {outcome: 'unknown', vehicleError: 'low_power_mode_low_soc'};
+    });
+    await hero();
+    await user.click(climateSwitch());
+    expect(await within(climateCard()).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(climateCard().textContent).toContain('Lavt batteri. Bilen er i strømsparetilstand.');
+    expect(climateCard().textContent).not.toContain('Klimastart');
+    expect(commandCalls().map(call => call.data.action)).toEqual(['climateOff']);
+  });
+
   it('Klima: an unknown outcome is said as unknown, never as »tændte ikke«', async () => {
     const user = userEvent.setup();
     mount(hass => {

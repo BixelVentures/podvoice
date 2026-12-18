@@ -3,9 +3,8 @@
 // with its own timestamp, plus the car's unresolved earlier requests. The integration pushes it over
 // podvoice/vehicle_subscribe when one of the car's entities changes and after each command (lib/ha/pushed.ts); nothing
 // is polled. A command is podvoice.vehicle_command, with the add-on's risk model kept
-// by the integration: lock is sent at once; everything else (and any action meeting an earlier unresolved request)
-// first answers with a confirmation, which the user confirms in the dialog within 15 s, and is then sent once. Locking
-// needs no confirmation of the page's own (the owner's rule, DECISIONS §12): it is the safe direction.
+// by the integration. Unlock, trunk and climate on ask for confirmation within 15 s; the other actions
+// normally go directly. Only the integration can decide whether a send is allowed or an override is required.
 // The car's own HA entity (lock, climate, cover, switch, select) is the proof; nothing is resent.
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
@@ -13,6 +12,7 @@ import {z} from 'zod';
 import {create} from 'zustand';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
+import type {HaFailure} from './errors';
 import type {HassEntityState} from './hass';
 import {usePushedState} from './pushed';
 import type {PushedState} from './pushed';
@@ -176,7 +176,8 @@ export type VehicleConfirmation = z.infer<typeof confirmationSchema>;
 const commandReply = z.looseObject({
   outcome: z.enum(['accepted', 'rejected', 'unknown', 'confirmation_required']),
   reason: z.string().max(64).optional(),
-  vehicleError: z.string().max(32).optional(),
+  // The integration may be newer than the panel. Keep its outcome, never an unfamiliar error string.
+  vehicleError: z.string().max(32).transform(code => Object.hasOwn(ERROR_TEXTS, code) ? code : undefined).optional(),
   confirmation: confirmationSchema.optional(),
   // The trunk the integration's fresh read showed as wished already: nothing was moved (vehicle_control._execute).
   alreadyAsWished: z.boolean().optional(),
@@ -210,6 +211,7 @@ export const ERROR_TEXTS: Record<string, string> = {
   missing_scope: 'Tesla-forbindelsen mangler tilladelse til kommandoer.',
   wake_failed: 'Bilen kunne ikke vækkes.',
   no_response: 'Bilen svarede ikke.',
+  low_power_mode_low_soc: 'Lavt batteri. Bilen er i strømsparetilstand.',
   rate_limited: 'Tesla afviser flere kommandoer lige nu · prøv igen senere.',
   refused: 'Bilen afviste kommandoen.',
   // The integration's own: the fresh read still did not say whether the trunk is open; nothing reached it.
@@ -278,6 +280,26 @@ const reasonText = (reason: string | undefined, vehicleError: string | undefined
       ? PENDING_TEXT
       : SETUP_FAILED;
 
+// A typed vehicle_command response with an uncertain effect is different from the wall losing
+// HA's response. A cause supplied by the integration does not make an unknown effect a refusal.
+function vehicleFault({outcome, reason, vehicleError}: z.infer<typeof commandReply>): HaFailure['fault'] {
+  if (outcome === 'unknown') {
+    switch (vehicleError) {
+      case 'low_power_mode_low_soc': return 'unknown_low_soc';
+      case 'no_response': return 'unknown_no_response';
+      case 'wake_failed': return 'unknown_wake_failed';
+      case 'rate_limited': return 'unknown_rate_limited';
+      case 'access_denied': case 'missing_scope': return 'unknown_policy';
+      default: return 'unknown_service';
+    }
+  }
+  if (vehicleError === 'access_denied' || vehicleError === 'missing_scope') return 'policy';
+  if (vehicleError === 'rate_limited' || reason === 'too_many_confirmations') return 'rate_limited';
+  if (reason === 'command_pending') return 'conflict';
+  if (reason === 'vehicle_unavailable' || reason === 'setup_unavailable') return 'unavailable';
+  return undefined;
+}
+
 export interface VehicleSend {
   // `connection`: a car that is not online at the tap is woken by this command (»Vækker bilen…« until it is).
   car: Pick<VehicleRow, 'deviceId' | 'entities'> & Partial<Pick<VehicleRow, 'connection'>>;
@@ -303,12 +325,13 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
       data.acknowledge_prior_unresolved = confirmation.requiresOverride;
     }
     const confirm = vehicleConfirms(action, args);
-    // Only a confirmed send (or lock, which needs none) reaches the car; a first tap that only asks wakes nothing.
+    // Diagnostics only. A failed request for an offer must not count as a car command.
+    const preparing = !confirmation && ['unlock', 'rearTrunkToggle', 'climateOn'].includes(action);
     const waking = !!car.connection && car.connection.state !== 'online';
     store.send({
       key,
       entityId,
-      value: {action, args, waking},
+      value: {action, args, waking, preparing},
       timeoutMs: 60_000,
       confirm,
       ...(entityId ? {observed: () => store.source.read(entityId)} : {}),
@@ -342,10 +365,12 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
           return {ok: true, response: reply};
         }
         if (reply.outcome === 'accepted') return {ok: true, response: reply};
+        const fault = vehicleFault(reply);
         return {
           ok: false,
           outcome: reply.outcome === 'unknown' ? 'unknown' : 'rejected',
           reason: reasonText(reply.reason, reply.vehicleError),
+          ...(fault ? {fault} : {}),
         };
       },
     });

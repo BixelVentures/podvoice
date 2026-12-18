@@ -95,3 +95,45 @@ def test_ipad_return_signals_are_activity_only():
     assert not report["groups"]
     assert {row["action"] for row in report["activity"]} == set(actions)
     assert all(row["attempts"] is None and row["ok"] == 2 for row in report["activity"])
+
+
+def test_vehicle_read_write_and_legacy_results_are_closed_and_never_merged():
+    actions = [
+        "vehicle",
+        "vehicle_status",
+        "vehicle_history",
+        "vehicle_prepare",
+        "vehicle_climate_on",
+        "vehicle_climate_off",
+        "vehicle_temperature",
+        "vehicle_lock",
+        "vehicle_unlock",
+        "vehicle_trunk",
+        "vehicle_driver_seat",
+        "vehicle_passenger_seat",
+        "vehicle_defrost_on",
+        "vehicle_defrost_off",
+    ]
+    data = {}
+    for number, action in enumerate(actions):
+        batch = event(number, screen="vehicle", action=action)
+        assert pool.clean_batch(batch, NOW) == batch
+        data = pool.merge_batch(data, batch, NOW)
+    for code in (
+        "unknown_service",
+        "unknown_low_soc",
+        "unknown_no_response",
+        "unknown_wake_failed",
+        "unknown_rate_limited",
+        "unknown_policy",
+    ):
+        batch = event(
+            len(data["receipts"]), screen="vehicle", action="vehicle_climate_on", code=code
+        )
+        assert pool.clean_batch(batch, NOW) == batch
+        data = pool.merge_batch(data, batch, NOW)
+    report = pool.summary(data, NOW)
+    assert {row["action"] for row in report["activity"]} == set(actions)
+    assert all(row["priority"] == 1 for row in report["groups"])
+    assert pool.clean_batch(event(action="vehicle_private"), NOW) is None
+    assert pool.clean_batch(event(code="unknown_private"), NOW) is None

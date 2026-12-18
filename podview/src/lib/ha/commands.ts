@@ -10,7 +10,7 @@
 // a command (play/pause: PodConnect's command revision) also holds against history: a state the engine produced
 // before the tap never flips the control back.
 import {create, useStore} from 'zustand';
-import {recordFault} from '../diagnostics/faults';
+import {recordFault, vehicleActivity} from '../diagnostics/faults';
 import {failureCode} from './errors';
 import type {HaFailure} from './errors';
 import type {HassEntityState} from './hass';
@@ -85,12 +85,12 @@ export const NOTICE_MS = 5000;
 export const CONTRADICT_MS = 3000;
 
 // A wish key normally contains an entity id. Only the control family may leave the command owner.
-function action(key: string) {
+function action({key, value}: Wish) {
   if (key === 'music:start') return 'start';
   if (key === 'music:move') return 'move';
   if (key === 'radio:command') return 'radio';
   if (key.startsWith('timer:')) return 'timer';
-  if (key.startsWith('vehicle:')) return 'vehicle';
+  if (key.startsWith('vehicle:')) return vehicleActivity(value);
   if (key.startsWith('vacuum.')) return 'robot';
   switch (key.split(':').at(-1)) {
     case 'play': return 'play';
@@ -144,7 +144,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // response, a new tap replacing it, or dismissal of that notice is never a second result.
   const end = (key: string, confirmed = false) => {
     const wish = store.getState().wishes[key];
-    if (confirmed && wish && confirms.has(key)) recordFault(action(key), 'ok', Date.now() - wish.sentAt);
+    if (confirmed && wish && confirms.has(key)) recordFault(action(wish), 'ok', Date.now() - wish.sentAt);
     clearTimer(key);
     confirms.delete(key);
     moved.delete(key);
@@ -159,7 +159,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     if (wish?.seq !== id) return;
     if (wish.phase !== 'held' && confirms.has(key)) {
       const code = expired ? (wish.phase === 'awaiting' ? 'unconfirmed' : 'timeout') : failureCode(failure);
-      recordFault(action(key), code, Date.now() - wish.sentAt);
+      recordFault(action(wish), code, Date.now() - wish.sentAt);
     }
     if (wish.phase === 'held' || (phase === 'unknown' && visible.has(key))) {
       // HA accepted it and shows it (the engine just never said it observed it), or the control shows the speaker's

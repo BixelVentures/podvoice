@@ -32,8 +32,8 @@ function visibleRead(kind: unknown, part: unknown) {
     case 'answers': return screen === 'answers' ? 'answers' : undefined;
     case 'robot': return home || screen === 'robot' ? 'robot' : undefined;
     case 'robot-cleaning': return screen === 'robot' ? 'robot' : undefined;
-    case 'vehicle': return home || screen === 'vehicle' ? 'vehicle' : undefined;
-    case 'vehicle-history': return screen === 'vehicle' ? 'vehicle' : undefined;
+    case 'vehicle': return home || screen === 'vehicle' ? 'vehicle_status' : undefined;
+    case 'vehicle-history': return screen === 'vehicle' ? 'vehicle_history' : undefined;
     case 'timers': return home || screen === 'timers' ? 'timer' : undefined;
   }
 }

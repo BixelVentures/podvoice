@@ -136,6 +136,8 @@ def vehicle_error_code(status: int, message: str) -> str | None:
     message = message.lower() if isinstance(message, str) else ""
     if status in (401, 403):
         return "access_denied"
+    if message == "command was unsuccessful: low_power_mode_low_soc":
+        return "low_power_mode_low_soc"
     if "scope" in message:
         return "missing_scope"
     if "wake up" in message:

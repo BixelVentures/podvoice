@@ -771,6 +771,24 @@ def test_integration_error_is_unknown_and_stays_unresolved(car):
     assert risk["unresolved"]["access"] == ["locked"]
 
 
+def test_low_power_mode_preserves_unknown_climate_start_without_retry(car):
+    error = "Command was unsuccessful: low_power_mode_low_soc"
+    assert vehicle.vehicle_error_code(500, error + "_other") is None
+    assert vehicle.vehicle_error_code(500, "Command was unsuccessful: low_soc") is None
+    assert vehicle.vehicle_error_code(500, "private " + error) is None
+    attrs = car.hass.states["climate.model_y_climate"].attributes
+    car.hass.states["climate.model_y_climate"] = state("climate.model_y_climate", "off", attrs)
+    offer = send(car, "climateOn")["confirmation"]
+    car.hass.services.fail = errors().HomeAssistantError(error)
+    answer = send(car, "climateOn", confirmation=offer["token"])
+    assert answer["outcome"] == "unknown"
+    assert answer["vehicleError"] == "low_power_mode_low_soc"
+    assert error not in str(answer)
+    assert len(car.hass.services.calls) == 1
+    risk = run(car.commands.risk.risk(vehicle.device_key("tesla", "car")))
+    assert risk["unresolved"]["climate"] == ["on"]
+
+
 def test_pending_reservation_from_an_earlier_run_is_unresolved_at_startup():
     key = vehicle.device_key("tesla", "car")
     pending = {

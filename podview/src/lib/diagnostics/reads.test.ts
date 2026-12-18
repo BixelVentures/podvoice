@@ -82,7 +82,7 @@ it.each([
   ['find', ['find', 'picks'], 'account_unavailable', 'picks', 'login'],
   ['find', ['shelf', 'recently_played'], 'rate_limited', 'library', 'rate_limited'],
   ['robot', ['robot-cleaning', 'private', 1], 'not_connected', 'robot', 'offline'],
-  ['vehicle', ['vehicle-history', 'private', 1], 'unreadable', 'vehicle', 'unreadable'],
+  ['vehicle', ['vehicle-history', 'private', 1], 'unreadable', 'vehicle_history', 'unreadable'],
 ] as const)('maps a visible %s failure to a closed category', async (screen, key, reason, action, code) => {
   layer.dataset.screen = screen;
   if (key[0] === 'queue') layer.append(Object.assign(document.createElement('div'), {id: 'queue'}));
@@ -163,5 +163,20 @@ it('distinguishes an active timer failure from the hidden photo album until Ro i
   }
   expect(fault.mock.calls.map(call => call.slice(0, 2))).toEqual([
     ['timer', 'unavailable'], ['timer', 'recovered'], ['photos', 'timeout'],
+  ]);
+});
+
+it('separates status and history failures and their recoveries from vehicle actions', async () => {
+  layer.dataset.screen = 'vehicle';
+  const car = watch(['vehicle', 1], 0, false);
+  const history = watch(['vehicle-history', 'private', 1, 5]);
+  car.push({ok: false, error: 'unknown'});
+  history.read.mockResolvedValueOnce({status: 'unknown'}).mockResolvedValueOnce({status: 'observed'});
+  await history.refresh();
+  car.push({vehicles: []});
+  await history.refresh();
+  expect(fault.mock.calls.map(call => call.slice(0, 2))).toEqual([
+    ['vehicle_status', 'unknown'], ['vehicle_history', 'unknown'],
+    ['vehicle_status', 'recovered'], ['vehicle_history', 'recovered'],
   ]);
 });
