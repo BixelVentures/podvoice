@@ -13,6 +13,7 @@ export interface HeartbeatInfo {
   screen: string;
   rest?: boolean;
   webDimDeviceId?: string | null;
+  webKiosk?: boolean;
 }
 
 /** Whether the wall could open its microphone (a long press on Svar talking to PodVoice, 6 Dec 2026): »insecure«
@@ -110,6 +111,30 @@ export function installHeartbeat({
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ipadApp = isIpadCompanion(win.navigator);
   const stopReturns = ipadApp ? watchIpadReturns(win) : null;
+  let clientId: string | null = null;
+  function identity() {
+    if (clientId) return clientId;
+    try {
+      const key = 'podview.screen-client.v1';
+      const stored = win.localStorage.getItem(key);
+      if (stored && /^[0-9a-f]{32}$/.test(stored)) return clientId = stored;
+      const id = win.crypto.randomUUID().replaceAll('-', '');
+      win.localStorage.setItem(key, id);
+      return clientId = id;
+    } catch { return null; }
+  }
+  let owns = false;
+  function leave() {
+    if (!owns || !clientId) return;
+    owns = false;
+    try {
+      if (source.connected()) {
+        void source.current()?.callWS({type: 'podvoice/panel_leave', web_client: clientId}).catch(() => {
+          recordFault('dim_restore_failed', 'unconfirmed');
+        });
+      }
+    } catch { recordFault('dim_restore_failed', 'unconfirmed'); }
+  }
   let mic: MicState | null = null;
   const readMic = () => {
     void micState(win).then(state => {
@@ -128,7 +153,8 @@ export function installHeartbeat({
     if (win.document.visibilityState !== 'visible' || (!handleAnswer && !source.connected())) return;
     const check = source.heartbeat();
     if (!check) return;
-    const {bundle, room, screen, rest, webDimDeviceId} = info();
+    const {bundle, room, screen, rest, webDimDeviceId, webKiosk} = info();
+    if (ipadApp && !webKiosk) leave();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
       type: 'podvoice/panel_heartbeat',
@@ -143,7 +169,11 @@ export function installHeartbeat({
     if (room) message.room = room.slice(0, 128);
     if (mic) message.mic = mic;
     if (ipadApp) message.ipad_app = true;
-    if (ipadApp && rest && webDimDeviceId) message.web_dim_device_id = webDimDeviceId;
+    if (ipadApp && webKiosk && identity()) {
+      message.web_client = clientId;
+      owns = !!(rest && webDimDeviceId);
+    }
+    if (ipadApp && rest && webDimDeviceId && (!webKiosk || clientId)) message.web_dim_device_id = webDimDeviceId;
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;
@@ -181,7 +211,10 @@ export function installHeartbeat({
     }, every);
   };
   const shown = () => {
-    if (win.document.visibilityState !== 'visible') invalidate();
+    if (win.document.visibilityState !== 'visible') {
+      invalidate();
+      leave();
+    }
     else {
       visibleSince = win.performance.now();
       beat();
@@ -189,6 +222,12 @@ export function installHeartbeat({
     }
   };
   win.document.addEventListener('visibilitychange', shown);
+  const hidden = () => { if (win.parent.document.hidden) leave(); };
+  if (ipadApp) {
+    win.addEventListener('pagehide', leave);
+    win.parent.document.addEventListener('visibilitychange', hidden);
+    win.parent.addEventListener('pagehide', leave);
+  }
   // Report entering and leaving Ro at once. These extra beats must not trigger a reload during the transition.
   const unsubscribe = subscribeRest?.(() => { beat(false); });
   // The first beat once HA's `hass` has arrived.
@@ -200,6 +239,12 @@ export function installHeartbeat({
     clearTimeout(first);
     unsubscribe?.();
     stopReturns?.();
+    if (ipadApp) {
+      leave();
+      win.removeEventListener('pagehide', leave);
+      win.parent.document.removeEventListener('visibilitychange', hidden);
+      win.parent.removeEventListener('pagehide', leave);
+    }
     win.document.removeEventListener('visibilitychange', shown);
   };
 }

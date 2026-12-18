@@ -173,3 +173,18 @@ def test_closed_causes_separate_unknowns_without_double_counting_or_losing_legac
     }
     assert all(g["priority"] == 1 and g["last_ok"] == NOW for g in report["groups"])
     assert report["activity"][0]["attempts"] == 12
+
+
+def test_device_events_have_closed_codes_and_never_derive_no_input_from_elapsed_time():
+    for name in (
+        "wake_activation_needed wake_denied wake_lost wake_unavailable resume_no_input "
+        "dim_unconfirmed dim_restore_failed dim_unavailable "
+        "volume_unconfirmed volume_restore_failed volume_unavailable"
+    ).split():
+        code = pool.DEVICE_EVENTS[name]
+        assert pool.clean_batch(event(action=name, code=code), NOW)
+        assert pool.clean_batch(event(action=name, code="recovered"), NOW)
+        assert not pool.clean_batch(event(action=name, code="ok"), NOW)
+    assert not pool.clean_batch(event(action="private", code="unavailable"), NOW)
+    data = pool.merge_batch({}, event(action="wake_lost", code="unavailable"), NOW)
+    assert [g["action"] for g in pool.summary(data, NOW + 3600)["groups"]] == ["wake_lost"]

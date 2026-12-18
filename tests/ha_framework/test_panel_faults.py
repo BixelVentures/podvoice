@@ -137,3 +137,23 @@ class FaultTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await admin.receive_json(timeout=3))["result"]["stored"])
         with patch.object(panel_faults, "monotonic", return_value=61):
             self.assertTrue((await self.call(**msg))["result"]["stored"])
+
+    async def test_device_fault_records_only_transitions_and_never_identifiers(self):
+        from custom_components.podvoice.panel_faults import record_device_fault
+
+        record_device_fault(self.hass, "private token")
+        record_device_fault(self.hass, "dim_restore_failed", bundle="private")
+        record_device_fault(self.hass, "dim_unconfirmed", active=False)
+        for _ in range(60):
+            record_device_fault(self.hass, "dim_unconfirmed")
+        record_device_fault(self.hass, "dim_unconfirmed", active=False)
+        record_device_fault(self.hass, "dim_unconfirmed", active=False)
+        await self.hass.async_block_till_done()
+        admin = await self.connect(self.admin)
+        await admin.send_json({"id": 1, "type": READ})
+        groups = (await admin.receive_json(timeout=3))["result"]["groups"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["action"], "dim_unconfirmed")
+        self.assertEqual(groups[0]["count"], 1)
+        self.assertEqual(groups[0]["recovered"], 1)
+        self.assertEqual(groups[0]["bundle"], self.digest)

@@ -14,6 +14,7 @@ import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
+import {AiTag} from '../../ui/AiTag';
 import {ViewSelector} from '../../ui/Controls';
 import {directQueue, useNav} from '../nav';
 import type {FindPage} from '../nav';
@@ -364,7 +365,30 @@ function scrollParent(node: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part: DayPart;
+// The planner's daypart and season searches already resolved to real playlists. A theme only selects those
+// results locally, never sending a model title or an invented catalogue key to music_search.
+interface ThemeChoice {
+  id: string;
+  title: string;
+  shelf?: AiShelf;
+}
+
+function themeGroups(groups: readonly MoodGroup[], part: DayPart, shelves: readonly AiShelf[]) {
+  return groups.map(group => {
+    const themes: ThemeChoice[] = group.id === 'mood' ? orderByDayPart(group.themes, part) : [...group.themes];
+    const slot = group.id === 'mood' ? 'ai_daypart' : 'ai_season';
+    const shelf = shelves.find(row => row.id === slot);
+    const sameName = (title: string) =>
+      title.trim().toLocaleLowerCase('da') === shelf?.title.trim().toLocaleLowerCase('da');
+    if (themes.length && shelf && !themes.some(theme => sameName(theme.title))) {
+      // The first default stays in place even when a plan arrives after the user has chosen another theme.
+      themes.splice(1, 0, {id: shelf.id, title: shelf.title, shelf});
+    }
+    return {...group, themes};
+  });
+}
+
+function Moods({groups, destination}: {groups: ReturnType<typeof themeGroups>;
   destination: string | null}) {
   const chosen = useFindChoices(state => state.themes);
   const choose = useFindChoices(state => state.choose);
@@ -398,8 +422,7 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
     if (move) scroller.scrollTop += move;
   }, [shown]);
   return groups.map(group => {
-    // Stemning follows the time of day (the old Find musik's rule), with or without AI; Humør keeps its order.
-    const themes = group.id === 'mood' ? orderByDayPart(group.themes, part) : group.themes;
+    const {themes} = group;
     const first = themes[0];
     if (!first) return null;
     const picked = themes.find(theme => theme.id === chosen[group.id]) ?? first;
@@ -421,12 +444,15 @@ function Moods({groups, part, destination}: {groups: readonly MoodGroup[]; part:
         >
           {themes.map(theme => (
             <Chip key={theme.id} id={theme.id} size="sm">
-              {theme.title}
+              {theme.shelf ? <span>{theme.title}<AiTag data-badge="ai" /></span> : theme.title}
             </Chip>
           ))}
         </Choices>
         </ScrollArea>
-        <ThemeShelf key={open.id} theme={open} destination={destination} />
+        {open.shelf ? (
+          <ShelfView key={open.id} id={open.id} title={open.title} why={open.shelf.line ?? open.shelf.why}
+            ai bare settled items={open.shelf.items} destination={destination} />
+        ) : <ThemeShelf key={open.id} theme={open} destination={destination} />}
       </section>
     );
   });
@@ -641,8 +667,10 @@ function Listen({destination}: {destination: string | null}) {
   const previous = contexts.data?.items ?? [];
   const items = history.length ? history : previous;
   const collection = 'Hør igen';
+  const groups = themeGroups(moods.data ?? [], part, picks.data?.shelves ?? []);
+  const hasSeason = groups.some(group => group.themes.some(theme => theme.shelf?.id === 'ai_season'));
   const extra = picks.data?.shelves.find(shelf => shelf.id === 'ai_artist')
-    ?? picks.data?.shelves.find(shelf => shelf.id === 'ai_season');
+    ?? (!hasSeason ? picks.data?.shelves.find(shelf => shelf.id === 'ai_season') : undefined);
   const overview = !page || (page.kind === 'search' && !query);
   const empty = 'Her vises musik, når I har lyttet på Spotify.';
   return (
@@ -665,7 +693,7 @@ function Listen({destination}: {destination: string | null}) {
           {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
             : dayTheme ? <DayPartShelf part={part} title={title} destination={destination} />
               : null}
-          {moods.data ? <Moods groups={moods.data} part={part} destination={destination} /> : null}
+          {moods.data ? <Moods groups={groups} destination={destination} /> : null}
           {extra ? <ShelfView id={extra.id} title={extra.title} why={extra.line ?? extra.why} ai
             items={extra.items} destination={destination} /> : null}
           <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />

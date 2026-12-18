@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import secrets
 from collections import deque
 from contextlib import suppress
 from time import monotonic, time
@@ -13,7 +15,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .panel_fault_data import clean_batch, merge_batch, prune, summary
+from .panel_fault_data import DEVICE_EVENTS, clean_batch, merge_batch, prune, summary
 
 _KEY = "podvoice.panel_faults"
 _PER_MINUTE = 12
@@ -22,6 +24,7 @@ _PER_MINUTE = 12
 class _Faults:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
+        self.device_events: dict[str, str] = {}
         # Only in memory, across reconnects. Server-side watchdog reports have their own allowance.
         self.recent: dict[str | None, deque[float]] = {}
 
@@ -69,6 +72,36 @@ async def store_batch(hass: HomeAssistant, msg: dict, *, user_id: str | None = N
         except Exception:
             # Never echo or log a submitted payload. The panel retains this batch for retry.
             return False
+
+
+def record_device_fault(
+    hass: HomeAssistant, event: str, *, active: bool = True, bundle: str | None = None
+) -> None:
+    """Observe an HA-owned wall fault once per incident. Never infer blocked taps from silence."""
+    from .panel_ws import panel_health
+
+    faults: _Faults | None = hass.data.get(_KEY)
+    if faults is None or type(event) is not str or event not in DEVICE_EVENTS:
+        return
+    if type(active) is not bool or active == (event in faults.device_events):
+        return
+    if active:
+        if bundle is None:
+            bundle = panel_health(hass).expected_bundle
+        if not isinstance(bundle, str) or not re.fullmatch(r"[a-f0-9]{12}", bundle):
+            return
+        faults.device_events[event] = bundle
+    else:
+        bundle = faults.device_events.pop(event)
+    row = {
+        "screen": "other",
+        "action": event,
+        "code": DEVICE_EVENTS[event] if active else "recovered",
+        "count": 1,
+        "max_ms": 0,
+    }
+    batch = {"batch": secrets.token_hex(16), "at": int(time()), "bundle": bundle, "rows": [row]}
+    hass.async_create_task(store_batch(hass, batch))
 
 
 # Validate the entire payload in clean_batch, including extra keys. HA's default validation

@@ -1,5 +1,7 @@
 // HA's sidebar-mixin handles this event in the parent window. It changes that frontend only,
 // never Companion's native kiosk, HA's saved sidebar preference or another open tab.
+import {recordDeviceFault} from '../lib/diagnostics/faults';
+
 const eventName = 'hass-kiosk-mode';
 const key = 'podview.web-kiosk.v1';
 const owner = Symbol.for(key);
@@ -37,10 +39,30 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
   let state: Wake = 'off';
   let sentinel: WakeLockSentinel | undefined;
   let requesting = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let recoveries = 0;
+  let heldAt = 0;
+  function recover() {
+    if (!needed() || retry || recoveries >= 2) return;
+    recoveries++;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (needed() && !sentinel && !requesting && state === 'unavailable') {
+        state = 'off';
+        changed();
+      }
+    }, recoveries === 1 ? 600 : 2500);
+  }
   let generation = 0;
   function revoked() {
     sentinel = undefined;
     state = 'unavailable';
+    if (needed()) {
+      if (Date.now() - heldAt > 30000) recoveries = 0;
+      recordDeviceFault('wake_lost');
+      recover();
+    }
     changed();
   }
   function drop(lock: WakeLockSentinel) {
@@ -49,14 +71,33 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
   }
   async function request(api: WakeLock, ticket: number, activated: boolean) {
     requesting = true;
+    // A suspended WebKit request can outlive its document. Never let it block the next foreground.
+    deadline = setTimeout(() => {
+      generation++;
+      deadline = undefined;
+      requesting = false;
+      if (!needed()) return;
+      state = 'unavailable';
+      recordDeviceFault('wake_unavailable');
+      recover();
+      changed();
+    }, 4500);
+    const timer = deadline;
     try {
       const lock = await api.request('screen');
       if (ticket !== generation || !needed()) {
         drop(lock);
       } else if (lock.released) {
         state = 'unavailable';
+        recordDeviceFault('wake_lost');
+        recover();
       } else {
         sentinel = lock;
+        heldAt = Date.now();
+        recordDeviceFault('wake_unavailable', false);
+        recordDeviceFault('wake_lost', false);
+        recordDeviceFault('wake_denied', false);
+        recordDeviceFault('wake_activation_needed', false);
         lock.addEventListener('release', revoked, {once: true});
         state = 'held';
       }
@@ -65,15 +106,25 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
       if (ticket === generation) {
         const denied = error && typeof error === 'object' && 'name' in error && error.name === 'NotAllowedError';
         state = denied && !activated ? 'activation' : 'unavailable';
+        if (needed()) {
+          recordDeviceFault(state === 'activation' ? 'wake_activation_needed' : 'wake_denied');
+          if (!denied) recover();
+        }
       }
     } finally {
-      requesting = false;
-      changed();
+      if (deadline === timer) {
+        clearTimeout(deadline);
+        requesting = false;
+        changed();
+      }
     }
   }
   return (resume = false, gesture = false): Wake => {
     if (!needed()) {
       if (state !== 'off') generation++;
+      clearTimeout(retry);
+      retry = undefined;
+      recoveries = 0;
       state = 'off';
       if (sentinel) drop(sentinel);
       sentinel = undefined;
@@ -85,9 +136,10 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
       state = 'unavailable';
     }
     if (state === 'activation' && !gesture && !resume) return state;
-    if (!sentinel && (state !== 'unavailable' || resume)) {
+    if (!sentinel && (state !== 'unavailable' || resume || gesture)) {
       const api = (host.navigator as Partial<Navigator>).wakeLock;
       if (typeof api?.request !== 'function') {
+        recordDeviceFault('wake_unavailable');
         state = 'unavailable';
         return state;
       }
@@ -142,19 +194,27 @@ export function installWebKiosk(win: Window = window): () => void {
   // Touch activation is available at pointerup/touchend. Listen inside PodView in capture
   // so even a control that stops propagation keeps its own action. No gesture is consumed.
   const inputs = ['pointerup', 'touchend', 'click', 'keydown'];
+  let lastGesture = -Infinity;
   const activate = (event: Event) => {
-    if (stopped || !enabled || !event.isTrusted || snapshot.wake !== 'activation' || !here()) return;
+    if (stopped || !enabled || !event.isTrusted || !here()) return;
+    if (snapshot.wake !== 'activation' && snapshot.wake !== 'unavailable') return;
+    if (snapshot.wake === 'unavailable' && Date.now() - lastGesture < 3000) return;
     if ('key' in event && event.key === 'Escape') return;
+    lastGesture = Date.now();
     publish(true, enabled, wake(false, true));
   };
-  const resume = () => { away = false; update(true); };
+  const resume = () => {
+    away = false;
+    update(true);
+    sync();
+  };
   const hide = () => { away = true; update(); };
   function sync() {
     if (stopped) return;
     const active = here();
     update();
     if (!active || !enabled) release();
-    else if (!owns && app?.hass?.kioskMode === false) {
+    else if (app?.hass?.kioskMode === false) {
       owns = true;
       send(true);
     }
@@ -180,7 +240,12 @@ export function installWebKiosk(win: Window = window): () => void {
   observer.observe(frame, {attributeFilter: ['hidden']});
   observer.observe(panel, {childList: true, attributeFilter: ['hidden']});
   if (panel.parentNode) observer.observe(panel.parentNode, {childList: true});
-  for (const input of inputs) win.document.addEventListener(input, activate, {capture: true, passive: true});
+  for (const page of [host, win]) {
+    for (const input of inputs) page.document.addEventListener(input, activate, {capture: true, passive: true});
+  }
+  // HA can give its sidebar back while a drawer is visible. Recheck only after it closes.
+  const drawerClosed = () => { queueMicrotask(sync); };
+  host.document.addEventListener('hass-drawer-closed', drawerClosed, true);
   host.addEventListener(eventName, external);
   host.addEventListener('location-changed', sync);
   host.addEventListener('popstate', sync);
@@ -194,7 +259,10 @@ export function installWebKiosk(win: Window = window): () => void {
     if (stopped) return false;
     stopped = true;
     observer.disconnect();
-    for (const input of inputs) win.document.removeEventListener(input, activate, true);
+    for (const page of [host, win]) {
+      for (const input of inputs) page.document.removeEventListener(input, activate, true);
+    }
+    host.document.removeEventListener('hass-drawer-closed', drawerClosed, true);
     host.removeEventListener(eventName, external);
     host.removeEventListener('location-changed', sync);
     host.removeEventListener('popstate', sync);

@@ -90,7 +90,7 @@ export function VoicePanel({
   // One tint enters over the old one. The state and available action change immediately.
   return (
     <section aria-label="Chad" data-voice-panel={phase}
-      className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-pv-s2 overflow-hidden
+      className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden
         rounded-pv-widget bg-pv-surface p-pv-s2 font-pv text-pv-ink
         [clip-path:inset(0_round_var(--radius-pv-widget))]">
       <AnimatePresence initial={false}>
@@ -100,54 +100,74 @@ export function VoicePanel({
           className={cx('pointer-events-none absolute inset-0', tint,
             '[mask-image:linear-gradient(#000c,#0009_24%,transparent_82%)]')} />
       </AnimatePresence>
-      <motion.div aria-hidden="true" initial={false}
-        animate={{opacity: open ? .38 : live ? .25 : .16, scale: reduced ? 1 : open ? 1 : 1.14}}
-        transition={{...(reduced ? TRANSITION.reduced : TRANSITION.smooth), opacity: TRANSITION.fade}}
-        className={cx('pointer-events-none absolute inset-0',
-          open ? 'fill-pv-voice-ink' : phase === 'thinking' ? 'fill-pv-ai-ink' : 'fill-pv-music-dot')}>
-        <ArcsMaterial className="-scale-y-100 [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_64%)]" />
-        <ArcsMaterial className="top-auto right-auto bottom-0 left-0 -scale-x-100
-          [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_60%)]" />
-      </motion.div>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-4/5
+        [mask-image:linear-gradient(black_72%,transparent)]">
+        <motion.div aria-hidden="true" initial={false}
+          animate={{opacity: open ? .38 : live ? .25 : .16, scale: reduced ? 1 : open ? 1 : 1.14}}
+          transition={{...(reduced ? TRANSITION.reduced : TRANSITION.smooth), opacity: TRANSITION.fade}}
+          className={cx('pointer-events-none absolute inset-0',
+            open ? 'fill-pv-voice-ink' : phase === 'thinking' ? 'fill-pv-ai-ink' : 'fill-pv-music-dot')}>
+          <ArcsMaterial className="-scale-y-100 [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_64%)]" />
+          <ArcsMaterial className="top-auto right-auto bottom-0 left-0 -scale-x-100
+            [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_60%)]" />
+        </motion.div>
+      </div>
+      {/* Split extra height equally above the face group and around the microphone.
+          Its centre stays halfway between the stop hint and music, even when the face shrinks. */}
+      <div aria-hidden="true" className="flex-1" />
       <TapButton id="chad-panel-action" data-chad-phase={phase} aria-label={action}
         aria-description={idle ? undefined : failed && hint ? status + '. ' + hint : status}
         onPress={dismiss ?? onPress}
-        className={cx(pressable, 'relative flex min-h-0 w-full flex-1 flex-col items-center justify-center',
-          'rounded-pv-s text-center motion-reduce:transition-none motion-reduce:data-[pressed]:scale-100')}>
+        className={cx(pressable, 'relative flex min-h-0 w-full basis-auto flex-col items-center justify-center',
+          'rounded-pv-s text-center data-[pressed]:scale-100 motion-reduce:transition-none')}>
+        {/* Keep the same headroom, face and caption slots even on short screens.
+            Only the current status is announced. Never leave “Tal nu” fading over a closed mic. */}
+        <span aria-hidden="true" className={idle ? 'h-14 shrink-0' : 'hidden'} />
         <span role="status" aria-atomic="true"
-          className={cx('flex w-full shrink-0 items-center justify-center gap-pv-s1 text-balance wrap-anywhere',
-            idle ? 'order-2 -mt-2 text-pv-label font-medium text-pv-ink-2'
-              : 'min-h-12 text-pv-title font-bold tracking-tight',
+          className={cx('flex w-full shrink-0 justify-center text-balance wrap-anywhere',
+            idle ? 'order-2 h-[72px] items-center text-pv-label font-medium text-pv-ink-2'
+              : 'h-14 items-center text-pv-title font-bold tracking-tight',
             open && 'text-pv-voice-ink', open && phase === 'listening' && 'text-pv-value',
             failed && 'px-pv-s1 text-pv-label text-pv-danger')}>
-          {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
-          {status}
+          <motion.span key={status} initial={{opacity: .6}} animate={{opacity: 1}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
+            className="flex items-center justify-center gap-pv-s1">
+            {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
+            {status}
+          </motion.span>
         </span>
-        <motion.span layout={reduced ? false : 'position'} layoutDependency={idle || failed}
-          transition={TRANSITION.smooth} className="relative min-h-0 w-full max-w-[322px] flex-1 basis-[322px] grow-0">
+        <span className="relative min-h-0 w-full max-w-[322px] flex-1 basis-[322px] grow-0">
           <Chad phase={muted && listening ? 'ready' : phase} size={322} level={faceLevel ?? 0}
             className="absolute inset-0 m-auto max-h-full max-w-full object-contain" />
-        </motion.span>
+        </span>
         {live ? (
-          <span className="flex w-full shrink-0 flex-col items-center gap-pv-s2">
+          <motion.span initial={{opacity: 0}} animate={{opacity: 1}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
+            className="flex h-[72px] w-full shrink-0 flex-col items-center gap-pv-s2">
             <span className={cx('grid h-8 place-items-center', open && 'text-pv-voice-ink')}>
               {muted ? <span className="text-pv-body font-medium text-pv-ink-2">
                 {listening ? 'Chad kan ikke høre dig' : 'Mikrofon slukket'}
-              </span> : phase === 'starting' ? <span className="text-pv-label font-medium">Vent et øjeblik</span>
-                : mic !== null ? <MicLevel value={mic} reduced={reduced} /> : null}
+              </span> : mic !== null ? <MicLevel value={mic} reduced={reduced} /> : null}
             </span>
             <span className="text-pv-body font-medium text-pv-ink-2">Tryk på Chad for at stoppe</span>
-          </span>
+          </motion.span>
         ) : failed ? (
-          <span className="flex shrink-0 flex-col items-center gap-pv-s2">
+          <span className="flex h-[72px] shrink-0 flex-col items-center gap-pv-s2">
             {hint ? <span className="px-pv-s2 text-balance text-pv-body font-medium text-pv-ink-2">{hint}</span> : null}
-            <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px]'})}>
+            <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px] shrink-0'})}>
               {dismiss ? 'Luk' : 'Prøv igen'}
             </span>
           </span>
         ) : null}
       </TapButton>
-      {live && microphone ? <MicKey mic={microphone} /> : null}
+      <div className="pointer-events-none relative my-pv-s2 flex flex-[1_0_44px] items-center justify-center">
+        {live && microphone ? (
+          <motion.div className="pointer-events-auto" initial={{opacity: 0}} animate={{opacity: 1}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+            <MicKey mic={microphone} />
+          </motion.div>
+        ) : null}
+      </div>
       <div className="relative flex h-[72px] w-full shrink-0 items-center">{children}</div>
     </section>
   );

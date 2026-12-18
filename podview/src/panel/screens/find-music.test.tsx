@@ -184,8 +184,9 @@ describe('Find musik on the HA panel', () => {
     }
   });
 
-  it('uses a seasonal shelf as the second AI pick when there is no artist shelf', async () => {
+  it('keeps seasonal results as a shelf if the Humør group is unavailable', async () => {
     const find = mount(hass => {
+      hass.handle('podvoice.music_moods', () => ({response: {ok: true, groups: FAKE_MOODS.slice(0, 1)}}));
       const items = FAKE_PLAYLISTS.slice(0, 2).map(item => ({...item, kind: 'playlist', byline: null}));
       hass.handle('podvoice.music_picks', () => ({response: {ok: true, shelves: [
         {id: 'ai_moment', title: 'Efter regnen', why: 'Efter regnen', items},
@@ -217,7 +218,7 @@ describe('Find musik on the HA panel', () => {
       expect(within(card).getByText('Playliste')).toBeTruthy();
       expect(description(card)).toBe('AI Fordi I hører meget Bon Iver.');
     }
-    expect(find.queryByRole('group', {name: 'Op mod jul'})).toBeNull();
+    expect(find.queryByRole('group', {name: 'Vinterro'})).toBeNull();
     // Asked once, with the panel's own weather entity (the Vejr screen's), and kept.
     expect(called('music_picks').map(call => call.data)).toEqual([{weather_entity: 'weather.forecast_hjem'}]);
     act(() => {
@@ -302,15 +303,44 @@ describe('Find musik on the HA panel', () => {
     }
   });
 
+  it('adds AI themes without replacing the first choice, starting sound or searching again', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    for (const [label, title, firstPlaylist] of [
+      ['Stemning', 'Køkkenhygge', 'Rainy Jazz'], ['Humør', 'Vinterro', 'Juletid'],
+    ] as const) {
+      const row = await find.findByRole('radiogroup', {name: label});
+      const chip = await within(row).findByRole('radio', {name: title});
+      const chips = within(row).getAllByRole('radio');
+      expect(chips[0]?.getAttribute('aria-checked')).toBe('true');
+      expect(chips[1]).toBe(chip);
+      expect(chip.querySelector('[data-badge="ai"]')).toBeTruthy();
+      await user.click(chip);
+      const shelf = await find.findByRole('group', {name: title});
+      expect(shelf.closest('[data-mood-group]')).toBe(row.closest('[data-mood-group]'));
+      expect(tileLabels(shelf)[0]).toBe('Åbn ' + firstPlaylist + ' · Playliste');
+      expect(within(row).getByRole('radio', {name: title, checked: true})).toBeTruthy();
+    }
+    await user.click(find.getByRole('button', {name: 'Vis alle'}));
+    act(() => { useNav.getState().back(); });
+    expect(find.getByRole('radio', {name: 'Køkkenhygge', checked: true})).toBeTruthy();
+    expect(find.getByRole('radio', {name: 'Vinterro', checked: true})).toBeTruthy();
+    expect(searches()).toEqual([]);
+    expect(called('music_picks')).toHaveLength(1);
+    expect(called('play_media')).toHaveLength(0);
+  });
+
   it('each tag row defaults to its first theme, remembers its choice and never starts audio', async () => {
     const user = userEvent.setup();
     const find = mount();
     const stemning = await find.findByRole('radiogroup', {name: 'Stemning'});
     const humor = find.getByRole('radiogroup', {name: 'Humør'});
     const themes = orderByDayPart(FAKE_MOODS[0]?.themes ?? [], dayPartOf(Date.now()));
-    expect(within(stemning).getAllByRole('radio').map(chip => chip.textContent)).toEqual(
+    const catalogue = (group: HTMLElement) => within(group).getAllByRole('radio')
+      .filter(chip => !chip.querySelector('[data-badge="ai"]'));
+    expect(catalogue(stemning).map(chip => chip.textContent)).toEqual(
       themes.map(theme => theme.title));
-    expect(within(humor).getAllByRole('radio')).toHaveLength(9);
+    expect(catalogue(humor)).toHaveLength(9);
     const selected = async (group: HTMLElement, name: string) => {
       expect(within(group).getByRole('radio', {name, checked: true})).toBeTruthy();
       const shelf = await find.findByRole('group', {name});

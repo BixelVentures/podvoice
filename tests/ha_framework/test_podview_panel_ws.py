@@ -86,6 +86,16 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             "podvoice", "timer_status", {"endpoint": ROOM}, blocking=True, return_response=True
         )
 
+    async def test_panel_device_requests_require_an_active_call_and_valid_client(self):
+        for action in ("start", "ping"):
+            reply = await self.call(type="podvoice/panel_volume", device_id="tablet", action=action)
+            self.assertTrue(reply["success"])
+            self.assertFalse(reply["result"]["accepted"])
+        rejected = await self.call(type="podvoice/panel_leave", web_client="invalid")
+        self.assertFalse(rejected["success"])
+        released = await self.call(type="podvoice/panel_leave", web_client="a" * 32)
+        self.assertTrue(released["success"])
+
     async def test_timer_subscribe_pushes_a_full_snapshot_on_every_change(self):
         msg_id = await self.send(type="podvoice/timer_subscribe", endpoint=ROOM)
         result = await self.receive()

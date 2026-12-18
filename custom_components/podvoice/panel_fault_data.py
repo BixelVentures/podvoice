@@ -13,7 +13,20 @@ MAX_RECEIPTS = 2500
 SCREENS = frozenset(
     "home music find radio lights weather timers robot vehicle answers tasks recipes recipe rest queue other".split()
 )
-ACTIONS = frozenset(
+DEVICE_EVENTS = {
+    "wake_activation_needed": "blocked",
+    "wake_denied": "policy",
+    "wake_lost": "unavailable",
+    "wake_unavailable": "unavailable",
+    "resume_no_input": "blocked",
+    "dim_unconfirmed": "unconfirmed",
+    "dim_restore_failed": "unconfirmed",
+    "dim_unavailable": "unavailable",
+    "volume_unconfirmed": "unconfirmed",
+    "volume_restore_failed": "unconfirmed",
+    "volume_unavailable": "unavailable",
+}
+ACTIONS = frozenset(DEVICE_EVENTS) | frozenset(
     (
         "read wall radio_read speaker_rooms "
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
@@ -77,6 +90,9 @@ def clean_batch(msg: Any, now_s: int) -> dict | None:
         for key, allowed in (("screen", SCREENS), ("action", ACTIONS), ("code", CODES)):
             if not isinstance(row[key], str) or row[key] not in allowed:
                 return None
+        event_code = DEVICE_EVENTS.get(row["action"])
+        if event_code and row["code"] not in (event_code, "recovered"):
+            return None
         if "stage" in row:
             if row["code"] in {"ok", "recovered"}:
                 return None

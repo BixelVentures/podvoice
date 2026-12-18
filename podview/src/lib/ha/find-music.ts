@@ -237,6 +237,9 @@ export function aiPicksAllowed(): boolean {
   }
 }
 
+// Match the add-on's date as well as day part, including a panel that stays open overnight.
+const picksDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Copenhagen'});
+
 // Visible Hjem and Find musik share the add-on's plan for this day part. The idle player
 // observes the same result without initiating a request.
 export function usePicks(enabled: boolean, weatherEntity: string | null, part?: DayPart) {
@@ -246,7 +249,7 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
     ...options,
     staleTime: Infinity,
     retryOnMount: false,
-    queryKey: findKey('picks', shown, weatherEntity ?? ''),
+    queryKey: findKey('picks', picksDate.format(now), shown, weatherEntity ?? ''),
     enabled: enabled && part !== undefined && aiPicksAllowed(),
     queryFn: async (): Promise<{shelves: AiShelf[]; none: FindError | null}> => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);

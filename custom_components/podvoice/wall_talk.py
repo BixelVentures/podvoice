@@ -26,6 +26,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientTimeout, WSMsgType, web
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -104,6 +105,7 @@ class _Talk:
 
     def __init__(self, room: str, panel: web.WebSocketResponse) -> None:
         self.room = room
+        self.user_id: str | None = None
         self.panel = panel
         self.addon: Any = None
         self.replies: OrderedDict[str, str] = OrderedDict()
@@ -213,6 +215,7 @@ class WallTalkView(HomeAssistantView):
             return panel
         state = _state(hass)
         talk = _Talk(room, panel)
+        talk.user_id = getattr(request.get(KEY_HASS_USER), "id", None)
         previous, state.current = state.current, talk
         if previous is not None:
             await previous.end(CLOSE_REPLACED)

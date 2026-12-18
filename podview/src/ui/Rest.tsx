@@ -593,17 +593,16 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
   const fading = useRef<AnimationPlaybackControls | null>(null);
   const settle = useRef<{controls: AnimationPlaybackControls; finish: () => void} | null>(null);
   const roles = useRef({current: shownKey, leaving: leavingKey, next: nextKey, previous: previousKey, reduced});
-  const widthOf = useCallback(() => {
-    const width = root.current?.offsetWidth ?? 0;
-    return width > 0 ? width : window.innerWidth;
-  }, []);
+  // The finger and the release spring use one stage width. Reading offsetWidth
+  // after writing transforms on every move can force synchronous layout in WebKit.
+  const swipeWidth = useRef(0);
   const paint = useCallback(() => {
     const {current: shownNow, leaving: leavingNow, next: nextNow, previous: previousNow, reduced: still} =
       roles.current;
     // A centred photo and a dissolve need no geometry. Reading offsetWidth in
     // this layout effect would force layout of the newly mounted Ro before paint.
     const dx = drag.current;
-    const width = dx === 0 ? 0 : widthOf();
+    const width = dx === 0 ? 0 : swipeWidth.current;
     const p = width > 0 ? Math.min(1, Math.abs(dx) / width) : 0;
     const toward = dx < 0 ? nextNow : dx > 0 ? previousNow : null;
     const side = dx < 0 ? 1 : -1;
@@ -630,7 +629,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
       slide.style.zIndex = String(z);
       slide.style.visibility = drawn ? 'visible' : 'hidden';
     }
-  }, [widthOf]);
+  }, []);
   useLayoutEffect(() => {
     roles.current = {current: shownKey, leaving: leavingKey, next: nextKey, previous: previousKey, reduced};
     paint();
@@ -676,17 +675,19 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
         setEntering(null);
       }
       settle.current?.finish();
+      const width = root.current?.offsetWidth ?? 0;
+      swipeWidth.current = width > 0 ? width : window.innerWidth;
       setHolding(true);
     },
     move: dx => {
-      const width = widthOf();
+      const width = swipeWidth.current;
       // One photo has nowhere to go: it gives a little and comes back.
       drag.current = roles.current.next ? dx : Math.sign(dx) * Math.min(width * 0.1, Math.abs(dx) * 0.2);
       paint();
     },
     release: (vx, page = true) => {
       setHolding(false);
-      const width = widthOf();
+      const width = swipeWidth.current;
       const {next: nextNow, previous: previousNow, reduced: still} = roles.current;
       const direction = page && nextNow ? pageStep(drag.current, vx, width) : 0;
       const to = direction === 1 ? nextNow : direction === -1 ? previousNow : null;

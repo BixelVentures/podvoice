@@ -57,6 +57,7 @@ def _load():
     )
     entity_registry = SimpleNamespace(async_get=lambda entity_id: REG.entities.get(entity_id))
     stubs = {
+        f"{PACKAGE}.panel_faults": {"record_device_fault": lambda *args, **kwargs: None},
         "voluptuous": {
             "Schema": lambda *args, **kwargs: None,
             "Optional": lambda key: key,
@@ -363,7 +364,7 @@ async def test_web_dimming_fails_closed_even_when_registration_changes_after_the
     elif change in ("unknown", "nan", "out_of_range"):
         hass.states.values[IPAD_LEVEL] = "101" if change == "out_of_range" else change
     elif change == "stale":
-        hass.states.reported_at -= wall_screen.LIVE
+        hass.states.reported_at -= wall_screen.WEB_READING_AGE
     elif change == "wrong_device":
         REG.entities[IPAD_MODE].device_id = "dev-mads"
     elif change == "wrong_entry":
@@ -691,3 +692,140 @@ async def test_quick_return_after_a_confirmed_hold_and_no_flood_on_an_unresponsi
         screen.panel_activity("user-fam", False, at + 1, at + 1)
     # First return is a fresh hold. Subsequent switches cannot retry an unconfirmed command.
     assert _levels(hass) == [10, 10]
+
+
+def _client(screen, *, device="dev-ipad", rest=True, client="wall-a", visible=60):
+    return screen.web_dim_activity("user-fam", device, rest, 90, visible, client_id=client)
+
+
+@pytest.mark.parametrize("reason", ["exit", "day", "opt_out", "suspend", "disabled"])
+async def test_web_returns_prior_once_only_after_fresh_confirmation(reason):
+    hass, clock, _store, screen = await _web_screen()
+    screen.wall = None
+    hass.states.values[IPAD_LEVEL] = "47"
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    hass.states.reported_at = datetime.now(UTC)
+    assert not _client(screen, client="other", rest=False)
+    assert not _web_beat(screen, rest=False)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    if reason == "day":
+        clock.set(7)
+    if reason == "disabled":
+        await screen.async_update({"auto_dim": False})
+    assert _client(
+        screen,
+        rest=reason not in ("exit", "suspend"),
+        visible=0 if reason == "suspend" else 60,
+        device=None if reason in ("exit", "opt_out", "suspend") else "dev-ipad",
+    )
+    hass.services.follows = False
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 47]
+    hass.states.reported_at = datetime.now(UTC)
+    _client(screen, device=None, rest=False)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 47]
+    assert screen.wall is None and screen.sent is None
+
+
+@pytest.mark.parametrize(
+    "problem", ["unconfirmed", "stale", "changed", "native", "wrong", "before_send"]
+)
+async def test_web_never_restores_over_another_change_or_on_uncertain_evidence(problem):
+    hass, _clock, _store, screen = await _web_screen()
+    assert _client(screen)
+    if problem == "before_send":
+        _client(screen, device=None, rest=False)
+        await screen.async_reconcile()
+        assert _levels(hass) == []
+        return
+    await screen.async_reconcile()
+    if problem != "unconfirmed":
+        hass.states.reported_at = datetime.now(UTC)
+    _client(screen, device=None, rest=False)
+    if problem == "changed":
+        hass.states.values[IPAD_LEVEL] = "44"
+    elif problem == "stale":
+        hass.states.reported_at -= wall_screen.LIVE
+    elif problem == "native":
+        hass.states.values[IPAD_MODE] = "on"
+    elif problem == "wrong":
+        REG.entities[IPAD_LEVEL].device_id = "dev-anna"
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+
+
+async def test_web_override_is_respected_until_next_visit(monkeypatch):
+    hass, _clock, _store, screen = await _web_screen()
+    assert _client(screen)
+    await screen.async_reconcile()
+    hass.states.reported_at = datetime.now(UTC)
+    assert _client(screen)
+    await screen.async_reconcile()
+    now = datetime.now(UTC) + wall_screen.HOLD_GAP
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    hass.states.reported_at = now
+    hass.states.values[IPAD_LEVEL] = "66"
+    _client(screen)
+    await screen.async_reconcile()
+    _client(screen, rest=False, device=None)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 10]
+
+
+async def test_web_dimming_never_raises_an_already_darker_screen():
+    hass, _clock, _store, screen = await _web_screen()
+    hass.states.values[IPAD_LEVEL] = "5"
+    _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == []
+
+
+async def test_live_bound_ipad_can_dim_and_release_an_unchanged_sensor(monkeypatch):
+    hass, _clock, _store, screen = await _web_screen()
+    hass.states.reported_at -= timedelta(hours=1)
+    assert screen.answer(screen.wall, "user-fam")["web_dim_device_id"] == "dev-ipad"
+    assert not _web_beat(screen)
+    assert _client(screen)
+    await screen.async_reconcile()
+    hass.states.reported_at = datetime.now(UTC)
+    now = datetime.now(UTC) + timedelta(hours=7)
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    assert _client(screen, device=None, rest=False)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 70]
+
+
+async def test_unanswered_web_dim_needs_a_new_night_and_newer_device_evidence(monkeypatch):
+    hass, clock, _store, screen = await _web_screen()
+    hass.services.follows = False
+    assert _client(screen)
+    await screen.async_reconcile()
+    now = datetime.now(UTC) + timedelta(hours=4)
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    clock.set(2, day=27)
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    clock.set(21, day=27)
+    now += timedelta(hours=19)
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10]
+    hass.states.reported_at = now
+    hass.states.values[IPAD_LEVEL] = "61"
+    assert _client(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 10]
+    now += timedelta(seconds=2)
+    hass.states.reported_at = now
+    hass.states.values[IPAD_LEVEL] = "10"
+    assert _client(screen, device=None, rest=False)
+    await screen.async_reconcile()
+    assert _levels(hass) == [10, 10, 61]

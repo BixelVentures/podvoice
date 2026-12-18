@@ -310,3 +310,43 @@ it('does not keep asking on each press after a real denial or a revoked lock', a
   interact(win, 'click');
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it('resumes fullscreen on drawer close and recovers a lost lock while visible', async () => {
+  vi.useFakeTimers();
+  try {
+    const lock = screenLock();
+    const request = mockWakeLock().mockResolvedValueOnce(lock).mockResolvedValueOnce(screenLock());
+    const {hass, attach} = panel();
+    attach();
+    setWebKiosk(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wake()).toBe('held');
+    hass.kioskMode = false;
+    document.dispatchEvent(new Event('hass-drawer-closed'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hass.kioskMode).toBe(true);
+    await lock.release();
+    await vi.advanceTimersByTimeAsync(601);
+    expect(wake()).toBe('held');
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it('bounds a stuck request and ignores its late result after recovery', async () => {
+  vi.useFakeTimers();
+  try {
+    const late = screenLock();
+    let grant!: (lock: typeof late) => void;
+    const request = mockWakeLock().mockReturnValueOnce(new Promise(resolve => { grant = resolve; }))
+      .mockResolvedValueOnce(screenLock());
+    panel().attach();
+    setWebKiosk(true);
+    await vi.advanceTimersByTimeAsync(5101);
+    expect(wake()).toBe('held');
+    grant(late);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(late.released).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(wake()).toBe('held');
+  } finally { vi.useRealTimers(); }
+});
