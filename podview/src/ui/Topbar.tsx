@@ -12,8 +12,6 @@ import type {ChadPhase} from './Chad';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx} from './tv';
-import {MicKey} from './VoicePanel';
-import type {WallMicrophone} from './VoicePanel';
 
 // Svar's grille: three calm rows of seven dots, the edge columns a little smaller (a speaker grille).
 export const GRILLE = Array.from({length: 21}, (_, index) => {
@@ -30,8 +28,7 @@ export type VoicePhase = 'rest' | 'ripple' | 'sweep' | 'voice' | 'chat';
 export const VOICE_LABEL: Record<VoicePhase, string> = {rest: 'Svar', ripple: 'Lytter…', sweep: 'Tænker…',
   voice: 'Svarer…', chat: 'Spørg videre'};
 // The Svar key's six states (Kit-SvarKnap): its surface, ring, label and the grille's ink. The grille keeps the
-// voice's phase (A-Stemme: the voice is a grille, never an equalizer). The room's Voice PE offline is not a state:
-// the key looks and works the same, with a footnote badge on its corner (`voiceOffline`, owner 6 Dec).
+// voice's phase (A-Stemme: the voice is a grille, never an equalizer).
 export type SvarPillState = 'hvile' | 'lytter' | 'taenker' | 'svarer' | 'fejl' | 'offline';
 export const SVAR_PILL: Record<SvarPillState, {label: string; phase: VoicePhase; key: string; dot: string}> = {
   hvile: {label: 'Svar', phase: 'rest', key: 'bg-pv-surface text-pv-ink shadow-pv-key', dot: 'bg-pv-ink'},
@@ -123,10 +120,10 @@ const KEY = cx(pressable, 'flex items-center bg-pv-surface text-pv-ink data-[pre
 // phase change. Reduced motion: the width changes at once and the label cross-fades.
 const SURFACE = /^(bg-|shadow-|inset-ring-)/;
 function SvarKey({className, label, ariaLabel, current, state, phase, ink, small, onPress, onHold,
-  charged = false, footnote = false}: {
+  charged = false}: {
   className: string; label: string; ariaLabel: string; current: boolean; state: SvarPillState | undefined;
   phase: VoicePhase; ink: string; small: boolean; onPress: () => void; onHold?: (() => void) | undefined;
-  charged?: boolean; footnote?: boolean;
+  charged?: boolean;
 }) {
   const reduced = useReducedMotion() ?? false;
   const key = useRef<HTMLButtonElement>(null);
@@ -177,22 +174,7 @@ function SvarKey({className, label, ariaLabel, current, state, phase, ink, small
           </Leaving>
         </AnimatePresence>
       </span>
-      {footnote ? <VoiceOfflineBadge /> : null}
     </TapButton>
-  );
-}
-
-// The footnote on Svar's corner when the room's Voice PE is offline (owner 6 Dec): an iOS-style badge, 18 px, sat on
-// the pill's top-right curve, the raised surface with a hairline and the familiar slashed Wi-Fi in the second ink (owner
-// 8 Dec: a slashed speaker read as »sound off«; it must read as »not connected«). The key itself is unchanged (its
-// grille, its tap, its long press); the badge only says the room's Voice PE can't be reached now.
-function VoiceOfflineBadge() {
-  return (
-    <span aria-hidden="true" data-svar-footnote="voice-offline"
-      className="pointer-events-none absolute -top-0.5 -right-0.5 flex size-[18px] items-center justify-center
-        rounded-full bg-pv-surface-2 text-pv-ink-2 shadow-pv-edge">
-      <Glyph name="wifiSlash" size={12} stroke={2} />
-    </span>
   );
 }
 
@@ -261,7 +243,7 @@ export interface TopbarProps {
   svar: {onPress: () => void; current: boolean; onHold?: () => void; charged?: boolean};
   /** One tap starts or stops the wall conversation. A full-size Chad already owns that action in the panel. */
   chad?: {
-    microphone?: WallMicrophone;
+    microphone?: {muted: boolean};
     phase: ChadPhase;
     onPress: () => void;
     inPanel: boolean;
@@ -279,9 +261,6 @@ export interface TopbarProps {
   svarState?: SvarPillState;
   /** The Svar key's words in place of its state's own (the offline key says what is true about the link). */
   svarLabel?: string;
-  /** Opt-in footnote: the room's Voice PE is offline. Its value is the room's name (empty when unknown): the key
-   *  looks and works as ever, a small badge sits on its corner and VoiceOver hears »Voice PE i <rum> er offline«. */
-  voiceOffline?: string | undefined;
   /** A running timer as a chip (every page but Timer): its count, its name and how much is left (0–1). */
   timer?: {count: string; name: string; left: number; onPress: () => void} | null;
   /** An event from another domain (a robot fault while on Tesla): a red badge; a tap goes to that domain. */
@@ -295,22 +274,16 @@ export interface TopbarProps {
   className?: string;
 }
 
-/** The Svar footnote's words for VoiceOver (the room is never repeated on the key itself). */
-export function voiceOfflineText(room: string): string {
-  return room ? `Voice PE i ${room} er offline` : 'Voice PE er offline';
-}
-
 /** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
 // Two independent actions, not a radio group. Svar always opens history, even on a long press.
-function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
+function ChadControls({chad, svar, state, label, ariaLabel}: {
   chad: NonNullable<TopbarProps['chad']>;
   svar: TopbarProps['svar'];
   state: SvarPillState | undefined;
   label: string;
   ariaLabel: string;
-  footnote: boolean;
 }) {
   const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
   const status = state && state !== 'hvile' ? SVAR_PILL[state].key : null;
@@ -328,7 +301,6 @@ function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
           {live ? 'Stop' : 'Chad'}
         </TapButton>
       ) : null}
-      {live && !alone && chad.microphone ? <MicKey mic={chad.microphone} compact /> : null}
       <TapButton id="open-history" data-opens="answers" data-svar-state={state} onPress={svar.onPress}
         aria-label={ariaLabel} aria-current={svar.current ? 'page' : false}
         className={cx(pressable, 'relative flex h-12 items-center justify-center gap-2 rounded-pv-pill',
@@ -338,19 +310,17 @@ function ChadControls({chad, svar, state, label, ariaLabel, footnote}: {
           status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
         {alone && !status ? <Glyph name="answer" size={20} /> : null}
         {label}
-        {footnote ? <VoiceOfflineBadge /> : null}
       </TapButton>
     </div>
   );
 }
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className, svarLabel, voiceOffline, mini, chad}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel, mini, chad}: TopbarProps) {
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
-  const ariaLabel = ['Se tidligere svar', ...(pill && label !== 'Svar' ? [label] : []),
-    ...(voiceOffline === undefined ? [] : [voiceOfflineText(voiceOffline)])].join(' · ');
+  const ariaLabel = pill && label !== 'Svar' ? `Se tidligere svar · ${label}` : 'Se tidligere svar';
   const reduced = useReducedMotion() ?? false;
   const chip = reduced ? {initial: {opacity: 0}, animate: {opacity: 1}, exit: {opacity: 0}} : CHIP_IN;
   const chipTransition = reduced ? TRANSITION.reduced : {...TRANSITION.snappy, opacity: TRANSITION.fade};
@@ -458,13 +428,12 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
         {chad ? statusChip : null}
       </div>
       {chad ? (
-        <ChadControls chad={chad} svar={svar} state={svarState} label={label} ariaLabel={ariaLabel}
-          footnote={voiceOffline !== undefined} />
+        <ChadControls chad={chad} svar={svar} state={svarState} label={label} ariaLabel={ariaLabel} />
       ) : (
         <SvarKey className={pill ? pill.key : 'bg-pv-surface text-pv-ink shadow-pv-key'} label={label}
           ariaLabel={ariaLabel} current={svar.current} state={svarState} phase={phase} ink={pill?.dot ?? 'bg-pv-ink'}
           small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
-          charged={svar.charged ?? false} footnote={voiceOffline !== undefined} />
+          charged={svar.charged ?? false} />
       )}
       <div className={cx('grid items-center justify-self-end',
         chad ? (mini ? 'w-[372px] grid-cols-[250px_106px] justify-end gap-3' : 'w-[248px] grid-cols-2')

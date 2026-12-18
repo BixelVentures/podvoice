@@ -2,7 +2,7 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
-import {addonAnswers} from '../lib/ha/fixtures/addon';
+import {addonAnswers, liveAnswerPush} from '../lib/ha/fixtures/addon';
 import {photoAlbum} from '../lib/ha/fixtures/photos';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
@@ -91,7 +91,7 @@ describe('a voice answer on the wall', () => {
   });
   afterEach(() => {
     Object.assign(addonAnswers, {state: 'ready', live: false, followUp: false, forms: false, pending: false,
-      session: false});
+      session: false, saved: false, liveTurn: 1});
     vi.useRealTimers();
   });
 
@@ -100,6 +100,68 @@ describe('a voice answer on the wall', () => {
     await start();
     advance(PRESENT_FRESH_MS);
     expect(shown()).toBe('home');
+  });
+
+  it('presents a fresh live receipt once when its saved copy arrived one push earlier', async () => {
+    await start();
+    addonAnswers.saved = true;
+    act(() => { fake.pushAll('podvoice/answers_subscribe'); });
+    await flush();
+    expect(shown()).toBe('home');
+    await answer();
+    expect(useNav.getState().stack.at(-1)?.answer?.id).toBe('e'.repeat(32));
+    advance(AUTO_RETURN_MS + 100);
+    expect(shown()).toBe('home');
+    await answer();
+    expect(shown()).toBe('home');
+  });
+
+  it('never promotes a receipt already saved at boot when it is also pushed live', async () => {
+    addonAnswers.saved = true;
+    await start();
+    await answer();
+    expect(shown()).toBe('home');
+  });
+
+  it('counts time already spent in transit against the two-minute opening window', async () => {
+    await start();
+    advance(PRESENT_FRESH_MS);
+    const dialog = opened();
+    const observed = Date.now() - PRESENT_FRESH_MS + 1000;
+    fake.subscribers.set('podvoice/answers_subscribe', () => liveAnswerPush(observed));
+    await answer();
+    advance(2000);
+    dialog.remove();
+    advance(PRESENT_QUIET_MS);
+    expect(shown()).toBe('home');
+  });
+
+  it('does not open an empty history after a held answer is withdrawn', async () => {
+    await start();
+    const dialog = opened();
+    await answer();
+    addonAnswers.live = false;
+    act(() => { fake.pushAll('podvoice/answers_subscribe'); });
+    await flush();
+    dialog.remove();
+    advance(PRESENT_QUIET_MS);
+    expect(shown()).toBe('home');
+  });
+
+  it('still opens a held receipt when its saved copy follows the end of the live turn', async () => {
+    await start();
+    const dialog = opened();
+    await answer();
+    addonAnswers.live = false;
+    act(() => { fake.pushAll('podvoice/answers_subscribe'); });
+    await flush();
+    dialog.remove();
+    advance(PRESENT_QUIET_MS);
+    expect(shown()).toBe('home');
+    addonAnswers.saved = true;
+    act(() => { fake.pushAll('podvoice/answers_subscribe'); });
+    await flush();
+    expect(useNav.getState().stack.at(-1)?.answer?.id).toBe('e'.repeat(32));
   });
 
   it('a new answer opens Svar by itself over the screen shown; 20 s after the conversation it goes back', async () => {

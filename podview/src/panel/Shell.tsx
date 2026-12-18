@@ -168,7 +168,6 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
       svarState={pill.state}
       {...(pill.state === 'offline' ? {svarLabel: link.text || CONNECTING_TEXT} : {})}
       {...(pill.voice ? {voice: pill.voice} : {})}
-      {...(pill.voiceOffline === undefined ? {} : {voiceOffline: pill.voiceOffline})}
       {...(screen === 'weather' ? {} : {onWeather: () => {
         push('weather');
       }})}

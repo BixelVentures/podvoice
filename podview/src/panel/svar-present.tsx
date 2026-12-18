@@ -108,22 +108,24 @@ function useTouches() {
   }, []);
 }
 
-// The newest live answer the page has not seen yet (null until one arrives), with when it arrived.
+// Only the first snapshot suppresses saved receipts. A new receipt can be saved just before its live push.
 function useNewAnswer(answers: readonly Answer[] | null, live: readonly Answer[]) {
   const seen = useRef<string[] | null>(null);
   const [fresh, setFresh] = useState<{answer: string; since: number} | null>(null);
   useEffect(() => {
     if (!answers) return;
-    const all = [...answers, ...live].map(keyOf);
     if (!seen.current) {
-      // The answers there when the page starts were given before it: they never open Svar.
-      seen.current = all.slice(-SEEN_LIMIT);
+      seen.current = [...new Set([...answers, ...live].map(keyOf))].slice(-SEEN_LIMIT);
       return;
     }
     const known = new Set(seen.current);
-    const next = newest(live.filter(answer => !known.has(keyOf(answer))));
-    seen.current = [...seen.current, ...all.filter(key => !known.has(key))].slice(-SEEN_LIMIT);
-    if (next) setFresh({answer: keyOf(next), since: Date.now()});
+    const unseen = live.filter(answer => !known.has(keyOf(answer)));
+    const next = newest(unseen);
+    if (!next) return;
+    seen.current = [...seen.current, ...unseen.map(keyOf)].slice(-SEEN_LIMIT);
+    const now = Date.now();
+    const since = next.observedAt === undefined ? now : Math.min(now, next.observedAt * 1000);
+    setFresh({answer: keyOf(next), since});
   }, [answers, live]);
   return [fresh, setFresh] as const;
 }
@@ -136,9 +138,12 @@ export function SvarPresenter() {
   const data = read.data?.ok ? read.data : null;
   useTouches();
   const [fresh, setFresh] = useNewAnswer(data?.answers ?? null, data?.live ?? NONE);
+  // A held receipt may pass from live to saved. Never open an empty history in the gap or after removal.
+  const offered = !!fresh && !!data && ((data.live ?? NONE).some(item => keyOf(item) === fresh.answer) ||
+    data.answers.some(item => keyOf(item) === fresh.answer));
   // Opened once the wall is free and quiet, while the answer is PRESENT_FRESH_MS fresh.
   useEffect(() => {
-    if (!fresh) return;
+    if (!fresh || !offered) return;
     let handle = 0;
     const attempt = () => {
       const now = Date.now();
@@ -160,7 +165,7 @@ export function SvarPresenter() {
     return () => {
       window.clearTimeout(handle);
     };
-  }, [fresh, setFresh]);
+  }, [fresh, offered, setFresh]);
   const shown = useSvarPresented(state => state.shown);
   const onSvar = useNav(state => currentScreen(state) === 'answers');
   const resting = useRest(state => state.active);

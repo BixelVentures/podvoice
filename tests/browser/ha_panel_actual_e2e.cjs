@@ -665,19 +665,20 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // »↑ 1 nyt svar«, and the key jumps to it.
  await panel.getByRole('button',{name:'Se tidligere svar'}).tap();
  const svar=panel.locator('#answers-view');
- const historySearch=svar.getByRole('searchbox',{name:'Søg i tidligere svar'});
+ const historyList=svar.getByRole('region',{name:'Tidligere svar'});
  const checkAnswerPanel=async()=>{
   await panel.locator('#panel-mini-player').waitFor();
   assert.equal(await panel.locator('#chad-panel-action').count(),1);
   assert.equal(await mini.count(),0,'Chad owns the only compact player');
   assert.equal(await aside.count(),0,'the large player is hidden while reading');
  };
- await historySearch.waitFor();
+ await historyList.waitFor();
  await checkAnswerPanel();
- await historySearch.fill('morgen');
+ assert.equal(await svar.getByRole('searchbox').count(),0,'history opens directly on the day groups');
  const morning=svar.getByRole('button',{name:/En rolig morgen/});
  await morning.waitFor();
- assert.equal(await svar.locator('[data-answer-row]').count(),1,'search narrows the visible conversations');
+ const historyRows=historyList.locator('[data-answer-row]');
+ assert.equal(await historyRows.count(),2,'both saved conversations are visible');
  await morning.tap();
  await svar.locator('[data-answer-card]').waitFor();
  await checkAnswerPanel();
@@ -685,8 +686,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await checkMini('Svar i fuld skærm');
  await panel.locator('#open-talk').waitFor();
  await panel.locator('#open-history').tap();
- await historySearch.waitFor();
- assert.equal(await historySearch.inputValue(),'morgen','return to the same search');
+ await historyList.waitFor();
+ assert.equal(await historyRows.count(),2,'return to all saved conversations');
  await morning.tap();
  await svar.locator('[data-answer-card]').waitFor();
  await checkAnswerPanel();
@@ -722,7 +723,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await svar.locator('[data-answer-card]').first().waitFor();
  await page.evaluate(()=>{window.addonAnswers.pending=false;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
- await historySearch.waitFor();
+ await historyList.waitFor();
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // A new answer while away from Svar opens Svar by itself once the wall is quiet; the key never gets a dot (owner

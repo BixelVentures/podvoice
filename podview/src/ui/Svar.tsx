@@ -574,7 +574,7 @@ export function SvarStack({children, count, label, stackRef, expanded}: {
 export function SvarHistoryDay({day, children}: {day: string; children: ReactNode}) {
   const title = useId();
   return (
-    <section aria-labelledby={title} className="pt-6 first:pt-[17px]">
+    <section aria-labelledby={title} className="pt-6 first:pt-0">
       <h2 id={title} className="m-0 mb-3 text-[23px] leading-8 font-[720] tracking-[-.03em]">{day}</h2>
       <div className="overflow-hidden rounded-pv-widget bg-pv-surface">{children}</div>
     </section>

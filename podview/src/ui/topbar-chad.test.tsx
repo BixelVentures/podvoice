@@ -49,15 +49,29 @@ it('keeps the same talk target for stop, retry and interruption', async () => {
   expect(onPress).toHaveBeenCalledTimes(6);
 });
 
-it('shows only history for the large Chad panel and preserves the room and connection status', async () => {
+it('keeps the active topbar to Stop and Svar even when a microphone is available', () => {
+  const chad = {phase: 'listening' as const, inPanel: false, onPress: vi.fn(),
+    microphone: {muted: false, toggle: vi.fn()}};
+  const bar = () => <Topbar {...base} svar={{current: false, onPress: vi.fn()}} chad={chad} />;
+  const {rerender} = render(bar());
+  for (const muted of [false, true]) {
+    chad.microphone.muted = muted;
+    rerender(bar());
+    const stop = screen.getByRole('button', {name: 'Stop samtalen med Chad'});
+    expect(stop.nextElementSibling).toBe(history());
+    expect(screen.queryByRole('button', {name: /mikrofon/i})).toBeNull();
+  }
+});
+
+it('shows only history for the large Chad panel and preserves the HA connection status', async () => {
   const open = vi.fn();
   const props = {...base, svar: {current: true, onPress: open},
     chad: {phase: 'listening' as const, inPanel: true, onPress: vi.fn()}};
-  const {rerender} = render(<Topbar {...props} voiceOffline="Køkkenalrum" svarState="hvile" />);
+  const {rerender} = render(<Topbar {...props} svarState="hvile" />);
   expect(screen.queryByRole('button', {name: /Chad/})).toBeNull();
   expect(history().getAttribute('aria-current')).toBe('page');
-  expect(history().querySelector('[data-svar-footnote="voice-offline"]')).toBeTruthy();
-  expect(history().getAttribute('aria-label')).toContain('Voice PE i Køkkenalrum er offline');
+  expect(history().querySelector('[data-svar-footnote="voice-offline"]')).toBeNull();
+  expect(history().getAttribute('aria-label')).toBe('Se tidligere svar');
   await userEvent.click(history());
   expect(open).toHaveBeenCalledTimes(1);
   rerender(<Topbar {...props} svarState="lytter" />);
