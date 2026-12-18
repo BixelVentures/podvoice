@@ -1193,6 +1193,23 @@ _UPLOAD_FIELDS = (
 _UPLOAD_ROWS = 20
 
 
+async def _voice_faults(request: web.Request) -> web.Response:
+    """Only HA Core on loopback. Never exposed via ingress or cross-origin simple GET."""
+    from .podview_voice_faults import read_voice_events
+
+    if (
+        not _loopback(request.remote)
+        or "X-Remote-User-Id" in request.headers
+        or request.headers.get("X-PodVoice-Reader") != "panel-fault-summary"
+    ):
+        return _error("denied", 403)
+    try:
+        counters = await asyncio.to_thread(read_voice_events)
+    except Exception:
+        return _error("unavailable", 503)
+    return web.json_response(counters, headers={"Cache-Control": "no-store"})
+
+
 async def _recipe_uploads(request: web.Request) -> web.Response:
     """The PodVoice integration on loopback only: the latest uploads and what the iPhone shortcut needs.
 
@@ -1716,6 +1733,7 @@ def mount(
     app.add_routes(
         [
             web.post("/internal/recipes/submissions", _phone_recipes),
+            web.get("/internal/voice-faults", _voice_faults, allow_head=False),
             web.get("/internal/recipes/status", _phone_recipes, allow_head=False),
             web.get("/view/api/recipes", _recipes),
             web.post("/view/api/recipes/delete", _recipe_delete),

@@ -79,7 +79,8 @@ class _Cards:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, object]] = []
 
-    def revoke(self, room, owner, session_id, epoch):
+    def revoke(self, room, owner, session_id, epoch, *, cause):
+        self.cause = cause
         self.calls.append(("revoke", room, owner))
 
     def complete(self, room, owner, session_id, epoch):
@@ -119,6 +120,7 @@ async def test_the_wall_session_names_the_room_and_its_owner_for_answer_cards():
     finally:
         await session.aclose()
     assert tools.podview_receipts.calls[0] == ("revoke", "kokken", room_owner)
+    assert tools.podview_receipts.cause == "panel"
 
 
 async def test_the_wall_talk_ducks_its_rooms_music_like_its_voice_pe():
@@ -346,6 +348,38 @@ def _output(wire, link, seq, at_s, energy):
 
 
 @pytest.mark.virtual_time
+async def test_wall_only_shortens_silence_after_a_reply_or_action(browser):
+    """First request and a question from Chad still get time. Work in progress resets quiet."""
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="wall-1")
+        await until(lambda: browser.result("wall-1") is not None)
+        await until(lambda: session.sm.state == State.LISTENING)
+        now = asyncio.get_running_loop().time()
+        assert not session._wall_talk_window_due(now + 6)
+        session._live_output_tail = "Det er gjort."
+        assert not session._wall_talk_window_due(now + 3.95)
+        assert session._wall_talk_window_due(now + 4.1)
+        session._live_device_action = True
+        assert not session._wall_talk_window_due(now + 2.45)
+        assert session._wall_talk_window_due(now + 2.55)
+        session._live_output_tail = "Hvilket rum?"
+        assert not session._wall_talk_window_due(now + 7.9)
+        assert session._wall_talk_window_due(now + 8.1)
+        async with session._tool_lock:
+            assert not session._wall_talk_window_due(now + 9)
+        assert not session._wall_talk_window_due(now + 10)
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
 async def test_the_wall_talk_ends_by_itself_after_the_follow_up_window(browser, caplog):
     """8 Dec 2026 on Green: after the answer nothing ended the wall's WebRTC Live talk (no voice window, no idle
     preclose on WebRTC), so the key said »Lytter…« and the music stayed ducked until the owner closed it by hand.
@@ -357,7 +391,7 @@ async def test_the_wall_talk_ends_by_itself_after_the_follow_up_window(browser, 
 
     ducking = FakeAttention()
     session, link = _wall_talk(browser, attention=ducking)
-    window = session.voice_window_knobs.followup_window_s
+    window = 4.0  # PodView after a reply. The physical Voice PE keeps its own defaults.
     task = asyncio.create_task(run_talk(browser, session, link))
     try:
         with caplog.at_level(logging.INFO):

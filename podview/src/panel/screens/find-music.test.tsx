@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import * as shelf from '../../ui/Shelf';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {
@@ -608,6 +609,28 @@ describe('Find musik on the HA panel', () => {
     await user.clear(field);
     await user.type(field, 'zzz{Enter}');
     expect(await find.findByText(SEARCH_EMPTY)).toBeTruthy();
+  });
+
+  it('a song choice and position updates do not redraw unrelated shelf and recent cards', async () => {
+    const tiles = vi.spyOn(shelf, 'ShelfTile');
+    const picks = vi.spyOn(shelf, 'QuickPick');
+    const user = userEvent.setup();
+    const find = mount();
+    await find.findByRole('heading', {name: 'Kunstnere'});
+    await user.type(find.getByRole('searchbox', {name: 'Søg efter musik'}), 'flume{Enter}');
+    const results = await find.findByRole('group', {name: 'Søgeresultater'});
+    const flume = await within(results).findByRole('button', {name: 'Afspil Flume · Bon Iver'});
+    const unrelated = () => tiles.mock.calls.filter(([props]) => props.kind === 'artist' || props.kind === 'playlist');
+    const recent = () => picks.mock.calls.filter(([props]) => props.roomy && props.title === 'Skinny Love');
+    expect(unrelated().length).toBeGreaterThan(0);
+    expect(recent().length).toBeGreaterThan(0);
+    tiles.mockClear();
+    picks.mockClear();
+    await user.click(flume);
+    await waitFor(() => { expect(flume.getAttribute('data-playing')).toBe('true'); });
+    act(() => { fake.patch('media_player.kokkenalrum', 'playing', {media_position: 3}); });
+    expect(unrelated()).toHaveLength(0);
+    expect(recent()).toHaveLength(0);
   });
 
   it('a tile is »playing« only while the speaker reports that track: when it moves on, the mark goes', async () => {

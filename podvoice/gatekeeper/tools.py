@@ -39,6 +39,7 @@ from . import (
     podview_lights,
     podview_music,
     podview_vehicle,
+    podview_voice_faults,
     voice_rooms,
 )
 from . import podconnect_targets as playback_targets
@@ -1496,6 +1497,8 @@ class ToolRouter:
         # those steps.
         logged: list[str] = []
         token = _TOOL_LOGGED.set(logged)
+        observed = podview_voice_faults.music_reported.set(False)
+        action = "voice_music_start" if name == _PODVIEW_PLAY_MUSIC else "voice_tool"
         try:
             async with self._fetch_lock:
                 result = await self._dispatch_locked(
@@ -1509,7 +1512,27 @@ class ToolRouter:
                     timer_endpoint=timer_endpoint,
                     completed_call_id=completed_call_id,
                 )
+            # START records its own terminal result, including setup errors. Count earlier
+            # refusals (schema, policy, unknown room) and unclassified tool errors once here.
+            if (
+                not podview_voice_faults.music_reported.get()
+                and isinstance(result, dict)
+                and result.get("ok") is False
+            ):
+                podview_voice_faults.record_voice_event(
+                    action,
+                    "unknown" if result.get("possible_send") else "rejected",
+                    stage="dispatch",
+                    cause=result.get("error_kind") or "other",
+                )
+        except Exception:
+            if not podview_voice_faults.music_reported.get():
+                podview_voice_faults.record_voice_event(
+                    action, "error", stage="dispatch", cause="error"
+                )
+            raise
         finally:
+            podview_voice_faults.music_reported.reset(observed)
             _TOOL_LOGGED.reset(token)
         if name not in logged and isinstance(result, dict):
             # Every call and its outcome is one line, whichever path answered it.
@@ -3564,6 +3587,12 @@ class ToolRouter:
         logged = _TOOL_LOGGED.get()
         if logged is not None:
             logged.append(name)
+        if name == _PODVIEW_PLAY_MUSIC:
+            if result.get("ok"):
+                log.info("tool podview_play_music -> ok")
+            else:
+                log.warning("tool podview_play_music -> FAILED")
+            return
         try:
             evidence = json.dumps(
                 {

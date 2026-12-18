@@ -685,6 +685,26 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.locator('#open-history').tap();
  await historyList.waitFor();
  assert.equal(await historyRows.count(),2,'return to all saved conversations');
+ // One conversation, two questions. Follow the selected answer through full screen and back.
+ await page.evaluate(()=>{window.addonAnswers.followUp=true;window.fakeHass.pushAll('podvoice/answers_subscribe');});
+ await historyList.getByRole('button',{name:/Månen.*2 svar/}).tap();
+ const questions=svar.locator('[data-answer-turn]');
+ await questions.nth(1).waitFor();
+ assert.equal(await questions.count(),2);
+ const currentCard=svar.locator('[data-answer-card]:visible');
+ await currentCard.getByText(/Afstanden varierer/).first().waitFor();
+ await questions.nth(1).tap();
+ await currentCard.getByText(/Lyset fra Månen/).first().waitFor();
+ assert.equal(await questions.nth(1).getAttribute('aria-current'),'true');
+ await checkAnswerPanel();
+ await currentCard.getByRole('button',{name:'Fuld skærm'}).tap();
+ await panel.locator('#open-talk').waitFor();
+ await questions.first().waitFor({state:'hidden'});
+ await currentCard.getByText(/Lyset fra Månen/).first().waitFor();
+ await panel.locator('#open-history').tap();
+ await historyList.waitFor();
+ assert.equal(await historyRows.count(),2,'the follow-up does not create another history row');
+ await page.evaluate(()=>{window.addonAnswers.followUp=false;window.fakeHass.pushAll('podvoice/answers_subscribe');});
  await morning.tap();
  await svar.locator('[data-answer-card]').waitFor();
  await checkAnswerPanel();

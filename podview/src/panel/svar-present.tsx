@@ -10,7 +10,8 @@
 //   it. A touch only restarts the 20 s; one rule, no special case (owner 2 Dec: »Ja, altid 20 s«).
 import {useEffect, useRef, useState} from 'react';
 import {create} from 'zustand';
-import {useAnswers} from '../lib/ha/answers';
+import {recordFault} from '../lib/diagnostics/faults';
+import {useAnswers, useAnswerSession} from '../lib/ha/answers';
 import {useEntity, useLink} from '../lib/ha/transport';
 import type {Answer} from '../screens/answers/types';
 import {modalOpen} from './health';
@@ -108,26 +109,59 @@ function useTouches() {
   }, []);
 }
 
-// Only the first snapshot suppresses saved receipts. A new receipt can be saved just before its live push.
-function useNewAnswer(answers: readonly Answer[] | null, live: readonly Answer[]) {
+// A wall answer may already be archived when its push arrives. Only a receipt bound to this
+// exact Talk socket is eligible from history. A shared thread or a second screen is not enough.
+function useNewAnswer(room: string | null, answers: readonly Answer[] | null, live: readonly Answer[]) {
+  const binding = useAnswerSession();
   const seen = useRef<string[] | null>(null);
-  const [fresh, setFresh] = useState<{answer: string; since: number} | null>(null);
+  const [fresh, setFresh] = useState<{answer: string; since: number; local?: string} | null>(null);
   useEffect(() => {
     if (!answers) return;
+    const now = Date.now();
+    const session = binding?.room === room && binding.until >= now ? binding.sessionId : null;
+    const local = session ? answers.filter(answer => answer.sessionId === session) : [];
     if (!seen.current) {
-      seen.current = [...new Set([...answers, ...live].map(keyOf))].slice(-SEEN_LIMIT);
-      return;
+      // Ignore old history at boot. This wall may have started talking before its first read returned.
+      const prior = [...answers, ...live].filter(item => item.sessionId !== session);
+      seen.current = [...new Set(prior.map(keyOf))].slice(-SEEN_LIMIT);
     }
     const known = new Set(seen.current);
-    const unseen = live.filter(answer => !known.has(keyOf(answer)));
+    const unseen = [...live, ...local].filter(answer => !known.has(keyOf(answer)) &&
+      (!answer.sessionId?.startsWith('talk:') || answer.sessionId === session));
     const next = newest(unseen);
     if (!next) return;
-    seen.current = [...seen.current, ...unseen.map(keyOf)].slice(-SEEN_LIMIT);
-    const now = Date.now();
+    const received = [...new Set(unseen.map(keyOf))];
+    received.forEach(() => { recordFault('card_received', 'ok', 0, 'answers'); });
+    seen.current = [...seen.current, ...received].slice(-SEEN_LIMIT);
     const since = next.observedAt === undefined ? now : Math.min(now, next.observedAt * 1000);
-    setFresh({answer: keyOf(next), since});
-  }, [answers, live]);
-  return [fresh, setFresh] as const;
+    setFresh({answer: keyOf(next), since, ...(session && next.sessionId === session ? {local: session} : {})});
+  }, [answers, binding, live, room]);
+  return [fresh, setFresh, binding] as const;
+}
+
+// A navigation request is not a displayed card. Verify its actual foreground element after the
+// transition, once for this receipt. No IDs, questions or screen content leave the panel.
+function useDisplayReceipt(answer: string | null) {
+  useEffect(() => {
+    if (!answer) return;
+    const start = Date.now();
+    let handle = 0;
+    const check = () => {
+      const elapsed = Date.now() - start;
+      const card = document.querySelector<HTMLElement>(
+        '[data-screen="answers"][data-place="center"] [data-answer-card]:not([hidden])',
+      );
+      if (card?.dataset.answerId === 'receipt:' + answer && card.getClientRects().length > 0 &&
+          !card.closest('[inert], [hidden], [aria-hidden=true]') && document.visibilityState !== 'hidden' &&
+          !modalOpen()) {
+        if (card.dataset.answerState === 'unreadable') recordFault('card_display', 'unreadable', elapsed, 'answers');
+        else recordFault('card_rendered', 'ok', elapsed, 'answers');
+      } else if (elapsed < 3000) handle = window.setTimeout(check, 120);
+      else recordFault('card_display', 'blocked', elapsed, 'answers');
+    };
+    handle = window.setTimeout(check, 120);
+    return () => { window.clearTimeout(handle); };
+  }, [answer]);
 }
 
 /** Mounted once by the shell. */
@@ -137,19 +171,29 @@ export function SvarPresenter() {
   const read = useAnswers(room, link.generation, link.connected);
   const data = read.data?.ok ? read.data : null;
   useTouches();
-  const [fresh, setFresh] = useNewAnswer(data?.answers ?? null, data?.live ?? NONE);
+  const [fresh, setFresh, binding] = useNewAnswer(room, data?.answers ?? null, data?.live ?? NONE);
   // A held receipt may pass from live to saved. Never open an empty history in the gap or after removal.
   const offered = !!fresh && !!data && ((data.live ?? NONE).some(item => keyOf(item) === fresh.answer) ||
     data.answers.some(item => keyOf(item) === fresh.answer));
   // Opened once the wall is free and quiet, while the answer is PRESENT_FRESH_MS fresh.
   useEffect(() => {
-    if (!fresh || !offered) return;
+    if (!fresh) return;
     let handle = 0;
     const attempt = () => {
       const now = Date.now();
       // Too old to open now (the wall was busy the whole time): it waits in »Tidligere svar«, no unread dot.
-      if (now - fresh.since > PRESENT_FRESH_MS) {
+      if (fresh.local && (binding?.room !== room || binding.sessionId !== fresh.local || binding.until < now)) {
+        recordFault('card_display', 'blocked', now - fresh.since, 'answers');
         setFresh(null);
+        return;
+      }
+      if (now - fresh.since > PRESENT_FRESH_MS) {
+        recordFault('card_display', 'timeout', now - fresh.since, 'answers');
+        setFresh(null);
+        return;
+      }
+      if (!offered) {
+        handle = window.setTimeout(attempt, PRESENT_FRESH_MS - (now - fresh.since) + 1);
         return;
       }
       const quiet = now - touch.at;
@@ -165,8 +209,9 @@ export function SvarPresenter() {
     return () => {
       window.clearTimeout(handle);
     };
-  }, [fresh, offered, setFresh]);
+  }, [binding, room, fresh, offered, setFresh]);
   const shown = useSvarPresented(state => state.shown);
+  useDisplayReceipt(shown?.answer ?? null);
   const onSvar = useNav(state => currentScreen(state) === 'answers');
   const resting = useRest(state => state.active);
   // The wall's own long-press conversation (wall-talk.ts) is a conversation too.

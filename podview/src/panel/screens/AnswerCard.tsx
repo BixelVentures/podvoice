@@ -271,7 +271,7 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
       title={art && question ? question : title} question={art ? '' : question}
       long={!art && answer.kind === 'concise'} followUps={follow}
       notice={note ?? stateNotice(state, failed)} data-answer-id={answer.id} data-answer-family={answer.kind}
-      data-answer-state={state} actions={actions.length ? actions : undefined} enter={enter}
+      data-answer-state={admitted ? state : 'unreadable'} actions={actions.length ? actions : undefined} enter={enter}
       {...(reading ? {reading} : {})} {...(className ? {className} : {})}>
       {art ? (
         <div className="mb-6 flex flex-col gap-6 last:mb-0">

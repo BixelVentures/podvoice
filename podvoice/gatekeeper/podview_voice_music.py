@@ -18,6 +18,8 @@ from collections.abc import Callable
 from typing import Any
 
 from . import podview_room_media, podview_room_player, podview_speakers, voice_rooms
+from .podview_music_control import setup_reason
+from .podview_voice_faults import record_voice_event
 
 _LOGGER = logging.getLogger("podvoice.voice_music_start")
 _START_ACTIONS = ("play_track", "play_context")
@@ -25,8 +27,20 @@ _START_ACTIONS = ("play_track", "play_context")
 # start descriptor reads "not ready". The read is passive, so it is retried briefly.
 _SETUP_ATTEMPTS = 7
 _SETUP_RETRY_S = 0.5
-# Setup failures that mean "the room is not ready yet", not a refusal.
-_NOT_READY = frozenset({"unavailable", "unsupported_action"})
+# Keep the entire passive wait bounded even when a Control read itself stalls.
+_SETUP_BUDGET_S = 5.0
+_POLL_CHANGED = frozenset({"stale_observation", "awaiting_observation"})
+_NOT_READY = _POLL_CHANGED | {"unavailable", "unsupported_action", "native_start_unavailable"}
+_FAILURE_STAGES = {
+    "music_unavailable": "target",
+    "target_not_granted": "permission",
+    "target_unavailable": "target",
+    "music_busy": "busy",
+    "stale": "stale",
+    "no_results": "search",
+    "rejected": "execute",
+    "unknown_outcome": "execute",
+}
 
 
 def _scope(bridge: Any) -> tuple[str, dict, list[dict]] | None:
@@ -210,10 +224,18 @@ def _fenced(bridge: Any, room: str) -> bool:
 def _failure(
     kind: str, text: str, *, possible_send: bool = False, stage: str = "", reason: str = ""
 ) -> dict:
+    stage = stage or _FAILURE_STAGES[kind]
+    cause = reason or ("outcome_unknown" if possible_send else kind)
+    code = "unavailable" if kind == "music_unavailable" else "rejected"
+    if cause == "timeout":
+        code = "timeout"
+    if possible_send:
+        code = "unknown"
+    record_voice_event("voice_music_start", code, stage=stage, cause=cause)
     _LOGGER.warning(
         "voice_music_start refused kind=%s stage=%s reason=%s",
         kind,
-        stage or kind,
+        stage,
         reason or "none",
     )
     return {
@@ -300,11 +322,24 @@ async def start(
         if destination is None:
             return _failure("target_unavailable", f"Højttaleren i {where} svarer ikke lige nu.")
     kind = "playlist_search" if action == "play_context" else "search"
-    found = await tools.podview_read(kind, account, query)
+    try:
+        found = await tools.podview_read(kind, account, query)
+    except Exception as exc:
+        found = {
+            "ok": False,
+            "error_kind": "timeout" if isinstance(exc, TimeoutError) else "unavailable",
+        }
     if not started_current():
         return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
+    if found.get("ok") is not True:
+        return _failure(
+            "music_unavailable",
+            "Jeg kunne ikke søge efter musik lige nu.",
+            stage="search",
+            reason=setup_reason(found.get("error_kind")),
+        )
     rows = found.get("data", {}).get("playlists" if kind == "playlist_search" else "tracks")
-    if found.get("ok") is not True or not isinstance(rows, list) or not rows:
+    if not isinstance(rows, list) or not rows:
         return _failure("no_results", f"Jeg fandt ingen musik for '{query}'.")
     choice = rows[0]
     if destination is None:
@@ -315,21 +350,38 @@ async def start(
         if not started_current():
             return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     setup = facade.setup_context if action == "play_context" else facade.setup_track
-    attempts = _SETUP_ATTEMPTS if destination is None else 1
-    for attempt in range(attempts):
-        if attempt:
-            await asyncio.sleep(_SETUP_RETRY_S)
-            if not started_current():
-                return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
-        controls = await setup(account, scope["targetId"], *pair, started_current)
-        if controls.get("ok") is True or controls.get("error_kind") not in _NOT_READY:
-            break
+    # Control takes a playback snapshot on both sides of the descriptor read.
+    # A poll between snapshots invalidates only that read, even for another room.
+    # Do not retry policy/authority refusals, preparation, or a possible send.
+    reason = "unavailable"
+    try:
+        async with asyncio.timeout(_SETUP_BUDGET_S):
+            for attempt in range(_SETUP_ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(_SETUP_RETRY_S)
+                if not started_current():
+                    return _failure(
+                        "stale", "Musikvalget blev ændret undervejs; intet blev startet."
+                    )
+                controls = await setup(account, scope["targetId"], *pair, started_current)
+                if controls.get("ok") is True:
+                    break
+                reason = setup_reason(controls.get("error_kind"))
+                if reason not in (_NOT_READY if destination is None else _POLL_CHANGED):
+                    break
+    except TimeoutError:
+        return _failure(
+            "music_unavailable",
+            f"Højttaleren i {where} svarede ikke i tide.",
+            stage="setup",
+            reason="timeout",
+        )
     if controls.get("ok") is not True or not started_current():
         return _failure(
             "music_unavailable",
             f"PodView kan ikke starte musik i {where} lige nu.",
             stage="setup",
-            reason=str(controls.get("error_kind") or "stale"),
+            reason=reason if controls.get("ok") is not True else "stale",
         )
     task = {
         "id": "voice-start:" + secrets.token_hex(16),
@@ -344,18 +396,35 @@ async def start(
     if bridge.music_selection.busy(room) or ("music",) in bridge.controls.busy:
         return _failure("music_busy", "Der er allerede en musikhandling i gang.")
     bridge.controls.busy.add(("music",))
+    trace_ref = secrets.token_hex(8)
     try:
         result = await podview_room_media.execute_selected_destination(
-            bridge, room, task, controls["data"], choice["uri"], rule["maxVolume"], started_current
+            bridge,
+            room,
+            task,
+            controls["data"],
+            choice["uri"],
+            rule["maxVolume"],
+            started_current,
+            trace_ref=trace_ref,
         )
+    except Exception:
+        # Without a validated receipt a send cannot be ruled out. Never replay it.
+        result = {"outcome": "unknown"}
     finally:
         bridge.controls.busy.discard(("music",))
         # The destination proof retains its own task for touch receipts; a voice
         # start has no card, so nothing of it may remain in the selection broker.
         bridge.music_selection.tasks.pop(task["id"], None)
     outcome = result.get("outcome")
-    _LOGGER.info("voice_music_start action=%s outcome=%s", action, outcome or "none")
+    _LOGGER.info(
+        "voice_music_start action=%s outcome=%s trace_ref=%s",
+        action,
+        outcome if outcome in ("accepted", "rejected") else "unknown",
+        trace_ref,
+    )
     if outcome == "accepted":
+        record_voice_event("voice_music_start", "ok", stage="execute", cause="accepted")
         bridge._music_cache.clear()
         return {
             "ok": True,

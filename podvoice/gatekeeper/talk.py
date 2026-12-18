@@ -1228,13 +1228,13 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                 result = {"status": "rejected", "code": "stopped"}
             await receipt(command_id, **result)
 
-    async def perform_stop(interrupted: asyncio.Task | None) -> None:
+    async def perform_stop(interrupted: asyncio.Task | None, reason: str) -> None:
         nonlocal stopping
         succeeded = False
         try:
             # Thin owns its cancellation-safe close transaction. Do not wait for
             # the interrupted command before invoking that owner.
-            await session.stop(reason="panel")
+            await session.stop(reason=reason)
             if interrupted is not None:
                 await asyncio.gather(interrupted, return_exceptions=True)
             # A wall can have another explicit start waiting on this receipt. Thin can
@@ -1261,7 +1261,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
             if succeeded:
                 stopping = False
 
-    def begin_stop(command_id: str) -> None:
+    def begin_stop(command_id: str, *, reason: str = "panel") -> None:
         nonlocal command_epoch, stopping, stop_task
         if command_id not in stop_commands:
             stop_commands.append(command_id)
@@ -1271,7 +1271,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
             interrupted = running
             if interrupted is not None:
                 interrupted.cancel()
-            stop_task = asyncio.create_task(perform_stop(interrupted), name="talk-stop")
+            stop_task = asyncio.create_task(perform_stop(interrupted, reason), name="talk-stop")
 
     worker = asyncio.create_task(command_worker(), name="talk-command-worker")
     try:
@@ -1303,7 +1303,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                     "live_activity",
                 }:
                     if link.receive_live(data):
-                        begin_stop("live-fault-" + uuid.uuid4().hex)
+                        begin_stop("live-fault-" + uuid.uuid4().hex, reason="live-fault")
                 elif kind == "navigate_result" and not stopping and isinstance(link, BrowserLink):
                     link.receive_navigation(data)
                 elif kind == "live_input_mode":

@@ -10,7 +10,7 @@ import {Segment} from '../Controls';
 import {Notice} from '../Notice';
 import {VoicePanel} from '../VoicePanel';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
-  SvarHistoryDay, SvarHistoryRow,
+  SvarHistoryDay, SvarHistoryRow, SvarQuestions, SvarStack,
   SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from '../Svar';
 import type {SvarTone} from '../Svar';
 import {SVAR_PILL, Topbar} from '../Topbar';
@@ -267,10 +267,32 @@ const examples: {title: string; art: Interaction}[] = [
   ]}},
 ];
 
+function QuestionGallery() {
+  const turns = [byKey('fact'), byKey('weather'), byKey('music')];
+  const [current, choose] = useState('weather');
+  const [expanded, toggle] = useState(false);
+  return (
+    <div className="flex h-[696px] w-[1132px] gap-6" data-gallery="svar-session" data-gallery-kind="svarkort">
+      {expanded ? null : <SvarQuestions turns={turns.map((item, index) => ({
+        ...row(item), time: TIMES[2 - index] ?? '',
+      }))} current={current} onChoose={choose} />}
+      <SvarStack split={!expanded} count={turns.length} label="Svar" expanded={expanded}>
+        <SvarCard {...head(byKey(current))} time={TIMES[2 - turns.indexOf(byKey(current))] ?? ''}
+          reading={{expanded, hidden: false, collapseLabel: 'Vis mindre', toggle: () => { toggle(!expanded); }}}>
+          {current === 'weather' ? <SvarFacts facts={[
+            {id: 'temp', label: 'Temperatur', value: '6 °C'}, {id: 'rain', label: 'Regn', value: '2 mm'},
+          ]} /> : null}
+        </SvarCard>
+      </SvarStack>
+    </div>
+  );
+}
+
 export function SvarGallery() {
   return (
     <>
       <VoicePanelGallery />
+      <QuestionGallery />
       <section aria-label="Interaktive svar" data-gallery-kind="svarkort" className="flex flex-col gap-6">
         {examples.map(({title, art}) => (
           <div className="w-[736px]" key={art.kind} data-gallery={'svar-art-' + art.kind}>

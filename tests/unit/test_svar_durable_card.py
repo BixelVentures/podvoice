@@ -161,3 +161,93 @@ async def test_clear_while_card_queued_only_affects_the_cleared_rooms(tmp_path, 
     await settle(store)
     assert len(History(path).visual_snapshots()) == expected
     assert len(store.history("kitchen", owner)["items"]) == expected
+
+
+@pytest.mark.parametrize("reason", ["panel", "privacy", "stop-word", "live-fault"])
+async def test_wall_stop_retires_live_reads_but_keeps_published_cards_only_for_panel(
+    tmp_path, reason, monkeypatch
+):
+    from integration.test_thin import ROOM, LiveFake, _build
+
+    events = []
+
+    def report(action, code, *, count=1, cause=None):
+        events.append((action, code, count, cause))
+
+    monkeypatch.setattr("gatekeeper.podview_receipts.record_voice_event", report)
+    path = tmp_path / "history.jsonl"
+    owner, store = object(), VisualReceiptOwner()
+    store.bind_history(History(path))
+    store.configure_card_summarizer(FakeSummarizer(SPORT))
+    session = _build(LiveFake())[0]
+    session._presentation_owner = owner
+    session.tools.podview_receipts = store
+    await session.start()
+    try:
+        await session.wake()
+        binding = dict(session_id=session._history_session, session_epoch=session._epoch)
+        search(owner, store, **binding)
+        assert answer(owner, store, **binding)
+        await settle(store)
+        previous = store.history(ROOM, owner)
+        assert len(previous["items"]) == 1
+        assert store.snapshot(ROOM, owner)["items"]
+
+        # A second question is still being illustrated when the user stops.
+        store.configure_card_summarizer(FakeSummarizer(SPORT, delay=1))
+        search(owner, store, **binding, input_revision=2)
+        assert answer(owner, store, **binding, input_revision=2)
+        assert "pending" in store.snapshot(ROOM, owner)
+        await session.stop(reason)
+        await settle(store)
+        snapshot = store.snapshot(ROOM, owner)
+        assert "pending" not in snapshot
+        assert snapshot["items"] == []
+        assert events[:2] == [("card_publish", "ok", 1, None), ("card_archive", "ok", 1, None)]
+        if reason == "panel":
+            assert store.history(ROOM, owner) == previous
+            assert events[2:] == [("card_skip", "ok", 1, "panel_cancelled")]
+        else:
+            assert store.history(ROOM, owner)["items"] == []
+            cause = {"privacy": "privacy", "stop-word": "stop", "live-fault": "error"}[reason]
+            assert events[2:] == [
+                ("card_skip", "ok", 1, "revoked"),
+                ("card_revoked", "blocked" if cause == "error" else "ok", 1, cause),
+            ]
+    finally:
+        await session.aclose()
+        await store.aclose()
+    restarted = VisualReceiptOwner()
+    restarted.bind_history(History(path))
+    assert restarted.history(ROOM, object())["items"] == (
+        previous["items"] if reason == "panel" else []
+    )
+
+
+@pytest.mark.parametrize("after", ["idle", "privacy", "panel", "next_session", "clear"])
+async def test_final_answer_illustration_can_finish_after_idle_only_while_read_authority_survives(
+    tmp_path, after
+):
+    owner, store = object(), VisualReceiptOwner()
+    storage = History(tmp_path / "history.jsonl")
+    store.bind_history(storage)
+    store.configure_card_summarizer(FakeSummarizer(SPORT))
+    active = True
+    search(owner, store)
+    assert answer(
+        owner,
+        store,
+        current=lambda: active,
+        read_current=lambda sealed: sealed and after != "next_session",
+    )
+    store.complete("kitchen", owner, "session", 1)
+    active = False
+    if after in {"privacy", "panel"}:
+        store.revoke("kitchen", owner, "session", 1, cause=after)
+    if after == "clear":
+        storage.clear("kitchen")
+    await settle(store)
+    assert len(store.history("kitchen", owner)["items"]) == (1 if after == "idle" else 0)
+    if after == "idle":
+        assert store.snapshot("kitchen", owner)["readOnlyCompleted"]
+    await store.aclose()

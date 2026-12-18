@@ -503,9 +503,11 @@ async def _restart_addon(token: str) -> bool:
 
 
 async def run(cfg: Config) -> None:
+    from . import podview_voice_faults
     from .audio_trace import AudioTraceRecorder
 
     settings_path = cfg.settings_path or _resolve(None).absolute()
+    podview_voice_faults.configure(settings_path.parent / "voice-faults.sqlite3")
 
     def read_live_alpha() -> bool:
         # Keep Thin's historical injection surface, but production has no mode choice.

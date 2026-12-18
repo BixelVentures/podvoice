@@ -8,7 +8,7 @@
 // every press is the caller's; texts are the answer's own.
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
-import {useCallback, useId} from 'react';
+import {useCallback, useId, useLayoutEffect, useRef} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
@@ -127,6 +127,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       {...data} {...rise(0)}
       className={cx('relative flex-none flex-col overflow-hidden rounded-[24px]', reading?.hidden ? 'hidden' : 'flex',
         reading?.expanded ? 'w-full' : 'w-[736px]',
+        '@max-[540px]/session:w-full @max-[540px]/session:p-6',
         'p-8 font-pv text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', SVAR_TONE[building ? 'svar' : tone].bg,
         className)}>
       <CornerDots tone={building ? 'svar' : tone} />
@@ -163,7 +164,8 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       </MotionList>
       {building ? <Skeleton className="mt-6 h-12 w-[56%] flex-none rounded-xl" />
         : <motion.h2 className={cx('relative mt-6 flex-none wrap-break-word',
-          !illustrated && !reading?.expanded && 'max-w-[640px]', titleSize)} {...rise(0.08)}>
+          !illustrated && !reading?.expanded && 'max-w-[640px]', titleSize,
+          '@max-[540px]/session:text-[30px] @max-[540px]/session:leading-9')} {...rise(0.08)}>
           {title}</motion.h2>}
       {question ? (
         <p className="relative mt-2 flex-none truncate text-[17px] leading-6 text-pv-ink-2">{`»${question}«`}</p>
@@ -172,7 +174,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
         long && !building ? 'mt-0' : illustrated ? 'mt-3' : 'mt-6')} {...rise(0.16)}>
         {building ? <Skeleton className="h-[280px] rounded-[20px]" label="Svaret bygges" /> : children}
       </motion.div>
-      {actions && !building ? <div className="relative mt-6 flex flex-none gap-4">{actions}</div> : null}
+      {actions && !building ? <div className="relative mt-6 flex flex-none flex-wrap gap-4">{actions}</div> : null}
     </motion.article>
   );
 }
@@ -201,10 +203,11 @@ export interface SvarFact {
 export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
   const cols = Math.min(3, Math.max(1, facts.length));
   return (
-    <ScrollArea as="dl" className="grid min-h-0 flex-1 gap-4"
+    <ScrollArea as="dl" className="grid min-h-0 flex-1 gap-4 @max-[540px]/session:grid-cols-1!"
       style={{gridTemplateColumns: `repeat(${String(cols)}, minmax(0,1fr))`}}>
       {facts.map(fact => (
-        <div key={fact.id} className={cx(MD, 'flex min-h-[200px] flex-col justify-between gap-4 p-6')}>
+        <div key={fact.id} className={cx(MD, 'flex min-h-[200px] flex-col justify-between gap-4 p-6',
+          '@max-[540px]/session:min-h-0 @max-[540px]/session:gap-2 @max-[540px]/session:p-4')}>
           <dt className="text-[15px] font-semibold text-pv-ink-3">{fact.label}</dt>
           <dd className={cx('font-pv-mono font-medium wrap-anywhere', fact.value.length > 9
             ? 'text-[36px] leading-[1.05] tracking-[-0.04em]' : 'text-[56px] leading-[.95] tracking-[-0.06em]')}>
@@ -240,7 +243,7 @@ export function SvarScore({home, away, compact = false}: {
         + String(away.score) : `${home.name} mod ${away.name}`}>
       {team(home)}
       <span className={cx('font-pv-mono leading-[.85] font-medium tracking-[-0.08em] whitespace-nowrap',
-        compact ? 'text-[120px]' : 'text-[144px]')} aria-hidden="true">
+        compact ? 'text-[120px]' : 'text-[144px]', '@max-[540px]/session:text-[72px]')} aria-hidden="true">
         {known ? <>{String(home.score)}<span className="text-[rgba(247,246,243,.35)]">–</span>{String(away.score)}</>
           : <span className="text-[64px] tracking-[-0.04em]">mod</span>}
       </span>
@@ -252,7 +255,7 @@ export function SvarScore({home, away, compact = false}: {
 /** Billede med kilde: the picture square (332), its caption and its credit beside it. */
 export function SvarImage({image, caption, credit}: {image: ReactNode; caption: string; credit: string}) {
   return (
-    <figure className="flex h-[332px] gap-6">
+    <figure className="flex h-[332px] gap-6 @max-[540px]/session:h-[264px]">
       <div className="aspect-square h-full max-w-[60%] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
         [&>img]:size-full [&>img]:object-cover">{image}</div>
       <figcaption className="flex min-w-0 flex-col justify-end gap-2">
@@ -302,7 +305,8 @@ export interface SvarNode {
 export function SvarNodes({nodes, image}: {nodes: readonly SvarNode[]; image?: ReactNode}) {
   return (
     <div className="flex gap-6">
-      {image ? <div className="min-h-[280px] w-[360px] flex-none overflow-hidden rounded-[20px] bg-pv-placeholder
+      {image ? <div className="min-h-[280px] w-[360px] flex-none overflow-hidden rounded-[20px]
+        bg-pv-placeholder @max-[540px]/session:w-[40%]
         [&>img]:size-full [&>img]:object-cover">{image}</div> : null}
       <ScrollArea as="ol" className="flex min-w-0 flex-1 flex-col gap-3">
         {nodes.map((node, index) => (
@@ -330,7 +334,7 @@ export interface SvarChoice {
 /** Valgmuligheder: tiles of 168 (three across); the chosen one white with a 3 px ink ring. */
 export function SvarChoices({items, selected}: {items: readonly SvarChoice[]; selected?: string}) {
   return (
-    <ScrollArea as="ul" className="grid min-h-0 grid-cols-3 gap-4">
+    <ScrollArea as="ul" className="grid min-h-0 grid-cols-3 gap-4 @max-[540px]/session:grid-cols-1">
       {items.map(item => (
         <li key={item.id} aria-current={item.id === selected ? 'true' : undefined}
           className={cx('flex min-h-[168px] flex-col gap-1.5 rounded-[20px] p-5', item.id === selected
@@ -443,12 +447,15 @@ export function SvarChecklist({items, onToggle}: {items: readonly {id: string; l
 export function SvarHome({glyph, device, state, detail, disc, quiet = false}: {glyph: GlyphName; device: string;
   state: string; detail?: string; disc: string; quiet?: boolean}) {
   return (
-    <SvarMedia className="grid grid-cols-[160px_1fr] items-center gap-8">
+    <SvarMedia className="grid grid-cols-[160px_1fr] items-center gap-8
+      @max-[540px]/session:grid-cols-1 @max-[540px]/session:gap-4">
       <span className={cx('flex size-40 items-center justify-center rounded-full', quiet ? 'bg-pv-line' : disc)}
         aria-hidden="true"><Glyph name={glyph} size={80} stroke={1.4} /></span>
       <span role="status" className="flex min-w-0 flex-col gap-2">
         <span className="text-[17px] leading-6 font-semibold text-pv-ink-2">{device}</span>
-        <span className={cx('text-[72px] leading-[72px] font-extrabold tracking-[-0.04em]', quiet && 'text-pv-ink-3')}>
+        <span className={cx('text-[72px] leading-[72px] font-extrabold tracking-[-0.04em]',
+          '@max-[540px]/session:text-[44px] @max-[540px]/session:leading-none wrap-anywhere',
+          quiet && 'text-pv-ink-3')}>
           {state}
         </span>
         {detail ? <span className="text-[17px] leading-6 text-pv-ink-3">{detail}</span> : null}
@@ -476,6 +483,8 @@ export interface SvarMiniProps {
   live?: boolean;
   /** How many answers the conversation holds; shown as »· 3« only when more than one. */
   count?: number;
+  /** In the narrow column, show this turn's title over multiple lines, with its position and time. */
+  turn?: number;
   onPress: () => void;
 }
 
@@ -485,7 +494,20 @@ export interface SvarMiniProps {
  * kit's meta style (15/500 grey, tabular figures). Hairlines between rows; the row being read has the kit's 3 px
  * ink ring. A row that arrives opens in the list's MotionRow (the kit's one list motion).
  */
-export function SvarMini({id, title, time, current, live, count = 1, onPress}: SvarMiniProps) {
+export function SvarMini({id, title, time, current, live, count = 1, turn, onPress}: SvarMiniProps) {
+  if (turn) return (
+    <TapButton data-answer-turn={turn} onPress={onPress} {...(current ? {'aria-current': 'true' as const} : {})}
+      className={cx(pressable, 'flex min-h-[84px] w-full shrink-0 flex-col items-start justify-center gap-1',
+        'rounded-[16px] px-4 py-3 text-left font-pv text-pv-ink',
+        current && 'bg-pv-dark text-pv-on-dark')}>
+      <span className={cx('flex w-full justify-between text-[15px] leading-5 font-medium tabular-nums',
+        current ? 'text-pv-on-dark-2' : 'text-pv-ink-3')}>
+        <span>{String(turn).padStart(2, '0')}</span>
+        {time ? <time>{time}</time> : null}
+      </span>
+      <span className="line-clamp-4 w-full text-[17px] leading-[22px] font-semibold wrap-anywhere">{title}</span>
+    </TapButton>
+  );
   const more = count > 1 ? String(count) : null;
   return (
     <TapButton
@@ -520,7 +542,8 @@ export function SvarMini({id, title, time, current, live, count = 1, onPress}: S
  * outgrow the column. »↑ N nye svar« floats 8 under the card's top, centred; it never pushes the list and enters on
  * the snappy spring.
  */
-export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
+export function SvarToday({title, children, newer, onNewer, listRef, hidden, questions}: {
+  questions?: boolean;
   hidden?: boolean;
   title: string;
   children: ReactNode;
@@ -534,7 +557,8 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
     assignRef(listRef, element as HTMLDivElement | null);
   }, [listRef]);
   return (
-    <aside hidden={hidden} className={cx('h-full max-h-[696px] w-[372px] min-w-0 flex-none flex-col gap-4',
+    <aside hidden={hidden} className={cx('h-full max-h-[696px] min-w-0 flex-none flex-col gap-4',
+      questions ? 'w-[200px]' : 'w-[372px]',
       'font-pv text-pv-ink', hidden ? 'hidden' : 'flex')} aria-labelledby={id}>
       <header className="flex h-8 flex-none items-center">
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
@@ -544,7 +568,7 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
         <div className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-[24px] bg-pv-entry
           shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]" data-answer-list="">
           <ScrollArea ref={list} role="group" aria-labelledby={id} layoutScroll gutter={false}
-            className="flex min-h-0 flex-col p-2">
+            className={cx('flex min-h-0 flex-col p-2', questions && 'gap-2')}>
             {children}
           </ScrollArea>
         </div>
@@ -558,13 +582,15 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden}: {
  * height, the cards of one conversation stacked newest on top, 16 apart (the kit's gap), each at its own height. It
  * scrolls when the cards outgrow it, the indicator in its own lane in the gap beside the list.
  */
-export function SvarStack({children, count, label, stackRef, expanded}: {
+export function SvarStack({children, count, label, stackRef, expanded, split}: {
+  split?: boolean;
   children: ReactNode; count: number; label: string; stackRef?: React.Ref<HTMLElement>; expanded?: boolean;
 }) {
   return (
     <ScrollArea {...(stackRef ? {ref: stackRef} : {})} aria-label={label} data-answer-session={String(count)}
-      // 736 or 1132 of cards and the indicator's 12 px lane beside them.
-      className={cx('flex h-full max-h-[696px] flex-none flex-col gap-4', expanded ? 'w-[1144px]' : 'w-[748px]')}>
+      // 512 beside the question feed, 736 alone or 1132 expanded, plus the 12 px indicator lane.
+      className={cx('flex h-full max-h-[696px] flex-none flex-col gap-4',
+        expanded ? 'w-[1144px]' : split ? 'w-[524px] @container/session' : 'w-[748px]')}>
       {children}
     </ScrollArea>
   );
@@ -585,7 +611,8 @@ export function SvarHistoryRow({id, title, time, topic, count, icon, tone, illus
   id: string; title: string; time: string; topic: string; count: number; icon: GlyphName; tone: SvarTone;
   illustration?: ReactNode; onPress: () => void;
 }) {
-  const meta = count > 1 ? `${String(count)} svar · ${topic}` : topic;
+  const topicText = topic === 'Svar' ? '' : ' · ' + topic;
+  const meta = count > 1 ? `${String(count)} svar${topicText}` : topic;
   return (
     <TapButton data-answer-id={id} data-answer-row="" data-thread={id} onPress={onPress}
       className={cx(pressable, 'relative flex h-28 w-full items-center gap-[18px] py-4 pr-[22px] pl-[18px] text-left',
@@ -605,6 +632,31 @@ export function SvarHistoryRow({id, title, time, topic, count, icon, tone, illus
       ) : null}
       <Glyph name="chevron" size={20} className="shrink-0 text-pv-ink-3" />
     </TapButton>
+  );
+}
+
+export function SvarQuestions({turns, current, onChoose}: {
+  turns: readonly {id: string; title: string; time: string}[];
+  current: string;
+  onChoose: (id: string) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    const selected = node?.querySelector('[aria-current="true"]');
+    if (!node || !selected) return;
+    const bounds = node.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    if (item.top < bounds.top) node.scrollTop -= bounds.top - item.top + 8;
+    else if (item.bottom > bounds.bottom) node.scrollTop += item.bottom - bounds.bottom + 8;
+  }, [current, turns.length]);
+  return (
+    <SvarToday questions title="Samtalen" listRef={list}>
+      {turns.map(({id, title, time}, index) => (
+        <SvarMini key={id} id={id} turn={index + 1} title={title} time={time}
+          current={id === current} onPress={() => { if (id !== current) onChoose(id); }} />
+      ))}
+    </SvarToday>
   );
 }
 

@@ -84,7 +84,7 @@ Tjek (lydløst, i panelet /podview):
   G8 (transfer fra telefonens app) er manuel; G13 springes over (ingen sult-testkrog); fysisk lyd i r6/r7
   er »afventer ejer«.
 
---faults  Læs kun den lokale fejloversigt for 14 dage som JSON (administrator). Starter ingen browser.
+--faults  Læs skærmens og Chads fejl for 14 dage som JSON (administrator). Starter ingen browser.
 
 Login:
   Opret i HA: Profil → Sikkerhed → Langtidsholdbare adgangstokens → "green-check", kopiér det, og gem det
@@ -1335,6 +1335,8 @@ async function main() {
   if (flag('--faults')) {
     try {
       const report = await readFaults(BASE, token);
+      // An older integration only reports wall counters. Missing coverage is never zero failures.
+      report.voice_status ??= 'not_supported';
       const safe = redact(JSON.stringify(report), token);
       console.log(safe);
       return 0;

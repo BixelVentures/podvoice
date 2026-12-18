@@ -1,5 +1,5 @@
 // Find musik. One sticky toolbar, one navigation history, and the same queue and room as the player.
-import {useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {useSpeakerFault} from '../../lib/diagnostics/speaker';
 import {commands} from '../../lib/ha/commands';
@@ -92,6 +92,28 @@ interface ShelfProps {
 
 const STATUS = 'text-pv-body leading-[normal] text-pv-ink-2';
 
+// The command and speaker change several times per tap, even while the overview is hidden behind search.
+// Only a card whose own state changed should ask the kit to render its controls again.
+interface CardProps {
+  item: FindItem;
+  destination: string | null;
+  busy: boolean;
+  playing: boolean;
+}
+
+const ShelfCard = memo(function ShelfCard({item, destination, busy, playing, describedBy, line, source}: CardProps & {
+  describedBy: string | undefined; line: string; source: string;
+}) {
+  return (
+    <ShelfTile kind={item.kind} round={item.kind === 'artist'} title={item.name}
+      line={line} cover={item.artwork} label={labelOf(item, line)}
+      describedBy={describedBy} busy={busy} playing={playing}
+      action={item.kind === 'track' && !playing ? <QueueAdd item={item} destination={destination} /> : null}
+      disabled={!destination && !isCollection(item)}
+      onPress={() => { choose(destination, item, source); }} />
+  );
+});
+
 function ShelfView({id, title, items, destination, why, ai = false, detail, busy, status, retry, hold = false,
   bare = false, settled = false, limit = SHELF_ITEMS}: ShelfProps) {
   const starting = useStarting();
@@ -107,13 +129,9 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
         <>
           {cards.map(item => (
             // An AI card is described by the shelf's tag and its line (»AI · Regnvejr og mandag eftermiddag«).
-            <ShelfTile key={item.uri} kind={item.kind} round={item.kind === 'artist'} title={item.name}
-              line={bylineOf(item, detail)} cover={item.artwork} label={labelOf(item, bylineOf(item, detail))}
-              describedBy={described} busy={starting === item.uri} playing={playing(item)}
-              action={item.kind === 'track' && !playing(item)
-                ? <QueueAdd item={item} destination={destination} /> : null}
-              disabled={!destination && !isCollection(item)}
-              onPress={() => { choose(destination, item, source); }} />
+            <ShelfCard key={item.uri} item={item} destination={destination} source={source}
+              line={bylineOf(item, detail)} describedBy={described}
+              busy={starting === item.uri} playing={playing(item)} />
           ))}
           {cards.length ? null : bare ? (
             // Under its chip the row has its final height from the first frame: the kit's skeleton tiles while it is
@@ -129,6 +147,17 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   );
 }
 
+const TrackCard = memo(function TrackCard({item, destination, busy, playing, cover}: CardProps & {
+  cover: string | null;
+}) {
+  return (
+    <QuickPick title={item.name} line={busy ? 'Starter…' : kindOf(item)} cover={cover} roomy
+      label={labelOf(item, kindOf(item))} busy={busy} playing={playing}
+      disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
+      action={<QueueAdd item={item} destination={destination} />} />
+  );
+});
+
 // Four quick picks or the full collection, from the same reads. Actions are siblings of the play target.
 function TrackGrid({items, destination, title, detail = false, cover}: {items: readonly FindItem[];
   destination: string | null; title: string; detail?: boolean; cover?: string | null}) {
@@ -138,11 +167,8 @@ function TrackGrid({items, destination, title, detail = false, cover}: {items: r
     <div className={detail ? 'flex flex-col gap-pv-s2' : 'grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2'}
       role="group" aria-label={title}>
       {items.map((item, index) => (
-        <QuickPick key={`${item.uri}:${String(index)}`} title={item.name}
-          line={starting === item.uri ? 'Starter…' : kindOf(item)} cover={item.artwork ?? cover ?? null} roomy
-          label={labelOf(item, kindOf(item))} busy={starting === item.uri} playing={playing(item)}
-          disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
-          action={<QueueAdd item={item} destination={destination} />} />
+        <TrackCard key={`${item.uri}:${String(index)}`} item={item} destination={destination}
+          cover={item.artwork ?? cover ?? null} busy={starting === item.uri} playing={playing(item)} />
       ))}
     </div>
   );
