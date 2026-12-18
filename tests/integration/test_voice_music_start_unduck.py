@@ -24,6 +24,7 @@ from integration.test_thin_live import build, emit, until
 from unit.test_openai_live import call, created, terminal
 
 from gatekeeper import podview_voice_music, voice_rooms
+from gatekeeper.talk import TalkHub
 
 
 @pytest.fixture
@@ -259,5 +260,38 @@ async def test_next_conversation_ducks_again():
         engages = len(attention.engage_calls)
         await until(lambda: len(attention.engage_calls) > engages)
         await session.stop()
+    finally:
+        await session.aclose()
+
+
+async def test_wall_music_start_with_talk_hub_reaches_the_player_once(voice):
+    """The wall session and the room whose duck is lifted have distinct identities."""
+    rig, bridge = voice
+    session, _sdk, _, _tools, _ = build()
+    events = []
+
+    async def send(payload):
+        if payload.get("type") == "timeline" and payload["event"] == "music_start_unduck":
+            events.append(payload)
+
+    session.hub = TalkHub(send, history_room="kitchen")
+    session.room = "wall"
+    await session.start()
+    await session.wake()
+    try:
+        await until(lambda: session.heartbeat.lease is not None)
+        token = voice_rooms.MUSIC_START_UNDUCK.set(session._unduck_for_music)
+        try:
+            result = await rig.router.dispatch(
+                "podview_play_music", {"query": "demo", "kind": "track"}, execution_context=CONTEXT
+            )
+        finally:
+            voice_rooms.MUSIC_START_UNDUCK.reset(token)
+        assert result["ok"] is True, result
+        bridge.controls.music.execute_track.assert_awaited_once()
+        assert session.heartbeat.lease is None
+        await until(lambda: events)
+        (event,) = events
+        assert event["music_room"] == "kitchen"
     finally:
         await session.aclose()

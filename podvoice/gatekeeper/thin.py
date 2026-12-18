@@ -5948,7 +5948,7 @@ class ThinSession:
         if self.hub is not None:
             self.hub.incr("attention_releases")
             self.hub.set_level(self.room, 100)
-        self._trace_event("music_start_unduck", room=room)
+        self._trace_event("music_start_unduck", music_room=room)
 
     def _sync_voice_ring(self, now: float) -> None:
         """Ring: dim and decaying in a follow-up window, bright while someone is heard.
