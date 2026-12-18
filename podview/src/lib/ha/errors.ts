@@ -12,7 +12,9 @@ export interface HaFailure {
   outcome: 'rejected' | 'unknown' | 'not_sent';
   reason: string;
   // Keep the UI reason private, especially when HA names a room.
-  fault?: 'unavailable' | 'offline' | 'rate_limited' | 'policy' | 'conflict' | 'login';
+  fault?: 'unavailable' | 'offline' | 'rate_limited' | 'policy' | 'conflict' | 'login'
+    | 'unknown_service' | 'unknown_low_soc' | 'unknown_no_response' | 'unknown_wake_failed'
+    | 'unknown_rate_limited' | 'unknown_policy';
 }
 
 export function failureCode(failure: HaFailure) {

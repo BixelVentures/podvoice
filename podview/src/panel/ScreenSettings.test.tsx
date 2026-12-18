@@ -100,7 +100,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       if (!sensor) fake.removeEntities([WALL.brightness]);
     });
     const sheet = await openSheet(user);
-    expect(within(sheet).getByText(sensor ? 'Skærmen holdes tændt' : /Automatisk lås/)).toBeTruthy();
+    expect(within(sheet).getByText(sensor ? 'Skærmen holdes tændt' : 'Skærmen kan låse automatisk')).toBeTruthy();
     await user.click(await within(sheet).findByRole('button', {name: 'Natskærm, 21.00–07.00'}));
     const view = within(await screen.findByRole('dialog', {name: 'Natskærm'}));
     expect(view.queryByRole('slider')).toBeNull();
@@ -112,7 +112,8 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       await user.click(key);
       expect(useScreenSettings.getState().webDimDeviceId).toBeNull();
     } else {
-      expect(await view.findByText(/Sensorer/)).toBeTruthy();
+      const help = /Kiosk Brightness og Kiosk Mode under Sensorer.*kiosktilstanden være slået fra/;
+      expect(await view.findByText(help)).toBeTruthy();
       expect(view.queryByRole('switch', {name: 'Dæmp iPad i Ro'})).toBeNull();
     }
     expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);

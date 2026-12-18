@@ -14,15 +14,15 @@ export interface WallMicrophone {
   toggle: () => void;
 }
 
-export function MicKey({mic, compact = false}: {mic: WallMicrophone; compact?: boolean}) {
+function MicKey({mic}: {mic: WallMicrophone}) {
   const label = mic.muted ? 'Slå mikrofon til' : 'Slå mikrofon fra';
   return (
     <TapToggle aria-label={label} isSelected={mic.muted} onChange={mic.toggle}
-      className={button({size: compact ? 'round' : 44, variant: mic.muted ? 'primaer' : compact ? 'quiet' : 'kant',
-        className: cx('relative self-center motion-reduce:transition-none motion-reduce:data-[pressed]:scale-100',
-          !compact && 'w-[196px]')})}>
-      <Glyph name={mic.muted ? 'microphoneOff' : 'microphone'} size={compact ? 24 : 20} stroke={2} />
-      {compact ? null : label}
+      className={button({size: 44, variant: mic.muted ? 'primaer' : 'kant',
+        className: cx('relative self-center w-[196px]',
+          'motion-reduce:transition-none motion-reduce:data-[pressed]:scale-100')})}>
+      <Glyph name={mic.muted ? 'microphoneOff' : 'microphone'} size={20} stroke={2} />
+      {label}
     </TapToggle>
   );
 }

@@ -6,7 +6,8 @@
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
 // own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
 // old one at once (last tap wins) and nothing is ever read again by itself.
-import {keepPreviousData, useQuery} from '@tanstack/react-query';
+import {queryFailure} from '../diagnostics/cause';
+import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
@@ -32,6 +33,10 @@ export const itemSchema = z.object({
   play_count: z.number().int().min(1).max(50).optional(),
 }).refine(item => item.uri.split(':')[1] === item.kind);
 export type FindItem = z.infer<typeof itemSchema>;
+
+export function isCollection(item: FindItem): item is FindItem & {kind: 'album' | 'playlist'} {
+  return item.kind === 'album' || item.kind === 'playlist';
+}
 
 // What a context is called on its tile (Hylder: »Album · i går«); a track has its artist instead.
 export const KIND_LABEL: Record<Exclude<FindItem['kind'], 'track'>, string> = {
@@ -150,7 +155,10 @@ export const findKey = (...parts: string[]) => [...haKeys.read, 'find', ...parts
 async function read<T>(service: string, data: Record<string, unknown>, schema: z.ZodType<T>) {
   const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, schema);
   // A refused or lost call is shown as such; it is never sent again by itself.
-  if (!result.ok) throw new FindFailure(result.reason === 'unreadable' ? 'unreadable' : 'podconnect_unavailable');
+  if (!result.ok) {
+    const code = result.reason === 'unreadable' ? 'unreadable' : 'podconnect_unavailable';
+    throw queryFailure(result, new FindFailure(code));
+  }
   return result.value;
 }
 
@@ -297,15 +305,15 @@ const playlistsSchema = z.union([
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
-// PodVoice allows 10 s for this read. A lost HA reply must not hold a warm-up slot and hide Hjem's recent
+// PodVoice allows 10 s for these reads. A lost HA reply must not hold a warm-up slot and hide Hjem's recent
 // contexts forever. Time out only the read; a late answer cannot change the cache or the rate-limit indicator.
-async function readPlaylists() {
+async function withReadDeadline<T>(request: Promise<T>) {
   let handle = 0;
   const deadline = new Promise<never>((_, reject) => {
     handle = window.setTimeout(() => { reject(new FindFailure('podconnect_unavailable')); }, 12_000);
   });
   try {
-    return await Promise.race([read('music_playlists', {}, playlistsSchema), deadline]);
+    return await Promise.race([request, deadline]);
   } finally {
     window.clearTimeout(handle);
   }
@@ -318,11 +326,43 @@ export function usePlaylists(enabled = true) {
     queryKey: findKey('playlists'),
     enabled,
     queryFn: async () => {
-      const value = await readPlaylists();
+      const value = await withReadDeadline(read('music_playlists', {}, playlistsSchema));
       noteWaiting('playlists', value);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: libraryItems(value.items, 'playlist')};
     },
+  });
+}
+
+const collectionSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    uri: z.string().regex(/^spotify:(playlist|album):[A-Za-z0-9]{22}$/),
+    offset: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+    items: z.array(itemSchema.refine(item => item.kind === 'track')).max(20),
+    next_offset: z.number().int().positive().nullable(),
+    stale: z.literal('rate_limited').optional(),
+  }),
+  z.object({ok: z.literal(false), error: errorSchema}),
+]);
+
+// Spotify may skip unplayable entries or repeat tracks. Preserve its order and advance by its cursor, not row count.
+export function useCollectionTracks(uri: string) {
+  return useInfiniteQuery({
+    ...options,
+    queryKey: findKey('collection', uri),
+    initialPageParam: 0,
+    queryFn: async ({pageParam: offset}) => {
+      const page = await withReadDeadline(read('music_collection', {uri, offset}, collectionSchema));
+      if (!page.ok) throw new FindFailure(page.error);
+      if (page.uri !== uri || page.offset !== offset ||
+        (page.next_offset !== null && (page.next_offset <= offset || page.next_offset >= page.total))) {
+        throw new FindFailure('unreadable');
+      }
+      return page;
+    },
+    getNextPageParam: page => page.next_offset,
   });
 }
 
@@ -418,7 +458,7 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
         {domain: 'podvoice', service: 'music_shelf', data: {shelf: shelf.service}, returnResponse: true},
         tracksSchema,
       );
-      if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.ok) throw queryFailure(result);
       noteWaiting(`shelf:${shelf.kind}`, result.value);
       // The same track twice on a shelf is one card.
       const items = result.value.tracks

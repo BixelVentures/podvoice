@@ -21,6 +21,8 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
   ``top_artists``), kept six hours (the same read the AI picks name the artists from): they fill »Mest spillet«.
 - ``podvoice.music_playlists``: »Jeres playlister«: the account's own or followed playlists (PodConnect's
   ``get_user_playlists``, its first page of 20), kept for fifteen minutes.
+- podvoice.music_collection: one page of playlist or album tracks from PodConnect's get_collection_tracks.
+  Opening a collection never starts playback. Only the source can advance past hidden entries.
 - ``podvoice.music_picks``: the AI's shelves. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
   allowance); it is asked on loopback (``POST /view/api/find-music/picks``, the addon_bridge pattern) for search
   ideas and honest reasons, from the local date and hour, the panel's weather entity and the top artist names. The
@@ -70,6 +72,8 @@ PICKS_TTL_S = 3 * 3600.0
 RECENT_TTL_S = 900.0
 PLAYLISTS_TTL_S = 900.0
 PLAYLISTS_LIMIT = 20
+COLLECTION_LIMIT = 20
+COLLECTION_MAX = 10_000
 RECENT_LIMIT = 10
 CONTEXT_KINDS = ("playlist", "album", "artist", "show")
 PICKS_FAILED_TTL_S = 300.0
@@ -152,6 +156,20 @@ def _query_or_theme(value: dict) -> dict:
     return value
 
 
+def _collection_offset(value: Any) -> int:
+    if type(value) is not int or not 0 <= value < COLLECTION_MAX:
+        raise vol.Invalid("invalid collection offset")
+    return value
+
+
+COLLECTION_SCHEMA = vol.Schema(
+    {
+        vol.Required("uri"): vol.All(
+            str, vol.Match(r"^spotify:(playlist|album):[A-Za-z0-9]{22}\Z")
+        ),
+        vol.Optional("offset", default=0): _collection_offset,
+    }
+)
 SEARCH_SCHEMA = vol.Schema(
     vol.All(
         vol.Schema(
@@ -219,6 +237,21 @@ def _artwork(value: Any) -> str | None:
     return url if isinstance(url, str) and _IMAGE.fullmatch(url) else None
 
 
+def _music_item(kind: str, row: Any) -> dict:
+    name = _text(row.get("name")) if isinstance(row, dict) else None
+    uri = row.get("uri") if isinstance(row, dict) else None
+    pattern = _TRACK if kind == "track" else _PLAYLIST
+    if name is None or not isinstance(uri, str) or pattern.fullmatch(uri) is None:
+        raise ValueError("unreadable row")
+    return {
+        "kind": kind,
+        "uri": uri,
+        "name": name,
+        "byline": _text(row.get("artist"), 512) if kind == "track" else None,
+        "artwork": _artwork(row.get("artwork")),
+    }
+
+
 def project_search(kind: str, value: Any, account: str, query: str) -> list[dict]:
     """Closed rows from one PodConnect search envelope (search_tracks.v1 / search_playlists.v1)."""
     track = kind == "track"
@@ -235,25 +268,52 @@ def project_search(kind: str, value: Any, account: str, query: str) -> list[dict
         or len(rows) > SEARCH_LIMIT
     ):
         raise ValueError("unreadable search")
-    pattern = _TRACK if track else _PLAYLIST
     items: list[dict] = []
     for row in rows:
-        name = _text(row.get("name")) if isinstance(row, dict) else None
-        uri = row.get("uri") if isinstance(row, dict) else None
-        if name is None or not isinstance(uri, str) or pattern.fullmatch(uri) is None:
-            raise ValueError("unreadable row")
-        if any(item["uri"] == uri for item in items):
-            continue
-        items.append(
-            {
-                "kind": kind,
-                "uri": uri,
-                "name": name,
-                "byline": _text(row.get("artist"), 512) if track else None,
-                "artwork": _artwork(row.get("artwork")),
-            }
-        )
+        item = _music_item(kind, row)
+        if not any(prev["uri"] == item["uri"] for prev in items):
+            items.append(item)
     return items
+
+
+def project_collection(value: Any, account: str, uri: str, offset: int) -> dict:
+    """Keep Spotify order and repeats. The source cursor counts even the entries it filtered out."""
+    if (
+        not isinstance(value, dict)
+        or value.get("ok") is not True
+        or value.get("schema") != "podconnect.collection_tracks.v1"
+        or value.get("config_entry_id") != account
+        or value.get("source") != "spotify_web_api"
+        or value.get("uri") != uri
+        or type(value.get("offset")) is not int
+        or value.get("offset") != offset
+        or type(value.get("limit")) is not int
+        or value.get("limit") != COLLECTION_LIMIT
+        or "next_offset" not in value
+    ):
+        raise ValueError("unreadable collection")
+    rows, total, next_offset = value.get("tracks"), value.get("total"), value["next_offset"]
+    if (
+        not isinstance(rows, list)
+        or type(total) is not int
+        or not offset <= total <= COLLECTION_MAX
+    ):
+        raise ValueError("unreadable collection")
+    end = total if next_offset is None else next_offset
+    if (
+        type(end) is not int
+        or not offset + len(rows) <= end <= offset + COLLECTION_LIMIT
+        or (next_offset is not None and not offset < end < total)
+    ):
+        raise ValueError("unreadable collection cursor")
+    return {
+        "ok": True,
+        "uri": uri,
+        "offset": offset,
+        "items": [_music_item("track", row) for row in rows],
+        "next_offset": next_offset,
+        "total": total,
+    }
 
 
 def project_mixed(value: Any, entity_id: str) -> dict[str, list[dict]]:
@@ -658,6 +718,38 @@ class FindMusic:
         except _Unavailable as error:
             return {"ok": False, "error": error.error, "items": []}
 
+    async def collection(self, uri: str, offset: int) -> dict:
+        """One passive, account-scoped page per explicit read. No output or speaker is required."""
+        account = podconnect_account(self.hass)
+        if account is None:
+            return {"ok": False, "error": "account_unavailable", "items": []}
+        key = ("collection", account, uri, offset)
+
+        async def read() -> dict:
+            response = await self._podconnect(
+                "get_collection_tracks",
+                {
+                    "config_entry_id": account,
+                    "uri": uri,
+                    "offset": offset,
+                    "limit": COLLECTION_LIMIT,
+                },
+            )
+            try:
+                return project_collection(response, account, uri, offset)
+            except ValueError as error:
+                raise _Unavailable("unreadable") from error
+
+        try:
+            return await self._cached(key, SEARCH_TTL_S, read)
+        except _RateLimited:
+            last = self._last.get(key)
+            if last is not None:
+                return {**last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "items": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, "items": []}
+
     async def playlists(self) -> dict:
         """»Jeres playlister«: the account's own or followed playlists, or the last good answer when Spotify waits."""
         account = podconnect_account(self.hass)
@@ -892,6 +984,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await owner.recent()
 
+    async def collection(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await owner.collection(call.data["uri"], call.data["offset"])
+
     async def playlists(call: ServiceCall) -> dict:
         await signed_in(call)
         return await owner.playlists()
@@ -914,6 +1010,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("music_picks", picks, PICKS_SCHEMA),
         ("music_recent", recent, RECENT_SCHEMA),
         ("music_playlists", playlists, PLAYLISTS_SCHEMA),
+        ("music_collection", collection, COLLECTION_SCHEMA),
         ("music_top_artists", top_artists, PLAYLISTS_SCHEMA),
     )
     for name, handler, schema in services:

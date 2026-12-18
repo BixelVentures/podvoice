@@ -1,5 +1,6 @@
 // Only observed reads on the visible surface. Query keys contain rooms, track names and search text.
 // Keep failure state on the query object, never on a serialized key or a shared action name.
+import {causeOf} from './cause';
 import {CancelledError} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {recordFault} from './faults';
@@ -11,30 +12,39 @@ function visibleRead(kind: unknown, part: unknown) {
   if (rest) return;
   const active = document.querySelector<HTMLElement>('[data-screen][data-place="center"]');
   const screen = active?.dataset.screen;
+  if (!screen) return;
   const home = screen === 'home';
   switch (kind) {
-    case 'queue': return screen === 'find' && active?.querySelector('#queue') ? 'queue_read' : undefined;
+    case 'wall': return document.getElementById('screen-settings') ? 'wall' : undefined;
+    case 'speaker-rooms': return home || screen === 'find' || screen === 'music' ? 'speaker_rooms' : undefined;
+    case 'radio': return home || screen === 'radio' ? 'radio_read' : undefined;
+    case 'forecast': return home || screen === 'weather' ? 'weather' : undefined;
+    case 'queue': return screen === 'find' && active.querySelector('#queue') ? 'queue_read' : undefined;
     case 'find':
     case 'shelf':
       if (home && kind === 'find' && part === 'playlists') return 'library';
-      if (screen !== 'find' || active?.querySelector('#queue')) return;
-      if (part !== 'search' && active?.querySelector('#find-view > [hidden]')) return;
+      if (screen !== 'find' || active.querySelector('#queue')) return;
+      // A collection is mounted only on its own detail where Find's overview is hidden.
+      if (kind === 'find' && part === 'collection') return 'library';
+      if (part !== 'search' && active.querySelector('#find-view > [hidden]')) return;
       if (kind === 'shelf') return 'library';
       switch (part) {
         case 'search': return 'search';
         case 'picks': return 'picks';
         case 'theme': case 'playlists': case 'top-artists': case 'recent': case 'moods': return 'library';
       }
-      return;
+      return 'read';
     case 'weather_place': case 'weather_advice': return screen === 'weather' ? 'weather' : undefined;
     case 'recipes': return home || screen === 'recipes' || screen === 'recipe' ? 'recipes' : undefined;
     case 'recipe-uploads': return screen === 'recipes' ? 'recipes' : undefined;
     case 'answers': return screen === 'answers' ? 'answers' : undefined;
     case 'robot': return home || screen === 'robot' ? 'robot' : undefined;
     case 'robot-cleaning': return screen === 'robot' ? 'robot' : undefined;
-    case 'vehicle': return home || screen === 'vehicle' ? 'vehicle' : undefined;
-    case 'vehicle-history': return screen === 'vehicle' ? 'vehicle' : undefined;
+    case 'vehicle': return home || screen === 'vehicle' ? 'vehicle_status' : undefined;
+    case 'vehicle-history': return screen === 'vehicle' ? 'vehicle_history' : undefined;
     case 'timers': return home || screen === 'timers' ? 'timer' : undefined;
+    case 'tasks': return; // Owns a separate live subscription and counter.
+    default: return 'read';
   }
 }
 
@@ -77,11 +87,11 @@ function result(kind: unknown, data: unknown): string | undefined {
 
 // Only these owners also deliver real replies via setQueryData. A local edit of the recipe cache, for
 // example, cannot confirm recovery. The subscription-only readers deliberately use disabled observers.
-const pushes = new Set(['answers', 'robot', 'vehicle', 'timers', 'photos']);
+const pushes = new Set(['answers', 'robot', 'vehicle', 'timers', 'photos', 'forecast', 'radio']);
 
 export function installReadDiagnostics(client: QueryClient): () => void {
   const start = new WeakMap<object, number>();
-  const failed = new WeakSet<object>();
+  const failed = new WeakMap<object, string>();
   let online = client.getQueryData<{connected: boolean}>(['ha', 'link'])?.connected;
   let lost = false;
   return client.getQueryCache().subscribe(event => {
@@ -121,8 +131,15 @@ export function installReadDiagnostics(client: QueryClient): () => void {
     if (code === 'ok') {
       recordFault(name, 'recovered', elapsed);
     } else {
-      if (!manual || !failed.has(query)) recordFault(name, code, elapsed);
-      failed.add(query);
+      const stage = query.state.fetchMeta?.fetchMore ? 'read_page'
+        : action.type === 'error' ? 'read' : 'read_reply';
+      const reply = action.type === 'success' ? action.data as {error?: unknown; status?: unknown} | null : null;
+      const cause = code === 'unreadable' ? 'validation' : code === 'timeout' ? 'timeout'
+        : code === 'offline' ? 'offline'
+        : causeOf(action.type === 'error' ? error : reply?.error ?? reply?.status ?? reply);
+      const signature = [stage, cause, code].join(':');
+      if (!manual || failed.get(query) !== signature) recordFault(name, code, elapsed, undefined, {stage, cause});
+      failed.set(query, signature);
     }
   });
 }

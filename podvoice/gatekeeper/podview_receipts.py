@@ -566,6 +566,8 @@ class VisualReceiptOwner:
         self._card_tasks: dict[str, asyncio.Task] = {}
         self._card_sources: dict[str, dict] = {}
         self._pending_removals: list[tuple[str, dict]] = []
+        self._writes: set[asyncio.Task] = set()
+        self._write_lock = asyncio.Lock()
 
     def bind_history_boot(self, boot: str) -> None:
         """New bridge revisions reload passive snapshots, never current receipt authority."""
@@ -587,18 +589,65 @@ class VisualReceiptOwner:
         """Internal result only; the existing closed history wire DTO is unchanged."""
         if self._durable_history is None:
             return "disabled"
+        if self._writes:
+            return "pending"
         return (
             "saved"
             if not self._durable_failed and self._durable_history.visual_saved
             else "not_saved"
         )
 
+    def _queue_write(
+        self, room: str, *, save: tuple | None = None, remove: dict | None = None
+    ) -> asyncio.Task:
+        """Serialize only persistence. Receipt authority and notifications stay on the loop."""
+        storage = self._durable_history
+        assert storage is not None
+        revision = storage.clear_revision
+
+        async def persist():
+            async with self._write_lock:
+                if self._durable_history is not storage:
+                    return
+                removals = list(self._pending_removals)
+                if remove is not None:
+                    removals.append((room, remove))
+                saves = [save] if save is not None else []
+                if self._durable_failed and save is not None:
+                    saves = self._remembered_cards()
+                try:
+                    ok = await asyncio.to_thread(storage.persist_cards, revision, removals, saves)
+                except Exception:
+                    ok = False
+                if self._durable_history is not storage:
+                    return
+                if not ok:
+                    self._durable_failed = True
+                    self._pending_removals = removals
+                    _LOG.warning("podview answer history not saved room=%s", room)
+                else:
+                    self._pending_removals.clear()
+                    if save is not None:
+                        self._durable_failed = False
+
+        def done(task):
+            self._writes.discard(task)
+            if not self._writes and not self._closed:
+                self._sync_history()
+
+        task = asyncio.create_task(persist())
+        self._writes.add(task)
+        task.add_done_callback(done)
+        return task
+
     def _save_history_display(
-        self, room: str, key: tuple, display: dict, thread: str | None
-    ) -> None:
+        self, room: str, key: tuple, display: dict, thread: str | None, *, background: bool
+    ) -> asyncio.Task | None:
         storage = self._durable_history
         if storage is None:
-            return
+            return None
+        if background or self._writes:
+            return self._queue_write(room, save=(room, key[1], key[2], display, key[3], thread))
         if self._durable_failed:
             # A save failed earlier (a refusal, an eMMC hiccup): every answer still only in memory,
             # this one included, is saved again now, so one failure never stops saving for good.
@@ -611,32 +660,35 @@ class VisualReceiptOwner:
             # Room id only: never the answer. The next answer tries again.
             _LOG.warning("podview answer history not saved room=%s", room)
         self._sync_history()
+        return None
+
+    def _remembered_cards(self) -> list[tuple]:
+        return [
+            (room, *row["binding"][1:], row["display"], row.get("turn"), row.get("thread"))
+            for room, state in self._history.items()
+            for row in reversed(state["items"])
+        ]
 
     def _resave_history(self, storage: History) -> bool:
-        """Make the removals that failed, then save every remembered answer, oldest first (a saved,
-        unchanged one is a no-op). Only then is the disk the same as memory again."""
+        """Retry removals before any save. An unchanged card is a no-op."""
         while self._pending_removals:
             room, binding = self._pending_removals[0]
             if not storage.remove_visual_snapshots(room, **binding):
                 return False
             self._pending_removals.pop(0)
-        for room, state in self._history.items():
-            for row in reversed(state["items"]):
-                _owner, session, epoch = row["binding"]
-                if not storage.save_visual_snapshot(
-                    room,
-                    session,
-                    epoch,
-                    row["display"],
-                    turn=row.get("turn"),
-                    thread=row.get("thread"),
-                ):
-                    return False
+        for room, session, epoch, display, turn, thread in self._remembered_cards():
+            if not storage.save_visual_snapshot(
+                room, session, epoch, display, turn=turn, thread=thread
+            ):
+                return False
         return True
 
     def _remove_history_display(self, room: str, **binding) -> None:
         storage = self._durable_history
         if storage is None:
+            return
+        if self._writes:
+            self._queue_write(room, remove=binding)
             return
         if self._durable_failed:
             self._durable_failed = not self._resave_history(storage)
@@ -647,7 +699,7 @@ class VisualReceiptOwner:
 
     def _sync_history(self) -> None:
         storage = self._durable_history
-        if storage is None or self._durable_revision == storage.visual_revision:
+        if self._writes or storage is None or self._durable_revision == storage.visual_revision:
             return
         rooms: dict[str, list[dict]] = {}
         for row in storage.visual_snapshots():
@@ -712,20 +764,26 @@ class VisualReceiptOwner:
         return state
 
     def _archive_display(
-        self, room_id: str, state: dict, item: dict, *, replace_existing: bool = False
-    ) -> None:
+        self,
+        room_id: str,
+        state: dict,
+        item: dict,
+        *,
+        replace_existing: bool = False,
+        background: bool = False,
+    ) -> asyncio.Task | None:
         # Called only after final owner/source admission, never pending selection.
         if (
             self._closed
             or self._rooms.get(room_id) is not state
             or item.get("displaySuggested") is not True
         ):
-            return
+            return None
         try:
             if not state["current"]():
-                return
+                return None
         except Exception:
-            return
+            return None
         kind = item["provenance"].get("kind")
         if kind not in {
             "tool_result",
@@ -734,7 +792,7 @@ class VisualReceiptOwner:
             "ai_explanation",
             "home_result",
         }:
-            return
+            return None
         display = copy.deepcopy(
             {
                 "receiptId": item["receiptId"],
@@ -747,12 +805,12 @@ class VisualReceiptOwner:
         )
         checked_display = validated_archive_display(display)
         if checked_display is None:
-            return
+            return None
         display = checked_display
         key = state["key"]
         prior = self._history_state(room_id, key[0])
         if prior is None and len(self._history) >= 12:
-            return
+            return None
         if prior is None or prior["owner"] is not key[0]:
             if prior is not None and self._durable_history is not None:
                 self._remove_history_display(room_id)
@@ -772,17 +830,21 @@ class VisualReceiptOwner:
         if (existing is not None and not replace_existing) or (
             replace_existing and (existing is None or existing["binding"] != key[:3])
         ):
-            return
+            return None
         if existing is not None:
             existing["display"] = display
             prior["revision"] += 1
             # A card updated by a later search for the same question keeps the turn it was saved
             # under. Saving it under the new turn was refused and stopped all saving (30 Nov).
-            self._save_history_display(
-                room_id, (*key[:3], existing.get("turn")), display, existing.get("thread")
+            job = self._save_history_display(
+                room_id,
+                (*key[:3], existing.get("turn")),
+                display,
+                existing.get("thread"),
+                background=background,
             )
             self._notify(room_id)
-            return
+            return job
         thread = state.get("thread")
         prior["items"].insert(
             0, {"binding": key[:3], "display": display, "turn": key[3], "thread": thread}
@@ -791,8 +853,9 @@ class VisualReceiptOwner:
             prior["removalRevision"] += 1
         del prior["items"][20:]
         prior["revision"] += 1
-        self._save_history_display(room_id, key, display, thread)
+        job = self._save_history_display(room_id, key, display, thread, background=background)
         self._notify(room_id)
+        return job
 
     def wall_answer(self, room: str, owner: object, ref: object) -> tuple[str, str] | None:
         """Resolve only a displayed answer. No transcript, URLs, source IDs or executable receipt."""
@@ -1167,14 +1230,19 @@ class VisualReceiptOwner:
             pending["receipt"] = receipt_id
             pending["building_until"] = 0.0
             state["revision"] += 1
-            self._archive_display(room_id, state, item, replace_existing=replacing)
+            job = self._archive_display(
+                room_id, state, item, replace_existing=replacing, background=True
+            )
             self._notify(room_id)
+            latency = round((self._clock() - started) * 1000)
+            if job is not None:
+                await asyncio.shield(job)
             _LOG.info(
                 "podview card stage=publish path=answer_summarizer family=%s room=%s "
                 "latency_ms=%d archived=%s",
                 presentation["family"],
                 room_id,
-                round((self._clock() - started) * 1000),
+                latency,
                 self.history_persistence_status(),
             )
         except asyncio.CancelledError:
@@ -1305,10 +1373,12 @@ class VisualReceiptOwner:
                 }
             row["item"]["displaySuggested"] = True
             state["revision"] += 1
-            self._archive_display(
-                room_id, state, row["item"], replace_existing=published is not None
+            job = self._archive_display(
+                room_id, state, row["item"], replace_existing=published is not None, background=True
             )
             self._notify(room_id)
+            if job is not None:
+                await asyncio.shield(job)
         except (Exception, asyncio.CancelledError):
             return  # Optional display cannot change ACK, playback, close or rearm.
         finally:
@@ -1616,7 +1686,9 @@ class VisualReceiptOwner:
                     and r["binding"][1:] == (session_id, epoch)
                 )
             ]
-            if len(history["items"]) != before:
+            removed = before - len(history["items"])
+            if removed:
+                _LOG.info("podview card stage=revoked count=%d", removed)
                 history["revision"] += 1
                 history["removalRevision"] += 1
                 if self._durable_history is not None:
@@ -1862,5 +1934,7 @@ class VisualReceiptOwner:
 
     async def aclose(self) -> None:
         self.close()
+        if self._writes:
+            await asyncio.gather(*self._writes, return_exceptions=True)
         if self._selection is not None:
             await asyncio.gather(self._selection, return_exceptions=True)

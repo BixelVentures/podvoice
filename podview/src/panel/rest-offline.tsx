@@ -1,5 +1,5 @@
 // Ro without the link to Home Assistant (#8): Ro has no topbar and its cards would look live, so one quiet line above
-// »Stryg op for at åbne« says what is true (link.ts: »Forbinder til Home Assistant …« or »Ingen forbindelse til
+// »Tryk for at åbne« says what is true (link.ts: »Forbinder til Home Assistant …« or »Ingen forbindelse til
 // Home Assistant«). Nothing while the link is there; it never takes a tap (the photo under it wakes the panel).
 import {useLinkState} from './link';
 

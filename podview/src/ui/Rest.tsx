@@ -256,10 +256,7 @@ function remember(key: string, canvas: HTMLCanvasElement) {
   }
 }
 
-/**
- * A photo decoded off the page (Ro's opening photo, panel/Rest.tsx) is remembered too: its tone and blurred copy
- * stand in from Ro's first frame while the carousel's own <img> decodes it again.
- */
+/** Once shown, a landscape's tone and blurred copy can stand in for its next visit. */
 export function rememberPhoto(key: string, photo: HTMLImageElement) {
   if (seenPhotos().has(key) || typeof document === 'undefined') return;
   const canvas = document.createElement('canvas');
@@ -310,7 +307,15 @@ export function photoReady(image: HTMLImageElement): Promise<void> {
   return typeof image.decode === 'function' ? image.decode().catch(loaded) : loaded();
 }
 
+export interface PreparedPhoto {
+  image: HTMLImageElement;
+  ready: Promise<void>;
+  decoded: boolean;
+}
+type TakeOpening = (key: string, src: string) => PreparedPhoto | undefined;
+
 interface SlideProps {
+  takeOpening?: TakeOpening | undefined;
   layerKey: string;
   photo: RestPhoto;
   portrait: boolean;
@@ -332,8 +337,8 @@ interface SlideProps {
 // A slide that leaves lets go of its picture at once: WebKit keeps a decoded picture for as long as an element holds
 // it, and a removed <img> holds it until the collector gets to it (the wall's WebView was killed on memory, 2 Dec).
 // Removing src fires no error.
-function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, onDecoded, onGone, onFail}:
-  SlideProps) {
+function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, onDecoded, onGone, onFail,
+  takeOpening}: SlideProps) {
   const calls = useRef({onDecoded, onGone, onFail});
   useLayoutEffect(() => {
     calls.current = {onDecoded, onGone, onFail};
@@ -358,15 +363,26 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
     backdrop.current = canvas;
     if (canvas) drawSeen(canvas, layerKey);
   }, [layerKey]);
-  const photoRef = useCallback((element: HTMLImageElement | null) => {
-    if (!element) return;
+  // Adopt the already decoded element before paint. Neither setting src again nor copying a decoded flag
+  // onto a different element guarantees WebKit can show that element on the first frame.
+  const src = photo.src;
+  useLayoutEffect(() => {
+    const canvas = backdrop.current;
+    if (!canvas) return;
+    const prepared = takeOpening?.(layerKey, src);
+    const element = prepared?.image ?? document.createElement('img');
+    if (!prepared) {
+      element.decoding = 'async';
+      element.src = src;
+    }
+    element.style.opacity = prepared?.decoded ? '1' : '0';
+    canvas.after(element);
     source.current = element;
     let live = true;
     const done = () => {
       if (!live) return;
       // Seen before, its kept copy is already the backdrop: no drawing on the main thread while a finger may move.
-      const canvas = backdrop.current;
-      if (canvas && element.naturalHeight > element.naturalWidth && !seenPhotos().has(layerKey)) {
+      if (element.naturalHeight > element.naturalWidth && !seenPhotos().has(layerKey)) {
         drawBackdrop(canvas, element);
         canvas.dataset.drawn = 'photo';
         remember(layerKey, canvas);
@@ -375,46 +391,39 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
     };
     // decode() resolves, or (rejected while the photo itself loads) the image's own outcome: loaded, it shows; failed,
     // it is skipped (onFail, also by its error event). Never left hidden on a rejection alone (owner, 3 Dec).
-    let settled = false;
-    if (typeof element.decode === 'function') {
-      photoReady(element).then(() => {
-        if (settled || !live) return;
-        settled = true;
-        done();
-      }, () => {
-        if (settled || !live) return;
-        settled = true;
-        calls.current.onFail(layerKey);
-      });
-    } else {
-      done();
-    }
+    const fail = () => {
+      if (live) calls.current.onFail(layerKey);
+    };
+    element.addEventListener('error', fail);
+    if (prepared?.decoded || (!prepared && typeof element.decode !== 'function')) done();
+    else (prepared?.ready ?? photoReady(element)).then(done, fail);
     return () => {
       live = false;
       source.current = null;
+      element.removeEventListener('error', fail);
+      element.remove();
       element.removeAttribute('src');
       calls.current.onGone(layerKey);
     };
-  }, [layerKey]);
+  }, [layerKey, src, takeOpening]);
   const image = (more: string) => cx('pointer-events-none absolute inset-0 size-full max-w-none',
     dim && 'brightness-25 saturate-60', more);
+  const classes = image(cx(portrait ? 'object-contain' : 'object-cover', 'transition-opacity duration-200 ease-out'));
+  useLayoutEffect(() => {
+    const element = source.current;
+    if (!element) return;
+    element.className = classes;
+    element.alt = shown ? photo.alt : '';
+    if (shown) element.removeAttribute('aria-hidden');
+    else element.setAttribute('aria-hidden', 'true');
+    if (decoded) element.style.opacity = '1';
+  }, [layerKey, src, takeOpening, classes, shown, photo.alt, decoded]);
   return (
     <div ref={slideRef} data-slide={layerKey} data-decoded={decoded ? 'true' : 'false'}
       className="pointer-events-none absolute inset-0 will-change-transform"
       style={tone ? {backgroundColor: tone} : undefined}>
       <canvas ref={backdropRef} width={BACKDROP.width} height={BACKDROP.height} aria-hidden="true"
         className={image('')} />
-      <img ref={photoRef} src={photo.src} alt={shown ? photo.alt : ''}
-        {...(shown ? {} : {'aria-hidden': true})}
-        decoding="async"
-        // Shown only decoded: until then the backdrop stands in, and the photo fades in over it.
-        className={image(cx(portrait ? 'object-contain' : 'object-cover',
-          'transition-opacity duration-200 ease-out'))}
-        style={{opacity: decoded ? 1 : 0}}
-        onError={() => {
-          onFail(layerKey);
-        }}
-      />
     </div>
   );
 }
@@ -422,7 +431,8 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
 // While someone flips (a page within the last FLIP.ms), the photos two away are decoded too.
 export const FLIP = {ms: 3_000};
 
-export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, onShown, pager}: {
+export function PhotoCarousel({photos, dim = false, still = false, resume, onRound, onShown, pager, takeOpening}: {
+  takeOpening?: TakeOpening;
   photos: readonly RestPhoto[];
   dim?: boolean; still?: boolean;
   /** The round to resume (kept by the screen while the carousel is away): it opens on that round's photo, with its
@@ -727,7 +737,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
         <Slide key={layer.key} layerKey={layer.key} photo={layer.photo} portrait={portrait(layer.photo)}
           decoded={decoded.has(layer.key)} tone={toneOf(layer.key) ?? standIn}
           shown={layer.key === shownKey} dim={dim} slideRef={slideRef} onDecoded={onDecoded} onGone={onGone}
-          onFail={fail} />
+          onFail={fail} takeOpening={takeOpening} />
       ))}
       {/* The canvas's scrims: darker at the top (the clock) and the bottom (the cards). */}
       <i className="absolute inset-x-0 top-0 block h-[280px] bg-linear-to-b from-black/42 to-transparent" />
@@ -882,5 +892,16 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
       ) : null}
       {children}
     </>
+  );
+}
+
+// Keep the hint level with the cards, away from the tablet's home indicator.
+export function RestHint() {
+  return (
+    <span className="pointer-events-none absolute inset-x-0 bottom-[68px] text-center text-[17px] leading-6
+      font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]"
+      aria-hidden="true" data-hint="">
+      Tryk for at åbne
+    </span>
   );
 }

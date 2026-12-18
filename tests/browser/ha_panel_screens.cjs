@@ -646,7 +646,7 @@ async function compare(page, actual, expected) {
     await sleep(800);
     await shoot('ro');
     // Lys without lights in HA: »Ikke forbundet« with »Opdater lys«.
-    // Ro opens Hjem with a swipe up (a tap only brings its hint forward).
+    // Ro opens Hjem with a tap or a swipe up.
     await page.mouse.move(600, 560);
     await page.mouse.down();
     await page.mouse.move(600, 160, {steps: 10});

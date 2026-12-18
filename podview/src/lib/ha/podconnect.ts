@@ -8,6 +8,7 @@
 // - Errors never lock or stick: an unknown outcome is shown once, never resent, and the next tap goes through.
 // The speaker picker's own lifecycle (2.1.33): the next start's destination, a choice made while the player shows
 // the room's last report (warm-up) and a choice made while a start is on its way are each made once, later.
+import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
@@ -153,7 +154,7 @@ export function useQueue(entityId: string | null, track: string, generation: num
       const shown = client.getQueryData<QueueRead>(key);
       if (!result.ok) {
         if (shown) return shown;
-        throw new Error(result.reason || result.outcome);
+        throw queryFailure(result);
       }
       if (shown?.status === 'ready' && result.value.status !== 'ready') return shown;
       // A moment's »not yet« with nothing shown is tried again soon (the retry above), not shown for a minute.
@@ -218,6 +219,24 @@ export function startedSince(entity: HassEntityState | null, before: unknown, at
     position * 1000 <= updated - at + 2000;
 }
 
+// A room may go idle between songs or finish the previous tap before it starts this one. Neither
+// settles the new selection. An unrelated song, pause, account or source still takes over immediately.
+function trackChange(before: HassEntityState | null, previous: string | null) {
+  const revision = revisionOf(before);
+  // Only the pending starts can explain these transitions. A later Control command wins, even a stop.
+  const lastStart = revision === null ? null : revision + (previous ? 2 : 1);
+  return (entity: HassEntityState | null) => {
+    if (!entity) return true;
+    if (entity.state === 'idle' || (previous && playsNow(entity, previous))) {
+      const current = revisionOf(entity);
+      return current !== null && lastStart !== null && current > lastStart;
+    }
+    return entity.state !== before?.state || contentOf(entity) !== contentOf(before) ||
+      sourceOf(entity) !== sourceOf(before) || accountOf(entity) !== accountOf(before) ||
+      entity.attributes.media_title !== before.attributes.media_title;
+  };
+}
+
 // From pause, music_queue_play first resumes the old song so that it can jump on the live session.
 // That single step advances Control's revision. Row 1 reports the resume, but it cannot settle the
 // chosen song. A later pause, new command, source, account or track still ends the wish immediately.
@@ -280,17 +299,20 @@ export function musicCommands(store: CommandStore = appCommands) {
       }
       const content = resumeId ? `podconnect:resume:${resumeId}` : uri;
       consumeDestination();
-      const before = contentOf(store.source.read(entityId));
+      const before = store.source.read(entityId);
+      const prior = store.store.getState().wishes[START_KEY];
+      const previous = prior?.entityId === entityId && !isNotice(prior.phase) &&
+        typeof prior.value === 'string' && prior.value !== uri ? prior.value : null;
       const at = Date.now();
       return store.send({
         key: START_KEY,
         entityId,
         value: uri,
-        confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, before, at),
+        confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, contentOf(before), at),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: content, media_content_type: kind}}, store.source),
         timeoutMs: START_WAIT_MS,
-        endsOnChange: true,
+        endsOnChange: kind === 'music' ? trackChange(before, previous) : true,
       });
     },
   };

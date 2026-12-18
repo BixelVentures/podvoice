@@ -4,6 +4,7 @@
 // a resync and after each command's answer). Nothing polls: a service call is a recorded event on HA's slow eMMC, a
 // websocket command is not. podvoice.timer_command_v2 acts on the timers. The bridge owns the countdown; the page only
 // counts down from the last snapshot between pushes.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
@@ -77,7 +78,7 @@ const readOf = (status: TimerStatus, at = Date.now()): TimerRead => ({status, re
 
 export async function readTimers(endpoint: string, source: HaTransport = appTransport): Promise<TimerRead> {
   const result = await callWs({type: 'podvoice/timer_read', endpoint}, timerStatusSchema, source);
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return readOf(result.value);
 }
 

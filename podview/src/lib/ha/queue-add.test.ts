@@ -29,6 +29,18 @@ function setup() {
 }
 
 describe('Add a track to a native queue', () => {
+  it('records one unfamiliar HA transport failure with no track details or replay', async () => {
+    vi.mocked(recordFault).mockClear();
+    const {fake, add} = setup();
+    fake.handle('podvoice.music_queue_add', () =>
+      Promise.reject(Object.assign(new Error('private'), {code: 3})));
+    expect(await add()).toBe('unknown');
+    expect(fake.calls).toHaveLength(1);
+    expect(vi.mocked(recordFault).mock.calls).toEqual([
+      ['queue_add', 'unknown', expect.any(Number), undefined, {stage: 'command_send', cause: 'network'}],
+    ]);
+  });
+
   it('records queue policy and a replaced session separately from insertion failures', async () => {
     vi.mocked(recordFault).mockClear();
     const {fake, add} = setup();

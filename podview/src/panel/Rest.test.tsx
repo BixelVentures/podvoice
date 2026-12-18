@@ -12,9 +12,11 @@ import {resetTapGuard, TAP_SLOP} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
 import {MotionGlobalConfig} from 'motion/react';
-import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HINT_MS, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS, OPEN_WAIT_MS, PHOTO_IN_MS, PREWARM_MS,
+import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS,
+  OPEN_WAIT_MS, PHOTO_IN_MS, PREWARM_MS,
   RECIPE_IDLE_MS, resetRestRound, restClock, restLift, restRound,
   useRest} from './Rest';
+import {PREFETCH_TIMING} from './prefetch';
 import {Shell} from './Shell';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
@@ -106,7 +108,6 @@ function tap(x: number, y: number) {
   advance(60);
   finger('pointerUp', layer, x, y);
 }
-const hint = () => document.querySelector('[data-hint]')?.getAttribute('data-hint');
 const openKey = () => screen.getByRole('button', {name: 'Åbn'});
 
 describe('Ro on the panel', () => {
@@ -160,7 +161,7 @@ describe('Ro on the panel', () => {
     expect(document.getElementById('photo-clock')?.textContent).toBe('12.07');
     expect(document.getElementById('photo-date')?.textContent).toBe(restClock(new Date()).date);
     expect(restClock(new Date()).date).toMatch(/^mandag .*23\. november$/);
-    expect(screen.getByText('Stryg op for at åbne')).toBeTruthy();
+    expect(screen.getByText('Tryk for at åbne')).toBeTruthy();
   });
 
   it('on an open recipe Ro waits 30 minutes, not three (someone cooks from it)', async () => {
@@ -178,24 +179,103 @@ describe('Ro on the panel', () => {
     expect(photo()).not.toBeNull();
   });
 
-  it('Ro\'s first photo is decoded just before the idle wait ends, so Ro never opens on the ink', async () => {
-    // The first open showed black before the photo came (owner, 2 Dec).
-    const decoded: string[] = [];
+  it('prepares just one photo before staggered warm-up and shows that very image on the first frame', async () => {
+    const stagger = PREFETCH_TIMING.stagger;
+    PREFETCH_TIMING.stagger = true;
+    const decoded: HTMLImageElement[] = [];
     vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
-      decoded.push(this.src);
+      if (this.src.includes('/photos/')) decoded.push(this);
+      return Promise.resolve();
+    });
+    try {
+      mount();
+      await settle();
+      expect(decoded).toHaveLength(1);
+      const first = decoded[0];
+      expect(first?.src).toContain('/photos/A-4?');
+      expect(first?.isConnected).toBe(false);
+      advance(IDLE_MS - PREWARM_MS + 10);
+      await settle();
+      expect(decoded).toHaveLength(1);
+      expect(photo()).toBeNull();
+      fireEvent.click(screen.getByRole('button', {name: 'Gå til Ro'}));
+      expect(document.querySelector('[data-slide="A-4"] img')).toBe(first);
+      expect(first?.style.opacity).toBe('1');
+      expect(decoded.filter(image => image.src.includes('/photos/A-4?'))).toHaveLength(1);
+      await settle();
+    } finally {
+      PREFETCH_TIMING.stagger = stagger;
+    }
+  });
+
+  it('shares an unfinished decode even when the moon key reaches its wait limit', async () => {
+    let finish: () => void = () => undefined;
+    const first: HTMLImageElement[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      if (!this.src.includes('/photos/A-4?')) return Promise.resolve();
+      first.push(this);
+      return new Promise<void>(resolve => { finish = resolve; });
+    });
+    mount();
+    await settle();
+    expect(first).toHaveLength(1);
+    openRest();
+    expect(document.querySelector('[data-slide="A-4"] img')).toBe(first[0]);
+    expect(first[0]?.style.opacity).toBe('0');
+    finish();
+    await settle();
+    expect(first[0]?.style.opacity).toBe('1');
+    expect(first).toHaveLength(1);
+  });
+
+  it('drops the prepared image on album changes and on disconnect', async () => {
+    const decoded: HTMLImageElement[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      if (this.src.includes('/photos/')) decoded.push(this);
+      return Promise.resolve();
+    });
+    const view = mount();
+    await settle();
+    expect(decoded[0]?.src).toContain('/photos/A-4?');
+    photoAlbum.add('A-new');
+    act(() => {
+      photoAlbum.poll();
+      if (lastFake) transport.setHass(lastFake.hass);
+    });
+    await settle();
+    expect(decoded[0]?.hasAttribute('src')).toBe(false);
+    expect(decoded[1]?.src).toContain('/photos/A-new?');
+    view.unmount();
+    expect(decoded[1]?.hasAttribute('src')).toBe(false);
+  });
+
+  it('releases a stalled image and ignores its late decode after a new warm-up', async () => {
+    let finish: () => void = () => undefined;
+    const first: HTMLImageElement[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      if (!this.src.includes('/photos/A-4?')) return Promise.resolve();
+      first.push(this);
+      if (first.length === 1) return new Promise<void>(resolve => { finish = resolve; });
       return Promise.resolve();
     });
     mount();
-    await flush();
-    // A first photo Ro has never shown is decoded once when the album arrives, so its blurred copy is remembered and
-    // Ro opens on it at once, also by the moon key on a slow net (owner, 2 Dec).
-    const photos = () => decoded.filter(src => src.includes('/photos/'));
-    expect(photos()).toHaveLength(1);
-    advance(IDLE_MS - PREWARM_MS - 10);
-    expect(photos()).toHaveLength(1);
-    advance(20);
-    expect(photos()).toHaveLength(2);
-    expect(photo()).toBeNull();
+    await settle();
+    expect(first).toHaveLength(1);
+    advance(15_000);
+    expect(first[0]?.hasAttribute('src')).toBe(false);
+    fireEvent(window, new Event('pageshow'));
+    await settle();
+    expect(first).toHaveLength(2);
+    finish();
+    await settle();
+    fireEvent(window, new Event('pagehide'));
+    expect(first[1]?.hasAttribute('src')).toBe(false);
+    fireEvent(window, new Event('pageshow'));
+    await settle();
+    expect(first).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', {name: 'Gå til Ro'}));
+    expect(document.querySelector('[data-slide="A-4"] img')).toBe(first[2]);
+    await settle();
   });
 
   it('any touch starts the wait again', async () => {
@@ -210,19 +290,27 @@ describe('Ro on the panel', () => {
     expect(photo()).not.toBeNull();
   });
 
-  it('a tap only brings »Stryg op for at åbne« forward for 3 s; it never leaves Ro', async () => {
+  it('a tap on the photo opens Hjem without a home indicator or a lift', async () => {
     mount();
     await flush();
     openRest();
-    expect(hint()).toBe('off');
+    expect(screen.getByText('Tryk for at åbne').querySelector('i')).toBeNull();
     tap(600, 400);
+    expect(useRest.getState().active).toBe(false);
+    expect(useRest.getState().leave.by).toBe('fade');
+    expect(currentScreen(useNav.getState())).toBe('home');
+  });
+
+  it('the system edge and cancelled touches never turn into an open', async () => {
+    mount();
+    await flush();
+    openRest();
+    tap(600, window.innerHeight - 20);
     expect(useRest.getState().active).toBe(true);
-    expect(hint()).toBe('on');
-    advance(HINT_MS - 100);
-    expect(hint()).toBe('on');
-    advance(100);
-    expect(hint()).toBe('off');
-    expect(photo()).not.toBeNull();
+    const layer = restLayer();
+    finger('pointerDown', layer, 600, 400);
+    fireEvent.pointerCancel(layer, {pointerId: 1, pointerType: 'touch'});
+    expect(useRest.getState().active).toBe(true);
   });
 
   it('»Åbn« (a screen reader, a keyboard) opens Hjem', async () => {
@@ -641,12 +729,11 @@ describe('Ro on the panel', () => {
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     advance(1000);
     expect(document.querySelector('[data-rest=night]')).not.toBeNull();
-    // Its screen-reader key does the same; then, in Foto-Ro, a tap only brings the hint forward.
+    // Its screen-reader key does the same; then a deliberate second tap opens Hjem.
     fireEvent.click(screen.getByRole('button', {name: 'Vis Foto-Ro'}));
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     tap(600, 400);
-    expect(hint()).toBe('on');
-    expect(useRest.getState().active).toBe(true);
+    expect(useRest.getState().active).toBe(false);
   });
 
   it('Foto-Ro: the 168-px clock »12.04«, the date and the weather at the top right', async () => {
@@ -1148,6 +1235,7 @@ describe('decodePhoto when WebKit rejects decode()', () => {
       void decodePhoto('/api/podvoice/photos/R-2?authSig=1');
       expect(decode).toHaveBeenCalledTimes(3);
     } finally {
+      resetRestRound();
       vi.unstubAllGlobals();
     }
   });

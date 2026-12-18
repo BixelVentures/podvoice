@@ -95,6 +95,11 @@ class History:
         self._since_trim = 0
         self._segments = TranscriptSegments()
         self._io_lock = threading.RLock()
+        self._append_lock = threading.Lock()
+        self._card_appends: list[dict] | None = None
+        self.clear_revision = 0
+        self._room_cleared: dict[str, int] = {}
+        self._all_cleared = 0
         self.visual_revision = 0
         self.visual_saved = True
         # Moves on every write in this process, so readers can cache what they derive from the file.
@@ -348,9 +353,44 @@ class History:
         self._write(rec)
         return rec
 
-    def _write(self, rec: dict) -> None:
+    def persist_cards(self, revision: int, removals: list, saves: list) -> bool:
+        """Worker only. A transcript fragment must never wait for the card file's fsync."""
+        # Card jobs run one at a time. Announce the handoff *before* taking the file
+        # lock, so a concurrent writer cannot race from checking the queue into fsync.
+        with self._append_lock:
+            self._card_appends = []
         with self._io_lock:
-            self._write_unlocked(rec)
+            try:
+                for room, binding in removals:
+                    if not self.remove_visual_snapshots(room, **binding):
+                        return False
+                for room, session, epoch, display, turn, thread in saves:
+                    if revision < self._room_cleared.get(room, self._all_cleared):
+                        continue  # This room was cleared after the save was offered.
+                    if not self.save_visual_snapshot(
+                        room, session, epoch, display, turn=turn, thread=thread
+                    ):
+                        return False
+                return True
+            finally:
+                # The short lock guards only the handoff, never file I/O. Preserve fragment order.
+                while True:
+                    with self._append_lock:
+                        batch = self._card_appends
+                        if not batch:
+                            self._card_appends = None
+                            break
+                        self._card_appends = []
+                    for rec in batch:
+                        self._write_unlocked(rec)
+
+    def _write(self, rec: dict) -> None:
+        with self._append_lock:
+            if self._card_appends is not None:
+                self._card_appends.append(rec)
+                return
+            with self._io_lock:
+                self._write_unlocked(rec)
 
     def _write_unlocked(self, rec: dict) -> None:
         try:
@@ -510,7 +550,12 @@ class History:
         with self._io_lock:
             self._segments.boundary()
             if room is None:
-                return self._rewrite([])
+                cleared = self._rewrite([])
+                if cleared:
+                    self.clear_revision += 1
+                    self._all_cleared = self.clear_revision
+                    self._room_cleared.clear()
+                return cleared
             kept = []
             lines = self._storage_lines()
             if lines is None:
@@ -522,4 +567,8 @@ class History:
                     continue
                 if isinstance(value, dict) and value.get("room") != room:
                     kept.append(line)
-            return self._rewrite(kept)
+            cleared = self._rewrite(kept)
+            if cleared:
+                self.clear_revision += 1
+                self._room_cleared[room] = self.clear_revision
+            return cleared

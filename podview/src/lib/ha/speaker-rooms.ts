@@ -2,6 +2,7 @@
 // the old PodView use), read through the PodVoice integration's podvoice.speaker_rooms. HA's areas are only the
 // fallback for a speaker PodConnect places nowhere, so a room is never configured twice. The read is not pushed: it
 // is made on open, after a resync and every five minutes; until it answers, the HA areas show.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
 import type {Catalog, Room} from './catalog';
@@ -69,7 +70,7 @@ async function readSpeakerRooms() {
         timer = setTimeout(() => { reject(new Error('speaker_rooms_timeout')); }, READ_TIMEOUT_MS);
       }),
     ]);
-    if (!result.ok) throw new Error(result.reason || result.outcome);
+    if (!result.ok) throw queryFailure(result);
     if (!result.value.ok || result.value.errors?.length) throw new Error('podconnect_not_ready');
     return result.value.speakers;
   } finally {

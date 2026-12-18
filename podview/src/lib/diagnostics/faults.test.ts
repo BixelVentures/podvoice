@@ -191,3 +191,37 @@ it('batches iPad return counters without event details', async () => {
     screen: 'find', action, code: 'ok', count: 1, max_ms: 0,
   })));
 });
+
+it('accepts only closed vehicle diagnostics, including legacy batches', async () => {
+  sender = open();
+  const actions = ['vehicle', 'vehicle_status', 'vehicle_history', 'vehicle_prepare', 'vehicle_climate_on',
+    'vehicle_climate_off', 'vehicle_temperature', 'vehicle_lock', 'vehicle_unlock', 'vehicle_trunk',
+    'vehicle_driver_seat', 'vehicle_passenger_seat', 'vehicle_defrost_on', 'vehicle_defrost_off'];
+  for (const action of actions) recordFault(action, 'unknown', 0, 'vehicle');
+  recordFault('vehicle_climate_on', 'unknown_service', 0, 'vehicle');
+  recordFault('vehicle_climate_on', 'unknown_low_soc', 0, 'vehicle');
+  recordFault('vehicle_private', 'unknown', 0, 'vehicle');
+  recordFault('vehicle_climate_on', 'unknown_private', 0, 'vehicle');
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS.mock.calls[0]?.[0].rows).toEqual([
+    ...actions.map(action => ({screen: 'vehicle', action, code: 'unknown', count: 1, max_ms: 0})),
+    {screen: 'vehicle', action: 'vehicle_climate_on', code: 'unknown_service', count: 1, max_ms: 0},
+    {screen: 'vehicle', action: 'vehicle_climate_on', code: 'unknown_low_soc', count: 1, max_ms: 0},
+  ]);
+});
+
+it('separates structural failures, never accepting arbitrary values or additional fields', async () => {
+  sender = open();
+  const detail = {stage: 'read', cause: 'object'} as const;
+  recordFault('recipes', 'error', 5, undefined, detail);
+  recordFault('recipes', 'error', 6, undefined, detail);
+  recordFault('recipes', 'error', 7, undefined, {...detail, cause: 'type_error'});
+  recordFault('recipes', 'error', 8, undefined, {...detail, cause: 'private'} as unknown as typeof detail);
+  const hostile = {...detail, token: 'private'};
+  recordFault('recipes', 'error', 9, undefined, hostile);
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS.mock.calls[0]?.[0].rows).toEqual([
+    {screen: 'find', action: 'recipes', code: 'error', count: 2, max_ms: 6, stage: 'read', cause: 'object'},
+    {screen: 'find', action: 'recipes', code: 'error', count: 1, max_ms: 7, stage: 'read', cause: 'type_error'},
+  ]);
+});

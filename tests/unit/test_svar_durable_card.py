@@ -1,5 +1,9 @@
 """Svar keeps every answer card the family saw, also after an add-on restart (owner report 30 Nov)."""
 
+import asyncio
+import threading
+
+import pytest
 from unit.test_answer_card_summarizer import SPORT, FakeSummarizer, answer, search, settle
 
 from gatekeeper.history import History
@@ -99,3 +103,61 @@ async def test_one_failed_save_is_retried_by_the_next_answer_and_saving_recovers
     restarted.bind_history(History(path))
     saved = [row["receiptId"] for row in restarted.history("kitchen", object())["items"]]
     assert saved == [second["receiptId"], first["receiptId"]]
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+async def test_slow_card_storage_never_stalls_live_fragments(tmp_path, monkeypatch, revoke):
+    path = tmp_path / "history.jsonl"
+    history = History(path)
+    owner, store = object(), VisualReceiptOwner()
+    store.bind_history(history)
+    store.configure_card_summarizer(FakeSummarizer(SPORT))
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+    rewrite = history._rewrite
+    progressed = []
+
+    def slow(lines):
+        loop.call_soon_threadsafe(started.set)
+        progressed.append(release.wait(2))
+        return rewrite(lines)
+
+    monkeypatch.setattr(history, "_rewrite", slow)
+    search(owner, store)
+    assert answer(owner, store)
+    try:
+        await asyncio.wait_for(started.wait(), 4)
+        assert store.snapshot("kitchen", owner)["items"]
+        assert store.history_persistence_status() == "pending"
+        history.append_fragment("kitchen", "out", "One", session="session", generation=1)
+        history.append_fragment("kitchen", "out", "Two", session="session", generation=1)
+        if revoke:
+            store.revoke("kitchen", owner, "session", 1)
+            assert not store.history("kitchen", owner)["items"]
+    finally:
+        release.set()
+    await settle(store)
+    await store.aclose()
+    assert progressed and all(progressed)
+    assert len(History(path).visual_snapshots()) == (0 if revoke else 1)
+    text = path.read_text()
+    assert text.index("One") < text.index("Two")
+
+
+@pytest.mark.parametrize("target,expected", [("kitchen", 0), (None, 0), ("elsewhere", 1)])
+async def test_clear_while_card_queued_only_affects_the_cleared_rooms(tmp_path, target, expected):
+    path = tmp_path / "history.jsonl"
+    history = History(path)
+    owner, store = object(), VisualReceiptOwner()
+    store.bind_history(history)
+    store.configure_card_summarizer(FakeSummarizer(SPORT))
+    async with store._write_lock:
+        search(owner, store)
+        assert answer(owner, store)
+        async with asyncio.timeout(3):
+            while not store._writes:  # noqa: ASYNC110
+                await asyncio.sleep(0)
+        assert history.clear(target)
+    await settle(store)
+    assert len(History(path).visual_snapshots()) == expected
+    assert len(store.history("kitchen", owner)["items"]) == expected

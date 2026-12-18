@@ -1,4 +1,4 @@
-// The room's answer stream feeds both the searchable archive and the card next to Chad.
+// The room's answer stream feeds both the history and the card next to Chad.
 // Only a fresh live presentation or a deliberate selection may switch the current answer.
 import {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useReducedMotion} from 'motion/react';
@@ -9,7 +9,7 @@ import {svarNewLabel} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
 import {Notice, SvarCard, SvarStack} from '../../ui';
 import {SvarNewer, SvarTurn} from '../../ui/Svar';
-import {AnswerHistory, matchingAnswer, LABELS} from './AnswerHistory';
+import {AnswerHistory, LABELS} from './AnswerHistory';
 import {answerArtKind} from './AnswerArt';
 import {useScreenTitle} from '../titles';
 import type {SvarPillState, VoicePhase} from '../../ui';
@@ -103,14 +103,11 @@ function useKnownAnswers() {
 }
 
 /** The Svar key's state: the add-on's voice phase for this room (no unread state: answers open Svar by themselves). */
-export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase; voiceOffline?: string} {
+export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase} {
   const {room} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const {connected} = useLink();
-  const wall = useRoom().room;
-  const {voiceOffline, ...pill} = svarPill(phase, connected);
-  // The footnote names the wall's room for VoiceOver (never on the key itself).
-  return voiceOffline ? {...pill, voiceOffline: wall?.name ?? ''} : pill;
+  return svarPill(phase, connected);
 }
 
 // A row's identity in the list: its voice session, so the live row that stood for a conversation while its answer
@@ -203,7 +200,6 @@ export function AnswersScreen() {
   const page = route?.answer;
   const threads = useMemo(() => svarThreads(answers), [answers]);
   const checklist = useChecklists(room, answers);
-  const [query, setQuery] = useState('');
   const scroll = useRef(0);
   const [offset, setOffset] = useState(0);
   const selected = answers.find(a => answerKey(a) === page?.id);
@@ -218,9 +214,8 @@ export function AnswersScreen() {
   const known = answers.map(answerKey);
   const fresh = seen ? known.filter(id => !seen.has(id)) : [];
   const [scope, setScope] = useState(room);
-  if (room !== scope || (!route && (query || seen || offset))) {
+  if (room !== scope || (!route && (seen || offset))) {
     setScope(room);
-    setQuery('');
     setOffset(0);
     setSeen(null);
   } else if (route && answers.length && (!seen || (selected && !seen.has(answerKey(selected))))) {
@@ -269,11 +264,11 @@ export function AnswersScreen() {
       ) : threads.length ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
-          <AnswerHistory threads={threads} query={query} onQuery={setQuery} scrollTop={offset}
+          <AnswerHistory threads={threads} scrollTop={offset}
             onScrollTop={value => { scroll.current = value; }} building={building}
             onOpen={id => {
               const found = threadOf(threads, id);
-              if (found) choose(matchingAnswer(found, query) ?? found.main);
+              if (found) choose(found.main);
             }} />
         </div>
       ) : (

@@ -2,7 +2,7 @@
 // Find musik in the HA panel journey (wired in by tests/browser/ha_panel_actual_e2e.cjs with Find musik already
 // open). Drives every new interaction against the fake hass (podview/src/lib/ha/fixtures/music.ts):
 // - The AI's shelf: the moment as its title with the kit's »AI« tag and the add-on's short why; a tap opens the mix,
-//   »Afspil nu« starts it as a context, once.
+//   »Afspil alle« starts it as a context, once.
 // - Stemning/Humør: a theme chip opens a shelf of real playlists, read once; the chip shows the choice at once.
 // - Search: a submitted query is one podvoice.music_search (mixed: a top result, songs, playlists, albums,
 //   artists); a result tap starts the track on the room's speaker; the × clears it and the shelves come back.
@@ -36,12 +36,25 @@ async function findMusicSteps(page, {sleep, assert}) {
   await picks.nth(5).waitFor();
   assert.equal(await find.getByRole('radiogroup', {name: 'Samling'}).count(), 0);
   assert.deepEqual(await picks.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), [
-    'Afspil Fredagsbar · Playliste', 'Afspil Søndagsmorgen i køkkenet · Playliste', 'Afspil Julehygge · Playliste',
+    'Åbn Fredagsbar · Playliste', 'Åbn Søndagsmorgen i køkkenet · Playliste', 'Åbn Julehygge · Playliste',
     'Afspil Bon Iver · Kunstner', 'Afspil Phoebe Bridgers · Kunstner', 'Afspil Agnes Obel · Kunstner',
   ]);
   const top = await shortcuts.boundingBox();
   const heading = await find.locator('#find-moment').boundingBox();
   assert.ok(top.y + top.height < heading.y, 'shortcuts precede the AI mixes');
+  // A shortcut opens the selected playlist. Browsing its songs leaves the room alone.
+  const reads = (await calls('music_collection')).length;
+  await shortcuts.getByRole('button', {name: 'Åbn Fredagsbar · Playliste', exact: true}).tap();
+  const playAll = find.getByRole('button', {name: 'Afspil alle', exact: true});
+  await playAll.waitFor();
+  await find.getByRole('group', {name: 'Sange', exact: true})
+    .getByRole('button', {name: 'Afspil Flume · Bon Iver', exact: true}).waitFor();
+  assert.equal((await calls('play_media')).length, before);
+  assert.deepEqual((await calls('music_collection')).slice(reads).map(c => c.data),
+    [{uri: 'spotify:playlist:' + '1'.padStart(22, 'O'), offset: 0}]);
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await shortcuts.waitFor();
+  await selected('Lyt nu');
   const searchTop = (await find.getByRole('searchbox').boundingBox()).y;
   const again = find.getByRole('group', {name: 'Hør igen', exact: true}).getByRole('button', {name: /^Afspil /});
   await shortcuts.waitFor();
@@ -81,7 +94,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   await sleep(250);
   await moment.getByRole('button', {name: 'Åbn Rainy Jazz'}).tap();
   await selected('Lyt nu');
-  const playMix = find.getByRole('button', {name: 'Afspil nu', exact: true});
+  const playMix = find.getByRole('button', {name: 'Afspil alle', exact: true});
   await playMix.waitFor();
   assert.equal((await calls('play_media')).length, before, 'browsing and opening a mix never start it');
   await playMix.tap();
@@ -103,7 +116,13 @@ async function findMusicSteps(page, {sleep, assert}) {
   const chip = find.getByRole('radiogroup', {name: 'Stemning'}).getByRole('radio', {name: 'Rolig aften', exact: true});
   // The moods stand at the bottom of the long page (Hylder): the finger reaches them after the scroll settles, so the
   // 100 ms measures the chip's answer, not the scroll.
-  await chip.scrollIntoViewIfNeeded();
+  // The return scroll from Humør used to put the first Stemning chip beneath the sticky search field.
+  await chip.evaluate(node => node.scrollIntoView({block: 'start', inline: 'nearest'}));
+  await sleep(300);
+  assert(await chip.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), 'the sticky search field must leave a scrolled-to chip tappable');
   await sleep(300);
   await chip.tap();
   await frame.waitForFunction(() => [...document.querySelectorAll('[role=radio]')].some(node =>
@@ -156,16 +175,28 @@ async function findMusicSteps(page, {sleep, assert}) {
   await page.waitForFunction(() =>
     Object.values(window.fakeHass.hass.states).some(state => state.attributes.media_title === 'Flume'));
   // Pending → failed: PodConnect refuses the start (Green: »r7: start failed«); Flume plays on, and both the player
-  // and the results say so; nothing spins.
+  // and the playlist detail say so; nothing spins.
   await page.evaluate(() => { window.fakeSpeakers.failStart.add('media_player.kokkenalrum'); });
-  await results.getByRole('group', {name: 'Playlister'}).getByRole('button').first().tap();
+  const beforeRefusal = (await calls('play_media')).length;
+  await results.getByRole('group', {name: 'Playlister'})
+    .getByRole('button', {name: 'Åbn Rainy Jazz · Playliste', exact: true}).tap();
+  await playAll.waitFor();
+  assert.equal((await calls('play_media')).length, beforeRefusal, 'opening a search result leaves Flume playing');
+  await playAll.tap();
   await aside.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 2000});
   await find.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 1000});
   assert.match(await aside.getByRole('article').first().getAttribute('aria-label'), /: Spiller$/,
     'the previous state comes back after a failed start');
   assert.equal(await frame.evaluate(() => document.querySelectorAll('[aria-busy="true"]').length), 0,
     'nothing spins after a failed start');
+  assert.deepEqual((await calls('play_media')).slice(beforeRefusal), [{
+    entityId: 'media_player.kokkenalrum',
+    data: {media_content_id: 'spotify:playlist:' + '1'.padStart(22, 'P'), media_content_type: 'playlist'},
+  }]);
   await page.evaluate(() => { window.fakeSpeakers.failStart.clear(); });
+  await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
+  await results.waitFor();
+  assert.equal(await field.inputValue(), 'flume');
   const searches = (await calls('music_search')).filter(c => c.data.query !== undefined);
   assert.deepEqual(searches.map(c => c.data), [{query: 'flume', kind: 'all'}]);
   // The × clears the search; the shelves come back.

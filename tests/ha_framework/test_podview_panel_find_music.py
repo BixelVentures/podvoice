@@ -374,6 +374,162 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.addon_requests), asked)
         self.assertEqual((await owner.search({"query": "aldrig set"}))["items"], [])
 
+    def register_collection(self, tracks, *, total, next_offset=None, override=None):
+        async def get_collection_tracks(call):
+            self.calls.append(("get_collection_tracks", dict(call.data)))
+            if self.limited:
+                raise HomeAssistantError("Spotify rate limited collection")
+            return {
+                "ok": True,
+                "schema": "podconnect.collection_tracks.v1",
+                "source": "spotify_web_api",
+                "owner_epoch": "epoch",
+                **call.data,
+                "tracks": tracks,
+                "total": total,
+                "next_offset": next_offset,
+                **(override or {}),
+            }
+
+        self.hass.services.async_register(
+            "podconnect",
+            "get_collection_tracks",
+            get_collection_tracks,
+            supports_response=SupportsResponse.ONLY,
+        )
+
+    async def test_collection_opens_without_playback_and_preserves_repeat_tracks_and_source_offsets(
+        self,
+    ):
+        track = {
+            "uri": TRACK,
+            "name": "Holocene",
+            "artist": "Bon Iver",
+            "artwork": COVER,
+            "extra": "private",
+        }
+        other = {"uri": "spotify:track:" + "B" * 22, "name": "Perth", "artist": "Bon Iver"}
+        tracks = [track, {**other, "artwork": {"url": "https://example.org/private"}}, track]
+        self.register_collection(tracks, total=23, next_offset=20)
+        self.assertIn("music_collection", self.hass.data["podvoice_panel_services"])
+        with self.assertRaises(Unauthorized):
+            await self.call("music_collection", {"uri": playlist(1)}, Context())
+        self.assertEqual(self.calls, [])
+        data = {"uri": playlist(1)}
+        first = await self.call("music_collection", data)
+        item = {
+            "kind": "track",
+            "uri": TRACK,
+            "name": "Holocene",
+            "byline": "Bon Iver",
+            "artwork": COVER["url"],
+        }
+        self.assertEqual(
+            first,
+            {
+                "ok": True,
+                "uri": playlist(1),
+                "offset": 0,
+                "items": [
+                    item,
+                    {**item, "uri": other["uri"], "name": "Perth", "artwork": None},
+                    item,
+                ],
+                "total": 23,
+                "next_offset": 20,
+            },
+        )
+        self.assertEqual(await self.call("music_collection", {**data, "offset": 0}), first)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "get_collection_tracks",
+                    {"config_entry_id": ACCOUNT, "uri": playlist(1), "offset": 0, "limit": 20},
+                )
+            ],
+        )
+
+    async def test_collection_filtered_page_can_be_empty_and_next_album_page_can_end(self):
+        changes = {}
+        self.register_collection([], total=21, next_offset=20, override=changes)
+        uri = "spotify:album:" + "A" * 22
+        result = await self.call("music_collection", {"uri": uri})
+        self.assertEqual((result["items"], result["next_offset"]), ([], 20))
+        changes.update(
+            next_offset=None, tracks=[{"uri": TRACK, "name": "Holocene", "artist": "Bon Iver"}]
+        )
+        last = await self.call("music_collection", {"uri": uri, "offset": 20})
+        self.assertEqual(
+            (last["offset"], last["items"][0]["uri"], last["next_offset"]), (20, TRACK, None)
+        )
+        self.assertEqual([data["offset"] for _, data in self.calls], [0, 20])
+
+    async def test_collection_rejects_bad_requests_before_reading(self):
+        for data in (
+            {},
+            {"uri": TRACK},
+            {"uri": "spotify:artist:" + "x" * 22},
+            {"uri": playlist(1) + "\n"},
+            {"uri": playlist(1), "config_entry_id": ACCOUNT},
+            {"uri": playlist(1), "limit": 5},
+            *({"uri": playlist(1), "offset": offset} for offset in (-1, 10000, False, "1", 1.5)),
+        ):
+            with self.subTest(data=data), self.assertRaises(vol.Invalid):
+                await self.call("music_collection", data)
+        self.assertEqual(self.calls, [])
+
+    async def test_collection_rejects_wrong_owner_unreadable_tracks_and_broken_page_cursors(self):
+        changes = {}
+        track = {"uri": TRACK, "name": "Holocene", "artist": "Bon Iver"}
+        self.register_collection([track], total=23, next_offset=20, override=changes)
+        for override in (
+            {"config_entry_id": "other"},
+            {"schema": "wrong"},
+            {"source": "other"},
+            {"uri": playlist(2)},
+            {"offset": False},
+            {"offset": 1},
+            {"limit": 50},
+            {"tracks": [{**track, "uri": playlist(1)}]},
+            {"tracks": [track] * 21},
+            {"total": 10001},
+            {"total": 20},
+            {"next_offset": None},
+            {"next_offset": 0},
+            {"next_offset": True},
+            {"next_offset": 21},
+        ):
+            changes.clear()
+            changes.update(override)
+            with self.subTest(override=override):
+                self.assertEqual(
+                    (await self.call("music_collection", {"uri": playlist(1)}))["error"],
+                    "unreadable",
+                )
+
+    async def test_collection_cache_is_account_scoped_and_respects_the_shared_rate_limit(self):
+        data = {"uri": playlist(1)}
+        self.assertEqual(
+            (await self.call("music_collection", data))["error"], "podconnect_unavailable"
+        )
+        self.register_collection([], total=0)
+        clock = [0.0]
+        owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+        with patch.object(find_music, "podconnect_account", return_value=None):
+            self.assertEqual(
+                (await owner.collection(playlist(1), 0))["error"], "account_unavailable"
+            )
+        fresh = await owner.collection(playlist(1), 0)
+        self.assertTrue(fresh["ok"])
+        self.limited = True
+        clock[0] += 3600
+        self.assertEqual(await owner.collection(playlist(1), 0), {**fresh, "stale": "rate_limited"})
+        with patch.object(find_music, "podconnect_account", return_value="other"):
+            self.assertEqual((await owner.collection(playlist(1), 0))["error"], "rate_limited")
+        self.assertEqual((await owner.search({"query": "Perth"}))["error"], "rate_limited")
+        self.assertEqual(len(self.calls), 2)
+
     def register_playlists(self, playlists):
         async def get_user_playlists(call):
             self.calls.append(("get_user_playlists", dict(call.data)))

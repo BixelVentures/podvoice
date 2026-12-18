@@ -8,6 +8,7 @@
 // Ro opens, the read carries `opened`, and the integration polls iCloud by day if its last poll is 5 minutes old.
 // »Hent nu« (Skærm og enhed) is `podvoice.photos_refresh`: the integration reads the album at once and answers the
 // same way.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useRef} from 'react';
@@ -60,7 +61,7 @@ export function signedUntil(url: string): number | null {
   }
 }
 
-function signatureHolds(url: string, time: number): boolean {
+export function signatureHolds(url: string, time: number): boolean {
   const until = signedUntil(url);
   return until === null || until - time > SIGNATURE_MARGIN_MS;
 }
@@ -71,7 +72,7 @@ async function read(service: 'photos' | 'photos_refresh', source: HaTransport,
   data: Record<string, unknown> = {}): Promise<PhotoAlbum> {
   const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, albumSchema,
     source);
-  if (!result.ok) throw new Error(result.reason || result.outcome);
+  if (!result.ok) throw queryFailure(result);
   return result.value;
 }
 
@@ -149,16 +150,20 @@ const signed = new Map<string, {src: string; at: number}>();
 
 export function useAlbumPhotos(album: PhotoAlbum | undefined, now: () => number = Date.now): ShownPhoto[] | null {
   return useMemo(() => {
-    if (!album?.configured || album.photos.length === 0) return null;
+    if (!album?.configured || album.photos.length === 0) {
+      signed.clear();
+      return null;
+    }
     const time = now();
     const kept = new Map<string, {src: string; at: number}>();
     const shown = album.photos.flatMap(photo => {
       const key = `${photo.id}:${photo.version}`;
+      // Never warm a third-party URL or let a cached signature override a revoked/stale entry.
+      if (!/^[A-Za-z0-9_-]+$/.test(photo.id) || !photo.url.startsWith('/api/podvoice/photos/' + photo.id + '?') ||
+        !/[?&]authSig=[^&#]+/.test(photo.url) || !signatureHolds(photo.url, time)) return [];
       const old = signed.get(key);
       const entry = old && time - old.at < URL_REUSE_MS && signatureHolds(old.src, time) ? old
-        : signatureHolds(photo.url, time) ? {src: photo.url, at: time} : null;
-      // Only a stale list has no live signature for a photo: it waits for the next read.
-      if (!entry) return [];
+        : {src: photo.url, at: time};
       kept.set(key, entry);
       const added = Date.parse(photo.added ?? photo.created ?? '');
       return [{id: photo.id, src: entry.src, alt: album.album ? `Billede fra ${album.album}` : 'Billede fra albummet',

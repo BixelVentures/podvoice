@@ -21,10 +21,10 @@ andet spor.
 | Kommando undervejs holder Ro | ja | nej | Ikke porteret: en kommando låser aldrig skærmen (AGENTS.md); et ukendt udfald vises på skærmen bagefter |
 | Åben dialog holder Ro | ja | nej; Ro lukker Skærm og enhed, når den kommer | Ikke porteret: et glemt ark må ikke holde skærmen tændt hele natten (Ro er den længere grænse) |
 | Ro-knappen (måne) | Ro med det samme | Ro med det samme | Som før |
-| Ud af Ro | et tryk: Hjem | stryg op (som at låse en iPad op): Ro følger fingeren, Hjem skalerer ind fra 0,96 under den; slip over ¼ af højden eller kast op (> 0,5 pt/ms), ellers fjedrer Ro tilbage | Rettet (ejeren, 28. nov.; efter 2.1.67): et tryk lukkede Ro ved et uheld |
-| Tryk på Ro | Hjem | kun »Stryg op for at åbne« og stregen træder frem i 3 s; kortene åbner deres egen side | Rettet (ejeren, 28. nov.) |
+| Ud af Ro | et tryk: Hjem | tryk på billedet eller stryg op fra midten. Ved stryg følger Ro fingeren, Hjem skalerer ind fra 0,96 under den; slip over ¼ af højden eller kast op (> 0,5 pt/ms), ellers fjedrer Ro tilbage | 18. dec. Et tryk kræver, at fingeren bliver på samme sted uden at bladre eller afbryde et stryg. |
+| Tryk på Ro | – | Tryk på billedet åbner Hjem med overtoning. Om natten viser første tryk dæmpet Foto-Ro. Kortene beholder deres handlinger. Ingen bundstreg. | 18. dec. |
 | Strøg nederst | – | et stryg, der begynder i de nederste 40 pt, er iPad'ens egen hjem-bevægelse og åbner aldrig | Ny |
-| Stryg til siden | – | næste/forrige billede, følger fingeren; den slørede baggrund overtoner; 20 s starter forfra | Ny |
+| Stryg til siden | – | næste/forrige billede, følger fingeren; den slørede baggrund overtoner; billedets minut starter forfra | Ny |
 | Skærmlæser og tastatur | – | en skjult »Åbn«-knap åbner Hjem | Ny |
 | Ro kommer | overtoning | blød overtoning ned over Hjem (ingen hård overgang) | Som før |
 | Musik holder Ro tilbage | nej (Ro viser musikkortet) | nej (Ro viser musikkortet) | Som før |
@@ -58,16 +58,20 @@ andet spor.
 
 ## Lysstyrke og dæmpning
 
-Det, HA Companion-appen på iPad'en faktisk lader os styre, kræver appens kiosktilstand: sensoren
-`sensor.<enhed>_kiosk_brightness` (%) og kommandoen `kiosk_set_brightness` (`level` 0–100) via
-`notify.mobile_app_<enhed>` (Companion-dokumentationen, »iOS kiosk mode«). Uden kiosktilstand kan intet styres.
+Webkiosk på en delt iPad bruger kun skærmens vågenlås, mens PodView vises i fuld skærm.
+Den normale automatiske lås bevares. Efter afvist opstart uden brugeraktivering prøver PodView igen
+ved første rigtige tryk. Et tryk skal samtidig udføre sin normale handling. En afvisning er synlig under uret.
+
+Natskærmen er adskilt fra vågenlåsen. Fysisk dæmpning i webkiosk kræver et aktivt tilvalg på
+den registrerede iPad, en frisk Kiosk Brightness-måling og en Kiosk Mode-sensor, der viser fra.
+Selve appens kiosk forbliver slået fra. Green kontrollerer igen før afsendelse.
 
 | Regel | Gammel UI | PodView nu | Status |
 |---|---|---|---|
-| Lysstyrke-skyder | kun en prøvevisning; »Indstilles på den fysiske skærm« | skærmens rigtige lysstyrke via kiosktilstand; uden kiosktilstand ingen skyder, kun hvordan man får den | Rettet: før en deaktiveret skyder |
+| Lysstyrke-skyder | kun en prøvevisning | Ved natdæmpning med tilgængelig styring af iPad-lysstyrken. | Fysisk kontrol udestår |
 | Automatisk dæmpning | kun en prøvevisning | kl. 21.00 sættes skærmen til 10 %, kl. 07.00 til dagsniveauet; tjek hvert 5. min, sendes aldrig to gange | Som før (2.1.5x) |
 | Dagsniveau | – | det sidst valgte niveau om dagen; et niveau valgt mens skærmen er dæmpet gælder kun natten | Rettet: før blev natteniveauet dagens niveau kl. 07 |
-| Skærmen holdes tændt | Screen Wake Lock i siden | kiosktilstandens »Keep screen on« i appen | Som før (appen ejer det) |
+| Skærmen holdes tændt | Screen Wake Lock i siden | Screen Wake Lock kun i synlig webkiosk, også i Ro. Frigives ved appskift og navigation væk. | Separat fra native kiosk |
 | Appens egen pauseskærm | – | skal være slået fra i kiosktilstand; Ro er pauseskærmen | Opsætning |
 | Daglig genindlæsning kl. 04 | ja (kun `?kiosk=1`) | kun når HA serverer en nyere bundle, og kun når skærmen er i ro | Hul: kan sættes i kiosktilstandens planlagte genindlæsning |
 

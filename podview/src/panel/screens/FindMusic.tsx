@@ -8,7 +8,7 @@ import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
   KIND_LABEL, mixedCount, musicShortcuts, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices,
   useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
-  useTopArtists,
+  isCollection, useCollectionTracks, useTopArtists,
 } from '../../lib/ha/find-music';
 import {useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
@@ -58,7 +58,16 @@ const bylineOf = (item: FindItem, detail?: string) =>
   item.kind === 'track' ? (item.byline ?? detail ?? '')
     : [KIND_LABEL[item.kind], playedWhen(item.played_at)].filter(Boolean).join(' · ');
 const kindOf = (item: FindItem) => item.kind === 'track' ? item.byline ?? '' : KIND_LABEL[item.kind];
-const labelOf = (item: FindItem, line = bylineOf(item)) => `Afspil ${[item.name, line].filter(Boolean).join(' · ')}`;
+function choose(destination: string | null, item: FindItem, source: string) {
+  if (isCollection(item)) {
+    useNav.getState().openFind({kind: 'mix', title: item.name, item});
+  } else {
+    startItem(destination, item, source);
+  }
+}
+
+const labelOf = (item: FindItem, line = bylineOf(item)) =>
+  `${isCollection(item) ? 'Åbn' : 'Afspil'} ${[item.name, line].filter(Boolean).join(' · ')}`;
 
 interface ShelfProps {
   id: string;
@@ -102,8 +111,8 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
               describedBy={described} busy={starting === item.uri} playing={playing(item)}
               action={item.kind === 'track' && !playing(item)
                 ? <QueueAdd item={item} destination={destination} /> : null}
-              disabled={!destination}
-              onPress={() => { startItem(destination, item, source); }} />
+              disabled={!destination && !isCollection(item)}
+              onPress={() => { choose(destination, item, source); }} />
           ))}
           {cards.length ? null : bare ? (
             // Under its chip the row has its final height from the first frame: the kit's skeleton tiles while it is
@@ -120,15 +129,16 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
 }
 
 // Four quick picks or the full collection, from the same reads. Actions are siblings of the play target.
-function TrackGrid({items, destination, title, detail = false}: {items: readonly FindItem[];
-  destination: string | null; title: string; detail?: boolean}) {
+function TrackGrid({items, destination, title, detail = false, cover}: {items: readonly FindItem[];
+  destination: string | null; title: string; detail?: boolean; cover?: string | null}) {
   const starting = useStarting();
   const playing = usePlaying(destination);
   return (
     <div className={detail ? 'flex flex-col gap-pv-s2' : 'grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2'}
       role="group" aria-label={title}>
-      {items.map(item => (
-        <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
+      {items.map((item, index) => (
+        <QuickPick key={`${item.uri}:${String(index)}`} title={item.name}
+          line={starting === item.uri ? 'Starter…' : kindOf(item)} cover={item.artwork ?? cover ?? null} roomy
           label={labelOf(item, kindOf(item))} busy={starting === item.uri} playing={playing(item)}
           disabled={!destination} onPress={() => { startItem(destination, item, 'quick'); }}
           action={<QueueAdd item={item} destination={destination} />} />
@@ -161,8 +171,9 @@ function Shortcuts({items, destination}: {items: FindItem[]; destination: string
         {items.map(item => (
           <QuickPick key={item.uri} title={item.name} line={kindOf(item)} cover={item.artwork} roomy
             properName={item.kind === 'artist'} label={labelOf(item, kindOf(item))}
-            busy={starting === item.uri} playing={playing(item)} disabled={!destination}
-            onPress={() => { startItem(destination, item, 'shortcuts'); }} />
+            busy={starting === item.uri} playing={playing(item)}
+            disabled={!destination && !isCollection(item)}
+            onPress={() => { choose(destination, item, 'shortcuts'); }} />
         ))}
       </section>
       <StartFailed source="shortcuts" />
@@ -225,8 +236,9 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
               <div className="flex items-center gap-pv-s2 rounded-[16px] bg-pv-surface pr-pv-s2 [&>button:first-child]:flex-1">
               <TopResult title={top.name} line={what(top)} cover={top.artwork} round={top.kind === 'artist'}
                 label={labelOf(top, top.kind === 'track' ? top.byline ?? '' : KIND_LABEL[top.kind])}
-                busy={starting === top.uri} playing={playing(top)} disabled={!destination}
-                onPress={() => { startItem(destination, top, 'search'); }} />
+                busy={starting === top.uri} playing={playing(top)}
+                disabled={!destination && !isCollection(top)}
+                onPress={() => { choose(destination, top, 'search'); }} />
               <QueueAdd item={top} destination={destination} />
               </div>
             </section>
@@ -443,19 +455,47 @@ function MomentShelf({shelf, title, destination}: {shelf: AiShelf; title: string
 
 function MixDetail({item, destination}: {item: FindItem; destination: string | null}) {
   const starting = useStarting();
+  const read = useCollectionTracks(item.uri);
+  const pages = read.data?.pages;
+  const tracks = pages?.flatMap(page => page.items) ?? [];
+  const limited = read.error instanceof FindFailure && read.error.code === 'rate_limited';
+  const empty = pages?.[0]?.total === 0;
+  const message = limited ? ERROR_TEXT.rate_limited
+    : read.isFetchNextPageError ? 'Resten af sangene kunne ikke hentes.'
+      : read.isError ? 'Sangene kan ikke vises lige nu.'
+        : empty ? 'Her er ingen sange endnu.'
+          : pages && !tracks.length && !read.hasNextPage ? 'Ingen tilgængelige sange.'
+            : pages?.some(page => page.stale) ? FIND_WAITING_TEXT : '';
   return (
-    <>
+    <section aria-label={item.name} className="flex min-w-0 flex-col gap-pv-s4">
       <div className="flex items-center gap-pv-s3">
         <ShelfCover src={item.artwork} title={item.name} />
         <div className="flex min-w-0 flex-col items-start gap-pv-s2">
-          <p className={STATUS}>{[kindOf(item), item.byline].filter(Boolean).join(' · ')}</p>
-          <Button variant="primaer" size={44} isDisabled={!destination} onPress={() => {
-            startItem(destination, item, 'mix');
-          }}>{starting === item.uri ? 'Starter…' : 'Afspil nu'}</Button>
+          <ShelfHeading id="find-release" title={item.name}
+            why={[kindOf(item), item.byline].filter(Boolean).join(' · ')} className="max-w-full break-words" />
+          <Button variant="primaer" size={44} icon="play" isDisabled={!destination || empty}
+            onPress={() => { startItem(destination, item, 'mix'); }}>
+            {starting === item.uri ? 'Starter…' : 'Afspil alle'}
+          </Button>
         </div>
       </div>
       <StartFailed source="mix" />
-    </>
+      {read.isPending ? <p role="status" className={STATUS}>Henter sange…</p> : null}
+      {tracks.length ? (
+        <div className="flex flex-col gap-pv-s2">
+          <TrackGrid items={tracks} title="Sange" destination={destination} detail
+            cover={item.kind === 'album' ? item.artwork : null} />
+          <StartFailed source="quick" />
+        </div>
+      ) : null}
+      {message ? <p role="status" className={STATUS}>{message}</p> : null}
+      {!limited && (read.hasNextPage || read.isError) ? (
+        <Button variant="sekundaer" size={44} className="self-center" isDisabled={read.isFetching}
+          onPress={() => { void (read.hasNextPage ? read.fetchNextPage() : read.refetch()); }}>
+          {read.isFetching ? 'Henter sange…' : read.isError ? 'Prøv igen' : 'Vis flere'}
+        </Button>
+      ) : null}
+    </section>
   );
 }
 
@@ -511,8 +551,25 @@ export function FindMusicScreen() {
   useSpeakerFault(!!destination, roomsKnown);
   const overview = !page || (page.kind === 'search' && !query);
   const root = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  // Keep the search and queue bar out of the area the browser targets for focus and scrollIntoView.
+  // Its height includes any notice. Scroll padding leaves the visible layout and saved positions alone.
+  useLayoutEffect(() => {
+    const bar = toolbar.current;
+    const port = bar?.closest<HTMLElement>('[data-screen="find"]');
+    if (!bar || !port) return;
+    const previous = port.style.scrollPaddingTop;
+    const measure = () => { port.style.scrollPaddingTop = String(bar.offsetHeight) + 'px'; };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(bar, {box: 'border-box'});
+    return () => {
+      observer?.disconnect();
+      port.style.scrollPaddingTop = previous;
+    };
+  }, []);
   const scroll = useRef(new Map<string, number>());
-  const location = overview ? 'home' : page.kind;
+  const location = overview ? 'home' : page.kind === 'mix' ? page.item.uri : page.kind;
   // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
   useLayoutEffect(() => {
     const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
@@ -530,7 +587,7 @@ export function FindMusicScreen() {
     <section ref={root} id="find-view" className="flex min-w-0 flex-1 flex-col pb-6" aria-labelledby="find-title">
       <ScreenHeading id="find-title" title={page?.title ?? 'Find musik'}
         line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
-      <div className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
+      <div ref={toolbar} className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
         <div className="flex items-center gap-pv-s2 pb-pv-s3">
           <SearchField />
           <ViewSelector screen="music" value={queue ? 'Kø' : 'Lyt nu'}
@@ -590,17 +647,11 @@ function Listen({destination}: {destination: string | null}) {
   const empty = 'Her vises musik, når I har lyttet på Spotify.';
   return (
     <>
-      {!queue && (waiting || limited) ? (
+      {!queue && page?.kind !== 'mix' && (waiting || limited) ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
       {pages.some(entry => entry.kind === 'search') && query ? <Search query={query} destination={destination} /> : null}
-      {page?.kind === 'mix' ? (
-        <div className="flex flex-col gap-10">
-          <MixDetail item={page.item} destination={destination} />
-          {moment && moment.items.length > 1 ? <ShelfView id="more-mixes" title="Andre mix"
-            items={moment.items.filter(item => item.uri !== page.item.uri)} destination={destination} /> : null}
-        </div>
-      ) : null}
+      {page?.kind === 'mix' ? <MixDetail key={page.item.uri} item={page.item} destination={destination} /> : null}
       {page?.kind === 'collection' ? (
         <>
           <TrackGrid items={items} title={collection} destination={destination} detail />

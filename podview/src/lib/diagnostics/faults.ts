@@ -1,13 +1,35 @@
 // Count outcomes at their owner, before the page's text log coalesces repeated messages. An immutable, random
 // batch id lets HA acknowledge a second delivery without counting it twice. Only counters can ever be retried.
 import {z} from 'zod';
+import {traceSchema} from './cause';
+import type {FaultTrace} from './cause';
 import type {HaTransport} from '../ha/transport';
+import type {VehicleAction} from '../ha/vehicle';
+
+// Never derive a metric from a wish key, device, argument or error message. Keep the old
+// 'vehicle' category readable for queued batches and for unrecognised wish shapes.
+const vehicleWrites = {
+  climateOn: 'vehicle_climate_on', climateOff: 'vehicle_climate_off', temperature: 'vehicle_temperature',
+  defrostOn: 'vehicle_defrost_on', defrostOff: 'vehicle_defrost_off',
+  driverSeatHeat: 'vehicle_driver_seat', passengerSeatHeat: 'vehicle_passenger_seat',
+  lock: 'vehicle_lock', unlock: 'vehicle_unlock', rearTrunkToggle: 'vehicle_trunk',
+} as const satisfies Record<VehicleAction, string>;
+
+export function vehicleActivity(value: unknown) {
+  if (!value || typeof value !== 'object' || !('action' in value)) return 'vehicle';
+  const {action} = value;
+  if (typeof action !== 'string' || !Object.hasOwn(vehicleWrites, action)) return 'vehicle';
+  if ('preparing' in value && value.preparing === true) return 'vehicle_prepare';
+  return vehicleWrites[action as VehicleAction];
+}
 
 const screens = new Set([
   'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers', 'tasks',
   'recipes', 'recipe', 'rest', 'queue', 'other',
 ]);
 const actions = new Set([
+  'read', 'wall', 'radio_read', 'speaker_rooms',
+  'vehicle_status', 'vehicle_history', 'vehicle_prepare', ...Object.values(vehicleWrites),
   'start', 'move', 'play', 'skip', 'volume', 'mute', 'seek', 'queue_jump', 'queue_add', 'light', 'timer', 'robot',
   'vehicle', 'task_read', 'task_write', 'command', 'radio', 'search', 'picks', 'library', 'queue_read', 'weather',
   'photos', 'recipes', 'answers', 'talk', 'link', 'tap', 'page', 'navigation', 'ro_open', 'ro_close', 'scroll',
@@ -15,6 +37,8 @@ const actions = new Set([
   'ipad_return', 'ipad_touch', 'ipad_pointer', 'ipad_click', 'ipad_host_pointer',
 ]);
 const codes = new Set([
+  'unknown_service', 'unknown_low_soc', 'unknown_no_response', 'unknown_wake_failed',
+  'unknown_rate_limited', 'unknown_policy',
   'ok', 'unknown', 'unconfirmed', 'rejected', 'not_sent', 'timeout', 'unreadable', 'offline', 'unavailable',
   'conflict', 'login', 'rate_limited', 'policy', 'error', 'unhandledrejection', 'boundary', 'remount', 'load',
   'slow', 'stall', 'recovered', 'blocked',
@@ -27,14 +51,18 @@ const seconds = () => Math.floor(Date.now() / 1000);
 const fresh = (at: number) => at <= seconds() && at > seconds() - 86_400;
 const digest = /^[a-f0-9]{12}$/;
 const known = (set: Set<string>) => z.string().refine(value => set.has(value));
+const row = z.strictObject({
+  screen: known(screens), action: known(actions), code: known(codes),
+  count: z.int().min(1).max(10_000), max_ms: z.int().min(0).max(3_600_000),
+});
 const schema = z.strictObject({
   batch: z.string().regex(/^[a-f0-9]{32}$/),
   bundle: z.string().regex(digest),
   at: z.int().refine(fresh),
-  rows: z.array(z.strictObject({
-    screen: known(screens), action: known(actions), code: known(codes),
-    count: z.int().min(1).max(10_000), max_ms: z.int().min(0).max(3_600_000),
-  })).min(1).max(32),
+  rows: z.array(row.extend(traceSchema.partial().shape).refine(r =>
+    (r.stage === undefined && r.cause === undefined) ||
+    (!!r.stage && !!r.cause && r.code !== 'ok' && r.code !== 'recovered'),
+  )).min(1).max(32),
 });
 type Batch = z.infer<typeof schema>;
 
@@ -44,11 +72,20 @@ interface Options {
   context: () => {screen: string; bundle: string};
 }
 
-let collect: ((action: string, code: string, elapsedMs: number, screen?: string) => void) | undefined;
+type Collector = (action: string, code: string, elapsedMs: number, screen?: string, trace?: FaultTrace) => void;
+let collect: Collector | undefined;
 
-export function recordFault(action: string, code: string, elapsedMs = 0, screen?: string): void {
+export function recordFault(
+  action: string, code: string, elapsedMs = 0, screen?: string, trace?: FaultTrace,
+): void {
   try {
-    if (actions.has(action) && codes.has(code)) collect?.(action, code, elapsedMs, screen);
+    if (!collect || !actions.has(action) || !codes.has(code)) return;
+    if (trace === undefined) {
+      collect(action, code, elapsedMs, screen);
+      return;
+    }
+    const parsed = traceSchema.safeParse(trace);
+    if (parsed.success && code !== 'ok' && code !== 'recovered') collect(action, code, elapsedMs, screen, parsed.data);
   } catch { /* Reporting must never affect the action. */ }
 }
 
@@ -153,14 +190,15 @@ export function installFaults({source, win, context}: Options) {
     } catch { finish(null); }
   }
 
-  const record = (action: string, code: string, elapsedMs: number, override?: string) => {
+  const record: Collector = (action, code, elapsedMs, override, trace) => {
     const {screen: active, bundle} = context();
     if (!digest.test(bundle)) return;
     const requested = override ?? active;
     const screen = screens.has(requested) ? requested : 'other';
     const ms = Number.isFinite(elapsedMs) ? Math.max(0, Math.min(3_600_000, Math.round(elapsedMs))) : 0;
     if (open && (open.bundle !== bundle || seconds() - open.at >= 60)) seal();
-    const row = open?.rows.find(r => r.screen === screen && r.action === action && r.code === code);
+    const row = open?.rows.find(r => r.screen === screen && r.action === action && r.code === code &&
+      r.stage === trace?.stage && r.cause === trace?.cause);
     if (row && row.count < 10_000) {
       row.count++;
       row.max_ms = Math.max(row.max_ms, ms);
@@ -171,7 +209,7 @@ export function installFaults({source, win, context}: Options) {
       bundle, at: seconds(), rows: [],
       batch: Array.from(win.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''),
     };
-    open.rows.push({screen, action, code, count: 1, max_ms: ms});
+    open.rows.push({screen, action, code, count: 1, max_ms: ms, ...trace});
     schedule(interval);
   };
   collect = record;

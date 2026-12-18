@@ -1,12 +1,11 @@
 // Ro (Foto-Ro, the design canvas's A-FotoRo, FotoRo-Aktiv and Foto-Nat) on the panel: after three minutes without a
 // touch, key or scroll the panel rests in Ro: the photo carousel (the shared iCloud album) with the 168-px clock and
-// the date over it, the weather at the top right, »Stryg op for at åbne« over its bar, and the glass cards: what is
+// the date over it, the weather at the top right, »Tryk for at åbne«, and the glass cards: what is
 // going on at the left, at most three, one card each (Activities: the timers, the robot at work, paused or busy at its
 // base, the car charging; the arrow opens its page) and the music always on the right
 // (rest-music.tsx: a pause/play or stop key for music and radio only).
-// Leaving is a swipe up, as an iPad unlocks (owner, 28 Nov): Ro follows the finger and Hjem scales in under it; a
-// sideways swipe pages the photos; a tap only brings the hint forward for 3 s (a tap never leaves: it left by
-// accident). It does not rest while a timer has finished (the alarm is up), while a text field has focus or while the
+// Tap the photo to open Hjem. A sideways swipe pages the photos. An upward swipe still lifts Ro with the finger
+// and scales Hjem in under it. Ro waits while the timer alarm is up, while a text field has focus or while the
 // page is hidden; on an open recipe it waits 30 minutes. An open Svar never holds it back (svar-present.ts: a voice
 // answer opens Svar by itself, also over Ro, and goes back 30 s after the conversation; stir() starts the wait again
 // then). The rules
@@ -25,13 +24,13 @@ import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
 import {getWebKioskSnapshot, subscribeWebKiosk} from './web-kiosk';
-import {photosOpened, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
+import {photosOpened, signatureHolds, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {formatDate} from '../lib/format/date-format';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
 import {TRANSITION} from '../lib/motion/tokens';
-import {GlassCard, NightFace, PhotoCarousel, photoReady, rememberPhoto, RestClock, Ripples, RestWeather, seenTone,
+import {GlassCard, mergeAlbum, NightFace, PhotoCarousel, photoReady, RestClock, RestHint, Ripples, RestWeather,
   useRipples} from '../ui/Rest';
-import type {CarouselPager, CarouselRound, RestPhoto} from '../ui/Rest';
+import type {CarouselPager, CarouselRound, PreparedPhoto, RestPhoto} from '../ui/Rest';
 import {axisOf, liftOf, liftOffset, opens as liftOpens, startsSwipe, Velocity} from '../ui/rest-gesture';
 import type {Axis} from '../ui/rest-gesture';
 import {TAP_SLOP} from '../ui/tap';
@@ -72,64 +71,100 @@ function useRestPhotos(readOnMount = true): readonly RestPhoto[] {
 }
 const NO_PHOTOS: readonly RestPhoto[] = [];
 
-// Ro resumes where it was: the carousel's round (its order and the photo on screen) is kept here while Ro is away
-// (not over a reload), so Ro opens again on the photo it showed, with that photo's 20 s from zero, and goes on in
-// the same order. The photo it opens on is decoded (new Image() + decode()) when Ro is about to open (enter, and
-// PREWARM_MS before the idle wait ends), never while Hjem is in use: a decoded photo is the wall iPad's largest piece
-// of memory.
-const opening = {photos: OWN_PHOTO as readonly RestPhoto[], round: null as CarouselRound | null,
-  decoded: new Set<string>()};
+// Keep the round across openings, but only one full-size image while Hjem is in use. Slide takes the actual
+// element (and its in-flight decode, if any). No warm-up write to storage, no second request or decode on tap.
+const opening = {photos: NO_PHOTOS, round: null as CarouselRound | null};
+let prepared: (PreparedPhoto & {src: string; key: string; timeout: number}) | null = null;
 const photoKey = (photo: RestPhoto) => photo.id ?? photo.src;
 export function openingPhoto(photos: readonly RestPhoto[] = opening.photos,
   round: CarouselRound | null = opening.round): RestPhoto | null {
-  const current = round?.order[round.at];
-  const kept = current ? photos.find(photo => photoKey(photo) === photoKey(current)) : undefined;
-  return kept ?? [...photos].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0] ?? null;
+  // Same choice as PhotoCarousel, including when a removed photo is replaced by the next in the kept round.
+  if (!round?.order.length) {
+    return photos.reduce<RestPhoto | null>((newest, item) =>
+      !newest || (item.at ?? 0) > (newest.at ?? 0) ? item : newest, null);
+  }
+  const next = mergeAlbum(round.order, round.at, photos, () => 0);
+  return next.order[next.at] ?? null;
+}
+function releasePhoto() {
+  if (!prepared) return;
+  window.clearTimeout(prepared.timeout);
+  prepared.image.removeAttribute('src');
+  prepared = null;
+}
+function takeOpening(key: string, src: string) {
+  if (prepared?.key !== key || prepared.src !== src || !signatureHolds(src, Date.now())) return;
+  const taken = prepared;
+  window.clearTimeout(taken.timeout);
+  prepared = null;
+  return taken;
 }
 /** The kept round (tests). */
 export const restRound = () => opening.round;
-/** Forget the kept round (tests). */
 export function resetRestRound() {
+  releasePhoto();
+  opening.photos = NO_PHOTOS;
   opening.round = null;
 }
-// Decoded, the photo's tone and blurred copy are remembered (ui/Rest.tsx `seen`): they stand in from Ro's first frame
-// while the carousel's own <img> decodes it, never the ink.
-export function decodePhoto(src: string, key?: string): Promise<void> {
-  if (opening.decoded.has(src) || typeof Image === 'undefined') return Promise.resolve();
+export function decodePhoto(src: string, key = src): Promise<void> {
+  if (typeof Image === 'undefined' || !signatureHolds(src, Date.now())) return Promise.resolve();
+  if (prepared?.src === src && prepared.key === key) return prepared.ready.catch(() => undefined);
+  releasePhoto();
   const image = new Image();
   image.decoding = 'async';
   image.src = src;
-  // decode(), or the image's own load when WebKit rejects decode() for a photo that still loads (ui/Rest.tsx).
-  const done = typeof image.decode === 'function' ? photoReady(image) : new Promise<void>((resolve, reject) => {
-    image.onload = () => { resolve(); };
-    image.onerror = () => { reject(new Error('photo')); };
+  // A stalled detached request must not block a fresh attempt at idle. Once mounted, the slide owns it.
+  const timeout = window.setTimeout(releasePhoto, 15_000);
+  const slot = {image, key, src, timeout, decoded: false, ready: photoReady(image)};
+  prepared = slot;
+  return slot.ready.then(() => {
+    window.clearTimeout(slot.timeout);
+    slot.decoded = true;
+  }, () => {
+    if (prepared === slot) releasePhoto();
   });
-  return done.then(() => {
-    opening.decoded.add(src);
-    if (key) rememberPhoto(key, image);
-  }, () => undefined);
-}
-function decodeOpening() {
-  const photo = openingPhoto();
-  return photo ? decodePhoto(photo.src, photoKey(photo)) : Promise.resolve();
 }
 
-// The album is read in the page's warm-up (and kept: Ro reads it again while it is open); Ro's first photo is decoded
-// when Ro opens. A first photo Ro has never shown is decoded once here, only so its tone and small blurred copy are
-// remembered: Ro then opens on that copy at once, also by the moon key on a slow net, and never on the ink (owner
-// 2 Dec). The full photo itself is not kept while Hjem is in use.
+function dayOpening() {
+  const {autoDim, nightFrom, nightUntil} = useScreenSettings.getState();
+  if (document.visibilityState === 'hidden') return null;
+  if (autoDim && restClock(new Date(), nightFrom, nightUntil).night) return null;
+  const photo = openingPhoto();
+  return photo && signatureHolds(photo.src, Date.now()) ? photo : null;
+}
+function decodeOpening(photo = dayOpening()) {
+  if (!photo) {
+    releasePhoto();
+    return Promise.resolve();
+  }
+  return decodePhoto(photo.src, photoKey(photo));
+}
+
 export function PhotosPrefetch() {
   const photos = useRestPhotos();
+  const resting = useRest(state => state.active || state.mounted);
+  const autoDim = useScreenSettings(state => state.autoDim);
+  const nightFrom = useScreenSettings(state => state.nightFrom);
+  const nightUntil = useScreenSettings(state => state.nightUntil);
   useAlbumPush();
   useEffect(() => {
     opening.photos = photos;
-    const first = openingPhoto(photos);
-    if (first && seenTone(photoKey(first)) === undefined) {
-      void decodePhoto(first.src, photoKey(first)).then(() => {
-        if (!useRest.getState().active) opening.decoded.delete(first.src);
-      });
-    }
-  }, [photos]);
+    if (photos === OWN_PHOTO || photos === NO_PHOTOS) opening.round = null;
+    const prepare = () => {
+      if (resting) releasePhoto();
+      else void decodeOpening();
+    };
+    prepare();
+    document.addEventListener('visibilitychange', prepare);
+    window.addEventListener('pagehide', releasePhoto);
+    window.addEventListener('pageshow', prepare);
+    return () => {
+      document.removeEventListener('visibilitychange', prepare);
+      window.removeEventListener('pagehide', releasePhoto);
+      window.removeEventListener('pageshow', prepare);
+    };
+  }, [photos, resting, autoDim, nightFrom, nightUntil]);
+  useEffect(() => resetRestRound, []);
   return null;
 }
 
@@ -203,12 +238,12 @@ export const useRest = create<RestState>(set => ({
       done = true;
       set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'nav'}});
     };
-    const photo = openingPhoto();
-    if (!photo || opening.decoded.has(photo.src)) {
+    const photo = dayOpening();
+    if (!photo || (prepared?.decoded && prepared.src === photo.src && prepared.key === photoKey(photo))) {
       open();
       return;
     }
-    void decodeOpening().then(open);
+    void decodeOpening(photo).then(open);
     setTimeout(open, OPEN_WAIT_MS);
   },
   settle: () => {
@@ -221,13 +256,13 @@ export const useRest = create<RestState>(set => ({
       settling = 0;
       set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'calm', until}});
     };
-    const photo = openingPhoto();
-    if (!photo || opening.decoded.has(photo.src)) {
+    const photo = dayOpening();
+    if (!photo || (prepared?.decoded && prepared.src === photo.src && prepared.key === photoKey(photo))) {
       open();
       return;
     }
     settling = ticket;
-    void decodeOpening().then(open);
+    void decodeOpening(photo).then(open);
     setTimeout(open, CALM_WAIT_MS);
   },
   wake: (leave = {by: 'fade'}) => {
@@ -283,8 +318,7 @@ function useMinute(): Date {
   return now;
 }
 
-// Ro's first photo is decoded this long before the idle wait ends (no one has touched Hjem for minutes), so Ro opens
-// on it, never on the ink.
+// One more chance to prepare an unavailable first photo shortly before the idle wait ends.
 export const PREWARM_MS = 5_000;
 
 // Rest after `wait` (IDLE_MS) without activity, unless the page is busy; any activity starts the wait again.
@@ -386,8 +420,6 @@ function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
   return <>{cards.slice(0, ACTIVITY_CAP)}</>;
 }
 
-// How long a tap keeps the »Stryg op for at åbne« hint forward.
-export const HINT_MS = 3_000;
 // Hjem under Ro (iOS's lock screen → home): it scales in from .96 as Ro is lifted away.
 export const HJEM_UNDER = 0.96;
 // How far Ro is lifted (0 resting, 1 gone), for Hjem's scale under it (Shell.tsx).
@@ -401,23 +433,8 @@ export const HJEM_LANDS = 0.9;
 export const hjemScale = (lift: number) =>
   (lift > 0 && lift < HJEM_LANDS ? HJEM_UNDER + ((1 - HJEM_UNDER) * lift) / HJEM_LANDS : 1);
 
-// »Stryg op for at åbne« and the bar under it (the iPad's home indicator), just above the iPad's own home gesture's
-// 40 pt so the finger lands where the swipe starts. Quiet at rest; a touch brings both forward for HINT_MS.
-function Hint({on}: {on: boolean}) {
-  return (
-    <motion.span className="pointer-events-none absolute inset-x-0 bottom-11 flex flex-col items-center gap-3"
-      aria-hidden="true" data-hint={on ? 'on' : 'off'} initial={false} animate={{opacity: on ? 1 : 0.55}}
-      transition={on ? TRANSITION.fade : {type: 'tween', duration: 0.6, ease: 'easeOut'}}>
-      <span className="text-[15px] leading-5 font-semibold [text-shadow:0_1px_10px_rgba(0,0,0,.45)]">
-        Stryg op for at åbne
-      </span>
-      <i className="block h-[5px] w-[134px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,.25)]" />
-    </motion.span>
-  );
-}
-
-function Day({onOpen, hint, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
-  onOpen: (screen: ScreenId) => void; hint: boolean;
+function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
+  onOpen: (screen: ScreenId) => void;
   pager: RefObject<CarouselPager | null>; onPhoto?: (() => void) | undefined}) {
   // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
   const photos = useRestPhotos(false);
@@ -434,7 +451,7 @@ function Day({onOpen, hint, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
   return (
     <div className="relative isolate size-full overflow-hidden text-white" data-rest="day"
       onPointerDown={pressed}>
-      <PhotoCarousel photos={photos} resume={resume} pager={pager} onRound={round => {
+      <PhotoCarousel photos={photos} resume={resume} pager={pager} takeOpening={takeOpening} onRound={round => {
         if (round.order.length > 0) opening.round = round;
       }} {...(onPhoto ? {onShown: onPhoto} : {})} />
       {dimPhoto ? <div data-night-photo="" aria-hidden="true"
@@ -449,7 +466,7 @@ function Day({onOpen, hint, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
           <RestWeather temperature={degrees(current.temperature)} condition={current.condition} />
         </span>
       ) : null}
-      <Hint on={hint} />
+      <RestHint />
       <div className="absolute bottom-10 left-10 flex flex-col gap-3">
         <Activities onOpen={onOpen} />
       </div>
@@ -506,12 +523,11 @@ interface Touch {
 
 // Ro's touches (owner, 28 Nov; rest-gesture.ts): a swipe up lifts Ro off Hjem with the finger and opens Hjem past a
 // quarter of the height or thrown (else it springs back on SPRING.nav, and a touch catches it mid-way); a horizontal
-// swipe pages the photos; a tap only brings the hint forward (at night it shows Foto-Ro). A touch that starts in the
+// swipe pages the photos; a tap opens Hjem (at night it first shows Foto-Ro). A touch that starts in the
 // bottom 40 pt is the iPad's own home gesture and never a swipe. Reduced motion: Ro never moves; it dims with the
 // finger and cross-fades away.
-function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced: boolean; night: boolean;
-  pager: RefObject<CarouselPager | null>; onOpen: (velocity: number, height: number) => void; onTap: () => void;
-  onTouch: () => void}) {
+function useRestTouch({reduced, night, pager, onOpen, onTap}: {reduced: boolean; night: boolean;
+  pager: RefObject<CarouselPager | null>; onOpen: (velocity: number, height: number) => void; onTap: () => void}) {
   const y = useMotionValue(0);
   const dimmed = useMotionValue(1);
   const touch = useRef<Touch | null>(null);
@@ -571,7 +587,7 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
     }
     if (at.axis === 'x') {
       pager.current?.release(velocity.x, !cancelled);
-    } else if (!axis && !at.moved && !at.card && !cancelled) {
+    } else if (at.swipe && !axis && !at.moved && !at.card && !cancelled && at.base === 0 && dimmed.get() === 1) {
       onTap();
     }
   };
@@ -599,7 +615,6 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
           swipe: startsSwipe(event.clientY - (box.height > 0 ? box.top : 0), box.height || height), axis: null,
           moved: false, card, velocity: new Velocity()};
         touch.current.velocity.add(event.timeStamp, 0, 0);
-        if (!card) onTouch();
       },
       onPointerMoveCapture: (event: ReactPointerEvent<HTMLElement>) => {
         const at = touch.current;
@@ -624,7 +639,6 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
             // A pointer the engine no longer knows: the moves still come while it is over Ro.
           }
           if (axis === 'x') pager.current?.begin();
-          else onTouch();
         }
         at.velocity.add(event.timeStamp, dx, dy);
         if (at.axis === 'x') {
@@ -653,8 +667,8 @@ function useRestTouch({reduced, night, pager, onOpen, onTap, onTouch}: {reduced:
 // Ro over the panel: a full-screen overlay, mounted only while Ro is shown, over Hjem (it goes home under Ro once Ro
 // covers it). In: it fades softly down over Hjem on the navigation spring. Out: lifted away with the finger while
 // Hjem scales in from .96 under it (Shell.tsx), or a cross-fade (a card, »Åbn«, reduced motion). By construction it
-// can never lock the panel: while it is mounted and present every touch reaches it (a tap only brings the hint
-// forward; a half-dragged Ro springs back over Hjem or leaves), and from the moment it starts to leave it takes no
+// can never lock the panel: while it is mounted and present every touch reaches it (a tap opens Hjem,
+// a half-dragged Ro springs back over Hjem or leaves). From the moment it starts to leave it takes no
 // taps at all (pointer-events none, inert), whether or not its move ever finishes.
 interface Background {
   background: RefObject<HTMLDivElement | null>;
@@ -736,19 +750,6 @@ function Rested({background, onWake, onOpen}: Background & {
   useEffect(() => {
     void photosOpened(client);
   }, [client]);
-  // A tap brings the hint forward for HINT_MS.
-  const [hint, setHint] = useState(false);
-  const hintTimer = useRef(0);
-  const touched = () => {
-    window.clearTimeout(hintTimer.current);
-    setHint(true);
-    hintTimer.current = window.setTimeout(() => {
-      setHint(false);
-    }, HINT_MS);
-  };
-  useEffect(() => () => {
-    window.clearTimeout(hintTimer.current);
-  }, []);
   const pager = useRef<CarouselPager | null>(null);
   const {y, dimmed, handlers} = useRestTouch({
     reduced, night: showNight, pager,
@@ -758,10 +759,7 @@ function Rested({background, onWake, onOpen}: Background & {
     },
     onTap: () => {
       if (showNight) useRest.setState({awake: true});
-      else touched();
-    },
-    onTouch: () => {
-      if (!showNight) touched();
+      else onWake();
     },
   });
   useEffect(() => {
@@ -822,7 +820,7 @@ function Rested({background, onWake, onOpen}: Background & {
         // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
         exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
         {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
-          : <Day dimPhoto={night && webKiosk.enabled} onOpen={onOpen} hint={hint} pager={pager}
+          : <Day dimPhoto={night && webKiosk.enabled} onOpen={onOpen} pager={pager}
             onPhoto={calm ? () => { setPhotoDecoded(true); } : undefined} />}
       </motion.div>
       {/* For a screen reader and a keyboard: the swipe's own key. */}
@@ -841,10 +839,6 @@ export function Rest({background}: Background) {
   const ringing = timers.some(timer => timer.status === 'done');
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
-  // Closed: the browser may let the photo's pixels go; the next opening decodes it again (enter waits for that).
-  useEffect(() => {
-    if (!active) opening.decoded.clear();
-  }, [active]);
   return (
     <AnimatePresence>
       {active ? (

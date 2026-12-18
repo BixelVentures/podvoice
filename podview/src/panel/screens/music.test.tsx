@@ -296,7 +296,7 @@ describe('Musik on the HA panel', () => {
       expect(within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button', {name: /Afspil Holocene/}))
         .toHaveLength(1);
       expect(within(find.getByRole('group', {name: 'Fortsæt med at lytte'}))
-        .getAllByRole('button', {name: /Afspil Kind of Blue/})).toHaveLength(1);
+        .getAllByRole('button', {name: /^Åbn Kind of Blue · Album/})).toHaveLength(1);
     });
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
     act(() => {
@@ -401,6 +401,37 @@ describe('Musik on the HA panel', () => {
     expect(called('media_pause')).toHaveLength(0);
     expect(called('media_play')).toHaveLength(0);
     expect(called('music_move')).toHaveLength(0);
+    expect(called('play_media')).toHaveLength(0);
+  });
+
+  it('keeps Chad mounted on quiet Home during resync until a confirmed track takes over', async () => {
+    const room = 'media_player.kokkenalrum';
+    mount(f => {
+      f.patch(room, 'idle', {media_title: undefined, media_artist: undefined, media_content_id: undefined});
+    });
+    const panel = await screen.findByRole('complementary', {name: 'Chad'});
+    const face = mounted('#chad-panel-action canvas');
+    let release!: () => void;
+    fake.handle('podvoice.speaker_rooms', () => new Promise(resolve => {
+      release = () => { resolve({response: {ok: true, speakers: [], errors: []}}); };
+    }));
+    act(() => { transport.resync(); });
+    await waitFor(() => {
+      expect(panel.querySelector('[data-player-state="connecting"]')).not.toBeNull();
+    });
+    expect(panel.getAttribute('aria-label')).toBe('Chad');
+    expect(panel.querySelector('#chad-panel-action canvas')).toBe(face);
+    expect(within(panel).queryByRole('button', {name: 'Pause'})).toBeNull();
+    act(() => { release(); });
+    await waitFor(() => { expect(panel.querySelector('[data-player-state="idle"]')).not.toBeNull(); });
+    expect(panel.querySelector('#chad-panel-action canvas')).toBe(face);
+    act(() => {
+      fake.patch(room, 'playing', {media_title: 'Flowers', media_content_id: 'spotify:track:1',
+        podconnect_source: 'spotify', podconnect_account: 'own'});
+    });
+    await within(panel).findByRole('button', {name: 'Pause'});
+    expect(panel.getAttribute('aria-label')).toBe('Rummets musik');
+    expect(face.isConnected).toBe(false);
     expect(called('play_media')).toHaveLength(0);
   });
 

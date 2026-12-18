@@ -209,7 +209,8 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
     off: 'Sidemenuen er skjult',
     pending: 'Beder om at holde skærmen tændt …',
     held: 'Skærmen holdes tændt',
-    unavailable: isIpadCompanion(navigator) ? 'Vælg Automatisk lås → Aldrig på iPad’en' : 'Kan ikke holde skærmen tændt',
+    activation: 'Tryk i PodView for at holde skærmen tændt',
+    unavailable: 'Skærmen kan låse automatisk',
   };
   const wifi = wifiOf(ssid ?? null);
   const name = device ? [device.model, device.name].filter((part, index, all) => part && all.indexOf(part) === index)
@@ -333,7 +334,8 @@ function NightView({night}: {night: Night}) {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={TITLE}>Dæmp iPad i Ro</span>
               {!night.eligible ? <span className={DETAIL}>
-                Tjek Kiosk Brightness under Sensorer i HA-appen.
+                Tjek Kiosk Brightness og Kiosk Mode under Sensorer i HA-appen.
+                Lad selve kiosktilstanden være slået fra.
               </span> : null}
             </span>
             {night.eligible || night.remembered ? (

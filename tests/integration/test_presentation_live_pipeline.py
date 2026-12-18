@@ -5,6 +5,7 @@ is about to speak) starts the card model in parallel with speech; the search res
 sources. A fake card model stands in for gpt-6-luna.
 """
 
+import asyncio
 import json
 
 from integration.test_thin_live import build, emit, until
@@ -131,4 +132,42 @@ async def test_delegated_explanation_without_tools_gets_its_card_from_the_answer
         assert fake.calls[0][1:] == (text, [])
         assert store.snapshot(session.room, session)["items"][0]["family"] == "steps"
     finally:
+        await session.aclose()
+
+
+async def test_live_output_continues_while_the_separate_card_model_is_stuck_then_fails():
+    session, sdk, _, tools, _ = build()
+    store = tools.podview_receipts = VisualReceiptOwner()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Held(FakeSummarizer):
+        async def summarize(self, question, answer, sources):
+            started.set()
+            await release.wait()
+            raise ValueError("unavailable card")
+
+    store.configure_card_summarizer(Held(None))
+    await session.start()
+    try:
+        await session.wake()
+        await emit(sdk, created(), assistant_item(SPOKEN), terminal())
+        await until(started.is_set)
+        rounds = sdk.response.create.await_count
+        for n, word in enumerate(("Real Madrid", " vandt.")):
+            await emit(
+                sdk,
+                {
+                    "type": "session.output_transcript.delta",
+                    "delta": word,
+                    "start_ms": n * 250,
+                    "end_ms": (n + 1) * 250,
+                },
+            )
+            await until(lambda word=word: (session._live_output_tail or "").endswith(word))
+            release.set()
+            await until(lambda: "pending" not in store.snapshot(session.room, session))
+        assert sdk.response.create.await_count == rounds
+        assert session._active and not store.snapshot(session.room, session)["items"]
+    finally:
+        release.set()
         await session.aclose()

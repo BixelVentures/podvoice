@@ -3,6 +3,7 @@
 // rate-limited websocket command podvoice/panel_report (custom_components/podvoice/panel_ws.py). The page limits
 // itself too: the same message once a minute, at most a few a minute, a short queue while HA is away. A report never
 // throws and never waits; it is best effort, and it carries no entity data or user details.
+import {causeOf, traceSchema} from '../lib/diagnostics/cause';
 import {recordFault} from '../lib/diagnostics/faults';
 import type {HaTransport} from '../lib/ha/transport';
 import {transport as appTransport} from '../lib/ha/transport';
@@ -23,6 +24,9 @@ export interface ReporterOptions {
   perMinute?: number;
   queueMax?: number;
 }
+
+const exceptionKind = (kind: ReportKind) =>
+  kind === 'boundary' || kind === 'unhandledrejection' || kind === 'error' || kind === 'load';
 
 const clip = (value: string, max: number) => value.slice(0, max);
 
@@ -48,7 +52,7 @@ export function createReporter({
     };
     if (report.detail) message.detail = clip(report.detail, 2000);
     if (bundle) message.bundle = clip(bundle, 64);
-    if (room) message.room = clip(room, 128);
+    if (room && !exceptionKind(report.kind)) message.room = clip(room, 128);
     try {
       void Promise.resolve(hass.callWS(message)).catch(() => undefined);
     } catch {
@@ -71,10 +75,16 @@ export function createReporter({
   };
 
   return {
-    report(report: Report) {
-      // Preserve counts before the text logger coalesces repetitions. Scheduled nightly reloads are normal.
-      if (report.kind !== 'frames' && !report.message.startsWith('Page reloaded (upkeep, daily')) {
-        recordFault('render', report.kind);
+    report(input: Report) {
+      // Count before throttling. Also close the old report channel to arbitrary JS text, stacks and URLs,
+      // including callers that construct a report directly. Keep watchdog and frame summaries separate.
+      let report = input;
+      if (exceptionKind(input.kind)) {
+        const cause = traceSchema.shape.cause.safeParse(input.message).data ?? 'other';
+        report = {kind: input.kind, message: cause};
+        recordFault('render', input.kind, 0, undefined, {stage: 'render', cause});
+      } else if (input.kind === 'remount' && !input.message.startsWith('Page reloaded (upkeep, daily')) {
+        recordFault('render', input.kind);
       }
       if (!allowed(report)) return;
       if (deliver(report)) return;
@@ -95,27 +105,16 @@ export function createReporter({
 
 export type Reporter = ReturnType<typeof createReporter>;
 
-function describe(value: unknown): {message: string; detail: string} {
-  if (value instanceof Error) return {message: `${value.name}: ${value.message}`, detail: value.stack ?? ''};
-  if (typeof value === 'string') return {message: value, detail: ''};
-  try {
-    const json = JSON.stringify(value) as string | undefined;
-    return {message: json ?? typeof value, detail: ''};
-  } catch {
-    return {message: String(value), detail: ''};
-  }
-}
-
-export function errorReport(kind: ReportKind, error: unknown, extra = ''): Report {
-  const {message, detail} = describe(error);
-  return {kind, message, detail: [extra, detail].filter(Boolean).join('\n')};
+// Existing boundary callers also supply component stacks. Do not retain them.
+export function errorReport(kind: ReportKind, error: unknown, extra?: string): Report;
+export function errorReport(kind: ReportKind, error: unknown): Report {
+  return {kind, message: causeOf(error)};
 }
 
 // The panel window's uncaught errors and unhandled promise rejections.
 export function installErrorReporting(reporter: Reporter, win: Window = globalThis.window): () => void {
   const onError = (event: ErrorEvent) => {
-    const where = event.filename ? `${event.filename}:${String(event.lineno)}:${String(event.colno)}` : '';
-    reporter.report(errorReport('error', event.error ?? event.message, where));
+    reporter.report(errorReport('error', event.error ?? event.message));
   };
   const onRejection = (event: PromiseRejectionEvent) => {
     reporter.report(errorReport('unhandledrejection', event.reason));

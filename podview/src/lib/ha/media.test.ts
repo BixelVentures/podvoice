@@ -4,7 +4,7 @@ import {CONTRADICT_MS, createCommandStore} from './commands';
 import {FAKE_TRACKS} from './fixtures/music';
 import {createFakeHass} from './ha-fixture';
 import {installLastKnown, lastKnownPlayers, mediaCommands, playKey, wishedPlay} from './media';
-import {musicCommands, queueKeyOf, START_KEY, START_WAIT_MS} from './podconnect';
+import {musicCommands, queueKeyOf, START_KEY, START_WAIT_MS, startMusic, useSpeakers} from './podconnect';
 import {createHaTransport} from './transport';
 
 describe('PodConnect playback confirmation', () => {
@@ -67,6 +67,50 @@ describe('PodConnect playback confirmation', () => {
     fake.patch(room, 'playing', {podconnect_revision: 11});
     expect(wish(START_KEY)).toBeUndefined();
     expect(fake.calls.map(call => call.service)).toEqual(['play_media']);
+  });
+
+  it.each(['sending', 'awaiting'])('keeps the latest pick through a late first song and idle while %s',
+    async phase => {
+      const {fake, commands, wish} = setup();
+      const music = musicCommands(commands);
+      const [, first, second] = FAKE_TRACKS;
+      assert.isDefined(first);
+      assert.isDefined(second);
+      startMusic(room, {...first, artwork: null, kind: 'music'}, 'quick', music);
+      startMusic(room, {...second, artwork: null, kind: 'music'}, 'quick', music);
+      if (phase === 'awaiting') await vi.advanceTimersByTimeAsync(0);
+      fake.patch(room, 'playing', {media_content_id: first.uri, media_title: first.title, podconnect_revision: 11});
+      expect(wish(START_KEY)).toMatchObject({phase, value: second.uri});
+      expect(useSpeakers.getState().pending?.uri).toBe(second.uri);
+      fake.patch(room, 'idle', {media_content_id: undefined, media_title: undefined, podconnect_revision: 12});
+      expect(useSpeakers.getState().pending?.uri).toBe(second.uri);
+      await vi.advanceTimersByTimeAsync(0);
+      fake.patch(room, 'playing', {media_content_id: second.uri, media_title: second.title, podconnect_revision: 12});
+      expect(wish(START_KEY)).toBeUndefined();
+      expect(useSpeakers.getState().pending).toBeNull();
+      expect(fake.calls.map(call => call.data.media_content_id)).toEqual([first.uri, second.uri]);
+    });
+
+  it('a third song playing on the same speaker replaces the pending pick', async () => {
+    const {fake, commands, wish} = setup();
+    const music = musicCommands(commands);
+    music.start(room, 'spotify:track:1');
+    music.start(room, 'spotify:track:2');
+    await vi.advanceTimersByTimeAsync(0);
+    fake.patch(room, 'playing', {media_content_id: 'spotify:track:3', podconnect_revision: 13});
+    expect(wish(START_KEY)).toBeUndefined();
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it('does not mask a subsequent stop while the room is between songs', async () => {
+    const {fake, commands, wish} = setup();
+    musicCommands(commands).start(room, 'spotify:track:1');
+    await vi.advanceTimersByTimeAsync(0);
+    fake.patch(room, 'idle', {podconnect_revision: 11});
+    expect(wish(START_KEY)?.phase).toBe('awaiting');
+    fake.patch(room, 'idle', {podconnect_revision: 12});
+    expect(wish(START_KEY)).toBeUndefined();
+    expect(fake.calls).toHaveLength(1);
   });
 
   it('keeps a queued occurrence of the paused track pending until it plays', async () => {

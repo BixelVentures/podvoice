@@ -1,4 +1,4 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -62,10 +62,10 @@ const svar = () => screen.getByRole('region', {name: 'Svar', hidden: true});
 // »Tidligere svar«'s rows, one per conversation.
 const answerRows = () => [...svar().querySelectorAll<HTMLElement>('[data-answer-row]')];
 const historyKey = () => screen.getByRole('button', {name: /^Se tidligere svar/});
-const historySearch = () => within(svar()).findByRole('searchbox', {name: 'Søg i tidligere svar'});
+const historyList = () => within(svar()).findByRole('region', {name: 'Tidligere svar'});
 const showHistory = async () => {
   await userEvent.click(historyKey());
-  return historySearch();
+  return historyList();
 };
 const back = async () => {
   await userEvent.click(screen.getByRole('button', {name: 'Tilbage'}));
@@ -115,9 +115,8 @@ describe('Svar on the panel', () => {
     ]);
     for (const row of rows) expect(row.querySelector('time')?.textContent).toMatch(/^\d{2}\.\d{2}$/);
     expect(svar().querySelector('[data-answer-card]')).toBeNull();
-    const search = await historySearch();
-    await userEvent.type(search, 'månen');
-    expect(answerRows()).toHaveLength(1);
+    expect(view.queryByRole('searchbox')).toBeNull();
+    fireEvent.scroll(await historyList(), {target: {scrollTop: 180}});
     await openThread(/Hvor langt er der til Månen/);
     expect(answerRows()).toHaveLength(0);
     await waitFor(() => {
@@ -130,8 +129,8 @@ describe('Svar on the panel', () => {
     expect(visibleCard().textContent).toContain('384.400 km');
     expect(visibleCard().querySelector('[data-answer-art]')).toBeNull();
     await back();
-    expect(await historySearch()).toHaveProperty('value', 'månen');
-    expect(answerRows()).toHaveLength(1);
+    expect((await historyList()).scrollTop).toBe(180);
+    expect(answerRows()).toHaveLength(rows.length);
     expect(useWallTalk.getState().phase).toBe('idle');
   });
 
@@ -304,7 +303,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(visibleCard()).toBe(card);
     expect(view.getByRole('button', {name: 'Fuld skærm'})).toBeTruthy();
     await back();
-    await historySearch();
+    await historyList();
     expect(view.queryByRole('article')).toBeNull();
     await openThread(/Skal jeg tage en jakke med/);
     expect(view.getAllByRole('article', {hidden: true})).toHaveLength(3);
@@ -354,12 +353,12 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       expect(document.getElementById('mini-player')).toBeNull();
       expect(player()).toBeNull();
     };
-    await historySearch();
+    await historyList();
     check();
     await openThread(/En rolig morgen/);
     check();
     await back();
-    await historySearch();
+    await historyList();
     await back();
     await waitFor(() => { expect(player()?.getAttribute('aria-hidden')).toBeNull(); });
     addonAnswers.state = 'empty';
@@ -393,11 +392,12 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     await previousTurn();
     expect(visibleCard()).toBe(first);
     expect(context()?.receiptId).toBe('c'.repeat(32));
-    const search = await showHistory();
+    await showHistory();
     expect(context()).toBeUndefined();
-    await userEvent.type(search, 'sekund');
-    expect(answerRows()).toHaveLength(1);
+    expect(answerRows()).toHaveLength(2);
     await openThread(/Hvor langt er der til Månen/);
+    expect(context()?.receiptId).toBe('c'.repeat(32));
+    await nextTurn();
     expect(visibleCard().textContent).toContain('Lyset fra Månen');
   });
 
@@ -450,11 +450,11 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     mount();
     openSvar();
     const view = within(svar());
-    const search = await historySearch();
+    const list = await historyList();
     addonAnswers.pending = true;
     pushAnswers();
     expect(await view.findByText('Svarer…')).toBeTruthy();
-    expect(await historySearch()).toBe(search);
+    expect(await historyList()).toBe(list);
     expect(answerRows()).toHaveLength(2);
     addonAnswers.pending = false;
     addonAnswers.live = true;
@@ -468,7 +468,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
   it('keeps the live receipt in place as it becomes a saved answer, without duplicating its history row', async () => {
     mount();
     openSvar();
-    await historySearch();
+    await historyList();
     addonAnswers.live = true;
     pushAnswers();
     await showNewest();
@@ -505,18 +505,11 @@ describe('Svar on the canvas (A-SvarKort)', () => {
         expect(key().getAttribute('data-svar-state')).toBe(state);
       });
       expect(keyLabel()).toBe(label);
+      if (value === 'offline') {
+        expect(key().querySelector('[data-svar-footnote], [data-svar-dot]')).toBeNull();
+        expect(key().getAttribute('aria-label')).toBe('Se tidligere svar');
+      }
     }
-    // Owner 6 Dec: the room's Voice PE offline is the resting key as ever plus a footnote badge, said to VoiceOver.
-    phase('offline');
-    await waitFor(() => {
-      expect(key().querySelector('[data-svar-footnote="voice-offline"]')).toBeTruthy();
-    });
-    expect(key().querySelector('[data-svar-dot]')).toBeNull();
-    expect(key().getAttribute('aria-label')).toMatch(/^Se tidligere svar · Voice PE (i .+ )?er offline$/);
-    phase('rest');
-    await waitFor(() => {
-      expect(key().querySelector('[data-svar-footnote]')).toBeNull();
-    });
     // Another room's conversation does not light this room's key.
     phase('answering', {kokken: 'rest', stue: 'answering'});
     await waitFor(() => {

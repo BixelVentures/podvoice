@@ -2,6 +2,7 @@
 // hass.connection.subscribeMessage; HA sends a new forecast whenever the integration has one), composed into the
 // observation PodView's weather model already reads (screens/weather/observation.ts), so the screen is the same.
 // Nothing is fetched again on every state update: weather.get_forecasts would be a recorded service call each time.
+import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
@@ -190,7 +191,7 @@ export function useWeatherPlace(enabled = true) {
     queryFn: async () => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'weather_place', data: {}, returnResponse: true}, placeSchema);
-      if (!result.ok) throw new Error(result.reason || result.outcome);
+      if (!result.ok) throw queryFailure(result);
       return result.value.name;
     },
   });

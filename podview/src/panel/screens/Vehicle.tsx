@@ -27,7 +27,8 @@ import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useLink} from '../../lib/ha/transport';
 import {
-  CONFIRM_WINDOW_MS, HISTORY_PAGE, PENDING_TEXT, SETUP_FAILED, UNKNOWN_OUTCOME, useVehicleAlready, useVehicleCommands,
+  CONFIRM_WINDOW_MS, ERROR_TEXTS, HISTORY_PAGE, PENDING_TEXT, SETUP_FAILED, UNKNOWN_OUTCOME, useVehicleAlready,
+  useVehicleCommands,
   useVehicleConfirm, useVehicleHistory, vehicleConfirms, vehicleRole, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {
@@ -468,6 +469,9 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
   if (!wish) return null;
   const id = `${wish.key}:${String(wish.seq)}`;
   if (wish.phase === 'unknown') {
+    if (wish.reason === ERROR_TEXTS.low_power_mode_low_soc && wishedAction(wish).action === 'climateOn') {
+      return {id, level: 'fejl', title: 'Klimastart er ikke bekræftet', text: wish.reason};
+    }
     return {id, level: 'fejl', title: UNKNOWN_OUTCOME, ...(wish.reason && wish.reason !== 'timeout'
       ? {text: wish.reason} : {text: PENDING_TEXT})};
   }

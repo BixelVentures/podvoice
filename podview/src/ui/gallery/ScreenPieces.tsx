@@ -5,7 +5,7 @@
 import {Button} from '../Button';
 import {RadioHero, StationTile} from '../Radio';
 import type {RadioPhase} from '../Radio';
-import {GlassCard, NightFace, RestClock, RestWeather} from '../Rest';
+import {GlassCard, NightFace, RestClock, RestHint, RestWeather} from '../Rest';
 import {QuickPick, SearchBox, Shelf, ShelfTile} from '../Shelf';
 import {WeatherDays, WeatherHero} from '../Weather';
 import type {WeatherAdvice, WeatherHeroProps} from '../Weather';
@@ -89,6 +89,7 @@ export function ScreenPieces() {
         </div>
       </div>
       <div className="relative h-[820px] w-[1180px] overflow-hidden bg-[#3F5A52]" data-gallery="rest-aktiv">
+        <RestHint />
         <span className="absolute top-9 left-12"><RestClock time="14.30" date="mandag 9. november" /></span>
         <span className="absolute top-11 right-12"><RestWeather temperature="8°" condition="Skyet" /></span>
         <span className="absolute bottom-10 left-10">
