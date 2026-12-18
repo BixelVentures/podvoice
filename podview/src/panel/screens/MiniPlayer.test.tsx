@@ -8,6 +8,7 @@ import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers, playKey} from '../../lib/ha/media';
 import {resetSpeakers, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
+import {Topbar} from '../../ui';
 import {currentScreen, resetNav, useNav} from '../nav';
 import {MiniPlayer} from './MiniPlayer';
 import {resetLastStation} from './radio-now';
@@ -40,6 +41,49 @@ describe('Topbar mini player', () => {
     resetLastStation();
     commands.store.setState({wishes: {}});
     lastKnownPlayers.setState({models: {}});
+  });
+
+  it('leaves room for weather when reading an answer and follows active playback without changing the controls', () => {
+    const fake = createFakeHass();
+    fake.patch(speaker, 'idle', {media_title: 'Old title'});
+    transport.setPanel(FAKE_PANEL);
+    transport.setHass(fake.hass);
+    transport.resync();
+    render(<Providers>
+      <Topbar heading="Vejr" onRest={() => undefined} clock="18.34" date="Fre. 18. dec."
+        chad={{phase: 'ready', inPanel: false, onPress: () => undefined}}
+        svar={{current: false, onPress: () => undefined}}
+        timer={{count: '3:42', name: 'Pasta', left: 0.5, onPress: () => undefined}}
+        weather={{temperature: '7°', condition: 'Let skyet', glyph: 'cloud'}} onWeather={() => undefined}
+        mini={weather => <MiniPlayer activeOnly>{weather}</MiniPlayer>} />
+    </Providers>);
+    const mini = () => document.querySelector('#mini-player');
+    const weather = () => screen.queryByRole('button', {name: /^Vejr:/});
+    const timer = screen.getByRole('button', {name: /^Timer /});
+    const chad = screen.getByRole('button', {name: 'Tal med Chad'});
+    const update = (state: string, title?: string) => {
+      act(() => {
+        fake.patch(speaker, state, {media_title: title, media_content_id: undefined});
+        transport.setHass(fake.hass);
+      });
+    };
+    expect(mini()).toBeNull();
+    expect(weather()).toBeTruthy();
+    for (const phase of ['buffering', 'playing', 'paused']) {
+      update(phase, 'Holocene');
+      expect(mini()?.textContent).toContain('Holocene');
+      expect(weather()).toBeNull();
+      expect(screen.getByRole('button', {name: /^Timer /})).toBe(timer);
+      expect(screen.getByRole('button', {name: 'Tal med Chad'})).toBe(chad);
+    }
+    update('buffering');
+    expect(mini()).toBeTruthy();
+    expect(screen.queryByText('Vælg musik')).toBeNull();
+    update('paused');
+    expect(mini()).toBeNull();
+    expect(weather()).toBeTruthy();
+    expect(screen.getByText('18.34')).toBeTruthy();
+    expect(fake.calls.filter(call => call.service !== 'speaker_rooms')).toHaveLength(0);
   });
 
   it('keeps track, room and low volume together and separates each transport tap from navigation', async () => {

@@ -1,3 +1,8 @@
+## 2.1.154
+
+- Tidligere svar får mere læseplads. Chad og aktiv eller pauset musik flytter op i topbaren.
+- Alle svar i én samtale kan læses i ét rul uden krydshenvisninger. Listen over samtaler glider til side ved opfølgning og vender tilbage bagefter. Nye automatiske svar vises ved siden af Chad. Integration 0.1.138.
+
 ## 2.1.153
 
 - Chad genoptager dæmpning ved afvist musikstart i en aktiv samtale. Usikre kommandoer gentages ikke.

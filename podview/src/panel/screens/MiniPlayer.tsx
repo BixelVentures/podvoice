@@ -1,12 +1,13 @@
 // The top bar and Chad panel read the same speaker, start, radio and command wishes as Musik. Only the transport key
 // acts on a speaker. The title stays navigable even if the state is stale or belongs to someone else.
 import {motion, useReducedMotion} from 'motion/react';
+import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying, isMuted, media, mutedLevels, playKey, wishedPlay} from '../../lib/ha/media';
-import {accountOf, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
+import {accountOf, hasTrack, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
@@ -18,7 +19,9 @@ import {useRadioNow} from './radio-now';
 
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
-export function MiniPlayer({inPanel = false}: {inPanel?: boolean}) {
+export function MiniPlayer({inPanel = false, activeOnly = false, children}: {
+  inPanel?: boolean; activeOnly?: boolean; children?: ReactNode;
+}) {
   const home = useNav(state => currentScreen(state) === 'home');
   const reduced = useReducedMotion();
   const {current} = useRoomPlayer();
@@ -50,7 +53,14 @@ export function MiniPlayer({inPanel = false}: {inPanel?: boolean}) {
   const radioHere = !pending && (onRadio || starting || (here && (live.phase === 'spiller' || live.stopping)));
   const radioBusy = radioHere && (live.stopping || waiting(radioWish));
   const station = radioHere && (broadcast || starting) ? live.station : null;
-  const title = pending?.title ?? (radioHere ? station?.name ?? 'Radio' : model?.title);
+  // Reading an answer: keep the weather slot when music is idle, even if HA retains an old title.
+  // The same last-known model keeps a playing track in place across a brief disconnect.
+  const loadedPause = model?.state === 'paused' && (model.title || hasTrack(entity) || station);
+  if (activeOnly && !pending && !starting && !radioBusy && !enginePlaying(model?.state) && !loadedPause) {
+    return children ?? null;
+  }
+  const track = pending?.title ?? (radioHere ? station?.name ?? 'Radio' : model?.title);
+  const title = track || (activeOnly ? 'Musik' : '');
   const picture = pending ? pending.artwork : radioHere ? station?.logo : model?.artwork;
 
   const error = failed?.to === target ? failed.outcome : move?.entityId === target ? move.phase

@@ -57,7 +57,7 @@ export function resetSvarPresent() {
   useSvarPresented.setState({shown: null});
 }
 
-function present(answer: string) {
+function present(answer: string, local: boolean) {
   const nav = useNav.getState();
   const rest = useRest.getState();
   const shown = useSvarPresented.getState().shown;
@@ -65,7 +65,8 @@ function present(answer: string) {
   if (!rest.active && currentScreen(nav) === 'answers') {
     // Already on Svar: the card shows it; a conversation the wall opened goes back 20 s after this answer.
     const page = nav.stack.at(-1)?.answer;
-    if (!page?.presented && !talkingNow(useWallTalk.getState())) return;
+    // A verified local reply may finish after the microphone closes. Keep unrelated room events out of history.
+    if (!local && !page?.presented && !talkingNow(useWallTalk.getState())) return;
     nav.openAnswer(answer, !page || page.presented);
     if (shown) useSvarPresented.setState({shown: {...shown, answer, at: Date.now(), since: Date.now()}});
     return;
@@ -149,7 +150,7 @@ function useDisplayReceipt(answer: string | null) {
     const check = () => {
       const elapsed = Date.now() - start;
       const card = document.querySelector<HTMLElement>(
-        '[data-screen="answers"][data-place="center"] [data-answer-card]:not([hidden])',
+        '[data-screen="answers"][data-place="center"] [data-answer-card][data-answer-current=true]:not([hidden])',
       );
       if (card?.dataset.answerId === 'receipt:' + answer && card.getClientRects().length > 0 &&
           !card.closest('[inert], [hidden], [aria-hidden=true]') && document.visibilityState !== 'hidden' &&
@@ -203,7 +204,7 @@ export function SvarPresenter() {
         return;
       }
       setFresh(null);
-      present(fresh.answer);
+      present(fresh.answer, !!fresh.local);
     };
     attempt();
     return () => {

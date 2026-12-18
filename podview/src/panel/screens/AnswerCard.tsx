@@ -216,8 +216,6 @@ export interface AnswerCardProps {
   onOpen?: (screen: 'weather' | 'music') => void;
   /** What the screen says about the history (the add-on stopped, the link lost), over the card's own state. */
   note?: ReactNode;
-  /** Conversation navigation inside the same card, below the answer. */
-  footer?: ReactNode;
   /** It replaces another card on the shown screen: it enters (SvarCard `enter`). */
   enter?: boolean;
   reading?: ComponentProps<typeof SvarCard>['reading'];
@@ -226,7 +224,7 @@ export interface AnswerCardProps {
 }
 
 export function AnswerCard({answer, checklist, followUps = [], connected, failed = false, onOpen, note, enter = false,
-  className, reading, footer}: AnswerCardProps) {
+  className, reading}: AnswerCardProps) {
   const admitted = admit(answer);
   const art = artFor(answer, admitted);
   const historical = answer.historical === true;
@@ -297,7 +295,6 @@ export function AnswerCard({answer, checklist, followUps = [], connected, failed
         <VisualBody family={answer.kind} content={admitted.content} answer={answer} compact={follow.length > 0} />
       )}
       {sources && showSources ? <SourceList sources={admitted.content.sources} /> : null}
-      {footer}
     </SvarCard>
   );
 }
