@@ -1616,7 +1616,9 @@ class VisualReceiptOwner:
                     and r["binding"][1:] == (session_id, epoch)
                 )
             ]
-            if len(history["items"]) != before:
+            removed = before - len(history["items"])
+            if removed:
+                _LOG.info("podview card stage=revoked count=%d", removed)
                 history["revision"] += 1
                 history["removalRevision"] += 1
                 if self._durable_history is not None:

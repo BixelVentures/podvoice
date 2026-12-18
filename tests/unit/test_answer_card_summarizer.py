@@ -474,7 +474,11 @@ async def model_answer(interaction, spoken, sources):
             "breakdown",
             "bars",
         }
-        assert "unit" in body["input"][0]["content"]
+        prompt = body["input"][0]["content"]
+        assert "unit" in prompt
+        assert "også ved helt korte faktasvar" in prompt
+        assert "uden at brugeren beder om det" in prompt
+        assert "family=ingen" in prompt
         return httpx.Response(200, json=luna_reply(illustrated(interaction)))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as client:

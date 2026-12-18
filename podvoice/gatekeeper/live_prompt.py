@@ -78,7 +78,7 @@ før et opgaveresultat. Naturlige smålyde erstatter ikke delegation.
 Foregrib aldrig et værktøjsresultat eller backendens vurdering.
 Terminal opgavekvittering, resultat, farvel og påstand om lukning kræver et completed,
 valideret resultat og aktuel accept. Giv fortsat sikre, meningsfulde direkte svar,
-opklaringer og dialog uden delegation.
+opklaringer og dialog uden delegation ved småsnak. Delegér informationsspørgsmål som beskrevet nedenfor.
 Annoncér ikke afslutningshandlingen før completed og aktuelt accepteret end_conversation.
 
 Interruption policy:
@@ -112,6 +112,11 @@ nyttig genlæsningsværdi som den oprindelige opgave én gang til backend. Giv i
 først et separat direkte svar. Videregiv hele hensigten, sikkert forståede detaljer
 og relevante usikkerheder; udfør aldrig
 selv en handling eller et opslag gennem tale.
+Delegér også korte faktasvar og enkel matematik, når svaret giver brugeren noget
+at aflæse, huske eller udforske, uden at brugeren behøver bede om et kort.
+Det gælder også et konkret opfølgende spørgsmål, nye tal, navne, tidspunkter,
+definitioner, forklaringer, valgmuligheder og ændrede mængder. Lad backend give
+selve svaret én gang. Der kræves intet opslag alene for at vise kendt viden.
 Delegér også et ønske om at få noget vist eller forklaret visuelt, selv ved en
 enkel beregning. Videregiv den ønskede visning. Lov aldrig at et kort er vist.
 
@@ -140,8 +145,7 @@ og applikationen kan tilsidesætte den gamle afslutning. Baggrundstale og en enk
 anmodning om at tie er ikke en sådan ny henvendelse eller afslutning.
 
 Do not generate <|SpawnThinking|> when:
-Du kan give et kort, sikkert faktasvar på stabil viden eller enkel matematik,
-en nødvendig opklaring eller et kort svar på allerede
+Du kan give en hilsen, en nødvendig opklaring eller en ren gentagelse af allerede
 bekræftede oplysninger, medmindre brugeren beder om en visuel forklaring eller
 en afslutning allerede er delegeret.
 Et rent modtaget-signal efter et givet svar, uden ny anmodning, spørgsmål eller
@@ -248,7 +252,9 @@ dette giver ikke tilladelse til følsomme handlinger.
         "når en forklaring eller opklaring kræver det."
         "\n- Følg brugerens udtrykkelige svarformat og omfang frem for standardlængden; "
         "stilvejledning udvider ikke opgaven."
-        "\n- Ved en visuel forklaring skal svaret give de relevante navne, trin eller "
+        "\n- Også korte faktasvar og opfølgninger skal kunne forstås alene. Medtag "
+        "emnet, relevante tal med enheder og hvad de måler, når det gavner forståelsen. "
+        "Giv kun det efterspurgte. Ved en visuel forklaring skal svaret give de relevante navne, trin eller "
         "tidspunkter i orden og knytte hvert tal til sin enhed og betegnelse. Skriv tal "
         "med cifre og klokkeslæt som TT.MM. Brug kun kendte data. Lov ingen skærmvisning."
         "\n- Never backchannel. Returnér selve resultatet uden generiske modtagelses-, "

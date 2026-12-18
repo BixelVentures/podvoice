@@ -248,7 +248,8 @@ async def test_close_cannot_publish_an_unselected_pending_receipt():
     assert store.snapshot("kitchen")["items"] == []
 
 
-async def test_bound_history_restarts_only_passive_projection_and_exact_revoke(tmp_path):
+async def test_bound_history_restarts_only_passive_projection_and_exact_revoke(tmp_path, caplog):
+    caplog.set_level("INFO")
     from gatekeeper.history import History
 
     path = tmp_path / "history.jsonl"
@@ -273,7 +274,10 @@ async def test_bound_history_restarts_only_passive_projection_and_exact_revoke(t
     before = restored.history("kitchen", new_owner)
     restored.revoke("kitchen", first_owner, "session", 1)
     assert restored.history("kitchen", new_owner) == before
+    assert "stage=revoked" not in caplog.text
     restored.revoke("kitchen", new_owner, "session", 1)
+    events = [msg for msg in caplog.messages if "stage=revoked" in msg]
+    assert events == ["podview card stage=revoked count=1"]
     assert restored.history("kitchen", new_owner)["items"] == []
     again = VisualReceiptOwner()
     again.bind_history(History(path))
