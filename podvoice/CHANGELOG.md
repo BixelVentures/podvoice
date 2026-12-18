@@ -5,6 +5,7 @@
   Ved manglende eller udløbet forberedelse bruges normal opstart med kortere ventetid i WebKit.
 - Chad og den lille musikafspiller bliver på Vejr, Robot og øvrige almindelige sider, når der er stille.
 - Chads status står samme sted gennem hele samtalen. Opstart og stop er gjort roligere.
+- Vægsensoren adskiller manglende natforespørgsel, afventende dæmpning og målt lysstyrke.
 - Et modtaget opskriftslink importeres også, hvis afsenderen mister forbindelsen under lagring.
 
 ## 2.1.154

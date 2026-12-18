@@ -67,11 +67,19 @@ class PanelHealth:
         self.mic: str | None = None
         # Diagnostics only. A desktop tab must not grant or revoke the iPad's reported mic status.
         self.ipad_mic: str | None = None
+        self.ipad_dim: str | None = None
         self.ipad_at: datetime | None = None
         self.expected_bundle: str | None = None
         # The wall's flight recorder (panel_stall.py): the last reports, newest first.
         self.stalls: list[dict] = []
         self._listeners: list[Callable[[], None]] = []
+
+    @callback
+    def report_dim(self, state: str) -> None:
+        # A dimming result is not proof of a new heartbeat.
+        if self.ipad_dim != state:
+            self.ipad_dim = state
+            self._changed()
 
     @property
     def stale(self) -> bool:
@@ -337,6 +345,8 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         visible = msg.get("visible_s", 0)
         web_requested = False
         if msg.get("ipad_app") is True:
+            if "web_client" not in msg:
+                health.report_dim("no_web_client")
             web_requested = wall.web_dim_activity(
                 user_id,
                 msg.get("web_dim_device_id"),

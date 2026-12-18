@@ -327,6 +327,22 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(reply["success"])
 
+    async def test_dim_diagnostic_never_exposes_identity_or_outlives_the_ipad(self):
+        entity_id, entity = self.sensor()
+        start = dt_util.utcnow()
+        with patch.object(panel_ws, "utcnow", return_value=start) as clock:
+            await self.heartbeat(
+                self.digest, uptime_s=65, rest=False, ipad_app=True, web_client="a" * 32
+            )
+            await self.heartbeat(self.digest, uptime_s=70, rest=True)
+            attrs = self.hass.states.get(entity_id).attributes
+            self.assertEqual(attrs["ipad_dim"], "not_in_ro")
+            self.assertNotIn("a" * 32, str(attrs))
+            clock.return_value = start + timedelta(seconds=181)
+            await self.heartbeat(self.digest, uptime_s=250)
+            entity._tick(clock.return_value)
+            self.assertIsNone(self.hass.states.get(entity_id).attributes["ipad_dim"])
+
     async def test_ipad_mic_expires_even_while_desktop_keeps_sending(self):
         entity_id, entity = self.sensor()
         start = dt_util.utcnow()
