@@ -116,7 +116,13 @@ async function findMusicSteps(page, {sleep, assert}) {
   const chip = find.getByRole('radiogroup', {name: 'Stemning'}).getByRole('radio', {name: 'Rolig aften', exact: true});
   // The moods stand at the bottom of the long page (Hylder): the finger reaches them after the scroll settles, so the
   // 100 ms measures the chip's answer, not the scroll.
-  await chip.scrollIntoViewIfNeeded();
+  // The return scroll from Humør used to put the first Stemning chip beneath the sticky search field.
+  await chip.evaluate(node => node.scrollIntoView({block: 'start', inline: 'nearest'}));
+  await sleep(300);
+  assert(await chip.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), 'the sticky search field must leave a scrolled-to chip tappable');
   await sleep(300);
   await chip.tap();
   await frame.waitForFunction(() => [...document.querySelectorAll('[role=radio]')].some(node =>

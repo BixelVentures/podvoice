@@ -551,6 +551,23 @@ export function FindMusicScreen() {
   useSpeakerFault(!!destination, roomsKnown);
   const overview = !page || (page.kind === 'search' && !query);
   const root = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  // Keep the search and queue bar out of the area the browser targets for focus and scrollIntoView.
+  // Its height includes any notice. Scroll padding leaves the visible layout and saved positions alone.
+  useLayoutEffect(() => {
+    const bar = toolbar.current;
+    const port = bar?.closest<HTMLElement>('[data-screen="find"]');
+    if (!bar || !port) return;
+    const previous = port.style.scrollPaddingTop;
+    const measure = () => { port.style.scrollPaddingTop = bar.offsetHeight + 'px'; };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(bar, {box: 'border-box'});
+    return () => {
+      observer?.disconnect();
+      port.style.scrollPaddingTop = previous;
+    };
+  }, []);
   const scroll = useRef(new Map<string, number>());
   const location = overview ? 'home' : page.kind === 'mix' ? page.item.uri : page.kind;
   // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
@@ -570,7 +587,7 @@ export function FindMusicScreen() {
     <section ref={root} id="find-view" className="flex min-w-0 flex-1 flex-col pb-6" aria-labelledby="find-title">
       <ScreenHeading id="find-title" title={page?.title ?? 'Find musik'}
         line={destination ? `Næste afspilning: ${nameOf(target, destination)}` : ''} />
-      <div className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
+      <div ref={toolbar} className="sticky top-0 z-[6] -mt-4 bg-pv-bg pt-4 [&>.sticky]:mr-0">
         <div className="flex items-center gap-pv-s2 pb-pv-s3">
           <SearchField />
           <ViewSelector screen="music" value={queue ? 'Kø' : 'Lyt nu'}
