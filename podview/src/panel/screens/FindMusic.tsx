@@ -559,7 +559,7 @@ export function FindMusicScreen() {
     const port = bar?.closest<HTMLElement>('[data-screen="find"]');
     if (!bar || !port) return;
     const previous = port.style.scrollPaddingTop;
-    const measure = () => { port.style.scrollPaddingTop = bar.offsetHeight + 'px'; };
+    const measure = () => { port.style.scrollPaddingTop = String(bar.offsetHeight) + 'px'; };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(bar, {box: 'border-box'});
