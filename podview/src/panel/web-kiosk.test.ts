@@ -268,3 +268,45 @@ it('waits out a pending request across a lock and reopens exactly once on return
   expect(stale.release).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+function interact(win: Window, type = 'pointerup') {
+  const event = Object.defineProperty(new Event(type, {cancelable: true}), 'isTrusted', {value: true});
+  win.document.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+}
+
+it('recovers a cold WebKit denial on the first real touch without taking the touch from Ro', async () => {
+  const lock = screenLock();
+  const request = mockWakeLock().mockRejectedValueOnce(new DOMException('Gesture', 'NotAllowedError'))
+    .mockResolvedValueOnce(lock);
+  localStorage.setItem('podview.web-kiosk.v1', '1');
+  const {win, stop} = panel().attach();
+  await vi.waitFor(() => { expect(wake()).toBe('activation'); });
+  win.document.dispatchEvent(new Event('pointerup'));
+  window.dispatchEvent(new Event('location-changed'));
+  expect(request).toHaveBeenCalledTimes(1);
+  const open = vi.fn();
+  win.document.addEventListener('pointerup', open);
+  interact(win);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
+  interact(win, 'touchend');
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  expect(request).toHaveBeenCalledTimes(2);
+  stop();
+  interact(win);
+  expect(lock.release).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('does not keep asking on each press after a real denial or a revoked lock', async () => {
+  const request = mockWakeLock().mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
+  const {win} = panel().attach();
+  setWebKiosk(true);
+  await vi.waitFor(() => { expect(wake()).toBe('activation'); });
+  interact(win, 'keydown');
+  await vi.waitFor(() => { expect(wake()).toBe('unavailable'); });
+  interact(win);
+  interact(win, 'click');
+  expect(request).toHaveBeenCalledTimes(2);
+});

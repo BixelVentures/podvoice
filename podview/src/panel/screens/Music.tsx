@@ -445,7 +445,8 @@ export function RoomPlayer({onQuiet}: {onQuiet?: (quiet: boolean) => void} = {})
     return (
       <>
         <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
-          aria-busy="true" data-player-state="connecting" status="Forbinder…" />
+          aria-busy="true" data-player-state="connecting" status="Forbinder…"
+          {...(onQuiet && !open && !failure && !pendingStart ? {onQuiet} : {})} />
         {sheet}
       </>
     );
@@ -584,13 +585,15 @@ function ShownPlayer({entityId = null, destination, onQuiet, ...shown}: PlayerPr
   }, [holding]);
   // The actual displayed mode decides whether Chad can take this space. A transient idle
   // report during handover must not displace the track or its pending indicator.
+  const connecting = shown['data-player-state'] === 'connecting';
+  // A placement refresh is not a change of playback. Leave the existing column in place until
+  // the speaker is known again. Losing the quiet slot or unmounting still releases it immediately.
   useLayoutEffect(() => {
-    if (!onQuiet || !rows || holding) return;
-    onQuiet(true);
-    return () => { onQuiet(false); };
-  }, [onQuiet, rows, holding]);
+    if (!connecting) onQuiet?.(rows && !holding);
+  }, [onQuiet, connecting, rows, holding]);
+  useLayoutEffect(() => () => { onQuiet?.(false); }, [onQuiet]);
   // During a genuine resync keep the track, with no live controls until placement is confirmed.
-  if (held && shown['data-player-state'] === 'connecting') {
+  if (held && connecting) {
     return <Player {...held.shown} aria-busy="true" data-player-state="connecting" disabled busy
       status="Forbinder…" progress={null} seek={null} volume={null} />;
   }

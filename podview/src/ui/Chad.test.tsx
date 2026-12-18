@@ -67,6 +67,64 @@ it('stops on hide, resumes once and detaches the Motion callback when the screen
   expect(update).toHaveBeenCalledTimes(2);
 });
 
+it('continues the current idle gesture after an app switch without repainting the initial pose', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  const update = vi.spyOn(frame, 'update');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  render(<Chad phase="ready" size={322} />);
+  const step = update.mock.calls[0]?.[0];
+  const tilt = () => Number(ctx.rotate.mock.calls.at(-1)?.[0]);
+  const start = tilt();
+  step?.({timestamp: 2000, delta: 16, isProcessing: true});
+  const leaning = tilt();
+  expect(leaning - start).toBeGreaterThan(.05);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('pagehide'));
+  now.mockReturnValue(64_000);
+  hidden.mockReturnValue(false);
+  fireEvent(window, new Event('pageshow'));
+  fireEvent(document, new Event('visibilitychange'));
+  expect(tilt()).toBe(leaning);
+  expect(ctx.clearRect).toHaveBeenCalledTimes(2);
+  expect(update).toHaveBeenCalledTimes(2);
+  update.mock.calls[1]?.[0]({timestamp: 64_033, delta: 16, isProcessing: true});
+  expect(ctx.clearRect).toHaveBeenCalledTimes(3);
+  expect(Math.abs(tilt() - leaning)).toBeLessThan(.015);
+});
+
+it('does not resume a listening gesture if the conversation ended while hidden', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const view = render(<Chad phase="listening" size={322} />);
+  expect(ctx.rotate.mock.calls.at(-1)?.[0]).toBeLessThan(0);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  view.rerender(<Chad phase="ready" size={322} />);
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(ctx.rotate.mock.calls.at(-1)?.[0]).toBe(0);
+});
+
+it('preserves a still face across app switches but paints a phase change on return', () => {
+  const ctx = canvas();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const view = render(<Chad phase="ready" size={322} />);
+  fireEvent(window, new Event('pagehide'));
+  fireEvent(window, new Event('pageshow'));
+  expect(ctx.clearRect).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  view.rerender(<Chad phase="error" size={322} />);
+  expect(ctx.clearRect).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(ctx.clearRect).toHaveBeenCalledTimes(2);
+});
+
 it('paints each phase once with reduced motion, without chasing live levels', () => {
   MotionGlobalConfig.skipAnimations = false;
   prefersReducedMotion.current = true;

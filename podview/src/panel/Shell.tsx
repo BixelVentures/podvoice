@@ -381,7 +381,7 @@ function ScreensPreload() {
 
 // The warm-up reads other pages keep (panel/prefetch.tsx), in this order after Hjem's first paint, one at a time.
 const WARM_UP: readonly ComponentType[] = [
-  PlaylistsPrefetch, RobotPrefetch, QueuePrefetch, AnswersPrefetch, PhotosPrefetch,
+  PlaylistsPrefetch, RobotPrefetch, QueuePrefetch, AnswersPrefetch,
   ...FIND_MUSIC_PREFETCH, ScreensPreload,
 ];
 
@@ -513,6 +513,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       </motion.div>
       </Shown>
       <SvarPresenter />
+      {/* The moon key is usable from first paint. Start its single cached album read independently. */}
+      {connected ? <PhotosPrefetch /> : null}
       <WarmUp />
       <Rest background={background} />
       <TimerAlarm />

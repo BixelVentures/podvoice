@@ -47,4 +47,22 @@ describe('signed photo URLs', () => {
     rerender({data: album([{id: 'K', url: fresh}])});
     expect(result.current?.[0]?.src).toBe(fresh);
   });
+
+  it('forgets signed images on revocation and rejects unsigned, foreign and mismatched paths', () => {
+    const now = 40 * 24 * HOUR;
+    const first = url('K', now + 24 * HOUR);
+    const fresh = url('K', now + 23 * HOUR);
+    const {result, rerender} = renderHook(({data}) => useAlbumPhotos(data, () => now),
+      {initialProps: {data: album([{id: 'K', url: first}])}});
+    expect(result.current?.[0]?.src).toBe(first);
+    rerender({data: {...album([]), configured: false}});
+    expect(result.current).toBeNull();
+    rerender({data: album([{id: 'K', url: fresh}])});
+    expect(result.current?.[0]?.src).toBe(fresh);
+    for (const bad of [url('K', now - HOUR), '/api/podvoice/photos/K', 'https://other.invalid' + first,
+      url('M', now + 24 * HOUR)]) {
+      rerender({data: album([{id: 'K', url: bad}])});
+      expect(result.current).toBeNull();
+    }
+  });
 });

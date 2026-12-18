@@ -132,8 +132,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.goto(base+'/ha_panel/host.html',{waitUntil:'load'});
  const frame=await (await page.waitForSelector('iframe')).contentFrame();
  const panel=page.frameLocator('iframe');
- // Ro opens Hjem with a swipe up (owner, 28 Nov), as an iPad unlocks; a tap only brings its hint forward. The finger
- // goes down mid-screen (above the iPad's own home gesture) and is thrown up.
+ // Ro opens Hjem with a tap or an upward swipe starting above the iPad's home gesture.
  const swipeUp=async(x=600,from=560,to=160)=>{await page.mouse.move(x,from);await page.mouse.down();
   for(let i=1;i<=10;i++)await page.mouse.move(x,from+((to-from)*i)/10);await page.mouse.up();};
  // 7. The bundle failed twice (HA busy); the loader retried with backoff instead of giving up.
@@ -575,12 +574,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await page.waitForFunction(()=>window.fakeHass.calls.filter(c=>c.service==='radio_command'&&c.data.action==='stop')
   .length===2);
  await frame.waitForSelector('#photo-view',{state:'visible'});
- // A tap on Ro never leaves it: it only brings »Stryg op for at åbne« forward.
+ // The photo opens home directly. The bottom edge stays with iPadOS.
+ await panel.getByText('Tryk for at åbne',{exact:true}).waitFor();
  await sleep(500);await page.touchscreen.tap(600,420);
- await frame.waitForSelector('[data-hint=on]');
- assert.equal(await frame.evaluate(()=>document.querySelector('[data-rest][data-place=center]')!==null),true,
-  'a tap on Ro leaves Ro where it is');
- await swipeUp();
+ await frame.waitForSelector('#photo-view',{state:'hidden'});
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
  // Robot: a command from the integration's admitted actions, sent once (the robot is cleaning).
  await page.evaluate(()=>{window.fakeHass.patch('vacuum.qrevo','cleaning');});

@@ -304,13 +304,13 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
     lastPhase.current = phase;
     let running = false;
     let since = 0;
-    let last = 0;
+    let last: number | null = null;
     const still = reduced || (small && phase === 'ready');
     const paint = (now: number) => {
       const t = (now - since) / 1000;
       const gesture = handoff && !reduced && t < SPRING.smooth.duration ? 'interrupted' : phase;
       const target = pose(gesture, t, reduced ? 0 : Math.sqrt(sample()), small);
-      const current = interpolate.current?.(target, (now - last) / 1000) ?? target;
+      const current = interpolate.current?.(target, last === null ? .016 : (now - last) / 1000) ?? target;
       draw(c, t, current, small);
       last = now;
     };
@@ -319,25 +319,32 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
         cancelFrame(update);
         return;
       }
-      if (running && timestamp - last >= (phase === 'ready' ? 32 : 15)) paint(timestamp);
+      if (running && last !== null && timestamp - last >= (phase === 'ready' ? 32 : 15)) paint(timestamp);
     };
     const pause = () => {
       if (running && !still) cancelFrame(update);
       running = false;
-      interpolate.current = null;
     };
     const resume = () => {
       if (document.hidden) {
+        // A new phase while away starts in its own pose, not the suspended conversation's.
+        if (last === null) interpolate.current = null;
         pause();
         return;
       }
       if (running) return;
       running = true;
-      since = performance.now();
-      last = since - 16;
-      if (!still) interpolate.current ??= expressions();
-      else interpolate.current = null;
-      paint(since);
+      const now = performance.now();
+      if (last === null) {
+        since = now;
+        if (!still) interpolate.current ??= expressions();
+        else interpolate.current = null;
+        paint(now);
+      } else {
+        // Keep the displayed frame and its spring velocity. Time away is not part of this gesture.
+        since += now - last;
+        last = now;
+      }
       if (!still) frame.update(update, true);
     };
     resume();

@@ -3,7 +3,7 @@
 //   place, and opens when it is let go past a quarter of the height or thrown upwards; otherwise it springs back;
 // - a horizontal swipe pages the photos the same way (a quarter of the width, or thrown);
 // - a touch that starts in the bottom 40 pt is never a swipe: that is the iPad's own home gesture in kiosk mode;
-// - a touch that never travels further than a tap's slop is a tap (it only brings the hint forward).
+// - a touch that never travels further than a tap's slop is a tap.
 import {TAP_SLOP} from './tap';
 
 // The iPad's home gesture owns the bottom of the screen (40 pt).
