@@ -139,8 +139,11 @@ _PROMPT = (
     "given facts the choice rests on, and short Spotify playlist search queries (genre or mood "
     "words, Danish or English, no personal data): 3-5 different ones for moment, 1-3 for the "
     "others. Slots: moment = this moment (weather, weekday, "
-    "time of day); daypart = the time of day; artist = music in the spirit of the top artists; "
-    "season = the season or the coming holiday. Mention only facts that are given: no weather "
+    "time of day); artist = music in the spirit of the top artists. Always give two distinct "
+    "themes with short Danish names (2-3 words, up to 24 characters) and matching queries: "
+    "daypart = Stemning, an activity or atmosphere fitting the given time of day, e.g. Køkkenhygge; "
+    "season = Humør, a musical feeling inspired by the current season, e.g. Vinterro or Sommerglæde. "
+    "Offer feelings, never claim how anyone feels. Mention only facts that are given: no weather "
     "words without weather, no other weekday, no clock times, habits or listening history."
 )
 _REQUEST_KEYS = {"date", "hour", "weather", "artists"}

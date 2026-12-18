@@ -1,3 +1,11 @@
+## 2.1.152
+
+- PodView prøver igen, hvis iPad’en slipper skærmlåsen i fuldskærm. I andre apps gælder den normale lås.
+- Ro kan gendanne lysstyrken. Chad kan midlertidigt bruge 90 % ved bekræftet indbygget højttaler.
+  Manuelle ændringer bevares.
+- Chad bliver på sin plads ved start, og mikrofonknappen er centreret. Stemning og Humør får AI-temaer.
+- Ro skifter billeder mere flydende. Fejlrapporten skelner bedre mellem skærmhændelser. Integration 0.1.136.
+
 ## 2.1.151
 
 - PodView holder kun den synlige webkiosk vågen og kan prøve igen ved første tryk efter opstart.

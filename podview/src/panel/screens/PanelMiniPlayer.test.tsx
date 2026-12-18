@@ -37,6 +37,7 @@ it('keeps the conversation during pause and play, ending it only when the title 
   expect(document.querySelector('#mini-player')).toBeNull();
   expect(document.querySelector('#panel-mini-player')?.classList.contains('h-[72px]')).toBe(true);
   expect(screen.getByText('Bon Iver')).toBeTruthy();
+  expect(document.querySelector('[data-music-chevron]')).toBeNull();
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', {name: 'Pause'}));
   await user.click(screen.getByRole('button', {name: 'Afspil'}));
@@ -53,6 +54,7 @@ it('offers only Vælg musik on an empty speaker and goes straight to Lyt nu with
   const actions = mount(true);
   const shortcut = screen.getByRole('button');
   expect(shortcut.textContent).toBe('Vælg musik');
+  expect(shortcut.querySelector('[data-music-chevron]')).toBeTruthy();
   await userEvent.click(shortcut);
   expect(stopWallTalk).toHaveBeenCalledOnce();
   expect(currentScreen(useNav.getState())).toBe('find');

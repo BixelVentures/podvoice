@@ -1,6 +1,8 @@
 // The top bar and Chad panel read the same speaker, start, radio and command wishes as Musik. Only the transport key
 // acts on a speaker. The title stays navigable even if the state is stale or belongs to someone else.
+import {motion, useReducedMotion} from 'motion/react';
 import {useStore} from 'zustand';
+import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying, isMuted, media, mutedLevels, playKey, wishedPlay} from '../../lib/ha/media';
@@ -9,7 +11,7 @@ import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
 import {MusicArtwork} from '../../ui/Cover';
-import {useNav} from '../nav';
+import {currentScreen, useNav} from '../nav';
 import {stopWallTalk} from '../wall-talk';
 import {useRoomName, useRoomPlayer, useShownPlayer} from './Music';
 import {useRadioNow} from './radio-now';
@@ -17,6 +19,8 @@ import {useRadioNow} from './radio-now';
 const waiting = (wish: Wish | undefined) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
 
 export function MiniPlayer({inPanel = false}: {inPanel?: boolean}) {
+  const home = useNav(state => currentScreen(state) === 'home');
+  const reduced = useReducedMotion();
   const {current} = useRoomPlayer();
   const {connected} = useLink();
   const pending = useSpeakers(state => state.pending);
@@ -104,6 +108,13 @@ export function MiniPlayer({inPanel = false}: {inPanel?: boolean}) {
           {subtitle ? <span className={cx('truncate font-medium text-pv-ink-3',
             inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</span> : null}
         </span>
+        {inPanel && home && !title ? (
+          <motion.span data-music-chevron="" aria-hidden="true" className="mr-2 text-pv-ink-2"
+            initial={reduced ? false : {x: -6, opacity: 0}} animate={{x: 0, opacity: 1}}
+            transition={{...TRANSITION.quick, opacity: TRANSITION.fade}}>
+            <Glyph name="chevron" size={24} stroke={2} />
+          </motion.span>
+        ) : null}
       </TapButton>
       {title && allowed ? (
         <Button size={44} variant="primaer" className={inPanel ? '' : 'border-4 border-transparent bg-clip-padding'}

@@ -593,6 +593,26 @@ describe('Ro on the panel', () => {
     expect(useRest.getState().active).toBe(true);
   });
 
+  it('measures the photo width once per swipe and picks up a resized stage on the next drag', async () => {
+    mount();
+    await flush();
+    openRest();
+    await settle();
+    const carousel = document.querySelector('[data-photo]');
+    const width = vi.fn(() => 1200);
+    Object.defineProperty(carousel, 'offsetWidth', {get: width, configurable: true});
+    const first = carousel?.getAttribute('data-photo');
+    swipe([800, 400], [530, 400], {pause: true});
+    await settle();
+    expect(carousel?.getAttribute('data-photo')).toBe(first);
+    expect(width).toHaveBeenCalledTimes(1);
+    width.mockReturnValue(960);
+    swipe([800, 400], [530, 400], {pause: true});
+    await settle();
+    expect(carousel?.getAttribute('data-photo')).not.toBe(first);
+    expect(width).toHaveBeenCalledTimes(2);
+  });
+
   it('a sideways swipe pages the photos and starts the 20 s again', async () => {
     mount();
     await flush();

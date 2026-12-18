@@ -20,7 +20,8 @@ Apple pushes that land all at once. The time listener at ``night_from``, the sen
 the 5-minute check and Home Assistant's start all run the same rule.
 
 With native kiosk explicitly off, only an opted-in, settled iPad Companion heartbeat can request a single
-check. Neither a server timer nor another panel can extend that grant or select a different wall.
+check. A bound client may also release its own confirmed night level, including at daybreak. The saved
+level is restored only while the iPad still reports our change. Overrides win until the next visit to Ro.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
@@ -48,6 +49,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .panel_faults import record_device_fault
+
 DOMAIN = "podvoice"
 DATA_KEY = "podvoice_wall_screen"
 STORE_KEY = "podvoice.wall_screen"
@@ -60,6 +63,19 @@ HOLD_GAP = timedelta(minutes=2)
 # page has run SETTLED_S (heartbeat uptime).
 LIVE = timedelta(seconds=150)
 SETTLED_S = 30
+# Companion updates this sensor on changes, not on every panel heartbeat. A bound, live panel can
+# use an unchanged reading from the last day, never a restored state or proof of a later command.
+WEB_READING_AGE = timedelta(days=1)
+
+
+class _WebRequest(NamedTuple):
+    user: str
+    device: str
+    client: str | None
+    at: datetime
+    release: bool
+
+
 # Natskærm's settings; a podvoice.wall call with none of them only reads (an older panel's »sync« and »day_brightness«
 # are accepted and ignored).
 _SETTINGS = frozenset({"auto_dim", "night_brightness", "night_from", "night_until"})
@@ -173,7 +189,7 @@ def wall_for_user(hass: HomeAssistant, user_id: str | None) -> dict | None:
     return rule[0] if rule else None
 
 
-def _web_ipad(hass: HomeAssistant, user_id: str) -> dict | None:
+def _web_ipad_identity(hass: HomeAssistant, user_id: str) -> dict | None:
     """Resolve the one registered iPad. Never infer ownership from entity names or fall back to another user."""
     devices = dr.async_get(hass)
     entities = er.async_get(hass)
@@ -195,23 +211,39 @@ def _web_ipad(hass: HomeAssistant, user_id: str) -> dict | None:
     device = _device_info(hass, slug, tablet.id, "user")
     if not device["notify"]:
         return None
-    for key in ("brightness", "kiosk_mode"):
-        entity = entities.async_get(device[key])
-        if (
-            not entity
-            or entity.device_id != tablet.id
-            or entity.platform != "mobile_app"
-            or entity.config_entry_id != entry.entry_id
-        ):
-            return None
+    if not _registered(entities, device["kiosk_mode"], tablet.id, entry.entry_id):
+        return None
     mode = hass.states.get(device["kiosk_mode"])
-    reading = hass.states.get(device["brightness"])
     if not mode or mode.state != "off" or mode.attributes.get("restored"):
         return None
+    return {**device, "entry_id": entry.entry_id}
+
+
+def _registered(entities: Any, entity_id: str, device_id: str, entry_id: str) -> bool:
+    entity = entities.async_get(entity_id)
+    return bool(
+        entity
+        and entity.device_id == device_id
+        and entity.platform == "mobile_app"
+        and entity.config_entry_id == entry_id
+    )
+
+
+def _web_ipad(hass: HomeAssistant, user_id: str, max_age: timedelta) -> dict | None:
+    device = _web_ipad_identity(hass, user_id)
+    if not device:
+        return None
+    entry_id = device.pop("entry_id")
+    if not _registered(er.async_get(hass), device["brightness"], device["device_id"], entry_id):
+        return None
+    reading = hass.states.get(device["brightness"])
     if not reading or reading.attributes.get("restored"):
         return None
     value = float(reading.state)
-    if not 0 <= value <= 100 or not timedelta(0) <= dt_util.utcnow() - reading.last_reported < LIVE:
+    if (
+        not 0 <= value <= 100
+        or not timedelta(0) <= dt_util.utcnow() - reading.last_reported < max_age
+    ):
         return None
     return device
 
@@ -232,7 +264,7 @@ class WallScreen:
         self.wall: dict | None = None
         # The last night level sent: {"level", "at" (ISO time)}.
         self.sent: dict | None = None
-        self._web_request: tuple[str, str, datetime] | None = None
+        self._web_request: _WebRequest | None = None
         self._web_attempt: dict | None = None
         # None until a panel reports Ro. Never persist view/liveness across HA restarts.
         self._in_ro: bool | None = None
@@ -317,11 +349,11 @@ class WallScreen:
             return False
         return True
 
-    def _web_device(self, user_id: str | None) -> dict | None:
+    def _web_device(self, user_id: str | None, max_age: timedelta = WEB_READING_AGE) -> dict | None:
         if not user_id:
             return None
         try:
-            device = _web_ipad(self.hass, user_id)
+            device = _web_ipad(self.hass, user_id, max_age)
         except Exception:
             # Missing/invalid states or registries never grant brightness access.
             return None
@@ -336,32 +368,73 @@ class WallScreen:
             return None
         return device
 
+    def _night_date(self) -> str:
+        """Local start date of this night. Midnight alone must never re-arm a command."""
+        now = self._now()
+        hour, minute = clock_time(self.night_from) or (0, 0)
+        if (now.hour, now.minute) < (hour, minute):
+            now -= timedelta(days=1)
+        return now.date().isoformat()
+
     @callback
     def web_dim_activity(
-        self, user_id: str, device_id: str | None, rest: bool, uptime_s: int, visible_s: int
+        self,
+        user_id: str,
+        device_id: str | None,
+        rest: bool,
+        uptime_s: int,
+        visible_s: int,
+        client_id: str | None = None,
     ) -> bool:
-        """One heartbeat authorizes one check. Leaving Ro, suspending or opting out cancels queued work."""
-        if self._web_request and self._web_request[0] == user_id:
+        """One heartbeat authorizes one check. Only the same client can undo a confirmed hold."""
+        pending = self._web_request
+        if pending and (pending.user, pending.client) == (user_id, client_id):
             self._web_request = None
-        if not device_id or not rest or min(uptime_s, visible_s) < SETTLED_S or not self.night():
+        elif pending and pending.client:
             return False
-        device = self._web_device(user_id)
+        last = self._web_attempt
+        if (
+            last
+            and last.get("client")
+            and (
+                not client_id
+                or (last.get("client") != client_id and last.get("night") == self._night_date())
+                or last.get("user") != user_id
+                or (device_id and last.get("device_id") != device_id)
+            )
+        ):
+            return False
+        release = not device_id or not rest or not self.night()
+        if release:
+            if not client_id or not last or last.get("client") != client_id:
+                return False
+            device_id = last["device_id"]
+        elif min(uptime_s, visible_s) < SETTLED_S:
+            return False
+        device = self._web_device(user_id, WEB_READING_AGE if client_id else LIVE)
         if not device or device["device_id"] != device_id:
+            if client_id:
+                record_device_fault(self.hass, "dim_unavailable")
             return False
-        self._web_request = (user_id, device_id, dt_util.utcnow())
+        self._web_request = _WebRequest(user_id, device_id, client_id, dt_util.utcnow(), release)
         return True
 
-    async def _apply_web_request(self, request: tuple[str, str, datetime]) -> None:
-        user_id, device_id, at = request
+    async def _apply_web_request(self, request: _WebRequest) -> None:
+        user_id, device_id, client_id, at, release = request
         now = dt_util.utcnow()
-        if not self.night() or not timedelta(0) <= now - at < LIVE:
+        if not timedelta(0) <= now - at < LIVE or (not release and not self.night()):
             return
-        device = self._web_device(user_id)
+        device = self._web_device(user_id, WEB_READING_AGE if client_id else LIVE)
         if not device or device["device_id"] != device_id:
             return
         reading = self.hass.states.get(device["brightness"])
         value = round(float(reading.state))
         target = self.night_brightness
+        if client_id:
+            record_device_fault(self.hass, "dim_unavailable", active=False)
+            await self._apply_bound_dim(request, device, reading, value, now)
+            return
+        # Older panels have no client identity and cannot acquire a reversible hold.
         last = self._web_attempt
         if last and last.get("device_id") == device_id and last["level"] == target:
             sent_at = datetime.fromisoformat(last["at"])
@@ -377,6 +450,81 @@ class WallScreen:
         # dispatch, including on timeout. No retry until this device actually reported the requested level.
         self._web_attempt = {"device_id": device_id, "level": target, "at": now.isoformat()}
         await self._send(target, device)
+
+    async def _apply_bound_dim(
+        self, request: _WebRequest, device: dict, reading: Any, value: int, now: datetime
+    ) -> None:
+        """Save the pre-Ro level once. Never fight an intervening adjustment or retry an unknown send."""
+        last = self._web_attempt
+        prior = value
+        if last and not request.release:
+            sent = datetime.fromisoformat(last["at"])
+            expired = (
+                (last["night"] != self._night_date())
+                if last.get("night")
+                else now - sent >= WEB_READING_AGE
+            )
+            if expired:
+                # A new night is a distinct request, and still needs newer device evidence.
+                if reading.last_reported <= sent:
+                    return
+                self._web_attempt = last = None
+        if last and last.get("device_id") == request.device:
+            sent = datetime.fromisoformat(last["at"])
+            restoring = last.get("restoring", False)
+            fault = "dim_restore_failed" if restoring else "dim_unconfirmed"
+            if not last.get("confirmed"):
+                # The sensor may still carry the previous value after notify returned. A late unrelated
+                # change to the same level is not confirmation of our command.
+                if value != last["level"] or not sent < reading.last_reported < sent + LIVE:
+                    if now - sent >= LIVE:
+                        record_device_fault(self.hass, fault)
+                    return
+                last["confirmed"] = True
+                last["changed"] = getattr(
+                    reading, "last_changed", reading.last_reported
+                ).isoformat()
+                record_device_fault(self.hass, fault, active=False)
+            if restoring:
+                self._web_attempt = None
+                if request.release:
+                    return
+            elif not last.get("client"):
+                # An older panel never saved the pre-Ro value. Do not invent a restoration.
+                self._web_attempt = None
+                return
+            else:
+                changed = getattr(reading, "last_changed", None)
+                if value != last["level"] or (
+                    changed and changed.isoformat() != last.get("changed")
+                ):
+                    last["overridden"] = True
+                if last.get("overridden"):
+                    if request.release:
+                        self._web_attempt = None
+                    return
+                prior = last.get("prior")
+                if not _level(prior):
+                    return
+        elif request.release:
+            return
+        target = prior if request.release else min(prior, self.night_brightness)
+        if target == value:
+            return
+        self._web_attempt = {
+            "device_id": request.device,
+            "user": request.user,
+            "client": request.client,
+            "night": self._night_date(),
+            "level": target,
+            "at": now.isoformat(),
+            "prior": prior,
+            "restoring": request.release,
+        }
+        if not await self._send(target, device):
+            record_device_fault(
+                self.hass, "dim_restore_failed" if request.release else "dim_unconfirmed"
+            )
 
     @callback
     def panel_activity(self, user_id: str, rest: bool, uptime_s: int, visible_s: int) -> bool:

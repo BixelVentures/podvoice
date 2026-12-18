@@ -18,6 +18,7 @@ import {installFrameMeter} from '../lib/diagnostics/frame-meter';
 import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
 import {installResync} from '../lib/ha/resync';
+import {installTalkVolume} from './talk-volume';
 import {installWallTalkGuard, useWallTalk} from './wall-talk';
 import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
@@ -31,7 +32,7 @@ import {installHostLock} from './host-lock';
 import {wallKey} from '../lib/ha/wall';
 import type {WallScreen} from '../lib/ha/wall';
 import {useScreenSettings} from './screen-settings';
-import {getWebKioskSnapshot, installWebKiosk} from './web-kiosk';
+import {getWebKioskSnapshot, installWebKiosk, subscribeWebKiosk} from './web-kiosk';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
 import {createReporter, installErrorReporting} from './report';
@@ -263,6 +264,10 @@ export class PodViewPanel extends HTMLElement {
       installWallTalkGuard(doc),
       installHostLock(win),
       installWebKiosk(win),
+      testPanel ? () => undefined : installTalkVolume(win, transport, () => {
+        const wall = queryClient.getQueryData<WallScreen>(wallKey);
+        return wall?.device?.source === 'user' && !wall.dims_screen ? wall.device.device_id ?? null : null;
+      }),
       installLastKnown(),
       installErrorReporting(reporter, win),
       installStallRecorder({
@@ -285,9 +290,22 @@ export class PodViewPanel extends HTMLElement {
       installHeartbeat({
         win,
         seconds: () => numberOption('heartbeat_seconds', 60),
-        subscribeRest: beat => useRest.subscribe((state, before) => {
-          if (state.active !== before.active) beat();
-        }),
+        subscribeRest: beat => {
+          const rest = useRest.subscribe((state, before) => {
+            if (state.active !== before.active) beat();
+          });
+          const settings = useScreenSettings.subscribe((state, before) => {
+            if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId) beat();
+          });
+          let enabled = getWebKioskSnapshot().enabled;
+          const kiosk = subscribeWebKiosk(() => {
+            const next = getWebKioskSnapshot().enabled;
+            if (next === enabled) return;
+            enabled = next;
+            beat();
+          });
+          return () => { rest(); settings(); kiosk(); };
+        },
         onAnswer: answer => {
           this.#flushFaults?.();
           const nav = useNav.getState();
@@ -312,7 +330,8 @@ export class PodViewPanel extends HTMLElement {
           const dim = web.available && web.enabled && autoDim && wall?.auto_dim && !wall.dims_screen &&
             wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
             webDimDeviceId && webDimDeviceId === wall.device.device_id;
-          return {bundle: runningBundleId() || 'dev', room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
+          return {webKiosk: web.available && web.enabled, bundle: runningBundleId() || 'dev',
+            room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
             webDimDeviceId: dim ? webDimDeviceId : null, rest: useRest.getState().active};
         },
       }),

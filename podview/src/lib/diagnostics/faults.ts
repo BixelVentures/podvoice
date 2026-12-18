@@ -23,11 +23,33 @@ export function vehicleActivity(value: unknown) {
   return vehicleWrites[action as VehicleAction];
 }
 
+// Only observation owners signal recovery. Silence alone is never evidence for resume_no_input.
+const deviceEvents = {
+  wake_activation_needed: 'blocked', wake_denied: 'policy', wake_lost: 'unavailable', wake_unavailable: 'unavailable',
+  resume_no_input: 'blocked',
+  dim_unconfirmed: 'unconfirmed', dim_restore_failed: 'unconfirmed', dim_unavailable: 'unavailable',
+  volume_unconfirmed: 'unconfirmed', volume_restore_failed: 'unconfirmed', volume_unavailable: 'unavailable',
+} as const;
+export type DeviceFault = keyof typeof deviceEvents;
+let deviceEdge: ((event: DeviceFault, active: boolean) => void) | undefined;
+
+export function recordDeviceFault(event: DeviceFault, active = true): void {
+  if (typeof event !== 'string' || !Object.hasOwn(deviceEvents, event) || typeof active !== 'boolean') return;
+  try {
+    deviceEdge?.(event, active);
+  } catch { /* Device control must not depend on diagnostics. */ }
+}
+
+function validDeviceCode(action: string, code: string) {
+  return !Object.hasOwn(deviceEvents, action) || code === 'recovered' || code === deviceEvents[action as DeviceFault];
+}
+
 const screens = new Set([
   'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers', 'tasks',
   'recipes', 'recipe', 'rest', 'queue', 'other',
 ]);
 const actions = new Set([
+  ...Object.keys(deviceEvents),
   'read', 'wall', 'radio_read', 'speaker_rooms',
   'vehicle_status', 'vehicle_history', 'vehicle_prepare', ...Object.values(vehicleWrites),
   'start', 'move', 'play', 'skip', 'volume', 'mute', 'seek', 'queue_jump', 'queue_add', 'light', 'timer', 'robot',
@@ -59,7 +81,7 @@ const schema = z.strictObject({
   batch: z.string().regex(/^[a-f0-9]{32}$/),
   bundle: z.string().regex(digest),
   at: z.int().refine(fresh),
-  rows: z.array(row.extend(traceSchema.partial().shape).refine(r =>
+  rows: z.array(row.extend(traceSchema.partial().shape).refine(r => validDeviceCode(r.action, r.code)).refine(r =>
     (r.stage === undefined && r.cause === undefined) ||
     (!!r.stage && !!r.cause && r.code !== 'ok' && r.code !== 'recovered'),
   )).min(1).max(32),
@@ -79,7 +101,7 @@ export function recordFault(
   action: string, code: string, elapsedMs = 0, screen?: string, trace?: FaultTrace,
 ): void {
   try {
-    if (!collect || !actions.has(action) || !codes.has(code)) return;
+    if (!collect || !actions.has(action) || !codes.has(code) || !validDeviceCode(action, code)) return;
     if (trace === undefined) {
       collect(action, code, elapsedMs, screen);
       return;
@@ -212,6 +234,20 @@ export function installFaults({source, win, context}: Options) {
     open.rows.push({screen, action, code, count: 1, max_ms: ms, ...trace});
     schedule(interval);
   };
+  const openDeviceFaults = new Map<DeviceFault, string>();
+  deviceEdge = (event, active) => {
+    const origin = openDeviceFaults.get(event);
+    if (active === (origin !== undefined)) return;
+    if (active) {
+      const {bundle, screen} = context();
+      if (!digest.test(bundle)) return;
+      record(event, deviceEvents[event], 0, screen);
+      openDeviceFaults.set(event, screens.has(screen) ? screen : 'other');
+    } else {
+      record(event, 'recovered', 0, origin);
+      openDeviceFaults.delete(event);
+    }
+  };
   collect = record;
   const visibility = () => {
     if (win.document.hidden) seal();
@@ -224,7 +260,10 @@ export function installFaults({source, win, context}: Options) {
     flush,
     dispose() {
       disposed = true;
-      if (collect === record) collect = undefined;
+      if (collect === record) {
+        collect = undefined;
+        deviceEdge = undefined;
+      }
       clearTimeout(timer);
       clearTimeout(deadline);
       win.document.removeEventListener('visibilitychange', visibility);

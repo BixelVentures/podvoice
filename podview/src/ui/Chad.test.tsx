@@ -161,3 +161,24 @@ it('opens the mouth only for measured output, without restarting Motion per samp
   expect(opening()).toBeLessThan(1);
   expect(update).toHaveBeenCalledTimes(1);
 });
+
+it('uncovers the existing frame after Ro without redrawing the dots or resetting the gesture', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update');
+  const scene = (shown: boolean, phase: 'ready' | 'listening' = 'ready') =>
+    <Shown value={shown}><Chad phase={phase} size={322} /></Shown>;
+  const view = render(scene(true));
+  const dots = ctx.ellipse.mock.calls.length;
+  view.rerender(scene(false));
+  fireEvent(window, new Event('pageshow'));
+  expect(update).toHaveBeenCalledTimes(1);
+  view.rerender(scene(true));
+  expect(ctx.ellipse).toHaveBeenCalledTimes(dots);
+  expect(update).toHaveBeenCalledTimes(2);
+  view.rerender(scene(false, 'listening'));
+  expect(ctx.clearRect).toHaveBeenCalledTimes(1);
+  view.rerender(scene(true, 'listening'));
+  expect(ctx.clearRect).toHaveBeenCalledTimes(2);
+  expect(ctx.rotate.mock.calls.at(-1)?.[0]).toBeLessThan(0);
+});

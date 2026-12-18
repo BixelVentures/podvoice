@@ -148,7 +148,14 @@ def async_register_panel_websocket(hass: HomeAssistant) -> None:
     register_panel_stall(hass)
     # The wall's long-press conversation on Svar: PodVoice's talk engine, relayed (wall_talk.py).
     register_wall_talk(hass)
-    for command in (ws_timer_read, ws_timer_subscribe, ws_panel_report, ws_panel_heartbeat):
+    for command in (
+        ws_timer_read,
+        ws_timer_subscribe,
+        ws_panel_report,
+        ws_panel_heartbeat,
+        ws_panel_volume,
+        ws_panel_leave,
+    ):
         websocket_api.async_register_command(hass, command)
 
 
@@ -261,6 +268,45 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "podvoice/panel_leave",
+        vol.Required("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
+    }
+)
+@callback
+def ws_panel_leave(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    # A release must never count as a new heartbeat from a visible wall.
+    wall = hass.data.get("podvoice_wall_screen")
+    if wall and wall.web_dim_activity(
+        connection.user.id, None, False, 0, 0, client_id=msg["web_client"]
+    ):
+        hass.async_create_task(wall.async_reconcile())
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "podvoice/panel_volume",
+        vol.Required("device_id"): vol.All(str, vol.Length(min=1, max=64)),
+        vol.Required("action"): vol.In(("start", "ping", "stop")),
+    }
+)
+@callback
+def ws_panel_volume(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    from .wall_volume import update_volume
+
+    talk = getattr(hass.data.get("podvoice_wall_talk"), "current", None)
+    # Stop always gets through to the lease owner, even after the talk socket closed.
+    permitted = msg["action"] == "stop" or (
+        talk is not None and not talk.done.is_set() and talk.user_id == connection.user.id
+    )
+    accepted = permitted and update_volume(
+        hass, connection, msg["id"], msg["action"], msg["device_id"]
+    )
+    connection.send_result(msg["id"], {"accepted": accepted})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "podvoice/panel_heartbeat",
         vol.Required("bundle"): vol.All(str, vol.Length(max=64)),
         vol.Required("uptime_s"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100_000_000)),
@@ -268,6 +314,7 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Optional("screen"): vol.Any(None, vol.All(str, vol.Length(max=32))),
         vol.Optional("mic"): vol.In(MIC_STATES),
         vol.Optional("ipad_app"): bool,
+        vol.Optional("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
         vol.Optional("web_dim_device_id"): vol.All(str, vol.Length(min=1, max=64)),
         vol.Optional("rest"): bool,
         vol.Optional("visible_s"): vol.All(int, vol.Range(min=0, max=100_000_000)),
@@ -296,9 +343,11 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
                 msg.get("rest", False),
                 msg["uptime_s"],
                 visible,
+                **({"client_id": msg["web_client"]} if "web_client" in msg else {}),
             )
         if web_requested or (
-            "web_dim_device_id" not in msg
+            "web_client" not in msg
+            and "web_dim_device_id" not in msg
             and "rest" in msg
             and wall.panel_activity(user_id, msg["rest"], msg["uptime_s"], visible)
         ):

@@ -62,6 +62,7 @@ it('waits for the gate, then gives a visual and verbal cue. A follow-up stays op
   const view = render(panel('starting'));
   const status = screen.getByRole('status');
   expect(status.textContent).toBe('Starter …');
+  expect(view.queryByText('Vent et øjeblik')).toBeNull();
   expect(view.container.querySelector('[data-mic-level]')).toBeNull();
   const face = view.container.querySelector('canvas');
   view.rerender(panel('listening'));

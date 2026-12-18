@@ -169,7 +169,9 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
         line: 'Regnvejr og torsdag aften', items: FAKE_PLAYLISTS.map(playlist)},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',
         items: FAKE_PLAYLISTS.slice(3, 5).map(playlist)},
-      {id: 'ai_season', title: 'Op mod jul', why: 'Fordi der er 35 dage til jul.',
+      {id: 'ai_daypart', title: 'Køkkenhygge', why: 'Fordi det er aften.',
+        items: [...FAKE_PLAYLISTS.slice(0, 1), ...FAKE_PLAYLISTS.slice(6, 9)].map(playlist)},
+      {id: 'ai_season', title: 'Vinterro', why: 'Fordi der er 35 dage til jul.',
         items: FAKE_PLAYLISTS.slice(5, 6).map(playlist)},
     ]});
   });

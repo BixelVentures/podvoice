@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import type {Hass} from '../ha/hass';
-import {installFaults, recordFault} from './faults';
+import {installFaults, recordDeviceFault, recordFault} from './faults';
 
 const bundle = '8fc4e44c4f47';
 const callWS = vi.fn<Hass['callWS']>();
@@ -223,5 +223,34 @@ it('separates structural failures, never accepting arbitrary values or additiona
   expect(callWS.mock.calls[0]?.[0].rows).toEqual([
     {screen: 'find', action: 'recipes', code: 'error', count: 2, max_ms: 6, stage: 'read', cause: 'object'},
     {screen: 'find', action: 'recipes', code: 'error', count: 1, max_ms: 7, stage: 'read', cause: 'type_error'},
+  ]);
+});
+
+it('logs only evidenced device edges, coalescing repeats without carrying device state into a new panel', async () => {
+  sender = open();
+  recordDeviceFault('wake_lost', false);
+  recordDeviceFault('private token' as 'wake_lost');
+  recordDeviceFault('wake_lost');
+  for (let n = 0; n < 100; ++n) recordDeviceFault('wake_lost');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(callWS).toHaveBeenCalledTimes(1);
+  expect(callWS.mock.calls[0]?.[0].rows).toEqual([
+    {screen: 'find', action: 'wake_lost', code: 'unavailable', count: 1, max_ms: 0},
+  ]);
+  recordDeviceFault('wake_lost', false);
+  recordDeviceFault('wake_lost', false);
+  recordDeviceFault('volume_restore_failed');
+  sender.flush();
+  expect(callWS.mock.calls[1]?.[0].rows).toEqual([
+    {screen: 'find', action: 'wake_lost', code: 'recovered', count: 1, max_ms: 0},
+    {screen: 'find', action: 'volume_restore_failed', code: 'unconfirmed', count: 1, max_ms: 0},
+  ]);
+  await vi.advanceTimersByTimeAsync(0); // Let the mock server acknowledge this batch before remount.
+  sender.dispose();
+  sender = open();
+  recordDeviceFault('volume_restore_failed');
+  sender.flush();
+  expect(callWS.mock.calls[2]?.[0].rows).toEqual([
+    {screen: 'find', action: 'volume_restore_failed', code: 'unconfirmed', count: 1, max_ms: 0},
   ]);
 });

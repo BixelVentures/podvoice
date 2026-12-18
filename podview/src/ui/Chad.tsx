@@ -293,9 +293,17 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
   const small = size <= 80;
   const pixels = min(644, round(size * 2));
   const interpolate = useRef<ReturnType<typeof expressions> | null>(null);
+  // Ro and the screen stack cover the same canvas. Suspend it like an app switch,
+  // so uncovering the panel does not draw the initial pose again during the transition.
+  const visible = useRef(false);
+  const syncShown = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    visible.current = shown;
+    syncShown.current?.();
+  }, [shown]);
   useLayoutEffect(() => {
     const c = canvas.current?.getContext('2d');
-    if (!shown || !c) {
+    if (!c) {
       interpolate.current = null;
       return;
     }
@@ -326,7 +334,7 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
       running = false;
     };
     const resume = () => {
-      if (document.hidden) {
+      if (!visible.current || document.hidden) {
         // A new phase while away starts in its own pose, not the suspended conversation's.
         if (last === null) interpolate.current = null;
         pause();
@@ -347,18 +355,19 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
       }
       if (!still) frame.update(update, true);
     };
+    syncShown.current = resume;
     resume();
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('pagehide', pause);
     window.addEventListener('pageshow', resume);
     return () => {
-      if (running && !still) cancelFrame(update);
-      running = false;
+      syncShown.current = null;
+      pause();
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('pagehide', pause);
       window.removeEventListener('pageshow', resume);
     };
-  }, [phase, reduced, shown, size, small]);
+  }, [phase, reduced, size, small]);
 
   return <canvas aria-hidden="true" ref={canvas} width={pixels} height={pixels}
     className={cx('pointer-events-none block shrink-0', className)} style={{width: size, height: size}} />;
