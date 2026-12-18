@@ -1,6 +1,6 @@
 ## 2.1.150
 
-- Chad kan starte musik i samme rum uden at afbryde samtalen, når lydstyrken gendannes.
+- Chad kan starte musik i samme rum uden at afbryde samtalen, når lydstyrken gendannes. Integration 0.1.134.
 
 ## 2.1.149
 
