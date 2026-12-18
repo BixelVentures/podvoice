@@ -4,7 +4,7 @@
 import {motion, useReducedMotion, useTransform} from 'motion/react';
 import {Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
-import {create} from 'zustand';
+import {AnswerCompanion} from './answer-companion';
 import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
@@ -150,7 +150,8 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
     <Topbar
       // The bar and the strip over it (the status bar's) are the page's one colour: nothing is painted there.
       className="relative z-[3] -mx-6 mt-4 shrink-0"
-      mini={playerVisible ? null : <MiniPlayer />}
+      mini={playerVisible ? null : screen === 'answers' && answer
+        ? weather => <MiniPlayer activeOnly>{weather}</MiniPlayer> : <MiniPlayer />}
       heading={detail?.title ?? title ?? TITLES[screen]}
       page={`${String(depth)}:${screen}:${detail?.kind ?? ''}`}
       direction={direction}
@@ -192,22 +193,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   );
 }
 
-// The canvas's exceptions to the player column (docs/PODVIEW-PARITY.md): recipes and tasks take the full
-// width; Ro has its own glass music card (Rest.tsx, over everything). A screen that shows a view without the player
-// only part of the time (the opened Svar card, A-SvarKort) says so while it shows it (useWithoutPlayer).
 const FULL_WIDTH: readonly ScreenId[] = ['recipes', 'recipe', 'tasks'];
-
-export const usePlayerOptOut = create<{screens: Partial<Record<ScreenId, boolean>>}>(() => ({screens: {}}));
-
-/** A screen showing a full-width view (the opened Svar card) hides the player column while `active`. */
-export function useWithoutPlayer(id: ScreenId, active: boolean) {
-  useEffect(() => {
-    usePlayerOptOut.setState(state => ({screens: {...state.screens, [id]: active}}));
-    return () => {
-      usePlayerOptOut.setState(state => ({screens: {...state.screens, [id]: false}}));
-    };
-  }, [id, active]);
-}
 
 function useConversation() {
   const room = useAnswerRoom();
@@ -277,8 +263,8 @@ function PlayerColumn({shown, chad, error, children}: {
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
-      <div className="absolute inset-0 flex flex-col" hidden={chad.inPanel}
-        style={{display: chad.inPanel ? 'none' : undefined}}>
+      <div className="absolute inset-0 flex flex-col" hidden={chad.inPanel || !shown}
+        style={{display: chad.inPanel || !shown ? 'none' : undefined}}>
         {children}
       </div>
       {chad.inPanel ? (
@@ -423,15 +409,17 @@ export const NO_WEATHER_TEXT = 'Se vejret';
 
 export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const mounted = useNav(useShallow(state => mountedScreens(state, ORDER)));
-  // A screen's width follows its player opt-out (the opened Svar card takes the player's column).
-  const optOut = usePlayerOptOut(state => state.screens);
+  const detail = useNav(state => state.stack.findLast(entry => entry.screen === 'answers')?.answer);
   const screen = useNav(currentScreen);
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
   const board = voice.board && (screen === 'recipes' || screen === 'tasks');
   const requested = (voice.active && !board) || voice.phase === 'error';
-  const narrow = (id: ScreenId) => !optOut[id] && (!FULL_WIDTH.includes(id) || requested);
-  const column = narrow(screen);
+  // Keep the detail canvas mounted while its question list slides away. A new automatic
+  // answer belongs beside Chad even when it arrives just after speech has finished.
+  const companion = !!detail && !detail.expanded && (detail.presented || requested);
+  const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
+  const column = narrow(screen) || (screen === 'answers' && companion);
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
     inPanel: column && (requested || screen === 'answers' || (screen === 'home' && quiet))};
   const reduced = useReducedMotion();
@@ -486,7 +474,11 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
               // The stack already animates every screen. Only a fixed-width board needs to slide
               // independently when Chad arrives. Keep the same wrapper across both phases.
               if (!FULL_WIDTH.includes(id)) {
-                return <div className={cx('flex flex-[1_0_auto] flex-col', width)}>{content}</div>;
+                return <div className={cx('flex flex-[1_0_auto] flex-col', width)}>
+                  {id === 'answers'
+                    ? <AnswerCompanion.Provider value={companion}>{content}</AnswerCompanion.Provider>
+                    : content}
+                </div>;
               }
               return (
                 <motion.div initial={false} inert={parked}

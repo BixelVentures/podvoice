@@ -88,12 +88,11 @@ describe('Svar illustrations', () => {
     expect(monday.textContent).not.toContain('(-3)');
   });
 
-  it('shows the question first, the answer once and the next question below the graphic', () => {
-    const {container} = render(<AnswerCard connected answer={orbit} footer={<p>Næste spørgsmål</p>} />);
+  it('shows the question first, the answer once and no next-question footer', () => {
+    const {container} = render(<AnswerCard connected answer={orbit} />);
     expect(screen.getByRole('heading').textContent).toBe(orbit.title);
     expect(screen.getByText('Månen falder hele tiden mod Jorden.')).toBeTruthy();
-    expect(container.querySelector('[data-answer-art]')?.parentElement?.nextElementSibling?.textContent)
-      .toBe('Næste spørgsmål');
+    expect(container.querySelector('[data-answer-art]')?.parentElement?.nextElementSibling).toBeNull();
   });
 
   it('never infers an illustration from the wording or chart labels, including in history', () => {

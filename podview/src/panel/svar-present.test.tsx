@@ -127,6 +127,17 @@ describe('a voice answer on the wall', () => {
       },
     );
 
+    it('shows a local follow-up that arrives after speech while reading a previous answer', async () => {
+      await start();
+      act(() => {
+        useNav.getState().push('answers');
+        useNav.getState().openAnswer('c'.repeat(32));
+        useAnswerSession.setState({...own, until: Date.now() + 5000});
+      });
+      await pushWallAnswer(false, true);
+      expect(useNav.getState().stack.at(-1)?.answer).toMatchObject({id: 'e'.repeat(32), presented: false});
+    });
+
     it('counts delivery separately from a foreground card, without logging its content', async () => {
       await start();
       const report = vi.spyOn(diagnostics, 'recordFault');

@@ -1,5 +1,5 @@
 // A-SvarKort and SvarK-Spec (design canvas): the answer card, its media and the »Tidligere svar« list beside it. One
-// card per answer (736 wide and as tall as its content, owner 30 Nov; padding 32, radius 24, the domain's tone and its
+// card per answer (as tall as its content; padding 32, radius 24, the domain's tone and its
 // corner dots): a header (type glyph 20 · label
 // 15/600 · time 15 mono), follow-ups in the same card with the newest on top, the title 44/48, the question 17/24, a
 // media surface (white, radius 20, padding 32) and the actions (K-Btn 56, 16 apart). Spacing only 8 · 16 · 24 · 32.
@@ -90,7 +90,8 @@ export interface SvarCardProps {
   /** »Svarkort · bygges«: the title and the media wait in their own places. */
   building?: boolean;
   /** A full-width reading view of this card. The caller owns the choice and the adjacent column. */
-  reading?: {expanded: boolean; hidden: boolean; collapseLabel: string; toggle: () => void};
+  reading?: {id: string; current: boolean; expanded: boolean; hidden: boolean;
+    collapseLabel: string; toggle: () => void};
   /** A K-Notice above the title (afbrudt, offline, fejl). */
   notice?: ReactNode;
   /** The media surface (SvarMedia or a form); none for a text answer. */
@@ -124,9 +125,10 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       : 'text-[44px] leading-[48px] font-extrabold tracking-[-0.03em]';
   return (
     <motion.article aria-label={building ? 'Svarer…' : kind} data-answer-card="" hidden={reading?.hidden}
+      data-answer-key={reading?.id} data-answer-current={reading?.current}
       {...data} {...rise(0)}
       className={cx('relative flex-none flex-col overflow-hidden rounded-[24px]', reading?.hidden ? 'hidden' : 'flex',
-        reading?.expanded ? 'w-full' : 'w-[736px]',
+        reading ? 'w-full' : 'w-[736px]',
         '@max-[540px]/session:w-full @max-[540px]/session:p-6',
         'p-8 font-pv text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', SVAR_TONE[building ? 'svar' : tone].bg,
         className)}>
@@ -483,7 +485,7 @@ export interface SvarMiniProps {
   live?: boolean;
   /** How many answers the conversation holds; shown as »· 3« only when more than one. */
   count?: number;
-  /** In the narrow column, show this turn's title over multiple lines, with its position and time. */
+  /** In the narrow session list, show the first question, answer count and latest time. */
   turn?: number;
   onPress: () => void;
 }
@@ -502,7 +504,7 @@ export function SvarMini({id, title, time, current, live, count = 1, turn, onPre
         current && 'bg-pv-dark text-pv-on-dark')}>
       <span className={cx('flex w-full justify-between text-[15px] leading-5 font-medium tabular-nums',
         current ? 'text-pv-on-dark-2' : 'text-pv-ink-3')}>
-        <span>{String(turn).padStart(2, '0')}</span>
+        <span>{count === 1 ? '1 svar' : `${String(count)} svar`}</span>
         {time ? <time>{time}</time> : null}
       </span>
       <span className="line-clamp-4 w-full text-[17px] leading-[22px] font-semibold wrap-anywhere">{title}</span>
@@ -558,7 +560,7 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden, que
   }, [listRef]);
   return (
     <aside hidden={hidden} className={cx('h-full max-h-[696px] min-w-0 flex-none flex-col gap-4',
-      questions ? 'w-[200px]' : 'w-[372px]',
+      questions ? 'w-[276px]' : 'w-[372px]',
       'font-pv text-pv-ink', hidden ? 'hidden' : 'flex')} aria-labelledby={id}>
       <header className="flex h-8 flex-none items-center">
         <h2 id={id} className="text-[22px] font-extrabold">{title}</h2>
@@ -577,22 +579,98 @@ export function SvarToday({title, children, newer, onNewer, listRef, hidden, que
   );
 }
 
+interface SessionRow {id: string; title: string; time: string; count: number}
+type Reading = NonNullable<SvarCardProps['reading']>;
+
 /**
- * The answer column (owner, 30 Nov: each visual answer as tall as its content, clearly apart): 736 wide, the column's
- * height, the cards of one conversation stacked newest on top, 16 apart (the kit's gap), each at its own height. It
- * scrolls when the cards outgrow it, the indicator in its own lane in the gap beside the list.
+ * One track moves the sessions and the continuous answer column together as Chad enters.
+ * The 276 px list and its 24 px gap slide left without losing either scroll position.
+ * The answer itself is 832, 736 beside Chad or 1132 expanded, plus a 12 px indicator lane.
  */
-export function SvarStack({children, count, label, stackRef, expanded, split}: {
-  split?: boolean;
-  children: ReactNode; count: number; label: string; stackRef?: React.Ref<HTMLElement>; expanded?: boolean;
+export function SvarStack({children, label, session, sessions, current, onSession, onTurn, onExpand,
+  expanded, companion, collapseLabel}: {
+  session: string; sessions: readonly SessionRow[]; current: string; label: string;
+  onSession: (id: string) => void; onTurn: (id: string) => void; onExpand: (id: string | null) => void;
+  expanded: boolean; companion?: boolean; collapseLabel: string;
+  children: (reading: (id: string) => Reading) => ReactNode;
 }) {
+  const reduced = useReducedMotion();
+  const parked = expanded || companion === true;
+  const stack = useRef<HTMLElement>(null);
+  const position = useRef<{id: string; top: number} | null>(null);
+  const scrolled = useRef<string | null>(null);
+  const placed = useRef<number | null>(null);
+  const offset = useRef(0);
+
+  // The list alone owns the scroll. A new answer lands at its start, a scroll-driven route
+  // change never snaps back, and leaving full screen restores the exact earlier position.
+  useLayoutEffect(() => {
+    const node = stack.current;
+    const card = node?.querySelector<HTMLElement>('[data-answer-current="true"]');
+    if (!node || !card) return;
+    if (expanded) node.scrollTop = 0;
+    else if (position.current?.id === current) {
+      node.scrollTop = position.current.top;
+    } else if (scrolled.current !== current) {
+      node.scrollTop = card.offsetTop;
+    }
+    if (!expanded) position.current = null;
+    scrolled.current = null;
+    offset.current = card.offsetTop;
+    placed.current = node.scrollTop;
+  }, [current, expanded, session]);
+
+  useLayoutEffect(() => {
+    const node = stack.current;
+    const card = node?.querySelector<HTMLElement>('[data-answer-current="true"]');
+    if (!node || !card || expanded) return;
+    node.scrollTop += card.offsetTop - offset.current;
+    offset.current = card.offsetTop;
+    placed.current = node.scrollTop;
+  }, [companion, expanded]);
+
+  const reading = (id: string): Reading => ({
+    id, current: id === current, expanded: expanded && id === current, hidden: expanded && id !== current,
+    collapseLabel, toggle: () => {
+      if (!expanded) {
+        position.current = {id, top: stack.current?.scrollTop ?? 0};
+        if (id !== current) onTurn(id);
+      }
+      onExpand(expanded ? null : id);
+    },
+  });
   return (
-    <ScrollArea {...(stackRef ? {ref: stackRef} : {})} aria-label={label} data-answer-session={String(count)}
-      // 512 beside the question feed, 736 alone or 1132 expanded, plus the 12 px indicator lane.
-      className={cx('flex h-full max-h-[696px] flex-none flex-col gap-4',
-        expanded ? 'w-[1144px]' : split ? 'w-[524px] @container/session' : 'w-[748px]')}>
-      {children}
-    </ScrollArea>
+    <motion.div initial={false} animate={{x: parked ? 0 : 300}} transition={reduced ? {duration: 0} : TRANSITION.nav}
+      className="relative flex h-full flex-none">
+      <motion.div initial={false} animate={{opacity: parked ? 0 : 1}}
+        transition={reduced ? TRANSITION.reduced : TRANSITION.fade}
+        aria-hidden={parked} inert={parked} className="absolute top-0 right-full mr-6 h-full">
+        <SvarSessions rows={sessions} current={session} onChoose={onSession} />
+      </motion.div>
+      <ScrollArea ref={stack} aria-label={label}
+        data-answer-session={String(sessions.find(s => s.id === session)?.count)}
+        className={cx('@container/session relative flex h-full max-h-[696px] flex-none flex-col gap-4',
+          expanded ? 'w-[1144px]' : companion ? 'w-[748px]' : 'w-[844px]')}
+        onScroll={event => {
+          const node = event.currentTarget;
+          if (expanded || placed.current === node.scrollTop || !node.clientHeight) return;
+          placed.current = null;
+          const cards = node.querySelectorAll<HTMLElement>('[data-answer-card]');
+          const bottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+          const line = node.scrollTop + node.clientHeight / 3;
+          let card = cards[0];
+          for (const next of cards) {
+            if (node.scrollTop <= 0 || (!bottom && next.offsetTop > line)) break;
+            card = next;
+          }
+          if (card?.dataset.answerKey && card.dataset.answerKey !== current) {
+            scrolled.current = card.dataset.answerKey;
+            onTurn(card.dataset.answerKey);
+          }
+        }}>
+        {children(reading)}
+      </ScrollArea>
+    </motion.div>
   );
 }
 
@@ -635,8 +713,8 @@ export function SvarHistoryRow({id, title, time, topic, count, icon, tone, illus
   );
 }
 
-export function SvarQuestions({turns, current, onChoose}: {
-  turns: readonly {id: string; title: string; time: string}[];
+function SvarSessions({rows, current, onChoose}: {
+  rows: readonly SessionRow[];
   current: string;
   onChoose: (id: string) => void;
 }) {
@@ -649,29 +727,14 @@ export function SvarQuestions({turns, current, onChoose}: {
     const item = selected.getBoundingClientRect();
     if (item.top < bounds.top) node.scrollTop -= bounds.top - item.top + 8;
     else if (item.bottom > bounds.bottom) node.scrollTop += item.bottom - bounds.bottom + 8;
-  }, [current, turns.length]);
+  }, [current, rows.length]);
   return (
-    <SvarToday questions title="Samtalen" listRef={list}>
-      {turns.map(({id, title, time}, index) => (
-        <SvarMini key={id} id={id} turn={index + 1} title={title} time={time}
+    <SvarToday questions title="Samtaler" listRef={list}>
+      {rows.map(({id, title, time, count}, index) => (
+        <SvarMini key={id} id={id} turn={index + 1} count={count} title={title} time={time}
           current={id === current} onPress={() => { if (id !== current) onChoose(id); }} />
       ))}
     </SvarToday>
-  );
-}
-
-export function SvarTurn({title, next, onPress}: {title: string; next: boolean; onPress: () => void}) {
-  const label = next ? 'Næste spørgsmål' : 'Forrige spørgsmål';
-  return (
-    <TapButton aria-label={label} onPress={onPress}
-      className={cx(pressable,
-        'mt-5 flex min-h-16 w-full items-center gap-3 border-t border-pv-ink/15 pt-4 text-left')}>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-[15px] leading-5 text-pv-ink-3">{label}</span>
-        <strong className="text-[18px] leading-6 wrap-break-word">{title}</strong>
-      </span>
-      <Glyph name={next ? 'chevron' : 'back'} size={21} />
-    </TapButton>
   );
 }
 

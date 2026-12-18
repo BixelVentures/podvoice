@@ -248,8 +248,8 @@ export interface TopbarProps {
     onPress: () => void;
     inPanel: boolean;
   };
-  /** The compact player takes the weather slot when provided by the panel. */
-  mini?: ReactNode;
+  /** The compact player takes the weather slot. A conditional player can return the weather while idle. */
+  mini?: ReactNode | ((weather: ReactNode) => ReactNode);
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
@@ -317,6 +317,7 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
   onClock, page, direction = 1, className, svarLabel, mini, chad}: TopbarProps) {
+  const weatherKey = weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null;
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
@@ -436,11 +437,15 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
           charged={svar.charged ?? false} />
       )}
       <div className={cx('grid items-center justify-self-end',
+        chad && typeof mini === 'function' && [
+          'has-[[data-topbar=weather]]:w-[248px] has-[[data-topbar=weather]]:grid-cols-2',
+          'has-[[data-topbar=weather]]:gap-0',
+        ],
         chad ? (mini ? 'w-[372px] grid-cols-[250px_106px] justify-end gap-3' : 'w-[248px] grid-cols-2')
           : mini ? 'w-[472px] grid-cols-[116px_250px_106px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
         {chad ? null : statusChip}
         <div className="flex min-w-0 justify-center">
-          {mini ?? (weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null)}
+          {typeof mini === 'function' ? mini(weatherKey) : mini ?? weatherKey}
         </div>
         <div className="flex min-w-0 justify-end">
           {onClock ? (

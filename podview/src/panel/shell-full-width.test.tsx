@@ -68,3 +68,53 @@ it('keeps a board opened by voice usable with Stop in the topbar and returns to 
     resetWallTalk();
   }
 });
+
+it('separates reading an answer from an incoming Chad card and restores the chosen turn', async () => {
+  resetNav();
+  const fake = createFakeHass();
+  transport.setPanel(FAKE_PANEL);
+  transport.setHass(fake.hass);
+  transport.resync();
+  const {container, unmount} = render(<Providers><Shell /></Providers>);
+  const nav = useNav.getState();
+  const inBar = () => container.querySelector('#open-talk');
+  const inPanel = () => container.querySelector('#chad-panel-action');
+  const card = () => container.querySelector('[data-answer-card][data-answer-current=true]:not([hidden])');
+  try {
+    addonAnswers.followUp = true;
+    act(() => {
+      nav.push('answers');
+      fake.pushAll('podvoice/answers_subscribe');
+      nav.openAnswer('f'.repeat(32));
+    });
+    await waitFor(() => { expect(card()?.textContent).toContain('Lyset fra Månen'); });
+    const selected = card();
+    expect(inBar()).toBeTruthy();
+    expect(inPanel()).toBeNull();
+    for (const phase of ['starting', 'listening', 'thinking', 'speaking', 'followup'] as const) {
+      act(() => { useWallTalk.setState({phase}); });
+      expect(inBar()).toBeNull();
+      expect(inPanel()).toBeTruthy();
+      expect(card()).toBe(selected);
+      expect(container.querySelector('#mini-player')).toBeNull();
+      expect(container.querySelector('#panel-mini-player')).toBeTruthy();
+    }
+    act(() => { useWallTalk.setState({phase: 'idle'}); });
+    expect(inBar()).toBeTruthy();
+    expect(card()).toBe(selected);
+    expect(container.querySelector('[data-answer-turn][aria-current=true]')?.textContent).toContain('Månen');
+    // A card coming from Chad stays beside him, even if it arrives after speech ended.
+    act(() => { nav.openAnswer('f'.repeat(32), true); });
+    expect(inPanel()).toBeTruthy();
+    expect(inBar()).toBeNull();
+    act(() => { nav.expandAnswer('f'.repeat(32)); });
+    expect(inBar()).toBeTruthy();
+    expect(inPanel()).toBeNull();
+    act(() => { nav.expandAnswer(null); });
+    expect(inPanel()).toBeTruthy();
+  } finally {
+    addonAnswers.followUp = false;
+    unmount();
+    resetWallTalk();
+  }
+});

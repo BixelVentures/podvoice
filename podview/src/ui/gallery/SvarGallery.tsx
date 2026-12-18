@@ -10,7 +10,7 @@ import {Segment} from '../Controls';
 import {Notice} from '../Notice';
 import {VoicePanel} from '../VoicePanel';
 import {SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, SvarComparison, SvarFacts, SvarHome, SvarImage,
-  SvarHistoryDay, SvarHistoryRow, SvarQuestions, SvarStack,
+  SvarHistoryDay, SvarHistoryRow, SvarStack,
   SvarMedia, SvarMini, SvarNodes, SvarScore, SvarSteps, SvarTimeline, SvarToday} from '../Svar';
 import type {SvarTone} from '../Svar';
 import {SVAR_PILL, Topbar} from '../Topbar';
@@ -267,22 +267,27 @@ const examples: {title: string; art: Interaction}[] = [
   ]}},
 ];
 
-function QuestionGallery() {
-  const turns = [byKey('fact'), byKey('weather'), byKey('music')];
-  const [current, choose] = useState('weather');
+function SessionGallery() {
+  const conversations = [[byKey('fact'), byKey('weather'), byKey('music')], [byKey('home-lys')], [SPORT]];
+  const [current, choose] = useState('fact');
   const [expanded, toggle] = useState(false);
+  const turns = conversations.find(items => items.some(item => item.id === current)) ?? [];
+  const sessions = conversations.map((items, index) => ({
+    ...row(items[0] ?? SPORT), count: items.length, time: TIMES[index] ?? '',
+  }));
   return (
     <div className="flex h-[696px] w-[1132px] gap-6" data-gallery="svar-session" data-gallery-kind="svarkort">
-      {expanded ? null : <SvarQuestions turns={turns.map((item, index) => ({
-        ...row(item), time: TIMES[2 - index] ?? '',
-      }))} current={current} onChoose={choose} />}
-      <SvarStack split={!expanded} count={turns.length} label="Svar" expanded={expanded}>
-        <SvarCard {...head(byKey(current))} time={TIMES[2 - turns.indexOf(byKey(current))] ?? ''}
-          reading={{expanded, hidden: false, collapseLabel: 'Vis mindre', toggle: () => { toggle(!expanded); }}}>
-          {current === 'weather' ? <SvarFacts facts={[
-            {id: 'temp', label: 'Temperatur', value: '6 °C'}, {id: 'rain', label: 'Regn', value: '2 mm'},
-          ]} /> : null}
-        </SvarCard>
+      <SvarStack sessions={sessions} session={turns[0]?.id ?? ''} label="Svar" expanded={expanded}
+        current={current} onSession={choose} onTurn={choose}
+        onExpand={id => { toggle(!!id); }} collapseLabel="Vis mindre">
+        {reading => turns.map((item, index) => (
+          <SvarCard key={item.id} {...head(item)}
+            time={TIMES[conversations.indexOf(turns) + turns.length - 1 - index] ?? ''} reading={reading(item.id)}>
+            {item.id === 'weather' ? <SvarFacts facts={[
+              {id: 'temp', label: 'Temperatur', value: '6 °C'}, {id: 'rain', label: 'Regn', value: '2 mm'},
+            ]} /> : null}
+          </SvarCard>
+        ))}
       </SvarStack>
     </div>
   );
@@ -292,7 +297,7 @@ export function SvarGallery() {
   return (
     <>
       <VoicePanelGallery />
-      <QuestionGallery />
+      <SessionGallery />
       <section aria-label="Interaktive svar" data-gallery-kind="svarkort" className="flex flex-col gap-6">
         {examples.map(({title, art}) => (
           <div className="w-[736px]" key={art.kind} data-gallery={'svar-art-' + art.kind}>

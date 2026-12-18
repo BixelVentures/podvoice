@@ -8,17 +8,17 @@ import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/trans
 import {svarNewLabel} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
 import {Notice, SvarCard, SvarStack} from '../../ui';
-import {SvarNewer, SvarQuestions, SvarTurn} from '../../ui/Svar';
+import {SvarNewer} from '../../ui/Svar';
 import {AnswerHistory, LABELS} from './AnswerHistory';
 import {answerArtKind} from './AnswerArt';
 import {useScreenTitle} from '../titles';
 import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
-import {useWithoutPlayer} from '../Shell';
+import {useAnswerCompanion} from '../answer-companion';
 import {talking, useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
-import {svarClock, svarKind, svarPill, svarThreads, threadOf, voicePhase} from './svar-model';
+import {svarClock, svarKind, svarPill, svarThreadTitle, svarThreads, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
 
@@ -136,64 +136,34 @@ function useChecklists(room: string | null, answers: readonly Answer[]) {
 // A live answer and its saved version share the same reading state.
 const answerKey = (answer: Answer) => answer.receiptId ?? answer.id;
 
-function Session({thread, selected, connected, failed, note, onOpen, checklist, speaking, expanded, onTurn}: {
+function Session({thread, threads, selected, connected, failed, note, onOpen, checklist, speaking, expanded, onTurn}: {
   speaking: boolean; expanded: boolean; selected: Answer; onTurn: (answer: Answer) => void;
-  thread: SvarThread; checklist: ReturnType<typeof useChecklists>;
+  thread: SvarThread; threads: readonly SvarThread[]; checklist: ReturnType<typeof useChecklists>;
   connected: boolean; failed: boolean; note: AnswerCardProps['note']; onOpen: AnswerCardProps['onOpen']}) {
   const reduced = useReducedMotion() ?? false;
-  const stack = useRef<HTMLElement | null>(null);
   const answers = [thread.main, ...thread.followUps.slice().reverse()];
-  const index = answers.indexOf(selected);
-  const split = !expanded && answers.length > 1;
+  const companion = useAnswerCompanion();
   const expand = useNav(state => state.expandAnswer);
-  const position = useRef<number | null>(null);
-  const key = answerKey(selected);
-  useLayoutEffect(() => {
-    const node = stack.current;
-    if (!node) return;
-    if (expanded) node.scrollTop = 0;
-    else if (position.current !== null) {
-      node.scrollTop = position.current;
-      position.current = null;
-    }
-  }, [expanded]);
-  useLayoutEffect(() => {
-    position.current = null;
-    if (stack.current) stack.current.scrollTop = 0;
-  }, [key]);
-  const titleOf = (answer: Answer) => answer.title?.trim() || answer.content?.summary?.trim() || svarKind(answer);
-  const turn = (target: Answer | undefined, next: boolean) => target ? (
-    <SvarTurn title={titleOf(target)} next={next}
-      onPress={() => { onTurn(target); }} />
-  ) : null;
   return (
-    <>
-      {split ? (
-        <SvarQuestions current={key} turns={answers.map(answer => ({
-          id: answerKey(answer), title: titleOf(answer), time: svarClock(answer.observedAt),
-        }))} onChoose={id => {
-          const answer = answers.find(item => answerKey(item) === id);
-          if (answer) onTurn(answer);
-        }} />
-      ) : null}
-      <SvarStack count={answers.length} split={split} label="Svar" stackRef={stack} expanded={expanded}>
-        {answers.map(answer => (
-          <AnswerCard key={answerKey(answer)} connected={connected} {...(onOpen ? {onOpen} : {})} answer={answer}
-            reading={{expanded: expanded && answer === selected, hidden: answer !== selected,
-              collapseLabel: speaking ? 'Vis med Chad' : 'Vis mindre',
-              toggle: () => {
-                if (!expanded) position.current = stack.current?.scrollTop ?? 0;
-                expand(expanded ? null : key);
-              }}}
-            {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
-            enter={!reduced && answer === selected} failed={answer === selected && failed}
-            footer={expanded && answer === selected && answers.length > 1 ? <>
-              {turn(answers[index - 1], false)}{turn(answers[index + 1], true)}
-            </> : null}
-            note={answer === selected ? note : null} />
-        ))}
-      </SvarStack>
-    </>
+    <SvarStack label="Svar" current={answerKey(selected)} expanded={expanded} companion={companion}
+      session={rowKey(thread)} sessions={threads.map(item => ({
+        id: rowKey(item), title: svarThreadTitle(item) || svarKind(item.main),
+        time: item.observedAt > 0 ? svarClock(item.observedAt) : '', count: 1 + item.followUps.length,
+      }))} onSession={id => {
+        const target = threads.find(item => rowKey(item) === id);
+        if (target) onTurn(target.main);
+      }} onTurn={id => {
+        const target = answers.find(item => answerKey(item) === id);
+        if (target) onTurn(target);
+      }} onExpand={expand} collapseLabel={speaking ? 'Vis med Chad' : 'Vis mindre'}>
+      {reading => answers.map(answer => (
+        <AnswerCard key={answerKey(answer)} connected={connected} {...(onOpen ? {onOpen} : {})} answer={answer}
+          reading={reading(answerKey(answer))}
+          {...(answer.kind === 'checklist' ? {checklist: checklist(answer.id)} : {})}
+          enter={!reduced && answer === selected} failed={answer === selected && failed}
+          note={answer === selected ? note : null} />
+      ))}
+    </SvarStack>
   );
 }
 
@@ -220,7 +190,6 @@ export function AnswersScreen() {
   const speaking = useWallTalk(talking);
   const newest = threads[0]?.followUps[0] ?? threads[0]?.main;
   const expanded = !!selected && page?.expanded === answerKey(selected);
-  useWithoutPlayer('answers', expanded);
   const art = selected && answerArtKind(selected);
   useScreenTitle('answers', selected ? (art ? LABELS[art] : svarKind(selected)) : 'Tidligere svar');
   const [seen, setSeen] = useState<Set<string> | null>(null);
@@ -265,12 +234,9 @@ export function AnswersScreen() {
         {answers.length ? <p>{`${String(answers.length)} svar`}</p> : null}
       </header>
       {selected && thread ? (
-        <Session key={rowKey(thread)} thread={thread} selected={selected} connected={link.connected}
+        <Session threads={threads} thread={thread} selected={selected} connected={link.connected}
           checklist={checklist} expanded={expanded} speaking={speaking}
-          onTurn={answer => {
-            choose(answer, page?.presented);
-            if (expanded) useNav.getState().expandAnswer(answerKey(answer));
-          }}
+          onTurn={answer => { choose(answer, page?.presented); }}
           failed={phase === 'error' && selected === newest}
           note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           onOpen={screen => { push(screen); }} />

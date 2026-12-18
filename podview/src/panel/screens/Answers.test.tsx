@@ -10,7 +10,7 @@ import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
-import {Shell, usePlayerOptOut} from '../Shell';
+import {Shell} from '../Shell';
 import {useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
 import {svarRowTime, svarThreads, svarThreadTitle} from './svar-model';
@@ -73,13 +73,24 @@ const back = async () => {
 const openThread = async (name: RegExp) => {
   await userEvent.click(await within(svar()).findByRole('button', {name}));
 };
-const questions = () => within(svar()).getByRole('group', {name: 'Samtalen'});
-const selectTurn = (index: number) => {
-  const turn = within(questions()).getAllByRole('button')[index];
-  if (!turn) throw new Error('missing question');
-  return userEvent.click(turn);
+const sessions = () => within(svar()).getByRole('group', {name: 'Samtaler'});
+const visibleCard = () => {
+  const active = svar().querySelector<HTMLElement>('article[data-answer-current="true"]');
+  if (!active) throw new Error('missing current card');
+  return active;
 };
-const visibleCard = () => within(svar()).getByRole('article');
+// happy-dom does not lay out the column. Simulate a 400px viewport and tall, uniform cards.
+const scrollToTurn = (index: number) => {
+  const list = svar().querySelector<HTMLElement>('[data-answer-session]');
+  if (!list) throw new Error('missing stack');
+  const cards = within(list).getAllByRole('article');
+  cards.forEach((card, i) => { Object.defineProperty(card, 'offsetTop', {configurable: true, value: i * 500}); });
+  Object.defineProperties(list, {
+    clientHeight: {configurable: true, value: 400},
+    scrollHeight: {configurable: true, value: cards.length * 500},
+  });
+  fireEvent.scroll(list, {target: {scrollTop: index * 500}});
+};
 const showNewest = async () => {
   const jump = await within(svar()).findByRole('button', {name: 'Vis nyeste svar · 1 nyt svar'});
   expect(jump.textContent).toBe('1 nyt svar');
@@ -282,13 +293,13 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(list.scrollTop).toBe(0);
     await user.click(button);
     expect(list.scrollTop).toBe(90);
-    expect(view.queryByRole('button', {name: /^Fold et papirfly/})).toBeNull();
-    expect(document.getElementById('panel-mini-player')).toBeTruthy();
+    expect(within(sessions()).getByRole('button', {name: /Fold et papirfly/})).toBeTruthy();
+    expect(document.getElementById('open-talk')).toBeTruthy();
     expect(view.getByText('Trin 2 af 4')).toBe(step);
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'answers']);
   });
 
-  it('shows only this conversation’s questions and jumps straight to any turn with Chad beside it', async () => {
+  it('lists conversations once and shows the whole selected thread oldest first', async () => {
     mount();
     addonAnswers.session = true;
     rereadOnWake();
@@ -296,20 +307,58 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     const history = await historyList();
     expect(within(history).getByText('3 svar')).toBeTruthy();
     await openThread(/Skal jeg tage en jakke med/);
-    const feed = within(questions());
+    const list = sessions();
+    const feed = within(list);
     expect(feed.getAllByRole('button')).toHaveLength(3);
-    expect(feed.queryByText(/Månen/)).toBeNull();
-    expect(feed.getByRole('button', {current: true}).textContent).toContain('Skal jeg');
-    await userEvent.click(feed.getByRole('button', {name: /Hvad spiller der/}));
-    expect(visibleCard().textContent).toContain('Blue');
-    expect(feed.getByRole('button', {current: true}).textContent).toContain('Hvad spiller');
-    await userEvent.click(within(visibleCard()).getByRole('button', {name: 'Fuld skærm'}));
-    expect(within(svar()).queryByRole('group', {name: 'Samtalen'})).toBeNull();
+    expect(feed.getByRole('button', {current: true}).textContent).toContain('3 svar');
+    expect(feed.queryByText(/Hvad spiller der/)).toBeNull();
+    const cards = within(svar()).getAllByRole('article');
+    expect(cards.map(card => card.dataset.answerFamily)).toEqual(['concise', 'fact-card', 'sourced-image']);
+    const weather = cards[1];
+    if (!weather) throw new Error('missing weather card');
+    await userEvent.click(within(weather).getByRole('button', {name: 'Fuld skærm'}));
+    expect(within(svar()).getAllByRole('article')).toEqual([weather]);
+    expect(within(svar()).queryByText(/Næste spørgsmål|Forrige spørgsmål/)).toBeNull();
     await back();
-    expect(within(questions()).getByRole('button', {current: true}).textContent).toContain('Hvad spiller');
+    expect(visibleCard()).toBe(weather);
+    expect(within(svar()).getAllByRole('article')).toEqual(cards);
+    list.scrollTop = 34;
+    await userEvent.click(feed.getByRole('button', {name: /Månen/}));
+    expect(sessions()).toBe(list);
+    expect(list.scrollTop).toBe(34);
+    expect(visibleCard().textContent).toContain('Månen');
+    await userEvent.click(feed.getByRole('button', {name: /Skal jeg tage/}));
+    expect(visibleCard().dataset.answerFamily).toBe('concise');
     await back();
     await historyList();
-    expect(within(svar()).queryByRole('group', {name: 'Samtalen'})).toBeNull();
+  });
+
+  it('parks the sessions while Chad is open and returns to the same turn and scroll positions', async () => {
+    mount();
+    addonAnswers.session = true;
+    rereadOnWake();
+    openSvar();
+    await openThread(/Skal jeg tage en jakke med/);
+    scrollToTurn(1);
+    const feed = sessions();
+    const card = visibleCard();
+    const list = card.closest<HTMLElement>('[data-answer-session]');
+    if (!list) throw new Error('missing stack');
+    feed.scrollTop = 42;
+    list.scrollTop = 120;
+    try {
+      act(() => { useWallTalk.setState({phase: 'speaking'}); });
+      expect(within(svar()).queryByRole('group', {name: 'Samtaler'})).toBeNull();
+      expect(feed.closest('[inert]')).toBeTruthy();
+      expect(visibleCard()).toBe(card);
+      expect(list.scrollTop).toBe(120);
+    } finally {
+      act(() => { useWallTalk.setState({phase: 'idle'}); });
+    }
+    expect(sessions()).toBe(feed);
+    expect(feed.scrollTop).toBe(42);
+    expect(visibleCard()).toBe(card);
+    expect(list.scrollTop).toBe(120);
   });
 
   it('focuses an older card in the thread and returns to history from the expanded view', async () => {
@@ -320,7 +369,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     openSvar();
     const view = within(svar());
     await openThread(/Skal jeg tage en jakke med/);
-    await selectTurn(1);
+    scrollToTurn(1);
     const weather = await view.findByRole('button', {name: 'Se vejret'});
     const card = weather.closest('article');
     if (!card) throw new Error('missing weather answer');
@@ -329,7 +378,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(view.queryByRole('button', {name: 'Åbn afspiller'})).toBeNull();
     await back();
     expect(visibleCard()).toBe(card);
-    expect(view.getByRole('button', {name: 'Fuld skærm'})).toBeTruthy();
+    expect(within(card).getByRole('button', {name: 'Fuld skærm'})).toBeTruthy();
     await back();
     await historyList();
     expect(view.queryByRole('article')).toBeNull();
@@ -354,25 +403,25 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     const card = expand.closest('article');
     try {
       act(() => { useWallTalk.setState({phase: 'speaking'}); });
-      expect(usePlayerOptOut.getState().screens.answers).toBe(false);
+      expect(await screen.findByRole('complementary', {name: 'Chad'})).toBeTruthy();
       expect(view.queryByRole('heading', {name: 'Tidligere svar'})).toBeNull();
       addonAnswers.pending = true;
       pushAnswers();
       await waitFor(() => { expect(svar().dataset.live).toBe('true'); });
       expect(view.getByRole('button', {name: 'Fuld skærm'})).toBe(expand);
       await user.click(expand);
-      expect(usePlayerOptOut.getState().screens.answers).toBe(true);
+      expect(document.getElementById('open-talk')).toBeTruthy();
       await user.click(view.getByRole('button', {name: 'Vis med Chad'}));
-      expect(usePlayerOptOut.getState().screens.answers).toBe(false);
+      expect(await screen.findByRole('complementary', {name: 'Chad'})).toBeTruthy();
     } finally {
       act(() => { useWallTalk.setState({phase: 'idle'}); });
     }
     expect(answerRows()).toHaveLength(0);
     expect(view.getByRole('button', {name: 'Fuld skærm'}).closest('article')).toBe(card);
-    expect(usePlayerOptOut.getState().screens.answers).toBe(false);
+    expect(document.getElementById('open-talk')).toBeTruthy();
   });
 
-  it('gives Chad and the mini player the same column for history, detail and an empty history', async () => {
+  it('moves Chad and music to the navbar for detail only, leaving history unchanged', async () => {
     mount();
     openSvar();
     const check = () => {
@@ -384,7 +433,9 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     await historyList();
     check();
     await openThread(/En rolig morgen/);
-    check();
+    expect(document.getElementById('open-talk')).toBeTruthy();
+    expect(document.getElementById('mini-player')).toBeTruthy();
+    expect(sessions()).toBeTruthy();
     await back();
     await historyList();
     await back();
@@ -414,10 +465,10 @@ describe('Svar on the canvas (A-SvarKort)', () => {
       'Afstanden varierer, fordi Månens bane ikke er en perfekt cirkel.',
     );
     expect(first.textContent).toContain('Hvor langt er der til Månen?');
-    await selectTurn(1);
+    scrollToTurn(1);
     expect(context()).toMatchObject({receiptId: 'f'.repeat(32), sessionId: 'session-moon'});
     expect(visibleCard().textContent).toContain('Lyset fra Månen er lidt over et sekund om at nå Jorden.');
-    await selectTurn(0);
+    scrollToTurn(0);
     expect(visibleCard()).toBe(first);
     expect(context()?.receiptId).toBe('c'.repeat(32));
     await showHistory();
@@ -425,7 +476,7 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(answerRows()).toHaveLength(2);
     await openThread(/Hvor langt er der til Månen/);
     expect(context()?.receiptId).toBe('c'.repeat(32));
-    await selectTurn(1);
+    scrollToTurn(1);
     expect(visibleCard().textContent).toContain('Lyset fra Månen');
   });
 
@@ -453,20 +504,20 @@ describe('Svar on the canvas (A-SvarKort)', () => {
     expect(first.getAttribute('data-answer-family')).toBe('concise');
     expect(within(first).getByRole('heading', {level: 2}).textContent)
       .toBe('En let jakke er en god idé. Det er 15° nu og bliver køligere i aften.');
-    await selectTurn(1);
+    scrollToTurn(1);
     const weather = visibleCard();
     expect(weather.getAttribute('data-answer-family')).toBe('fact-card');
     expect(within(weather).getByText('Temperatur')).toBeTruthy();
     expect(within(weather).getByRole('button', {name: 'Se vejret'})).toBeTruthy();
-    await selectTurn(2);
+    scrollToTurn(2);
     const music = visibleCard();
     expect(music.getAttribute('data-answer-family')).toBe('sourced-image');
     expect(within(music).getByText('Omslag · Spotify')).toBeTruthy();
     expect(within(music).getByRole('button', {name: 'Åbn afspiller'})).toBeTruthy();
     expect(svar().querySelector('[data-follow-up]')).toBeNull();
-    await selectTurn(1);
+    scrollToTurn(1);
     expect(visibleCard()).toBe(weather);
-    await selectTurn(0);
+    scrollToTurn(0);
     expect(visibleCard()).toBe(first);
     await showHistory();
     await openThread(/Hvor langt er der til Månen/);
