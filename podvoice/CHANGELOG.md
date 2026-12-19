@@ -1,6 +1,6 @@
 ## 2.1.157
 
-- Fejlloggen for Opskrifter skelner nu mellem usendte opslag, afvisning, mistet forbindelse, timeout og ulæselige svar. Integration 0.1.141.
+- Fejlloggen for Opskrifter skelner nu mellem usendte opslag, afvisning, mistet forbindelse, timeout og ulæselige svar. En sen afvisning af et sangskift bliver også registreret efter næste tryk. Integration 0.1.141.
 
 ## 2.1.156
 

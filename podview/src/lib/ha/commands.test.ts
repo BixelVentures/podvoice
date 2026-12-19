@@ -167,6 +167,43 @@ describe('HA command lifecycle', () => {
     ]);
   });
 
+  it('counts a refused skip even when another tap already owns the player', async () => {
+    const {fake, store} = setup();
+    const media = mediaCommands(store);
+    const id = 'media_player.kokkenalrum';
+    let refuse!: (reason: unknown) => void;
+    fake.handle('media_player.media_next_track', () => new Promise((_, fail) => { refuse = fail; }));
+    media.skip(id, 'next');
+    media.skip(id, 'previous');
+    await vi.advanceTimersByTimeAsync(10);
+    refuse({code: 'home_assistant_error', message: 'private'});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.store.getState().wishes[skipKey(id)]?.value).toBe('previous');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(fake.calls).toHaveLength(2);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['skip', 'rejected', 10, undefined, {stage: 'command_send', cause: 'ha_service'}],
+      ['skip', 'ok', 100],
+    ]);
+    store.dispose();
+  });
+
+  it('does not count a late skip failure twice after a timeout and another tap', async () => {
+    const {fake, store} = setup();
+    const media = mediaCommands(store);
+    const id = 'media_player.kokkenalrum';
+    let refuse!: (reason: unknown) => void;
+    fake.handle('media_player.media_next_track', () => new Promise((_, fail) => { refuse = fail; }));
+    media.skip(id, 'next');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    media.skip(id, 'previous');
+    refuse({code: 'home_assistant_error', message: 'private'});
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(fake.calls).toHaveLength(2);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls.map(call => call[1])).toEqual(['timeout', 'ok']);
+    store.dispose();
+  });
+
   it('does not turn timeout and its late refusal into two incidents', async () => {
     const {fake, store} = setup();
     let reject!: (reason: unknown) => void;

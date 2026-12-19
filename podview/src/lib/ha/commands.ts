@@ -121,6 +121,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const contradictions = new Map<string, ReturnType<typeof setTimeout>>();
   // Keys whose wish is answered by what the control shows (WishRequest.visible).
   const visible = new Set<string>();
+  // Two skips are separate calls. A newer tap owns the UI, but a late failure of an
+  // unanswered skip still belongs in diagnostics. Settled calls never enter this set.
+  const replacedSkips = new WeakSet<Wish>();
   let seq = 0;
 
   const put = (wish: Wish | null, key: string) => {
@@ -252,6 +255,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
     // match nor a position-only update proves the final command. Wait for a change and return, or the normal
     // timeout, without sending again. Only applies when replacing a visible level still in flight.
     const previous = store.getState().wishes[key];
+    if (previous?.phase === 'sending' && confirms.has(key) && action(previous) === 'skip') {
+      replacedSkips.add(previous);
+    }
     let unchanged = !!request.visible && !!request.observed && typeof request.value === 'number' &&
       (previous?.phase === 'sending' || previous?.phase === 'awaiting') && request.confirm(tap.entity);
     const confirm = unchanged ? (entity: HassEntityState | null) => {
@@ -266,8 +272,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
       const baseline = engineMark(tap.entity);
       moved.set(key, request.endsOnChange === true ? entity => engineMark(entity) !== baseline : request.endsOnChange);
     }
-    put({key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id, reason: '', answeredAt: 0,
-      sentAt: tap.at}, key);
+    const sending: Wish = {key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id,
+      reason: '', answeredAt: 0, sentAt: tap.at};
+    put(sending, key);
     timers.set(
       key,
       setTimeout(() => {
@@ -286,7 +293,12 @@ export function createCommandStore(source: HaTransport = appTransport) {
       return id;
     }
     void dispatched.then(result => {
-      if (!current(key, id)) return;
+      if (!current(key, id)) {
+        if (!result.ok && replacedSkips.delete(sending)) {
+          recordFault('skip', failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result));
+        }
+        return;
+      }
       if (!result.ok) {
         notice(key, id, result);
         return;
