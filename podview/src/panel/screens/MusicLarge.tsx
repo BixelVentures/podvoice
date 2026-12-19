@@ -34,7 +34,7 @@ export function MusicLarge() {
   const fallback = own ? playlists : library.isFetched ? recent : undefined;
   const items = moment ?? fallback;
   const hasItems = !!items?.length;
-  const stale = waiting[moment ? 'picks' : own ? 'playlists' : 'recent'];
+  const stale = moment ? picks.data?.stale : waiting[own ? 'playlists' : 'recent'];
   const context = moment ? dayPartTitle(now, part) : own ? 'Fra jeres bibliotek' : 'Senest spillet';
   return (
     <Widget id="home-music" kind="musik" size="L"

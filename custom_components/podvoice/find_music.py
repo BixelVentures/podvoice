@@ -31,7 +31,9 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
   within seconds, and search and moods keep working without it.
 
 While Spotify asks us to wait (a rate limit), a read answers with the last answer of the same read that got through,
-marked ``stale: "rate_limited"``: the panel keeps its shelves and says so quietly.
+marked ``stale: "rate_limited"``: the panel keeps its shelves and says so quietly. For picks, one private
+24-hour snapshot of the account's playlists also survives a restart. No model inputs or reasons are stored.
+An incomplete refresh never replaces it. The panel omits time and weather claims on all stale picks.
 
 Only an active, signed-in Home Assistant user (the panel's kiosk user need not be an admin) may call them.
 """
@@ -53,6 +55,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 DOMAIN = "podvoice"
@@ -69,6 +72,7 @@ SEARCH_TTL_S = 600.0
 ARTISTS_TTL_S = 6 * 3600.0
 # The add-on keeps a plan for three hours; its playlists are kept as long (Spotify's shared quota).
 PICKS_TTL_S = 3 * 3600.0
+PICKS_MAX_AGE_S = 24 * 3600
 RECENT_TTL_S = 900.0
 PLAYLISTS_TTL_S = 900.0
 PLAYLISTS_LIMIT = 20
@@ -457,6 +461,13 @@ def project_playlists(value: Any, account: str) -> list[dict]:
     return items
 
 
+def _earlier_shelf(key: str, title: str, items: list[dict]) -> dict:
+    # Theme names remain useful as chips. Moment and artist headings describe private or dated facts.
+    title = {"ai_moment": "Tidligere forslag", "ai_artist": "Fra jeres musiksmag"}.get(key, title)
+    note = "Fra jeres seneste musikforslag"
+    return {"id": key, "title": title, "why": note, "line": note, "items": items}
+
+
 class FindMusic:
     """One per integration entry: the shared caches and the add-on call."""
 
@@ -472,6 +483,7 @@ class FindMusic:
         # The last answers that got through, kept while HA runs: shown (marked) while Spotify asks us to wait.
         self._last: dict[tuple, Any] = {}
         self._last_picks: dict[str, dict] = {}
+        self._picks_store = Store(hass, 1, "podvoice.music_picks", private=True, atomic_writes=True)
 
     # ---- PodConnect ---------------------------------------------------------------------------------------------
 
@@ -832,7 +844,7 @@ class FindMusic:
             return {"ok": False, "error": "unreadable"}
         if status != 200 or payload.get("ok") is not True:
             error = payload.get("error")
-            if status == 200 and error in ADDON_ERRORS:
+            if status == 200 and isinstance(error, str) and error in ADDON_ERRORS:
                 return {"ok": False, "error": error}
             return {"ok": False, "error": "addon_unavailable" if status >= 500 else "addon_refused"}
         return payload
@@ -859,16 +871,17 @@ class FindMusic:
                 return None
             wanted = MOMENT_QUERIES if shelf["slot"] == "moment" else QUERIES_PER_SHELF
             clean = [query for query in (_text(q, 60) for q in queries[:wanted]) if query]
-            if clean:
-                plan.append(
-                    {
-                        "slot": shelf["slot"],
-                        "title": title,
-                        "why": why,
-                        "line": line,
-                        "queries": clean,
-                    }
-                )
+            if not clean or any(row["slot"] == shelf["slot"] for row in plan):
+                return None
+            plan.append(
+                {
+                    "slot": shelf["slot"],
+                    "title": title,
+                    "why": why,
+                    "line": line,
+                    "queries": clean,
+                }
+            )
         return plan
 
     @staticmethod
@@ -884,6 +897,63 @@ class FindMusic:
             items.append(item)
         return items
 
+    async def _remember_picks(self, account: str, shelves: list[dict]) -> None:
+        # One snapshot, no listening history, model facts, queries or reasons.
+        rows = {}
+        for shelf in shelves:
+            key = shelf["id"]
+            rows[key] = {
+                "items": [
+                    {field: item[field] for field in ("uri", "name", "artwork")}
+                    for item in shelf["items"]
+                ]
+            }
+            if key in ("ai_daypart", "ai_season"):
+                rows[key]["title"] = shelf["title"]
+        snapshot = {"account": account, "saved": int(time.time()), "rows": rows}
+        self._last_picks[account] = snapshot
+        try:
+            await self._picks_store.async_save(snapshot)
+        except (HomeAssistantError, OSError):
+            _LOGGER.warning("Find musik could not save the latest suggestions")
+
+    async def _previous_picks(self, account: str) -> list[dict]:
+        snapshot = self._last_picks.get(account)
+        if snapshot is None:
+            try:
+                snapshot = await self._picks_store.async_load()
+            except (HomeAssistantError, OSError):
+                _LOGGER.warning("Find musik could not load earlier suggestions")
+                return []
+        if not isinstance(snapshot, dict) or snapshot.get("account") != account:
+            return []
+        saved, rows = snapshot.get("saved"), snapshot.get("rows")
+        if type(saved) is not int or not 0 <= time.time() - saved < PICKS_MAX_AGE_S:
+            return []
+        if not isinstance(rows, dict) or "ai_moment" not in rows:
+            return []
+        shelves = []
+        for key, row in rows.items():
+            if key not in {"ai_" + slot for slot in SLOTS} or not isinstance(row, dict):
+                return []
+            items = row.get("items")
+            if not isinstance(items, list) or not 1 <= len(items) <= SHELF_ITEMS:
+                return []
+            try:
+                playlists = [
+                    _music_item("playlist", {**item, "artwork": {"url": item.get("artwork")}})
+                    for item in items
+                    if isinstance(item, dict)
+                ]
+            except ValueError:
+                return []
+            if len(playlists) != len(items):
+                return []
+            title = _text(row.get("title"), 48) or "Tidligere forslag"
+            shelves.append(_earlier_shelf(key, title, playlists))
+        self._last_picks[account] = snapshot
+        return shelves
+
     async def picks(self, weather_entity: str | None) -> dict:
         account = podconnect_account(self.hass)
         if account is None:
@@ -894,69 +964,95 @@ class FindMusic:
         cached = self._picks.get(key)
         if cached is not None and cached[0] > self.monotonic():
             return cached[1]
+        self._picks = {k: v for k, v in self._picks.items() if v[0] > self.monotonic()}
+        shelves = []
+
+        async def fallback(error: str) -> dict:
+            reason = "rate_limited" if error == "rate_limited" else "ai_failed"
+            previous = await self._previous_picks(account)
+            if previous or shelves:
+                kept = previous or [
+                    _earlier_shelf(s["id"], s["title"], s["items"]) for s in shelves
+                ]
+                result = {"ok": True, "shelves": kept, "stale": reason}
+            else:
+                result = {"ok": False, "error": error, "shelves": []}
+            # Never extend a Spotify pause or keep a failed plan for the full three hours.
+            until = (
+                self._paused_until
+                if reason == "rate_limited"
+                else self.monotonic() + PICKS_FAILED_TTL_S
+            )
+            if previous:
+                remaining = self._last_picks[account]["saved"] + PICKS_MAX_AGE_S - time.time()
+                until = min(until, self.monotonic() + remaining)
+            self._picks[key] = (until, result)
+            return result
+
         if self.monotonic() < self._paused_until:
-            # Spotify asked us to wait: no plan is asked for (it could not be filled); the last shelves stay.
-            if account in self._last_picks:
-                return {**self._last_picks[account], "stale": "rate_limited"}
-            return {"ok": False, "error": "rate_limited", "shelves": []}
+            return await fallback("rate_limited")
         facts = {
             "date": today,
             "hour": now.hour,
             "weather": self._weather(weather_entity),
             "artists": await self.top_artists(account),
         }
+        if self.monotonic() < self._paused_until:
+            return await fallback("rate_limited")
         answer = await self._ask_addon(facts)
         if answer.get("ok") is not True:
-            failed = {"ok": False, "error": answer["error"], "shelves": []}
-            if answer["error"] in ADDON_ERRORS:
-                # The add-on does not ask its model again for half an hour; a reopened panel does not ask either.
-                self._picks[key] = (self.monotonic() + PICKS_FAILED_TTL_S, failed)
-            return failed
+            return await fallback(answer["error"])
         plan = self._plan(answer)
-        if plan is None:
-            return {"ok": False, "error": "unreadable", "shelves": []}
-        shelves = []
+        if not plan:
+            return await fallback("unreadable")
+
+        failure = None
+
+        async def lookup(query: str) -> list[dict]:
+            nonlocal failure
+            try:
+                return await self.search_items(account, "playlist", query)
+            except _RateLimited:
+                failure = "rate_limited"
+            except _Unavailable as error:
+                failure = failure or error.error
+            return []
+
         used: set[str] = set()
-        try:
-            for shelf in plan:
-                moment = shelf["slot"] == "moment"
-                limit = MOMENT_ITEMS if moment else SHELF_ITEMS
-                if moment:
-                    # One idea after the other, only until the row is full (Spotify's shared quota).
-                    found = []
-                    for query in shelf["queries"]:
-                        found.append(await self.search_items(account, "playlist", query))
-                        if len(self._distinct(found, used, limit)) >= limit:
-                            break
-                else:
-                    found = await asyncio.gather(
-                        *(
-                            self.search_items(account, "playlist", query)
-                            for query in shelf["queries"]
-                        )
-                    )
-                items = self._distinct(found, used, limit)
-                used.update(item["uri"] for item in items)
-                if items:
-                    shelves.append(
-                        {
-                            "id": "ai_" + shelf["slot"],
-                            "title": shelf["title"],
-                            "why": shelf["why"],
-                            "line": shelf["line"],
-                            "items": items,
-                        }
-                    )
-        except _RateLimited:
-            if account in self._last_picks:
-                return {**self._last_picks[account], "stale": "rate_limited"}
-            return {"ok": False, "error": "rate_limited", "shelves": []}
-        except _Unavailable as error:
-            return {"ok": False, "error": error.error, "shelves": []}
+        for shelf in plan:
+            moment = shelf["slot"] == "moment"
+            limit = MOMENT_ITEMS if moment else SHELF_ITEMS
+            if moment:
+                found = []
+                for query in shelf["queries"]:
+                    found.append(await lookup(query))
+                    if failure or len(self._distinct(found, used, limit)) >= limit:
+                        break
+            else:
+                found = await asyncio.gather(*(lookup(query) for query in shelf["queries"]))
+            items = self._distinct(found, used, limit)
+            used.update(item["uri"] for item in items)
+            if items:
+                shelves.append(
+                    {
+                        "id": "ai_" + shelf["slot"],
+                        "title": shelf["title"],
+                        "why": shelf["why"],
+                        "line": shelf["line"],
+                        "items": items,
+                    }
+                )
+            if failure:
+                return await fallback(failure)
+        filled = {s["id"] for s in shelves}
+        if len(filled) != len(plan) or "ai_moment" not in filled:
+            return await fallback("ai_failed")
+        if len(filled) < len(SLOTS):
+            previous = await self._previous_picks(account)
+            if any(s["id"] not in filled for s in previous):
+                return await fallback("ai_failed")
         result = {"ok": True, "shelves": shelves}
-        if shelves:
-            self._last_picks[account] = result
-        self._picks = {k: v for k, v in self._picks.items() if k[1] == today}
+        await self._remember_picks(account, shelves)
         self._picks[key] = (self.monotonic() + PICKS_TTL_S, result)
         return result
 

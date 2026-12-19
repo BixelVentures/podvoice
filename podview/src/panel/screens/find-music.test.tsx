@@ -263,6 +263,39 @@ describe('Find musik on the HA panel', () => {
       expect(find.queryByText(/AI-valgte|brugt op|ikke slået til|Resten af siden/)).toBeNull();
     });
 
+  it('keeps three tall covers without AI and opens a playlist without playing it', async () => {
+    fakeFindMusic.addon = 'ai_failed';
+    const find = mount();
+    const strip = await find.findByRole('group', {name: dayPartTitle(Date.now())});
+    expect(strip.closest('section')?.querySelector('[data-badge="ai"]')).toBeNull();
+    const cards = within(strip).getAllByRole('button');
+    expect(cards).toHaveLength(3);
+    for (const card of cards) expect(card.firstElementChild?.classList.contains('aspect-[4/5]')).toBe(true);
+    const first = cards[0];
+    if (!first) throw new Error('missing mix');
+    await userEvent.click(first);
+    expect(await find.findByRole('button', {name: 'Afspil alle'})).toBeTruthy();
+    expect(called('play_media')).toHaveLength(0);
+  });
+
+  it('keeps previous picks, tall covers and both AI themes without claiming yesterday’s weather', async () => {
+    const find = mount(own => {
+      const original = own.handlerOf('podvoice.music_picks');
+      own.handle('podvoice.music_picks', (data, entityId, returned) => {
+        const answer = original?.(data, entityId, returned) as {response: Record<string, unknown>};
+        return {response: {...answer.response, stale: 'ai_failed'}};
+      });
+    });
+    const moment = await find.findByRole('group', {name: 'Seneste forslag'});
+    expect(within(moment).getByRole('button', {name: 'Åbn Rainy Jazz'})).toBeTruthy();
+    expect(moment.closest('section')?.querySelector('[data-badge="ai"]')).toBeTruthy();
+    expect(find.queryByText('Regnvejr og torsdag aften')).toBeNull();
+    expect(find.queryByText('Fordi I hører meget Bon Iver.')).toBeNull();
+    expect(find.getByRole('radio', {name: 'Køkkenhygge'})).toBeTruthy();
+    expect(find.getByRole('radio', {name: 'Vinterro'})).toBeTruthy();
+    expect(find.queryByText(FIND_WAITING_TEXT)).toBeNull();
+  });
+
   it('Musik L shows three moment picks before Find musik opens and shares that read across navigation', async () => {
     const items = FAKE_PLAYLISTS.map(row => ({...row, kind: 'playlist', byline: null}));
     mountHome(hass => {
@@ -787,7 +820,7 @@ describe('Find musik on the HA panel', () => {
     fakeFindMusic.stale = true;
     const find = mount();
     expect(await find.findByText(FIND_WAITING_TEXT)).toBeTruthy();
-    expect(await find.findByRole('group', {name: dayPartTitle(Date.now())})).toBeTruthy();
+    expect(await find.findByRole('group', {name: 'Seneste forslag'})).toBeTruthy();
     expect(await find.findByRole('group', {name: 'Fortsæt med at lytte'})).toBeTruthy();
     expect(find.queryByText(/kunne ikke/)).toBeNull();
   });

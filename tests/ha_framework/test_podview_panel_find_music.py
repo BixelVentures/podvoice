@@ -218,7 +218,11 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         # The AI picks: the last shelves, marked (their searches are rate limited now).
         later = await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertEqual((later["ok"], later["stale"]), (True, "rate_limited"))
-        self.assertEqual(later["shelves"], picks["shelves"])
+        self.assertEqual(
+            [(s["id"], s["items"]) for s in later["shelves"]],
+            [(s["id"], s["items"]) for s in picks["shelves"]],
+        )
+        self.assertNotIn("torsdag", str(later))
 
     async def test_ai_picks_are_real_playlists_with_the_addons_reasons(self):
         result = await self.call("music_picks", {"weather_entity": "weather.hjem"})
@@ -239,6 +243,100 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertEqual(len(self.addon_requests), 1)
         self.assertEqual(len([c for c in self.calls if c[0] == "search_playlists"]), len(searches))
+
+    async def test_picks_survive_restart_for_one_account_without_old_facts(self):
+        fresh = await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.addon_answer = {"ok": False, "error": "ai_failed"}
+        owner = find_music.FindMusic(self.hass)
+        before = len(self.addon_requests)
+        earlier = await owner.picks(None)
+        self.assertEqual((earlier["ok"], earlier.get("stale")), (True, "ai_failed"))
+        self.assertEqual(
+            [s["items"] for s in earlier["shelves"]], [s["items"] for s in fresh["shelves"]]
+        )
+        self.assertNotIn("torsdag", str(earlier))
+        self.assertNotIn("35 dage", str(earlier))
+        self.assertEqual(await owner.picks(None), earlier)
+        self.assertEqual(len(self.addon_requests), before + 1)
+        with patch.object(find_music, "podconnect_account", return_value="other"):
+            self.assertEqual((await owner.picks(None))["shelves"], [])
+        with patch.object(find_music, "PICKS_MAX_AGE_S", 0):
+            self.assertEqual((await find_music.FindMusic(self.hass).picks(None))["shelves"], [])
+
+    async def test_partial_lookup_keeps_good_playlists_without_replacing_a_full_set(self):
+        owner = find_music.FindMusic(self.hass)
+        read = owner.search_items
+
+        async def partial(account, kind, query):
+            if query == "cozy acoustic":
+                raise find_music._Unavailable("podconnect_unavailable")
+            return await read(account, kind, query)
+
+        with patch.object(owner, "search_items", side_effect=partial):
+            first = await owner.picks(None)
+        self.assertEqual((first["ok"], first.get("stale")), (True, "ai_failed"))
+        self.assertEqual(len(first["shelves"][0]["items"]), 3)
+        full = await self.call("music_picks", {})
+        with patch.object(owner, "search_items", side_effect=partial):
+            kept = await owner.picks("weather.hjem")
+        self.assertEqual(kept["shelves"][0]["items"], full["shelves"][0]["items"])
+        self.addon_answer = {"ok": False, "error": "ai_unavailable"}
+        restarted = await find_music.FindMusic(self.hass).picks(None)
+        self.assertEqual(restarted["shelves"][0]["items"], full["shelves"][0]["items"])
+
+    async def test_restart_keeps_theme_names_and_safe_images_but_no_private_facts(self):
+        self.addon_answer = {
+            **PLAN,
+            "shelves": [
+                PLAN["shelves"][0],
+                {"slot": "daypart", "title": "Køkkenhygge", "why": "Vejr", "queries": ["q1"]},
+                {"slot": "season", "title": "Vinterro", "why": "Sæson", "queries": ["q2"]},
+                {
+                    "slot": "artist",
+                    "title": "Fordi I hører Bon Iver",
+                    "why": "Bon Iver",
+                    "queries": ["q3"],
+                },
+            ],
+        }
+        owner = find_music.FindMusic(self.hass)
+        fresh = await owner.picks(None)
+        stored = await owner._picks_store.async_load()
+        for private in ("Bon Iver", "torsdag", "Vejr", "Sæson", "queries"):
+            self.assertNotIn(private, str(stored))
+        stored["rows"]["ai_moment"]["items"][0]["artwork"] = "https://example.org/image"
+        stored["rows"]["ai_moment"]["items"][1]["artwork"] = COVER["url"]
+        await owner._picks_store.async_save(stored)
+        self.addon_answer = {"ok": False, "error": "ai_failed"}
+        earlier = await find_music.FindMusic(self.hass).picks(None)
+        self.assertEqual(len(fresh["shelves"]), 4)
+        self.assertEqual(
+            [s["title"] for s in earlier["shelves"]],
+            ["Tidligere forslag", "Køkkenhygge", "Vinterro", "Fra jeres musiksmag"],
+        )
+        self.assertIsNone(earlier["shelves"][0]["items"][0]["artwork"])
+        self.assertEqual(earlier["shelves"][0]["items"][1]["artwork"], COVER["url"])
+
+    async def test_shorter_plan_cannot_replace_the_last_full_set(self):
+        full = await self.call("music_picks", {})
+        self.addon_answer = {**PLAN, "shelves": PLAN["shelves"][:1]}
+        later = await find_music.FindMusic(self.hass).picks(None)
+        self.assertEqual(later.get("stale"), "ai_failed")
+        self.assertEqual(
+            [s["items"] for s in later["shelves"]], [s["items"] for s in full["shelves"]]
+        )
+
+    async def test_rate_limit_in_top_artists_skips_the_addon(self):
+        owner = find_music.FindMusic(self.hass)
+
+        async def limited(call):
+            raise HomeAssistantError("Spotify rate limited")
+
+        self.hass.services.async_register(
+            "podconnect", "top_artists", limited, supports_response=SupportsResponse.ONLY
+        )
+        self.assertEqual((await owner.picks(None))["error"], "rate_limited")
+        self.assertEqual(self.addon_requests, [])
 
     async def test_without_the_addon_ai_picks_say_so_and_search_still_works(self):
         await self.addon.close()
@@ -370,7 +468,12 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         again = await owner.search({"theme": "evening_jazz"})
         self.assertEqual((again["stale"], again["items"]), ("rate_limited", theme["items"]))
         earlier = await owner.picks("weather.hjem")
-        self.assertEqual((earlier["stale"], earlier["shelves"]), ("rate_limited", picks["shelves"]))
+        self.assertEqual(earlier["stale"], "rate_limited")
+        self.assertEqual(
+            [(s["id"], s["items"]) for s in earlier["shelves"]],
+            [(s["id"], s["items"]) for s in picks["shelves"]],
+        )
+        self.assertNotIn("35 dage", str(earlier))
         self.assertEqual(len(self.addon_requests), asked)
         self.assertEqual((await owner.search({"query": "aldrig set"}))["items"], [])
 

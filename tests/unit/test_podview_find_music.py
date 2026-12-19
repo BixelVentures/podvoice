@@ -46,6 +46,7 @@ SPOTIFY_REMOVED = (
 
 
 def model_answer(shelves):
+    output = {row["slot"]: {k: v for k, v in row.items() if k != "slot"} for row in shelves}
     return httpx.Response(
         200,
         json={
@@ -53,7 +54,7 @@ def model_answer(shelves):
             "output": [
                 {
                     "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps({"shelves": shelves})}],
+                    "content": [{"type": "output_text", "text": json.dumps(output)}],
                 }
             ],
         },
@@ -455,3 +456,94 @@ async def test_the_ledger_is_logged_once_a_day(tmp_path, caplog):
             await planner.plan(parse_request({**REQUEST, "date": "2026-11-20", "hour": 2}))
     lines = [r.getMessage() for r in caplog.records if "ledger" in r.getMessage()]
     assert lines == ["Find musik AI ledger: 2026-11-19 had 2 of 4 model calls; 2 this month"]
+
+
+async def test_old_null_plan_recovers_after_restart_without_resetting_quota(tmp_path):
+    path = tmp_path / "saved.json"
+    old = FindMusicPlanner._empty()
+    old["ledger"].update(day=REQUEST["date"], calls=2, month="2026-11", monthCalls=7)
+    old["plans"][REQUEST["date"] + "|evening"] = {"rows": None}
+    path.write_text(json.dumps(old))
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: model_answer(SHELVES))
+    ) as client:
+        planner = FindMusicPlanner(selector(client, tmp_path), path=path)
+        assert (await planner.plan(parse_request(REQUEST)))["ok"]
+        assert planner.ledger["calls"] == 3 and planner.ledger["monthCalls"] == 8
+        assert planner.calls == 1
+
+
+async def test_incomplete_200_is_diagnosed_and_one_recovery_is_shared(tmp_path, caplog):
+    import asyncio
+
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        if len(sent) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "output": [{"type": "message", "content": [{"text": "PRIVATE"}]}],
+                },
+            )
+        return model_answer(SHELVES)
+
+    clock = [1000]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        shared = selector(client, tmp_path)
+
+        def new():
+            return FindMusicPlanner(shared, path=tmp_path / "saved.json", clock=lambda: clock[0])
+
+        planner = new()
+        request = parse_request(REQUEST)
+        assert (await planner.plan(request))["error"] == "ai_failed"
+        assert "output_limit" in caplog.text and "PRIVATE" not in caplog.text
+        planner = new()
+        clock[0] += 60
+        assert (await planner.plan(request))["error"] == "ai_failed"
+        assert len(sent) == 1
+        clock[0] += 600
+        results = await asyncio.gather(planner.plan(request), planner.plan(request))
+        assert all(r["ok"] for r in results)
+        assert len(sent) == planner.ledger["calls"] == 2
+
+
+def test_response_has_exactly_one_key_per_requested_theme():
+    from gatekeeper.podview_find_music import _model_body
+
+    slots = ["moment", "season", "daypart"]
+    body = json.loads(_model_body({}, slots))
+    schema = body["text"]["format"]["schema"]
+    assert schema["required"] == slots
+    assert set(schema["properties"]) == set(slots)
+    assert not schema["additionalProperties"]
+
+
+def test_long_artist_and_changed_weather_do_not_remove_the_top_row():
+    facts = facts_for(date(2026, 12, 19), 13, None, ["a" * 128])
+    rows = [{**SHELVES[0], "basis": ["weather"]}, *SHELVES[1:]]
+    shelves = compose(facts, rows)
+    assert [s["slot"] for s in shelves] == ["moment", "daypart", "artist", "season"]
+    assert shelves[0]["line"] == "Eftermiddag"
+    assert all(len(s["title"]) <= 48 and len(s["line"]) <= 80 for s in shelves)
+
+
+async def test_second_failure_stays_bounded_across_restart(tmp_path):
+    sent = []
+
+    def broken(request):
+        sent.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
+        shared = selector(client, tmp_path)
+        for tick in (1000, 1700, 2400):
+            planner = FindMusicPlanner(
+                shared, path=tmp_path / "saved.json", clock=lambda at=tick: at
+            )
+            assert (await planner.plan(parse_request(REQUEST)))["error"] == "ai_failed"
+        assert len(sent) == 2

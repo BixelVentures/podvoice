@@ -1,3 +1,8 @@
+## 2.1.160
+
+- Find musik bevarer store covers og seneste forslag ved fejl. AI leverer særskilte forslag til
+  Stemning og Humør, og et fejlet opslag kan komme sig inden for dagens grænse. Integration 0.1.144.
+
 ## 2.1.159
 
 - Første tryk kan holde skærmen vågen, selv mens browseren stadig behandler det automatiske forsøg.

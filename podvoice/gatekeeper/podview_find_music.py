@@ -15,7 +15,7 @@ when every fact-like word in it is true right now.
 One plan per day part (morning, afternoon, evening, night) and date, at most MAX_CALLS_PER_DAY model calls a day
 (the lead's decision, 30 Nov): the model's shelves are kept in ``/data/podview-find-music-plans.json`` (they survive
 an add-on restart) and composed again with the facts of each request, so a reason or title that is no longer true
-(the rain stopped) is never shown. A day part's attempt that failed is not asked again that day part. The page asks
+(the rain stopped) is never shown. A failed plan allows one later recovery within the same daily budget. The page asks
 only when Find musik opens and works fully without AI. The ledger (calls today and this month) is logged at INFO once
 a day, when the day turns.
 """
@@ -47,7 +47,8 @@ _LOG = logging.getLogger(__name__)
 
 SCHEMA = "podview.find_music_picks.v1"
 MAX_REQUEST_BYTES = 4096
-MAX_RESPONSE_BYTES = 16384
+MAX_RESPONSE_BYTES = 32768
+RETRY_AFTER_S = 600
 # One plan per day part: never more model calls than this a day, whatever asks.
 MAX_CALLS_PER_DAY = 4
 PLANS_PATH = pathlib.Path("/data/podview-find-music-plans.json")
@@ -242,6 +243,9 @@ def honest_basis(slot: str, basis: list[str], facts: dict) -> list[str]:
         if required not in available:
             return []
         cited.insert(0, required)
+    if slot == "moment" and not cited:
+        # Weather can disappear while a day-part plan is still valid.
+        cited = ["day_part"]
     if slot == "artist":
         cited = ["top_artists"]
     return list(dict.fromkeys(cited))
@@ -297,12 +301,19 @@ def short_reason(basis: list[str], facts: dict) -> str | None:
     if not parts:
         return None
     line = _join(parts)
+    if len(line) > 80:
+        return (
+            "Ud fra jeres musiksmag"
+            if "top_artists" in basis
+            else DAY_PART_TITLES[facts["dayPart"]]
+        )
     return line[0].upper() + line[1:]
 
 
 def fallback_title(slot: str, facts: dict) -> str:
     if slot == "artist":
-        return "Fordi I hører " + facts["topArtists"][0]
+        title = "Fordi I hører " + facts["topArtists"][0]
+        return title if len(title) <= 48 else "Fra jeres musiksmag"
     if slot == "daypart":
         return DAY_PART_TITLES[facts["dayPart"]]
     if slot == "season":
@@ -356,7 +367,7 @@ def _model_body(facts: dict, slots: list[str]) -> bytes:
         "store": False,
         "service_tier": "default",
         "reasoning": {"effort": "none"},
-        "max_output_tokens": 600,
+        "max_output_tokens": 1200,
         "input": [
             {"role": "system", "content": _PROMPT},
             {"role": "user", "content": json.dumps({**facts, "slots": slots}, ensure_ascii=False)},
@@ -369,57 +380,49 @@ def _model_body(facts: dict, slots: list[str]) -> bytes:
                 "schema": {
                     "type": "object",
                     "additionalProperties": False,
-                    "properties": {
-                        "shelves": {
-                            "type": "array",
-                            "minItems": 1,
-                            "maxItems": len(slots),
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "properties": {
-                                    "slot": {"type": "string", "enum": slots},
-                                    "title": {"type": "string"},
-                                    "basis": {
-                                        "type": "array",
-                                        "items": {"type": "string", "enum": list(BASIS)},
-                                    },
-                                    "queries": {
-                                        "type": "array",
-                                        "minItems": 1,
-                                        "maxItems": MAX_QUERIES,
-                                        "items": {"type": "string"},
-                                    },
+                    # An array allowed duplicate slots and missing themes even in strict mode.
+                    "properties": {slot: {"$ref": "#/$defs/shelf"} for slot in slots},
+                    "required": slots,
+                    "$defs": {
+                        "shelf": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "title": {"type": "string"},
+                                "basis": {
+                                    "type": "array",
+                                    "maxItems": len(BASIS),
+                                    "items": {"type": "string", "enum": list(BASIS)},
                                 },
-                                "required": ["slot", "title", "basis", "queries"],
+                                "queries": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": MAX_QUERIES,
+                                    "items": {"type": "string"},
+                                },
                             },
+                            "required": ["title", "basis", "queries"],
                         }
                     },
-                    "required": ["shelves"],
                 },
             }
         },
     }
-    encoded = json.dumps(body).encode()
+    encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
     if len(encoded) > MAX_REQUEST_BYTES:
         raise ValueError("bounded request required")
     return encoded
 
 
 def _model_shelves(result: Any, slots: list[str]) -> list[dict] | None:
-    rows = (
-        result.get("shelves") if isinstance(result, dict) and set(result) == {"shelves"} else None
-    )
-    if not isinstance(rows, list) or not 1 <= len(rows) <= len(slots):
+    if not isinstance(result, dict) or set(result) != set(slots):
         return None
-    seen: set[str] = set()
     shelves = []
-    for row in rows:
+    for slot in slots:
+        row = result[slot]
         if (
             not isinstance(row, dict)
-            or set(row) != {"slot", "title", "basis", "queries"}
-            or row["slot"] not in slots
-            or row["slot"] in seen
+            or set(row) != {"title", "basis", "queries"}
             or not isinstance(row["title"], str)
             or not isinstance(row["basis"], list)
             or not all(isinstance(item, str) and item in BASIS for item in row["basis"])
@@ -428,8 +431,7 @@ def _model_shelves(result: Any, slots: list[str]) -> list[dict] | None:
             or not all(isinstance(query, str) for query in row["queries"])
         ):
             return None
-        seen.add(row["slot"])
-        shelves.append(row)
+        shelves.append({"slot": slot, **row})
     return shelves
 
 
@@ -501,17 +503,18 @@ def plans_path(path: pathlib.Path | None = None) -> pathlib.Path:
 
 
 class FindMusicPlanner:
-    """AI plans on the mood selector's provider and allowance: one per day part, kept on disk, never retried."""
+    """AI plans on the mood selector's provider and allowance: one good plan per day part."""
 
     def __init__(
         self,
         shared: VisualSelector,
         *,
         path: pathlib.Path | None = None,
-        monotonic: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
     ):
         self.shared = shared
-        self.monotonic = monotonic
+        self.clock = clock
+        self._planning = asyncio.Lock()
         self.path = path
         self.inflight: dict[tuple, asyncio.Task] = {}
         self.calls = 0
@@ -598,8 +601,14 @@ class FindMusicPlanner:
         facts = facts_for(request["date"], request["hour"], request["weather"], request["artists"])
         key = f"{facts['date']}|{facts['dayPart']}"
         ledger = self._roll(facts["date"])
-        if key in self.state["plans"]:
-            return self._served(facts, self.state["plans"][key])
+        saved = self.state["plans"].get(key)
+        if isinstance(saved, dict):
+            if saved.get("rows"):
+                return self._served(facts, saved)
+            # Old versions persisted {"rows": null} as the finished plan. Recover once
+            # even after restart, retaining the already charged attempt in the ledger.
+            if saved.get("retried") or self.clock() < saved.get("retry_at", 0):
+                return {"ok": False, "error": "ai_failed"}
         if ledger["calls"] >= MAX_CALLS_PER_DAY:
             return {"ok": False, "error": "ai_spent_today"}
         if not self.available:
@@ -617,16 +626,24 @@ class FindMusicPlanner:
         return self._served(facts, self.state["plans"][key])
 
     async def _attempt(self, key: str, facts: dict) -> None:
-        before = self.calls
-        rows = await self._ask(facts)
-        made = self.calls - before
-        if not made:
-            return
-        ledger = self._roll(facts["date"])
-        ledger["calls"] += made
-        ledger["monthCalls"] += made
-        self.state["plans"][key] = {"rows": rows}
-        self._save()
+        # Protect the shared daily cap and the call counter across a day-part change.
+        async with self._planning:
+            ledger = self.state["ledger"]
+            if ledger["day"] != facts["date"] or ledger["calls"] >= MAX_CALLS_PER_DAY:
+                return
+            before = self.calls
+            rows = await self._ask(facts)
+            if self.calls == before or ledger["day"] != facts["date"]:
+                return
+            ledger["calls"] += 1
+            ledger["monthCalls"] += 1
+            plans = self.state["plans"]
+            if rows:
+                plans[key] = {"rows": rows}
+                _LOG.info("Find musik AI ready shelves=%d", len(rows))
+            else:
+                plans[key] = {"retry_at": self.clock() + RETRY_AFTER_S, "retried": key in plans}
+            self._save()
 
     @staticmethod
     def _served(facts: dict, kept: Any) -> dict:
@@ -645,10 +662,19 @@ class FindMusicPlanner:
         try:
             encoded = _model_body(facts, slots)
         except ValueError:
+            _LOG.warning("Find musik AI failed reason=request_size")
             return None
         result = await self._complete(encoded)
-        rows = _model_shelves(result, slots) if result is not None else None
-        return rows if rows and compose(facts, rows) else None
+        if result is None:
+            return None
+        rows = _model_shelves(result, slots)
+        if not rows:
+            _LOG.warning("Find musik AI failed reason=invalid_shelves")
+            return None
+        if not compose(facts, rows):
+            _LOG.warning("Find musik AI failed reason=no_usable_queries")
+            return None
+        return rows
 
     async def _complete(self, encoded: bytes) -> Any:
         """One budgeted, bounded Responses call on the shared provider; the parsed JSON or None."""
@@ -687,18 +713,32 @@ class FindMusicPlanner:
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
+                            _LOG.warning("Find musik AI failed reason=response_size")
                             return None
                         raw.extend(chunk)
             data = _closed_json(bytes(raw))
             if not isinstance(data, dict) or data.get("status") != "completed":
+                details = data.get("incomplete_details") if isinstance(data, dict) else None
+                limited = isinstance(details, dict) and details.get("reason") == "max_output_tokens"
+                _LOG.warning(
+                    "Find musik AI failed reason=%s", "output_limit" if limited else "incomplete"
+                )
                 return None
             messages = [m for m in data.get("output", []) if m.get("type") == "message"]
             if len(messages) != 1:
+                _LOG.warning("Find musik AI failed reason=message_count")
                 return None
             parts = messages[0].get("content", [])
             if len(parts) != 1 or parts[0].get("type") != "output_text":
+                _LOG.warning("Find musik AI failed reason=missing_text")
                 return None
-            return _closed_json(parts[0]["text"])
+            result = _closed_json(parts[0]["text"])
+            if result is None:
+                _LOG.warning("Find musik AI failed reason=empty_text")
+            return result
+        except httpx.HTTPStatusError as error:
+            _LOG.warning("Find musik AI failed reason=http status=%d", error.response.status_code)
+            return None
         except (
             httpx.HTTPError,
             TimeoutError,
@@ -707,7 +747,8 @@ class FindMusicPlanner:
             TypeError,
             KeyError,
             AttributeError,
-        ):
+        ) as error:
+            _LOG.warning("Find musik AI failed reason=%s", type(error).__name__)
             return None
         finally:
             shared.budget.release(lease)
