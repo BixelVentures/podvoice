@@ -1,6 +1,6 @@
 // Only observed reads on the visible surface. Query keys contain rooms, track names and search text.
 // Keep failure state on the query object, never on a serialized key or a shared action name.
-import {causeOf} from './cause';
+import {causeOf, traceSchema} from './cause';
 import {CancelledError} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {recordFault} from './faults';
@@ -131,12 +131,14 @@ export function installReadDiagnostics(client: QueryClient): () => void {
     if (code === 'ok') {
       recordFault(name, 'recovered', elapsed);
     } else {
-      const stage = query.state.fetchMeta?.fetchMore ? 'read_page'
-        : action.type === 'error' ? 'read' : 'read_reply';
-      const reply = action.type === 'success' ? action.data as {error?: unknown; status?: unknown} | null : null;
-      const cause = code === 'unreadable' ? 'validation' : code === 'timeout' ? 'timeout'
+      const reply = action.type === 'success'
+        ? action.data as {error?: unknown; status?: unknown; trace?: unknown} | null : null;
+      const trace = kind === 'recipes' && reply?.trace ? traceSchema.safeParse(reply.trace).data : undefined;
+      const stage = trace?.stage ?? (query.state.fetchMeta?.fetchMore ? 'read_page'
+        : action.type === 'error' ? 'read' : 'read_reply');
+      const cause = trace?.cause ?? (code === 'unreadable' ? 'validation' : code === 'timeout' ? 'timeout'
         : code === 'offline' ? 'offline'
-        : causeOf(action.type === 'error' ? error : reply?.error ?? reply?.status ?? reply);
+        : causeOf(action.type === 'error' ? error : reply?.error ?? reply?.status ?? reply));
       const signature = [stage, cause, code].join(':');
       if (!manual || failed.get(query) !== signature) recordFault(name, code, elapsed, undefined, {stage, cause});
       failed.set(query, signature);

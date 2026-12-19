@@ -63,9 +63,15 @@ interface Failure {
   reason: string;
 }
 
-export function queryFailure(result: Failure, wrapper = new Error(result.reason || result.outcome)): Error {
+export function readTrace(result: Failure): FaultTrace {
+  const stage = result.reason === 'unreadable' ? 'read_reply' : 'read';
   const cause = causes.get(result) ?? (result.reason === 'unreadable' ? 'validation' :
     result.outcome === 'not_sent' ? 'offline' : 'service');
+  return {stage, cause};
+}
+
+export function queryFailure(result: Failure, wrapper = new Error(result.reason || result.outcome)): Error {
+  const {cause} = readTrace(result);
   causes.set(wrapper, cause);
   return wrapper;
 }
