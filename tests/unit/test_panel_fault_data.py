@@ -86,6 +86,53 @@ def test_last_complete_day_across_midnight_and_partial_intervals():
     assert report["activity"][0]["ok_24h"] == 2
 
 
+def test_ok_duration_is_scoped_to_complete_quarters_and_one_action():
+    end = NOW // pool.INTERVAL * pool.INTERVAL
+    data = {}
+    for i, (offset, ms) in enumerate(
+        [(-86401, 9900), (-86400, 1500), (-31, 1800), (-30, 1200), (0, 9800)]
+    ):
+        batch = event(i, at=end + offset, action="talk", code="ok", count=2, max_ms=ms)
+        if offset == -31:
+            batch["rows"].extend(
+                [
+                    event(action="talk", code="timeout", max_ms=10000)["rows"][0],
+                    event(action="talk", code="recovered", max_ms=2700)["rows"][0],
+                    event(action="skip", code="ok", max_ms=221)["rows"][0],
+                    event(action="start", code="ok", max_ms=2400)["rows"][0],
+                    event(action="talk", code="ok", screen="home", max_ms=3090)["rows"][0],
+                ]
+            )
+        data = pool.merge_batch(data, batch, end + offset)
+        data = pool.merge_batch(data, batch, end + offset)
+    report = pool.summary(data, end + 2)
+    activity = {(row["screen"], row["action"]): row for row in report["activity"]}
+    talk = activity["find", "talk"]
+    assert talk["ok_24h"] == talk["ok_timed_24h"] == 6
+    assert talk["ok_max_ms_24h"] == 1800
+    assert activity["home", "talk"]["ok_max_ms_24h"] == 3090
+    assert activity["find", "skip"]["ok_max_ms_24h"] == 221
+    assert activity["find", "start"]["ok_max_ms_24h"] == 2400
+    assert report["groups"][0]["max_ms"] == 10000
+    assert "ok_timings" not in str(report)
+
+
+def test_ok_duration_reports_coverage_during_upgrade_in_the_same_quarter():
+    end = NOW // pool.INTERVAL * pool.INTERVAL
+    data = pool.merge_batch({}, event(at=end - 3, code="ok", max_ms=5000), end)
+    # Legacy data has a UTC-day maximum but no time for the individual quarter.
+    next(iter(data["buckets"].values())).pop("ok_timings", None)
+    old = pool.summary(data, end)["activity"][0]
+    assert old["ok_24h"] == 2 and old["ok_timed_24h"] == 0
+    assert old["ok_max_ms_24h"] is None
+    batch = event(2, at=end - 1, code="ok", max_ms=0, count=1)
+    upgraded = pool.merge_batch(data, batch, end)
+    mixed = pool.summary(upgraded, end)["activity"][0]
+    assert mixed["ok_24h"] == 3 and mixed["ok_timed_24h"] == 1
+    assert mixed["ok_max_ms_24h"] == 0
+    assert pool.summary(data, end)["activity"][0] == old
+
+
 def test_ipad_return_signals_are_activity_only():
     actions = ["ipad_return", "ipad_touch", "ipad_pointer", "ipad_click", "ipad_host_pointer"]
     data = {}
@@ -93,9 +140,12 @@ def test_ipad_return_signals_are_activity_only():
         batch = event(number, action=action, code="ok", max_ms=0)
         assert pool.clean_batch(batch, NOW) == batch
         data = pool.merge_batch(data, batch, NOW)
-    report = pool.summary(data, NOW)
+    report = pool.summary(data, NOW + pool.INTERVAL)
     assert not report["groups"]
     assert {row["action"] for row in report["activity"]} == set(actions)
+    for row in report["activity"]:
+        assert row["ok_24h"] == 2 and row["ok_timed_24h"] == 0
+        assert row["ok_max_ms_24h"] is None
     assert all(row["attempts"] is None and row["ok"] == 2 for row in report["activity"])
 
 

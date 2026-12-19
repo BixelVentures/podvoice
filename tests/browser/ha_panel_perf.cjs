@@ -4,8 +4,8 @@
 // 2. A cold start in Chromium with the CPU slowed PERF_CPU_RATE× (an iPad's WKWebView is far weaker than a runner):
 //    the requests in the first 10 s, the HA calls before the warm-up (Hjem's own reads only), the long tasks' total
 //    and the largest one stay under their budgets; Ro's photo is not fetched at the start; the page never reloads.
-// 3. A drag on the topbar, the player or Hjem moves nothing, in the panel's page or HA's around it (owner, 30 Nov:
-//    the whole page could still be pulled); a list with more content scrolls.
+// 3. A drag on the topbar, the player or Hjem never moves the panel's page or HA's around it.
+//    Only the scrollable content under the finger moves, including Hjem's own list.
 // 4. A reload (here: HA says the wall runs an old bundle, after the two-minute start) reloads HA's own page in WebKit,
 //    never the panel's iframe: HA writes that iframe (document.write), so its own reload would load all of Home
 //    Assistant into it, a page in a page. After it, one panel iframe and one fake HA, no iframe inside the panel; a
@@ -110,19 +110,28 @@ async function fixedStage(base){
    return {outer:outer.scrollingElement.scrollTop,inner:inner.scrollingElement.scrollTop,
     body:Math.round(inner.body.getBoundingClientRect().top),
     nav:Math.round(inner.querySelector('nav[aria-label="Visning"]').getBoundingClientRect().top),
-    grid:Math.round(inner.querySelector('#home-view').getBoundingClientRect().top),
+    homePort:Math.round(inner.querySelector('[data-screen="home"][data-pv-scroll]').getBoundingClientRect().top),
     hostOverflow:getComputedStyle(outer.body).overflow,hostOverscroll:getComputedStyle(outer.documentElement)
      .overscrollBehaviorY};
   });
-  const before=await where();
+  const home=frame.locator('[data-screen="home"][data-pv-scroll]');
+  const homeTop=()=>home.evaluate(node=>node.scrollTop);
+  const before=await where(),homeStart=await homeTop();
   const drags=[['the topbar',{x:590,y:60},{x:590,y:500}],['the player',{x:990,y:300},{x:990,y:760}],
-   ['Hjem',{x:360,y:300},{x:360,y:780}],['Hjem upwards',{x:360,y:700},{x:360,y:120}]];
+   ['Hjem',{x:360,y:300},{x:360,y:780}]];
   const moved=[];
-  for(const [name,from,to] of drags){
+  async function drag(name,from,to){
    await env.touchDrag(page,from,to);await page.waitForTimeout(150);
    const now=await where();
    if(JSON.stringify(now)!==JSON.stringify(before))moved.push(`${name}: ${JSON.stringify(now)}`);
   }
+  for(const [name,from,to] of drags){
+   await drag(name,from,to);
+   assert.equal(await homeTop(),homeStart,`${name} must not move Hjem's list`);
+  }
+  await drag('Hjem upwards',{x:360,y:700},{x:360,y:120});
+  const homeEnd=await homeTop();
+  assert(homeEnd>homeStart,"an upward drag scrolls Hjem's overflowing list inside the fixed stage");
   // A screen with more content than it shows scrolls under the finger (the screen is the kit's ScrollArea).
   let scrollable=false,scrolled=null;
   for(const id of ['robot','vehicle','lights']){
@@ -133,7 +142,7 @@ async function fixedStage(base){
    if(scrollable){await env.touchScroll(page,list,{dy:300});scrolled=await list.evaluate(node=>node.scrollTop);break;}
    await frame.getByRole('button',{name:'Tilbage'}).tap();await page.waitForTimeout(800);
   }
-  return {before,moved,scrollable,scrolled};
+  return {before,moved,homeStart,homeEnd,scrollable,scrolled};
  }finally{await browser.close();}
 }
 

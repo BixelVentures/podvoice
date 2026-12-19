@@ -69,6 +69,11 @@ MEASURED = frozenset(
 )
 
 
+# Return signals and received-card counters have no duration. The add-on's
+# voice_music_start counters have no client timings either.
+TIMED = (MEASURED - {"voice_music_start"}) | {"task_read", "resume_frame", "card_rendered"}
+
+
 def _integer(n: Any, low: int, high: int) -> bool:
     return type(n) is int and low <= n <= high
 
@@ -152,6 +157,14 @@ def merge_batch(data: dict, batch: dict, now_s: int) -> dict:
         slot = str(at // INTERVAL)
         slots = merged.get("slots", {})
         merged["slots"] = slots | {slot: slots.get(slot, 0) + row["count"]}
+        # A UTC-day maximum cannot answer a rolling 24-hour query. Keep only
+        # the count and peak of timed successes in each completed or open slot.
+        if row["code"] == "ok" and row["action"] in TIMED:
+            timings = merged.get("ok_timings", {})
+            count, peak = timings.get(slot, (0, 0))
+            merged["ok_timings"] = timings | {
+                slot: [count + row["count"], max(peak, row["max_ms"])]
+            }
         rows[key] = merged
     trimmed = data.get("trimmed", 0)
     if len(recent) > MAX_RECEIPTS:
@@ -185,7 +198,9 @@ def summary(data: dict, now_s: int) -> dict:
         slots = row["slots"]
         n = sum(v for k, v in slots.items() if since <= int(k) * INTERVAL < since + DAY)
         recent[key] = recent.get(key, 0) + n
-        counts[key] = _combine(counts.get(key), {k: v for k, v in row.items() if k != "slots"})
+        counts[key] = _combine(
+            counts.get(key), {k: v for k, v in row.items() if k not in {"slots", "ok_timings"}}
+        )
         scope = key[:3]
         info = totals.setdefault(
             scope,
@@ -196,6 +211,8 @@ def summary(data: dict, now_s: int) -> dict:
                 "attempts": 0 if row["action"] in MEASURED else None,
                 "attempts_24h": 0 if row["action"] in MEASURED else None,
                 "ok_24h": 0,
+                "ok_timed_24h": 0,
+                "ok_max_ms_24h": None,
                 "recovered_24h": 0,
                 "ok": 0,
                 "recovered": 0,
@@ -207,6 +224,12 @@ def summary(data: dict, now_s: int) -> dict:
         if code in {"ok", "recovered"}:
             if code == "ok":
                 info["last_ok"] = max(info.get("last_ok", 0), row["last"])
+                # Older batches contribute to ok_24h only. Distinguish a real
+                # zero from missing data even when old and new slots overlap.
+                for slot, (count, peak) in row.get("ok_timings", {}).items():
+                    if since <= int(slot) * INTERVAL < since + DAY:
+                        info["ok_timed_24h"] += count
+                        info["ok_max_ms_24h"] = max(info["ok_max_ms_24h"] or 0, peak)
             info[code] += row["count"]
             info[code + "_24h"] += n
         if info["attempts"] is not None and code != "recovered":
