@@ -5,7 +5,7 @@
 // and reasons, real playlists from Spotify search) and the short-term top artists (podvoice.music_top_artists). Everything is read only on request and kept in the query cache: Spotify's quota is shared, so
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
 // own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
-// old one at once (last tap wins) and nothing is ever read again by itself.
+// old one at once (last tap wins). Only transient AI failures get one delayed read while visible.
 import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {z} from 'zod';
@@ -108,7 +108,8 @@ const shelfSchema = z.object({
 });
 export type AiShelf = z.infer<typeof shelfSchema>;
 const picksSchema = z.union([
-  z.looseObject({ok: z.literal(true), shelves: z.array(shelfSchema).max(4)}),
+  z.looseObject({ok: z.literal(true), shelves: z.array(shelfSchema).max(4),
+    stale: z.enum(['ai_failed', 'rate_limited']).optional()}),
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
@@ -221,9 +222,14 @@ export function useTheme(theme: string | null) {
   });
 }
 
-// The add-on's own answer that there are no AI picks now (switched off, away, refused, failed or spent): an answer,
-// kept like the picks (read again only once it is ten minutes old), so Find musik's first frame already knows whether
-// the time of day's own shelf stands in their place. A failed read stays an error.
+// A missing plan is still an answer. Don't retry a disabled provider or an exhausted allowance.
+interface Picks {
+  picksError?: FindError;
+  shelves: AiShelf[];
+  stale: boolean;
+  retryable: boolean;
+}
+
 const NO_PICKS: ReadonlySet<FindError> = new Set<FindError>(['addon_unavailable', 'addon_refused', 'ai_unavailable',
   'ai_failed', 'ai_spent_today', 'ai_spent_month']);
 
@@ -247,18 +253,27 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
   const shown = part ?? dayPartOf(now);
   return useQuery({
     ...options,
-    staleTime: Infinity,
-    retryOnMount: false,
+    // Match the planner's ten-minute cool-down. One delayed read, then only upon a later visit.
+    // The integration alone knows which previous shelves belong to the same Spotify account.
+    staleTime: ({state}) => state.data?.retryable ? STALE_MS : Infinity,
+    refetchOnMount: true,
+    retryOnMount: ({state}) => Date.now() - state.errorUpdatedAt >= STALE_MS,
+    refetchInterval: ({state}) => state.dataUpdateCount + state.errorUpdateCount === 1 &&
+      (state.data?.retryable || state.error instanceof FindFailure && state.error.code === 'podconnect_unavailable')
+      ? STALE_MS : false,
     queryKey: findKey('picks', picksDate.format(now), shown, weatherEntity ?? ''),
     enabled: enabled && part !== undefined && aiPicksAllowed(),
-    queryFn: async (): Promise<{shelves: AiShelf[]; none: FindError | null}> => {
+    queryFn: async (): Promise<Picks> => {
       const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
       noteWaiting('picks', value);
       if (!value.ok) {
-        if (NO_PICKS.has(value.error)) return {shelves: [], none: value.error};
-        throw new FindFailure(value.error);
+        if (!NO_PICKS.has(value.error)) throw new FindFailure(value.error);
+        const retryable = value.error === 'ai_failed' || value.error === 'addon_unavailable';
+        return {shelves: [], stale: false, retryable, picksError: value.error};
       }
-      return {shelves: value.shelves, none: null};
+      const stale = !!value.stale;
+      const picksError = value.stale ?? (!value.shelves.length ? 'ai_failed' : undefined);
+      return {shelves: value.shelves, stale, retryable: !!picksError, ...(picksError ? {picksError} : {})};
     },
   });
 }

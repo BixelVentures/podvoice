@@ -10,7 +10,8 @@ import {
   useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
   isCollection, useCollectionTracks, useTopArtists,
 } from '../../lib/ha/find-music';
-import {useNow, useRefreshAt} from '../../lib/hooks/clock';
+import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
+import {useShown} from '../../lib/motion/shown';
 import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
@@ -486,16 +487,27 @@ function Moods({groups, destination}: {groups: ReturnType<typeof themeGroups>;
 
 // ---- The moment, and »Jeres playlister« ---------------------------------------------------------------------------
 
-// The AI's shelf for right now: the moment as its title (»Til mandag eftermiddag«), the kit's »AI« tag, and the
-// add-on's short why (»Regnvejr og mandag eftermiddag«).
-function MomentShelf({shelf, title, destination}: {shelf: AiShelf; title: string; destination: string | null}) {
+// The same tall covers open the same details whether the playlists came from AI or the day part's theme.
+function MomentShelf({shelf, part, title, stale, destination}: {
+  shelf: AiShelf | undefined; part: DayPart; title: string; stale: boolean; destination: string | null;
+}) {
   const playing = usePlaying(destination);
   const paused = useEntity(destination)?.state === 'paused';
+  const fallback = useTheme(shelf ? null : DAY_PART_THEME[part]);
+  const items = shelf?.items ?? fallback.data;
+  if (!items?.length) {
+    if (fallback.isPending) return null;
+    return (
+      <ShelfView id="daypart" title={title} items={items} destination={destination} busy={fallback.isFetching}
+        status={fallback.isError ? failureText(fallback.error) : EMPTY}
+        retry={fallback.isError ? () => void fallback.refetch() : undefined} />
+    );
+  }
   return (
     <section className="flex min-w-0 flex-col gap-pv-s2" aria-labelledby="find-moment">
-      <ShelfHeading id="find-moment" title={title} why={shelf.line ?? shelf.why} ai />
+      <ShelfHeading id="find-moment" title={title} why={stale ? undefined : shelf?.line ?? shelf?.why} ai={!!shelf} />
       <MixStrip aria-label={title}>
-        {shelf.items.slice(0, MOMENT_ITEMS).map(item => (
+        {items.slice(0, MOMENT_ITEMS).map(item => (
           <MixCover key={item.uri} title={item.name} cover={item.artwork} line={item.byline ?? ''}
             playing={playing(item) && !paused} paused={playing(item) && paused}
             onPress={() => { useNav.getState().openFind({kind: 'mix', title: item.name, item}); }} />
@@ -548,19 +560,6 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
         </Button>
       ) : null}
     </section>
-  );
-}
-
-function DayPartShelf({part, title, destination}: {part: DayPart; title: string;
-  destination: string | null}) {
-  const {data, error, isError, isFetching, refetch} = useTheme(DAY_PART_THEME[part]);
-  const status = isError && !data?.length ? failureText(error) : data?.length === 0 && !isFetching ? EMPTY : '';
-  // Never a busy shelf without cards: the page reads this theme from its start (find-music-prefetch.tsx).
-  if (isFetching && !data?.length) return null;
-  return (
-    <ShelfView id="daypart" title={title} items={data} destination={destination} busy={isFetching}
-      status={status} hold retry={isError && !data?.length ? () => void refetch() : undefined}
-      limit={MOMENT_ITEMS} />
   );
 }
 
@@ -674,10 +673,13 @@ function Listen({destination}: {destination: string | null}) {
   // The day part changes on a whole hour (Copenhagen is a whole number of hours from UTC).
   useRefreshAt(Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000);
   const part = dayPartOf(now);
-  const picks = usePicks(true, weather[0] ?? null, part);
+  const visible = useDocumentVisible();
+  const shown = useShown();
+  const picks = usePicks(visible && shown, weather[0] ?? null, part);
   const moment = picks.data?.shelves.find(shelf => shelf.id === 'ai_moment');
   const dayTheme = moods.data?.find(group => group.id === 'mood')?.themes.some(row => row.id === DAY_PART_THEME[part]);
-  const title = dayPartTitle(now, part);
+  const stale = !!picks.data?.stale;
+  const title = moment && stale ? 'Seneste forslag' : dayPartTitle(now, part);
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
   const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
@@ -716,11 +718,12 @@ function Listen({destination}: {destination: string | null}) {
       <div hidden={!overview}>
         <div className="flex min-w-0 flex-col gap-10">
           <Shortcuts items={shortcuts} destination={destination} />
-          {moment ? <MomentShelf shelf={moment} title={title} destination={destination} />
-            : dayTheme ? <DayPartShelf part={part} title={title} destination={destination} />
-              : null}
+          {moment || dayTheme ? (
+            <MomentShelf shelf={moment} stale={stale} part={part} title={title} destination={destination} />
+          ) : null}
           {moods.data ? <Moods groups={groups} destination={destination} /> : null}
-          {extra ? <ShelfView id={extra.id} title={extra.title} why={extra.line ?? extra.why} ai
+          {extra ? <ShelfView id={extra.id} title={stale ? 'Flere forslag' : extra.title}
+            why={stale ? undefined : extra.line ?? extra.why} ai
             items={extra.items} destination={destination} /> : null}
           <LibraryShelf shelf={SHELVES[0]} read={top} destination={destination} />
           {items.length ? (

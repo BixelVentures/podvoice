@@ -22,6 +22,7 @@ function visibleRead(kind: unknown, part: unknown) {
     case 'queue': return screen === 'find' && active.querySelector('#queue') ? 'queue_read' : undefined;
     case 'find':
     case 'shelf':
+      if (home && kind === 'find' && part === 'picks' && active.querySelector('[data-kind="musik"]')) return 'picks';
       if (home && kind === 'find' && part === 'playlists') return 'library';
       if (screen !== 'find' || active.querySelector('#queue')) return;
       // A collection is mounted only on its own detail where Find's overview is hidden.
@@ -71,6 +72,7 @@ function reason(value: unknown) {
 function result(kind: unknown, data: unknown): string | undefined {
   if (!data || typeof data !== 'object') return 'ok';
   const row = data as Record<string, unknown>;
+  if (kind === 'find' && row.picksError) return reason(row.picksError);
   if (row.ok === false) return reason(row.error);
   if (kind === 'timers') return result('status', row.status);
   if (kind === 'vehicle-history' && (row.status === 'unknown' || row.status === 'unavailable'))

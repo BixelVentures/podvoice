@@ -4,7 +4,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {buildCatalog} from '../../lib/ha/catalog';
 import {
-  dayPartOf, dayPartTitle, findKey, resetFindChoices, useFindWaiting, usePicks, usePlaylists,
+  dayPartOf, dayPartTitle, findKey, resetFindChoices, STALE_MS, useFindWaiting, usePicks, usePlaylists,
 } from '../../lib/ha/find-music';
 import {FAKE_OWN_PLAYLISTS, FAKE_PLAYLISTS, fakeRecentContexts} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
@@ -98,6 +98,35 @@ describe('Hjem · Musik L', () => {
     expect(await screen.findByText('Playlister')).toBeTruthy();
     expect(fake.calls.map(call => call.service)).toEqual(['music_picks']);
     expect(screen.queryByText('Forslag')).toBeNull();
+  });
+
+  it('rechecks transient failures once, then waits for a new visit before trying again', async () => {
+    vi.useFakeTimers();
+    try {
+      const {fake, client} = mount(false);
+      const original = fake.handlerOf('podvoice.music_picks');
+      if (!original) throw new Error('missing picks handler');
+      fake.handle('podvoice.music_picks', () => ({response: {ok: false, error: 'ai_failed'}}));
+      const {result, rerender} = renderHook((shown: boolean) => usePicks(shown, 'weather.forecast_hjem', 'afternoon'), {
+        initialProps: true, wrapper: ({children}) => <Providers client={client}>{children}</Providers>,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(fake.calls).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(STALE_MS));
+      expect(fake.calls).toHaveLength(2);
+      rerender(false);
+      rerender(true);
+      await act(() => vi.advanceTimersByTimeAsync(STALE_MS * 2));
+      expect(fake.calls).toHaveLength(2);
+      fake.handle('podvoice.music_picks', original);
+      rerender(false);
+      rerender(true);
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(result.current.data?.shelves[0]?.items[0]?.name).toBe('Rainy Jazz');
+      expect(fake.calls.map(call => call.service)).toEqual(['music_picks', 'music_picks', 'music_picks']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens Find musik even without shelves, without a read or playback command', async () => {

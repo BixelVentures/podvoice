@@ -295,3 +295,14 @@ it('keeps recipe read failures distinct through the catalog cache without loggin
   ]);
   expect(fake.calls.filter(call => call.service === 'recipes_snapshot')).toHaveLength(6);
 });
+
+it.each(['home', 'find'])('records failed AI refresh on %s even with previous covers, then recovery', async screen => {
+  layer.dataset.screen = screen;
+  layer.innerHTML = '<button data-kind="musik"></button>';
+  const picks = watch(['find', 'picks', 'today', 'private']);
+  picks.read.mockResolvedValueOnce({shelves: [{title: 'private'}], picksError: 'ai_failed'});
+  await picks.refresh();
+  await picks.refresh();
+  expect(fault.mock.calls.map(args => args.slice(0, 2))).toEqual([['picks', 'error'], ['picks', 'recovered']]);
+  expect(JSON.stringify(fault.mock.calls)).not.toContain('private');
+});

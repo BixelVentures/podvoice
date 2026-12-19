@@ -339,7 +339,8 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
   };
   const again = (recent.data?.items ?? []).filter(item => item.uri !== offer?.uri);
   return [
-    resume ? {label: 'Fortsæt', rows: [resume]} : {label: discoveryPeriodLabel(now),
+    resume ? {label: 'Fortsæt', rows: [resume]} : {
+      label: picks.data?.stale ? 'Seneste forslag' : discoveryPeriodLabel(now),
       rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
         ? item.byline ?? '' : 'Spotify-playliste')) ?? []},
     {label: 'Hør igen', rows: again.slice(0, 2).map(item => row(item, item.byline ?? ''))},
