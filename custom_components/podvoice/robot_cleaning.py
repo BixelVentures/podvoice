@@ -13,7 +13,7 @@ module keeps those rules for the panel, enforced here and not in the page:
   (``revision``: map, rooms, segments, settings and their options), only with offered rooms,
   repeat and setting values, and never while an earlier start (the panel's or the add-on's) is
   unknown: until HA shows the robot in a newer state, or for 15 minutes.
-- Settings go first in the add-on's order (cleaning mode, water, route, suction), each sent once;
+- Settings go first (mode, water, route, suction, with custom Extreme water last), each sent once;
   the start is sent once after them. Nothing is retried; an answer that does not arrive is
   ``unknown``. A setting that already has the chosen value is not sent again.
 - The journal of the panel's own starts is durable (HA Store) and bounded; the add-on's journal
@@ -55,12 +55,12 @@ READY = frozenset({"idle", "docked"})
 # _ROBOT_TOUCH_REPEAT_MAX); the journal still reads the add-on's older starts up to three.
 REPEAT_MAX = 2
 JOURNAL_REPEAT_MAX = 3
-# The old screen's »Extreme« water (podview_vacuum_settings.py): custom water flow, then the
-# water box's distance_off at 60, on a Roborock that reports custom water distance (mode 207).
+# Custom water levels 1 to 30 are encoded as a distance. Smaller distance means more water.
 EXTREME = "extreme"
 CUSTOM_WATER = "custom_water_flow"
 EXTREME_MODE = 207
-EXTREME_DISTANCE = 60
+EXTREME_LEVEL = 30
+EXTREME_DISTANCE = 210 - 5 * EXTREME_LEVEL
 SEND_SECONDS = 8
 JOURNAL_STORE = "podvoice.robot_journal"
 RECORDS_PER_VACUUM = 3
@@ -128,8 +128,7 @@ def _selects(hass, robot) -> dict:
     return found
 
 
-def _water_status(hass, robot) -> bool | None:
-    """None without custom water distance; else whether the water is Extreme now (HA's cache)."""
+def _water_coordinator(hass, robot):
     row = robot["entity"]
     if row.platform != "roborock":
         return None
@@ -145,7 +144,18 @@ def _water_status(hass, robot) -> bool | None:
         api = matches[0].properties_api
         if api.device_features.is_custom_water_box_distance_supported is not True:
             return None
-        status = api.status
+        return matches[0]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _water_status(hass, robot) -> bool | None:
+    """None without custom water distance; else whether the water is Extreme now (HA's cache)."""
+    try:
+        owner = _water_coordinator(hass, robot)
+        if owner is None or not owner.last_update_success:
+            return None
+        status = owner.properties_api.status
         mode, distance = _integer(status.water_box_mode), _integer(status.distance_off)
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
@@ -606,8 +616,14 @@ def _setting_calls(row: dict, value: str, vacuum: str) -> list[tuple[str, str, d
     if row["key"] == "suction":
         return [("vacuum", "set_fan_speed", {"entity_id": row["entityId"], "fan_speed": value})]
     if row["key"] == "mop_intensity" and value == EXTREME:
+        # Do not reset the custom profile when only the level needs changing.
+        calls = []
+        if row["current"] != CUSTOM_WATER:
+            calls.append(
+                ("select", "select_option", {"entity_id": row["entityId"], "option": CUSTOM_WATER})
+            )
         return [
-            ("select", "select_option", {"entity_id": row["entityId"], "option": CUSTOM_WATER}),
+            *calls,
             (
                 "vacuum",
                 "send_command",
@@ -619,6 +635,38 @@ def _setting_calls(row: dict, value: str, vacuum: str) -> list[tuple[str, str, d
             ),
         ]
     return [("select", "select_option", {"entity_id": row["entityId"], "option": value})]
+
+
+async def _apply_setting(hass, robot, row, value, context) -> bool:
+    """Roborock mode 207 alone is also how the robot reports a different water level."""
+    vacuum = robot["entity"].entity_id
+    extreme = row["key"] == "mop_intensity" and value == EXTREME
+    owner = _water_coordinator(hass, robot) if extreme else None
+    if extreme and owner is None:
+        return False
+    try:
+        for domain, service, data in _setting_calls(row, value, vacuum):
+            await _send(hass, domain, service, data, context)
+        if not extreme:
+            return True
+        # The HA integration refreshes after each write. Allow one read for a delayed device.
+        if _water_status(hass, robot) is not True:
+            async with asyncio.timeout(3):
+                await owner.async_refresh()
+        confirmed = owner is _water_coordinator(hass, robot) and _water_status(hass, robot) is True
+    except Exception:
+        if not extreme:
+            return False
+        confirmed = False
+    if not confirmed:
+        status = getattr(owner.properties_api, "status", None)
+        _LOGGER.warning(
+            "Robot Extreme water level %d unconfirmed: mode=%s distance_off=%s",
+            EXTREME_LEVEL,
+            _integer(getattr(status, "water_box_mode", None)),
+            _integer(getattr(status, "distance_off", None)),
+        )
+    return confirmed
 
 
 async def setting(hass, request: dict, context=None) -> dict:
@@ -642,11 +690,8 @@ async def _setting(hass, request: dict, context=None) -> dict:
         return _reply("rejected", "changed_observation")
     if row["current"] == request["value"]:
         return _reply("accepted")
-    for domain, service, data in _setting_calls(row, request["value"], request["entity_id"]):
-        try:
-            await _send(hass, domain, service, data, context)
-        except Exception:
-            return _reply("unknown", "no_answer")
+    if not await _apply_setting(hass, robot, row, request["value"], context):
+        return _reply("unknown", "no_answer")
     return _reply("accepted")
 
 
@@ -708,15 +753,25 @@ async def _start(hass, journal: Journal, request: dict, context=None) -> dict:
         ):
             return _reply("rejected", "recipe_changed")
     applied = []
-    for key in SETTINGS:
-        if key not in chosen or rows[key]["current"] == chosen[key]:
+    # A mode or route change may restore the robot's old custom level. Set Extreme last.
+    extreme = chosen.get("mop_intensity") == EXTREME
+    order = list(SETTINGS)
+    if extreme:
+        order.remove("mop_intensity")
+        order.append("mop_intensity")
+    for key in order:
+        if key not in chosen:
             continue
-        for domain, service, data in _setting_calls(rows[key], chosen[key], entity_id):
-            try:
-                await _send(hass, domain, service, data, context)
-            except Exception:
-                # Settings already changed are said; the start is never sent after an unclear step.
-                return _reply("unknown", "setting_failed", applied=applied)
+        row = rows[key]
+        if extreme and key == "mop_intensity":
+            fresh = next((r for r in settings(hass, robot) if r["key"] == key), None)
+            if not fresh or fresh["entityId"] != row["entityId"] or EXTREME not in fresh["options"]:
+                return _reply("rejected", "changed_observation", applied=applied)
+            row = fresh
+        if row["current"] == chosen[key]:
+            continue
+        if not await _apply_setting(hass, robot, row, chosen[key], context):
+            return _reply("unknown", "setting_failed", applied=applied)
         applied.append(key)
     # The last boundary: still idle or docked, still the same rooms.
     vacuum = hass.states.get(entity_id)
