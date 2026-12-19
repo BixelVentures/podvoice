@@ -458,6 +458,39 @@ describe('HA command lifecycle', () => {
     expect(readFailure({code: 3, message: 'Connection lost'})).toEqual({outcome: 'unknown', reason: 'timeout'});
   });
 
+  it.each([
+    ['idle', {media_content_id: null, media_title: null, media_artist: null}],
+    ['playing', {media_content_id: null}],
+    ['playing', {media_title: 'Updated title'}],
+  ] as const)('skip: no false success on %s and %j before a refusal', async (state, attributes) => {
+    const {fake, store} = setup();
+    const id = 'media_player.kokkenalrum';
+    let refuse!: (reason: unknown) => void;
+    fake.handle('media_player.media_next_track', () => new Promise((_, fail) => { refuse = fail; }));
+    mediaCommands(store).skip(id, 'next');
+    await vi.advanceTimersByTimeAsync(10);
+    fake.patch(id, state, attributes);
+    await vi.advanceTimersByTimeAsync(20);
+    refuse({code: 'home_assistant_error', message: 'private'});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.calls).toHaveLength(1);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['skip', 'rejected', 30, undefined, {stage: 'command_send', cause: 'ha_service'}],
+    ]);
+    expect(store.store.getState().wishes[skipKey(id)]?.phase).toBe('rejected');
+    store.dispose();
+  });
+
+  it('skip: accepts a new title on a player without track ids', () => {
+    const {fake, store} = setup();
+    const id = 'media_player.kokkenalrum';
+    fake.patch(id, 'playing', {media_content_id: null});
+    mediaCommands(store).skip(id, 'previous');
+    fake.patch(id, 'playing', {media_title: 'Another song'});
+    expect(store.store.getState().wishes[skipKey(id)]).toBeUndefined();
+    store.dispose();
+  });
+
   it('skip: the new track the player shows is the answer, also while the call is on its way', async () => {
     const {fake, store, transport} = setup();
     let answer: (value: unknown) => void = () => undefined;

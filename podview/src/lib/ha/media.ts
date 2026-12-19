@@ -130,8 +130,16 @@ export function isMuted(model: PlayerModel | null, remembered: number | undefine
   return remembered !== undefined && model.volume === 0;
 }
 
-const trackOf = (entity: HassEntityState | null) =>
-  JSON.stringify([entity?.attributes.media_content_id, entity?.attributes.media_title, entity?.attributes.media_artist]);
+// A transient empty room or a metadata refresh is not proof of a skip.
+function changedTrack(before: HassEntityState | null, after: HassEntityState | null): boolean {
+  if (!after || !['playing', 'paused', 'buffering'].includes(after.state)) return false;
+  const from = before?.attributes;
+  const to = after.attributes;
+  if (from?.media_content_id && to.media_content_id) return from.media_content_id !== to.media_content_id;
+  if (!to.media_title) return false;
+  if (from?.media_title !== to.media_title) return true;
+  return !!from.media_artist && !!to.media_artist && from.media_artist !== to.media_artist;
+}
 
 // HA's default volume step (MediaPlayerEntity.volume_step) when the speaker does not report its own.
 const DEFAULT_VOLUME_STEP = 0.02;
@@ -166,13 +174,13 @@ export function mediaCommands(store: CommandStore = appCommands) {
     // the call is still on its way (PodConnect answers a skip only after its own admission and read, often after the
     // track has changed). No answer in time is never told; HA's refusal is.
     skip(entityId: string, direction: 'next' | 'previous') {
-      const before = trackOf(store.source.read(entityId));
+      const before = store.source.read(entityId);
       store.send({
         key: skipKey(entityId),
         entityId,
         visible: true,
         value: direction,
-        confirm: entity => trackOf(entity) !== before,
+        confirm: entity => changedTrack(before, entity),
         call: () =>
           callService({
             domain: 'media_player',
