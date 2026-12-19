@@ -1,3 +1,7 @@
+## 2.1.157
+
+- Fejlloggen for Opskrifter skelner nu mellem usendte opslag, afvisning, mistet forbindelse, timeout og ulæselige svar. En sen afvisning af et sangskift bliver også registreret efter næste tryk. Integration 0.1.141.
+
 ## 2.1.156
 
 - Chad bliver i højrepanelet ved tom afspiller, også i Find musik, Kø og Radio. Tryk på Åbn afspiller for at vælge højttaler eller genoptage musik. Integration 0.1.140.

@@ -7,6 +7,7 @@
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {readTrace, type FaultTrace} from '../diagnostics/cause';
 import {haKeys, serviceResponse, transport} from './transport';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -49,7 +50,7 @@ const replySchema = z.union([
   z.looseObject({ok: z.literal(false), error: z.string().max(80)}),
 ]);
 
-export type RecipesRead = {ok: true; recipes: Recipe[]} | {ok: false; error: string};
+export type RecipesRead = {ok: true; recipes: Recipe[]} | {ok: false; error: string; trace?: FaultTrace};
 
 // Every recipe the panel can draw, once per source URL (the add-on's identity of a recipe).
 export function readRecipes(rows: readonly unknown[]): Recipe[] {
@@ -66,6 +67,22 @@ export function readRecipes(rows: readonly unknown[]): Recipe[] {
 
 export const recipesKey = (generation: number) => [...haKeys.read, 'recipes', generation] as const;
 
+export async function readRecipeCatalog(source = transport): Promise<RecipesRead> {
+  const result = await serviceResponse(
+    {domain: 'podvoice', service: 'recipes_snapshot', data: {}, returnResponse: true},
+    replySchema, source,
+  );
+  if (!result.ok) {
+    const trace = readTrace(result);
+    const error = trace.cause === 'timeout' ? 'timeout'
+      : result.reason === 'unreadable' ? 'unreadable' : result.outcome;
+    return {ok: false, error, trace};
+  }
+  // Only a local transport failure can supply a trace. Discard extra fields from the bridge.
+  if (!result.value.ok) return {ok: false, error: result.value.error};
+  return {ok: true, recipes: readRecipes(result.value.recipes)};
+}
+
 export function useRecipes(generation: number) {
   return useQuery({
     queryKey: recipesKey(generation),
@@ -74,14 +91,7 @@ export function useRecipes(generation: number) {
     refetchInterval: 10 * 60_000,
     // A new generation (the wall woke up) keeps the last catalog on screen while it is read again.
     placeholderData: previous => previous,
-    queryFn: async (): Promise<RecipesRead> => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'recipes_snapshot', data: {}, returnResponse: true},
-        replySchema,
-      );
-      if (!result.ok) return {ok: false, error: result.outcome === 'rejected' ? 'service_unavailable' : 'unknown'};
-      return result.value.ok ? {ok: true, recipes: readRecipes(result.value.recipes)} : result.value;
-    },
+    queryFn: () => readRecipeCatalog(),
   });
 }
 

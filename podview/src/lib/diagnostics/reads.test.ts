@@ -2,6 +2,7 @@ import {InfiniteQueryObserver, QueryObserver} from '@tanstack/react-query';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {createFakeHass} from '../ha/ha-fixture';
 import {callService, createHaTransport} from '../ha/transport';
+import {readRecipeCatalog} from '../ha/recipes';
 import {queryFailure} from './cause';
 import {createQueryClient} from '../query/client';
 import {recordFault} from './faults';
@@ -258,4 +259,39 @@ it('counts collection and next-page failures in the detail, with no URI or page 
     ['library', 'recovered', expect.any(Number)],
     ['library', 'error', expect.any(Number), undefined, {stage: 'read_page', cause: 'range_error'}],
   ]);
+});
+
+it('keeps recipe read failures distinct through the catalog cache without logging the HA message', async () => {
+  layer.dataset.screen = 'home';
+  const transport = createHaTransport(client);
+  const query = watch(['recipes', 1]);
+  query.read.mockImplementation(() => readRecipeCatalog(transport));
+  await query.refresh();
+  const fake = createFakeHass({onChange: transport.setHass});
+  transport.setHass(fake.hass);
+  for (const code of [3, 'timeout', 'not_allowed']) {
+    fake.handle('podvoice.recipes_snapshot', () =>
+      Promise.reject(Object.assign(new Error('private catalog'), {code})));
+    await query.refresh();
+  }
+  fake.handle('podvoice.recipes_snapshot', () => ({response: {private: true}}));
+  await query.refresh();
+  fake.handle('podvoice.recipes_snapshot', () => ({response: {
+    ok: false, error: 'private catalog', trace: {stage: 'read', cause: 'network'},
+  }}));
+  await query.refresh();
+  fake.handle('podvoice.recipes_snapshot', () => ({response: {ok: true, recipes: []}}));
+  await query.refresh();
+  const entry = (code: string, stage: string, cause: string): unknown[] =>
+    ['recipes', code, expect.any(Number), undefined, {stage, cause}];
+  expect(fault.mock.calls).toEqual([
+    entry('not_sent', 'read', 'offline'),
+    entry('unknown', 'read', 'network'),
+    entry('timeout', 'read', 'timeout'),
+    entry('rejected', 'read', 'permission'),
+    entry('unreadable', 'read_reply', 'validation'),
+    entry('error', 'read_reply', 'text'),
+    ['recipes', 'recovered', expect.any(Number)],
+  ]);
+  expect(fake.calls.filter(call => call.service === 'recipes_snapshot')).toHaveLength(6);
 });
