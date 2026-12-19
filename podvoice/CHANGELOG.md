@@ -1,3 +1,7 @@
+## 2.1.158
+
+- Webkiosken forsøger igen, hvis en synlig iPad mister skærmlåsen før browserens besked. Dagsrapporten viser også registrerede svartider for vellykkede handlinger. Integration 0.1.142.
+
 ## 2.1.157
 
 - Fejlloggen for Opskrifter skelner nu mellem usendte opslag, afvisning, mistet forbindelse, timeout og ulæselige svar. En sen afvisning af et sangskift bliver også registreret efter næste tryk. Integration 0.1.141.

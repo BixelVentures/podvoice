@@ -332,6 +332,27 @@ it('resumes fullscreen on drawer close and recovers a lost lock while visible', 
   } finally { vi.useRealTimers(); }
 });
 
+it('recovers once when HA checks a released lock before its release event arrives', async () => {
+  vi.useFakeTimers();
+  try {
+    const lock = screenLock();
+    const request = mockWakeLock().mockResolvedValueOnce(lock).mockResolvedValueOnce(screenLock());
+    panel().attach();
+    setWebKiosk(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wake()).toBe('held');
+    lock.released = true;
+    window.dispatchEvent(new Event('location-changed'));
+    expect(wake()).toBe('unavailable');
+    await vi.advanceTimersByTimeAsync(601);
+    expect(wake()).toBe('held');
+    lock.dispatchEvent(new Event('release'));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(wake()).toBe('held');
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
 it('bounds a stuck request and ignores its late result after recovery', async () => {
   vi.useFakeTimers();
   try {

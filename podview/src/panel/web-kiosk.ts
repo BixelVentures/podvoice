@@ -55,7 +55,7 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
     }, recoveries === 1 ? 600 : 2500);
   }
   let generation = 0;
-  function revoked() {
+  function lost() {
     sentinel = undefined;
     state = 'unavailable';
     if (needed()) {
@@ -63,6 +63,9 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
       recordDeviceFault('wake_lost');
       recover();
     }
+  }
+  function revoked() {
+    lost();
     changed();
   }
   function drop(lock: WakeLockSentinel) {
@@ -131,9 +134,9 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
       return state;
     }
     if (sentinel?.released) {
+      // HA can check the lock before the release event. Recover here and ignore the old lock's late event.
       drop(sentinel);
-      sentinel = undefined;
-      state = 'unavailable';
+      lost();
     }
     if (state === 'activation' && !gesture && !resume) return state;
     if (!sentinel && (state !== 'unavailable' || resume || gesture)) {
