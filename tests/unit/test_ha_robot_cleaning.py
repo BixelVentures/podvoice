@@ -418,7 +418,16 @@ def _water(home, *, supported=True, mode=207, distance=60, water="custom_water_f
         device_features=NS(is_custom_water_box_distance_supported=supported),
         status=NS(water_box_mode=mode, distance_off=distance),
     )
-    coordinator = NS(duid_slug="u-vacuum.qrevo", properties_api=api)
+
+    async def refresh():
+        pass
+
+    coordinator = NS(
+        duid_slug="u-vacuum.qrevo",
+        properties_api=api,
+        async_refresh=refresh,
+        last_update_success=True,
+    )
     entry = NS(domain="roborock", state="loaded", runtime_data={"duid": coordinator})
     home.config_entries = NS(async_get_entry=lambda entry_id: entry if entry_id == "rr" else None)
 
@@ -444,7 +453,19 @@ def test_extreme_water_is_offered_only_where_the_robot_has_custom_water_distance
 
 
 def test_extreme_water_is_custom_water_flow_then_distance_60(home):
-    _water(home, water="high")
+    _water(home, water="high", mode=203, distance=85)
+    send = home.services.async_call
+
+    async def report(domain, service, data, **kwargs):
+        await send(domain, service, data, **kwargs)
+        if data.get("command") == "set_water_box_distance_off":
+            status = (
+                home.config_entries.async_get_entry("rr").runtime_data["duid"].properties_api.status
+            )
+            status.water_box_mode = 207
+            status.distance_off = data["params"]["distance_off"]
+
+    home.services.async_call = report
     base = {
         "entity_id": "vacuum.qrevo",
         "key": "mop_intensity",
@@ -471,6 +492,7 @@ def test_extreme_water_is_custom_water_flow_then_distance_60(home):
     ]
     assert home.services.calls == extreme
     home.services.calls.clear()
+    _water(home, water="high", mode=203, distance=85)
     answer = start(home, settings={"mop_intensity": "extreme"})
     assert answer["outcome"] == "accepted" and answer["applied"] == ["mop_intensity"]
     assert home.services.calls[:2] == extreme
@@ -653,3 +675,62 @@ def test_a_cleaning_refusal_logs_what_and_why(home, caplog):
         answer = start(home, area_ids=["nowhere"])
     lines = [r.getMessage() for r in caplog.records if r.name == cleaning.__name__]
     assert lines == [f"Robot start on vacuum.qrevo refused: {answer['reason']}"]
+
+
+def test_extreme_keeps_wrong_level_out_of_journal_and_never_starts(home):
+    # The robot acknowledged both writes, then reported mode 207 with distance 85.
+    _water(home, distance=85)
+    answer = start(home, settings={"mop_intensity": "extreme"})
+    assert answer == {"outcome": "unknown", "reason": "setting_failed", "applied": []}
+    assert [data.get("command") for _, _, data in home.services.calls] == [
+        "set_water_box_distance_off"
+    ]
+    assert run(home.journal.records("vacuum.qrevo")) == []
+
+
+def test_extreme_direct_needs_the_requested_water_level(home):
+    _water(home, distance=85)
+    request = {
+        "entity_id": "vacuum.qrevo",
+        "key": "mop_intensity",
+        "setting_entity_id": "select.qrevo_water",
+        "value": "extreme",
+        "expected_current": "custom_water_flow",
+    }
+    assert run(cleaning.setting(home, request))["outcome"] == "unknown"
+    assert len(home.services.calls) == 1
+    assert home.services.calls[0][2]["params"] == {"distance_off": 60}
+
+
+def test_extreme_after_mode_change_reads_late_update_without_replaying(home):
+    _water(home)
+    owner = home.config_entries.async_get_entry("rr").runtime_data["duid"]
+    send = home.services.async_call
+    reads = []
+
+    async def reset_profile(domain, service, data, **kwargs):
+        await send(domain, service, data, **kwargs)
+        if service == "set_fan_speed":
+            owner.properties_api.status.distance_off = 85
+
+    async def refresh():
+        reads.append(True)
+        owner.properties_api.status.distance_off = 60
+
+    owner.async_refresh = refresh
+    home.services.async_call = reset_profile
+    result = start(home, settings={"suction": "turbo", "mop_intensity": "extreme"})
+    assert result["outcome"] == "accepted"
+    assert result["applied"] == ["suction", "mop_intensity"]
+    assert reads == [True]
+    assert [data.get("command", service) for _, service, data in home.services.calls] == [
+        "set_fan_speed",
+        "set_water_box_distance_off",
+        "app_segment_clean",
+    ]
+
+
+def test_extreme_never_trusts_a_failed_refresh(home):
+    _water(home)
+    home.config_entries.async_get_entry("rr").runtime_data["duid"].last_update_success = False
+    assert "extreme" not in _water_row(home)["options"]
