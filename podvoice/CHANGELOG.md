@@ -1,3 +1,8 @@
+## 2.1.159
+
+- Første tryk kan holde skærmen vågen, selv mens browseren stadig behandler det automatiske forsøg.
+  En tom afspiller eller rettet titel bekræfter ikke længere et sangskift. Integration 0.1.143.
+
 ## 2.1.158
 
 - Webkiosken forsøger igen, hvis en synlig iPad mister skærmlåsen før browserens besked. Dagsrapporten viser også registrerede svartider for vellykkede handlinger. Integration 0.1.142.

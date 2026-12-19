@@ -38,7 +38,7 @@ function publish(available: boolean, enabled: boolean, wake: Wake) {
 function screenWake(host: Window, needed: () => boolean, changed: () => void) {
   let state: Wake = 'off';
   let sentinel: WakeLockSentinel | undefined;
-  let requesting = false;
+  let requesting: 'auto' | 'activated' | false = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let recoveries = 0;
@@ -72,8 +72,11 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
     lock.removeEventListener('release', revoked);
     if (!lock.released) void lock.release().catch(() => undefined);
   }
-  async function request(api: WakeLock, ticket: number, activated: boolean) {
-    requesting = true;
+  async function request(api: WakeLock, ticket: number, gesture: boolean) {
+    // WebKit can still report activation from an earlier tap when HA opens the panel.
+    // Only a request started by our input handler has used the new gesture.
+    const activated = gesture || !!(host.navigator as Partial<Navigator>).userActivation?.isActive;
+    requesting = gesture ? 'activated' : 'auto';
     // A suspended WebKit request can outlive its document. Never let it block the next foreground.
     deadline = setTimeout(() => {
       generation++;
@@ -125,6 +128,8 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
   return (resume = false, gesture = false): Wake => {
     if (!needed()) {
       if (state !== 'off') generation++;
+      // A pending request from the previous visit cannot use the next visit's touch.
+      if (requesting) requesting = 'auto';
       clearTimeout(retry);
       retry = undefined;
       recoveries = 0;
@@ -147,10 +152,14 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
         return state;
       }
       state = 'pending';
-      if (!requesting) {
-        const active = (host.navigator as Partial<Navigator>).userActivation?.isActive ?? false;
-        void request(api, generation, gesture || active);
+      // A late automatic denial must not waste the user's first touch. Only supersede
+      // the automatic request. The rest of the same gesture joins the activated request.
+      if (requesting === 'auto' && gesture) {
+        clearTimeout(deadline);
+        generation++;
+        requesting = false;
       }
+      if (!requesting) void request(api, generation, gesture);
     }
     return state;
   };
@@ -200,7 +209,7 @@ export function installWebKiosk(win: Window = window): () => void {
   let lastGesture = -Infinity;
   const activate = (event: Event) => {
     if (stopped || !enabled || !event.isTrusted || !here()) return;
-    if (snapshot.wake !== 'activation' && snapshot.wake !== 'unavailable') return;
+    if (snapshot.wake !== 'activation' && snapshot.wake !== 'unavailable' && snapshot.wake !== 'pending') return;
     if (snapshot.wake === 'unavailable' && Date.now() - lastGesture < 3000) return;
     if ('key' in event && event.key === 'Escape') return;
     lastGesture = Date.now();

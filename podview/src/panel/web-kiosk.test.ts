@@ -371,3 +371,58 @@ it('bounds a stuck request and ignores its late result after recovery', async ()
     expect(wake()).toBe('held');
   } finally { vi.useRealTimers(); }
 });
+
+it.each([false, true])('uses the first touch during a pending automatic request (prior activation %s)', async active => {
+  const prior = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
+  Object.defineProperty(navigator, 'userActivation', {configurable: true, value: {isActive: active}});
+  cleanup.push(() => {
+    if (prior) Object.defineProperty(navigator, 'userActivation', prior);
+    else Reflect.deleteProperty(navigator, 'userActivation');
+  });
+  const lock = screenLock();
+  let decline!: (error: Error) => void;
+  const request = mockWakeLock().mockReturnValueOnce(new Promise((_, reject) => { decline = reject; }))
+    .mockResolvedValueOnce(lock);
+  localStorage.setItem('podview.web-kiosk.v1', '1');
+  const {win, stop} = panel().attach();
+  expect(wake()).toBe('pending');
+  win.document.dispatchEvent(new Event('pointerup'));
+  expect(request).toHaveBeenCalledTimes(1);
+  const open = vi.fn();
+  win.document.addEventListener('pointerup', open);
+  interact(win);
+  interact(win, 'touchend');
+  interact(win, 'click');
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
+  decline(new DOMException('Gesture', 'NotAllowedError'));
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  expect(request).toHaveBeenCalledTimes(2);
+  stop();
+  expect(lock.release).toHaveBeenCalledTimes(1);
+});
+
+it('accepts a new touch after app switching and releases the previous visit’s late grant', async () => {
+  const late = screenLock();
+  const current = screenLock();
+  let grant!: (lock: typeof late) => void;
+  const request = mockWakeLock().mockRejectedValueOnce(new DOMException('Gesture', 'NotAllowedError'))
+    .mockReturnValueOnce(new Promise(resolve => { grant = resolve; })).mockResolvedValueOnce(current);
+  const {win, stop} = panel().attach();
+  setWebKiosk(true);
+  await vi.waitFor(() => { expect(wake()).toBe('activation'); });
+  interact(win);
+  expect(request).toHaveBeenCalledTimes(2);
+  win.dispatchEvent(new Event('pagehide'));
+  interact(win);
+  expect(wake()).toBe('off');
+  win.dispatchEvent(new Event('pageshow'));
+  interact(win);
+  expect(request).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  grant(late);
+  await vi.waitFor(() => { expect(late.released).toBe(true); });
+  expect(current.released).toBe(false);
+  stop();
+  expect(current.released).toBe(true);
+});
