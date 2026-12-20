@@ -92,6 +92,7 @@ describe('HA command lifecycle', () => {
     ['unknown', 'low_power_mode_low_soc_other', 'unknown_service'],
     ['unknown', 'no_response', 'unknown_no_response'],
     ['unknown', 'wake_failed', 'unknown_wake_failed'],
+    ['unknown', 'vehicle_offline', 'unknown_vehicle_offline'],
     ['unknown', 'rate_limited', 'unknown_rate_limited'],
     ['unknown', 'missing_scope', 'unknown_policy'],
     ['unknown', 'private', 'unknown_service'],

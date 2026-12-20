@@ -65,6 +65,7 @@ _VEHICLE_REFUSALS = {
 _VEHICLE_ERRORS = {
     "access_denied": "Home Assistant har ikke adgang til bilen.",
     "missing_scope": "Tesla-forbindelsen mangler tilladelse til den handling.",
+    "vehicle_offline": "Tesla melder, at bilen er offline.",
     "wake_failed": "Bilen kunne ikke vækkes.",
     "rate_limited": "Tesla beder om at vente lidt.",
     "no_response": "Bilen svarede ikke.",

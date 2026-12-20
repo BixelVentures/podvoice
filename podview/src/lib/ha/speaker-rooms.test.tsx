@@ -3,6 +3,9 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {useStartDestination} from '../../panel/screens/Music';
 import {useWallRoom} from '../../panel/room';
+import * as faults from '../diagnostics/faults';
+import {installReadDiagnostics} from '../diagnostics/reads';
+import {queryClient} from '../query/client';
 import {createFakeHass, FAKE_PANEL} from './ha-fixture';
 import {useRoomCatalog, useSpeakerRooms, useSpeakerRoomsKnown} from './speaker-rooms';
 import {chooseDestination} from './podconnect';
@@ -34,6 +37,32 @@ async function setup() {
 
 describe('speaker placement when the native session is missing', () => {
   afterEach(() => { chooseDestination(null); vi.useRealTimers(); });
+
+  it.each([
+    [missing, 'unavailable', 'service'],
+    [{...ready, errors: ['unreadable']}, 'unreadable', 'validation'],
+    [null, 'timeout', 'timeout'],
+  ] as const)('reports a single classified room failure after retries for %j', async (response, code, cause) => {
+    const layer = document.createElement('div');
+    layer.dataset.screen = 'find';
+    layer.dataset.place = 'center';
+    document.body.append(layer);
+    const fault = vi.spyOn(faults, 'recordFault').mockImplementation(() => undefined);
+    const stop = installReadDiagnostics(queryClient);
+    try {
+      const {fake, reply} = await setup();
+      if (response) reply(response);
+      else fake.handle('podvoice.speaker_rooms', () => new Promise(() => undefined));
+      await advance(70_000);
+      expect(fault.mock.calls).toEqual([
+        ['speaker_rooms', code, expect.any(Number), undefined, {stage: 'read', cause}],
+      ]);
+    } finally {
+      stop();
+      fault.mockRestore();
+      layer.remove();
+    }
+  });
 
   it('recovers promptly, retains the last good catalogue on errors and accepts an actual removal', async () => {
     const {result, read, reply} = await setup();

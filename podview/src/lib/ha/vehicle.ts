@@ -210,6 +210,7 @@ export const CONFIRM_WINDOW_MS = 14_000;
 export const ERROR_TEXTS: Record<string, string> = {
   access_denied: 'Home Assistant afviste adgangen til bilen.',
   missing_scope: 'Tesla-forbindelsen mangler tilladelse til kommandoer.',
+  vehicle_offline: 'Tesla melder, at bilen er offline.',
   wake_failed: 'Bilen kunne ikke vækkes.',
   no_response: 'Bilen svarede ikke.',
   low_power_mode_low_soc: 'Lavt batteri. Bilen er i strømsparetilstand.',
@@ -288,6 +289,7 @@ function vehicleFault({outcome, reason, vehicleError}: z.infer<typeof commandRep
     switch (vehicleError) {
       case 'low_power_mode_low_soc': return 'unknown_low_soc';
       case 'no_response': return 'unknown_no_response';
+      case 'vehicle_offline': return 'unknown_vehicle_offline';
       case 'wake_failed': return 'unknown_wake_failed';
       case 'rate_limited': return 'unknown_rate_limited';
       case 'access_denied': case 'missing_scope': return 'unknown_policy';

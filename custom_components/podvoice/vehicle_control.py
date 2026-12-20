@@ -138,6 +138,8 @@ def vehicle_error_code(status: int, message: str) -> str | None:
         return "access_denied"
     if message == "command was unsuccessful: low_power_mode_low_soc":
         return "low_power_mode_low_soc"
+    if message == "command failed: the vehicle is not 'online'.":
+        return "vehicle_offline"
     if "scope" in message:
         return "missing_scope"
     if "wake up" in message:
@@ -1230,6 +1232,31 @@ class VehicleCommands:
             return None
         if offer.action == "temperature" and self.hass.config.units.temperature_unit != "°C":
             return None
+        # Fleet skips its normal wake when the last poll still says online. Only on the
+        # user's actual door send, check a stale report once before committing. Never
+        # wake from a read, change the requested direction or replay a failed command.
+        if offer.action in {"lock", "unlock"}:
+            coord = getattr(car.vehicle, "coordinator", None)
+            data = getattr(coord, "data", None)
+            refresh = getattr(coord, "async_refresh", None)
+            if (
+                isinstance(data, dict)
+                and data.get("state") == "online"
+                and time.time() - reported_at(car).get("vehicle_state", 0) > 60
+                and refresh
+            ):
+                try:
+                    async with asyncio.timeout(5):
+                        await refresh()
+                except Exception:
+                    return None
+                if getattr(coord, "last_update_success", True) is False:
+                    return None
+                if self.clock() > offer.expires_at or admit(self.hass, car, offer.action) != (
+                    identity,
+                    op,
+                ):
+                    return None
         return await self.risk.reserve(
             key,
             expected_revision=offer.proposal["riskRevision"],
@@ -1313,7 +1340,7 @@ class VehicleCommands:
                 offer.action,
                 "refused" if outcome == "rejected" else "outcome unknown",
                 vehicle_error or "no error code",
-                f" ({type(detail).__name__}: {detail})" if detail else "",
+                f" ({type(detail).__name__})" if detail else "",
             )
         return {
             **result,

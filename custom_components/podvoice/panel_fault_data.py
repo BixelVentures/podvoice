@@ -50,7 +50,7 @@ CAUSES = frozenset(
 )
 UNKNOWN_EFFECTS = frozenset(
     (
-        "unknown unknown_service unknown_low_soc unknown_no_response unknown_wake_failed "
+        "unknown unknown_service unknown_low_soc unknown_no_response unknown_wake_failed unknown_vehicle_offline "
         "unknown_rate_limited unknown_policy"
     ).split()
 )

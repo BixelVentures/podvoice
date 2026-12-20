@@ -1,4 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
+import {DAILY_RELOAD_KEY, installUpkeep} from './health';
 import {getWebKioskSnapshot, installWebKiosk, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
 const cleanup: (() => void)[] = [];
@@ -160,6 +161,56 @@ function mockWakeLock() {
 }
 
 const wake = () => getWebKioskSnapshot().wake;
+
+it.each(['held', 'activation'] as const)('defers only daily maintenance on iPad during %s', async state => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/2026.12');
+  const request = mockWakeLock();
+  if (state === 'held') request.mockResolvedValueOnce(screenLock());
+  else request.mockRejectedValueOnce(new DOMException('Tap first', 'NotAllowedError'));
+  panel().attach();
+  let at = Date.parse('2026-12-20T02:55:00Z');
+  let blank = false;
+  const reload = vi.fn();
+  const upkeep = installUpkeep({safe: () => true, touchedAt: () => 0, blank: () => blank, reload,
+    storage: localStorage, now: () => at, visible: () => true});
+  cleanup.push(upkeep.dispose);
+  setWebKiosk(true);
+  at += 600_000;
+  expect(wake()).toBe('pending');
+  upkeep.check();
+  expect(reload).not.toHaveBeenCalled();
+  await vi.waitFor(() => { expect(wake()).toBe(state); });
+  upkeep.check();
+  expect(reload).not.toHaveBeenCalled();
+  expect(localStorage.getItem(DAILY_RELOAD_KEY)).toBeNull();
+  blank = true;
+  upkeep.check();
+  at += 5000;
+  upkeep.check();
+  expect(reload.mock.calls).toEqual([['blank']]);
+  blank = false;
+  setWebKiosk(false);
+  upkeep.check();
+  expect(reload).toHaveBeenLastCalledWith('daily');
+});
+
+it('still performs daily maintenance on a desktop kiosk with a held lock', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0');
+  mockWakeLock().mockResolvedValueOnce(screenLock());
+  panel().attach();
+  setWebKiosk(true);
+  await vi.waitFor(() => { expect(wake()).toBe('held'); });
+  let at = Date.parse('2026-12-20T02:55:00Z');
+  const reload = vi.fn();
+  const upkeep = installUpkeep({safe: () => true, touchedAt: () => 0, blank: () => false, reload,
+    storage: localStorage, now: () => at, visible: () => true});
+  cleanup.push(upkeep.dispose);
+  at += 600_000;
+  upkeep.check();
+  expect(reload.mock.calls).toEqual([['daily']]);
+});
 
 it('holds the screen only for the visible opted-in panel, including after app return and navigation', async () => {
   const request = mockWakeLock();
