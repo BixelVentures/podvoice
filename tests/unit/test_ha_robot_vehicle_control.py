@@ -755,6 +755,77 @@ def test_state_change_before_confirmation_fails_preflight_without_a_send(car):
     assert car.hass.services.calls == []
 
 
+@pytest.mark.parametrize("action", ["lock", "unlock"])
+def test_stale_online_is_refreshed_before_single_user_door_command(car, action):
+    [found] = vehicle.discover(car.hass)
+    coord = found.vehicle.coordinator
+    coord.data["vehicle_state_timestamp"] = (time.time() - 520) * 1000
+    steps = []
+
+    async def refresh():
+        assert not car.hass.services.calls
+        steps.append("refresh")
+        coord.data["state"] = "asleep"
+
+    coord.async_refresh = refresh
+    args = {}
+    if action == "unlock":
+        args["confirmation"] = send(car, action)["confirmation"]["token"]
+        assert not steps
+    assert send(car, action, **args)["outcome"] == "accepted"
+    assert steps == ["refresh"]
+    assert car.hass.services.calls == [("lock", action, {"entity_id": "lock.model_y_lock"})]
+
+
+@pytest.mark.parametrize("case", ["fresh", "asleep", "failed", "timeout"])
+def test_only_refresh_stale_online_and_fail_closed_when_refresh_fails(car, case):
+    [found] = vehicle.discover(car.hass)
+    coord = found.vehicle.coordinator
+    coord.data["vehicle_state_timestamp"] = (time.time() - (10 if case == "fresh" else 520)) * 1000
+    if case == "asleep":
+        coord.data["state"] = "asleep"
+    calls = []
+
+    async def refresh():
+        calls.append(True)
+        if case == "timeout":
+            raise TimeoutError
+        coord.last_update_success = False
+
+    coord.async_refresh = refresh
+    result = send(car, "lock")
+    if case in {"failed", "timeout"}:
+        assert calls == [True] and result["reason"] == "preflight_failed"
+        assert not car.hass.services.calls
+    else:
+        assert not calls and len(car.hass.services.calls) == 1
+
+
+def test_refresh_does_not_bypass_door_admission(car):
+    [found] = vehicle.discover(car.hass)
+    coord = found.vehicle.coordinator
+    coord.data["vehicle_state_timestamp"] = (time.time() - 520) * 1000
+
+    async def refresh():
+        car.hass.states["lock.model_y_lock"] = state("lock.model_y_lock", "unavailable", {})
+
+    coord.async_refresh = refresh
+    token = send(car, "unlock")["confirmation"]["token"]
+    assert send(car, "unlock", confirmation=token)["reason"] == "preflight_failed"
+    assert not car.hass.services.calls
+
+
+def test_tesla_offline_unknown_never_replays_or_logs_private_error(car, caplog):
+    error = "Command failed: The vehicle is not 'online'."
+    car.hass.services.fail = errors().HomeAssistantError(error)
+    answer = send(car, "lock")
+    assert answer["outcome"] == "unknown" and answer["vehicleError"] == "vehicle_offline"
+    assert answer["retryAllowed"] is False
+    assert len(car.hass.services.calls) == 1
+    assert error not in caplog.text and "vehicle_offline" in caplog.text
+    assert vehicle.vehicle_error_code(500, "private " + error) is None
+
+
 def test_explicit_refusal_leaves_nothing_unresolved(car):
     car.hass.services.fail = errors().ServiceValidationError("Missing vehicle commands scope.")
     result = send(car, "lock")

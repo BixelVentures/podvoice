@@ -60,7 +60,7 @@ const actions = new Set([
   'ipad_return', 'ipad_touch', 'ipad_pointer', 'ipad_click', 'ipad_host_pointer',
 ]);
 const codes = new Set([
-  'unknown_service', 'unknown_low_soc', 'unknown_no_response', 'unknown_wake_failed',
+  'unknown_service', 'unknown_low_soc', 'unknown_no_response', 'unknown_wake_failed', 'unknown_vehicle_offline',
   'unknown_rate_limited', 'unknown_policy',
   'ok', 'unknown', 'unconfirmed', 'rejected', 'not_sent', 'timeout', 'unreadable', 'offline', 'unavailable',
   'conflict', 'login', 'rate_limited', 'policy', 'error', 'unhandledrejection', 'boundary', 'remount', 'load',

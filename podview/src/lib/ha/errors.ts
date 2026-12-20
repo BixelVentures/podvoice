@@ -13,7 +13,7 @@ export interface HaFailure {
   reason: string;
   // Keep the UI reason private, especially when HA names a room.
   fault?: 'unavailable' | 'offline' | 'rate_limited' | 'policy' | 'conflict' | 'login'
-    | 'unknown_service' | 'unknown_low_soc' | 'unknown_no_response' | 'unknown_wake_failed'
+    | 'unknown_service' | 'unknown_low_soc' | 'unknown_no_response' | 'unknown_wake_failed' | 'unknown_vehicle_offline'
     | 'unknown_rate_limited' | 'unknown_policy';
 }
 

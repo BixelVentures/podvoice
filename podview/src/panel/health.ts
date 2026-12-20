@@ -6,6 +6,7 @@ import {recordFault} from '../lib/diagnostics/faults';
 import type {HaTransport} from '../lib/ha/transport';
 import {readFailure, transport as appTransport} from '../lib/ha/transport';
 import type {Reporter} from './report';
+import {getWebKioskSnapshot} from './web-kiosk';
 
 export interface HeartbeatInfo {
   bundle: string;
@@ -519,6 +520,12 @@ export function installUpkeep({
     // Due when 04:00 has passed since the page started (a page loaded at 10.00 waits for tomorrow).
     const due = hour >= MAINTENANCE_HOUR && (day !== started.day || started.hour < MAINTENANCE_HOUR);
     if (!due || read(DAILY_RELOAD_KEY) === day || !safe() || !allowed()) return;
+    // A fresh Companion document can require a tap to regain the lock, leaving an idle iPad asleep.
+    // Defer only routine maintenance. Recovery and version changes still reload the page.
+    if (isIpadCompanion(globalThis.navigator)) {
+      const {available, enabled, wake} = getWebKioskSnapshot();
+      if (available && enabled && (wake === 'held' || wake === 'pending' || wake === 'activation')) return;
+    }
     if (mark(DAILY_RELOAD_KEY, day)) reload('daily');
   };
   const handle = setInterval(check, checkMs);

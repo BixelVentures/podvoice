@@ -67,11 +67,14 @@ async function readSpeakerRooms() {
         {domain: 'podvoice', service: 'speaker_rooms', data: {}, returnResponse: true}, speakerRoomsSchema,
       ),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => { reject(new Error('speaker_rooms_timeout')); }, READ_TIMEOUT_MS);
+        timer = setTimeout(() => { reject(new Error('timeout')); }, READ_TIMEOUT_MS);
       }),
     ]);
     if (!result.ok) throw queryFailure(result);
-    if (!result.value.ok || result.value.errors?.length) throw new Error('podconnect_not_ready');
+    if (!result.value.ok || result.value.errors?.length) {
+      const reason = result.value.errors?.includes('unreadable') ? 'unreadable' : 'podconnect_unavailable';
+      throw queryFailure({outcome: 'unknown', reason});
+    }
     return result.value.speakers;
   } finally {
     clearTimeout(timer);

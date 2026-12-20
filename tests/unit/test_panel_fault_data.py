@@ -176,6 +176,7 @@ def test_vehicle_read_write_and_legacy_results_are_closed_and_never_merged():
         "unknown_low_soc",
         "unknown_no_response",
         "unknown_wake_failed",
+        "unknown_vehicle_offline",
         "unknown_rate_limited",
         "unknown_policy",
     ):
