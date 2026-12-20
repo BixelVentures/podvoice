@@ -1,3 +1,9 @@
+## 2.1.161
+
+- Webkiosken bevarer iPad-skærmlåsen ved planlagt vedligeholdelse.
+- Bil kontrollerer en gammel onlinemelding før lås og oplåsning. Tesla offline vises særskilt.
+- Fejloversigten skelner mellem utilgængelige højttalere, ulæselige svar og timeout. Integration 0.1.145.
+
 ## 2.1.160
 
 - Find musik bevarer store covers og seneste forslag ved fejl. AI leverer særskilte forslag til
