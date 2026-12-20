@@ -106,6 +106,8 @@ test('the panel\'s speaker picker is only opened and closed, and the silent chec
   const source = readFileSync(new URL('./green-check.mjs', import.meta.url), 'utf8');
   const picker = source.slice(source.indexOf('async function speakerPicker'),
     source.indexOf('async function queueProblems'));
+  assert.ok(picker.includes('button[data-opens="player"]'), 'only the quiet panel’s open-player key');
+  assert.match(picker, /await openPlayer\.tap\(\)[\s\S]*await chip\.waitFor[\s\S]*await chip\.tap/);
   assert.match(picker, /locator\(ROOM_CHIP\)/, 'the player\'s room chip opens the sheet');
   assert.match(source, /const ROOM_CHIP = `\$\{PLAYER\} button\[aria-haspopup="dialog"\]`/);
   assert.match(picker, /locator\(SHEET_CLOSE\)\.tap\(\)/, 'the sheet is closed with Luk');
