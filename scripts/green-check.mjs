@@ -535,6 +535,13 @@ const text = async (locator, fallback = '') =>
 async function speakerPicker(check) {
   const {frame} = check;
   const chip = frame.locator(ROOM_CHIP);
+  // Idle Find musik keeps Chad in the right column. Open only the empty player,
+  // never a track, a transport key, a speaker row or a microphone.
+  const openPlayer = frame.locator('#panel-mini-player button[data-opens="player"]');
+  if (!(await chip.isVisible()) && await openPlayer.isVisible()) {
+    await openPlayer.tap();
+    await chip.waitFor({state: 'visible', timeout: 3000});
+  }
   if (!(await chip.isVisible())) return ['højttalervælgeren i afspilleren (»Højttaler: … · Vælg højttaler«) vises ikke'];
   const label = (await chip.getAttribute('aria-label')) || '';
   const card = (await frame.locator(PLAYER_CARD).first().getAttribute('aria-label').catch(() => '')) || '';
