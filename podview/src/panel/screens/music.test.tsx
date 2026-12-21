@@ -14,6 +14,7 @@ import {consumeDestination, SELECTED_IDLE_MS, SELECTED_KEY, ownMusic, QUEUED_MS,
   START_KEY, START_WAIT_MS, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
+import {useRest} from '../Rest';
 import {Shell} from '../Shell';
 import {AFSPIL_DONE_MS} from './music-speakers';
 import {mixTone} from '../../ui/Player';
@@ -1478,6 +1479,52 @@ describe('the timeline counts every second and never steps back by itself', () =
   it('ticks on the track’s own seconds', () => {
     expect(nextSecondIn(41.25)).toBe(758);
     expect(nextSecondIn(41)).toBe(1008);
+  });
+  it('lets the hidden timeline sleep while the mini player stays live, catching up before the first frame', () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    try {
+      mount();
+      const elapsed = () => mounted('aside .tabular-nums span').textContent;
+      const start = Date.now();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', 'playing', {media_duration: 200, media_position: 50,
+          media_position_updated_at: new Date(start).toISOString()});
+      });
+      expect(elapsed()).toBe('0:50');
+      act(() => { useNav.getState().push('recipes'); });
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(elapsed()).toBe('0:50');
+      act(() => { fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Ny sang'}); });
+      expect(mounted('#mini-player').textContent).toContain('Ny sang');
+      act(() => { useNav.getState().back(); });
+      expect(elapsed()).toBe('0:58');
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event('visibilitychange'));
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(elapsed()).toBe('0:58');
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(elapsed()).toBe('1:06');
+      act(() => { vi.advanceTimersByTime(1010); });
+      expect(elapsed()).toBe('1:07');
+      act(() => { useNav.getState().push('answers'); });
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(elapsed()).toBe('1:07');
+      act(() => { fake.patch('media_player.kokkenalrum', 'playing', {media_title: 'Endnu en sang'}); });
+      expect(mounted('#panel-mini-player').textContent).toContain('Endnu en sang');
+      act(() => { useNav.getState().back(); });
+      expect(elapsed()).toBe('1:15');
+      act(() => { useRest.setState({active: true}); });
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(elapsed()).toBe('1:15');
+      act(() => { useRest.getState().wake(); });
+      expect(elapsed()).toBe('1:23');
+    } finally {
+      act(() => { useRest.setState({active: false}); });
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
   });
   it('the shown time advances by one every second while it plays, with reports every 2 s that land late',
     async () => {

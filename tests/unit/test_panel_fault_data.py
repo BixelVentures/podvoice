@@ -35,6 +35,38 @@ def test_private_closed_shape():
     assert pool.clean_batch(event(action="library", stage="read_page", cause="range_error"), NOW)
 
 
+def test_recipe_import_is_distinct_from_catalogue_reads_and_duplicate_receipts():
+    end = NOW // pool.INTERVAL * pool.INTERVAL
+    data = {}
+    for i, row in enumerate(
+        [
+            {"code": "rejected", "stage": "command_reply", "cause": "not_recipe"},
+            {"code": "unknown", "stage": "command_confirm", "cause": "unobserved"},
+            {"code": "ok"},
+            {"action": "recipe_duplicate", "code": "ok"},
+        ]
+    ):
+        batch = event(i, at=end - 1, screen="recipes", count=1, **({"action": "recipe_add"} | row))
+        assert pool.clean_batch(batch, end) == batch
+        data = pool.merge_batch(data, batch, end)
+        data = pool.merge_batch(data, batch, end)
+    report = pool.summary(data, end)
+    assert {(g["cause"], g["count_24h"], g["attempts_24h"]) for g in report["groups"]} == {
+        ("not_recipe", 1, 3),
+        ("unobserved", 1, 3),
+    }
+    assert {row["action"]: row["ok_24h"] for row in report["activity"]} == {
+        "recipe_add": 1,
+        "recipe_duplicate": 1,
+    }
+    assert (
+        pool.clean_batch(
+            event(action="recipe_add", stage="command_reply", cause="https://private"), end
+        )
+        is None
+    )
+
+
 def test_rollup_retries_new_versions_and_recovery():
     data = {}
     for batch in [

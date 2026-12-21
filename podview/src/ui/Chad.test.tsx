@@ -1,6 +1,7 @@
-import {fireEvent, render} from '@testing-library/react';
+import {act, fireEvent, render} from '@testing-library/react';
 import {frame, frameSteps, MotionGlobalConfig, prefersReducedMotion} from 'motion/react';
 import {afterEach, expect, it, vi} from 'vitest';
+import {useIdleHomeOnBattery} from '../lib/motion/idle-home';
 import {Shown} from '../lib/motion/shown';
 import {Chad} from './Chad';
 
@@ -9,6 +10,8 @@ const initialMotion = prefersReducedMotion.current;
 afterEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   prefersReducedMotion.current = initialMotion;
+  act(() => { useIdleHomeOnBattery.setState(false); });
+  if (vi.isFakeTimers()) vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -181,4 +184,63 @@ it('uncovers the existing frame after Ro without redrawing the dots or resetting
   view.rerender(scene(true, 'listening'));
   expect(ctx.clearRect).toHaveBeenCalledTimes(2);
   expect(ctx.rotate.mock.calls.at(-1)?.[0]).toBeLessThan(0);
+});
+
+it('sleeps between idle redraws on battery and resumes the same pose immediately on interaction', () => {
+  vi.useFakeTimers();
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update').mockImplementation(callback => callback);
+  const cancel = vi.spyOn(frameSteps.update, 'cancel');
+  render(<Chad phase="ready" size={322} />);
+  const step = () => update.mock.calls.at(-1)?.[0]({timestamp: performance.now(), delta: 16, isProcessing: true});
+  vi.advanceTimersByTime(1000);
+  step();
+  const tilt = () => Number(ctx.rotate.mock.calls.at(-1)?.[0]);
+  const lean = tilt();
+  expect(lean).toBeGreaterThan(.05);
+  const dots = ctx.ellipse.mock.calls.length;
+  act(() => { useIdleHomeOnBattery.setState(true); });
+  expect(cancel).toHaveBeenCalledWith(update.mock.calls[0]?.[0]);
+  step(); // The previous frame may still be in progress.
+  expect(ctx.ellipse.mock.calls.length).toBe(dots);
+  vi.advanceTimersByTime(50);
+  expect(update).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(40);
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update.mock.calls.at(-1)?.[1]).toBeFalsy();
+  step();
+  expect(ctx.ellipse.mock.calls.length).toBeGreaterThan(dots + 800);
+  expect(Math.abs(tilt() - lean)).toBeLessThan(.02);
+  act(() => { useIdleHomeOnBattery.setState(false); });
+  expect(update).toHaveBeenCalledTimes(3);
+  expect(update.mock.calls.at(-1)?.[1]).toBe(true);
+  vi.advanceTimersByTime(34);
+  step();
+  expect(ctx.clearRect).toHaveBeenCalledTimes(4);
+  vi.advanceTimersByTime(200);
+  expect(update).toHaveBeenCalledTimes(3);
+});
+
+it('cancels the quiet delay on hide and never throttles an active conversation', () => {
+  vi.useFakeTimers();
+  MotionGlobalConfig.skipAnimations = false;
+  useIdleHomeOnBattery.setState(true);
+  const ctx = canvas();
+  const update = vi.spyOn(frame, 'update').mockImplementation(callback => callback);
+  const view = render(<Chad phase="ready" size={322} />);
+  fireEvent(window, new Event('pagehide'));
+  vi.advanceTimersByTime(1000);
+  expect(update).not.toHaveBeenCalled();
+  fireEvent(window, new Event('pageshow'));
+  view.rerender(<Chad phase="listening" size={322} level={1} />);
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(update.mock.calls[0]?.[1]).toBe(true);
+  vi.advanceTimersByTime(16);
+  update.mock.calls[0]?.[0]({timestamp: performance.now(), delta: 16, isProcessing: true});
+  expect(ctx.clearRect).toHaveBeenCalledTimes(3);
+  view.rerender(<Chad phase="ready" size={322} />);
+  view.unmount();
+  vi.advanceTimersByTime(1000);
+  expect(update).toHaveBeenCalledTimes(1);
 });

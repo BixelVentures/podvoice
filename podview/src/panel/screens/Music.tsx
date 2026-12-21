@@ -24,7 +24,8 @@ import {discoveryPeriodLabel} from '../../lib/format/discovery';
 import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
-import {useNow} from '../../lib/hooks/clock';
+import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
+import {useShown} from '../../lib/motion/shown';
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
@@ -160,7 +161,17 @@ export const nextSecondIn = (position: number) => 1000 - Math.floor((position * 
 // on while the speaker plays). A tap only stops or starts the shown count; the speaker's own report decides where the
 // clock is, so pause and play never make the time jump (owner, 30 Nov).
 function useProgress(entity: HassEntityState | null, shownPlaying: boolean) {
+  const exposed = useShown();
+  const visible = useDocumentVisible();
+  const ticking = exposed && visible;
   const [now, setNow] = useState(() => Date.now());
+  // Keep the speaker anchor and the live subscription. Only the hidden timeline's own seconds sleep.
+  // Read the clock before the first paint back, without undoing a pending pause.
+  const [wasTicking, setWasTicking] = useState(ticking);
+  if (wasTicking !== ticking) {
+    setWasTicking(ticking);
+    if (ticking && shownPlaying) setNow(Date.now);
+  }
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const playing = enginePlaying(entity?.state);
   const a = entity?.attributes;
@@ -184,14 +195,14 @@ function useProgress(entity: HassEntityState | null, shownPlaying: boolean) {
   // paused, its own position is within jitter of that and nothing moves.
   const at = shown && duration !== null ? Math.max(0, Math.min(duration, positionAt(shown, now))) : null;
   useEffect(() => {
-    if (!shownPlaying || !playing || at === null) return;
+    if (!ticking || !shownPlaying || !playing || at === null) return;
     const handle = setTimeout(() => {
       setNow(Date.now());
     }, nextSecondIn(at));
     return () => {
       clearTimeout(handle);
     };
-  }, [shownPlaying, playing, at]);
+  }, [ticking, shownPlaying, playing, at]);
   if (duration === null || at === null) return null;
   return {position: clock(at), duration: clock(duration), fraction: at / duration, at, total: duration};
 }

@@ -15,6 +15,7 @@ export interface HeartbeatInfo {
   rest?: boolean;
   webDimDeviceId?: string | null;
   webKiosk?: boolean;
+  webIdleHome?: boolean;
 }
 
 /** Whether the wall could open its microphone (a long press on Svar talking to PodVoice, 6 Dec 2026): »insecure«
@@ -154,7 +155,7 @@ export function installHeartbeat({
     if (win.document.visibilityState !== 'visible' || (!handleAnswer && !source.connected())) return;
     const check = source.heartbeat();
     if (!check) return;
-    const {bundle, room, screen, rest, webDimDeviceId, webKiosk} = info();
+    const {bundle, room, screen, rest, webDimDeviceId, webKiosk, webIdleHome} = info();
     if (ipadApp && !webKiosk) leave();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
@@ -172,9 +173,15 @@ export function installHeartbeat({
     if (ipadApp) message.ipad_app = true;
     if (ipadApp && webKiosk && identity()) {
       message.web_client = clientId;
-      owns = !!(rest && webDimDeviceId);
+      const idleHome = webIdleHome === true && screen === 'home' && rest === false;
+      owns = !!webDimDeviceId && (rest === true || idleHome);
+      if (owns) {
+        message.web_dim_device_id = webDimDeviceId;
+        message.web_idle_home = idleHome;
+      }
+    } else if (ipadApp && !webKiosk && rest && webDimDeviceId) {
+      message.web_dim_device_id = webDimDeviceId;
     }
-    if (ipadApp && rest && webDimDeviceId && (!webKiosk || clientId)) message.web_dim_device_id = webDimDeviceId;
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;

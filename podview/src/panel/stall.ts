@@ -184,14 +184,13 @@ export function installStallRecorder({
       rebuilds,
     };
   };
-  const breadcrumb = () => {
+  const census = () => {
     const doc = win.document;
     const memory = (win.performance as {memory?: {usedJSHeapSize?: number}}).memory;
     // What holds memory on the wall (2 Dec, a WebView killed on Ro): canvases and their pixels, pictures with a
     // source, running animations (each a layer), and what the page keeps in localStorage.
     const canvases = Array.from(doc.getElementsByTagName('canvas'));
     return {
-      ...snapshot(doc.visibilityState === 'visible'),
       dom: doc.getElementsByTagName('*').length,
       imgs: doc.querySelectorAll('img').length,
       imgSrc: doc.querySelectorAll('img[src]').length,
@@ -267,20 +266,40 @@ export function installStallRecorder({
     }
   };
   const renew = renewer(source);
-  const beat = win.setInterval(() => {
-    if (pageHidden) return;
+  // Keep the frame watchdog exact every second. In idle time only rescan the DOM on the five-second
+  // storage beat. Refresh earlier on a screen change, interaction or sign of trouble.
+  let lastBeat: ReturnType<typeof snapshot> | null = null;
+  let resources: ReturnType<typeof census> | null = null;
+  const beat = () => {
+    if (pageHidden || win.document.visibilityState !== 'visible') return;
     renew();
-    if (win.document.visibilityState !== 'visible') cancelFrame();
-    const current = breadcrumb();
-    if (current.visible) askFrame();
-    worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: current});
-    longTaskMs = 0;
-    if (Date.now() - lastAlive >= ALIVE_MS) {
-      lastAlive = Date.now();
-      save(current);
+    const current = snapshot(true);
+    const persist = Date.now() - lastAlive >= ALIVE_MS;
+    if (!resources || persist || lastBeat?.screen !== current.screen || lastBeat.rest !== current.rest ||
+      lastBeat.taps !== taps || lastBeat.hostTaps !== hostTaps || longTaskMs || current.frameWaitMs) {
+      resources = census();
     }
-    if (current.visible) onFrameWait?.(current.frameWaitMs);
-  }, BEAT_MS);
+    lastBeat = current;
+    askFrame();
+    const data = {...current, ...resources};
+    worker?.postMessage({type: 'beat', token: tokenOf(source), crumb: data});
+    longTaskMs = 0;
+    if (persist) {
+      lastAlive = Date.now();
+      save(data);
+    }
+    onFrameWait?.(current.frameWaitMs);
+  };
+  let timer: number | undefined;
+  const run = (visible: boolean) => {
+    if (visible && timer === undefined) timer = win.setInterval(beat, BEAT_MS);
+    if (!visible) {
+      win.clearInterval(timer);
+      timer = undefined;
+      lastBeat = null;
+      longTaskMs = 0;
+    }
+  };
   // A clean exit (a reload, HA navigating away, the app closing the page) is not a death.
   const clean = () => {
     cancelFrame();
@@ -298,6 +317,7 @@ export function installStallRecorder({
       if (left) resumedAt = shownAt;
     } else resumedAt = null;
     left = !visible;
+    run(visible);
     const current = snapshot(visible);
     worker?.postMessage({type: 'visibility', token: tokenOf(source), crumb: current});
     if (!pageHidden) save(current);
@@ -314,11 +334,12 @@ export function installStallRecorder({
     visibility(false);
     clean();
   };
+  run(win.document.visibilityState === 'visible');
   win.addEventListener('pagehide', hide, true);
   win.document.addEventListener('visibilitychange', shown, true);
   win.addEventListener('pageshow', shown, true);
   return () => {
-    win.clearInterval(beat);
+    run(false);
     if (diedTimer !== undefined) win.clearTimeout(diedTimer);
     win.removeEventListener('pointerdown', onTap, {capture: true});
     host?.removeEventListener('pointerdown', countHostTap, {capture: true});

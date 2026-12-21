@@ -1,5 +1,6 @@
 import {cancelFrame, frame, MotionGlobalConfig, useReducedMotion} from 'motion/react';
 import {useEffectEvent, useLayoutEffect, useRef} from 'react';
+import {useIdleHomeOnBattery} from '../lib/motion/idle-home';
 import {useShown} from '../lib/motion/shown';
 import {DUR, SPRING, springParams} from '../lib/motion/tokens';
 import {cx} from './tv';
@@ -288,6 +289,7 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const lastPhase = useRef(phase);
   const shown = useShown();
+  const idleOnBattery = useIdleHomeOnBattery();
   const reduced = useReducedMotion() === true || MotionGlobalConfig.skipAnimations === true;
   const sample = useEffectEvent(() => Number.isFinite(level) ? clamp(level) : 0);
   const small = size <= 80;
@@ -296,11 +298,13 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
   // Ro and the screen stack cover the same canvas. Suspend it like an app switch,
   // so uncovering the panel does not draw the initial pose again during the transition.
   const visible = useRef(false);
+  const resting = useRef(false);
   const syncShown = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     visible.current = shown;
+    resting.current = idleOnBattery;
     syncShown.current?.();
-  }, [shown]);
+  }, [shown, idleOnBattery]);
   useLayoutEffect(() => {
     const c = canvas.current?.getContext('2d');
     if (!c) {
@@ -311,6 +315,8 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
     const handoff = phase === 'listening' && lastPhase.current === 'speaking';
     lastPhase.current = phase;
     let running = false;
+    let quiet = false;
+    let delay: number | undefined;
     let since = 0;
     let last: number | null = null;
     const still = reduced || (small && phase === 'ready');
@@ -322,16 +328,38 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
       draw(c, t, current, small);
       last = now;
     };
+    // On an unattended battery-powered wall let Motion sleep between drawings. Keep the same dots
+    // and expression, advancing one normal idle step per drawing instead of skipping through a blink.
+    const schedule = () => {
+      if (!quiet) {
+        frame.update(update, true);
+        return;
+      }
+      delay = window.setTimeout(() => {
+        delay = undefined;
+        frame.update(update);
+      }, DUR.quick / 2);
+    };
     const update = ({timestamp}: {timestamp: number}) => {
+      // Motion may still finish a callback in the current frame after cancelFrame.
+      if (!running || last === null || delay !== undefined) return;
+      if (quiet) {
+        since += max(0, timestamp - last - 32);
+        paint(timestamp);
+        schedule();
+        return;
+      }
       if (phase === 'error' && timestamp - since > 600) {
         cancelFrame(update);
         return;
       }
       // Settle at full cadence before returning to the quieter idle budget.
       const settled = phase === 'ready' && timestamp - since > SPRING.smooth.duration * 1000;
-      if (running && last !== null && timestamp - last >= (settled ? 32 : 15)) paint(timestamp);
+      if (timestamp - last >= (settled ? 32 : 15)) paint(timestamp);
     };
     const pause = () => {
+      window.clearTimeout(delay);
+      delay = undefined;
       if (running && !still) cancelFrame(update);
       running = false;
     };
@@ -342,7 +370,10 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
         pause();
         return;
       }
-      if (running) return;
+      const rest = !still && phase === 'ready' && resting.current;
+      if (running && rest === quiet) return;
+      if (running) pause();
+      quiet = rest;
       running = true;
       const now = performance.now();
       if (last === null) {
@@ -355,7 +386,7 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
         since += now - last;
         last = now;
       }
-      if (!still) frame.update(update, true);
+      if (!still) schedule();
     };
     syncShown.current = resume;
     resume();

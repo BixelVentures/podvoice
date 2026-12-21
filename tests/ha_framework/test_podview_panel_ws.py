@@ -312,6 +312,26 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             native.assert_called_once_with(self.viewer.id, False, 80, 55)
             reconcile.assert_awaited_once()
 
+    async def test_idle_heartbeat_is_scoped_to_home_and_bound_ipad(self):
+        wall = self.hass.data["podvoice_wall_screen"]
+        beat = dict(
+            uptime_s=80,
+            visible_s=60,
+            rest=False,
+            web_client="a" * 32,
+            web_idle_home=True,
+            web_dim_device_id="dev-ipad",
+        )
+        with patch.object(wall, "web_dim_activity", return_value=False) as web:
+            await self.heartbeat(self.digest, screen="home", **beat)
+            web.assert_not_called()
+            await self.heartbeat(self.digest, screen="home", ipad_app=True, **beat)
+            web.assert_called_with(
+                self.viewer.id, "dev-ipad", False, 80, 60, client_id="a" * 32, idle_home=True
+            )
+            await self.heartbeat(self.digest, screen="weather", ipad_app=True, **beat)
+            self.assertFalse(web.call_args.kwargs.get("idle_home"))
+
     async def test_heartbeat_carries_whether_the_wall_could_open_its_microphone(self):
         """6 Dec 2026: a long press on Svar is to talk to PodVoice; first the wall says whether it could (plain
         http has no microphone). The state changes the sensor at once; an unknown value is refused."""

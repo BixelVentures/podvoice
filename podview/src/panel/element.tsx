@@ -29,6 +29,7 @@ import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
 import {useRest} from './Rest';
 import {installHostLock} from './host-lock';
+import {installIdleHome} from './idle-home';
 import {wallKey} from '../lib/ha/wall';
 import type {WallScreen} from '../lib/ha/wall';
 import {useScreenSettings} from './screen-settings';
@@ -69,6 +70,19 @@ const numberOption = (name: string, fallback: number) => {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 };
 
+function dimming() {
+  const {autoDim, webDimDeviceId} = useScreenSettings.getState();
+  const web = getWebKioskSnapshot();
+  const wall = queryClient.getQueryData<WallScreen>(wallKey);
+  // A saved opt-in survives a missing first reading after a restart. Green rechecks the live sensor,
+  // device and user before each dispatch. Never include a hint with an older integration.
+  const dim = web.available && web.enabled && autoDim && wall?.auto_dim && !wall.dims_screen &&
+    wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
+    webDimDeviceId && webDimDeviceId === wall.device.device_id;
+  return {webKiosk: web.available && web.enabled,
+    device: dim && wall.device ? {id: webDimDeviceId, slug: wall.device.slug} : null};
+}
+
 type Props = Record<'hass' | 'panel' | 'narrow' | 'route', unknown>;
 
 export class PodViewPanel extends HTMLElement {
@@ -78,6 +92,7 @@ export class PodViewPanel extends HTMLElement {
   #reporter: Reporter | null = null;
   #flushFaults: (() => void) | null = null;
   #connected = false;
+  #idleHome: ReturnType<typeof installIdleHome> = null;
   // When a finger or key last touched the wall (performance.now()): a stale bundle reloads only when it is idle.
   #touchedAt = 0;
   // The same in wall-clock time (Date.now()), for the upkeep's reloads.
@@ -102,6 +117,7 @@ export class PodViewPanel extends HTMLElement {
 
   set hass(value: Hass) {
     transport.setHass(value);
+    this.#idleHome?.observe();
     const connected = value.connected !== false;
     if (connected && !this.#connected) {
       this.#reporter?.flush();
@@ -291,20 +307,37 @@ export class PodViewPanel extends HTMLElement {
         win,
         seconds: () => numberOption('heartbeat_seconds', 60),
         subscribeRest: beat => {
+          const idle = installIdleHome(win, transport, () =>
+            !useRest.getState().active && currentScreen(useNav.getState()) === 'home' ? dimming().device : null, beat);
+          this.#idleHome = idle;
+          const changed = () => {
+            if (idle) idle.sync(true);
+            else beat();
+          };
           const rest = useRest.subscribe((state, before) => {
-            if (state.active !== before.active) beat();
+            if (state.active !== before.active) changed();
           });
           const settings = useScreenSettings.subscribe((state, before) => {
-            if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId) beat();
+            if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId) changed();
           });
-          let enabled = getWebKioskSnapshot().enabled;
+          let web = getWebKioskSnapshot();
           const kiosk = subscribeWebKiosk(() => {
-            const next = getWebKioskSnapshot().enabled;
-            if (next === enabled) return;
-            enabled = next;
-            beat();
+            const next = getWebKioskSnapshot();
+            if (next.enabled === web.enabled && next.available === web.available) return;
+            web = next;
+            changed();
           });
-          return () => { rest(); settings(); kiosk(); };
+          const nav = idle && useNav.subscribe((state, before) => {
+            if (currentScreen(state) !== currentScreen(before)) idle.sync();
+          });
+          const wall = idle && queryClient.getQueryCache().subscribe(({query}) => {
+            if (query.queryKey === wallKey) idle.sync();
+          });
+          return () => {
+            rest(); settings(); kiosk(); nav?.(); wall?.();
+            idle?.dispose();
+            this.#idleHome = null;
+          };
         },
         onAnswer: answer => {
           this.#flushFaults?.();
@@ -322,17 +355,11 @@ export class PodViewPanel extends HTMLElement {
         },
         info: () => {
           const nav = useNav.getState();
-          const {autoDim, webDimDeviceId} = useScreenSettings.getState();
-          const web = getWebKioskSnapshot();
-          const wall = queryClient.getQueryData<WallScreen>(wallKey);
-          // A saved opt-in survives a missing first reading after a restart. Green rechecks the live sensor,
-          // device and user before each dispatch. Never include a hint with an older integration.
-          const dim = web.available && web.enabled && autoDim && wall?.auto_dim && !wall.dims_screen &&
-            wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
-            webDimDeviceId && webDimDeviceId === wall.device.device_id;
-          return {webKiosk: web.available && web.enabled, bundle: runningBundleId() || 'dev',
+          const {webKiosk, device} = dimming();
+          return {webKiosk, bundle: runningBundleId() || 'dev',
             room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
-            webDimDeviceId: dim ? webDimDeviceId : null, rest: useRest.getState().active};
+            webDimDeviceId: device?.id ?? null, rest: useRest.getState().active,
+            webIdleHome: this.#idleHome?.active() ?? false};
         },
       }),
     );

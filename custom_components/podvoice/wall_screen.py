@@ -10,7 +10,7 @@ such device is the old rule used (the device in kiosk mode first, then by name).
 07:00 by default, never the same) and ``night_brightness`` (0 to 100, 10 by default). Asked by a user whose device is in
 kiosk mode, it also remembers that device as the wall Natskærm dims.
 
-The one rule (owner, 6 Dec 2026): by day nothing is sent; the iPad keeps its own brightness and its own logic. In
+For native kiosk, by day nothing is sent; the iPad keeps its own brightness and its own logic. In
 Natskærm's hours while Ro is showing (including the photo peek) the wall is set to the night level and held there:
 whenever the iPad's kiosk brightness sensor reports another level, the night level is sent again (with
 ``notify.mobile_app_<device>`` / ``kiosk_set_brightness``), at most once per ``HOLD_GAP`` during a hold. Only to a
@@ -20,8 +20,8 @@ Apple pushes that land all at once. The time listener at ``night_from``, the sen
 the 5-minute check and Home Assistant's start all run the same rule.
 
 With native kiosk explicitly off, only an opted-in, settled iPad Companion heartbeat can request a single
-check. A bound client may also release its own confirmed night level, including at daybreak. The saved
-level is restored only while the iPad still reports our change. Overrides win until the next visit to Ro.
+check. On battery, cap idle Hjem at 50% and daytime Ro at 30%. Natskærm still owns Ro at night.
+Restore the original level only while the iPad still reports our change. Manual overrides win.
 """
 
 from __future__ import annotations
@@ -63,6 +63,8 @@ HOLD_GAP = timedelta(minutes=2)
 # page has run SETTLED_S (heartbeat uptime).
 LIVE = timedelta(seconds=150)
 SETTLED_S = 30
+HOME_IDLE_S = 60
+BATTERY_HOME, BATTERY_REST = 50, 30
 # Companion updates this sensor on changes, not on every panel heartbeat. A bound, live panel can
 # use an unchanged reading from the last day, never a restored state or proof of a later command.
 WEB_READING_AGE = timedelta(days=1)
@@ -74,6 +76,7 @@ class _WebRequest(NamedTuple):
     client: str | None
     at: datetime
     release: bool
+    battery_limit: int | None = None
 
 
 # Natskærm's settings; a podvoice.wall call with none of them only reads (an older panel's »sync« and »day_brightness«
@@ -248,6 +251,26 @@ def _web_ipad(hass: HomeAssistant, user_id: str, max_age: timedelta) -> dict | N
     return device
 
 
+def _on_battery(hass: HomeAssistant, device: dict) -> bool:
+    """Only the bound iPad's Companion battery state can authorize a battery cap."""
+    try:
+        entities = er.async_get(hass)
+        entity_id = f"sensor.{device['slug']}_battery_state"
+        entry_id = entities.async_get(device["brightness"]).config_entry_id
+        if not _registered(entities, entity_id, device["device_id"], entry_id):
+            return False
+        state = hass.states.get(entity_id)
+        return bool(
+            not entities.async_get(entity_id).disabled_by
+            and state
+            and not state.attributes.get("restored")
+            and state.state.lower().replace("_", " ") == "not charging"
+            and timedelta(0) <= dt_util.utcnow() - state.last_reported < WEB_READING_AGE
+        )
+    except Exception:
+        return False
+
+
 class WallScreen:
     """Natskærm's stored settings and its one rule."""
 
@@ -391,6 +414,7 @@ class WallScreen:
         uptime_s: int,
         visible_s: int,
         client_id: str | None = None,
+        idle_home: bool | None = None,
     ) -> bool:
         """One heartbeat authorizes one check. Only the same client can undo a confirmed hold."""
         pending = self._web_request
@@ -412,7 +436,14 @@ class WallScreen:
             if client_id:
                 self._report_dim("different_owner")
             return False
-        release = not device_id or not rest or not self.night()
+        night_rest = rest and self.night()
+        battery_limit = None
+        if device_id and client_id and self.auto_dim and not night_rest and idle_home is not None:
+            if rest:
+                battery_limit = BATTERY_REST
+            elif idle_home:
+                battery_limit = BATTERY_HOME
+        release = not device_id or (not night_rest and battery_limit is None)
         if release:
             if not client_id or not last or last.get("client") != client_id:
                 if client_id:
@@ -425,7 +456,7 @@ class WallScreen:
                     )
                 return False
             device_id = last["device_id"]
-        elif min(uptime_s, visible_s) < SETTLED_S:
+        elif min(uptime_s, visible_s) < (SETTLED_S if rest else HOME_IDLE_S):
             if client_id:
                 self._report_dim("settling")
             return False
@@ -435,13 +466,17 @@ class WallScreen:
                 self._report_dim("sensor_unavailable")
                 record_device_fault(self.hass, "dim_unavailable")
             return False
-        self._web_request = _WebRequest(user_id, device_id, client_id, dt_util.utcnow(), release)
+        self._web_request = _WebRequest(
+            user_id, device_id, client_id, dt_util.utcnow(), release, battery_limit
+        )
         return True
 
     async def _apply_web_request(self, request: _WebRequest) -> None:
-        user_id, device_id, client_id, at, release = request
+        user_id, device_id, client_id, at, release, battery_limit = request
         now = dt_util.utcnow()
-        if not timedelta(0) <= now - at < LIVE or (not release and not self.night()):
+        if not timedelta(0) <= now - at < LIVE or (
+            not release and battery_limit is None and not self.night()
+        ):
             return
         device = self._web_device(user_id, WEB_READING_AGE if client_id else LIVE)
         if not device or device["device_id"] != device_id:
@@ -451,6 +486,13 @@ class WallScreen:
         target = self.night_brightness
         if client_id:
             record_device_fault(self.hass, "dim_unavailable", active=False)
+            if battery_limit is not None:
+                if battery_limit == BATTERY_REST and self.night():
+                    request = request._replace(battery_limit=None)
+                elif not self.auto_dim or not _on_battery(self.hass, device):
+                    if not self._web_attempt or self._web_attempt.get("client") != client_id:
+                        return
+                    request = request._replace(release=True, battery_limit=None)
             await self._apply_bound_dim(request, device, reading, value, now)
             return
         # Older panels have no client identity and cannot acquire a reversible hold.
@@ -483,7 +525,8 @@ class WallScreen:
                 if last.get("night")
                 else now - sent >= WEB_READING_AGE
             )
-            if expired:
+            # A continuous daytime hold may cross into Natskærm. Keep its original level.
+            if expired and not (last.get("battery") and last.get("client") == request.client):
                 # A new night is a distinct request, and still needs newer device evidence.
                 if reading.last_reported <= sent:
                     self._report_dim("awaiting_reading")
@@ -533,13 +576,14 @@ class WallScreen:
                     return
         elif request.release:
             return
-        target = prior if request.release else min(prior, self.night_brightness)
+        ceiling = request.battery_limit or self.night_brightness
+        target = prior if request.release else min(prior, ceiling)
         if target == value:
             self._report_dim(
                 "restored"
                 if request.release
                 else "at_target"
-                if value == self.night_brightness
+                if value == ceiling
                 else "already_darker"
             )
             return
@@ -552,6 +596,7 @@ class WallScreen:
             "at": now.isoformat(),
             "prior": prior,
             "restoring": request.release,
+            "battery": request.battery_limit is not None,
         }
         self._report_dim("restore_requested" if request.release else "dim_requested")
         if not await self._send(target, device):
