@@ -5,7 +5,7 @@ import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  PERSISTENT_ERROR, flashOf, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
+  ROBOT_CONTROLS, PERSISTENT_ERROR, flashOf, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
   occupiedRooms, soundAllowed, summary,
 } from './green-check-lib.mjs';
 
@@ -134,4 +134,21 @@ test('the first sound needs every room idle, including the kitchen; only the tes
   }
   assert.deepEqual(occupiedRooms(snapshot('playing', 'idle'), 'k'), []);
   assert.deepEqual(occupiedRooms(snapshot('unavailable', 'idle'), 'k'), ['k']);
+});
+
+test('robot trip rooms are read-only, but transport and editable room controls must stay responsive', async () => {
+  const {Window} = await import('happy-dom');
+  const win = new Window();
+  try {
+    const {document} = win;
+    document.body.innerHTML = `
+      <div id="robot-view">
+        <button data-action-id="pause" disabled>Pause</button>
+        <div role="group" aria-label="Rum på denne tur"><button data-room="a" disabled>Tur</button></div>
+        <div role="group" aria-label="Vælg rum"><button data-room="b" disabled>Valg</button></div>
+      </div>`;
+    assert.deepEqual(Array.from(document.querySelectorAll(ROBOT_CONTROLS), el => el.textContent), ['Pause', 'Valg']);
+  } finally {
+    await win.happyDOM.close();
+  }
 });

@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  PERSISTENT_ERROR, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
+  ROBOT_CONTROLS, PERSISTENT_ERROR, flashes, isProblemLine, newLogLines, newSystemLogEntries, redact, rollbackBackup,
   occupiedRooms, soundAllowed, summary,
 } from './green-check-lib.mjs';
 import {
@@ -711,13 +711,13 @@ async function silentChecks(check, kitchen) {
   await check.visit('radio', 'R3 R5', '#home-radio', {screen: 'radio', extra: radio});
   await check.visit('radio', 'R5', '#home-radio', {screen: 'radio', extra: radio, reopen: true});
 
-  // Robot: its hero with the status, the transport buttons and the rooms of Rengøring are never locked while HA is
+  // Robot: its hero with the status, the transport buttons and the editable room choices are never locked while HA is
   // connected (»Start« reads »Vælg rum« and waits for a room choice by design). Nothing is tapped.
   const robot = async () => {
     await sleep(1000);
     const hero = await text(frame.locator('#robot-view [data-resource-status]'));
     const heading = await text(frame.locator('nav #header-title'));
-    const locked = (await check.locked('#robot-view :is([data-action-id], [data-room])'))
+    const locked = (await check.locked(ROBOT_CONTROLS))
       .filter(key => !/^\[start\] «Vælg rum»/.test(key));
     return [
       ...(hero ? [] : [`robotpanelet vises ikke (${heading || 'tomt'})`]),

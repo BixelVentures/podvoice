@@ -115,3 +115,8 @@ export function occupiedRooms(states, testKitchen = null) {
     && !(entity_id === testKitchen && ['playing', 'buffering', 'connecting'].includes(state))
   ).map(row => row.entity_id);
 }
+
+// TripRoomsSection shows the current trip as deliberately locked chips. Keep checking all commands
+// and every room button outside that read-only grid.
+export const ROBOT_CONTROLS =
+  '#robot-view [data-action-id], #robot-view :not([role="group"][aria-label="Rum på denne tur"]) > [data-room]';
