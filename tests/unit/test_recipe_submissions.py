@@ -58,6 +58,54 @@ def test_reviewed_recipe_can_be_published_and_phone_receipt_is_updated(tmp_path)
     assert json.loads(path.read_bytes())["recipes"][pending["id"]]["source"]["files"] == []
 
 
+def test_upload_history_isolates_incomplete_receipts_without_changing_the_store(tmp_path):
+    path = tmp_path / "catalog.json"
+    store = RecipeSubmissions(path)
+    url = "https://example.test/good"
+    receipt = store.submit(url)
+    store.publish(_reviewed(url))
+    state = json.loads(path.read_bytes())
+    valid = state["submissions"][receipt["id"]]
+    broken = {
+        "pending": {"url": url},
+        "missing": {"id": "missing"},
+        "mismatch": valid,
+        "broken": None,
+    }
+    state["submissions"] = {**broken, **state["submissions"]}
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+
+    rows = store.upload_history()
+    assert [(row["id"], row["status"]) for row in rows] == [(receipt["id"], "saved")]
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"updatedAt": "yesterday"},
+        {"receivedAt": None},
+        {"url": "https://example.test/wrong-link"},
+        {"rejection": {"reason": "unknown"}},
+        {"rejection": ["blocked"]},
+        {"status": "duplicate", "duplicateOf": []},
+    ],
+)
+def test_bad_row_cannot_hide_a_concurrent_import(tmp_path, changes):
+    path = tmp_path / "catalog.json"
+    store = RecipeSubmissions(path)
+    bad = store.submit("https://example.test/bad")
+    good = store.submit("https://example.test/good")
+    store.begin_import(good["id"])
+    state = json.loads(path.read_bytes())
+    state["submissions"][bad["id"]].update(changes)
+    path.write_text(json.dumps(state))
+
+    rows = store.upload_history()
+    assert [(row["id"], row["status"]) for row in rows] == [(good["id"], "importing")]
+
+
 def test_concurrent_submissions_are_not_lost_and_invalid_store_is_preserved(tmp_path):
     path = tmp_path / "catalog.json"
     catalog = RecipeSubmissions(path)

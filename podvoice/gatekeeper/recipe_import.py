@@ -585,6 +585,84 @@ def _heading(tag: str, value: str, pattern: re.Pattern) -> bool:
     )
 
 
+class _ScaledRecipe(HTMLParser):
+    """Read grouped ingredient rows and numbered directions in serving-size widgets.
+
+    The amount, unit and name are separate inline or block elements. Only collect text
+    within explicit rows. Site navigation and consent lists can follow the last step.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.groups: list[dict[str, Any]] = [{"title": "Ingredienser", "lines": []}]
+        self.steps: list[str] = []
+        self.portions = ""
+        self.stack: list[str] = []
+        self.parts: list[str] = []
+        self.row = ""
+        self.sources = 0
+        self.methods = 0
+        self.step_count = 0
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in PageOutline._skip:
+            self.skip += 1
+        if self.skip:
+            return
+        if tag != "div":
+            return
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        role = ""
+        if values.get("id") == "opskrift":
+            self.sources += 1
+            self.portions = values.get("data-start-portioner") or ""
+            role = "ingredients"
+        elif "opskrift-metode" in classes:
+            self.methods += 1
+            role = "method"
+        elif "ingrediens-linje" in classes and "ingredients" in self.stack:
+            role = "line"
+        elif "opskrift-overskrift" in classes and "ingredients" in self.stack:
+            role = "heading"
+        elif "trin" in classes and "method" in self.stack:
+            self.step_count += 1
+            role = "step"
+        elif "beskrivelse" in classes and "step" in self.stack:
+            role = "instruction"
+        if role in {"line", "heading", "instruction"}:
+            if self.row:
+                raise ImportRejected("unreadable")
+            self.row = role
+            self.parts = []
+        self.stack.append(role)
+
+    def handle_data(self, data):
+        if self.row and not self.skip:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in PageOutline._skip:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag != "div" or not self.stack:
+            return
+        role = self.stack.pop()
+        if not role or role != self.row:
+            return
+        self.row = ""
+        value = " ".join(" ".join(self.parts).split())
+        if not value:
+            raise ImportRejected("incomplete")
+        if role == "heading":
+            self.groups.append({"title": value, "lines": []})
+        elif role == "line":
+            self.groups[-1]["lines"].append(value)
+        else:
+            self.steps.append(value)
+
+
 def outline_recipe(html: str) -> dict | None:
     """A recipe from the page's own "Ingredienser" and "Fremgangsmåde" sections, or None."""
     page = PageOutline()
@@ -602,28 +680,42 @@ def outline_recipe(html: str) -> dict | None:
     )
     if start is None or steps_at is None:
         return None
-    level = int(blocks[start][0][1]) if blocks[start][0].startswith("h") else 7
-    groups: list[dict[str, Any]] = [{"title": "Ingredienser", "lines": []}]
-    for tag, value in blocks[start + 1 : steps_at]:
-        if tag.startswith("h") and int(tag[1]) <= level:
-            break
-        if tag.startswith("h") or (tag == "p" and value.endswith(":") and len(value) <= 40):
-            groups.append({"title": value.rstrip(":"), "lines": []})
-        elif tag == "li" or tag == "p":
-            groups[-1]["lines"].extend(line for line in value.split("\n") if line.strip())
-    groups = [group for group in groups if group["lines"]]
-    steps_level = int(blocks[steps_at][0][1]) if blocks[steps_at][0].startswith("h") else 7
-    items: list[str] = []
-    paragraphs: list[str] = []
-    for tag, value in blocks[steps_at + 1 :]:
-        if tag.startswith("h") and int(tag[1]) <= steps_level:
-            break
-        if _heading(tag, value, _INGREDIENTS):
-            break
-        if tag.startswith("h"):
-            continue
-        (items if tag == "li" else paragraphs).append(" ".join(value.split()))
-    steps = items or paragraphs
+    portions = ""
+    if "ingrediens-linje" in html and "opskrift-metode" in html:
+        widget = _ScaledRecipe()
+        widget.feed(html)
+        widget.close()
+        if widget.sources > 1 or widget.methods > 1:
+            raise ImportRejected("ambiguous")
+        if widget.row or not widget.steps or widget.step_count != len(widget.steps):
+            raise ImportRejected("incomplete")
+        groups = [group for group in widget.groups if group["lines"]]
+        steps = widget.steps
+        if widget.portions.isdecimal():
+            portions = widget.portions
+    else:
+        level = int(blocks[start][0][1]) if blocks[start][0].startswith("h") else 7
+        groups = [{"title": "Ingredienser", "lines": []}]
+        for tag, value in blocks[start + 1 : steps_at]:
+            if tag.startswith("h") and int(tag[1]) <= level:
+                break
+            if tag.startswith("h") or (tag == "p" and value.endswith(":") and len(value) <= 40):
+                groups.append({"title": value.rstrip(":"), "lines": []})
+            elif tag == "li" or tag == "p":
+                groups[-1]["lines"].extend(line for line in value.split("\n") if line.strip())
+        groups = [group for group in groups if group["lines"]]
+        steps_level = int(blocks[steps_at][0][1]) if blocks[steps_at][0].startswith("h") else 7
+        items: list[str] = []
+        paragraphs: list[str] = []
+        for tag, value in blocks[steps_at + 1 :]:
+            if tag.startswith("h") and int(tag[1]) <= steps_level:
+                break
+            if _heading(tag, value, _INGREDIENTS):
+                break
+            if tag.startswith("h"):
+                continue
+            (items if tag == "li" else paragraphs).append(" ".join(value.split()))
+        steps = items or paragraphs
     lines = sum(len(group["lines"]) for group in groups)
     title = page.meta.get("og:title") or next((v for t, v in blocks if t == "h1"), "")
     title = title or "".join(page.title)
@@ -637,6 +729,7 @@ def outline_recipe(html: str) -> dict | None:
         "image": page.meta.get("og:image", ""),
         "description": page.meta.get("og:description", ""),
         "_groups": groups,
+        "recipeYield": portions,
     }
 
 
@@ -693,6 +786,7 @@ def extract_recipe(html: str, source_url: str) -> dict:
             continue
     recipes = [node for node in nodes if typed(node, "Recipe")]
     unique = {json.dumps(node, sort_keys=True): node for node in recipes}
+    structured = bool(unique)
     if not unique:
         if malformed_jsonld:
             raise ImportRejected("not_recipe")
@@ -705,6 +799,8 @@ def extract_recipe(html: str, source_url: str) -> dict:
     if len(unique) != 1:
         raise ImportRejected("ambiguous")
     recipe = next(iter(unique.values()))
+    if structured:
+        recipe.pop("_groups", None)  # Only our own heading parser can supply this internal field.
     title = text(recipe.get("name"))
     if len(title) > 256:
         raise ImportRejected("unreadable")
@@ -740,6 +836,13 @@ def extract_recipe(html: str, source_url: str) -> dict:
     instruction(recipe.get("recipeInstructions"))
     if not steps or len(steps) > 200 or len(ingredients) > 200:
         raise ImportRejected("incomplete")
+    if (
+        any(len(text(line)) > 400 for line in ingredients)
+        or any(len(step) > 4000 for step in steps)
+        or len(recipe.get("_groups") or []) > 20
+        or any(len(text(group["title"])) > 120 for group in recipe.get("_groups") or [])
+    ):
+        raise ImportRejected("unreadable")
     publisher = recipe.get("author") or recipe.get("publisher")
     if isinstance(publisher, list):
         publisher = publisher[0] if len(publisher) == 1 else None

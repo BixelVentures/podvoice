@@ -13,28 +13,34 @@ import {haKeys, serviceResponse, transport} from './transport';
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
 
-// recipe_import.py publishes "" for absent facts and a heading per step, including unnamed steps.
-// Keep the sparse index used by the bundled catalogue; never shift headings over unnamed steps.
-const optionalFact = (schema: z.ZodString) =>
-  z.preprocess(value => value === '' ? undefined : value, schema.optional());
+// Imported sites may supply empty or overlong optional metadata. Omit only the unusable labels;
+// source, images, ingredients and instructions still have to pass their full checks.
+const optionalText = (max: number) => z.string().trim()
+  .transform(value => value && value.length <= max ? value : undefined).optional();
+const categories = z.preprocess(
+  value => Array.isArray(value) ? value.slice(0, 12) : value,
+  z.array(z.string().trim()).max(12).transform(names => names.filter(name => name && name.length <= 60)),
+);
+// The importer supplies an entry per step, the bundled catalogue a sparse map. Preserve the step indices.
 const phases = z.union([
-  z.record(z.string().regex(/^\d{1,3}$/), text(400)),
-  z.array(z.string().trim().max(400)).max(200).transform(headings =>
-    Object.fromEntries(headings.flatMap((heading, index) => heading ? [[String(index), heading] as const] : []))),
-]);
+  z.record(z.string().regex(/^\d{1,3}$/), z.string().trim()),
+  z.array(z.string().trim()).max(200),
+]).transform(headings => Object.fromEntries(
+  Object.entries(headings).filter(([, heading]) => heading && heading.length <= 400),
+));
 
 export const recipeSchema = z.looseObject({
   title: text(256),
   steps: z.array(text(4000)).min(1).max(200),
-  categories: z.array(text(60)).max(12).optional(),
-  publisher: text(120).optional(),
-  portions: optionalFact(text(80)),
-  waiting: text(120).optional(),
-  baking: text(120).optional(),
-  cookingTime: optionalFact(text(120)),
-  totalTime: optionalFact(text(120)),
-  description: optionalFact(text(1200)),
-  image: optionalFact(url),
+  categories: categories.optional(),
+  publisher: optionalText(120),
+  portions: optionalText(80),
+  waiting: optionalText(120),
+  baking: optionalText(120),
+  cookingTime: optionalText(120),
+  totalTime: optionalText(120),
+  description: optionalText(1200),
+  image: z.preprocess(value => value === '' ? undefined : value, url.optional()),
   images: z.array(url).max(30).optional(),
   ingredients: z.array(text(400)).max(120).optional(),
   groups: z.array(z.looseObject({title: text(120), lines: z.array(text(400)).max(200)})).max(20).optional(),

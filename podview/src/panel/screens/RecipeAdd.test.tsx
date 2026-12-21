@@ -1,9 +1,12 @@
+import {QueryClient} from '@tanstack/react-query';
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {existsSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
+import {installFaults} from '../../lib/diagnostics/faults';
+import type {Hass} from '../../lib/ha/hass';
 import {commands} from '../../lib/ha/commands';
 import {
   addState, RECIPES, recipesState, setupState, setupToken, UPLOAD_CODE, uploadsState, UPLOADS_SAMPLE,
@@ -20,7 +23,7 @@ import {
 } from './RecipeAdd';
 import {
   ADD_IDLE_TEXT, addTiming, duplicateText, FETCHING_TEXT, NOT_LINK_TEXT, OUTCOME_TEXT, resetRecipeAdd, savedText,
-  SENDING_TEXT, SLOW_TEXT,
+  SENDING_TEXT, setAddText, SLOW_TEXT, submitAdd,
 } from './recipe-add';
 import {EMPTY_TEXT} from './recipes-tile';
 
@@ -92,6 +95,50 @@ describe('Opskrifter: Tilføj opskrift', () => {
   afterEach(() => {
     Object.assign(addTiming, TIMING);
     Object.assign(setupTiming, SETUP_TIMING);
+  });
+
+  it('reports one anonymous result per submission, including a rejection received through the journal', async () => {
+    const client = new QueryClient();
+    fake = createFakeHass();
+    transport.setPanel(FAKE_PANEL);
+    transport.setHass(fake.hass);
+    const callWS = vi.fn<Hass['callWS']>().mockResolvedValue({stored: true});
+    const sender = installFaults({
+      source: {connected: () => true, current: () => ({...fake.hass, callWS})}, win: window,
+      context: () => ({screen: 'home', bundle: '8fc4e44c4f47'}),
+    });
+    try {
+      const submit = async (text: string) => {
+        setAddText(text);
+        await submitAdd(client);
+      };
+      await submit('not a link');
+      await submit('https://x.dk/ikke-opskrift?secret=private');
+      await submit('https://x.dk/private');
+      await submit('https://x.dk/private');
+      addState.addon = 'unknown';
+      await submit('https://x.dk/unconfirmed');
+      fake.handle('podvoice.recipe_add', () => ({response: {ok: true, id: 'hidden', status: 'received'}}));
+      uploadsState.uploads = [{id: 'hidden', status: 'rejected', reason: 'not_recipe', title: 'Private'}];
+      await submit('https://x.dk/rejected');
+      addTiming.pollForMs = 0;
+      await submit('https://x.dk/missing-receipt');
+      sender.flush();
+      expect(adds()).toHaveLength(6);
+      const base = {screen: 'recipes', action: 'recipe_add', count: 1, max_ms: expect.any(Number) as unknown};
+      expect(callWS.mock.calls[0]?.[0].rows).toEqual([
+        {...base, code: 'rejected', stage: 'command_reply', cause: 'not_recipe'},
+        {...base, code: 'ok'},
+        {...base, action: 'recipe_duplicate', code: 'ok'},
+        {...base, code: 'unknown', stage: 'command_reply', cause: 'unobserved'},
+        {...base, code: 'rejected', stage: 'command_confirm', cause: 'not_recipe'},
+        {...base, code: 'unknown', stage: 'command_confirm', cause: 'unobserved'},
+      ]);
+      expect(JSON.stringify(callWS.mock.calls)).not.toMatch(/x\.dk|secret|private|hidden/i);
+    } finally {
+      sender.dispose();
+      client.clear();
+    }
   });
 
   it('the + key sits in the toolbar in Katalog and Udforsk; nothing follows the grid', async () => {
@@ -319,6 +366,32 @@ describe('Opskrifter: Tilføj opskrift', () => {
       expect(status()).toBe(OUTCOME_TEXT[outcome]);
     });
     expect(add.queryByRole('button', {name: 'Prøv igen'}) !== null).toBe(retry);
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('offers a fresh link instead of sending the same rejected link again', async () => {
+    const user = userEvent.setup();
+    mount();
+    const add = await openSheet(user);
+    await paste(user, 'https://x.dk/ikke-opskrift');
+    await user.click(await add.findByRole('button', {name: 'Nyt link'}));
+    expect(adds()).toHaveLength(1);
+    const input = add.getByRole('textbox', {name: 'Opskriftens link'});
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(document.activeElement).toBe(input);
+    await paste(user, 'https://x.dk/kage');
+    await add.findByRole('button', {name: 'Åbn opskrift'});
+    expect(adds()).toHaveLength(2);
+  });
+
+  it('a reply that never arrives gives a way out without another submission', async () => {
+    const user = userEvent.setup();
+    mount();
+    await openSheet(user);
+    fake.handle('podvoice.recipe_add', () => new Promise<never>(() => undefined));
+    Object.assign(addTiming, {sendMs: 60});
+    await paste(user, 'https://x.dk/kage');
+    await waitFor(() => { expect(status()).toBe(OUTCOME_TEXT.unknown); });
     expect(adds()).toHaveLength(1);
   });
 

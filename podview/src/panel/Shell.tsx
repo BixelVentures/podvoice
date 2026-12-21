@@ -504,8 +504,10 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
           <ScrollHairline />
           <PlayerColumn shown={column} chad={chad} error={voice.error}>
             <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-              <RoomPlayer onQuiet={setQuiet}
-                {...(manual ? {onCloseIdle: () => { setPlayerFor(null); }} : {})} />
+              <Shown value={!covered && column && !chad.inPanel}>
+                <RoomPlayer onQuiet={setQuiet}
+                  {...(manual ? {onCloseIdle: () => { setPlayerFor(null); }} : {})} />
+              </Shown>
             </ScreenBoundary>
           </PlayerColumn>
         </main>

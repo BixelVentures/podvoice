@@ -1,3 +1,8 @@
+## 2.1.162
+
+- Opskrifter læser flere ingredienslister og viser, om opskriften er gemt, eller hvad du kan gøre ved en fejl.
+- På batteri dæmper webkiosken inaktivt Hjem og Ro og respekterer manuelle lysændringer. Integration 0.1.146.
+
 ## 2.1.161
 
 - Webkiosken bevarer iPad-skærmlåsen ved planlagt vedligeholdelse.

@@ -122,6 +122,41 @@ describe('the wall flight recorder', () => {
     }
   });
 
+  it('keeps the one-second watchdog, samples idle resources on saves and stops sampling under another app', () => {
+    vi.useFakeTimers();
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const storage = memory();
+    const waits = vi.fn();
+    const census = vi.spyOn(document, 'querySelectorAll');
+    const scans = () => census.mock.calls.filter(([selector]) => selector === 'img[src]').length;
+    let rest = false;
+    const stop = installStallRecorder({win: window, storage, source, onFrameWait: waits,
+      crumb: () => ({screen: 'home', rest, bundle: 'b', wishes: 0})});
+    try {
+      vi.advanceTimersByTime(6000);
+      expect(waits).toHaveBeenCalledTimes(6);
+      expect(scans()).toBe(2);
+      rest = true;
+      vi.advanceTimersByTime(1000);
+      expect(scans()).toBe(3);
+      window.dispatchEvent(new Event('pointerdown'));
+      vi.advanceTimersByTime(1000);
+      expect(scans()).toBe(4);
+      state.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      const hidden = storage.getItem(ALIVE_KEY);
+      expect(JSON.parse(hidden ?? '{}')).toMatchObject({crumb: {visible: false, rest: true, taps: 1}});
+      vi.advanceTimersByTime(60_000);
+      expect(storage.getItem(ALIVE_KEY)).toBe(hidden);
+      expect(scans()).toBe(4);
+      state.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(scans()).toBe(4);
+      vi.advanceTimersByTime(1000);
+      expect(scans()).toBe(5);
+    } finally { stop(); }
+  });
+
   it('records the first visible frame after the app returns once, excluding sleep and cold load', () => {
     vi.useFakeTimers();
     const note = vi.spyOn(faults, 'recordFault');

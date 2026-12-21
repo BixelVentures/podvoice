@@ -324,6 +324,7 @@ def ws_panel_volume(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Optional("ipad_app"): bool,
         vol.Optional("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
         vol.Optional("web_dim_device_id"): vol.All(str, vol.Length(min=1, max=64)),
+        vol.Optional("web_idle_home"): bool,
         vol.Optional("rest"): bool,
         vol.Optional("visible_s"): vol.All(int, vol.Range(min=0, max=100_000_000)),
     }
@@ -354,6 +355,11 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
                 msg["uptime_s"],
                 visible,
                 **({"client_id": msg["web_client"]} if "web_client" in msg else {}),
+                **(
+                    {"idle_home": msg["web_idle_home"] and msg.get("screen") == "home"}
+                    if "web_idle_home" in msg
+                    else {}
+                ),
             )
         if web_requested or (
             "web_client" not in msg

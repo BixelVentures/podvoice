@@ -702,6 +702,111 @@ def _client(screen, *, device="dev-ipad", rest=True, client="wall-a", visible=60
     return screen.web_dim_activity("user-fam", device, rest, 90, visible, client_id=client)
 
 
+IPAD_BATTERY = "sensor.fam_ipad_battery_state"
+
+
+async def _battery_screen():
+    hass, clock, _store, screen = await _web_screen()
+    clock.set(12)
+    REG.entities[IPAD_BATTERY] = SimpleNamespace(
+        entity_id=IPAD_BATTERY,
+        device_id="dev-ipad",
+        config_entry_id="entry-app-ipad",
+        platform="mobile_app",
+        disabled_by=None,
+    )
+    hass.states.values[IPAD_BATTERY] = "Not Charging"
+    return hass, clock, screen
+
+
+def _idle(screen, *, rest=False, visible=60, client="wall-a"):
+    return screen.web_dim_activity(
+        "user-fam", "dev-ipad", rest, 90, visible, client_id=client, idle_home=not rest
+    )
+
+
+async def test_battery_idle_home_then_ro_then_night_keeps_original_until_touch():
+    hass, clock, screen = await _battery_screen()
+    screen.night_brightness = 1
+    assert not _idle(screen, visible=59)
+    assert not _idle(screen, client=None)
+    assert _idle(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50]
+    hass.states.reported_at = datetime.now(UTC)
+    assert _idle(screen, rest=True)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50, 30]
+    hass.states.reported_at = datetime.now(UTC)
+    clock.set(21)
+    hass.states.values[IPAD_BATTERY] = "Charging"
+    assert _idle(screen, rest=True)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50, 30, 0.01]
+    hass.states.reported_at = datetime.now(UTC)
+    assert _client(screen, rest=False, device=None)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50, 30, 0.01, 70]
+
+
+@pytest.mark.parametrize("release", ["Charging", "Full", "touch", "leave", "override"])
+async def test_battery_dim_releases_only_its_own_confirmed_change(release):
+    hass, _, screen = await _battery_screen()
+    assert _idle(screen, rest=True)
+    await screen.async_reconcile()
+    hass.states.reported_at = datetime.now(UTC)
+    assert _idle(screen, rest=True)
+    await screen.async_reconcile()
+    if release in ("Charging", "Full"):
+        hass.states.values[IPAD_BATTERY] = release
+        assert _idle(screen, rest=True)
+    else:
+        if release == "override":
+            hass.states.values[IPAD_LEVEL] = "63"
+        assert _client(screen, rest=False, device=None, visible=0 if release == "leave" else 60)
+    await screen.async_reconcile()
+    assert _levels(hass) == ([30] if release == "override" else [30, 70])
+
+
+async def test_new_client_cannot_restore_another_clients_day_hold_when_charging():
+    hass, clock, screen = await _battery_screen()
+    assert _idle(screen)
+    await screen.async_reconcile()
+    hass.states.reported_at = datetime.now(UTC)
+    clock.set(21)
+    hass.states.values[IPAD_BATTERY] = "Charging"
+    _idle(screen, client="other")
+    await screen.async_reconcile()
+    assert _levels(hass) == [50]
+    assert _idle(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50, 70]
+
+
+@pytest.mark.parametrize(
+    "problem", ["off", "different", "stale", "unknown", "charging", "darker", "disabled"]
+)
+async def test_battery_dim_requires_current_snapshot_before_send(problem):
+    hass, _, screen = await _battery_screen()
+    assert _idle(screen)
+    if problem == "off":
+        REG.entities[IPAD_BATTERY].disabled_by = "user"
+    elif problem == "different":
+        REG.entities[IPAD_BATTERY].device_id = "dev-anna"
+    elif problem == "stale":
+        hass.states.reported_at -= timedelta(days=2)
+    elif problem == "unknown":
+        del hass.states.values[IPAD_BATTERY]
+    elif problem == "charging":
+        hass.states.values[IPAD_BATTERY] = "Charging"
+    elif problem == "darker":
+        hass.states.values[IPAD_LEVEL] = "22"
+    else:
+        screen.auto_dim = False
+    await screen.async_reconcile()
+    assert _levels(hass) == []
+
+
 @pytest.mark.parametrize("reason", ["exit", "day", "opt_out", "suspend", "disabled"])
 async def test_web_returns_prior_once_only_after_fresh_confirmation(reason):
     hass, clock, _store, screen = await _web_screen()

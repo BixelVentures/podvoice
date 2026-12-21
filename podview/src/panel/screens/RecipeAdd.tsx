@@ -11,7 +11,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {mintSetupLink, recipesKeyAll} from '../../lib/ha/recipes';
 import type {RecipeShortcut, RecipeUpload, RecipeUploadsRead, SetupLink} from '../../lib/ha/recipes';
-import {Button, cx, LinkField, ListRow, SheetBody, SheetRow, Sheet} from '../../ui';
+import {Button, cx, Glyph, LinkField, ListRow, SheetBody, SheetRow, Sheet} from '../../ui';
 import {QrCode} from '../../ui/QrCode';
 import {
   ADD_IDLE_TEXT, CONTENT_REJECTIONS, FETCHING_TEXT, NOT_LINK_TEXT, OUTCOME_TEXT, RETRY_CLEARS, RETRY_PLAIN,
@@ -171,6 +171,8 @@ function AddView({onIphone, onHistory, onOpen, uploads}: {onIphone: () => void; 
   const ended = phase === 'result' && (outcome === 'saved' || outcome === 'duplicate');
   const clears = phase === 'result' && outcome !== null && RETRY_CLEARS.has(outcome);
   const retry = clears || (phase === 'result' && outcome !== null && RETRY_PLAIN.has(outcome));
+  const replace = state.notLink || (phase === 'result' && outcome !== null &&
+    (CONTENT_REJECTIONS.has(outcome) || outcome === 'invalid'));
   const status = statusOf(state);
   // A page that is no recipe: the text is selected, so a new link pasted over it replaces it.
   useEffect(() => {
@@ -190,17 +192,28 @@ function AddView({onIphone, onHistory, onOpen, uploads}: {onIphone: () => void; 
       ) : (
         <form noValidate className="flex items-center gap-pv-s2" aria-label="Tilføj opskrift fra et link" onSubmit={event => {
           event.preventDefault();
+          if (replace) {
+            setAddText('');
+            input.current?.focus({preventScroll: true});
+            return;
+          }
           void submitAdd(client, {retry: clears});
         }}>
           <LinkField label="Opskriftens link" placeholder="https://…" value={state.text} onChange={setAddText}
             isReadOnly={working} inputRef={input} />
           <Button variant="primaer" size={56} type="submit" busy={working}
-            isDisabled={!state.text.trim()}>{retry ? 'Prøv igen' : 'Tilføj'}</Button>
+            isDisabled={!state.text.trim()} aria-busy={working}>
+            {working ? 'Henter …' : replace ? 'Nyt link' : retry ? 'Prøv igen' : 'Tilføj'}
+          </Button>
         </form>
       )}
-      <p className={cx('m-0 min-h-11 text-[15px] leading-[22px]', status.error ? 'text-pv-notice-error-ink'
-        : 'text-pv-ink-2')} role="status" aria-live="polite" data-add-status="">{status.text}
-        {ended && !onOpen ? ' · Opskriften er endnu ikke synlig i kataloget.' : null}</p>
+      <p className={cx('m-0 flex min-h-11 items-start gap-pv-s2 text-[15px] leading-[22px]',
+        status.error ? 'font-semibold text-pv-notice-error-ink' : ended ? 'font-semibold text-pv-ink'
+          : 'text-pv-ink-2')} role="status" aria-live="polite" aria-atomic="true" data-add-status="">
+        {ended ? <Glyph name="check" size={20} /> : null}
+        <span className="min-w-0 wrap-anywhere">{status.text}
+          {ended && !onOpen ? ' · Tryk på Opdatér katalog for at se opskriften.' : null}</span>
+      </p>
       <div className="flex flex-col gap-pv-s2">
         <SheetRow icon="phone" name="Fra iPhone" detail={PATH_DETAIL[IPHONE_PATHS[0]]} onPress={onIphone}
           data-opens="iphone" />

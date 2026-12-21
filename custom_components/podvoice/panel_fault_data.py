@@ -28,7 +28,7 @@ DEVICE_EVENTS = {
 }
 ACTIONS = frozenset(DEVICE_EVENTS) | frozenset(
     (
-        "card_received card_rendered card_display "
+        "card_received card_rendered card_display recipe_add recipe_duplicate "
         "read wall radio_read speaker_rooms "
         "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
         "vehicle_status vehicle_history vehicle_prepare vehicle_climate_on vehicle_climate_off "
@@ -45,7 +45,8 @@ STAGES = frozenset(
 CAUSES = frozenset(
     (
         "type_error syntax_error range_error reference_error network abort timeout validation "
-        "permission ha_service ha_other exception object text number empty other unobserved offline service"
+        "permission ha_service ha_other exception object text number empty other unobserved offline service "
+        "not_recipe incomplete ambiguous unreadable unsafe_url blocked not_found paywall unavailable interrupted"
     ).split()
 )
 UNKNOWN_EFFECTS = frozenset(
@@ -64,7 +65,7 @@ CODES = UNKNOWN_EFFECTS | frozenset(
 MEASURED = frozenset(
     (
         "start move play skip volume mute seek queue_jump queue_add light task_write command radio talk "
-        "navigation ro_open ro_close scroll press voice_music_start"
+        "navigation ro_open ro_close scroll press voice_music_start recipe_add recipe_duplicate"
     ).split()
 )
 

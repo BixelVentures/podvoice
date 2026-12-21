@@ -78,8 +78,12 @@ async function recipeAddSteps(page, base, {sleep, assert}) {
   // 3. A page with no recipe: its own text and no »Prøv igen«.
   await open();
   await send('https://mormor.dk/ikke-opskrift');
-  await statusIs('Der blev ikke fundet en opskrift på siden.');
+  await statusIs('Jeg kunne ikke læse opskriften. Prøv et link til en side med ingredienser og trin.');
   assert.equal(await sheet.getByRole('button', {name: 'Prøv igen'}).count(), 0, 'no retry for a page without a recipe');
+
+  await sheet.getByRole('button', {name: 'Nyt link'}).tap();
+  assert.equal(await field.inputValue(), '');
+  assert.equal((await adds(page)).length, 3, 'changing the link never resubmits the old one');
 
   // 4. A page that is gone: »Prøv igen« once it answers clears the refusal (retry: true) and saves it.
   await page.evaluate(() => {
@@ -118,7 +122,7 @@ async function recipeAddSteps(page, base, {sleep, assert}) {
   });
   await send('https://mormor.dk/langsom');
   await statusIs('Henter opskriften fra siden …');
-  await statusIs('Det tager lidt længere. Opskriften hentes færdig, også hvis I lukker her.');
+  await statusIs('Vi henter stadig opskriften. I kan lukke vinduet imens.');
   await close();
   await recipes.getByText('Gemt: Langsom gryde').waitFor({timeout: 15000});
   await recipes.getByRole('button', {name: /^Langsom gryde, ny,/}).waitFor({timeout: 5000});

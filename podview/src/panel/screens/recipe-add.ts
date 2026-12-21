@@ -6,6 +6,7 @@
 // involved: the add-on's import is deterministic.
 import type {QueryClient} from '@tanstack/react-query';
 import {create} from 'zustand';
+import {recordFault} from '../../lib/diagnostics/faults';
 import {addRecipe, readUploadRows, recipeUploadsKey, recipesKeyAll} from '../../lib/ha/recipes';
 import type {Recipe, RecipeUpload} from '../../lib/ha/recipes';
 
@@ -16,30 +17,30 @@ export type AddOutcome =
   | 'unavailable' | 'timeout' | 'interrupted'
   | 'invalid' | 'offline' | 'unknown';
 
-export const ADD_IDLE_TEXT = 'Kopiér opskriftens link i Safari, og sæt det ind her.';
+export const ADD_IDLE_TEXT = 'Sæt linket ind her, og tryk på Tilføj.';
 export const NOT_LINK_TEXT = 'Det ligner ikke et link. Et link begynder med https://';
 export const SENDING_TEXT = 'Sender linket …';
 export const FETCHING_TEXT = 'Henter opskriften fra siden …';
-export const SLOW_TEXT = 'Det tager lidt længere. Opskriften hentes færdig, også hvis I lukker her.';
+export const SLOW_TEXT = 'Vi henter stadig opskriften. I kan lukke vinduet imens.';
 export const savedText = (title: string) => `Gemt: ${title}`;
 export const duplicateText = (title: string) => `Findes allerede: ${title}`;
 
 /** What the sheet says for an outcome that did not save (and the panel's reason text in Uploadhistorik). */
 export const OUTCOME_TEXT: Record<Exclude<AddOutcome, 'saved' | 'duplicate'>, string> = {
-  not_recipe: 'Der blev ikke fundet en opskrift på siden.',
-  incomplete: 'Opskriften mangler ingredienser eller trin og er ikke gemt.',
+  not_recipe: 'Jeg kunne ikke læse opskriften. Prøv et link til en side med ingredienser og trin.',
+  incomplete: 'Der mangler ingredienser eller trin. Prøv en anden opskrift.',
   ambiguous: 'Siden indeholder flere opskrifter. Brug linket til én opskrift.',
-  unreadable: 'Opskriften kunne ikke læses sikkert.',
-  unsafe_url: 'Linket kan ikke hentes sikkert.',
-  blocked: 'Siden afviste at blive hentet af PodView.',
+  unreadable: 'Jeg kunne ikke læse alle trin. Prøv et andet link.',
+  unsafe_url: 'Jeg kan ikke åbne det link. Prøv et andet.',
+  blocked: 'Siden lader mig ikke hente opskriften. Prøv igen senere.',
   not_found: 'Siden findes ikke. Tjek linket.',
-  paywall: 'Siden kræver login eller abonnement.',
+  paywall: 'Siden kræver login. Prøv en opskrift, alle kan se.',
   unavailable: 'Siden kunne ikke hentes lige nu.',
   timeout: 'Siden svarede ikke i tide.',
   interrupted: 'Hentningen blev afbrudt.',
   invalid: 'Linket kan ikke bruges. Kopiér det igen fra Safari.',
   offline: 'PodVoice svarer ikke lige nu. Prøv igen om lidt.',
-  unknown: 'Det er uvist, om linket blev modtaget. Prøv igen; en opskrift gemmes kun én gang.',
+  unknown: 'Jeg kan ikke se, om opskriften blev gemt. Tjek Uploadhistorik først.',
 };
 
 /** »Prøv igen« that clears the page's own refusal first (retry: true): one press, one new import. */
@@ -52,7 +53,7 @@ export const CONTENT_REJECTIONS: ReadonlySet<AddOutcome> = new Set(['not_recipe'
   'unreadable', 'unsafe_url']);
 
 /** The add's clock (tests shorten it). */
-export const addTiming = {slowMs: 8000, pollMs: 2000, pollForMs: 30_000};
+export const addTiming = {sendMs: 12_000, slowMs: 8000, pollMs: 2000, pollForMs: 30_000};
 
 export type AddPhase = 'idle' | 'sending' | 'fetching' | 'result';
 
@@ -178,6 +179,32 @@ interface Ending {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+// A dropped HA socket may never settle. A timeout ends the wait, never retries the write.
+async function bounded<T>(pending: Promise<T>, delay: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([pending, new Promise<null>(resolve => {
+      timer = setTimeout(() => { resolve(null); }, delay);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Measure exactly one terminal result per submitted link, independent of the visible screen or catalogue refresh.
+// Never include the receipt id, raw server reason, URL, title or text. An expired poll cannot prove a failed import.
+function recordAdd(outcome: AddOutcome, started: number, stage: 'command_reply' | 'command_confirm') {
+  const ms = performance.now() - started;
+  if (outcome === 'saved' || outcome === 'duplicate') {
+    recordFault(outcome === 'saved' ? 'recipe_add' : 'recipe_duplicate', 'ok', ms, 'recipes');
+    return;
+  }
+  const code = outcome === 'unknown' || outcome === 'timeout' || outcome === 'offline' ? outcome
+    : outcome === 'interrupted' || outcome === 'unavailable' ? 'unavailable' : 'rejected';
+  const cause = outcome === 'unknown' ? 'unobserved' : outcome === 'invalid' ? 'validation' : outcome;
+  recordFault('recipe_add', code, ms, 'recipes', {stage, cause});
+}
+
 async function finish(client: QueryClient, token: number, ending: Ending) {
   const {outcome, id} = ending;
   let title = ending.title;
@@ -185,13 +212,13 @@ async function finish(client: QueryClient, token: number, ending: Ending) {
   const done = outcome === 'saved' || outcome === 'duplicate';
   if (outcome === 'saved' && !url && id) {
     // A save answered at once names no link: the journal's row for it does.
-    const row = (await readUploadRows())?.find(item => item.id === id);
+    const row = (await bounded(readUploadRows(), 1200))?.find(item => item.id === id);
     url = row?.url;
     title ??= row?.title;
   }
   if (done) {
     // The catalogue is read again before the answer shows, so »Åbn opskrift« finds the recipe.
-    await client.invalidateQueries({queryKey: recipesKeyAll});
+    await bounded(client.invalidateQueries({queryKey: recipesKeyAll}), 1200);
     void client.invalidateQueries({queryKey: recipeUploadsKey});
   } else {
     void client.invalidateQueries({queryKey: recipeUploadsKey});
@@ -215,21 +242,24 @@ async function finish(client: QueryClient, token: number, ending: Ending) {
     notice: {id: `add-${String(token)}`, level: done ? 'ok' : 'fejl', title: text}});
 }
 
-async function follow(client: QueryClient, token: number, id: string) {
+async function follow(client: QueryClient, token: number, id: string, started: number) {
   const until = Date.now() + addTiming.pollForMs;
   while (Date.now() < until) {
     await sleep(addTiming.pollMs);
     if (useRecipeAdd.getState().token !== token) return;
-    const row = (await readUploadRows())?.find(item => item.id === id);
+    const rows = await bounded(readUploadRows(), Math.max(0, until - Date.now()));
+    const row = rows?.find(item => item.id === id);
     if (useRecipeAdd.getState().token !== token) return;
     const outcome = row ? outcomeOf(row.status, row.reason) : null;
     if (row && outcome) {
+      recordAdd(outcome, started, 'command_confirm');
       await finish(client, token, {outcome, id, title: row.title, url: outcome === 'duplicate' ? row.existing
         : row.url});
       return;
     }
   }
-  await finish(client, token, {outcome: 'interrupted', id});
+  recordAdd('unknown', started, 'command_confirm');
+  await finish(client, token, {outcome: 'unknown', id});
 }
 
 /** One press of »Tilføj« or »Prøv igen«: at most one call; nothing is sent without a link in the text. */
@@ -242,25 +272,30 @@ export async function submitAdd(client: QueryClient, {retry = false}: {retry?: b
     return;
   }
   const token = state.token + 1;
+  const started = performance.now();
   useRecipeAdd.setState({...START, text: state.text, phase: 'sending', token});
   const slow = setTimeout(() => {
     const now = useRecipeAdd.getState();
     if (now.token === token && busy(now.phase)) useRecipeAdd.setState({slow: true});
   }, addTiming.slowMs);
   try {
-    const answer = await addRecipe(text, retry);
+    const answer = await bounded(addRecipe(text, retry), addTiming.sendMs)
+      ?? {ok: false as const, error: 'unknown'};
     if (useRecipeAdd.getState().token !== token) return;
     if (!answer.ok) {
-      await finish(client, token, {outcome: ERRORS[answer.error] ?? 'unknown'});
+      const failure = Object.hasOwn(ERRORS, answer.error) ? ERRORS[answer.error] ?? 'unknown' : 'unknown';
+      recordAdd(failure, started, 'command_reply');
+      await finish(client, token, {outcome: failure});
       return;
     }
     const outcome = outcomeOf(answer.status, answer.reason);
     if (outcome) {
+      recordAdd(outcome, started, 'command_reply');
       await finish(client, token, {outcome, id: answer.id, title: answer.title, url: answer.existing});
       return;
     }
     useRecipeAdd.setState({phase: 'fetching'});
-    await follow(client, token, answer.id);
+    await follow(client, token, answer.id, started);
   } finally {
     clearTimeout(slow);
   }

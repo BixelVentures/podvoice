@@ -144,6 +144,8 @@ RECIPE_SHORTCUT_VERSION = 3
 
 # A rejection the page's own answer caused (it refused, was gone, or wanted a login): the panel's
 # »Prøv igen« may clear it once (clear_rejection). A page that is no recipe stays rejected.
+# Reassess an older parser's negative result only on a fresh user submission.
+_RECIPE_PARSER = 2
 RETRYABLE_REJECTIONS = frozenset({"blocked", "not_found", "paywall"})
 
 # Fields a share sheet or shortcut may send, in the order they are trusted for a link.
@@ -459,7 +461,14 @@ class RecipeSubmissions:
                 self._write(state)
                 return receipt
             item = state["submissions"].get(recipe_id)
-            if item is None or item.get("status") == "duplicate":
+            rejection = item.get("rejection") if item else None
+            outdated = (
+                isinstance(rejection, dict)
+                and rejection.get("reason") == "not_recipe"
+                and rejection.get("parser") is None
+                and item.get("status") == "rejected"
+            )
+            if item is None or item.get("status") == "duplicate" or outdated:
                 # A link whose earlier match was since deleted is a new upload.
                 state["submissions"][recipe_id] = {
                     "id": recipe_id,
@@ -616,7 +625,7 @@ class RecipeSubmissions:
                 updatedAt=_now_ms(),
             )
             if rejected:
-                item["rejection"] = {"reason": reason, "at": _now_ms()}
+                item["rejection"] = {"reason": reason, "at": _now_ms(), "parser": _RECIPE_PARSER}
             self._write(state)
             return _receipt(item)
 
@@ -631,25 +640,32 @@ class RecipeSubmissions:
             self._write(state)
 
     def upload_history(self) -> list[dict]:
+        """One incomplete receipt must not hide another upload's result from the panel."""
         with self._lock:
             state = self._read()
             items = []
-            for item in state["submissions"].values():
-                receipt = _receipt(item)
-                if item["id"] in state["recipes"]:
-                    receipt = _saved(item["id"])
-                elif (
-                    item.get("status") == "importing"
-                    and _now_ms() - item.get("updatedAt", 0) >= 30000
+            for key, item in state["submissions"].items():
+                if (
+                    not isinstance(item, dict)
+                    or item.get("id") != key
+                    or type(item.get("receivedAt")) is not int
+                    or type(item.get("updatedAt", 0)) is not int
                 ):
-                    receipt = {
-                        "id": item["id"],
-                        "status": "failed",
-                        "message": "Importen blev afbrudt. Del linket igen",
-                        "reason": INTERRUPTED,
-                    }
-                elif item.get("status") == "duplicate":
-                    existing = _source_of(state["recipes"].get(item.get("duplicateOf")))
+                    continue
+                try:
+                    if _recipe_id(_source_url(item.get("url"))) != key:
+                        continue
+                    receipt = _saved(key) if key in state["recipes"] else _receipt(item)
+                except (ValueError, KeyError, TypeError):
+                    # Invalid URL or malformed rejection. Leave the original journal untouched.
+                    continue
+                if not isinstance(receipt["status"], str):
+                    continue
+                if receipt["status"] == "duplicate":
+                    target = item.get("duplicateOf")
+                    if not isinstance(target, str):
+                        continue
+                    existing = _source_of(state["recipes"].get(target))
                     if isinstance(existing, str):
                         receipt = {**receipt, "existing": existing}
                 row = {**item, **receipt}

@@ -671,3 +671,59 @@ def test_restart_skips_incomplete_submissions_without_losing_other_imports(tmp_p
     saved = json.loads(path.read_text())["submissions"]
     assert saved[receipt["id"]]["status"] == "received"
     assert all(saved[key] == value for key, value in incomplete.items())
+
+
+def row_recipe():
+    return """
+    <h1>Grøntsager</h1><h4>Ingredienser</h4>
+    <p>Antal personer:</p><div id="opskrift" data-start-portioner="4">
+      <div class="ingrediens-linje"><div class="antal-enhed"><span>200</span> g</div><div>ærter</div></div>
+      <div class="opskrift-overskrift">Dressing</div>
+      <div class="ingrediens-linje"><div><span>1</span> dl</div><div>olie</div></div>
+    </div><h2>Fremgangsmåde</h2>
+    <div class="opskrift-metode">
+      <div class="trin"><div class="nummer">1</div><div class="beskrivelse"><p>Kog.</p></div></div>
+      <div class="trin"><div class="nummer">2</div><div class="beskrivelse"><p>Vend i olie.</p></div></div>
+    </div><footer><ul><li>Cookies</li></ul></footer><li>Nyhedsbrev</li>
+    """
+
+
+def test_scalable_recipe_groups_units_steps_and_no_cookie_or_signup_text():
+    recipe = extract_recipe(row_recipe(), URL)
+    assert recipe["groups"] == [
+        {"title": "Ingredienser", "lines": ["200 g ærter"]},
+        {"title": "Dressing", "lines": ["1 dl olie"]},
+    ]
+    assert recipe["steps"] == ["Kog.", "Vend i olie."]
+    assert recipe["portions"] == "4"
+
+
+@pytest.mark.asyncio
+async def test_old_not_recipe_needs_a_new_submission_before_reparsing(tmp_path):
+    store = RecipeSubmissions(tmp_path / "catalog.json")
+    key = store.submit(URL)["id"]
+    store.import_failed(key, "not_recipe", True)
+    data = json.loads(store.path.read_text())
+    data["submissions"][key]["rejection"].pop("parser", None)
+    store.path.write_text(json.dumps(data))
+    store = RecipeSubmissions(store.path)
+    assert store.upload_history()[0]["status"] == "rejected"
+    with patch(
+        "gatekeeper.recipe_import.fetch_html", new=AsyncMock(return_value=(row_recipe(), URL))
+    ) as fetch:
+        assert (await import_link(store, URL))["status"] == "saved"
+        assert (await import_link(store, URL))["status"] == "duplicate"
+        fetch.assert_awaited_once()
+
+
+def test_scale_widget_never_combines_recipes_or_skips_missing_steps():
+    with pytest.raises(ImportRejected, match="ambiguous"):
+        extract_recipe(row_recipe() * 2, URL)
+    with pytest.raises(ImportRejected, match="incomplete"):
+        extract_recipe(row_recipe().replace('class="beskrivelse"', 'class="missing"', 1), URL)
+
+
+@pytest.mark.parametrize("field,limit", [("recipeIngredient", 400), ("recipeInstructions", 4000)])
+def test_overlong_essential_recipe_data_never_returns_a_hidden_save(field, limit):
+    with pytest.raises(ImportRejected, match="unreadable"):
+        extract_recipe(html({**RECIPE, field: ["a" * (limit + 1)]}), URL)

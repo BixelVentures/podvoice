@@ -35,6 +35,39 @@ describe('Opskrifter model', () => {
     expect(recipe.image).toBeUndefined();
   });
 
+  it('keeps a saved recipe when optional facts exceed the panel limits, preserving all steps and ingredients', () => {
+    const row = {
+      title: 'Rugbrød', publisher: 'x'.repeat(121), description: 'x'.repeat(1201), portions: 'x'.repeat(81),
+      categories: ['x'.repeat(61), 'Brød'], phases: ['x'.repeat(401), 'Bagning'],
+      steps: ['Rør dejen.', 'Bag brødet.'], groups: [{title: 'Dej', lines: ['500 g mel']}],
+      source: {url: 'https://x.dk/rugbroed'},
+    };
+    const recipes = readRecipes([row]);
+    expect(recipes).toHaveLength(1);
+    const recipe = recipes[0];
+    if (!recipe) throw new Error('missing imported recipe');
+    expect(recipe.steps).toEqual(row.steps);
+    expect(recipe.groups).toEqual(row.groups);
+    expect(recipe.categories).toEqual(['Brød']);
+    expect(recipe.publisher).toBeUndefined();
+    expect(recipe.description).toBeUndefined();
+    expect(recipe.portions).toBeUndefined();
+    expect(phaseAt(recipe, 0)).toBeNull();
+    expect(phaseAt(recipe, 1)).toBe('Bagning');
+    expect(readRecipes([{...row, categories: Array<string>(13).fill('Brød')}])[0]?.categories).toHaveLength(12);
+  });
+
+  it('never shortens instructions or ingredients or lets a bad link through to rescue a recipe', () => {
+    const row = {title: 'Rugbrød', steps: ['Bag.'], source: {url: 'https://x.dk/rugbroed'}};
+    expect(readRecipes([
+      {...row, steps: ['x'.repeat(4001)]},
+      {...row, groups: [{title: 'Dej', lines: ['x'.repeat(401)]}]},
+      {...row, source: {url: 'javascript:bad()'}},
+      {...row, image: 'javascript:bad()'},
+      {...row, phases: [3]},
+    ])).toEqual([]);
+  });
+
   it('ranks categories by count, then name, and filters the catalogue alphabetically', () => {
     expect(rankCategories(recipes).map(item => item.name)).toEqual([
       'Brød og bagværk', 'Madpakker', 'Aftensmad', 'Morgenmad',

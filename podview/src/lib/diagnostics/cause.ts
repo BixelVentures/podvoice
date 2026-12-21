@@ -8,6 +8,8 @@ export const traceSchema = z.strictObject({
     'type_error', 'syntax_error', 'range_error', 'reference_error', 'network', 'abort', 'timeout',
     'validation', 'permission', 'ha_service', 'ha_other', 'exception', 'object', 'text', 'number',
     'empty', 'other', 'unobserved', 'offline', 'service',
+    'not_recipe', 'incomplete', 'ambiguous', 'unreadable', 'unsafe_url', 'blocked', 'not_found', 'paywall',
+    'unavailable', 'interrupted',
   ]),
 });
 export type FaultTrace = z.infer<typeof traceSchema>;
