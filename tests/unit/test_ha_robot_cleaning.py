@@ -416,7 +416,7 @@ def _water(home, *, supported=True, mode=207, distance=60, water="custom_water_f
     home.states["select.qrevo_water"] = state("select.qrevo_water", water, {"options": options})
     api = NS(
         device_features=NS(is_custom_water_box_distance_supported=supported),
-        status=NS(water_box_mode=mode, distance_off=distance),
+        status=NS(water_box_mode=mode, distance_off=distance, msg_seq=2004),
     )
 
     async def refresh():
@@ -427,9 +427,15 @@ def _water(home, *, supported=True, mode=207, distance=60, water="custom_water_f
         properties_api=api,
         async_refresh=refresh,
         last_update_success=True,
+        _last_update_success_time=now() - timedelta(seconds=5),
     )
     entry = NS(domain="roborock", state="loaded", runtime_data={"duid": coordinator})
     home.config_entries = NS(async_get_entry=lambda entry_id: entry if entry_id == "rr" else None)
+
+
+def _new_sample(owner):
+    owner._last_update_success_time = now()
+    owner.properties_api.status.msg_seq += 1
 
 
 def _water_row(home):
@@ -464,6 +470,7 @@ def test_extreme_water_is_custom_water_flow_then_distance_60(home):
             )
             status.water_box_mode = 207
             status.distance_off = data["params"]["distance_off"]
+            _new_sample(home.config_entries.async_get_entry("rr").runtime_data["duid"])
 
     home.services.async_call = report
     base = {
@@ -716,6 +723,7 @@ def test_extreme_after_mode_change_reads_late_update_without_replaying(home):
     async def refresh():
         reads.append(True)
         owner.properties_api.status.distance_off = 60
+        _new_sample(owner)
 
     owner.async_refresh = refresh
     home.services.async_call = reset_profile
@@ -734,3 +742,92 @@ def test_extreme_never_trusts_a_failed_refresh(home):
     _water(home)
     home.config_entries.async_get_entry("rr").runtime_data["duid"].last_update_success = False
     assert "extreme" not in _water_row(home)["options"]
+
+
+@pytest.mark.parametrize("advance", ["neither", "stamp", "sequence"])
+def test_extreme_matching_cache_without_new_robot_report_does_not_start(home, advance):
+    # A Roborock refresh may return the old data without marking last_update_success false.
+    _water(home)
+    owner = home.config_entries.async_get_entry("rr").runtime_data["duid"]
+    reads = []
+
+    async def refresh():
+        reads.append(True)
+        if advance == "stamp":
+            owner._last_update_success_time = now()
+        if advance == "sequence":
+            owner.properties_api.status.msg_seq += 1
+
+    owner.async_refresh = refresh
+    result = start(home, settings={"suction": "turbo", "mop_intensity": "extreme"})
+    assert result == {"outcome": "unknown", "reason": "setting_failed", "applied": ["suction"]}
+    assert reads == [True]
+    assert [service for _, service, _ in home.services.calls] == ["set_fan_speed"]
+    assert run(home.journal.records("vacuum.qrevo")) == []
+
+
+def test_extreme_already_set_starts_with_new_sample_and_no_water_writes(home):
+    _water(home)
+    owner = home.config_entries.async_get_entry("rr").runtime_data["duid"]
+    reads = []
+
+    async def refresh():
+        reads.append(True)
+        _new_sample(owner)
+
+    owner.async_refresh = refresh
+    result = start(home, settings={"mop_intensity": "extreme"})
+    assert result["outcome"] == "accepted" and result["applied"] == []
+    assert reads == [True]
+    assert [data["command"] for _, _, data in home.services.calls] == ["app_segment_clean"]
+
+
+def test_extreme_select_report_cannot_confirm_later_distance_write(home):
+    _water(home, water="high", mode=203, distance=85)
+    owner = home.config_entries.async_get_entry("rr").runtime_data["duid"]
+    send = home.services.async_call
+    reads = []
+
+    async def report(domain, service, data, **kwargs):
+        await send(domain, service, data, **kwargs)
+        if service == "select_option":
+            owner.properties_api.status.water_box_mode = 207
+            owner.properties_api.status.distance_off = 60
+            _new_sample(owner)
+
+    async def refresh():
+        reads.append(True)
+
+    owner.async_refresh = refresh
+    home.services.async_call = report
+    request = {
+        "entity_id": "vacuum.qrevo",
+        "key": "mop_intensity",
+        "setting_entity_id": "select.qrevo_water",
+        "value": "extreme",
+        "expected_current": "high",
+    }
+    assert run(cleaning.setting(home, request))["outcome"] == "unknown"
+    assert reads == [True]
+    assert [service for _, service, _ in home.services.calls] == ["select_option", "send_command"]
+
+
+def test_extreme_no_change_does_not_accept_a_stale_duplicate_sample(home):
+    _water(home)
+    owner = home.config_entries.async_get_entry("rr").runtime_data["duid"]
+    reads = []
+
+    async def refresh():
+        reads.append(True)
+        owner._last_update_success_time = now()
+
+    owner.async_refresh = refresh
+    request = {
+        "entity_id": "vacuum.qrevo",
+        "key": "mop_intensity",
+        "setting_entity_id": "select.qrevo_water",
+        "value": "extreme",
+        "expected_current": "extreme",
+    }
+    assert run(cleaning.setting(home, request))["outcome"] == "unknown"
+    assert reads == [True] and home.services.calls == []

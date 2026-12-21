@@ -36,7 +36,7 @@ from collections.abc import Mapping
 
 from . import robot_control
 from .ha_features import features as _features
-from .robot_snapshot import _integer
+from .robot_snapshot import _epoch, _integer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -637,6 +637,19 @@ def _setting_calls(row: dict, value: str, vacuum: str) -> list[tuple[str, str, d
     return [("select", "select_option", {"entity_id": row["entityId"], "option": value})]
 
 
+def _water_marker(owner) -> tuple[float, int] | None:
+    # Roborock may suppress a failed refresh, returning the same data with last_update_success
+    # still true. Its own timestamp and the robot's message sequence identify the actual sample.
+    try:
+        stamp = _epoch(owner._last_update_success_time)
+        seq = _integer(owner.properties_api.status.msg_seq)
+        if owner.last_update_success and seq is not None and 0 <= seq < 2**32:
+            return stamp, seq
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 async def _apply_setting(hass, robot, row, value, context) -> bool:
     """Roborock mode 207 alone is also how the robot reports a different water level."""
     vacuum = robot["entity"].entity_id
@@ -645,15 +658,40 @@ async def _apply_setting(hass, robot, row, value, context) -> bool:
     if extreme and owner is None:
         return False
     try:
-        for domain, service, data in _setting_calls(row, value, vacuum):
-            await _send(hass, domain, service, data, context)
+        calls = [] if row["current"] == value else _setting_calls(row, value, vacuum)
         if not extreme:
+            for domain, service, data in calls:
+                await _send(hass, domain, service, data, context)
             return True
-        # The HA integration refreshes after each write. Allow one read for a delayed device.
-        if _water_status(hass, robot) is not True:
+
+        # A refresh caused by selecting custom mode cannot confirm the subsequent distance
+        # command. For an unchanged Extreme level read once without writing the setting again.
+        if _water_marker(owner) is None:
+            return False
+        for domain, service, data in calls[:-1]:
+            await _send(hass, domain, service, data, context)
+        before = _water_marker(owner)
+        if before is None or owner is not _water_coordinator(hass, robot):
+            return False
+        started = time.time()
+        if calls:
+            await _send(hass, *calls[-1], context)
+
+        def fresh_extreme() -> bool:
+            after = _water_marker(owner)
+            return (
+                after is not None
+                and after[0] > max(started, before[0])
+                and after[1] != before[1]
+                and owner is _water_coordinator(hass, robot)
+                and _water_status(hass, robot) is True
+            )
+
+        confirmed = fresh_extreme()
+        if not confirmed and owner is _water_coordinator(hass, robot):
             async with asyncio.timeout(3):
                 await owner.async_refresh()
-        confirmed = owner is _water_coordinator(hass, robot) and _water_status(hass, robot) is True
+            confirmed = fresh_extreme()
     except Exception:
         if not extreme:
             return False
@@ -688,8 +726,6 @@ async def _setting(hass, request: dict, context=None) -> dict:
         return _reply("rejected", "not_ready")
     if row["current"] != request.get("expected_current"):
         return _reply("rejected", "changed_observation")
-    if row["current"] == request["value"]:
-        return _reply("accepted")
     if not await _apply_setting(hass, robot, row, request["value"], context):
         return _reply("unknown", "no_answer")
     return _reply("accepted")
@@ -768,11 +804,10 @@ async def _start(hass, journal: Journal, request: dict, context=None) -> dict:
             if not fresh or fresh["entityId"] != row["entityId"] or EXTREME not in fresh["options"]:
                 return _reply("rejected", "changed_observation", applied=applied)
             row = fresh
-        if row["current"] == chosen[key]:
-            continue
         if not await _apply_setting(hass, robot, row, chosen[key], context):
             return _reply("unknown", "setting_failed", applied=applied)
-        applied.append(key)
+        if row["current"] != chosen[key]:
+            applied.append(key)
     # The last boundary: still idle or docked, still the same rooms.
     vacuum = hass.states.get(entity_id)
     if vacuum is None or vacuum.state not in READY:
