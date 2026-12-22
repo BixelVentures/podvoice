@@ -129,6 +129,14 @@ export const SESSION_ANSWERS = [
     sources: example('Spotify')}},
 ];
 
+export interface SavedRow {
+  receiptId: string;
+  id?: unknown;
+  question?: unknown;
+  answer?: unknown;
+  [field: string]: unknown;
+}
+
 export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
   const seconds = Math.floor(now / 1000);
   const base = EXAMPLES.map((item, index) => ({
@@ -167,7 +175,11 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
       facts: [{id: 'fact', label: 'Temperatur', value: '12 °C', detail: 'Aktuel måling', sourceId: 'source'}],
       sources: [{id: 'source', kind: 'owner_receipt', receiptId: 'e'.repeat(32), label: 'Værktøjsresultat',
         scope: 'tool_result'}]}}] : [];
-  const items = state === 'empty' ? [] : [...saved, ...session, ...follow, ...base, ...forms];
+  // `rows`: whole saved answers a test or the browser journey brings (svar-boards.json, answers from before the board),
+  // the newest first and alone in the history.
+  const rows = addonAnswers.rows.map(({receiptId, family, title, content, provenance}, index) =>
+    structuredClone({receiptId, family, title, content, provenance, observedAt: seconds - 60 * index}));
+  const items = state === 'empty' ? [] : rows.length ? rows : [...saved, ...session, ...follow, ...base, ...forms];
   return {
     schema: 'podview.answer-history.v1' as const,
     roomId: 'kokken',
@@ -176,6 +188,7 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
     removalRevision: 0,
     receiptIds: items.map(item => item.receiptId),
     items,
+    ...(addonAnswers.newAnswers ? {newAnswers: true} : {}),
   };
 }
 
@@ -184,7 +197,8 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
 // `liveTurn`: the add-on's live turn; the next one is a new answer (a new receipt and revision: the wall opens Svar for
 // an answer it has not seen, never again for the same one).
 export const addonAnswers = {state: 'ready' as AddonState, live: false, followUp: false, forms: false,
-  pending: false, session: false, saved: false, liveTurn: 1};
+  pending: false, session: false, saved: false, liveTurn: 1, rows: [] as SavedRow[],
+  newAnswers: false};
 
 export function liveAnswerPush(now = Date.now()) {
   const state = addonAnswers.state;

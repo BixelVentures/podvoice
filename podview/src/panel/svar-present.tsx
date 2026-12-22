@@ -8,6 +8,9 @@
 //   the Svar key or anywhere else), while no conversation is running (the add-on's voice phase at rest, no visual
 //   answer being built): to Ro if an answer showed it over Ro (at night the night screen), else to the screen under
 //   it. A touch only restarts the 20 s; one rule, no special case (owner 2 Dec: »Ja, altid 20 s«).
+// - With »Nye svar« on, an open picture (SvarDetail.tsx) is read from the stove: it waits BOARD_RETURN_MS (2 min), and
+//   one that is in use or has a timer running stays until it no longer is (svar-stay.ts; owner 22 Dec). Chad and Back
+//   close it as before, and »Tidligere svar« still goes back after 20 s.
 import {useEffect, useRef, useState} from 'react';
 import {create} from 'zustand';
 import {recordFault} from '../lib/diagnostics/faults';
@@ -19,9 +22,11 @@ import {currentScreen, useNav} from './nav';
 import {enterRest, useRest} from './Rest';
 import {useAnswerRoom, VOICE_PHASE_ENTITY} from './screens/Answers';
 import {voicePhase} from './screens/svar-model';
+import {useAnswerStays} from './svar-stay';
 import {talking as talkingNow, useWallTalk} from './wall-talk';
 
 export const AUTO_RETURN_MS = 20_000;
+export const BOARD_RETURN_MS = 120_000;
 export const PRESENT_QUIET_MS = 1_000;
 // A held-back answer opens when the wall is free, while it is this fresh (owner 2 Dec: no unread dot).
 export const PRESENT_FRESH_MS = 120_000;
@@ -225,9 +230,11 @@ export function SvarPresenter() {
       useSvarPresented.setState({shown: {answer: null, over: 'back', at: null, since: Date.now()}});
     }
   }, [shown, onSvar, resting]);
-  // Back by itself 20 s after the last touch with no conversation running; each answer and touch starts them again.
+  const board = useNav(state => !!state.stack.at(-1)?.answer?.board);
+  const stays = useAnswerStays();
+  // Back by itself 20 s (a picture: 2 min) after the last touch with no conversation running; each answer and touch starts them again.
   useEffect(() => {
-    if (!shown || !onSvar || resting || talking) return;
+    if (!shown || !onSvar || resting || talking || stays) return;
     const handle = window.setTimeout(() => {
       // An alarm or a dialog is up, or the page is hidden: the 20 s start again (Svar always goes back).
       if (modalOpen() || document.visibilityState === 'hidden') {
@@ -241,11 +248,11 @@ export function SvarPresenter() {
         useNav.getState().openAnswer(null);
         useNav.getState().back();
       }
-    }, AUTO_RETURN_MS);
+    }, board ? BOARD_RETURN_MS : AUTO_RETURN_MS);
     return () => {
       window.clearTimeout(handle);
     };
-  }, [shown, onSvar, resting, talking]);
+  }, [shown, onSvar, resting, talking, stays, board]);
   return null;
 }
 

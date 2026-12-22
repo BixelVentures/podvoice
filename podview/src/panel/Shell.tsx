@@ -5,6 +5,8 @@ import {motion, useReducedMotion, useTransform} from 'motion/react';
 import {Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
 import {AnswerCompanion} from './answer-companion';
+import {AnswerVoice} from './answer-voice';
+import {toldChad, useSvarUse} from './screens/svar-use';
 import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
@@ -206,7 +208,8 @@ function useConversation() {
     const page = nav.stack.at(-1)?.answer;
     if (page?.expanded) nav.expandAnswer(null);
     if (!talking(useWallTalk.getState())) {
-      holdToTalk(room, undefined, page?.context);
+      const use = page && toldChad(useSvarUse.getState().uses[page.id]);
+      holdToTalk(room, undefined, page?.context && {...page.context, ...(use ? {use} : {})});
       return;
     }
     // Stop speech, not reading. Svar keeps the displayed answer until Back or its normal idle return.
@@ -270,7 +273,7 @@ function PlayerColumn({shown, chad, error, children}: {
   return (
     <motion.aside
       className="absolute top-4 right-0 bottom-6 z-[2] flex w-[372px] min-w-0 flex-col"
-      aria-label={chad.inPanel ? 'Chad' : 'Rummets musik'}
+      aria-label={chad.inPanel && shown ? 'Chad' : 'Rummets musik'}
       aria-hidden={shown ? undefined : true}
       initial={false}
       animate={shown ? {opacity: 1, x: 0, visibility: 'visible'} :
@@ -282,7 +285,7 @@ function PlayerColumn({shown, chad, error, children}: {
         style={{display: chad.inPanel || !shown ? 'none' : undefined}}>
         {children}
       </div>
-      {chad.inPanel ? (
+      {chad.inPanel && shown ? (
         <motion.div className="flex min-h-0 flex-1 flex-col bg-pv-bg"
           initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
@@ -429,10 +432,12 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
   const board = voice.board && (screen === 'recipes' || screen === 'tasks');
-  const requested = (voice.active && !board) || voice.phase === 'error';
+  // A picture has Chad in it (screens/SvarDetail.tsx): the voice needs no column beside it.
+  const inAnswer = screen === 'answers' && !!detail?.board;
+  const requested = !inAnswer && ((voice.active && !board) || voice.phase === 'error');
   // Keep the detail canvas mounted while its question list slides away. A new automatic
   // answer belongs beside Chad even when it arrives just after speech has finished.
-  const companion = !!detail && !detail.expanded && (detail.presented || requested);
+  const companion = !!detail && !inAnswer && !detail.expanded && (detail.presented || requested);
   const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
   const column = narrow(screen) || (screen === 'answers' && companion);
   // Only an explicit tap can replace a quiet panel with the room picker and resume offers.
@@ -443,7 +448,10 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const musicScreen = screen === 'find' || screen === 'radio';
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
     ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(screen); }} : {}),
-    inPanel: column && (requested || screen === 'answers' || (quiet && !manual))};
+    inPanel: inAnswer || (column && (requested || screen === 'answers' || (quiet && !manual)))};
+  const hint = voice.error ? voiceHelp[voice.error] : undefined;
+  const answerVoice = {phase: voice.phase, microphone: chad.microphone, onPress: voice.toggle, error: voice.error,
+    ...(hint ? {hint} : {}), ...(voice.error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
@@ -501,7 +509,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
               if (!FULL_WIDTH.includes(id)) {
                 return <div className={cx('flex flex-[1_0_auto] flex-col', width)}>
                   {id === 'answers'
-                    ? <AnswerCompanion.Provider value={companion}>{content}</AnswerCompanion.Provider>
+                    ? <AnswerCompanion.Provider value={companion}><AnswerVoice.Provider value={answerVoice}>{content}
+                    </AnswerVoice.Provider></AnswerCompanion.Provider>
                     : content}
                 </div>;
               }

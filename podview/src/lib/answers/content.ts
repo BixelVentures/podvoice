@@ -77,7 +77,7 @@ export interface AdmitOptions {
   allowConversation?: boolean;
 }
 
-function validateSources(raw: unknown, {ownerReceiptIds = [], allowConversation = false}: AdmitOptions): Source[] {
+export function validateSources(raw: unknown, {ownerReceiptIds = [], allowConversation = false}: AdmitOptions): Source[] {
   const sources = rows(raw, 4, s => {
     if (!string(s.label, 120)) return false;
     if (s.kind === 'owner_receipt') {

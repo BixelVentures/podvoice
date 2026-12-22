@@ -805,6 +805,7 @@ class Talk {
   #broken: string | null = null;
   #ended = false;
   #woke = false;
+  #answerUse = false;
   #wakeAccepted = false;
   #wakeId = '';
   #timer: unknown = null;
@@ -859,6 +860,10 @@ class Talk {
   }
 
   /** The user's gate only restricts the engine's. A toggle never opens a pending, held or disconnected peer. */
+  tellAnswerUse(answer: AnswerContext) {
+    if (this.#answerUse && this.#wakeAccepted && !this.#ended) this.#send({type: 'answer_use', answer});
+  }
+
   toggleMicMute() {
     if (this.#ended || (this.#woke && !this.#stream)) return;
     this.#muted = !this.#muted;
@@ -1046,7 +1051,8 @@ class Talk {
       track_rate: settings.sampleRate ?? null, echo_cancellation: settings.echoCancellation ?? null,
       noise_suppression: settings.noiseSuppression ?? null, auto_gain_control: settings.autoGainControl ?? null});
     this.#send({type: 'wake', ...(this.#navigation ? {navigation: true} : {}),
-      ...(this.answerContext ? {answer_context: this.answerContext} : {}),
+      ...(this.answerContext ? {answer_context: this.#answerUse ? this.answerContext
+        : {...this.answerContext, use: undefined}} : {}),
       command_id: this.#wakeId});
     // A Live conversation opens a WebRTC peer and the provider before it listens.
     if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
@@ -1085,6 +1091,8 @@ class Talk {
           this.#fail(FAILURE.context);
           return;
         }
+        // An older add-on refuses an answer it does not know every part of.
+        this.#answerUse = message.answer_use === true;
         this.#hello = true;
         if (typeof message.rate === 'number' && message.rate >= 8000 && message.rate <= 48000) {
           this.#outRate = message.rate;
@@ -1945,10 +1953,17 @@ function unlockedSpeaker(source: TalkDeps): SpeakerLike | null {
   return speaker;
 }
 
+export interface AnswerContext {receiptId: string; sessionId: string; turnId?: string; use?: AnswerUse}
+/** What the family has done with the answer (screens/svar-use.ts): figures and places in it, never words. */
+export interface AnswerUse {portions?: number; step?: number; ticks?: number[]; picked?: number; timers?: number[]}
+
+/** Something was changed on the open answer while a talk runs: Chad is told in it. Nothing starts or stops. */
+export function tellAnswerUse(answer: AnswerContext) {
+  current?.tellAnswerUse(answer);
+}
+
 /** The long press on Svar: a running talk stops (as the puck's button); otherwise one starts for `room`. Call it
  *  inside the press's own handler, so iOS counts it as the gesture that starts audio. */
-export interface AnswerContext {receiptId: string; sessionId: string; turnId?: string}
-
 export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps = browserDeps()),
   answerContext?: AnswerContext) {
   const running = current;

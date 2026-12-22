@@ -8,6 +8,7 @@
 // old one at once (last tap wins). Only transient AI failures get one delayed read while visible.
 import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
+import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
@@ -187,26 +188,33 @@ async function search(data: Record<string, string>) {
   return value.items;
 }
 
+const searchOptions = (query: string) => ({
+  ...options,
+  queryKey: findKey('search', 'all', query.toLocaleLowerCase('da')),
+  queryFn: async (): Promise<MixedResults> => {
+    const data = {query, kind: 'all'};
+    const value = await read('music_search', data, mixedSchema);
+    noteWaiting(`search:${JSON.stringify(data)}`, value);
+    if (!value.ok) throw new FindFailure(value.error);
+    const {top, tracks, playlists, albums, artists, shows} = value;
+    // The top result stands once: not again in its own row.
+    const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
+    return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists),
+      shows: rest(shows)};
+  },
+});
+
 export function useSearch(query: string | null) {
   return useQuery({
-    ...options,
-    queryKey: findKey('search', 'all', (query ?? '').toLocaleLowerCase('da')),
+    ...searchOptions(query ?? ''),
     enabled: !!query,
     // The rows shown stay while a new search runs: no empty intermediate state.
     placeholderData: keepPreviousData,
-    queryFn: async (): Promise<MixedResults> => {
-      const data = {query: query ?? '', kind: 'all'};
-      const value = await read('music_search', data, mixedSchema);
-      noteWaiting(`search:${JSON.stringify(data)}`, value);
-      if (!value.ok) throw new FindFailure(value.error);
-      const {top, tracks, playlists, albums, artists, shows} = value;
-      // The top result stands once: not again in its own row.
-      const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
-      return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists),
-        shows: rest(shows)};
-    },
   });
 }
+
+/** One search for one press (an answer's »Spil …«); Find musik shows the same answer if it is opened after it. */
+export const searchMusic = (client: QueryClient, query: string) => client.query(searchOptions(query));
 
 // A theme's playlists are read once per session (the old page's rule): kept until the page is reloaded.
 export function useTheme(theme: string | null) {

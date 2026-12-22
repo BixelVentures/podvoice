@@ -1,6 +1,6 @@
 // The room's answer stream feeds both the history and the card next to Chad.
 // Only a fresh live presentation or a deliberate selection may switch the current answer.
-import {useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useReducedMotion} from 'motion/react';
 import {useAnswers} from '../../lib/ha/answers';
 import {panelEndpoints} from '../../lib/ha/timers';
@@ -16,11 +16,14 @@ import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useAnswerCompanion} from '../answer-companion';
-import {talking, useWallTalk} from '../wall-talk';
+import {talking, tellAnswerUse, useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
 import {svarClock, svarKind, svarPill, svarThreadTitle, svarThreads, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
+import {keepUses, toldChad, useSvarUse} from './svar-use';
+import {SvarDetail} from './SvarDetail';
+import {SvarShelf} from './SvarShelf';
 
 export const VOICE_PHASE_ENTITY = 'sensor.podvoice_voice_phase';
 
@@ -98,7 +101,7 @@ function useKnownAnswers() {
   if (fresh && (fresh !== known?.items || room !== known.room)) setKnown({room, items: fresh});
   const live = new Set((data?.ok ? (data.live ?? []) : []).map(item => item.id));
   return {link, room, data, answers: fresh ?? (known?.room === room ? known.items : []), live,
-    building: data?.ok === true && !!data.building,
+    building: data?.ok === true && !!data.building, newAnswers: data?.ok === true && !!data.newAnswers,
     buildingSession: data?.ok ? data.buildingSession ?? null : null};
 }
 
@@ -167,6 +170,28 @@ function Session({thread, threads, selected, connected, failed, note, onOpen, ch
   );
 }
 
+// Chad is told what the family does with an answer while he listens, once the hand has rested on it. The talk that
+// starts from the answer already brings it (Shell's press), and nobody is told when no talk is running.
+const TELL_AFTER_MS = 700;
+function useTellChad(answer: Answer | undefined, speaking: boolean) {
+  const use = useSvarUse(state => (answer ? state.uses[answerKey(answer)] : undefined));
+  const told = useRef(use?.at);
+  useEffect(() => {
+    if (!speaking) {
+      told.current = use?.at;
+      return;
+    }
+    const context = answer && contextOf(answer);
+    const done = toldChad(use);
+    if (!context || !done || use?.at === told.current) return;
+    const handle = window.setTimeout(() => {
+      told.current = use?.at;
+      tellAnswerUse({...context, use: done});
+    }, TELL_AFTER_MS);
+    return () => { window.clearTimeout(handle); };
+  }, [answer, speaking, use]);
+}
+
 function contextOf(answer: Answer) {
   const {receiptId, sessionId, turnId} = answer;
   return answer.historical && receiptId && sessionId
@@ -174,7 +199,7 @@ function contextOf(answer: Answer) {
 }
 
 export function AnswersScreen() {
-  const {link, data, answers, live, building, room} = useKnownAnswers();
+  const {link, data, answers, live, building, room, newAnswers} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const push = useNav(state => state.push);
   const route = useNav(state => state.stack.findLast(entry => entry.screen === 'answers'));
@@ -188,6 +213,9 @@ export function AnswersScreen() {
   const selected = answers.find(a => answerKey(a) === page?.id);
   const thread = threadOf(threads, selected?.id);
   const speaking = useWallTalk(talking);
+  const asBoard = (answer: Answer) => newAnswers || answer.kind === 'board';
+  const board = !!selected && asBoard(selected);
+  useTellChad(selected, speaking);
   const newest = threads[0]?.followUps[0] ?? threads[0]?.main;
   const expanded = !!selected && page?.expanded === answerKey(selected);
   const art = selected && answerArtKind(selected);
@@ -203,6 +231,16 @@ export function AnswersScreen() {
   } else if (route && answers.length && (!seen || (selected && !seen.has(answerKey(selected))))) {
     setSeen(new Set(known));
   }
+  const receipts = known.join();
+  useEffect(() => {
+    if (data?.ok) keepUses(receipts.split(','));
+  }, [data, receipts]);
+  // The answer that stood here when the screen opened is simply there; the next one arrives.
+  const [arrived, setArrived] = useState<{first: string | null; later: boolean}>({first: null, later: false});
+  const openId = page?.id ?? null;
+  if (openId !== arrived.first && !(arrived.later && openId)) {
+    setArrived(openId ? {first: arrived.first ?? openId, later: !!arrived.first} : {first: null, later: false});
+  }
   useLayoutEffect(() => {
     if (!active || !page) return;
     if (!selected) {
@@ -210,16 +248,17 @@ export function AnswersScreen() {
       return;
     }
     const context = contextOf(selected);
-    if (context && !page.context) {
-      open(page.id, page.presented, context);
+    if ((context && !page.context) || !!page.board !== board) {
+      open(page.id, page.presented, context, board);
       if (page.expanded) useNav.getState().expandAnswer(page.expanded);
     }
-  }, [active, page, selected, open, data]);
+  }, [active, page, selected, open, data, board]);
   const choose = (answer: Answer, presented = false) => {
     if (!selected) setOffset(scroll.current);
     setSeen(new Set(known));
-    open(answerKey(answer), presented, contextOf(answer));
+    open(answerKey(answer), presented, contextOf(answer), asBoard(answer));
   };
+  const back = [...(thread?.followUps ?? [])].reverse();
   const state = answersState({
     connected: link.connected, loading: !data, failure: null,
     error: data && !data.ok ? data.error : null, retained: answers.length > 0,
@@ -233,7 +272,12 @@ export function AnswersScreen() {
         <h1 id="answers-title">Svar</h1>
         {answers.length ? <p>{`${String(answers.length)} svar`}</p> : null}
       </header>
-      {selected && thread ? (
+      {selected && thread && board ? (
+        <SvarDetail answer={selected} thread={[thread.main, ...back]} connected={link.connected} enter={arrived.later}
+          onTurn={answer => { choose(answer, page?.presented); }}
+          failed={phase === 'error' && selected === newest}
+          note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null} />
+      ) : selected && thread ? (
         <Session threads={threads} thread={thread} selected={selected} connected={link.connected}
           checklist={checklist} expanded={expanded} speaking={speaking}
           onTurn={answer => { choose(answer, page?.presented); }}
@@ -243,12 +287,17 @@ export function AnswersScreen() {
       ) : threads.length ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
-          <AnswerHistory threads={threads} scrollTop={offset}
-            onScrollTop={value => { scroll.current = value; }} building={building}
-            onOpen={id => {
-              const found = threadOf(threads, id);
-              if (found) choose(found.main);
-            }} />
+          {newAnswers ? (
+            <SvarShelf threads={threads} scrollTop={offset} onScrollTop={value => { scroll.current = value; }}
+              building={building} onOpen={choose} />
+          ) : (
+            <AnswerHistory threads={threads} scrollTop={offset}
+              onScrollTop={value => { scroll.current = value; }} building={building}
+              onOpen={id => {
+                const found = threadOf(threads, id);
+                if (found) choose(found.main);
+              }} />
+          )}
         </div>
       ) : (
         <SvarCard className="h-[458px] w-full bg-pv-surface" icon="answer" kind="Tidligere svar" time=""

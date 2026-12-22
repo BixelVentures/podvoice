@@ -1,0 +1,143 @@
+// »Nye svar«: the owner's switch, the picture that is one answer, its keys, and how long it stays. The other test files
+// for Svar run with the switch off and are the proof that nothing has changed there.
+import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {Providers} from '../../app/Providers';
+import {commands} from '../../lib/ha/commands';
+import {addonAnswers} from '../../lib/ha/fixtures/addon';
+import type {SavedRow} from '../../lib/ha/fixtures/addon';
+import boards from '../../lib/ha/fixtures/svar-boards.json';
+import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
+import type {FakeHass} from '../../lib/ha/ha-fixture';
+import {transport} from '../../lib/ha/transport';
+import {queryClient} from '../../lib/query/client';
+import {resetNav, useNav} from '../nav';
+import {Shell} from '../Shell';
+import {amountText} from './svar-scene';
+import {bestMusic, sameRoom} from './SvarActions';
+import {resetSvarUse, stayUntil, TIMER_STAY_MS, touchAnswer, USE_STAY_MS, toldChad, useSvarUse} from './svar-use';
+
+let fake: FakeHass;
+const rows = boards as unknown as SavedRow[];
+const row = (id: string) => rows.filter(item => (item as unknown as {id: string}).id === id);
+
+function mount() {
+  let own: FakeHass | null = null;
+  own = createFakeHass({confirmMs: 20, onChange: hass => {
+    if (!own || fake !== own) return;
+    act(() => { transport.setHass(hass); });
+  }});
+  fake = own;
+  transport.setPanel(FAKE_PANEL);
+  transport.setHass(fake.hass);
+  transport.resync();
+  render(<Providers><Shell /></Providers>);
+  act(() => { useNav.getState().push('answers'); });
+}
+const svar = () => within(screen.getByRole('region', {name: 'Svar', hidden: true}));
+const openFirst = async () => {
+  await waitFor(() => { expect(document.querySelector('[data-answer-row]')).toBeTruthy(); });
+  await userEvent.click(document.querySelector<HTMLElement>('[data-answer-row]') ?? document.body);
+};
+const starts = () => fake.calls.filter(call => call.service === 'timer_start' || JSON.stringify(call).includes('start'));
+
+describe('the new answers on the wall', () => {
+  beforeEach(() => {
+    resetNav();
+    resetSvarUse();
+    queryClient.clear();
+    commands.store.setState({wishes: {}});
+    addonAnswers.newAnswers = true;
+  });
+  afterEach(() => {
+    cleanup();
+    Object.assign(addonAnswers, {newAnswers: false, rows: []});
+  });
+
+  it('fills the width with one picture, with Chad in it and no column beside it', async () => {
+    addonAnswers.rows = row('maanen');
+    mount();
+    await openFirst();
+    const card = await svar().findByRole('article');
+    expect(card.dataset.answerFamily).toBe('board');
+    expect(card.textContent).toContain('384.400');
+    expect(within(card).getByRole('button', {name: 'Tryk for at tale med Chad'})).toBeTruthy();
+    expect(screen.queryByRole('complementary', {name: 'Chad'})).toBeNull();
+    expect(screen.queryByRole('button', {name: /Fuld skærm/})).toBeNull();
+  }, 20_000);
+
+  it('starts nothing by itself; a press starts the timer once and the key then shows it running', async () => {
+    addonAnswers.rows = row('blodkogt-aeg');
+    mount();
+    await openFirst();
+    const key = await svar().findByRole('button', {name: /^Start 6 min/});
+    expect(starts()).toHaveLength(0);
+    await userEvent.click(key);
+    await waitFor(() => { expect(svar().queryByRole('button', {name: /^Start 6 min/})).toBeNull(); });
+    const [use] = Object.values(useSvarUse.getState().uses);
+    expect(use?.timers?.map(timer => timer.seconds)).toEqual([360]);
+  }, 20_000);
+
+  it('is taken up again as it was left, first on the shelf', async () => {
+    addonAnswers.rows = [...row('risengrod'), ...row('maanen')];
+    mount();
+    act(() => { touchAnswer(row('risengrod')[0]?.receiptId ?? '', {step: 1}); });
+    expect(await svar().findByRole('heading', {name: 'Det er I i gang med'})).toBeTruthy();
+    const resume = await svar().findByRole('button', {name: /^Fortsæt .*Trin 2 af/});
+    await userEvent.click(resume);
+    expect(await svar().findByRole('button', {name: 'Forrige trin'})).toBeTruthy();
+  }, 20_000);
+
+  // The add-on keeps 20 conversations; the 24 pictures are brought in two rounds.
+  it.each([[0, 12], [12, 24]])('draws every one of the test answers (%i–%i)', async (from, to) => {
+    const part = rows.slice(from, to);
+    addonAnswers.rows = part;
+    mount();
+    await waitFor(() => { expect(document.querySelectorAll('[data-answer-row]')).toHaveLength(part.length); });
+    for (const item of part) {
+      act(() => { useNav.getState().openAnswer(item.receiptId, false, undefined, true); });
+      await waitFor(() => {
+        const card = document.querySelector<HTMLElement>('[data-answer-card]:not([inert] *)');
+        expect(card?.dataset.answerState).toBe('ready');
+        expect(card?.textContent).toContain(item.title);
+      });
+    }
+  }, 60_000);
+});
+
+describe('what the family does with an answer', () => {
+  it('tells Chad figures and places only, and no timer that has rung', () => {
+    const use = {at: 0, portions: 6, timers: [{name: 'Æg', seconds: 360, at: 0}]};
+    expect(toldChad(use, 1000)).toEqual({portions: 6, timers: [360]});
+    expect(toldChad(use, 361_000)).toEqual({portions: 6});
+    expect(toldChad({at: 0}, 0)).toBeUndefined();
+  });
+
+  it('keeps the answer while it is in use and while its timer runs, with an upper limit', () => {
+    expect(stayUntil({at: 5})).toBe(0);
+    expect(stayUntil({at: 5, step: 2})).toBe(5 + USE_STAY_MS);
+    expect(stayUntil({at: 0, timers: [{name: 'Grød', seconds: 2700, at: 0}]})).toBe(2_700_000);
+    expect(stayUntil({at: 0, timers: [{name: 'Steg', seconds: 30_000, at: 0}]})).toBe(TIMER_STAY_MS);
+  });
+
+  it('writes an amount for the hand', () => {
+    expect([[.5, 'tsk'], [1.5, 'dl'], [4.5, null], [375, 'g'], [7.5, 'dl'], [2.24, 'dl'], [22.2, 'stk'], [3, null]]
+      .map(([amount, unit]) => amountText(amount as number, unit as string | null)))
+      .toEqual(['½', '1½', '4½', '375', '7½', '2¼', '22', '3']);
+  });
+
+  it('knows the room as it is said, and never another one', () => {
+    expect(sameRoom('stuen', 'Stue')).toBe(true);
+    expect(sameRoom('Køkkenet', 'Køkken')).toBe(true);
+    expect(sameRoom('Stue', 'Stue 2')).toBe(false);
+    expect(sameRoom('', 'Stue')).toBe(false);
+  });
+
+  it('starts the list for a mood, and the thing itself when it was named', () => {
+    const item = (name: string) => ({name, uri: name}) as never;
+    const found = {top: item('Last Christmas'), playlists: [item('Julehits')], tracks: []} as never;
+    expect(bestMusic('julemusik', found)?.name).toBe('Julehits');
+    expect(bestMusic('Last Christmas', found)?.name).toBe('Last Christmas');
+  });
+});

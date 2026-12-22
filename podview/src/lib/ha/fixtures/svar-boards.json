@@ -1,0 +1,1123 @@
+[
+ {
+  "id": "creme-fraiche",
+  "question": "Hvad kan jeg bruge i stedet for creme fraiche i en varm sovs?",
+  "answer": "Tag græsk yoghurt, samme mængde, men rør den i til sidst, så den ikke skiller. Piskefløde tåler at koge, og flødeost gør sovsen tykkere.",
+  "receiptId": "00000000000000000000000000000001",
+  "family": "board",
+  "title": "I stedet for creme fraiche",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Græsk yoghurt er det nemmeste bytte",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000001",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000001",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "list",
+    "check": false,
+    "items": [
+     {
+      "label": "Græsk yoghurt",
+      "detail": "Samme mængde. Rør den i til sidst."
+     },
+     {
+      "label": "Piskefløde",
+      "detail": "Tåler at koge."
+     },
+     {
+      "label": "Flødeost",
+      "detail": "Gør sovsen tykkere."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "pandekager",
+  "question": "Hvor meget skal jeg bruge til pandekager til fire?",
+  "answer": "Til fire personer skal du bruge 250 gram mel, fem deciliter mælk, tre æg og en halv teskefuld salt. Lad dejen hvile i 30 minutter.",
+  "receiptId": "00000000000000000000000000000002",
+  "family": "board",
+  "title": "Pandekager",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Lad dejen hvile, før du bager",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000002",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000002",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "quantity",
+    "portions": 4,
+    "of": "personer",
+    "items": [
+     {
+      "label": "mel",
+      "amount": 250,
+      "unit": "g"
+     },
+     {
+      "label": "mælk",
+      "amount": 5,
+      "unit": "dl"
+     },
+     {
+      "label": "æg",
+      "amount": 3,
+      "unit": null
+     },
+     {
+      "label": "salt",
+      "amount": 0.5,
+      "unit": "tsk"
+     }
+    ]
+   },
+   "facts": [
+    {
+     "label": "Hviletid",
+     "value": "30 min"
+    }
+   ],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 1800,
+     "label": "Dejen hviler"
+    },
+    {
+     "kind": "page",
+     "page": "opskrifter"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "blodkogt-aeg",
+  "question": "Hvor længe skal et æg koge for at være blødkogt?",
+  "answer": "Et mellemstort æg skal koge i seks minutter, hvis det kommer direkte fra køleskabet. Vil du have det smilende, så giv det otte minutter.",
+  "receiptId": "00000000000000000000000000000003",
+  "family": "board",
+  "title": "Blødkogt æg",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Læg ægget i, når vandet koger",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000003",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000003",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "number",
+    "value": "6",
+    "unit": "min",
+    "label": "direkte fra køleskabet",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Smilende",
+     "value": "8 min"
+    }
+   ],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 360,
+     "label": "Æg"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "risengrod",
+  "question": "Hvordan laver jeg risengrød?",
+  "answer": "Kog først 3 deciliter grødris i 2 deciliter vand i to minutter. Tilsæt en liter mælk, og rør, til det koger. Lad grøden simre under låg i 35 minutter, og rør en gang imellem. Smag til med salt.",
+  "receiptId": "00000000000000000000000000000004",
+  "family": "board",
+  "title": "Risengrød",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Den passer næsten sig selv under låg",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000004",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000004",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "steps",
+    "steps": [
+     {
+      "text": "Kog 3 dl grødris i 2 dl vand i 2 min",
+      "seconds": 120
+     },
+     {
+      "text": "Tilsæt 1 liter mælk, og rør, til det koger",
+      "seconds": null
+     },
+     {
+      "text": "Lad den simre under låg i 35 min. Rør en gang imellem",
+      "seconds": 2100
+     },
+     {
+      "text": "Smag til med salt",
+      "seconds": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 2100,
+     "label": "Risengrød"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "maanen",
+  "question": "Hvor langt er der til Månen?",
+  "answer": "Der er i gennemsnit 384.400 kilometer til Månen. Det tog Apollo 11 cirka tre dage at komme derop, og lyset klarer turen på 1,3 sekunder.",
+  "receiptId": "00000000000000000000000000000005",
+  "family": "board",
+  "title": "Månen",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Lidt længere væk hver gang, du kigger op",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000005",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000005",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "rum",
+   "hero": {
+    "kind": "number",
+    "value": "384.400",
+    "unit": "km",
+    "label": "i gennemsnit",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Apollo 11",
+     "value": "3 dage"
+    },
+    {
+     "label": "Lyset",
+     "value": "1,3 sek"
+    }
+   ],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "vinter",
+  "question": "Hvorfor er der vinter?",
+  "answer": "Fordi Jorden hælder. Om vinteren hælder vores halvdel væk fra Solen, så lyset kommer skråt ind, og dagene bliver korte. Et halvt år senere er det omvendt.",
+  "receiptId": "00000000000000000000000000000006",
+  "family": "board",
+  "title": "Hvorfor er der vinter?",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Fordi Jorden hælder væk fra Solen",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000006",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000006",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "rum",
+   "hero": {
+    "kind": "picture",
+    "picture": "orbit",
+    "parts": [
+     {
+      "label": "Vinter",
+      "detail": "Vi hælder væk fra Solen."
+     },
+     {
+      "label": "Sommer",
+      "detail": "Vi hælder ind mod Solen."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "solnedgang",
+  "question": "Hvornår går solen ned i dag?",
+  "answer": "Solen går ned klokken 15.38 i dag. I morgen er dagen et minut længere.",
+  "receiptId": "00000000000000000000000000000007",
+  "family": "board",
+  "title": "Solnedgang",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Så er det mørkt til aftensmaden",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000007",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000007",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "vejr",
+   "hero": {
+    "kind": "number",
+    "value": "15.38",
+    "unit": null,
+    "label": "går solen ned",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "skitur",
+  "question": "Hvad skal vi huske til skituren?",
+  "answer": "Husk pas, sygesikringskort, solcreme, skibriller, uldtøj og hjelme til børnene. Og download billetterne, inden I kører.",
+  "receiptId": "00000000000000000000000000000008",
+  "family": "board",
+  "title": "Skitur",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Billetterne skal hentes, inden I kører",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000008",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000008",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "sport",
+   "hero": {
+    "kind": "list",
+    "check": true,
+    "items": [
+     {
+      "label": "Pas",
+      "detail": null
+     },
+     {
+      "label": "Sygesikringskort",
+      "detail": null
+     },
+     {
+      "label": "Solcreme",
+      "detail": null
+     },
+     {
+      "label": "Skibriller",
+      "detail": null
+     },
+     {
+      "label": "Uldtøj",
+      "detail": null
+     },
+     {
+      "label": "Hjelme til børnene",
+      "detail": null
+     },
+     {
+      "label": "Hent billetterne",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "aftensmad",
+  "question": "Hvad skal vi have til aftensmad?",
+  "answer": "Laks i ovnen tager 45 minutter, rød linsesuppe tager 35, og pasta med svampe er hurtigst med 25 minutter.",
+  "receiptId": "00000000000000000000000000000009",
+  "family": "board",
+  "title": "Aftensmad",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Pasta med svampe er hurtigst",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000009",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000009",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "list",
+    "check": false,
+    "items": [
+     {
+      "label": "Laks i ovnen",
+      "detail": "45 min"
+     },
+     {
+      "label": "Rød linsesuppe",
+      "detail": "35 min"
+     },
+     {
+      "label": "Pasta med svampe",
+      "detail": "25 min"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "page",
+     "page": "opskrifter"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "varmepumpe",
+  "question": "Skal vi vælge varmepumpe eller oliefyr?",
+  "answer": "En varmepumpe koster omkring 100.000 kroner og bruger omkring 5.000 kroner om året på varme. Et oliefyr koster omkring 40.000 kroner, men bruger omkring 25.000 kroner om året. Så varmepumpen er billigst i længden.",
+  "receiptId": "0000000000000000000000000000000a",
+  "family": "board",
+  "title": "Varmepumpe eller oliefyr",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Varmepumpen er billigst i længden",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000a",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000a",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "hjem",
+   "hero": {
+    "kind": "comparison",
+    "columns": [
+     "At købe",
+     "Om året"
+    ],
+    "rows": [
+     {
+      "label": "Varmepumpe",
+      "values": [
+       "100.000 kr.",
+       "5.000 kr."
+      ]
+     },
+     {
+      "label": "Oliefyr",
+      "values": [
+       "40.000 kr.",
+       "25.000 kr."
+      ]
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "bjerge",
+  "question": "Hvad er de højeste bjerge i verden?",
+  "answer": "Mount Everest er højest med 8.849 meter. K2 er 8.611 meter, og Kangchenjunga er 8.586 meter. Til sammenligning er Møllehøj 171 meter.",
+  "receiptId": "0000000000000000000000000000000b",
+  "family": "board",
+  "title": "Verdens højeste bjerge",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Mount Everest er højest med 8.849 meter.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000b",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000b",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "natur",
+   "hero": {
+    "kind": "comparison",
+    "columns": [
+     "Højde"
+    ],
+    "rows": [
+     {
+      "label": "Mount Everest",
+      "values": [
+       "8.849 m"
+      ]
+     },
+     {
+      "label": "K2",
+      "values": [
+       "8.611 m"
+      ]
+     },
+     {
+      "label": "Kangchenjunga",
+      "values": [
+       "8.586 m"
+      ]
+     },
+     {
+      "label": "Møllehøj",
+      "values": [
+       "171 m"
+      ]
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "fodselsdag",
+  "question": "Lav en plan for børnefødselsdagen på lørdag",
+  "answer": "Start klokken 14.00 med velkomst og gaver. Klokken 14.30 er der kage. Klokken 15.15 er der skattejagt i haven, og klokken 17.00 bliver børnene hentet.",
+  "receiptId": "0000000000000000000000000000000c",
+  "family": "board",
+  "title": "Børnefødselsdag",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Kagen kommer, før de bliver trætte",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000c",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000c",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "tid",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "14.00",
+      "label": "Velkomst og gaver",
+      "detail": null
+     },
+     {
+      "time": "14.30",
+      "label": "Kage",
+      "detail": null
+     },
+     {
+      "time": "15.15",
+      "label": "Skattejagt",
+      "detail": "I haven"
+     },
+     {
+      "time": "17.00",
+      "label": "Børnene bliver hentet",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "real-madrid",
+  "question": "Hvordan gik Real Madrids kamp i går?",
+  "answer": "Real Madrid vandt 2-1 over Girona i går. Vinícius Júnior scorede i det 23. minut, Miguel udlignede, og Bellingham afgjorde det i det 77. minut.",
+  "receiptId": "0000000000000000000000000000000d",
+  "family": "board",
+  "title": "Real Madrid mod Girona",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Bellingham afgjorde det sent",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000d",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000d",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "sport",
+   "hero": {
+    "kind": "match",
+    "home": "Real Madrid",
+    "away": "Girona",
+    "homeScore": 2,
+    "awayScore": 1,
+    "date": "I går",
+    "scorers": [
+     {
+      "team": "home",
+      "name": "Vinícius Júnior",
+      "minute": "23"
+     },
+     {
+      "team": "away",
+      "name": "Miguel",
+      "minute": null
+     },
+     {
+      "team": "home",
+      "name": "Bellingham",
+      "minute": "77"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "cykelgear",
+  "question": "Hvordan virker gearene og kæden på en cykel?",
+  "answer": "Når du træder på pedalerne, trækker kæden rundt om et tandhjul på baghjulet. Et stort tandhjul bagpå gør det let at træde op ad bakke, og et lille giver fart.",
+  "receiptId": "0000000000000000000000000000000e",
+  "family": "board",
+  "title": "Cyklens gear",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Stort tandhjul til bakken, lille til fart",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000e",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000e",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "viden",
+   "hero": {
+    "kind": "picture",
+    "picture": "bicycle_drivetrain",
+    "parts": [
+     {
+      "label": "Pedaler",
+      "detail": "Du træder kæden rundt."
+     },
+     {
+      "label": "Kæde",
+      "detail": "Den trækker baghjulet."
+     },
+     {
+      "label": "Tandhjul",
+      "detail": "Stort er let. Lille giver fart."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "vand",
+  "question": "Hvor meget af Jorden er dækket af vand?",
+  "answer": "Cirka 71 procent af Jordens overflade er dækket af vand, og næsten alt sammen er saltvand.",
+  "receiptId": "0000000000000000000000000000000f",
+  "family": "board",
+  "title": "Vand på Jorden",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Næsten alt sammen er saltvand",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000f",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000f",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "natur",
+   "hero": {
+    "kind": "number",
+    "value": "71",
+    "unit": "%",
+    "label": "af overfladen er vand",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "jul",
+  "question": "Hvor mange dage er der til jul?",
+  "answer": "Der er to dage til juleaften. Den falder på en torsdag i år.",
+  "receiptId": "00000000000000000000000000000010",
+  "family": "board",
+  "title": "Til jul",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Juleaften er på en torsdag",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000010",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000010",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "tid",
+   "hero": {
+    "kind": "number",
+    "value": "2",
+    "unit": "dage",
+    "label": "til juleaften",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "filmaften",
+  "question": "Hvordan gør vi stuen klar til filmaften?",
+  "answer": "Dæmp lyset i stuen til 20 procent, og sæt noget stille jazz på, mens I finder snacks. Popcorn tager fire minutter i en gryde.",
+  "receiptId": "00000000000000000000000000000011",
+  "family": "board",
+  "title": "Filmaften",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Dæmp lyset, og find popcorn frem",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000011",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000011",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "hjem",
+   "hero": {
+    "kind": "list",
+    "check": true,
+    "items": [
+     {
+      "label": "Dæmp lyset i stuen",
+      "detail": null
+     },
+     {
+      "label": "Stille jazz",
+      "detail": null
+     },
+     {
+      "label": "Popcorn",
+      "detail": "4 min i en gryde"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "light",
+     "room": "Stuen",
+     "percent": 20
+    },
+    {
+     "kind": "music",
+     "query": "stille jazz"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "druer",
+  "question": "Må hunden spise druer?",
+  "answer": "Nej. Druer og rosiner er giftige for hunde, også i små mængder. Har den spist nogen, så ring til dyrlægen med det samme.",
+  "receiptId": "00000000000000000000000000000012",
+  "family": "board",
+  "title": "Druer til hunden",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Nej. Druer og rosiner er giftige for hunde",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000012",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000012",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "krop",
+   "hero": null,
+   "facts": [
+    {
+     "label": "Har den spist nogen?",
+     "value": "Ring til dyrlægen"
+    }
+   ],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "rodvin",
+  "question": "Hvordan fjerner jeg en rødvinsplet på dugen?",
+  "answer": "Dup pletten med køkkenrulle, og gnid ikke. Hæld danskvand på, og dup igen. Drys med salt, og lad det trække i ti minutter. Vask dugen ved 40 grader.",
+  "receiptId": "00000000000000000000000000000013",
+  "family": "board",
+  "title": "Rødvinsplet",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Dup, og gnid ikke",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000013",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000013",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "hjem",
+   "hero": {
+    "kind": "steps",
+    "steps": [
+     {
+      "text": "Dup pletten med køkkenrulle. Gnid ikke",
+      "seconds": null
+     },
+     {
+      "text": "Hæld danskvand på, og dup igen",
+      "seconds": null
+     },
+     {
+      "text": "Drys med salt, og lad det trække i 10 min",
+      "seconds": 600
+     },
+     {
+      "text": "Vask dugen ved 40 grader",
+      "seconds": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 600,
+     "label": "Salt på pletten"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "trekvart",
+  "question": "Hvad er tre fjerdedele af 240?",
+  "answer": "Tre fjerdedele af 240 er 180. Du deler 240 med fire og ganger med tre.",
+  "receiptId": "00000000000000000000000000000014",
+  "family": "board",
+  "title": "Tre fjerdedele af 240",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Del med fire, og gang med tre",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000014",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000014",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "viden",
+   "hero": {
+    "kind": "number",
+    "value": "180",
+    "unit": null,
+    "label": "er tre fjerdedele",
+    "total": "240"
+   },
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "laks",
+  "question": "Hvor varm skal laksen være indeni?",
+  "answer": "Laksen er perfekt ved 50 til 55 grader i midten. Tag den ud ved 48 grader, for den stiger lidt, mens den hviler.",
+  "receiptId": "00000000000000000000000000000015",
+  "family": "board",
+  "title": "Laks",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Tag den ud lidt før",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000015",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000015",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "number",
+    "value": "50-55",
+    "unit": "°",
+    "label": "i midten",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Tag den ud ved",
+     "value": "48 °"
+    }
+   ],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "hygge",
+  "question": "Hvad hedder hygge på engelsk?",
+  "answer": "Der er ikke ét ord, der dækker det hele. Cosiness er det tætteste, men mange englændere siger bare hygge.",
+  "receiptId": "00000000000000000000000000000016",
+  "family": "board",
+  "title": "Hygge på engelsk",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Cosiness er det tætteste",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000016",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000016",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "viden",
+   "hero": null,
+   "facts": [],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "andersen",
+  "question": "Hvem var H.C. Andersen?",
+  "answer": "H.C. Andersen var en dansk forfatter, født i Odense i 1805. Han skrev over 150 eventyr, blandt andet Den grimme ælling og Den lille havfrue, og døde i 1875.",
+  "receiptId": "00000000000000000000000000000017",
+  "family": "board",
+  "title": "H.C. Andersen",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Forfatteren bag Den grimme ælling og Den lille havfrue",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000017",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000017",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "viden",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "1805",
+      "label": "Født i Odense",
+      "detail": null
+     },
+     {
+      "time": null,
+      "label": "De første eventyr",
+      "detail": null
+     },
+     {
+      "time": "1875",
+      "label": "Han dør",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [
+    {
+     "label": "Eventyr",
+     "value": "over 150"
+    }
+   ],
+   "actions": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "id": "boller",
+  "question": "Hvornår skal vi i gang, hvis bollerne skal være klar klokken otte?",
+  "answer": "Så skal du røre dejen klokken 6.30, lade den hæve til klokken 7.15, forme bollerne og sætte dem i ovnen klokken 7.40. De skal bage i 12 minutter.",
+  "receiptId": "00000000000000000000000000000018",
+  "family": "board",
+  "title": "Boller klokken otte",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Du begynder klokken 6.30",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000018",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000018",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "topic": "mad",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "6.30",
+      "label": "Rør dejen",
+      "detail": "Den hæver i fred"
+     },
+     {
+      "time": "7.15",
+      "label": "Form bollerne",
+      "detail": null
+     },
+     {
+      "time": "7.40",
+      "label": "I ovnen",
+      "detail": "12 min"
+     },
+     {
+      "time": "8.00",
+      "label": "Spis",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 720,
+     "label": "Boller i ovnen"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ }
+]

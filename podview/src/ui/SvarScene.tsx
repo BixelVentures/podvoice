@@ -1,0 +1,655 @@
+// The Svar screen's picture: one answer as one scene on a tinted table. The words stand to the left at a size that is
+// read from the stove, Chad sits in the picture itself, and what can be done lies along the bottom. Everything here
+// only draws and reports taps: what an answer means and what a press does is the panel's (panel/screens/SvarDetail.tsx).
+import {motion, useReducedMotion} from 'motion/react';
+import type {ReactNode} from 'react';
+import type {BoardHero, Labelled, PictureHero, Topic} from '../lib/answers/board';
+import type {Picture} from '../lib/answers/content';
+import {TRANSITION} from '../lib/motion/tokens';
+import {RollingDigits} from '../lib/motion/value';
+import {pressable, TapButton, TapToggle} from './Button';
+import {Dots} from './dots';
+import type {Paint} from './dots';
+import {Glyph} from './glyphs';
+import type {FilledName, GlyphName} from './glyphs';
+import {ScrollArea} from './ScrollArea';
+import {bar, clock, earth, pitch, pot, PROP_DOTS, PROPS, share, stars, sunlight} from './svar-props';
+import {cx} from './tv';
+
+/** The scene in stage px. Every hero is laid out inside these. */
+export const SCENE = {w: 1132, h: 692, edge: 40, floor: 116} as const;
+const DOT = 8;
+const PROP = {w: PROP_DOTS.w * DOT, h: PROP_DOTS.h * DOT} as const;
+// The right third belongs to Chad and what he sits on.
+const RIGHT = SCENE.w - SCENE.edge - PROP.w;
+
+interface Tone {
+  table: string;
+  ink: string;
+  soft: string;
+  accent: string;
+  /** The dots of a filled share or bar, and of what is left of it. */
+  dots: string;
+  rest: string;
+  dark?: true;
+}
+const light = {ink: 'text-pv-ink', soft: 'text-pv-ink-2'} as const;
+export const TOPIC_TONE: Record<Topic, Tone> = {
+  mad: {...light, table: 'bg-pv-recipe', accent: 'text-pv-recipe-scaled', dots: '#a8622c', rest: '#e0c8a8'},
+  rum: {table: 'bg-pv-dark', ink: 'text-pv-on-dark', soft: 'text-pv-on-dark-2', accent: 'text-pv-on-dark',
+    dots: '#fa8751', rest: '#3f3e3b', dark: true},
+  vejr: {...light, table: 'bg-pv-weather', accent: 'text-pv-weather-ink', dots: '#1f55f0', rest: '#b9c9ee'},
+  natur: {...light, table: 'bg-pv-tesla', accent: 'text-pv-tesla-ink', dots: '#2f7a55', rest: '#aacdb8'},
+  krop: {...light, table: 'bg-pv-robot', accent: 'text-pv-robot-ink', dots: '#b23a62', rest: '#e6b9c6'},
+  hjem: {...light, table: 'bg-pv-light', accent: 'text-pv-light-ink', dots: '#c08410', rest: '#e8d29a'},
+  musik: {...light, table: 'bg-pv-music', accent: 'text-pv-music-meta', dots: '#a8622c', rest: '#e3bfa6'},
+  sport: {...light, table: 'bg-pv-tesla-live', accent: 'text-pv-tesla-on', dots: '#17442f', rest: '#a3cbb4'},
+  tid: {...light, table: 'bg-pv-answer', accent: 'text-pv-ai-ink', dots: '#5b4b9a', rest: '#cbc4e4'},
+  viden: {...light, table: 'bg-pv-ai-tint', accent: 'text-pv-ai-ink', dots: '#26364a', rest: '#c2cad8'},
+};
+
+// ---- Where Chad is ---------------------------------------------------------------------------------------------------
+
+/** His feet in the picture (from the scene's top left), how large he is, and whether he stands behind what is drawn. */
+export interface Spot {
+  x: number;
+  foot: number;
+  size: number;
+  behind?: boolean;
+  /** Something is drawn right behind him: his halftone is filled, so it does not show through him. */
+  filled?: boolean;
+}
+export const CHAD_SIZE = 236;
+const FLOOR = SCENE.h - SCENE.floor;
+
+export function propSpot(topic: Topic, size = CHAD_SIZE): Spot {
+  const {seat, behind} = PROPS[topic];
+  return {x: RIGHT + seat.x * DOT, foot: FLOOR - PROP.h + seat.y * DOT, size, ...(behind ? {behind} : {}),
+    ...(topic === 'hjem' ? {filled: true} : {})};
+}
+/** By the bottom edge, for an answer that needs the whole table. */
+export const CORNER: Spot = {x: 98, foot: SCENE.h - 22, size: 132};
+
+export function TopicProp({topic, time = null, dot = DOT, className}: {topic: Topic;
+  time?: {hour: number; minute: number} | null; dot?: number; className?: string}) {
+  const paint = topic === 'tid' && time ? clock(time) : PROPS[topic].paint;
+  return <Dots width={PROP_DOTS.w * dot} height={PROP_DOTS.h * dot} paint={paint} value={.62} dot={dot}
+    {...(className ? {className} : {})} />;
+}
+const RightProp = ({topic, time = null}: {topic: Topic; time?: {hour: number; minute: number} | null}) => (
+  <div className="absolute" style={{left: RIGHT, top: FLOOR - PROP.h}}><TopicProp topic={topic} time={time} /></div>
+);
+
+// ---- Words -----------------------------------------------------------------------------------------------------------
+
+/** The size a text gets in its place: as large as it can be read whole. */
+const step = (length: number, sizes: readonly (readonly [number, string])[]) =>
+  sizes.find(([most]) => length <= most)?.[1] ?? sizes.at(-1)?.[1] ?? '';
+
+const HEADLINE = [[34, 'text-[52px] leading-[56px]'], [64, 'text-[44px] leading-[48px]'],
+  [110, 'text-[34px] leading-[40px]'], [600, 'text-[26px] leading-[34px]']] as const;
+
+export function Headline({children, className}: {children: string; className?: string}) {
+  return <h2 className={cx('font-bold tracking-[-.028em] text-balance wrap-break-word',
+    step(children.length, HEADLINE), className)}>{children}</h2>;
+}
+
+export interface SceneFact {
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+function Facts({facts, tone, className}: {facts: readonly SceneFact[]; tone: Tone; className?: string}) {
+  if (!facts.length) return null;
+  return (
+    <dl className={cx('flex flex-wrap gap-x-12 gap-y-4', className)}>
+      {facts.map(fact => (
+        <div key={`${fact.label}:${fact.value}`} className="flex max-w-[320px] flex-col-reverse justify-end">
+          <dt className={cx('text-[19px] leading-6 font-medium', tone.soft)}>{fact.label}
+            {fact.detail ? <span className="block text-[16px] leading-5 font-normal">{fact.detail}</span> : null}</dt>
+          <dd className="text-[34px] leading-10 font-bold tracking-[-.02em]">{fact.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// ---- Heroes ----------------------------------------------------------------------------------------------------------
+
+interface HeroProps<T> {
+  hero: T;
+  topic: Topic;
+  headline: string;
+  facts: readonly SceneFact[];
+}
+const LEFT = 'absolute left-10 flex w-[660px] flex-col';
+const FIGURE = [[2, 'text-[264px] leading-[212px]'], [4, 'text-[216px] leading-[176px]'],
+  [5, 'text-[184px] leading-[152px]'], [7, 'text-[140px] leading-[118px]'], [9, 'text-[112px] leading-[98px]'],
+  [14, 'text-[88px] leading-[84px]'], [80, 'text-[56px] leading-[60px]']] as const;
+
+export function Figure({value, unit, label, note, part, topic, headline, facts, time}: {value: string;
+  unit: string | null; label: string | null; note?: string | null; part: number | null; topic: Topic; headline: string;
+  facts: readonly SceneFact[]; time?: {hour: number; minute: number} | null}) {
+  const tone = TOPIC_TONE[topic];
+  return (
+    <>
+      <div className={cx(LEFT, 'top-[92px] bottom-[116px] justify-center gap-6')}>
+        <p className="flex flex-wrap items-baseline gap-x-4 font-extrabold tracking-[-.05em]">
+          <span className={cx('max-w-full wrap-break-word', step(value.length + (unit && unit.length > 2 ? 1 : 0), FIGURE))}>{value}</span>
+          {unit ? <span className="text-[64px] leading-[64px] font-bold tracking-[-.03em]">{unit}</span> : null}
+        </p>
+        {label ? <p className="text-[32px] leading-9 font-semibold tracking-[-.015em]">{label}</p> : null}
+        {part === null ? null : <Dots width={624} height={48} value={part} paint={share(tone.dots, tone.rest)} />}
+        {headline ? <p className={cx('max-w-[620px] text-balance', headline.length > 110
+          ? 'text-[20px] leading-7' : 'text-[26px] leading-[34px]', tone.soft)}>{headline}</p> : null}
+        {note ? <p className={cx('max-w-[600px] text-[19px] leading-7', tone.soft)}>{note}</p> : null}
+        <Facts facts={facts} tone={tone} />
+      </div>
+      <RightProp topic={topic} time={time ?? null} />
+    </>
+  );
+}
+
+const SPEECH = [[24, 'text-[92px] leading-[92px]'], [48, 'text-[72px] leading-[76px]'], [90, 'text-[52px] leading-[58px]'],
+  [180, 'text-[38px] leading-[46px]'], [320, 'text-[28px] leading-[38px]'], [600, 'text-[23px] leading-8']] as const;
+
+/** An answer that is only words: they are the main thing. */
+export function Words({topic, headline, facts}: Omit<HeroProps<null>, 'hero'>) {
+  return (
+    <>
+      <ScrollArea className={cx(LEFT, 'top-[84px] bottom-[116px]')}>
+        <div className="my-auto flex flex-col gap-9 py-2">
+          <h2 className={cx('font-bold tracking-[-.03em] text-balance wrap-break-word',
+            step(headline.length, SPEECH))}>{headline}</h2>
+          <Facts facts={facts} tone={TOPIC_TONE[topic]} />
+        </div>
+      </ScrollArea>
+      <RightProp topic={topic} />
+    </>
+  );
+}
+
+const roundKey = 'grid size-16 place-items-center rounded-full';
+function RoundKey({glyph, label, tone, disabled = false, onPress}: {glyph: GlyphName; label: string; tone: Tone;
+  disabled?: boolean; onPress: () => void}) {
+  return (
+    <TapButton aria-label={label} isDisabled={disabled} onPress={onPress}
+      className={cx(pressable, roundKey, tone.dark ? 'bg-pv-dark-2' : 'bg-pv-surface')}>
+      <Glyph name={glyph} size={28} stroke={2} />
+    </TapButton>
+  );
+}
+
+export interface AmountRow {
+  label: string;
+  amount: string;
+  unit: string | null;
+}
+
+export function Quantity({topic, headline, portions, of, rows, facts, changed, level, onPortions}: {topic: Topic;
+  headline: string; portions: number; of: string; rows: readonly AmountRow[]; facts: readonly SceneFact[];
+  changed: boolean; level: number; onPortions: (next: number) => void}) {
+  const tone = TOPIC_TONE[topic];
+  const tight = rows.length > 5;
+  return (
+    <>
+      <div className="absolute top-[84px] right-10 left-10"><Headline>{headline}</Headline></div>
+      <div className="absolute" style={{left: 20, top: FLOOR - PROP.h - 8}}>
+        <Dots width={PROP.w} height={PROP.h} paint={topic === 'mad' ? pot : PROPS[topic].paint} value={level} />
+      </div>
+      <div role="group" aria-label="Mængde" className="absolute top-[212px] bottom-[116px] left-[412px] flex w-[196px]
+        flex-col items-center justify-between">
+        <RoundKey glyph="plus" label={`Flere ${of}`} tone={tone} disabled={portions >= 24}
+          onPress={() => { onPortions(portions + 1); }} />
+        <p className="flex flex-col items-center" aria-live="polite">
+          <span className="text-[148px] leading-[124px] font-extrabold tracking-[-.05em] tabular-nums">
+            <RollingDigits text={String(portions)} /></span>
+          <span className={cx('mt-2 text-[22px] leading-7 font-semibold', tone.accent)}>{of}</span>
+        </p>
+        <RoundKey glyph="minus" label={`Færre ${of}`} tone={tone} disabled={portions <= 1}
+          onPress={() => { onPortions(portions - 1); }} />
+      </div>
+      <ScrollArea as="ul" aria-label="Mængder" className="absolute top-[196px] right-10 bottom-[116px] w-[424px]">
+        {rows.map(row => (
+          <li key={row.label} className={cx('flex items-baseline gap-4 border-b border-pv-ink/10 last:border-0',
+            tight ? 'py-2' : 'py-3.5')}>
+            <span className={cx('flex w-[186px] flex-none items-baseline gap-2 font-bold tracking-[-.025em] tabular-nums',
+              tight ? 'text-[34px] leading-10' : 'text-[46px] leading-[50px]', changed && tone.accent)}>
+              <RollingDigits text={row.amount} />
+              {row.unit ? <span className="text-[24px] font-semibold">{row.unit}</span> : null}
+            </span>
+            <span className={cx('min-w-0 font-medium wrap-break-word',
+              tight ? 'text-[22px] leading-7' : 'text-[26px] leading-8')}>{row.label}</span>
+          </li>
+        ))}
+        {facts.length ? <li className="pt-5"><Facts facts={facts} tone={tone} /></li> : null}
+      </ScrollArea>
+    </>
+  );
+}
+export const POT_SPOT: Spot = {x: 20 + PROPS.mad.seat.x * DOT, foot: FLOOR - PROP.h + PROPS.mad.seat.y * DOT,
+  size: 220, behind: true};
+
+// A path of stones: the steps of a guide or the hours of a plan. Chad stands on the one it is about.
+const PATH = {left: 72, right: 72} as const;
+export const stoneX = (index: number, count: number) => {
+  const width = (SCENE.w - PATH.left - PATH.right) / count;
+  return PATH.left + width * (index + .5);
+};
+const stone = (color: string): Paint => (pen, w, h) => {
+  pen.fillStyle = color;
+  pen.beginPath();
+  pen.ellipse(w / 2, h / 2, w / 2 - .3, h / 2 - .2, 0, 0, 2 * Math.PI);
+  pen.fill();
+};
+
+function Stones({count, y, current, done, tone, label, onPick}: {count: number; y: number; current: number | null;
+  done: (index: number) => boolean; tone: Tone; label: (index: number) => string; onPick: (index: number) => void}) {
+  const gap = (SCENE.w - PATH.left - PATH.right) / count;
+  return (
+    <>
+      {Array.from({length: count}, (_, index) => {
+        const lit = index === current || done(index);
+        return (
+          <TapButton key={index} aria-label={label(index)} {...(index === current ? {'aria-current': 'step'} : {})}
+            onPress={() => { onPick(index); }}
+            className={cx(pressable, 'absolute grid h-16 place-items-center')}
+            style={{left: stoneX(index, count) - gap / 2, top: y - 32, width: gap}}>
+            <Dots width={Math.min(136, Math.floor((gap - 16) / DOT) * DOT)} height={32}
+              paint={stone(lit ? tone.dots : tone.rest)} />
+          </TapButton>
+        );
+      })}
+    </>
+  );
+}
+
+export const STEP_Y = FLOOR - 26;
+const STEP_TEXT = [[44, 'text-[84px] leading-[84px]'], [80, 'text-[62px] leading-[66px]'],
+  [140, 'text-[46px] leading-[52px]'], [300, 'text-[30px] leading-[40px]']] as const;
+
+export function Steps({steps, at, topic, headline, facts, enter, onStep, timer}: {steps: readonly {text: string}[];
+  at: number; topic: Topic; headline: string; facts: readonly SceneFact[]; enter: boolean;
+  onStep: (index: number) => void; timer: ReactNode}) {
+  const tone = TOPIC_TONE[topic];
+  const reduced = useReducedMotion() ?? false;
+  const text = steps[at]?.text ?? '';
+  return (
+    <>
+      <div className="absolute top-[84px] right-10 left-10 flex flex-col gap-3">
+        <p className={cx('flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[24px] leading-8 font-semibold', tone.accent)}>
+          <span>{`Trin ${String(at + 1)} af ${String(steps.length)}`}</span>
+          <span className={cx('text-[22px] font-medium', tone.soft)}>{headline}</span>
+          {facts.map(fact => <span key={fact.label} className={cx('text-[22px] font-medium', tone.soft)}>
+            {`${fact.label}: ${fact.value}`}</span>)}
+        </p>
+        <motion.p key={at} initial={enter ? {opacity: 0, x: reduced ? 0 : 24} : false} animate={{opacity: 1, x: 0}}
+          transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
+          aria-live="polite" className={cx('max-w-[1000px] font-bold tracking-[-.03em] text-balance wrap-break-word',
+            step(text.length, STEP_TEXT))}>{text}</motion.p>
+        {timer}
+      </div>
+      <Stones count={steps.length} y={STEP_Y} current={at} tone={tone} done={index => index < at}
+        label={index => `Trin ${String(index + 1)}: ${steps[index]?.text ?? ''}`} onPick={onStep} />
+    </>
+  );
+}
+
+type TimelineEvent = Extract<BoardHero, {kind: 'timeline'}>['events'][number];
+export const PLAN_Y = 372;
+/** A plan with room for its hours on one path; a longer one is a list. */
+export const onPath = (events: readonly TimelineEvent[]) => events.length <= 5;
+
+export function Timeline({events, at, topic, headline, facts, onPick}: {events: readonly TimelineEvent[];
+  at: number | null; topic: Topic; headline: string; facts: readonly SceneFact[]; onPick: (index: number) => void}) {
+  const tone = TOPIC_TONE[topic];
+  if (!onPath(events)) {
+    return (
+      <>
+        <div className={cx(LEFT, 'top-[84px] bottom-[108px] gap-4')}>
+          <Headline>{headline}</Headline>
+          <ScrollArea as="ol" aria-label="Forløb" className="min-h-0 flex-1">
+            {events.map((event, index) => (
+              <li key={`${String(index)}:${event.label}`} className="flex items-baseline gap-5 border-b border-pv-ink/10
+                py-2.5 last:border-0">
+                <span className="w-[132px] flex-none text-[30px] leading-9 font-bold tracking-[-.02em] tabular-nums">
+                  {event.time ?? ''}</span>
+                <span className="text-[24px] leading-8 font-medium">{event.label}
+                  {event.detail ? <span className={cx('block text-[18px] leading-6 font-normal', tone.soft)}>
+                    {event.detail}</span> : null}</span>
+              </li>
+            ))}
+          </ScrollArea>
+          <Facts facts={facts} tone={tone} />
+        </div>
+        <RightProp topic={topic} />
+      </>
+    );
+  }
+  const gap = (SCENE.w - PATH.left - PATH.right) / events.length;
+  return (
+    <>
+      <div className="absolute top-[84px] right-10 left-10 flex items-start justify-between gap-8">
+        <Headline className="max-w-[760px]">{headline}</Headline>
+        <Facts facts={facts} tone={tone} className="flex-none" />
+      </div>
+      <Stones count={events.length} y={PLAN_Y} current={at} tone={tone} done={() => false}
+        label={index => [events[index]?.time, events[index]?.label].filter(Boolean).join(' ')} onPick={onPick} />
+      <ol aria-label="Forløb">
+        {events.map((event, index) => (
+          <li key={`${String(index)}:${event.label}`} className="absolute flex flex-col items-center gap-1 px-3 text-center"
+            style={{left: stoneX(index, events.length) - gap / 2, top: PLAN_Y + 34, width: gap}}>
+            {event.time ? <span className={cx('font-extrabold tracking-[-.035em]',
+              event.time.length <= 5 ? 'text-[54px] leading-[58px]' : 'text-[30px] leading-[58px]')}>
+              {event.time}</span> : null}
+            <span className="text-[24px] leading-[30px] font-semibold text-balance wrap-anywhere">{event.label}</span>
+            {event.detail ? <span className={cx('text-[19px] leading-[25px] text-balance', tone.soft)}>{event.detail}</span>
+              : null}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+const PICK_SIZE = [[20, 'text-[60px] leading-[64px]'], [26, 'text-[46px] leading-[52px]'],
+  [44, 'text-[34px] leading-[40px]'], [90, 'text-[26px] leading-[33px]'], [600, 'text-[21px] leading-[29px]']] as const;
+
+/** Things to choose between: a tap is a choice Chad can hear about (»den«). */
+export function Picks({items, picked, large, tone, onPick}: {items: readonly Labelled[]; picked: number | null;
+  large: boolean; tone: Tone; onPick: (index: number | null) => void}) {
+  const size = step(Math.max(...items.map(item => item.label.length), large ? 0 : 27), PICK_SIZE);
+  return (
+    <div role="group" aria-label="Valgmuligheder" className="flex flex-col items-start gap-1">
+      {items.map((item, index) => (
+        <TapToggle key={item.label} isSelected={index === picked} aria-label={item.label}
+          onChange={on => { onPick(on ? index : null); }}
+          className={cx(pressable, 'flex min-h-14 max-w-full flex-col items-start justify-center rounded-pv-s py-1.5 pr-3',
+            'text-left transition-[opacity,scale] duration-(--duration-pv-tap)',
+            picked !== null && picked !== index && 'opacity-60')}>
+          <span className={cx('font-bold tracking-[-.028em] wrap-break-word', size,
+            index === picked && tone.accent)}>{item.label}</span>
+          {item.detail ? <span className={cx('text-[23px] leading-[30px]', tone.soft)}>{item.detail}</span> : null}
+        </TapToggle>
+      ))}
+    </div>
+  );
+}
+
+export function ChoiceList({items, picked, topic, headline, facts, onPick}: {items: readonly Labelled[];
+  picked: number | null; topic: Topic; headline: string; facts: readonly SceneFact[];
+  onPick: (index: number | null) => void}) {
+  const tone = TOPIC_TONE[topic];
+  return (
+    <>
+      <ScrollArea className={cx(LEFT, 'top-[84px] bottom-[108px]')}>
+        <div className="my-auto flex flex-col gap-5">
+          <p className={cx('text-balance', headline.length > 90 ? 'text-[20px] leading-7' : 'text-[28px] leading-9',
+            'font-medium', tone.soft)}>{headline}</p>
+          <Picks items={items} picked={picked} large={items.length <= 4} tone={tone} onPick={onPick} />
+          <Facts facts={facts} tone={tone} />
+        </div>
+      </ScrollArea>
+      <RightProp topic={topic} />
+    </>
+  );
+}
+
+export function CheckBoard({items, ticks, topic, headline, facts, onTick}: {items: readonly Labelled[];
+  ticks: ReadonlySet<number>; topic: Topic; headline: string; facts: readonly SceneFact[];
+  onTick: (index: number) => void}) {
+  const tone = TOPIC_TONE[topic];
+  const wide = items.length > 5;
+  return (
+    <>
+      <div className={cx(LEFT, 'top-[84px] bottom-[108px] gap-4')}>
+        <div className="flex items-end justify-between gap-6">
+          <h2 className="max-w-[500px] text-[34px] leading-10 font-bold tracking-[-.025em] text-balance">{headline}</h2>
+          <p className="flex-none text-[28px] leading-10 font-bold tabular-nums" aria-live="polite">
+            <RollingDigits text={String(ticks.size)} /><span className={tone.soft}>{` af ${String(items.length)}`}</span></p>
+        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          <div role="group" aria-label="Tjekliste" className={cx('grid gap-3', wide && 'grid-cols-2')}>
+            {items.map((item, index) => {
+              const on = ticks.has(index);
+              return (
+                <TapToggle key={item.label} isSelected={on} onChange={() => { onTick(index); }}
+                  className={cx(pressable, 'flex min-h-[72px] items-center gap-4 rounded-pv-l px-4 py-3 text-left',
+                    tone.dark ? 'bg-pv-dark-2' : on ? 'bg-pv-surface/45' : 'bg-pv-surface')}>
+                  <span aria-hidden="true" className={cx('grid size-9 flex-none place-items-center rounded-[11px]',
+                    on ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2.5px_rgba(23,23,26,.3)]')}>
+                    <motion.span initial={false} animate={{opacity: on ? 1 : 0, scale: on ? 1 : .6}}
+                      transition={{...TRANSITION.quick, opacity: TRANSITION.fade}}>
+                      <Glyph name="check" size={24} stroke={2.6} /></motion.span>
+                  </span>
+                  <span className={cx('min-w-0 font-semibold wrap-break-word', item.label.length > 40
+                    ? 'text-[19px] leading-6' : 'text-[24px] leading-[30px]', on && tone.soft)}>{item.label}
+                    {item.detail ? <span className={cx('block text-[18px] leading-6 font-normal', tone.soft)}>
+                      {item.detail}</span> : null}</span>
+                </TapToggle>
+              );
+            })}
+          </div>
+        </ScrollArea>
+        <Facts facts={facts} tone={tone} />
+      </div>
+      <RightProp topic={topic} />
+    </>
+  );
+}
+
+const BARS = {foot: FLOOR - 100, height: 176} as const;
+/** Chad sits on the highest bar. */
+export function barSpot(shares: readonly number[]): Spot {
+  const top = shares.indexOf(Math.max(...shares));
+  return {x: stoneX(top, shares.length), foot: BARS.foot - BARS.height + 8, size: 148};
+}
+
+export function Bars({rows, topic, headline, facts, picked, onPick}: {
+  rows: readonly {label: string; text: string; share: number}[]; topic: Topic; headline: string;
+  facts: readonly SceneFact[]; picked: number | null; onPick: (index: number | null) => void}) {
+  const tone = TOPIC_TONE[topic];
+  const gap = (SCENE.w - PATH.left - PATH.right) / rows.length;
+  const width = Math.floor(Math.min(208, gap - 24) / DOT) * DOT;
+  return (
+    <>
+      <div className="absolute top-[84px] right-10 left-10 flex items-start justify-between gap-8">
+        <Headline className="max-w-[860px]">{headline}</Headline>
+        <Facts facts={facts} tone={tone} className="flex-none" />
+      </div>
+      <div role="group" aria-label="Sammenligning">
+        {rows.map((row, index) => (
+          <TapToggle key={row.label} isSelected={index === picked} aria-label={`${row.label}: ${row.text}`}
+            onChange={on => { onPick(on ? index : null); }}
+            className={cx(pressable, 'absolute flex flex-col items-center justify-end text-center',
+              picked !== null && picked !== index && 'opacity-60')}
+            style={{left: stoneX(index, rows.length) - gap / 2, width: gap, top: BARS.foot - BARS.height,
+              height: BARS.height + 100}}>
+            <Dots width={width} height={BARS.height} value={row.share} paint={bar(tone.dots, topic === 'natur')} />
+            <span className={cx('mt-2 font-extrabold tracking-[-.03em]',
+              row.text.length > 9 || rows.length > 5 ? 'text-[30px] leading-[50px]' : 'text-[42px] leading-[50px]')}>
+              {row.text}</span>
+            <span className={cx('h-[42px] px-2 text-[21px] leading-[27px] font-medium', tone.soft)}>{row.label}</span>
+          </TapToggle>
+        ))}
+      </div>
+    </>
+  );
+}
+
+export const wideTable = (columns: number) => columns > 2;
+export function Table({columns, rows, topic, headline, facts}: {columns: readonly string[];
+  rows: readonly {label: string; values: readonly (string | null)[]}[]; topic: Topic; headline: string;
+  facts: readonly SceneFact[]}) {
+  const tone = TOPIC_TONE[topic];
+  const wide = wideTable(columns.length);
+  const longest = Math.max(...rows.flatMap(row => row.values.map(value => value?.length ?? 0)));
+  return (
+    <>
+      <div className={cx('absolute top-[84px] bottom-[108px] left-10 flex flex-col gap-6', wide ? 'right-10' : 'w-[700px]')}>
+        <Headline>{headline}</Headline>
+        <ScrollArea className="flex min-h-0 flex-1 flex-col">
+          <table className="my-auto w-full table-fixed border-collapse text-left">
+            <thead><tr className={cx('text-[21px] leading-7 font-semibold', tone.accent)}>
+              <td className="w-[28%]" />
+              {columns.map(column => <th key={column} scope="col" className="pb-2 pl-4 font-semibold">{column}</th>)}
+            </tr></thead>
+            <tbody>{rows.map(row => (
+              <tr key={row.label} className="border-t border-pv-ink/10 align-baseline">
+                <th scope="row" className="py-5 pr-2 text-[26px] leading-8 font-bold tracking-[-.015em]
+                  wrap-break-word">{row.label}</th>
+                {row.values.map((value, index) => (
+                  <td key={columns[index]} className={cx('py-5 pl-4 font-bold tracking-[-.025em] wrap-break-word',
+                    longest <= 12 && !wide ? 'text-[46px] leading-[50px]' : longest <= 14 ? 'text-[34px] leading-10'
+                      : 'text-[22px] leading-7 font-semibold', !value && tone.soft)}>
+                    {value ?? <span aria-label="Ikke oplyst">–</span>}</td>
+                ))}
+              </tr>
+            ))}</tbody>
+          </table>
+        </ScrollArea>
+        <Facts facts={facts} tone={tone} />
+      </div>
+      {wide ? null : <RightProp topic={topic} />}
+    </>
+  );
+}
+
+const tally = (team: 'home' | 'away', scorers: Extract<BoardHero, {kind: 'match'}>['scorers']) => {
+  const names = new Map<string, string[]>();
+  for (const row of scorers.filter(item => item.team === team))
+    names.set(row.name, [...(names.get(row.name) ?? []), ...(row.minute ? [row.minute] : [])]);
+  return [...names].map(([name, minutes]) => [name, minutes.map(minute => (/^\d+$/.test(minute) ? `${minute}.` : minute))
+    .join(' ')].filter(Boolean).join(' '));
+};
+export const MATCH_SPOT: Spot = {x: SCENE.w / 2, foot: FLOOR - 34, size: 156};
+
+export function Match({hero, headline, facts}: HeroProps<Extract<BoardHero, {kind: 'match'}>>) {
+  const tone = TOPIC_TONE.sport;
+  const side = (team: 'home' | 'away') => {
+    const name = hero[team];
+    return (
+      <div className={cx('flex w-[320px] flex-col gap-2 pt-9', team === 'home' ? 'items-end text-right' : '')}>
+        <p className={cx('font-bold tracking-[-.03em] text-balance wrap-break-word', name.length <= 12
+          ? 'text-[50px] leading-[54px]' : 'text-[36px] leading-[40px]')}>{name}</p>
+        {tally(team, hero.scorers).map(row => (
+          <p key={row} className={cx('text-[22px] leading-7 font-medium', tone.soft)}>{row}</p>))}
+      </div>
+    );
+  };
+  return (
+    <>
+      <div className="absolute top-[84px] right-10 left-10 text-center">
+        <p className={cx('text-[26px] leading-[34px] font-medium', tone.soft)}>
+          {[headline, ...facts.map(fact => fact.value)].join(' · ')}</p>
+      </div>
+      <div className="absolute top-[156px] right-10 left-10 flex justify-center gap-10">
+        {side('home')}
+        {hero.homeScore === null || hero.awayScore === null
+          ? <p className="flex-none pt-9 text-[60px] leading-[60px] font-bold tracking-[-.03em]">mod</p>
+          : <p className="flex-none text-[208px] leading-[184px] font-extrabold tracking-[-.05em]">
+            {`${String(hero.homeScore)}–${String(hero.awayScore)}`}</p>}
+        {side('away')}
+      </div>
+      <div className="absolute left-10" style={{top: FLOOR - 128}}>
+        <Dots width={SCENE.w - 80 - 4} height={128} paint={pitch} />
+      </div>
+    </>
+  );
+}
+
+// The Sun is where Chad is; the Earth hangs in his light. The year is the picked part.
+const SUN = {x: 676, y: 344} as const;
+export const SUN_SPOT: Spot = {x: SUN.x, foot: SUN.y + 84, size: 196, filled: true};
+const SUMMER = /sommer|juni|juli|august/i;
+
+export function Orbit({hero, topic, headline, facts, picked, onPick}: HeroProps<PictureHero> & {picked: number | null;
+  onPick: (index: number | null) => void}) {
+  const tone = TOPIC_TONE[topic];
+  const part = picked === null ? null : hero.parts[picked];
+  return (
+    <>
+      <div className="absolute" style={{left: SUN.x - 260, top: SUN.y - 224}}>
+        <Dots width={728} height={448} paint={sunlight} /></div>
+      <div className="absolute" style={{left: 884, top: SUN.y - 108}}>
+        <Dots width={216} height={216} paint={earth} value={part && SUMMER.test(part.label) ? 1 : 0} /></div>
+      <div className="absolute top-[84px] bottom-[116px] left-10 flex w-[430px] flex-col gap-6">
+        <Headline>{headline}</Headline>
+        <Picks items={hero.parts} picked={picked} large={false} tone={tone} onPick={onPick} />
+        <Facts facts={facts} tone={tone} />
+      </div>
+    </>
+  );
+}
+
+export function PictureBoard({image, parts, picked, topic, headline, facts, onPick, caption}: {image: ReactNode;
+  parts: readonly Labelled[]; picked: number | null; topic: Topic; headline: string; facts: readonly SceneFact[];
+  onPick: (index: number | null) => void; caption?: string}) {
+  const tone = TOPIC_TONE[topic];
+  return (
+    <>
+      <div className="absolute top-[84px] bottom-[124px] left-10 flex w-[452px] flex-col gap-6">
+        <Headline>{headline}</Headline>
+        <ScrollArea className="min-h-0 flex-1">
+          {parts.length ? <Picks items={parts} picked={picked} large={false} tone={tone} onPick={onPick} /> : null}
+          {caption ? <p className={cx('text-[21px] leading-[30px]', tone.soft)}>{caption}</p> : null}
+        </ScrollArea>
+        <Facts facts={facts} tone={tone} />
+      </div>
+      {image}
+    </>
+  );
+}
+
+/** The picture itself, on the table's right. */
+export function ScenePicture({picture, loads, failed, onFail}: {picture: Pick<Picture, 'url' | 'alt' | 'kind'>;
+  loads: boolean; failed: boolean; onFail: () => void}) {
+  const cover = picture.kind === 'album_cover';
+  return (
+    <div className={cx('absolute top-[92px] overflow-hidden rounded-pv-widget bg-pv-surface/50',
+      cover ? 'right-10 size-[440px]' : 'right-10 h-[440px] w-[560px]')}>
+      {loads && !failed ? <img src={picture.url} alt={picture.alt} decoding="async" referrerPolicy="no-referrer"
+        width={cover ? 440 : 560} height={440} onError={onFail} className="size-full object-cover" />
+        : <p className="grid size-full place-items-center p-8 text-center text-[20px] leading-7 text-pv-ink-2">
+          {loads ? 'Billedet kunne ikke indlæses.' : 'Billedet hentes ikke igen i historikken.'}</p>}
+    </div>
+  );
+}
+
+export const SKY = () => (
+  <div className="absolute inset-0 opacity-70"><Dots width={SCENE.w - 4} height={SCENE.h - 4} paint={stars} /></div>
+);
+
+// ---- The bottom edge -------------------------------------------------------------------------------------------------
+
+export type PillState = 'ready' | 'busy' | 'done' | 'running' | 'failed';
+export interface ScenePillProps {
+  glyph: GlyphName | FilledName;
+  label: string;
+  state?: PillState;
+  /** The first thing to do is the dark one. */
+  strong?: boolean;
+  dark?: boolean;
+  opens?: string;
+  onPress: () => void;
+}
+
+/** One thing to do. It answers the finger at once and then says how it went; it never locks. */
+export function ScenePill({glyph, label, state = 'ready', strong = false, dark = false, opens, onPress}: ScenePillProps) {
+  const icon = state === 'done' ? 'check' : glyph;
+  return (
+    <TapButton onPress={onPress} data-action-state={state} {...(opens ? {'data-opens': opens} : {})}
+      {...(state === 'busy' ? {'data-busy': 'true'} : {})}
+      className={cx(pressable, 'flex h-16 min-w-0 flex-none items-center gap-3 rounded-pv-pill pr-7 pl-5',
+        'text-[21px] leading-7 font-semibold whitespace-nowrap data-[busy]:animate-pv-pulse',
+        'motion-reduce:data-[busy]:animate-none',
+        strong ? (dark ? 'bg-pv-surface text-pv-ink' : 'bg-pv-ink text-pv-on-dark')
+          : dark ? 'bg-pv-dark-2 text-pv-on-dark' : 'bg-pv-surface text-pv-ink')}>
+      {state === 'running' ? <span aria-hidden="true" className="grid size-7 place-items-center">
+        <span className="size-4 rounded-full bg-pv-timer-accent" /></span>
+        : <Glyph name={icon} size={26} stroke={2} />}
+      <span className="tabular-nums"><RollingDigits text={label} still={1} /></span>
+    </TapButton>
+  );
+}

@@ -6,7 +6,8 @@
 // (rest-music.tsx: a pause/play or stop key for music and radio only).
 // Tap the photo to open Hjem. A sideways swipe pages the photos. An upward swipe still lifts Ro with the finger
 // and scales Hjem in under it. Ro waits while the timer alarm is up, while a text field has focus or while the
-// page is hidden; on an open recipe it waits 30 minutes. An open Svar never holds it back (svar-present.ts: a voice
+// page is hidden; on an open recipe it waits 30 minutes, and an answer someone works with holds it back as long as it
+// stays itself (svar-stay.ts). Any other open Svar never does (svar-present.ts: a voice
 // answer opens Svar by itself, also over Ro, and goes back 30 s after the conversation; stir() starts the wait again
 // then). The rules
 // are listed in docs/PODVIEW-RULES.md. At night (Natskærm's hours, 21–07 unless set otherwise, Copenhagen) Ro is the
@@ -43,6 +44,7 @@ import {degrees} from './screens/Home';
 import {timerPresentation} from '../screens/timer/presentation';
 import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
+import {useAnswerStays} from './svar-stay';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {RestOffline} from './rest-offline';
@@ -837,7 +839,8 @@ export function Rest({background}: Background) {
   const cooking = useNav(state => currentScreen(state) === 'recipe');
   const {timers} = useBridgeTimers();
   const ringing = timers.some(timer => timer.status === 'done');
-  useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
+  const answering = useAnswerStays();
+  useIdle(ringing || answering, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   return (
     <AnimatePresence>

@@ -48,14 +48,16 @@ export interface Route {
   screen: ScreenId;
   // A full-width interruption (e.g. Svar) can open Kø itself. Resume the original Find page on Back.
   resumeFind?: FindPage[];
-  answer?: {id: string; presented: boolean; expanded?: string; context?: AnswerContext};
+  answer?: {id: string; presented: boolean; expanded?: string; context?: AnswerContext;
+    /** Shown as a picture with Chad in it (screens/SvarDetail.tsx), not as a card beside him. */
+    board?: boolean};
 
 }
 
 export interface NavState {
   stack: Route[];
   findPages: FindPage[];
-  openAnswer: (id: string | null, presented?: boolean, context?: AnswerContext) => void;
+  openAnswer: (id: string | null, presented?: boolean, context?: AnswerContext, board?: boolean) => void;
   expandAnswer: (id: string | null) => void;
   openFind: (page: FindPage) => void;
   // 1 = forward (push), -1 = back.
@@ -89,12 +91,12 @@ const top = (stack: Route[]): ScreenId => stack.at(-1)?.screen ?? 'home';
 export const useNav = create<NavState>(set => ({
   stack: [HOME],
   findPages: [],
-  openAnswer: (id, presented = false, context) => {
+  openAnswer: (id, presented = false, context, board = false) => {
     set(state => {
       const current = state.stack.at(-1);
       if (current?.screen !== 'answers') return state;
       const next = {...current};
-      if (id) next.answer = {id, presented, ...(context ? {context} : {})};
+      if (id) next.answer = {id, presented, ...(context ? {context} : {}), ...(board ? {board} : {})};
       else delete next.answer;
       return {stack: [...state.stack.slice(0, -1), next]};
     });
