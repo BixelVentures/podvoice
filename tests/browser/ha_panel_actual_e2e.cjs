@@ -101,12 +101,14 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  },Date.parse('2026-11-19T16:24:00+01:00'));
  // »Vertikal hop« (owner, 30 Nov): the player's column keeps its layout from its first frame (the web font and the
  // data arriving never move it). Every frame for 2.5 s from the moment it is drawn: each piece's place and height.
+ // A run of words in a line (GlideText) has its font's own height, which the web font changes; its line is measured.
  // A piece in an endless loop (the lights drifting behind the cover while it plays, 2.1.102) is motion, not layout.
  await context.addInitScript(()=>{if(window===window.top)return;const run={frames:[],from:null};window.playerRun=run;
   const looping=n=>n.getAnimations().some(a=>a.effect?.getTiming().iterations===Infinity);
   const tick=ts=>{const aside=document.querySelector('[aria-label="Rummets musik"]');
    if(aside){run.from??=ts;run.frames.push([...aside.querySelectorAll('*')].filter(n=>(!n.children.length||
-    n.tagName==='BUTTON')&&!looping(n)).map(n=>{const box=n.getBoundingClientRect();return [box.top,box.height];}));}
+    n.tagName==='BUTTON')&&!looping(n)).map(n=>{const box=(getComputedStyle(n).display==='inline'?n.parentElement:n)
+     .getBoundingClientRect();return [box.top,box.height];}));}
    if(run.from===null||ts-run.from<2500)requestAnimationFrame(tick);else run.done=true;};requestAnimationFrame(tick);});
  // The fixture's Spotify covers (fixtures/music.ts, https as the panel requires) are answered here: the journey
  // never reaches the network.

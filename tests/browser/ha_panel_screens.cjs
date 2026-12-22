@@ -166,8 +166,8 @@ async function compare(page, actual, expected) {
 
     // Hjem.
     await panel.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/}).waitFor();
-    // Without AI Hjem's three shortcuts are what was heard last.
-    await panel.getByRole('button', {name: /^Musik, Hør igen/}).waitFor();
+    // Hjem's three shortcuts are the add-on's picks for the moment.
+    await panel.getByRole('button', {name: /^Musik, Forslag/}).waitFor();
     await shoot('hjem');
     // Lys.
     await panel.getByRole('button', {name: /^Lys/}).tap();
@@ -220,7 +220,7 @@ async function compare(page, actual, expected) {
     const find = panel.locator('[data-screen=find]');
     // Opening the music widget after a direct visit to Kø restores Lyt nu and the first collection.
     await find.getByRole('radio', {name: 'Lyt nu', exact: true, checked: true}).waitFor();
-    await find.getByRole('button', {name: 'Åbn Rainy Jazz'}).waitFor();
+    await find.getByRole('button', {name: 'Åbn Rainy Jazz', exact: true}).waitFor();
     await find.getByRole('group', {name: 'Fortsæt', exact: true})
       .getByRole('button', {name: /^(Åbn|Afspil) /}).nth(5).waitFor();
     await shoot('find-musik');
