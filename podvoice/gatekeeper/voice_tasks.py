@@ -19,9 +19,9 @@ from .data_result import fitted
 from .voice_rooms import _variants
 
 NAME = "podview_tasks"
-_ZONE = ZoneInfo("Europe/Copenhagen")
+ZONE = ZoneInfo("Europe/Copenhagen")
 _BUDGET_S = 8.0
-_WEEKDAYS = ("mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag")
+WEEKDAYS = ("mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag")
 # The panel's own names until the household has given its own (podview/src/lib/ha/tasks.ts).
 _UNNAMED = ["Barn 1", "Barn 2", "Voksen 1", "Voksen 2"]
 _ANY_TIME = "I løbet af dagen"
@@ -82,8 +82,8 @@ def day(text: str, today: date) -> date | None:
     offset = {"morgen": 1, "overmorgen": 2, "går": -1}.get(folded)
     if offset is not None:
         return today + timedelta(days=offset)
-    if folded in _WEEKDAYS:
-        return today + timedelta(days=(_WEEKDAYS.index(folded) - today.weekday()) % 7)
+    if folded in WEEKDAYS:
+        return today + timedelta(days=(WEEKDAYS.index(folded) - today.weekday()) % 7)
     try:
         return date.fromisoformat(folded)
     except ValueError:
@@ -124,7 +124,7 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
         (job for job in board.jobs if job["day"] == when.weekday()),
         key=lambda job: (job["when"] != _ANY_TIME, job["when"]),
     )
-    base: dict[str, Any] = {"date": when.isoformat(), "weekday": _WEEKDAYS[when.weekday()]}
+    base: dict[str, Any] = {"date": when.isoformat(), "weekday": WEEKDAYS[when.weekday()]}
     who = None
     if args.get("person"):
         who = _person(people, args["person"])
@@ -250,7 +250,7 @@ async def run(
     current: Callable[[], bool],
     now: datetime | None = None,
 ) -> dict:
-    today = (now or datetime.now(_ZONE)).astimezone(_ZONE).date()
+    today = (now or datetime.now(ZONE)).astimezone(ZONE).date()
     when = day(args.get("day", ""), today)
     if when is None:
         return _refused("bad_args", "Dagen skal være en dato, en ugedag, »i dag« eller »i morgen«.")
