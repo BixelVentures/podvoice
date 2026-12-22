@@ -1,9 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import * as faults from '../lib/diagnostics/faults';
+import {createCommandStore} from '../lib/ha/commands';
 import {createFakeHass} from '../lib/ha/ha-fixture';
 import {callService, createHaTransport, haKeys} from '../lib/ha/transport';
 import {createQueryClient} from '../lib/query/client';
-import {installHeartbeat, installUpkeep} from './health';
+import {installHeartbeat, installUpkeep, OFFLINE_TIMEOUT_MS, UNANSWERED_MS, watchUnanswered} from './health';
 
 function panel() {
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
@@ -159,6 +160,52 @@ describe('wall heartbeat', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(onAnswer).not.toHaveBeenCalled();
       expect(fake.calls).toHaveLength(0);
+    } finally {
+      stop();
+    }
+  });
+
+  it('the iPad says it is offline: the link is gone within three seconds, and back at once when it answers', async () => {
+    const {fake, source, client} = panel();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      const stalled = delayedAnswer();
+      const sent = vi.spyOn(fake.hass, 'callWS').mockReturnValue(stalled.promise);
+      window.dispatchEvent(new Event('offline'));
+      await vi.advanceTimersByTimeAsync(OFFLINE_TIMEOUT_MS + 100);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false});
+      sent.mockResolvedValue({});
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: true});
+    } finally {
+      stop();
+    }
+  });
+
+  it('a tap Home Assistant does not answer asks for the link at once, once, and never sends the tap again', async () => {
+    const {fake, source, client} = panel();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const store = createCommandStore(source);
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => info,
+      subscribeDoubt: doubt => watchUnanswered(store, doubt)});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      const silent = new Promise<never>(() => undefined);
+      const beats = vi.spyOn(fake.hass, 'callWS').mockReturnValue(silent);
+      const call = vi.fn(() => silent);
+      const tap = (key: string) => { store.send({key, entityId: null, value: 1, confirm: () => false, call}); };
+      tap('a');
+      await vi.advanceTimersByTimeAsync(1000);
+      tap('b');
+      await vi.advanceTimersByTimeAsync(UNANSWERED_MS + 200);
+      // One question for both, and the second tap does not put the answer off.
+      expect(beats).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(client.getQueryData(haKeys.link)).toMatchObject({connected: false});
+      expect(call).toHaveBeenCalledTimes(2);
     } finally {
       stop();
     }

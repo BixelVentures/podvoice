@@ -82,7 +82,7 @@ describe('Topbar mini player', () => {
     update('paused');
     expect(mini()).toBeNull();
     expect(weather()).toBeTruthy();
-    expect(screen.getByText('18.34')).toBeTruthy();
+    expect(document.querySelector('[data-clock-time]')?.textContent).toBe('18.34');
     expect(fake.calls.filter(call => call.service !== 'speaker_rooms')).toHaveLength(0);
   });
 

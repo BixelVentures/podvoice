@@ -21,6 +21,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import {deleteRecipe, recipesKey, useRecipeUploads} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
+import type {TimerAction} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
 import {
   catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, phaseAt, portionLabel, portionsOf, progressOf,
@@ -324,7 +325,11 @@ function useStepTimers(recipe: Recipe) {
   const epoch = status?.ok ? status.epoch : null;
   return {
     available: !!endpoint && !!epoch,
-    notice: wishNotice(startWish),
+    // Said at the step whose key was tapped: under the last step nobody sees it.
+    notice: (step: number) => {
+      const request = startWish?.value as TimerAction | undefined;
+      return request?.action === 'start' && request.name === stepTimerName(recipe, step) ? wishNotice(startWish) : '';
+    },
     running: (step: number) =>
       timers.find(timer => isRunning(timer) && timer.name === stepTimerName(recipe, step)) ?? null,
     start: (step: number, minutes: number) => {
@@ -407,11 +412,11 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
                       timers.start(index, minutes);
                     }} onOpen={timers.open} />
                 ) : null} />
+              <Notice text={timers.notice(index)} />
             </li>
           );
         })}
       </ol>
-      <Notice text={timers.notice} />
       {footer ? <div className="mt-1 flex border-t border-pv-ink/7 pt-3">{footer}</div> : null}
     </Card>
   );

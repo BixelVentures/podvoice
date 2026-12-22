@@ -3,6 +3,7 @@
 // binary_sensor »PodView væg online« turns off when the beats stop, and flags a wall that still runs an old bundle.
 // Alongside, the frame meter's touch summaries are folded into one »frames« report every few minutes.
 import {recordFault} from '../lib/diagnostics/faults';
+import type {CommandStore} from '../lib/ha/commands';
 import type {HaTransport} from '../lib/ha/transport';
 import {readFailure, transport as appTransport} from '../lib/ha/transport';
 import type {Reporter} from './report';
@@ -84,6 +85,30 @@ function watchIpadReturns(win: Window) {
 
 // Only while visible. HA's ordinary next beat or a new state push can recover the link, with no action replay.
 const HEARTBEAT_TIMEOUT_MS = 5000;
+// The iPad itself says that its network is gone: only an answer already on its way can prove it wrong.
+export const OFFLINE_TIMEOUT_MS = 2500;
+// A tap this old that Home Assistant has not answered puts the link in doubt: ask it now, not at the next beat.
+export const UNANSWERED_MS = 2500;
+
+/** Calls `doubt` once for each command that is still unanswered after UNANSWERED_MS. The command is left alone. */
+export function watchUnanswered(store: CommandStore, doubt: () => void): () => void {
+  const watched = new Map<string, {seq: number; timer: ReturnType<typeof setTimeout>}>();
+  const stop = store.store.subscribe(({wishes}) => {
+    for (const [key, {seq, timer}] of watched) {
+      if (wishes[key]?.seq === seq && wishes[key].phase === 'sending') continue;
+      clearTimeout(timer);
+      watched.delete(key);
+    }
+    for (const wish of Object.values(wishes)) {
+      if (wish?.phase !== 'sending' || watched.has(wish.key)) continue;
+      watched.set(wish.key, {seq: wish.seq, timer: setTimeout(doubt, UNANSWERED_MS)});
+    }
+  });
+  return () => {
+    stop();
+    for (const {timer} of watched.values()) clearTimeout(timer);
+  };
+}
 
 // Desktop-mode iPads identify as Macs. A platform hint never grants access to hardware.
 export function isIpadCompanion(nav: Navigator) {
@@ -95,6 +120,7 @@ export function isIpadCompanion(nav: Navigator) {
 export function installHeartbeat({
   info,
   subscribeRest,
+  subscribeDoubt,
   seconds,
   onAnswer = () => undefined,
   source = appTransport,
@@ -103,6 +129,8 @@ export function installHeartbeat({
 }: {
   info: () => HeartbeatInfo;
   subscribeRest?: (beat: () => void) => () => void;
+  // Calls back when a tap has gone unanswered (watchUnanswered).
+  subscribeDoubt?: (doubt: () => void) => () => void;
   seconds: () => number;
   // HA's answer to a beat: {expected_bundle, stale} (custom_components/podvoice/panel_ws.py).
   onAnswer?: (answer: unknown) => void;
@@ -150,8 +178,11 @@ export function installHeartbeat({
   const invalidate = () => {
     sequence += 1;
     clearTimeout(deadline);
+    givesUpAt = null;
   };
-  const beat = (handleAnswer = true) => {
+  // When the check on its way is given up, or null while none is.
+  let givesUpAt: number | null = null;
+  const beat = (handleAnswer = true, within = HEARTBEAT_TIMEOUT_MS) => {
     if (win.document.visibilityState !== 'visible' || (!handleAnswer && !source.connected())) return;
     const check = source.heartbeat();
     if (!check) return;
@@ -188,28 +219,42 @@ export function installHeartbeat({
     const current = () => id === sequence && win.document.visibilityState === 'visible';
     let expired = false;
     if (handleAnswer) {
+      givesUpAt = now + within;
       deadline = setTimeout(() => {
+        givesUpAt = null;
         if (!current()) return;
         expired = true;
         check.settle(false);
-      }, HEARTBEAT_TIMEOUT_MS);
+      }, within);
     }
     const failed = (error: unknown) => {
       // An explicit HA refusal proves contact. A lost send or timeout still needs the deadline above.
       if (!handleAnswer || !current() || readFailure(error).outcome !== 'rejected') return;
       clearTimeout(deadline);
+      givesUpAt = null;
       check.settle(true);
     };
     try {
       void Promise.resolve(check.hass.callWS(message)).then(answer => {
         if (!handleAnswer || !current()) return;
         clearTimeout(deadline);
+        givesUpAt = null;
         if (check.settle(true) && !expired) onAnswer(answer);
       }, failed);
     } catch (error) {
       failed(error);
     }
   };
+  // The link is in doubt: ask at once. A check on its way that gives up no later is the answer already.
+  const doubt = (within: number) => {
+    if (!source.connected()) return;
+    if (givesUpAt === null || givesUpAt > win.performance.now() + within) beat(true, within);
+  };
+  const offline = () => { doubt(OFFLINE_TIMEOUT_MS); };
+  const online = () => { beat(); };
+  win.addEventListener('offline', offline);
+  win.addEventListener('online', online);
+  const undoubt = subscribeDoubt?.(() => { doubt(HEARTBEAT_TIMEOUT_MS); });
   const schedule = () => {
     clearTimeout(timer);
     const every = Math.min(3600, Math.max(10, seconds() || 60)) * 1000;
@@ -246,6 +291,9 @@ export function installHeartbeat({
     clearTimeout(timer);
     clearTimeout(first);
     unsubscribe?.();
+    undoubt?.();
+    win.removeEventListener('offline', offline);
+    win.removeEventListener('online', online);
     stopReturns?.();
     if (ipadApp) {
       leave();
