@@ -41,5 +41,5 @@ export function NotesMaterial() {
 
 export function CheckMaterial() {
   return <svg data-material="check" viewBox="0 0 144 88" aria-hidden="true"
-    className="pointer-events-none absolute top-[57px] right-3 h-[88px] w-36 fill-pv-tasks-dot">{check}</svg>;
+    className="pointer-events-none absolute top-[56px] right-4 h-[60px] w-[98px] fill-pv-tasks-dot">{check}</svg>;
 }
