@@ -243,6 +243,10 @@ export function AnswersScreen() {
   useEffect(() => {
     if (data?.ok && !missing) keepUses(receipts.split(','));
   }, [data, missing, receipts]);
+  // What was just used stands first on the shelf (SvarShelf.tsx): going back shows it, not the place it was found.
+  useEffect(() => useSvarUse.subscribe(() => {
+    if (useNav.getState().stack.at(-1)?.answer) setOffset(0);
+  }), []);
   // The answer that stood here when the screen opened is simply there; the next one arrives.
   const [arrived, setArrived] = useState<{first: string | null; later: boolean}>({first: null, later: false});
   const openId = page?.id ?? null;

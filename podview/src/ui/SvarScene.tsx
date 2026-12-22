@@ -197,7 +197,7 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
   headline: string; portions: number; of: string; rows: readonly AmountRow[]; facts: readonly SceneFact[];
   changed: boolean; level: number; onPortions: (next: number) => void}) {
   const tone = TOPIC_TONE[topic];
-  const tight = rows.length > 4;
+  const tight = rows.length + facts.length > 4;
   return (
     <>
       <div className="absolute top-[84px] right-10 left-10"><Headline>{headline}</Headline></div>

@@ -1,6 +1,6 @@
 // »Nye svar«: the owner's switch, the picture that is one answer, its keys, and how long it stays. The other test files
 // for Svar run with the switch off and are the proof that nothing has changed there.
-import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -88,6 +88,21 @@ describe('the new answers on the wall', () => {
     const resume = await svar().findByRole('button', {name: /^Fortsæt .*Trin 2 af/});
     await userEvent.click(resume);
     expect(await svar().findByRole('button', {name: 'Forrige trin'})).toBeTruthy();
+  }, 20_000);
+
+  it('shows what was just used at the top of the shelf, and else the place it was left', async () => {
+    addonAnswers.rows = [...row('maanen'), ...row('risengrod')];
+    mount();
+    const list = () => svar().findByRole('region', {name: 'Tidligere svar'});
+    const back = async () => { await userEvent.click(screen.getByRole('button', {name: 'Tilbage'})); };
+    fireEvent.scroll(await list(), {target: {scrollTop: 180}});
+    await openFirst();
+    await back();
+    expect((await list()).scrollTop).toBe(180);
+    await userEvent.click(await svar().findByRole('button', {name: /^Risengrød/}));
+    await userEvent.click(await svar().findByRole('button', {name: 'Næste trin'}));
+    await back();
+    expect((await list()).scrollTop).toBe(0);
   }, 20_000);
 
   it('shows one step at a time, also when »Næste trin« is pressed quickly', async () => {
