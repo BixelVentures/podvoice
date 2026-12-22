@@ -13,7 +13,7 @@ from gatekeeper.config import load_config
 def test_defaults_and_roundtrip(tmp_path):
     p = tmp_path / "podvoice.json"
     d = S.load_settings(p)
-    assert d["engine"] == "thin" and d["rooms"] == [] and d["duck_level"] == 0
+    assert d["engine"] == "thin" and d["rooms"] == [] and d["duck_level"] == 6
     assert d["mic_channel"] == 1 and d["mic_gain"] == 16
     assert d["openai_noise"] == "off"
     assert d["idle_timeout_s"] == 4

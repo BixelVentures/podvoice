@@ -15,7 +15,7 @@ import {useEffect, useLayoutEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
-import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
+import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, playerModel, playKey, roomPlayer, seekKey,
   skipKey, volumeKey, wishedPlay} from '../../lib/ha/media';
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
@@ -269,7 +269,6 @@ function useControls(entityId: string | null) {
   const volume = useStore(commands.store, state => (entityId ? state.wishes[volumeKey(entityId)] : undefined));
   const mute = useStore(commands.store, state => (entityId ? state.wishes[muteKey(entityId)] : undefined));
   const seek = useStore(commands.store, state => (entityId ? state.wishes[seekKey(entityId)] : undefined));
-  const remembered = useStore(mutedLevels, state => (entityId ? state.levels[entityId] : undefined));
   const pending = (wish: typeof play) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
   const wished = wishedPlay(play);
   // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
@@ -277,7 +276,7 @@ function useControls(entityId: string | null) {
   const progress = useProgress(lastKnown ? null : entity, playing);
   const shownVolume = pending(volume) ? (volume?.value as number) : model?.volume ?? null;
   const muted = pending(mute) ? mute?.value === true
-    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model, remembered);
+    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model);
   return {entity, model, lastKnown, play, skip, volume, mute, seek, playing, progress, shownVolume, muted};
 }
 

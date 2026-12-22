@@ -45,12 +45,13 @@ describe('screen pieces', () => {
     expect(screen.getByRole('img', {name: 'Stationsskala'}).className).toContain('opacity-30');
   });
 
-  it('a station tile is ringed in its colour when chosen, and grey and disabled when the radio is unavailable', () => {
+  it('a station tile is black when chosen, as every choice, and grey and disabled when the radio is unavailable', () => {
     const press = vi.fn();
     const {rerender} = render(<StationTile {...P8} selected label="P8 Jazz" onPress={press} />);
     const tile = screen.getByRole('button', {name: 'P8 Jazz'});
     expect(tile.getAttribute('aria-pressed')).toBe('true');
-    expect(tile.style.boxShadow).toContain('3px');
+    expect(tile.className).toContain('bg-pv-ink');
+    expect(tile.getAttribute('style')).toBeNull();
     rerender(<StationTile {...P8} selected={false} disabled label="P8 Jazz" onPress={press} />);
     expect(screen.getByRole<HTMLButtonElement>('button', {name: 'P8 Jazz'}).disabled).toBe(true);
     expect(document.querySelector('img')?.className).toContain('grayscale');

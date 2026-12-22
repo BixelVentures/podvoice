@@ -166,7 +166,7 @@ function DayJobs({board, day, jobs, onOpen}: {
   return (
     <ScrollArea key={day} fade={false} bare className="min-h-0 flex-1 px-4">
       {jobs.map(job => (
-        <div key={job.id} className="flex min-h-[92px] items-center border-b border-pv-ink/10">
+        <div key={job.id} className="flex min-h-[92px] items-center border-pv-ink/10 not-last:border-b">
           <TapToggle aria-label={'Klar · ' + job.what} isDisabled={!board.ready}
             className={cx(pressable, 'grid h-16 w-11 shrink-0 place-items-center rounded-pv-s')}
             isSelected={job.done} onChange={done => { board.update(job, {done}); }}>

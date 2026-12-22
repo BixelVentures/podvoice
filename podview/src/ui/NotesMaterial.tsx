@@ -36,10 +36,11 @@ const check = dots(16, 10, (x, y) => {
 
 export function NotesMaterial() {
   return <svg data-material="notes" viewBox="0 0 243 243" aria-hidden="true"
-    className="pointer-events-none absolute -top-5 -right-7 size-[242px] fill-pv-music-dot">{notes}</svg>;
+    className="pointer-events-none absolute -top-5 -right-7 size-[242px] fill-pv-music-dot
+      [mask-image:linear-gradient(90deg,transparent_36px,#0006_64px,#000_96px)]">{notes}</svg>;
 }
 
 export function CheckMaterial() {
   return <svg data-material="check" viewBox="0 0 144 88" aria-hidden="true"
-    className="pointer-events-none absolute top-[57px] right-3 h-[88px] w-36 fill-pv-tasks-dot">{check}</svg>;
+    className="pointer-events-none absolute top-[56px] right-4 h-[60px] w-[98px] fill-pv-tasks-dot">{check}</svg>;
 }

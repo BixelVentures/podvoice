@@ -43,7 +43,7 @@ const hero = tv({
     root: 'relative flex shrink-0 flex-col overflow-hidden rounded-pv-widget font-pv text-pv-ink shadow-pv-edge',
     head: 'relative flex justify-between',
     eyebrow: 'text-[15px] font-semibold text-pv-ink-3',
-    title: 'm-0 font-extrabold',
+    title: 'm-0 font-extrabold [word-spacing:.1em]',
     sub: 'm-0 font-semibold text-pv-ink-2',
   },
   variants: {
@@ -403,8 +403,9 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
 
 // ---- Room chip ---------------------------------------------------------------------------------------------------
 
-/** A-Robot's room: 64 high, a dot and the name; chosen it takes the robot's tint, a 2-px ring and a red dot. Static
- * (»Denne tur«), it is the same look without a press. */
+/** A-Robot's room: 64 high, a dot and the name; chosen it is black with a check mark in the dot's place (one rule for
+ * a choice, owner 22 Dec: chosen is black, and has a check where several can be). Static (»Denne tur«), it is the
+ * same look without a press. */
 export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, isLocked = false,
   ...data}: {
   label: string;
@@ -417,12 +418,15 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   [data: `data-${string}`]: string | undefined;
 }) {
   const look = cx('flex h-16 min-w-0 items-center gap-2.5 rounded-[20px] px-[18px] text-left font-pv',
-    'text-base font-semibold text-pv-ink transition-[scale,background-color,box-shadow] duration-300',
-    isSelected ? 'bg-pv-robot shadow-[inset_0_0_0_2px_var(--color-pv-robot-dot)]' : 'bg-pv-surface');
+    'text-base font-semibold transition-[scale,background-color,color] duration-300',
+    isSelected ? 'bg-pv-ink text-pv-on-dark' : 'bg-pv-surface text-pv-ink');
   const content = (
     <>
-      <i aria-hidden="true" className={cx('block size-2.5 flex-none rounded-full transition-colors duration-300',
-        isSelected ? 'bg-pv-robot-dot' : 'bg-pv-ink/20')} />
+      {/* The mark's box is the same for both, so the name keeps its place when the room is chosen. */}
+      <span className="grid size-5 flex-none place-items-center" aria-hidden="true">
+        {isSelected ? <Glyph name="check" size={20} stroke={2.4} />
+          : <i className="block size-2.5 rounded-full bg-pv-ink/20" />}
+      </span>
       {/* A long name (»Svend's Værelse«) wraps to two lines in the 64 chip, never cut. */}
       <span className="line-clamp-2 min-w-0 leading-5 break-words">{label}</span>
     </>

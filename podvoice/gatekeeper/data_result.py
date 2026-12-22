@@ -138,3 +138,15 @@ def bounded_tool_output(response: object, *, max_bytes: int = MAX_TOOL_RESULT_BY
         bounded["summary"] = fallback_summary
         output = tool_result_json(bounded)
     return output
+
+
+def fitted(base: dict, key: str, values: list, start: int, more: str) -> dict:
+    """As many whole values as one result holds, and where the rest begins."""
+    kept: list = []
+    for value in values[start:]:
+        rest = start + len(kept) + 1
+        trial = {**base, key: [*kept, value], more: rest}
+        if kept and tool_result_size({"ok": True, "data": trial}) > MAX_TOOL_RESULT_BYTES - 100:
+            return {**base, key: kept, more: start + len(kept)}
+        kept.append(value)
+    return {**base, key: kept}

@@ -129,7 +129,7 @@ describe('Bil on HA', () => {
   });
 
   it('Lås op asks first, then the key itself carries it: »Låser op…«, ✓ »Ulåst«, then »Ulåst · Lås«; '
-    + 'nothing else in the hero moves', async () => {
+    + 'the hero says that the car is being woken, nothing else in it moves', async () => {
     const user = userEvent.setup();
     mount();
     const section = await hero();
@@ -166,7 +166,9 @@ describe('Bil on HA', () => {
     await user.click(key('trunk'));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(commandCalls()).toHaveLength(2);
-    expect(still()).toEqual(before);
+    // What takes the time is said at once where the answer comes (the owner, 22 Dec), in place of the hero's line.
+    expect(still()).toEqual({...before, lines: []});
+    expect(section.textContent).toContain('Vækker bilen …');
     act(() => {
       fake.patch('sensor.model_y_fleet_status', 'online');
     });

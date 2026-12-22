@@ -6,7 +6,7 @@ import {useStore} from 'zustand';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
-import {enginePlaying, isMuted, media, mutedLevels, playKey, wishedPlay} from '../../lib/ha/media';
+import {enginePlaying, isMuted, media, playKey, wishedPlay} from '../../lib/ha/media';
 import {accountOf, hasTrack, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
@@ -35,7 +35,6 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const room = useRoomName(target);
   const entity = useEntity(target);
   const {model, lastKnown} = useShownPlayer(entity, target ?? '');
-  const remembered = useStore(mutedLevels, state => target ? state.levels[target] : undefined);
   const play = useStore(commands.store, state => target ? state.wishes[playKey(target)] : undefined);
   const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   const radioWish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
@@ -69,7 +68,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const notice = error === 'unknown' ? 'Ikke bekræftet' : error === 'not_sent' ? 'Ikke sendt'
     : error === 'rejected' ? 'Afvist' : '';
   const volume = model?.volume;
-  const sound = isMuted(model, remembered) || volume === 0 ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
+  const sound = isMuted(model) ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
     : volume <= 0.1 ? String(Math.round(volume * 100)) + ' %' : '';
   let status = '';
   // Without a destination the chip is just the shortcut to Find musik.

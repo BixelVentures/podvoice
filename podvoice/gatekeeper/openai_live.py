@@ -41,6 +41,7 @@ from .provider_budget import (
 from .talk import NAVIGATION_TOOL
 from .tool_wire import realtime_function_tool
 from .voice import ToolCall
+from .voice_panel import guidance as voice_panel_guidance
 
 _LOG = logging.getLogger(__name__)
 
@@ -638,6 +639,7 @@ class OpenAILiveSession:
                 "ændrer intet på enhederne. Spørgsmål om indhold skal besvares uden sideskift. "
                 "Bekræft kun åbning efter opened. Gentag aldrig forsøget ved manglende bekræftelse."
             )
+        backend_instructions += voice_panel_guidance(names)
         instructions = _primary_tool_inventory(instructions, names)
         configuration: dict[str, Any] = {
             "model": self.model,

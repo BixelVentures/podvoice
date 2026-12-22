@@ -8,6 +8,13 @@ export const GLYPH = {
   cloud: 'M6 18h11a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 6 18z',
   sun: 'M7 19h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 19zM11 8a3 3 0 1 0-5.5 1.7',
   rain: 'M7 15h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 15zM9 18l-1 2.5M13 18l-1 2.5M17 18l-1 2.5',
+  clear: 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4' +
+    'M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4',
+  snow: 'M7 15h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 15zM8 18.5v.01M12 18.5v.01M16 18.5v.01M10 21.5v.01' +
+    'M14 21.5v.01',
+  fog: 'M7 14h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 14zM5 17.5h9M17.5 17.5H19M8.5 21H17',
+  storm: 'M7 14h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.5A3.3 3.3 0 0 0 7 14zM12.5 14l-2.5 4h4l-2.5 4',
+  wind: 'M3 9h9.5A2.5 2.5 0 1 0 10 6.5M3 13h15a2.5 2.5 0 1 1-2.5 2.5M3 17h7.5A2.2 2.2 0 1 1 8.3 19.2',
   robot: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0M10 4.5h4',
   bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z',
   car: 'M3 15v-3l3-4h12l4 4h1v3H3zM10 16a2 2 0 1 1-4 0a2 2 0 1 1 4 0M20 16a2 2 0 1 1-4 0a2 2 0 1 1 4 0',
@@ -73,6 +80,14 @@ export const FILLED = {
 
 export type GlyphName = keyof typeof GLYPH;
 export type FilledName = keyof typeof FILLED;
+
+// The weather's glyph for a condition's icon name (observation.ts), the one set Hjem, the top bar, Ro and Vejr draw.
+const WEATHER: Record<string, GlyphName> = {
+  sun: 'clear', moon: 'moon', 'cloud-sun': 'sun', cloud: 'cloud', 'cloud-rain': 'rain', 'cloud-snow': 'snow',
+  'cloud-fog': 'fog', 'cloud-lightning': 'storm', wind: 'wind',
+};
+export const weatherGlyph = (icon: string | null | undefined): GlyphName =>
+  (icon ? WEATHER[icon] : undefined) ?? 'cloud';
 
 export function Glyph({name, size = 24, stroke = 1.8, className}: {
   name: GlyphName | FilledName;

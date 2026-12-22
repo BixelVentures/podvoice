@@ -79,6 +79,9 @@ export interface WishRequest {
   // outcome (no answer in time, a lost answer) ends it quietly: the control shows the speaker as it is, with no text.
   // HA's explicit refusal and a call that never left are told as before.
   visible?: boolean;
+  // The effect takes so long (a car waking, a robot, a radio stream) that nobody stands and waits for it: a failure is
+  // told until the wall is touched, not for NOTICE_MS only.
+  stands?: boolean;
 }
 
 // The tap a wish is judged against: when it was made and the entity as the page knew it then.
@@ -96,6 +99,8 @@ function engineMark(entity: HassEntityState | null): string {
 export const WISH_TIMEOUT_MS = 6000;
 // A refused or unknown wish is shown this long, unless HA shows what was asked for first.
 export const NOTICE_MS = 5000;
+// A notice that stood until the wall was touched goes this long after the touch, never under the finger.
+export const TOUCH_READ_MS = 1000;
 // How long a newer state that contradicts an observed wish must hold before it is shown (someone else's tap).
 export const CONTRADICT_MS = 3000;
 
@@ -145,6 +150,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const contradictions = new Map<string, ReturnType<typeof setTimeout>>();
   // Keys whose wish is answered by what the control shows (WishRequest.visible).
   const visible = new Set<string>();
+  // Failures of requests that `stands`: when each failed, until a touch lets it end (touched()).
+  const slow = new Set<string>();
+  const standing = new Map<string, number>();
   // Two skips are separate calls. A newer tap owns the UI, but a late failure of an
   // unanswered skip still belongs in diagnostics. Settled calls never enter this set.
   const replacedSkips = new WeakSet<Wish>();
@@ -179,6 +187,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     if (wish && (confirmed || !failed(wish))) conclude(wish, as);
     if (confirmed && wish && confirms.has(key)) recordFault(action(wish), 'ok', Date.now() - wish.sentAt);
     clearTimer(key);
+    standing.delete(key);
     confirms.delete(key);
     moved.delete(key);
     observers.delete(key);
@@ -211,12 +220,22 @@ export function createCommandStore(source: HaTransport = appTransport) {
     observers.delete(key);
     put({...wish, phase, reason}, key);
     clearTimer(key);
-    timers.set(
-      key,
-      setTimeout(() => {
-        if (current(key, id)) end(key);
-      }, NOTICE_MS),
-    );
+    if (slow.has(key)) standing.set(key, Date.now());
+    else endLater(key, id, NOTICE_MS);
+  };
+  const endLater = (key: string, id: number, ms: number) => {
+    timers.set(key, setTimeout(() => {
+      if (current(key, id)) end(key);
+    }, ms));
+  };
+  // Someone is at the wall: what stood where they are (`told`) is read, after at least the time every notice has.
+  const touched = (told: (key: string) => boolean = () => true) => {
+    for (const [key, at] of [...standing]) {
+      if (!told(key)) continue;
+      standing.delete(key);
+      const wish = store.getState().wishes[key];
+      if (wish) endLater(key, wish.seq, Math.max(TOUCH_READ_MS, at + NOTICE_MS - Date.now()));
+    }
   };
 
   // An answered wish with an observation time, judged against the entity as HA now shows it.
@@ -278,6 +297,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
     clearTimer(key);
     moved.delete(key);
     observers.delete(key);
+    standing.delete(key);
+    if (request.stands) slow.add(key);
+    else slow.delete(key);
     if (request.visible) visible.add(key);
     else visible.delete(key);
     const tap: Tap = {at: Date.now(), entity: request.entityId ? source.read(request.entityId) : null};
@@ -371,6 +393,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
       if (confirmed) end(key, wish.phase === 'awaiting');
     },
     reconcile,
+    touched,
     dispose: () => {
       unsubscribe();
       for (const key of [...timers.keys()]) clearTimer(key);
