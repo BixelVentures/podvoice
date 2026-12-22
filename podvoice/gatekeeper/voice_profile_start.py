@@ -83,7 +83,8 @@ async def player(bridge: Any, account: str, native_room: str) -> str | None:
 async def play(
     tools: Any, entity: str, uri: str, where: str, current: Callable[[], bool]
 ) -> tuple[str, str]:
-    """»accepted«, »stale«, »rejected« with its reason, or »unknown«. Home Assistant finishes a sent call."""
+    """»accepted«, »stale«, »withdrawn« by a newer press, »rejected« with its reason, or »unknown«. Home
+    Assistant finishes a sent call."""
     sent = False
     try:
         async with asyncio.timeout(BUDGET_S), tools.home_event_connect() as socket:
@@ -107,6 +108,9 @@ async def play(
                         "media_content_type": (
                             "playlist" if uri.startswith("spotify:playlist:") else "music"
                         ),
+                        # Without it PodConnect answers yes also when a newer press took the start back.
+                        # An older PodConnect does not know it, and answers as before.
+                        "extra": {"tell_withdrawn": True},
                     },
                 }
             )
@@ -124,6 +128,8 @@ async def play(
     # PodConnect says itself whether something may have happened. The family's rules say nothing about
     # it: they stop a start before anything is sent. An error without a reason proves nothing.
     ours = bool(key) and error.get("translation_domain") == "podconnect"
+    if ours and key == "superseded":
+        return "withdrawn", ""
     if said.get("outcome", "nothing_happened") != "nothing_happened" or not (
         ours or error.get("code") in _NOT_RUN
     ):
