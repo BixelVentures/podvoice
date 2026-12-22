@@ -153,6 +153,7 @@ def _due(repeats: dict, week: str) -> dict[str, tuple[str, str, dict]]:
                 "day": day.weekday(),
                 "done": False,
                 "repeat": rule["kind"],
+                "series": rule["id"],
             }
         ]
     }

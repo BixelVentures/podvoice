@@ -219,13 +219,16 @@ export function Dialog({isOpen, title, description, cancelLabel, confirmLabel, c
 export interface SheetProps extends Omit<ModalProps, 'variant' | 'action' | 'role'> {
   /** The close key's name (default »Luk«). */
   closeLabel?: string;
+  /** A quiet key beside the close key (Pligter's »Ret«). */
+  extra?: ReactNode;
 }
 
 /** A sheet over the page (A-Skaerm, »Afspil på«, the sticky line's »Mere ▾«): a centred form sheet 560 wide, a 28/800
  * title (a quiet line under it only for a state), a round 44 close key; a tap outside or a pull down closes it. */
-export function Sheet({closeLabel = 'Luk', onClose, ...props}: SheetProps) {
+export function Sheet({closeLabel = 'Luk', extra, onClose, ...props}: SheetProps) {
+  const close = <IconKey icon="close" aria-label={closeLabel} onPress={onClose} />;
   return (
     <Modal {...props} onClose={onClose} variant="sheet"
-      action={<IconKey icon="close" aria-label={closeLabel} onPress={onClose} />} />
+      action={extra ? <div className="flex shrink-0 items-center gap-1">{extra}{close}</div> : close} />
   );
 }
