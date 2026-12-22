@@ -206,20 +206,22 @@ describe('Robot: the old screen’s remaining facts', () => {
     commands.store.setState({wishes: {}});
   });
 
-  it('Vedligehold has the dock’s brush and filter; what is due is red on its bar, with no count', async () => {
+  it('Vedligehold says what to do and when, the most urgent first, the dock’s parts too', async () => {
     mount();
     const care = await within(view()).findByRole('region', {name: 'Vedligehold'});
-    expect(within(care).getByRole('meter', {name: 'Dockbørste: 250 t'})).toBeTruthy();
-    expect(within(care).getByRole('meter', {name: 'Dockfilter: Nu'})).toBeTruthy();
-    // Filter (12 of 150 t), Sensorer (2 of 30 t) and Dockfilter are due; the bars say so, no »3 påmindelser«.
+    // Filter (12 of 150 t) and Sensorer (2 of 30 t) are near, Dockfilter is due; the brushes are one line.
+    expect(within(care).getAllByRole('listitem').map(row => row.textContent))
+      .toEqual(['Skift dockfilterNu', 'Rens sensorerOm 2 timer', 'Skift filterOm 12 timer']);
+    expect(care.querySelectorAll('[data-care=due]')).toHaveLength(1);
+    expect(within(care).getByText('Børster: 64 timer eller mere')).toBeTruthy();
     expect(within(care).queryByText(/påmindelse/)).toBeNull();
   });
 
-  it('Seneste hændelser has the robot’s own last start, also one from the Roborock app', async () => {
+  it('Seneste ture has the robot’s own last trip, also one from the Roborock app, with its area and time', async () => {
     mount();
-    const events = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
-    expect(within(events).getAllByText('Senest startet').length).toBeGreaterThan(0);
-    expect(within(events).getByText('Senest afsluttet')).toBeTruthy();
+    const events = await within(view()).findByRole('region', {name: 'Seneste ture'});
+    expect(within(events).getByText('Rengøring')).toBeTruthy();
+    expect(within(events).getByText(/^I (dag|går) \d\d\.\d\d · 12,5 m² · 10 min$/)).toBeTruthy();
   });
 
   it('a running trip says its repeat; a fault without a known cause says where to look', async () => {

@@ -139,7 +139,7 @@ async def test_actual_http_progressing_discovery_total_deadline_recovers_fresh_s
                 peer.inject = True
                 probe = asyncio.create_task(router.probe())
                 await asyncio.wait_for(peer.entered.wait(), 1)
-                assert router._fetch_lock.locked() and router.declarations() == old
+                assert router._gate.lock.locked() and router.declarations() == old
                 pending = asyncio.create_task(
                     router.dispatch(
                         "GetLiveContext",
@@ -157,7 +157,7 @@ async def test_actual_http_progressing_discovery_total_deadline_recovers_fresh_s
                 assert not peer.stop_progress.is_set()  # peer progressed until client cancellation
                 assert peer.methods.count("initialize") == 1
                 assert (await asyncio.wait_for(pending, 1))["error_kind"] == "stale_schema"
-                assert not router._fetch_lock.locked()
+                assert not router._gate.lock.locked()
                 assert peer.methods.count("tools/call") == 1
                 failed = router.discovery_status()
                 assert not router.healthy and not mcp.initialized
@@ -296,7 +296,7 @@ async def test_mcp_discovery_external_cancel_or_late_epoch_cannot_publish(
                 assert router.discovery_status() == failed
                 assert not router.healthy and not router._mcp.initialized
                 assert router._mcp_epoch == epoch + 1 and router.declarations() == []
-            assert not router._fetch_lock.locked() and server.inflight == 0
+            assert not router._gate.lock.locked() and server.inflight == 0
             assert server.count("tools/call") == 1
         finally:
             server.page_release.set()
@@ -349,7 +349,7 @@ async def test_discovery_deadline_preserves_actual_active_adapter_and_new_wake(
             assert (
                 not router.healthy
                 and not router._mcp.initialized
-                and not router._fetch_lock.locked()
+                and not router._gate.lock.locked()
             )
             assert session._active and session._close_task is None
             assert (

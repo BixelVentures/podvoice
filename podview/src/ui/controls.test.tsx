@@ -59,13 +59,15 @@ describe('Kit-Kontroller', () => {
     expect(knob?.classList.contains('inset-ring-pv-ink-3')).toBe(true);
   });
 
-  it('SwitchKey: an available off track contrasts with the white knob and differs from an unavailable one', () => {
+  it('SwitchKey: off is the light track with its own edge, and an unavailable one fades as a whole', () => {
     const props = {'aria-label': 'Tænd Pendler', isSelected: false, onChange: vi.fn()};
     const {container, rerender} = render(<SwitchKey {...props} />);
-    const track = () => container.querySelector('i.bg-pv-surface')?.parentElement?.classList;
-    expect(track()?.contains('bg-pv-ink-3')).toBe(true);
+    const track = () => container.querySelector('i')?.parentElement?.classList;
+    expect(track()?.contains('bg-pv-switch-off')).toBe(true);
+    expect(container.querySelector('label')?.hasAttribute('data-disabled')).toBe(false);
     rerender(<SwitchKey {...props} isDisabled />);
-    expect(track()?.contains('bg-pv-ink/16')).toBe(true);
+    expect(track()?.contains('bg-pv-switch-off')).toBe(true);
+    expect(container.querySelector('label')?.hasAttribute('data-disabled')).toBe(true);
   });
 
   it('IconKey and SwitchKey name themselves; a drag’s release is no press', async () => {

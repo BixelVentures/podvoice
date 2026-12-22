@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -458,7 +459,8 @@ async def test_noncompleted_or_missing_usage_never_releases_calls(status, usage)
     await session.connect()
     await session._handle(created(), 1)
     await session._handle(call(), 1)
-    with pytest.raises(LiveProtocolError):
+    # One unfinished answer is not a broken connection; a completed one without usage is.
+    with nullcontext() if status != "completed" else pytest.raises(LiveProtocolError):
         await session._handle(terminal(status=status, usage=usage), 1)
     assert not session._batches
     sdk.response.item.create.assert_not_called()
@@ -1484,8 +1486,7 @@ async def test_terminal_receipt_failed_continuation_cancels(status):
     receipt = await terminal_receipt(session)
     await submit_terminal_results(session)
     await session._handle(created("r2"), 1)
-    with pytest.raises(LiveProtocolError, match="live_backend_not_completed"):
-        await session._handle(terminal("r2", status=status), 1)
+    await session._handle(terminal("r2", status=status), 1)
     assert receipt.cancelled()
     await session.close()
 
@@ -2632,8 +2633,7 @@ async def test_diagnostics_failed_backend_terminal_reports_only_machine_error():
         "type": "failed",
         "error": {"code": "server_error", "message": "private-provider-detail"},
     }
-    with pytest.raises(LiveProtocolError, match="live_backend_not_completed"):
-        await session._handle(event, 1)
+    await session._handle(event, 1)
     error = next(row for row in rows if row["kind"] == "live_provider_error")
     assert error["stage"] == "backend_terminal"
     assert error["provider_error_code"] == "server_error"
@@ -3417,3 +3417,32 @@ async def test_mic_peer_close_during_unmute_ack_retires_the_offer_and_ignores_la
     session.on_webrtc_answer.assert_awaited_once()
     sdk.session.close.assert_awaited_once()
     assert not budget.snapshot(session.api_key, session.backend_model)["production_sessions"]
+
+
+def test_an_unchanged_function_is_checked_once_and_a_changed_one_again(monkeypatch):
+    """server-7: the wall waited for the same schemas to be checked anew at every tap."""
+    from gatekeeper import openai_live
+
+    checked = []
+    real = openai_live.Draft202012Validator.check_schema
+    monkeypatch.setattr(
+        openai_live.Draft202012Validator,
+        "check_schema",
+        lambda schema: checked.append(schema["title"]) or real(schema),
+    )
+
+    def tool(title, **extra):
+        schema = {"type": "object", "title": title, **extra}
+        return {"name": "server_7", "description": "d", "parameters": schema}
+
+    session, _, _ = provider()
+    for title in ("server-7 a", "server-7 a", "server-7 b", "server-7 a"):
+        session.tool_declarations = [tool(title)]
+        assert session.webrtc_configuration()["delegation"]["responses"]["tools"]
+        assert session._validators["server_7"].schema["title"] == title
+    assert checked == ["server-7 a", "server-7 b"]
+    # A refused schema is refused every time.
+    for _ in range(2):
+        session.tool_declarations = [tool("bad", properties={"x": {"$ref": "https://e.invalid"}})]
+        with pytest.raises(LiveProtocolError, match="external_tool_schema_reference"):
+            session.webrtc_configuration()

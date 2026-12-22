@@ -1609,6 +1609,13 @@ class SafeEvalTools:
                 self.fixture_side_effects += int(fixture_result.get("ok") is True)
                 self._device_fixture_token = fixture_result.get("capability_token")
             return json.loads(json.dumps(fixture_result))
+        from .voice_panel import NAMES, VoicePanel
+
+        if name in NAMES and contract is not None:
+            # The wall's own functions answer from fixtures; no router, socket or catalogue.
+            fixture_result = next(case.result for case in contract.cases if case.args == args)
+            self.fixture_side_effects += int(VoicePanel.risk(name, args) != Risk.READ_ONLY)
+            return json.loads(json.dumps(fixture_result))
         result = self._RESULTS.get(name)
         if result is None:
             return {

@@ -10,7 +10,7 @@
 // A tap on an item (Find musik, the idle player's rows, the queue) shows it in the player at once with a loading mark,
 // as the old wall page did (live-music-selection-view.js pendingPlayer): its cover, title and artist, until the
 // speaker plays it (then the speaker's own state, the same cover), or until it fails (the previous state again, the
-// notice »Kunne ikke starte på …«; the player stays on the speaker it shows, and the next start goes there too).
+// notice »Blev afvist på …«; the player stays on the speaker it shows, and the next start goes there too).
 import {useEffect, useLayoutEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';

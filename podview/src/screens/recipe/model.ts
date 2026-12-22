@@ -203,7 +203,8 @@ export function portionsOf(recipe: Recipe): Portions | null {
 // and halves are read as people write them (»1½ time«, »1 1/2 time«, »en halv time«, »halvanden time«). None when the
 // step names no time.
 const MINUTES = String.raw`min\b|minut(?:ter)?\b`;
-const DURATION = new RegExp(String.raw`(?:(${AMOUNT})(?:\s?[–-]\s?${AMOUNT})?|\b(halvanden|(?:en )?halv|en|én))\s?` +
+const DURATION = new RegExp(String.raw`(?:(${AMOUNT})(?:\s?[–-]\s?${AMOUNT})?|` +
+  String.raw`(?:^|[^\wæøåé])(halvanden|(?:en )?halv|en|én))\s?` +
   String.raw`(${MINUTES}|timer?\b|t\b\.?)(?:\s*(?:og\s+|,\s*)?(\d{1,2})\s?(?:${MINUTES}))?`, 'i');
 
 const wordOf = (text: string) => (/^halvanden$/i.test(text) ? 1.5 : /halv$/i.test(text) ? 0.5 : 1);

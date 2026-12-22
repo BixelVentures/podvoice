@@ -168,6 +168,8 @@ async def test_failed_native_backend_never_speaks_without_silence_ack():
     await session._on_live_event(
         LiveBackendComplete("d1", "r1", "failed", None, session.brain._connection_generation)
     )
+    # The provider is gone too, so the unfinished answer cannot be told in the conversation.
+    await until(lambda: session._close_task is not None)
     await session._close_task
 
     assert session._trace_reason == "error:connection"

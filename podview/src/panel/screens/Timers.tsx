@@ -28,7 +28,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import type {Timer, TimerAccess, TimerEvent} from '../../screens/timer/model';
 import {adjustAllowed, cancelAllowed, cardActions, cardContent, pageModel, recentChoices, runningLabel,
   timerName, timerPresentation} from '../../screens/timer/presentation';
-import {adjustTimerDuration, timerDurationLabel, timerTime} from '../../screens/timer/timer-model';
+import {adjustTimerDuration, timerDurationLabel, timerLeft, timerLength} from '../../screens/timer/timer-model';
 import {Button, RecentTimers, SectionLabel, TimerDraft, TimerFace} from '../../ui';
 import type {WidgetState} from '../../ui';
 import {useScreenTitle} from '../titles';
@@ -337,7 +337,6 @@ export function TimersScreen() {
 
 // The Home shortcut's line: the running timer, else what can be done.
 export const RECENT_MS = 6 * 3600_000;
-const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
 // The Home widget's content (K-Widget timer): the first timer's count and state with its ring, else »Start en
 // timer«.
@@ -356,7 +355,8 @@ export function useTimerWidget(): {state: WidgetState<'timer'>; prim: string; ct
   if (!current) {
     // »Senest brugt 5:00« for six hours after the last timer started here (K-Widget, besluttet 11. nov.), then an
     // empty line that keeps its height.
-    return last && until !== null && now < until ? {state: 'start', prim: 'Start en timer', ctx: `Senest brugt ${timerTime(last.seconds)}`}
+    return last && until !== null && now < until ? {state: 'start', prim: 'Start en timer',
+      ctx: `Senest brugt ${timerLength(last.seconds)}`}
       : {state: 'startTom', prim: 'Start en timer', ctx: '\u00a0'};
   }
   const ring = current.duration ? Math.max(0, Math.min(1, current.remaining / current.duration)) : 1;
@@ -366,5 +366,5 @@ export function useTimerWidget(): {state: WidgetState<'timer'>; prim: string; ct
   }
   const paused = current.status === 'paused';
   const ctx = name === 'Timer' ? (paused ? 'På pause' : 'Tæller ned') : paused ? `På pause · ${name}` : name;
-  return {state: paused ? 'pause' : 'koerer', prim: clockOf(current.remaining), ctx, ring, name};
+  return {state: paused ? 'pause' : 'koerer', prim: timerLeft(current.remaining), ctx, ring, name};
 }

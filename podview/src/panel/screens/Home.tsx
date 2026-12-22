@@ -5,8 +5,8 @@ import {OUTCOME} from '../../lib/ha/outcome';
 import {roomFact} from '../../lib/ha/light-rooms';
 import {useNow} from '../../lib/hooks/clock';
 import {weatherOverviewDetail} from '../../screens/weather/view-model';
-import {Widget} from '../../ui';
-import type {GlyphName, WidgetHour} from '../../ui';
+import {weatherGlyph, Widget} from '../../ui';
+import type {WidgetHour} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {useLightRooms} from './Lights';
@@ -18,14 +18,6 @@ import {TaskWidget} from './Tasks';
 import {useTimerWidget} from './Timers';
 import {VehicleTile} from './vehicle-tile';
 import {todayRange, useHaWeather} from './Weather';
-
-// A weather icon (assets/icons names) as the kit's glyph.
-export function weatherGlyph(icon: string | null | undefined): GlyphName {
-  if (!icon) return 'cloud';
-  if (/rain|drizzle|lightning|snow|storm/.test(icon)) return 'rain';
-  if (icon.includes('sun')) return 'sun';
-  return 'cloud';
-}
 
 // »7 °C« or »7°«: the widget and the topbar show degrees without the unit.
 export const degrees = (value: string) => value.replace(/\s*°[CF]$/, '°');

@@ -11,7 +11,7 @@ import {WeatherDays, WeatherHero} from '../Weather';
 import type {WeatherAdvice, WeatherHeroProps} from '../Weather';
 
 const noop = () => undefined;
-const CLOUD = 'assets/icons/cloud.svg';
+const CLOUD = 'cloud' as const;
 const AI = 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.';
 const HOURS = ([['20', '5°', '10 %', '6,2 m/s', 307], ['21', '4°', '9 %', '6,1 m/s', 300],
   ['22', '4°', '9 %', '5,6 m/s', 290], ['23', '3°', '', '5,4 m/s', 285], ['00', '2°', '', '5,1 m/s', 280]] as const)
@@ -79,12 +79,12 @@ export function ScreenPieces() {
         })}
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles">
           {STATIONS.map((row, index) => (
-            <StationTile key={row.id} {...row} selected={index === 4} label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={index === 4} label={row.name} onPress={noop} />
           ))}
         </div>
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles-off">
           {STATIONS.map(row => (
-            <StationTile key={row.id} {...row} selected={false} disabled label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={false} disabled label={row.name} onPress={noop} />
           ))}
         </div>
       </div>

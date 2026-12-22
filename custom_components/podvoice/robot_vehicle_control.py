@@ -107,6 +107,8 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             since_seen[key] = await vehicle_control.connection_since(hass, car, "off")
         return since_seen[key]
 
+    last_known = vehicle_control.LastKnown()
+
     async def vehicle_read() -> dict:
         cars = []
         for car in vehicle_control.discover(hass):
@@ -118,7 +120,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
                 # recorder's last known values stand in, as stale (»Opdateret hh.mm«), not »Status ukendt«.
                 recorded = None
                 if vehicle_control.needs_last_known(row):
-                    recorded = await vehicle_control.last_known(hass, car) or None
+                    recorded = await last_known.read(hass, car) or None
                 # An asleep or offline car is dated by when HA's recorder saw its status turn »off«: the live
                 # sensor's own change is newer after an HA restart or a Tesla Fleet reload.
                 since = None

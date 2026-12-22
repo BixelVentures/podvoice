@@ -34,6 +34,12 @@ _FIELDS = {
     "sink_id",
 }
 
+# The wall's conversation names its timers by this; it can never be a configured room (ToolRouter).
+WALL_TIMERS = "@wall"
+_WALL_ENDPOINT = "talk"  # HA's endpoint for the wall itself: the timers PodView shows and rings.
+_WALL_READY_S = 0.5
+_PANEL_SINK = "panel:"  # PodView's own bell (custom_components/podvoice/timer_bridge.py).
+
 _ACTIONS = ["start", "cancel", "acknowledge_finished", "claim_alert", "report_alert"]
 _V2_FIELDS = _FIELDS | {"delta_seconds", "expected_revision", "lookup_only"}
 
@@ -359,6 +365,9 @@ class HomeAssistantTimers:
         snapshot = self.snapshots.get(endpoint)
         if not self.available(endpoint) or not snapshot:
             return []
+        return self._declare(self.adjust_available(endpoint), f"; epoch {snapshot['epoch']}")
+
+    def _declare(self, adjust: bool, scope: str = "") -> list[dict]:
         descriptions = {
             "podvoice_start_timer": "Start a named HA-owned timer on this conversation's device. "
             "A start receipt is not expiry or audible delivery. Core restart clears native timers.",
@@ -367,7 +376,7 @@ class HomeAssistantTimers:
             "podvoice_cancel_timer": "Cancel one exact timer_id from fresh status. Never guess a name/ID. "
             "For a finished timer this requests alert stop; do not claim physical silence until confirmed.",
         }
-        if self.adjust_available(endpoint):
+        if adjust:
             descriptions["podvoice_adjust_timer"] = (
                 "Adjust one exact active/paused HA timer by delta_seconds from current status. "
                 "The native owner validates its current revision; never invent IDs or duration."
@@ -392,8 +401,7 @@ class HomeAssistantTimers:
             rows.append(
                 {
                     "name": name,
-                    "description": description
-                    + f" HA contract {self.contract}; epoch {snapshot['epoch']}.",
+                    "description": description + f" HA contract {self.contract}{scope}.",
                     "parameters": {
                         "type": "object",
                         "properties": properties,
@@ -665,6 +673,8 @@ class HomeAssistantTimers:
             and finished
             and (
                 not finished["alert_id"]
+                # PodView's bell rings from the bridge's list: taking the timer off it stops it.
+                or finished["sink_id"].startswith(_PANEL_SINK)
                 or finished["physical_drained"]
                 or finished["physical_stopped"]
             )
@@ -679,6 +689,62 @@ class HomeAssistantTimers:
                 **args,
             )
             if ack.get("ok"):
+                result["state"] = ack.get("state", result.get("state"))
                 result["physical_stop_confirmed"] = finished["physical_stopped"]
                 result["physical_drained"] = finished["physical_drained"]
         return result
+
+
+class WallTimers(HomeAssistantTimers):
+    """The wall's own timers, for Chad on the wall: the very same ones PodView shows.
+
+    Chad only commands them. PodView shows a new timer from HA's push and rings it, so there is
+    exactly one alarm. The tools depend on HA's contract alone, never on which timers run now: a
+    talk prepared in advance and the tap that uses it must carry the identical list.
+    """
+
+    def __init__(self, client: httpx.AsyncClient | None, token: str) -> None:
+        super().__init__(client, token)
+        self.bind(_WALL_ENDPOINT, "talk", _WALL_ENDPOINT)
+        self._found = False
+
+    def discover(self, domains: list) -> None:
+        contract = self.contract
+        super().discover(domains)
+        if self.contract != contract:
+            self._found = False
+
+    async def prepare(self) -> None:
+        """Ask HA once, briefly, whether it has the wall's endpoint. Without it Chad has no timers."""
+        if self._found or not self.contract:
+            return
+        contract = self.contract
+        try:
+            async with asyncio.timeout(_WALL_READY_S):
+                state = await self.refresh(_WALL_ENDPOINT)
+        except TimeoutError:
+            return
+        self._found = state.get("ok") is True and self.contract == contract
+
+    def declarations(self, endpoint: str = WALL_TIMERS) -> list[dict]:
+        if not self._found or not self.contract:
+            return []
+        return self._declare(self.command_service == "timer_command_v2")
+
+    async def dispatch(
+        self,
+        name: str,
+        args: dict,
+        endpoint: str,
+        session: str,
+        call_id: str,
+        execution_guard=None,
+        *,
+        deadline: float | None = None,
+    ) -> dict:
+        deadline = time.monotonic() + C.TOOL_TIMEOUT_S if deadline is None else deadline
+        # Between talks nothing reads the wall's timers here: learn HA's current epoch first.
+        await self.refresh(_WALL_ENDPOINT)
+        return await super().dispatch(
+            name, args, _WALL_ENDPOINT, session, call_id, execution_guard, deadline=deadline
+        )

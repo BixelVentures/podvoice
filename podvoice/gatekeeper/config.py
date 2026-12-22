@@ -82,6 +82,7 @@ class Config:
     max_session_min: int = 15  # hard ceiling on one conversation (provider caps at 60)
     reply_streaming: bool = False  # stream the reply FLAC while it generates (experimental)
     speaker_path: str = "announce"  # announce (proven) | auto | direct — see 1.11.1
+    record_talks: bool = False  # the owner's choice while hunting a fault (22 Dec 2026)
     panel_lan_open: bool = False  # True = allow direct LAN access to the panel (unauth'd)
     full_duplex: bool = False  # half-duplex (continued conversation) is the shipped mode;
     # True = open-mic barge-in, the future full-duplex opt-in (not built/validated yet)
@@ -229,6 +230,7 @@ def from_options(opts: dict, *, settings_path: pathlib.Path | None = None) -> Co
         # One production output path. The retired direct experiment required a stock
         # Voice Assistant handshake and therefore cannot be revived by stale settings.
         speaker_path="announce",
+        record_talks=opts.get("record_talks") is True,
         panel_lan_open=bool(opts.get("panel_lan_open", False)),
         # The physical Voice PE release is unconditionally half-duplex. Browser Talk
         # opts into duplex in its separate adapter; no stale/raw option may lower the

@@ -116,6 +116,8 @@
   --color-pv-placeholder: #ECEAE5;
   --color-pv-grey: #8C8A85;
   --color-pv-muted: #6F6A5E;
+  /* K-Switch off: light, with its own thin edge on a white card. */
+  --color-pv-switch-off: #CFCCC5;
   --color-pv-alert: #B07A06;
   --color-pv-weather-dot: #1F55F0;
   --color-pv-weather-line: #3E4660;
@@ -150,7 +152,7 @@
   --color-pv-starting: #C9A227;
   /* Foto-Nat: dim warm red, no blue light. */
   --color-pv-night: #6B3A2C;
-  --color-pv-night-2: #4A2A20;
+  --color-pv-night-2: #643A2B;
   --color-pv-night-3: #3A2018;
 
   --font-pv: "Schibsted Grotesk Variable","Inter Variable",Inter,Arial,Helvetica,sans-serif;

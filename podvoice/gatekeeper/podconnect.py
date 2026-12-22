@@ -24,6 +24,10 @@ class AttentionDown(Exception):
     """Transport error, refusal, timeout, or 5xx — PodConnect unreachable/broken."""
 
 
+class AttentionRefused(AttentionDown):
+    """409: the manager answered, and this lease is not the room's current owner."""
+
+
 class AttentionLeaseRetired(AttentionDown):
     """Exact original UPDATE lease has a manager's durable retirement receipt."""
 
@@ -283,7 +287,10 @@ class AttentionClient:
             if _retired_update_receipt(data, body, room):
                 self._mark_degraded()
                 raise AttentionLeaseRetired(room, body)
-        if r.status_code >= 500 or r.status_code == 409:
+        if r.status_code == 409:
+            self._mark_degraded()
+            raise AttentionRefused(str(r.status_code))
+        if r.status_code >= 500:
             self._mark_degraded()
             raise AttentionDown(str(r.status_code))
         r.raise_for_status()

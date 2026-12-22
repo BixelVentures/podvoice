@@ -59,8 +59,8 @@ export interface ModalProps {
 const SURFACE = {dialog: 'w-[480px] p-7', sheet: 'w-[560px] p-8'} as const;
 const GAP = {dialog: 'gap-5', sheet: 'gap-6'} as const;
 const TITLE = {
-  dialog: 'text-2xl leading-[30px] font-extrabold tracking-[-0.01em]',
-  sheet: 'text-[28px] leading-[34px] font-extrabold tracking-[-0.02em]',
+  dialog: 'text-2xl leading-[30px] font-extrabold tracking-[-0.01em] [word-spacing:.08em]',
+  sheet: 'text-[28px] leading-[34px] font-extrabold tracking-[-0.02em] [word-spacing:.08em]',
 } as const;
 const DESCRIPTION = {
   dialog: 'text-[17px] leading-6 text-pv-ink-2',
@@ -219,13 +219,16 @@ export function Dialog({isOpen, title, description, cancelLabel, confirmLabel, c
 export interface SheetProps extends Omit<ModalProps, 'variant' | 'action' | 'role'> {
   /** The close key's name (default »Luk«). */
   closeLabel?: string;
+  /** A quiet key beside the close key (Pligter's »Ret«). */
+  extra?: ReactNode;
 }
 
 /** A sheet over the page (A-Skaerm, »Afspil på«, the sticky line's »Mere ▾«): a centred form sheet 560 wide, a 28/800
  * title (a quiet line under it only for a state), a round 44 close key; a tap outside or a pull down closes it. */
-export function Sheet({closeLabel = 'Luk', onClose, ...props}: SheetProps) {
+export function Sheet({closeLabel = 'Luk', extra, onClose, ...props}: SheetProps) {
+  const close = <IconKey icon="close" aria-label={closeLabel} onPress={onClose} />;
   return (
     <Modal {...props} onClose={onClose} variant="sheet"
-      action={<IconKey icon="close" aria-label={closeLabel} onPress={onClose} />} />
+      action={extra ? <div className="flex shrink-0 items-center gap-1">{extra}{close}</div> : close} />
   );
 }

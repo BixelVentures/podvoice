@@ -11,7 +11,7 @@ import {enginePlaying, isMuted, media, playKey, wishedPlay} from '../../lib/ha/m
 import {accountOf, hasTrack, isActive, MOVE_KEY, movingTo, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
-import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
+import {Button, cx, GlideGroup, GlideText, Glyph, pressable, TapButton} from '../../ui';
 import {MusicArtwork} from '../../ui/Cover';
 import {currentScreen, useNav} from '../nav';
 import {stopWallTalk} from '../wall-talk';
@@ -116,11 +116,13 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
               : <Glyph name="music" size={inPanel ? 26 : 22} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cx('truncate font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
-            {title || emptyLabel}
-          </span>
-          {subtitle ? <span className={cx('truncate font-medium text-pv-ink-3',
-            inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</span> : null}
+          <GlideGroup key={title} resting={!playing}>
+            <GlideText className={cx('font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
+              {title || emptyLabel}
+            </GlideText>
+            {subtitle ? <GlideText className={cx('font-medium text-pv-ink-3',
+              inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</GlideText> : null}
+          </GlideGroup>
         </span>
         {inPanel && home && !title ? (
           <motion.span data-music-chevron="" aria-hidden="true" className="mr-2 text-pv-ink-2"

@@ -224,12 +224,11 @@ describe('Robot on HA', () => {
       .toBeTruthy();
   });
 
-  it('Vedligehold shows the robot’s own counters; a part nearly due is red', async () => {
+  it('Vedligehold shows the robot’s own counters; as tasks', async () => {
     mount();
     const care = await within(view()).findByRole('region', {name: 'Vedligehold'});
-    expect(within(care).getByRole('meter', {name: 'Hovedbørste: 142 t'})).toBeTruthy();
-    const sensor = within(care).getByRole('meter', {name: 'Sensorer: 2 t'});
-    expect(sensor.firstElementChild?.className).toContain('bg-pv-danger');
+    expect(within(care).getByText('Rens sensorer')).toBeTruthy();
+    expect(within(care).getByText('Om 2 timer')).toBeTruthy();
   });
 
   it('a refusal is shown honestly and never resent', async () => {

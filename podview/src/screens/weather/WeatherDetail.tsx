@@ -7,7 +7,7 @@
 // 30 %; Home Assistant away is a compact notice in the advice's slot (the hybrid rule). React keys keep each hour and
 // day the same element across updates (no rebuild, no blink).
 import {OFFLINE_TEXT} from '../../lib/ha/outcome';
-import {iconUrl} from '../../ui';
+import {weatherGlyph} from '../../ui';
 import {ColumnFade, WeatherDays, WeatherHero} from '../../ui/Weather';
 import type {WeatherAdvice, WeatherDayRow, WeatherHourCell} from '../../ui/Weather';
 import {forecastLine} from './forecast-line';
@@ -31,7 +31,7 @@ function hourCell(hour: WeatherHour): WeatherHourCell {
   return {
     id: hour.id,
     time: hour.time,
-    icon: hour.icon ? iconUrl(hour.icon) : null,
+    icon: hour.icon ? weatherGlyph(hour.icon) : null,
     condition: hour.condition,
     temperature: degrees(hour.temperature),
     rain: hour.rain,
@@ -69,7 +69,7 @@ export function WeatherDetail({model, connected = true}: {model: WeatherDetailMo
   const days: WeatherDayRow[] = model.days.map(day => ({
     id: day.id,
     day: day.day,
-    icon: iconUrl(day.icon || 'dash'),
+    icon: day.icon ? weatherGlyph(day.icon) : null,
     condition: day.condition,
     low: degrees(day.low),
     high: degrees(day.high),
