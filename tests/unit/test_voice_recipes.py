@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from gatekeeper import podview, voice_recipes
 from gatekeeper.data_result import tool_result_size
 from gatekeeper.podview import PodViewBridge
@@ -38,6 +40,18 @@ def test_ingredients_and_one_step_are_read_with_the_walls_own_timer():
     assert burger["phase"] == "Hvile og hævning"
     assert burger["timer"]["name"] == "Hvile og hævning" and burger["timer"]["seconds"] > 60
     assert read(recipe=row["id"], step=99)["error_kind"] == "no_step"
+
+
+@pytest.mark.parametrize(
+    ("step", "minutes"),
+    json.loads(
+        Path(__file__).parents[1].joinpath("fixtures", "recipe_step_minutes.json").read_text()
+    ),
+)
+def test_a_steps_time_is_read_exactly_as_the_wall_reads_it(step, minutes):
+    recipe = {"title": "Ret", "steps": [step]}
+    timer = voice_recipes.timer(recipe, 0)
+    assert (timer and timer["seconds"] // 60) == minutes
 
 
 def test_a_step_without_a_phase_names_its_timer_after_the_recipe():
