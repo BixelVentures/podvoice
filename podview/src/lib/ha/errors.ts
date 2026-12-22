@@ -186,6 +186,10 @@ export function readHaError(error: unknown): HaFailure {
 // The integration bridges' closed refusal codes (podvoice's music bridge: queue rows, moves), in the same words.
 export const REASON_CODES: Record<string, string> = {
   ...PODCONNECT,
+  // The family's speaker rules, from a bridge that does not name the room.
+  room_action_not_allowed: 'Familiens højttalerregler tillader det ikke',
+  other_account_playing: 'En anden Spotify-konto spiller der',
+  room_unknown: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i',
   not_podconnect: 'Højttaleren styres ikke af PodConnect',
   other_account: 'En anden Spotify-konto spiller der',
   same_room: 'Musikken spiller allerede der',
