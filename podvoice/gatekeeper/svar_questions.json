@@ -310,7 +310,7 @@
    "show": true,
    "title": "Skitur",
    "summary": "Billetterne skal hentes, inden I kører",
-   "topic": "sport",
+   "topic": "natur",
    "hero": {
     "kind": "list",
     "check": true,

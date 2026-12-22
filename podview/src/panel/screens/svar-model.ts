@@ -113,6 +113,7 @@ export function svarKind(answer: Answer): string {
   if (svarHomeDomain(answer)) return 'Hjem';
   if (svarTone(answer) === 'vejr') return 'Vejr';
   if (svarTone(answer) === 'musik') return 'Musik';
+  if (answer.kind === 'board') return 'Svar';
   const base = KIND[answer.kind] ?? answerCatalog[answer.kind] ?? 'Visuelt svar';
   const match = (answer.content as {match?: {date?: string}} | undefined)?.match;
   return answer.kind === 'sport-result' && match?.date ? `${base} · ${match.date}` : base;

@@ -8,7 +8,7 @@ import {cx, Glyph, pressable, ScrollArea, TapButton} from '../../ui';
 import {TOPIC_TONE, TopicProp} from '../../ui/SvarScene';
 import {svarClock, svarKind, svarRowTime, svarThreadTitle} from './svar-model';
 import type {SvarThread} from './svar-model';
-import {clockOf, sceneOf} from './svar-scene';
+import {clockOf, gistOf, sceneOf} from './svar-scene';
 import type {Scene} from './svar-scene';
 import {inUse, useSvarUse} from './svar-use';
 import type {Use} from './svar-use';
@@ -64,6 +64,7 @@ function ShelfItem({thread, onOpen}: {thread: SvarThread; onOpen: (answer: Answe
   const scene = sceneOf(main);
   const topic = scene?.topic ?? 'viden';
   const tone = TOPIC_TONE[topic];
+  const gist = scene && gistOf(scene);
   const title = scene?.title || svarThreadTitle(thread) || svarKind(main);
   const time = observedAt > 0 ? svarClock(observedAt) : '';
   const count = followUps.length + 1;
@@ -71,9 +72,13 @@ function ShelfItem({thread, onOpen}: {thread: SvarThread; onOpen: (answer: Answe
     <TapButton data-answer-row="" data-answer-id={id} data-thread={id} onPress={() => { onOpen(main); }}
       aria-label={[title, count > 1 ? `${String(count)} svar` : '', time].filter(Boolean).join(', ')}
       className={cx(pressable, 'flex w-full flex-col gap-3 rounded-pv-widget text-left')}>
-      <span className={cx('grid h-[148px] w-full place-items-end justify-center overflow-hidden rounded-pv-widget pb-3.5',
-        tone.table)}>
-        <TopicProp topic={topic} dot={4} {...(scene?.hero?.kind === 'number' ? {time: clockOf(scene.hero.value)} : {})} />
+      <span className={cx('relative flex h-[156px] w-full overflow-hidden rounded-pv-widget', tone.table, tone.ink)}>
+        {gist ? <span className={cx('absolute top-3.5 left-4 font-extrabold tracking-[-.04em] whitespace-nowrap',
+          gist.length <= 6 ? 'text-[46px] leading-[50px]' : gist.length <= 11 ? 'text-[32px] leading-[42px]'
+            : 'text-[22px] leading-8')}>{gist}</span> : null}
+        <span aria-hidden="true" className={cx('absolute', gist ? 'right-3 bottom-3' : 'bottom-3.5 left-1/2 -translate-x-1/2')}>
+          <TopicProp topic={topic} dot={gist ? 3 : 4}
+            {...(scene?.hero?.kind === 'number' ? {time: clockOf(scene.hero.value)} : {})} /></span>
       </span>
       <span className="flex w-full flex-col gap-0.5 px-1.5">
         <span className="line-clamp-2 text-[21px] leading-[26px] font-semibold tracking-[-.012em]">{title}</span>

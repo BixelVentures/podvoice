@@ -92,7 +92,8 @@ function ChadHere({voice, spot}: {voice: AnswerVoiceControl; spot: Spot}) {
         className={cx(pressable, 'relative block rounded-full')}>
         {spot.filled ? <span aria-hidden="true" className="absolute top-[30%] left-[19%] h-[50%] w-[62%] rounded-[48%]
           bg-[#ffb583]" /> : null}
-        <Chad phase={muted ? 'ready' : phase} size={CHAD_SIZE} level={level ?? 0} />
+        <span className="relative block"><Chad phase={muted ? 'ready' : phase} size={CHAD_SIZE} level={level ?? 0} />
+        </span>
       </TapButton>
     </motion.div>
   );
@@ -169,7 +170,7 @@ function Hero({scene, answer, use, id, enter}: {scene: Scene; answer: Answer; us
       const now = hero.steps[at];
       return <Steps {...shared} steps={hero.steps} at={at} enter={enter || use?.step !== undefined}
         onStep={next => { touchAnswer(id, {step: next}); }}
-        timer={now?.seconds ? <StepTimer key={at} id={id} seconds={now.seconds} dark={!!TOPIC_TONE[topic].dark}
+        timer={now?.seconds ? <StepTimer key={`timer-${String(at)}`} id={id} seconds={now.seconds} dark={!!TOPIC_TONE[topic].dark}
           name={`${scene.title || svarKind(answer)}, trin ${String(at + 1)}`} /> : null} />;
     }
     case 'timeline':

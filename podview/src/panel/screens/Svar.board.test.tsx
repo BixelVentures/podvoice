@@ -14,6 +14,7 @@ import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
+import {fit} from '../../ui/SvarScene';
 import {amountText} from './svar-scene';
 import {bestMusic, sameRoom} from './SvarActions';
 import {resetSvarUse, stayUntil, TIMER_STAY_MS, touchAnswer, USE_STAY_MS, toldChad, useSvarUse} from './svar-use';
@@ -89,6 +90,18 @@ describe('the new answers on the wall', () => {
     expect(await svar().findByRole('button', {name: 'Forrige trin'})).toBeTruthy();
   }, 20_000);
 
+  it('shows one step at a time, also when »Næste trin« is pressed quickly', async () => {
+    addonAnswers.rows = row('risengrod');
+    mount();
+    await openFirst();
+    await userEvent.click(await svar().findByRole('button', {name: 'Næste trin'}));
+    await userEvent.click(svar().getByRole('button', {name: 'Næste trin'}));
+    const card = svar().getByRole('article');
+    expect(card.querySelectorAll('p[aria-live="polite"]')).toHaveLength(1);
+    expect(card.textContent).toContain('Trin 3 af 4');
+    expect(card.textContent).not.toContain('Kog 3 dl');
+  }, 20_000);
+
   // The add-on keeps 20 conversations; the 24 pictures are brought in two rounds.
   it.each([[0, 12], [12, 24]])('draws every one of the test answers (%i–%i)', async (from, to) => {
     const part = rows.slice(from, to);
@@ -125,6 +138,13 @@ describe('what the family does with an answer', () => {
     expect([[.5, 'tsk'], [1.5, 'dl'], [4.5, null], [375, 'g'], [7.5, 'dl'], [2.24, 'dl'], [22.2, 'stk'], [3, null]]
       .map(([amount, unit]) => amountText(amount as number, unit as string | null)))
       .toEqual(['½', '1½', '4½', '375', '7½', '2¼', '22', '3']);
+  });
+
+  it('makes a text smaller instead of breaking a long word', () => {
+    const sizes = [[24, 'text-[92px]'], [90, 'text-[52px]'], [600, 'text-[23px]']] as const;
+    expect(fit('Tag en pause', sizes, 660)).toBe('text-[92px]');
+    expect(fit('Undervisningseksempel', sizes, 660)).toBe('text-[52px]');
+    expect(fit('x'.repeat(80), sizes, 660)).toBe('text-[23px]');
   });
 
   it('knows the room as it is said, and never another one', () => {

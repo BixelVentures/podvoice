@@ -152,6 +152,33 @@ export function sceneOf(answer: Answer): Scene | null {
   return null;
 }
 
+/** The answer in the fewest signs, for the shelf: its figure, its first or its highest. Null when words say it best. */
+export function gistOf({hero}: Scene): string | null {
+  const short = (text: string | null | undefined, most = 18) => (text && text.length <= most ? text : null);
+  switch (hero?.kind) {
+    case 'number':
+    case 'word':
+      return short([hero.value, hero.unit].filter(Boolean).join(hero.unit === '°' ? '' : ' '));
+    case 'match':
+      return hero.homeScore === null || hero.awayScore === null ? null
+        : `${String(hero.homeScore)} – ${String(hero.awayScore)}`;
+    case 'quantity':
+      return short(`${String(hero.portions)} ${hero.of}`);
+    case 'steps':
+      return `${String(hero.steps.length)} trin`;
+    case 'timeline':
+      return short(hero.events[0]?.time);
+    case 'list':
+      return hero.check ? `${String(hero.items.length)} ting` : null;
+    case 'comparison': {
+      const bars = barsOf(hero);
+      return short(bars?.find(item => item.share === 1)?.text);
+    }
+    default:
+      return null;
+  }
+}
+
 /** What the answer already had ticked when it was made. */
 export function ticksOf(answer: Answer): number[] {
   if (answer.kind !== 'checklist') return [];

@@ -82,16 +82,22 @@ const RightProp = ({topic, time = null}: {topic: Topic; time?: {hour: number; mi
 
 // ---- Words -----------------------------------------------------------------------------------------------------------
 
+type Sizes = readonly (readonly [number, string])[];
 /** The size a text gets in its place: as large as it can be read whole. */
-const step = (length: number, sizes: readonly (readonly [number, string])[]) =>
-  sizes.find(([most]) => length <= most)?.[1] ?? sizes.at(-1)?.[1] ?? '';
+const step = (length: number, sizes: Sizes) => sizes.find(([most]) => length <= most)?.[1] ?? sizes.at(-1)?.[1] ?? '';
+/** A word is never broken in the middle: a long one makes the text smaller. The bold letters are about .54 em wide. */
+export const fit = (text: string, sizes: Sizes, width: number) => {
+  const word = Math.max(...text.split(/[\s-]+/).map(part => part.length));
+  return step(text.length, sizes.filter(([, size]) => word * .54 * Number(/\[(\d+)px/.exec(size)?.[1]) <= width)
+    .concat(sizes.slice(-1)));
+};
 
 const HEADLINE = [[34, 'text-[52px] leading-[56px]'], [64, 'text-[44px] leading-[48px]'],
   [110, 'text-[34px] leading-[40px]'], [600, 'text-[26px] leading-[34px]']] as const;
 
-export function Headline({children, className}: {children: string; className?: string}) {
+export function Headline({children, className, width = 640}: {children: string; className?: string; width?: number}) {
   return <h2 className={cx('font-bold tracking-[-.028em] text-balance wrap-break-word',
-    step(children.length, HEADLINE), className)}>{children}</h2>;
+    fit(children, HEADLINE, width), className)}>{children}</h2>;
 }
 
 export interface SceneFact {
@@ -134,7 +140,7 @@ export function Figure({value, unit, label, note, part, topic, headline, facts, 
   const tone = TOPIC_TONE[topic];
   return (
     <>
-      <div className={cx(LEFT, 'top-[92px] bottom-[116px] justify-center gap-6')}>
+      <div className={cx(LEFT, 'top-[92px] bottom-[116px] w-[712px]! justify-center gap-6')}>
         <p className="flex flex-wrap items-baseline gap-x-4 font-extrabold tracking-[-.05em]">
           <span className={cx('max-w-full wrap-break-word', step(value.length + (unit && unit.length > 2 ? 1 : 0), FIGURE))}>{value}</span>
           {unit ? <span className="text-[64px] leading-[64px] font-bold tracking-[-.03em]">{unit}</span> : null}
@@ -161,7 +167,7 @@ export function Words({topic, headline, facts}: Omit<HeroProps<null>, 'hero'>) {
       <ScrollArea className={cx(LEFT, 'top-[84px] bottom-[116px]')}>
         <div className="my-auto flex flex-col gap-9 py-2">
           <h2 className={cx('font-bold tracking-[-.03em] text-balance wrap-break-word',
-            step(headline.length, SPEECH))}>{headline}</h2>
+            fit(headline, SPEECH, 660))}>{headline}</h2>
           <Facts facts={facts} tone={TOPIC_TONE[topic]} />
         </div>
       </ScrollArea>
@@ -191,7 +197,7 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
   headline: string; portions: number; of: string; rows: readonly AmountRow[]; facts: readonly SceneFact[];
   changed: boolean; level: number; onPortions: (next: number) => void}) {
   const tone = TOPIC_TONE[topic];
-  const tight = rows.length > 5;
+  const tight = rows.length > 4;
   return (
     <>
       <div className="absolute top-[84px] right-10 left-10"><Headline>{headline}</Headline></div>
@@ -213,10 +219,10 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
       <ScrollArea as="ul" aria-label="Mængder" className="absolute top-[196px] right-10 bottom-[116px] w-[424px]">
         {rows.map(row => (
           <li key={row.label} className={cx('flex items-baseline gap-4 border-b border-pv-ink/10 last:border-0',
-            tight ? 'py-2' : 'py-3.5')}>
-            <span className={cx('flex w-[186px] flex-none items-baseline gap-2 font-bold tracking-[-.025em] tabular-nums',
+            tight ? 'py-[7px]' : 'py-3.5')}>
+            <span className={cx('flex w-[186px] flex-none items-baseline gap-2 font-bold tracking-[-.025em]',
               tight ? 'text-[34px] leading-10' : 'text-[46px] leading-[50px]', changed && tone.accent)}>
-              <RollingDigits text={row.amount} />
+              <span>{row.amount}</span>
               {row.unit ? <span className="text-[24px] font-semibold">{row.unit}</span> : null}
             </span>
             <span className={cx('min-w-0 font-medium wrap-break-word',
@@ -284,10 +290,10 @@ export function Steps({steps, at, topic, headline, facts, enter, onStep, timer}:
           {facts.map(fact => <span key={fact.label} className={cx('text-[22px] font-medium', tone.soft)}>
             {`${fact.label}: ${fact.value}`}</span>)}
         </p>
-        <motion.p key={at} initial={enter ? {opacity: 0, x: reduced ? 0 : 24} : false} animate={{opacity: 1, x: 0}}
+        <motion.p key={`text-${String(at)}`} initial={enter ? {opacity: 0, x: reduced ? 0 : 24} : false} animate={{opacity: 1, x: 0}}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
           aria-live="polite" className={cx('max-w-[1000px] font-bold tracking-[-.03em] text-balance wrap-break-word',
-            step(text.length, STEP_TEXT))}>{text}</motion.p>
+            fit(text, STEP_TEXT, 1000))}>{text}</motion.p>
         {timer}
       </div>
       <Stones count={steps.length} y={STEP_Y} current={at} tone={tone} done={index => index < at}
@@ -342,7 +348,7 @@ export function Timeline({events, at, topic, headline, facts, onPick}: {events: 
             style={{left: stoneX(index, events.length) - gap / 2, top: PLAN_Y + 34, width: gap}}>
             {event.time ? <span className={cx('font-extrabold tracking-[-.035em]',
               event.time.length <= 5 ? 'text-[54px] leading-[58px]' : 'text-[30px] leading-[58px]')}>
-              {event.time}</span> : null}
+              {event.time}</span> : events.some(item => item.time) ? <span aria-hidden="true" className="h-[58px]" /> : null}
             <span className="text-[24px] leading-[30px] font-semibold text-balance wrap-anywhere">{event.label}</span>
             {event.detail ? <span className={cx('text-[19px] leading-[25px] text-balance', tone.soft)}>{event.detail}</span>
               : null}
@@ -359,7 +365,9 @@ const PICK_SIZE = [[20, 'text-[60px] leading-[64px]'], [26, 'text-[46px] leading
 /** Things to choose between: a tap is a choice Chad can hear about (»den«). */
 export function Picks({items, picked, large, tone, onPick}: {items: readonly Labelled[]; picked: number | null;
   large: boolean; tone: Tone; onPick: (index: number | null) => void}) {
-  const size = step(Math.max(...items.map(item => item.label.length), large ? 0 : 27), PICK_SIZE);
+  // One size for them all: that of the longest one, and never larger than 34 px beside a picture.
+  const longest = items.reduce((most, item) => (item.label.length > most.length ? item.label : most), '');
+  const size = fit(longest, large ? PICK_SIZE : PICK_SIZE.slice(2), large ? 660 : 430);
   return (
     <div role="group" aria-label="Valgmuligheder" className="flex flex-col items-start gap-1">
       {items.map((item, index) => (
@@ -487,7 +495,7 @@ export function Table({columns, rows, topic, headline, facts}: {columns: readonl
   const longest = Math.max(...rows.flatMap(row => row.values.map(value => value?.length ?? 0)));
   return (
     <>
-      <div className={cx('absolute top-[84px] bottom-[108px] left-10 flex flex-col gap-6', wide ? 'right-10' : 'w-[700px]')}>
+      <div className={cx('absolute top-[84px] bottom-[108px] left-10 flex flex-col gap-6', wide ? 'right-10' : 'w-[664px]')}>
         <Headline>{headline}</Headline>
         <ScrollArea className="flex min-h-0 flex-1 flex-col">
           <table className="my-auto w-full table-fixed border-collapse text-left">
@@ -501,7 +509,7 @@ export function Table({columns, rows, topic, headline, facts}: {columns: readonl
                   wrap-break-word">{row.label}</th>
                 {row.values.map((value, index) => (
                   <td key={columns[index]} className={cx('py-5 pl-4 font-bold tracking-[-.025em] wrap-break-word',
-                    longest <= 12 && !wide ? 'text-[46px] leading-[50px]' : longest <= 14 ? 'text-[34px] leading-10'
+                    longest <= (columns.length > 1 ? 8 : 12) && !wide ? 'text-[46px] leading-[50px]' : longest <= 14 ? 'text-[34px] leading-10'
                       : 'text-[22px] leading-7 font-semibold', !value && tone.soft)}>
                     {value ?? <span aria-label="Ikke oplyst">–</span>}</td>
                 ))}
@@ -549,7 +557,7 @@ export function Match({hero, headline, facts}: HeroProps<Extract<BoardHero, {kin
         {hero.homeScore === null || hero.awayScore === null
           ? <p className="flex-none pt-9 text-[60px] leading-[60px] font-bold tracking-[-.03em]">mod</p>
           : <p className="flex-none text-[208px] leading-[184px] font-extrabold tracking-[-.05em]">
-            {`${String(hero.homeScore)}–${String(hero.awayScore)}`}</p>}
+            {hero.homeScore}<span className="mx-4 font-bold">–</span>{hero.awayScore}</p>}
         {side('away')}
       </div>
       <div className="absolute left-10" style={{top: FLOOR - 128}}>
@@ -575,7 +583,7 @@ export function Orbit({hero, topic, headline, facts, picked, onPick}: HeroProps<
       <div className="absolute" style={{left: 884, top: SUN.y - 108}}>
         <Dots width={216} height={216} paint={earth} value={part && SUMMER.test(part.label) ? 1 : 0} /></div>
       <div className="absolute top-[84px] bottom-[116px] left-10 flex w-[430px] flex-col gap-6">
-        <Headline>{headline}</Headline>
+        <Headline width={430}>{headline}</Headline>
         <Picks items={hero.parts} picked={picked} large={false} tone={tone} onPick={onPick} />
         <Facts facts={facts} tone={tone} />
       </div>
@@ -590,7 +598,7 @@ export function PictureBoard({image, parts, picked, topic, headline, facts, onPi
   return (
     <>
       <div className="absolute top-[84px] bottom-[124px] left-10 flex w-[452px] flex-col gap-6">
-        <Headline>{headline}</Headline>
+        <Headline width={430}>{headline}</Headline>
         <ScrollArea className="min-h-0 flex-1">
           {parts.length ? <Picks items={parts} picked={picked} large={false} tone={tone} onPick={onPick} /> : null}
           {caption ? <p className={cx('text-[21px] leading-[30px]', tone.soft)}>{caption}</p> : null}

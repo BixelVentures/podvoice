@@ -91,11 +91,13 @@ const top = (stack: Route[]): ScreenId => stack.at(-1)?.screen ?? 'home';
 export const useNav = create<NavState>(set => ({
   stack: [HOME],
   findPages: [],
-  openAnswer: (id, presented = false, context, board = false) => {
+  openAnswer: (id, presented = false, context, asBoard) => {
     set(state => {
       const current = state.stack.at(-1);
       if (current?.screen !== 'answers') return state;
       const next = {...current};
+      // Not said: as the open one, until Svar has the answer itself (Answers.tsx).
+      const board = asBoard ?? current.answer?.board;
       if (id) next.answer = {id, presented, ...(context ? {context} : {}), ...(board ? {board} : {})};
       else delete next.answer;
       return {stack: [...state.stack.slice(0, -1), next]};

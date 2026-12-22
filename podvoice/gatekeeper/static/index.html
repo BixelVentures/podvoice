@@ -86,8 +86,9 @@
   .na-switch input { width:44px; height:44px; flex:none; accent-color:var(--accent); }
   .na-switch .sub { display:block; }
   .na-cost { margin:10px 0 0; font-weight:650; }
-  .na-file { min-height:44px; display:inline-flex; align-items:center; padding:0 6px; }
-  .room .na-q { white-space:normal; text-transform:none; }
+  .na-file { min-height:44px; display:inline-flex; align-items:center; padding:0 6px; color:var(--accent); font-weight:650; }
+  .na-file[hidden] { display:none; }
+  .room .rname.na-q { white-space:normal; text-transform:none; overflow:visible; }
   .na-answer { margin-top:8px; }
   .na-wrong { margin-top:6px; color:var(--amber); font-weight:650; }
   .na-card { margin:12px 0 8px; padding:16px 18px; border-radius:16px; background:var(--accent-soft); overflow-wrap:anywhere; }
@@ -182,7 +183,7 @@
   .crow select, .crow input { min-width: 0; max-width: 100%; }
 
   /* Tabs */
-  .tabs { display: grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap: 4px; margin: 18px 0 4px; border-bottom: 1px solid var(--border);
+  .tabs { display: grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap: 4px; margin: 18px 0 4px; border-bottom: 1px solid var(--border);
           overflow:visible; }
   .tabbtn { background: transparent; border: 0; border-bottom: 2px solid transparent;
             color: var(--fg-dim); font-weight: 700; font-size: .88rem;
@@ -2598,7 +2599,7 @@ setInterval(function () {
     note.textContent = d.new_answers ? "Slået til: nye svar vises i det nye udseende." : "Slået fra: svarene ser ud som i dag.";
     if (!d.available) { $("na_cost").textContent = "Prøven kræver en OpenAI-nøgle i add-onens konfiguration."; start.disabled = true; return; }
     var going = d.status === "running" || d.status === "waiting", n = d.rows.length;
-    $("na_cost").textContent = "Koster højst " + da(d.estimate.usd, 2) + " dollar (cirka " + da(d.estimate.kroner, 0) + " kr.). Prøven stopper selv dér.";
+    $("na_cost").textContent = "Koster højst " + da(d.estimate.usd, 2) + " dollar (cirka " + da(d.estimate.kroner, 0) + " kr.), og stopper selv, hvis den når " + da(d.estimate.cap_usd, 2) + " dollar.";
     start.disabled = going; start.textContent = n && !going ? "Prøv igen" : "Start prøven";
     stop.hidden = !going; file.hidden = !n;
     if (n < drawn) { rows.textContent = ""; drawn = 0; }

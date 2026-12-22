@@ -895,6 +895,7 @@ PROMPT = (
     "pakke); picture = hvordan noget virker (orbit: noget kredser om noget andet, "
     "bicycle_drivetrain: cyklens kæde og gear, ellers none; parts er delene); match = én kamp; null = "
     "svaret er bedst som én sætning. "
+    "topic: emnets verden; sport er kun kampe og hold, en rejse er natur. "
     "title: emnet i 1-5 ord. summary: pointen i én kort sætning, højst 80 tegn, uden at gentage "
     "hero ord for ord. facts: højst 4 korte oplysninger, der hjælper, og som ikke allerede vises. "
     "actions: højst 3 ting, som er oplagte at gøre nu, den vigtigste først, ellers tom: timer, når svaret "
