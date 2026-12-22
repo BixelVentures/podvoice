@@ -243,8 +243,9 @@ export const actionFamily = (action: VehicleAction) =>
 // The Tesla block whose own report proves an action's effect.
 export const vehicleBlock = (action: VehicleAction) =>
   actionFamily(action) === 'climate' ? 'climate_state' : 'vehicle_state';
+// One wish per setting, so the temperature, a seat and the defrost never replace each other's on the screen.
 export const vehicleWishKey = (deviceId: string, action: VehicleAction) =>
-  `vehicle:${deviceId}:${actionFamily(action)}`;
+  `vehicle:${deviceId}:${action === 'temperature' ? action : ROLE[action]}`;
 
 // HA shows the action's effect on the car's own entity.
 export function vehicleConfirms(action: VehicleAction, args: VehicleArgs) {

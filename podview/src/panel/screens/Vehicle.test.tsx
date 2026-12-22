@@ -582,6 +582,34 @@ describe('Bil on HA', () => {
     });
   }, 15_000);
 
+  it('two climate choices at once: each keeps its own value on the way, and each one\'s refusal is told', async () => {
+    const user = userEvent.setup();
+    let refuse: ((answer: unknown) => void) | null = null;
+    mount(hass => {
+      hass.patch('climate.model_y_climate', 'heat_cool');
+      // The car has not shown either yet; the temperature is refused later.
+      hass.handle('podvoice.vehicle_command', data => data.action === 'temperature'
+        ? new Promise(resolve => {
+          refuse = resolve;
+        }) : {response: {outcome: 'accepted'}});
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Hæv temperatur'}));
+    await waitFor(() => {
+      expect(commandCalls()).toHaveLength(1);
+    }, {timeout: TEMPERATURE_SETTLE_MS + 1000});
+    const seat = within(view()).getByRole('radiogroup', {name: 'Førersæde'});
+    await user.click(within(seat).getByRole('radio', {name: 'Høj'}));
+    expect(commandCalls().map(call => call.data.action)).toEqual(['temperature', 'driverSeatHeat']);
+    expect(within(view()).getByText('21,5°')).toBeTruthy();
+    expect(within(seat).getByRole('radio', {name: 'Høj'}).getAttribute('aria-checked')).toBe('true');
+    act(() => {
+      refuse?.({response: {outcome: 'rejected', vehicleError: 'refused'}});
+    });
+    expect(await within(view()).findByText('Bilen ændrede ikke temperaturen')).toBeTruthy();
+    expect(within(view()).getByText('21°')).toBeTruthy();
+    expect(within(seat).getByRole('radio', {name: 'Høj'}).getAttribute('aria-checked')).toBe('true');
+  });
+
   it('a −/+ run not yet sent is sent at once when the screen goes away', async () => {
     const user = userEvent.setup();
     const {unmount} = mount(hass => {
