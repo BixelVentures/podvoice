@@ -77,6 +77,22 @@ _QUEUE_MAXSIZE = 200  # ~4 s of 20 ms frames, same backpressure policy as the pu
 _COMMAND_JOIN_DIAGNOSTIC_S = 2.0  # Report stuck cleanup; never abandon its owned task.
 
 
+class TalkUnavailable(RuntimeError):
+    """The talk cannot start, for a reason the user can do something about."""
+
+    def __init__(self, code: str, text: str) -> None:
+        super().__init__(text)
+        self.code = code
+
+
+# A conversation's own faults the user can act on: PodView reads the code, people the text.
+_ACTIONABLE = {
+    "credit": ("no_credit", "Saldoen hos OpenAI er brugt."),
+    "key": ("invalid_key", "Nøglen til OpenAI blev afvist. Ret den i PodVoice."),
+    "provider": ("provider_down", "Taletjenesten er nede lige nu. Prøv om lidt."),
+}
+
+
 class UnknownTalkRoom(ValueError):
     """A wall talk asked for a room this add-on does not have."""
 
@@ -1071,11 +1087,14 @@ class TalkHub:
         """Show an actual Thin error close as a system line, never provider text."""
         from . import constants as C
 
+        if kind in _ACTIONABLE:
+            code, text = _ACTIONABLE[kind]
+            self._post({"type": "error", "code": code, "error": text})
+            return
         messages = {
             "connection": "Samtalen blev afbrudt af en forbindelsesfejl.",
             "capacity": C.FALLBACK_CAPACITY,
             "timeout": "Samtalen blev afbrudt, fordi forbindelsen tog for lang tid.",
-            "account": "Samtalen blev afbrudt på grund af en fejl i taletjenestens konto.",
             "device": "Samtalen blev afbrudt af en enhedsfejl.",
         }
         self._post(

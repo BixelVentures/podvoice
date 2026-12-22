@@ -241,24 +241,42 @@ _LIVE_ADMISSION_TRACE_REASONS = frozenset(
 _LOG = logging.getLogger("podvoice.thin")
 
 
-def _provider_failure_reason(error: object) -> str:
-    """Translate provider failures into stable, actionable Danish status text."""
+def _provider_failure(error: object) -> tuple[str, str]:
+    """(kind, reason): what the user is told, and stable Danish status text for the panel."""
     if isinstance(error, TimeoutError):
-        return "OpenAI svarede ikke inden timeout"
-    raw = str(error or "").lower()
+        return "provider", "OpenAI svarede ikke inden timeout"
+    raw = f"{getattr(error, 'code', None) or ''} {error or ''}".lower()
+    status = getattr(error, "status_code", None)
     if "diagnostic_busy" in raw:
-        return "Nabu er midlertidigt låst af en aktiv systemdiagnose"
+        return "diagnostic", "Nabu er midlertidigt låst af en aktiv systemdiagnose"
     if any(key in raw for key in ("insufficient_quota", "billing_hard_limit", "billing")):
-        return "OpenAI-kontoen mangler saldo eller kredit"
+        return "credit", "OpenAI-kontoen mangler saldo eller kredit"
     if any(key in raw for key in ("rate_limit", "rate limit", "too many requests", "429")):
-        return "OpenAI er midlertidigt ratebegrænset"
-    if any(key in raw for key in ("invalid_api_key", "incorrect api key", "unauthorized", "401")):
-        return "OpenAI API-nøglen blev afvist"
+        return "capacity", "OpenAI er midlertidigt ratebegrænset"
+    if status == 401 or any(
+        key in raw
+        for key in (
+            "invalid_api_key",
+            "incorrect api key",
+            "authentication_error",
+            "unauthorized",
+            "401",
+        )
+    ):
+        return "key", "OpenAI API-nøglen blev afvist"
     if any(key in raw for key in ("timeout", "timed out")):
-        return "OpenAI svarede ikke inden timeout"
+        return "provider", "OpenAI svarede ikke inden timeout"
     if "session.update rejected" in raw:
-        return "OpenAI afviste sessionsopsætningen"
-    return "Realtime-forbindelsen blev afbrudt"
+        return "connection", "OpenAI afviste sessionsopsætningen"
+    down = (isinstance(status, int) and status >= 500) or "server_error" in raw
+    # The SDK's own "could not reach the service"; it carries no code or status.
+    if down or type(error).__name__ == "APIConnectionError":
+        return "provider", "Realtime-forbindelsen blev afbrudt"
+    return "connection", "Realtime-forbindelsen blev afbrudt"
+
+
+def _provider_failure_reason(error: object) -> str:
+    return _provider_failure(error)[1]
 
 
 # Hard ceiling on one conversation (the provider caps sessions at 60 min; close cleanly
@@ -2140,6 +2158,7 @@ class ThinSession:
         if trace_started:
             self._install_provider_trace_observer()
         previous_provider_generation = getattr(self.brain, "_connection_generation", None)
+        calling_provider = False
         try:
             if not opening_is_current():
                 return
@@ -2157,10 +2176,12 @@ class ThinSession:
                         and isinstance(self.voicepe, BrowserLink)
                     ):
                         opening_brain.instant_offer = self.voicepe.live_instant
+                calling_provider = True
                 if wall_answer is not None:
                     await opening_brain.connect(wall_answer=wall_answer[1])
                 else:
                     await opening_brain.connect()
+                calling_provider = False
                 if not opening_is_current():
                     return
                 if opening_webrtc:
@@ -2188,15 +2209,17 @@ class ThinSession:
             if self.audio_trace is not None:
                 self.audio_trace.reject_next_session(self.room, rearm_attempt_id)
             _LOG.warning("thin: provider connect failed: %s", e)
-            diagnostic_busy = "diagnostic_busy" in str(e).lower()
+            kind, reason = _provider_failure(e)
+            diagnostic_busy = kind == "diagnostic"
             if self.hub is not None and not diagnostic_busy:
                 self.hub.set_service(
                     "openai",
                     "down",
-                    reason=_provider_failure_reason(e),
+                    reason=reason,
                     source="aktiv Realtime-session",
                 )
-            await self._fail("diagnostic" if diagnostic_busy else "connection")
+            # Before the call to the provider (the browser's own offer) the fault is not theirs.
+            await self._fail(kind if calling_provider or diagnostic_busy else "connection")
             return
         if not opening_is_current():
             # The close owner joins this opening before provider cleanup/rearm.
@@ -3395,14 +3418,12 @@ class ThinSession:
         except Exception as e:
             _LOG.warning("thin: provider reader died (%s)", e)
             if self._active:
+                kind, reason = _provider_failure(e)
                 if self.hub is not None:
                     self.hub.set_service(
-                        "openai",
-                        "down",
-                        reason=_provider_failure_reason(e),
-                        source="aktiv Realtime-session",
+                        "openai", "down", reason=reason, source="aktiv Realtime-session"
                     )
-                await self._fail("connection")
+                await self._fail(kind)
 
     async def _keepalive_mic(self) -> None:
         """Re-assert the device mic-forward while the conversation is open. The
@@ -6832,14 +6853,12 @@ class ThinSession:
                     elif self._active:
                         self._enter_followup()
                     return
+                kind, reason = _provider_failure(ev.error or ev.status)
                 if self.hub is not None:
                     self.hub.set_service(
-                        "openai",
-                        "down",
-                        reason=_provider_failure_reason(ev.error or ev.status),
-                        source="aktiv Realtime-session",
+                        "openai", "down", reason=reason, source="aktiv Realtime-session"
                     )
-                await self._fail("connection")
+                await self._fail(kind)
                 return
             if self._turn_had_tool or self._speech_tools:
                 # This response called a tool: the model will speak AGAIN after the

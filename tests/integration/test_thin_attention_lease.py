@@ -568,7 +568,7 @@ async def test_original_release_settles_inline_before_rearm(adapter, boundary, m
                     await until(lambda: wire.result("second-wake") is not None)
                     assert wire.result("second-wake")["status"] == "rejected"
                     assert create_entered.is_set() and create_cancelled.is_set()
-                assert ("failure", {"kind": "connection"}) in events
+                assert ("failure", {"kind": "provider"}) in events
                 assert session.live_brain._lease is None
                 failed.client.close.assert_awaited_once()
                 assert session.tools.calls == []

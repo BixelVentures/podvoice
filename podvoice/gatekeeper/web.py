@@ -1213,7 +1213,7 @@ async def _talk_ws(request: web.Request) -> web.WebSocketResponse:
         )
         await ws.close()
         return ws
-    from .talk import TalkConnection, UnknownTalkRoom, run_talk
+    from .talk import TalkConnection, TalkUnavailable, UnknownTalkRoom, run_talk
 
     connection = TalkConnection(ws)
     connection.start()
@@ -1238,8 +1238,9 @@ async def _talk_ws(request: web.Request) -> web.WebSocketResponse:
         await connection.aclose()
         await ws.close(code=4404, message=b"unknown_room")
         return ws
-    except Exception as e:  # e.g. no attention client is available
-        await connection.send_json({"type": "error", "error": str(e)})
+    except Exception as e:  # e.g. no key, or no attention client is available
+        code = {"code": e.code} if isinstance(e, TalkUnavailable) else {}
+        await connection.send_json({"type": "error", **code, "error": str(e)})
         await connection.aclose()
         await ws.close()
         return ws

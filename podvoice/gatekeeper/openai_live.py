@@ -275,6 +275,16 @@ LiveEvent = (
 class LiveProtocolError(ConnectionError):
     """Bounded static diagnostics, never server text, tool arguments or credentials."""
 
+    def __init__(self, message: str, *, code: object = None) -> None:
+        super().__init__(message)
+        # The provider's own error code, when it is one of the known ones.
+        self.code = code if isinstance(code, str) and code in _DIAGNOSTIC_ERROR_CODES else None
+
+
+def _error_code(event: dict) -> object:
+    error = event.get("error")
+    return error.get("code") if isinstance(error, dict) else None
+
 
 @dataclass
 class _Response:
@@ -1187,7 +1197,7 @@ class OpenAILiveSession:
         if kind == "error":
             self._observe_provider_error(event, generation, stage="session")
             self._cancel_terminal_receipt()
-            raise LiveProtocolError("live_provider_error")
+            raise LiveProtocolError("live_provider_error", code=_error_code(event))
         if kind == "session.started":
             session_id = event["session"]["id"]
             if self.transport == "webrtc":
@@ -1402,7 +1412,7 @@ class OpenAILiveSession:
                 delegation_id=delegation,
                 response_id=state.id if state is not None else None,
             )
-            raise LiveProtocolError("live_backend_error")
+            raise LiveProtocolError("live_backend_error", code=_error_code(event))
         # Unknown nested informational/delta events require no task correlation.
         if kind not in {
             "response.created",

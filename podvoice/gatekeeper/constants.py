@@ -128,6 +128,8 @@ ERROR_PHRASES = {
     "connection": FALLBACK_CONNECTION,
     "capacity": FALLBACK_CAPACITY,
     "timeout": FALLBACK_TIMEOUT,
-    "account": FALLBACK_ACCOUNT,
+    "credit": FALLBACK_ACCOUNT,
+    "key": FALLBACK_ACCOUNT,
+    "provider": FALLBACK_CONNECTION,
     "diagnostic": FALLBACK_DIAGNOSTIC_BUSY,
 }

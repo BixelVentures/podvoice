@@ -87,6 +87,26 @@ CLOSE_UNKNOWN_ROOM = 4404
 CLOSE_TOO_LONG = 4408
 CLOSE_REPLACED = 4409
 CLOSE_UNAVAILABLE = 4503
+# The close reason of CLOSE_UNAVAILABLE while the add-on is on its way up.
+STARTING = b"starting"
+SUPERVISOR_TIMEOUT_S = 1.0
+
+
+async def _addon_starting(hass: HomeAssistant) -> bool:
+    """The Supervisor runs the add-on, but nothing answers yet: it is starting, not gone."""
+    try:
+        from homeassistant.components.hassio.handler import get_supervisor_client
+
+        async with asyncio.timeout(SUPERVISOR_TIMEOUT_S):
+            addons = await get_supervisor_client(hass).addons.list()
+        states = [
+            str(getattr(addon.state, "value", addon.state))
+            for addon in addons
+            if isinstance(addon.slug, str) and addon.slug.rpartition("_")[2] == DOMAIN
+        ]
+    except Exception:  # No Supervisor (HA Core), or it did not answer: nothing is known.
+        return False
+    return len(states) == 1 and states[0] in {"started", "startup"}
 
 
 def _rooms(hass: HomeAssistant) -> set[str]:
@@ -312,6 +332,9 @@ class WallTalkView(HomeAssistantView):
                 )
         except (ClientError, TimeoutError, OSError):
             _LOGGER.info("PodView wall talk: add-on unavailable (room=%s)", room)
+            if not talk.done.is_set() and await _addon_starting(hass):
+                with contextlib.suppress(Exception):
+                    await panel.close(code=CLOSE_UNAVAILABLE, message=STARTING)
             await talk.end(CLOSE_UNAVAILABLE)
             if state.current is talk:
                 state.current = None

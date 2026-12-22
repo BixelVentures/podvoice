@@ -390,11 +390,11 @@ def _make_talk_session(
     over the relayed socket (live_offer_request / live_offer / live_answer); without Live, PCM
     over the socket. A BrowserLink has no Voice PE firmware, so the PCM/Live-WAV path cannot
     pass the Live gate (``live-firmware-unavailable``): the wall must speak WebRTC under Live."""
-    from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
+    from .talk import TALK_ROOM, BrowserLink, TalkHub, TalkUnavailable, wall_talk_room
 
     wall_room = wall_talk_room(room, sessions)
     if not cfg.openai_api_key:
-        raise RuntimeError("OpenAI API-nøgle mangler")
+        raise TalkUnavailable("missing_key", "Nøglen til OpenAI mangler. Tilføj den i PodVoice.")
     if attention is None:  # no PodConnect client — no ducking to run
         raise RuntimeError("talk session needs the attention client")
     # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
