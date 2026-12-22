@@ -43,7 +43,7 @@ import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
 import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName, timerPresentation} from '../screens/timer/presentation';
-import {timerProgress} from '../screens/timer/timer-model';
+import {timerLeft, timerProgress} from '../screens/timer/timer-model';
 import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
@@ -376,12 +376,11 @@ export const ACTIVITY_CAP = 3;
 const DOCK_WORK: ReadonlySet<string> = new Set(['Vasker moppe', 'På vej til moppevask', 'Tømmer støvbeholder',
   'Tørrer moppe']);
 const ROBOT_BUSY: ReadonlySet<string> = new Set(['rengoer', 'tilbasen', 'pause', 'fejl']);
-const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
 // The timer the kitchen follows from the stove. Without the link the countdown is only the last known, and says so.
 function KitchenClock({timer, live, onOpen}: {timer: Timer; live: boolean; onOpen: () => void}) {
   const done = timer.status === 'done';
-  const time = done ? null : clockOf(timer.remaining);
+  const time = done ? null : timerLeft(timer.remaining);
   const until = timer.status === 'running' && timer.deadline ? `Færdig kl. ${clockTime(timer.deadline)}` : 'På pause';
   const line = done ? 'Tiden er gået' : live ? until : `Ikke opdateret · ${until}`;
   const share = timerProgress(timer);
@@ -408,7 +407,7 @@ function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement
   for (const timer of [first, next]) {
     if (!timer || (clock && timer === first)) continue;
     const done = timer.status === 'done';
-    const prim = done ? 'Tiden er gået' : clockOf(timer.remaining);
+    const prim = done ? 'Tiden er gået' : timerLeft(timer.remaining);
     const id = timer === first ? 'timer' : 'timer-2';
     cards.push(
       <GlassCard key={id} data-rest-activity={id}

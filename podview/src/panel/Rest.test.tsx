@@ -817,6 +817,7 @@ describe('Ro on the panel', () => {
     await flush();
     // The roast runs, so it is the first; nothing is shown large while the first has more than an hour left.
     expect(document.querySelector('[data-kitchen-timer]')).toBeNull();
+    expect(card('timer').textContent).toContain('1 t 30 min');
     expect(card('timer').textContent).toContain('Steg · tæller ned');
     expect(card('timer-2').textContent).toContain('Pasta · på pause');
   });
