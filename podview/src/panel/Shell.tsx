@@ -5,7 +5,7 @@ import {motion, useReducedMotion, useTransform} from 'motion/react';
 import {Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
 import {AnswerCompanion} from './answer-companion';
-import {Shown} from '../lib/motion/shown';
+import {Shown, useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
 import {EMPTY_CATALOG} from '../lib/ha/catalog';
@@ -33,7 +33,7 @@ import {FIND_MUSIC_PREFETCH, PlaylistsPrefetch} from './screens/find-music-prefe
 import {
   FindMusicChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
 } from './screen-chunks';
-import {Staggered} from './prefetch';
+import {PREFETCH_TIMING, Staggered, whenIdle} from './prefetch';
 import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
 import {LightsScreen} from './screens/Lights';
 import {TasksScreen} from './screens/Tasks';
@@ -253,16 +253,21 @@ const voiceHelp: Partial<Record<string, string>> = {
   [FAILURE.context]: 'Gå tilbage til Hjem for at starte en ny samtale.',
 };
 
-function WallVoice({chad, error}: {chad: VoiceControl; error: string | null}) {
+function WallVoice({chad, error, waiting}: {chad: VoiceControl; error: string | null; waiting: boolean}) {
   const level = useWallMicLevel();
   const outputLevel = useWallOutputLevel();
   const hint = error && voiceHelp[error];
   return <VoicePanel phase={chad.phase} level={level} outputLevel={outputLevel} {...(error ? {error} : {})}
     {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
-    microphone={chad.microphone} onPress={chad.onPress}>
-    <MiniPlayer inPanel openPlayer={chad.openPlayer} />
+    microphone={chad.microphone} onPress={chad.onPress} waiting={waiting}>
+    {/* Light enough to come with the panel; out of sight it would only follow the music for nobody. */}
+    {waiting ? null : <MiniPlayer inPanel openPlayer={chad.openPlayer} />}
   </VoicePanel>;
 }
+
+// Chad's panel is built once, in a quiet moment after the start (or when it is first asked for), and then waits out of
+// sight: the first conversation and the first look at Svar never build it in the middle of a move.
+export const CHAD_BUILD_MS = 4000;
 
 function PlayerColumn({shown, chad, error, children}: {
   shown: boolean; chad: VoiceControl; error: string | null; children: ReactNode;
@@ -270,6 +275,20 @@ function PlayerColumn({shown, chad, error, children}: {
   const reduced = useReducedMotion() ?? false;
   const [covered, setCovered] = useState(chad.inPanel);
   if (covered && !chad.inPanel) setCovered(false);
+  const [built, setBuilt] = useState(chad.inPanel);
+  if (!built && chad.inPanel) setBuilt(true);
+  useEffect(() => {
+    if (built) return;
+    let cancel = () => { /* nothing asked for yet */ };
+    const timer = window.setTimeout(() => {
+      cancel = whenIdle(() => { setBuilt(true); }, PREFETCH_TIMING.idleTimeoutMs);
+    }, CHAD_BUILD_MS);
+    return () => {
+      window.clearTimeout(timer);
+      cancel();
+    };
+  }, [built]);
+  const onStage = useShown();
   return (
     <motion.aside
       className="absolute top-4 right-0 bottom-6 z-[2] flex w-[372px] min-w-0 flex-col"
@@ -288,12 +307,17 @@ function PlayerColumn({shown, chad, error, children}: {
         style={{visibility: chad.inPanel && covered ? 'hidden' : undefined}}>
         {children}
       </div>
-      {chad.inPanel ? (
-        <motion.div className="relative flex min-h-0 flex-1 flex-col bg-pv-bg"
-          initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
-          onAnimationComplete={() => { setCovered(true); }}
-          transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
-          <WallVoice chad={chad} error={error} />
+      {built ? (
+        <motion.div className="relative flex min-h-0 flex-1 flex-col bg-pv-bg" inert={!chad.inPanel}
+          aria-hidden={chad.inPanel ? undefined : true} style={{visibility: chad.inPanel ? 'visible' : 'hidden'}}
+          initial={chad.inPanel && !reduced ? {opacity: 0, x: 16} : false}
+          animate={chad.inPanel ? {opacity: 1, x: 0} : {opacity: 0, x: reduced ? 0 : 16}}
+          onAnimationComplete={() => { setCovered(chad.inPanel); }}
+          transition={!chad.inPanel ? {duration: 0} : reduced ? TRANSITION.reduced
+            : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+          <Shown value={onStage && shown && chad.inPanel}>
+            <WallVoice chad={chad} error={error} waiting={!chad.inPanel} />
+          </Shown>
         </motion.div>
       ) : null}
     </motion.aside>
