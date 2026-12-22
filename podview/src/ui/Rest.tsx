@@ -893,11 +893,12 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
   );
 }
 
-// Keep the hint level with the cards, away from the tablet's home indicator.
-export function RestHint() {
+// Keep the hint level with the cards, away from the tablet's home indicator; `raised` over the kitchen clock.
+export function RestHint({raised = false}: {raised?: boolean}) {
   return (
-    <span className="pointer-events-none absolute inset-x-0 bottom-[68px] text-center text-[17px] leading-6
-      font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]"
+    <span className={cx('pointer-events-none absolute inset-x-0 text-center text-[17px] leading-6 font-semibold',
+      'text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]',
+      raised ? 'bottom-[306px]' : 'bottom-[68px]')}
       aria-hidden="true" data-hint="">
       Tryk for at åbne
     </span>
