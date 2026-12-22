@@ -146,3 +146,23 @@ async def test_a_quiet_voice_still_has_time_and_a_clear_one_is_never_cut(browser
         assert wall.session._active
         await wall.words(60, SPEECH)
         assert wall.session._active
+
+
+async def test_a_slow_start_never_eats_the_time_to_ask_in(browser):
+    """»Tal nu« after a slow connection still gives the whole first window."""
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    browser.started_enabled = False
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="wall-1")
+        await until(lambda: any(event["type"] == "live_answer" for event in browser.outgoing))
+        await asyncio.sleep(6)
+        browser.primary_started(
+            next(event for event in browser.outgoing if event["type"] == "live_answer")
+        )
+        await until(lambda: browser.result("wall-1") is not None)
+        assert browser.result("wall-1")["status"] == "accepted"
+        wall = Wall(browser, session, link)
+        assert await wall.closed_after() >= 7.9
+    finally:
+        await finish(browser, task)

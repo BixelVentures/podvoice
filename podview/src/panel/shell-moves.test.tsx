@@ -6,7 +6,8 @@ import {Providers} from '../app/Providers';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {resetNav, useNav} from './nav';
-import {Shell} from './Shell';
+import {PREFETCH_TIMING} from './prefetch';
+import {CHAD_BUILD_MS, Shell} from './Shell';
 
 beforeEach(() => {
   resetNav();
@@ -64,5 +65,30 @@ it('lets the player leave with its column instead of emptying its place first', 
   for (let node = player(); node && node !== column(); node = node.parentElement) {
     expect((node as HTMLElement).hidden).toBe(false);
     expect((node as HTMLElement).style.display).not.toBe('none');
+  }
+});
+
+it('builds Chad in a quiet moment, out of reach and undrawn, and shows that same panel later', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<Providers><Shell /></Providers>);
+    const panels = () => document.querySelectorAll<HTMLElement>('[data-voice-panel]');
+    expect(panels()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CHAD_BUILD_MS + PREFETCH_TIMING.idleTimeoutMs); });
+    expect(panels()).toHaveLength(1);
+    const built = panels()[0];
+    const waiting = built?.closest<HTMLElement>('[inert]');
+    expect(waiting?.style.visibility).toBe('hidden');
+    expect(document.querySelector('#chad-panel-action, #panel-mini-player')).toBeNull();
+    // Svar has Chad beside it: the panel that waited, not a new one.
+    act(() => { useNav.getState().push('answers'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(panels()).toHaveLength(1);
+    expect(panels()[0]).toBe(built);
+    expect(built?.closest('[inert]')).toBeNull();
+    expect(document.querySelectorAll('#chad-panel-action')).toHaveLength(1);
+    expect(document.querySelectorAll('#panel-mini-player')).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
   }
 });

@@ -60,6 +60,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .music_bridge import account_key, says_whose
+
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
 _LOGGER = logging.getLogger(__name__)
@@ -208,18 +210,14 @@ class _Unavailable(Exception):
 
 
 def podconnect_account(hass: HomeAssistant) -> str | None:
-    """The one loaded PodConnect account (its search services require it), or None."""
+    """The one loaded and active PodConnect account (its search services require it), or None."""
     loaded = [
         entry
         for entry in hass.config_entries.async_entries(PODCONNECT)
-        if entry.state is ConfigEntryState.LOADED and isinstance(entry.entry_id, str)
+        if entry.state is ConfigEntryState.LOADED
+        and isinstance(entry.entry_id, str)
+        and getattr(getattr(entry, "runtime_data", None), "active", False)
     ]
-    if len(loaded) > 1:
-        loaded = [
-            entry
-            for entry in loaded
-            if getattr(getattr(entry, "runtime_data", None), "active", False)
-        ]
     return loaded[0].entry_id if len(loaded) == 1 else None
 
 
@@ -511,7 +509,13 @@ class FindMusic:
                 raise _RateLimited(service) from error
             raise _Unavailable("podconnect_unavailable") from error
 
-    async def _cached(self, key: tuple, ttl: float, read: Callable[[], Awaitable[Any]]) -> Any:
+    def _key(self, shelf: str, account: str, *rest: Any) -> tuple:
+        """Everything kept belongs to the profile it was read for, not to PodConnect's entry."""
+        return (shelf, account_key(self.hass, account), *rest)
+
+    async def _cached(
+        self, account: str, key: tuple, ttl: float, read: Callable[[], Awaitable[Any]]
+    ) -> Any:
         """One read per key and TTL; concurrent equal reads share it; failures are not cached."""
         hit = self._cache.get(key)
         if hit is not None and hit[0] > self.monotonic():
@@ -522,6 +526,8 @@ class FindMusic:
             self._inflight[key] = pending
             pending.add_done_callback(lambda _done: self._inflight.pop(key, None))
         value = await asyncio.shield(pending)
+        if account_key(self.hass, account) != key[1]:
+            raise _Unavailable("account_unavailable")  # The profile changed while Spotify answered.
         now = self.monotonic()
         self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
         while len(self._cache) >= CACHE_ENTRIES:
@@ -546,7 +552,9 @@ class FindMusic:
             except ValueError as error:
                 raise _Unavailable("unreadable") from error
 
-        return await self._cached(("search", account, kind, query.casefold()), SEARCH_TTL_S, read)
+        return await self._cached(
+            account, self._key("search", account, kind, query.casefold()), SEARCH_TTL_S, read
+        )
 
     def _search_speaker(self, account: str) -> str | None:
         """A speaker of this PodConnect account that searches Spotify (PodConnect's room players do not)."""
@@ -603,7 +611,9 @@ class FindMusic:
                 **{kind + "s": found[kind] for kind in MIXED_KINDS},
             }
 
-        return await self._cached(("mixed", account, query.casefold()), SEARCH_TTL_S, read)
+        return await self._cached(
+            account, self._key("mixed", account, query.casefold()), SEARCH_TTL_S, read
+        )
 
     async def top_artists(self, account: str) -> list[str]:
         """The account's top artist names (PodConnect top_artists), or none: never a guess."""
@@ -651,7 +661,7 @@ class FindMusic:
                 )
             return items
 
-        return await self._cached(("artists", account), ARTISTS_TTL_S, read)
+        return await self._cached(account, self._key("artists", account), ARTISTS_TTL_S, read)
 
     async def artists(self) -> dict:
         """»Mest spillet«'s fill: the short-term top artists, or the last good answer while Spotify waits."""
@@ -661,7 +671,7 @@ class FindMusic:
         try:
             return {"ok": True, "items": await self.top_artist_items(account)}
         except _RateLimited:
-            last = self._last.get(("artists", account))
+            last = self._last.get(self._key("artists", account))
             if last is not None:
                 return {"ok": True, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "items": []}
@@ -686,7 +696,7 @@ class FindMusic:
         try:
             items = await self.search_items(account, kind, query)
         except _RateLimited:
-            last = self._last.get(("search", account, kind, query.casefold()))
+            last = self._last.get(self._key("search", account, kind, query.casefold()))
             if last is not None:
                 return {"ok": True, **base, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", **base, "items": []}
@@ -699,7 +709,7 @@ class FindMusic:
         try:
             found = await self.mixed_items(account, query)
         except _RateLimited:
-            last = self._last.get(("mixed", account, query.casefold()))
+            last = self._last.get(self._key("mixed", account, query.casefold()))
             if last is not None:
                 return {"ok": True, **base, **last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", **base, **empty}
@@ -712,7 +722,7 @@ class FindMusic:
         account = podconnect_account(self.hass)
         if account is None:
             return {"ok": False, "error": "account_unavailable", "items": []}
-        key = ("recent", account)
+        key = self._key("recent", account)
 
         async def read() -> list[dict]:
             response = await self._podconnect(
@@ -724,7 +734,7 @@ class FindMusic:
                 raise _Unavailable("unreadable") from error
 
         try:
-            return {"ok": True, "items": await self._cached(key, RECENT_TTL_S, read)}
+            return {"ok": True, "items": await self._cached(account, key, RECENT_TTL_S, read)}
         except _RateLimited:
             last = self._last.get(key)
             if last is not None:
@@ -738,7 +748,7 @@ class FindMusic:
         account = podconnect_account(self.hass)
         if account is None:
             return {"ok": False, "error": "account_unavailable", "items": []}
-        key = ("collection", account, uri, offset)
+        key = self._key("collection", account, uri, offset)
 
         async def read() -> dict:
             response = await self._podconnect(
@@ -756,7 +766,7 @@ class FindMusic:
                 raise _Unavailable("unreadable") from error
 
         try:
-            return await self._cached(key, SEARCH_TTL_S, read)
+            return await self._cached(account, key, SEARCH_TTL_S, read)
         except _RateLimited:
             last = self._last.get(key)
             if last is not None:
@@ -770,7 +780,7 @@ class FindMusic:
         account = podconnect_account(self.hass)
         if account is None:
             return {"ok": False, "error": "account_unavailable", "items": []}
-        key = ("playlists", account)
+        key = self._key("playlists", account)
 
         async def read() -> list[dict]:
             response = await self._podconnect(
@@ -782,7 +792,7 @@ class FindMusic:
                 raise _Unavailable("unreadable") from error
 
         try:
-            return {"ok": True, "items": await self._cached(key, PLAYLISTS_TTL_S, read)}
+            return {"ok": True, "items": await self._cached(account, key, PLAYLISTS_TTL_S, read)}
         except _RateLimited:
             last = self._last.get(key)
             if last is not None:
@@ -1010,7 +1020,8 @@ class FindMusic:
             return {"ok": False, "error": "account_unavailable", "shelves": []}
         now = dt_util.now()
         today = now.date().isoformat()
-        key = (account, today, day_part(now.hour), weather_entity)
+        whose = account_key(self.hass, account)
+        key = (whose, today, day_part(now.hour), weather_entity)
         cached = self._picks.get(key)
         if cached is not None and cached[0] > self.monotonic():
             return cached[1]
@@ -1019,7 +1030,7 @@ class FindMusic:
 
         async def fallback(error: str) -> dict:
             reason = "rate_limited" if error == "rate_limited" else "ai_failed"
-            previous = await self._previous_picks(account)
+            previous = await self._previous_picks(whose)
             if previous or shelves:
                 kept = previous or [
                     _earlier_shelf(s["id"], s["title"], s["items"]) for s in shelves
@@ -1034,7 +1045,7 @@ class FindMusic:
                 else self.monotonic() + PICKS_FAILED_TTL_S
             )
             if previous:
-                remaining = self._last_picks[account]["saved"] + PICKS_MAX_AGE_S - time.time()
+                remaining = self._last_picks[whose]["saved"] + PICKS_MAX_AGE_S - time.time()
                 until = min(until, self.monotonic() + remaining)
             self._picks[key] = (until, result)
             return result
@@ -1046,6 +1057,8 @@ class FindMusic:
             "hour": now.hour,
             "weather": self._weather(weather_entity),
             "artists": await self.top_artists(account),
+            # The add-on keeps one plan per day part, and per profile when the home has more than one.
+            **({"account": whose} if whose != account else {}),
         }
         if self.monotonic() < self._paused_until:
             return await fallback("rate_limited")
@@ -1101,11 +1114,13 @@ class FindMusic:
         if len(filled) != len(plan) or "ai_moment" not in filled:
             return await fallback("ai_failed")
         if len(filled) < len(SLOTS):
-            previous = await self._previous_picks(account)
+            previous = await self._previous_picks(whose)
             if any(s["id"] not in filled for s in previous):
                 return await fallback("ai_failed")
+        if account_key(self.hass, account) != whose:
+            return {"ok": False, "error": "account_unavailable", "shelves": []}
         result = {"ok": True, "shelves": shelves}
-        await self._remember_picks(account, shelves)
+        await self._remember_picks(whose, shelves)
         self._picks[key] = (self.monotonic() + PICKS_TTL_S, result)
         return result
 
@@ -1154,13 +1169,13 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         return result
 
     services = (
-        ("music_search", search, SEARCH_SCHEMA),
+        ("music_search", says_whose(hass, search), SEARCH_SCHEMA),
         ("music_moods", moods, MOODS_SCHEMA),
-        ("music_picks", picks, PICKS_SCHEMA),
-        ("music_recent", recent, RECENT_SCHEMA),
-        ("music_playlists", playlists, PLAYLISTS_SCHEMA),
-        ("music_collection", collection, COLLECTION_SCHEMA),
-        ("music_top_artists", top_artists, PLAYLISTS_SCHEMA),
+        ("music_picks", says_whose(hass, picks), PICKS_SCHEMA),
+        ("music_recent", says_whose(hass, recent), RECENT_SCHEMA),
+        ("music_playlists", says_whose(hass, playlists), PLAYLISTS_SCHEMA),
+        ("music_collection", says_whose(hass, collection), COLLECTION_SCHEMA),
+        ("music_top_artists", says_whose(hass, top_artists), PLAYLISTS_SCHEMA),
     )
     for name, handler, schema in services:
         hass.services.async_register(

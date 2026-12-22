@@ -5,7 +5,7 @@ import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import {createRef} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {BACKDROP, blurBackdrop, CAROUSEL_MS, carouselOrder, FLIP, forgetSeen, mergeAlbum, PhotoCarousel, photoReady,
-  seenTone} from './Rest';
+  seenTone, STAND_IN_MS} from './Rest';
 import type {CarouselPager, RestPhoto} from './Rest';
 
 const photo = (id: string, at: number, portrait = false): RestPhoto =>
@@ -222,7 +222,10 @@ describe('PhotoCarousel', () => {
         expect(img.style.opacity).toBe('1');
       }
       expect(draws).not.toHaveBeenCalled();
-      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      // Not while the move that brought Ro is still landing.
+      await act(async () => { await vi.advanceTimersByTimeAsync(STAND_IN_MS - 50); });
+      expect(draws).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       // Only the visible landscape needs a stand-in for a future visit.
       expect(draws).toHaveBeenCalled();
       const canvases = new Set(draws.mock.contexts);

@@ -287,6 +287,26 @@ describe('Musik on the HA panel', () => {
     await waitFor(() => { expect(roomKey(/^Højttaler: Stue/)).toBeTruthy(); }, {timeout: AFSPIL_DONE_MS + 1500});
   });
 
+  it.each(['old', 'new'])('the song ends while the music moves: the player still follows it (%s room first)', async order => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('accepted');
+    act(() => {
+      const quiet = () => { fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined}); };
+      if (order === 'old') quiet();
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+      if (order === 'new') quiet();
+    });
+    await new Promise(resolve => setTimeout(resolve, 16_000));
+    const row = speakers.queryByRole('button', {name: /^Stue/})?.textContent ?? '';
+    expect({shown: useSpeakers.getState().nextDestination, told: /ikke bekræftet/.test(row)})
+      .toEqual({shown: 'media_player.stue', told: false});
+  }, 30_000);
+
   it('a move that is not confirmed is told on the speaker that was tapped, until the next tap; the player stays',
     async () => {
       const user = userEvent.setup();
@@ -296,16 +316,16 @@ describe('Musik on the HA panel', () => {
       await user.click(speakers.getByRole('button', {name: 'Stue'}));
       answer('unknown');
       const row = await speakers.findByRole('button', {name: /^Stue/});
-      await waitFor(() => { expect(row.textContent).toContain('Flytningen er ikke bekræftet'); });
+      await waitFor(() => { expect(row.textContent).toContain('Ikke bekræftet'); });
       expect(useSpeakers.getState().nextDestination).toBeNull();
       // The wish's own notice is over; the row still says it.
       act(() => { commands.store.setState({wishes: {}}); });
-      expect(row.textContent).toContain('Flytningen er ikke bekræftet');
-      expect(within(sheet).getAllByText(/ikke bekræftet/)).toHaveLength(1);
+      expect(row.textContent).toContain('Ikke bekræftet');
+      expect(within(sheet).getAllByText(/Ikke bekræftet/)).toHaveLength(1);
       await user.click(row);
-      expect(row.textContent).not.toContain('ikke bekræftet');
+      expect(row.textContent).not.toContain('Ikke bekræftet');
       answer('rejected');
-      await waitFor(() => { expect(row.textContent).toContain('Kunne ikke flytte hertil'); });
+      await waitFor(() => { expect(row.textContent).toContain('Blev afvist'); });
     });
 
   it('a busy room locks its own speaker only: a free one can be chosen for the next start', async () => {
@@ -334,6 +354,16 @@ describe('Musik on the HA panel', () => {
     // Another song still wins, also the one that played before.
     act(() => { startMusic('media_player.kokkenalrum', item(HOLOCENE), 'test'); });
     expect(called('play_media').map(call => call.data.media_content_id)).toEqual([flume, HOLOCENE]);
+  });
+
+  it.each(['paused', 'idle'])('the song that is %s starts when it is tapped again', state => {
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', state, {media_content_id: HOLOCENE}); });
+    act(() => {
+      startMusic('media_player.kokkenalrum', {uri: HOLOCENE, kind: 'music', title: 'Holocene', artist: '',
+        artwork: null}, 'test');
+    });
+    expect(called('play_media').map(call => call.data.media_content_id)).toEqual([HOLOCENE]);
   });
 
   it('while nothing plays a speaker tap is the next start’s destination, and Find musik starts there', async () => {
@@ -586,7 +616,9 @@ describe('Musik on the HA panel', () => {
     });
     await within(panel).findByRole('button', {name: 'Pause'});
     expect(panel.getAttribute('aria-label')).toBe('Rummets musik');
-    expect(face.isConnected).toBe(false);
+    // Chad waits, built, out of sight and reach.
+    expect(face.closest<HTMLElement>('[inert]')?.style.visibility).toBe('hidden');
+    expect(document.querySelector('#chad-panel-action')).toBeNull();
     expect(called('play_media')).toHaveLength(0);
   });
 
@@ -1305,7 +1337,7 @@ describe('the player: one source, its own place, never empty in a hand-over (own
     expect(within(card()).getByText('Next song')).toBeTruthy();
     // The new track is the answer: the wish ended with it, so no timeout can turn it into a notice later.
     expect(commands.store.getState().wishes).toEqual({});
-    expect(card().textContent).not.toMatch(/Udfald ukendt|gentages ikke/);
+    expect(card().textContent).not.toMatch(/[Ii]kke bekræftet/);
   });
 
   it('a skip HA never answers ends quietly: the player shows the speaker as it is, no text', async () => {
@@ -1320,7 +1352,7 @@ describe('the player: one source, its own place, never empty in a hand-over (own
         await vi.advanceTimersByTimeAsync(10_000);
       });
       expect(called('media_previous_track')).toHaveLength(1);
-      expect(card().textContent).not.toMatch(/Udfald ukendt|gentages ikke/);
+      expect(card().textContent).not.toMatch(/[Ii]kke bekræftet/);
       expect(commands.store.getState().wishes).toEqual({});
     } finally {
       vi.useRealTimers();
@@ -2161,8 +2193,8 @@ describe('the queue follows the room’s engine', () => {
         ({response: {ok: false, outcome: 'rejected', reason: 'unavailable'}}));
       const view = await openMusic(user);
       await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
-      const row = await view.findByRole('button', {name: /^Kunne ikke afspilles · PodConnect kan ikke nås lige nu: 3 · Skinny Love/});
-      expect(row.textContent).toContain('Kunne ikke afspilles');
+      const row = await view.findByRole('button', {name: /^Blev afvist · PodConnect kan ikke nås lige nu: 3 · Skinny Love/});
+      expect(row.textContent).toContain('Blev afvist');
       expect(row.getAttribute('data-failed')).toBe('true');
       // The current song stays, in the player and as row 1; no start notice for the speaker.
       expect(view.getByRole('button', {name: /Spiller nu: Holocene/})).toBeTruthy();
@@ -2361,13 +2393,13 @@ describe('starts that wait, confirm or fail', () => {
         await vi.advanceTimersByTimeAsync(START_WAIT_MS + 1);
       });
       expect(commands.store.getState().wishes[START_KEY]?.phase).toBe('unknown');
-      const text = 'Afspilning ikke bekræftet';
+      const text = 'Ikke bekræftet · tjek, før du prøver igen';
       expect(player().getByText(text).closest('[role="status"]')?.className).toContain('bg-pv-notice-action');
       expect(find.getAllByText(text)).toHaveLength(1);
       expect(useSpeakers.getState().pending).toBeNull();
       const {speakers} = await openSheet(user);
       const row = speakers.getByRole('button', {name: /^Køkkenalrum/});
-      expect(row.textContent).not.toMatch(/Kunne ikke starte|Prøv igen/);
+      expect(row.textContent).not.toMatch(/afvist|Prøv igen/);
       expect(row.hasAttribute('data-failed')).toBe(false);
       expect(called('play_media')).toHaveLength(1);
     } finally {
@@ -2391,10 +2423,10 @@ describe('starts that wait, confirm or fail', () => {
     if (card) await user.click(card);
     expect(called('play_media').map(call => call.entityId)).toEqual(['media_player.stue']);
     await waitFor(() => {
-      expect(player().getByText('Kunne ikke starte på Stue · Højttaleren startede ikke')).toBeTruthy();
+      expect(player().getByText('Blev afvist på Stue · Højttaleren startede ikke')).toBeTruthy();
     });
     // The shelf that was tapped says it too; nothing else on the page does.
-    expect(find.getAllByText('Kunne ikke starte på Stue · Højttaleren startede ikke')).toHaveLength(1);
+    expect(find.getAllByText('Blev afvist på Stue · Højttaleren startede ikke')).toHaveLength(1);
     // The chosen speaker stays the player's (owner rule 6: the last tap wins); nothing spins and nothing is locked.
     expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
     expect(useSpeakers.getState().pending).toBeNull();
@@ -2403,7 +2435,7 @@ describe('starts that wait, confirm or fail', () => {
     // Stue's row says what happened and can be tried again.
     const again = await openSheet(user);
     const stue = again.speakers.getByRole<HTMLButtonElement>('button', {name: /^Stue/});
-    expect(stue.textContent).toContain('Kunne ikke starte · Prøv igen');
+    expect(stue.textContent).toContain('Blev afvist · Prøv igen');
     expect(stue.disabled).toBe(false);
   });
 
@@ -2458,7 +2490,7 @@ describe('starts that wait, confirm or fail', () => {
     const [third] = shelf.getAllByRole('button');
     if (third) await user.click(third);
     await waitFor(() => {
-      expect(player().getByText('Kunne ikke starte på Køkkenalrum · Højttaleren startede ikke')).toBeTruthy();
+      expect(player().getByText('Blev afvist på Køkkenalrum · Højttaleren startede ikke')).toBeTruthy();
     });
     expect(player().getByRole('article', {name: 'Køkkenalrum: Spiller'}).textContent).toContain('Holocene');
     expect(useSpeakers.getState().pending).toBeNull();
@@ -2476,6 +2508,8 @@ describe('starts that wait, confirm or fail', () => {
     await waitFor(() => {
       expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     });
+    // Only this test says what the rooms play: the fake's own »playing« 60 ms later could undo the pause below.
+    fake.handle('media_player.play_media', () => ({context: {id: 'play-media'}}));
     const find = await openFind();
     const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (!card) throw new Error('no card');
@@ -2538,7 +2572,7 @@ describe('starts that wait, confirm or fail', () => {
     const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (card) await user.click(card);
     await waitFor(() => {
-      expect(player().getByText(/^Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
+      expect(player().getByText(/^Blev afvist på Køkkenalrum/)).toBeTruthy();
     });
     expect(useSpeakers.getState().nextDestination).toBeNull();
     expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();

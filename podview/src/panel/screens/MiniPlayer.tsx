@@ -3,6 +3,7 @@
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
@@ -68,8 +69,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
 
   const error = failed?.to === target ? failed.outcome : move ? move.phase
     : radioHere && radioWish?.entityId === target ? radioWish.phase : play?.phase;
-  const notice = error === 'unknown' ? 'Ikke bekræftet' : error === 'not_sent' ? 'Ikke sendt'
-    : error === 'rejected' ? 'Afvist' : '';
+  const notice = error === 'unknown' || error === 'not_sent' || error === 'rejected' ? OUTCOME[error] : '';
   const volume = model?.volume;
   const sound = isMuted(model) ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
     : volume <= 0.1 ? String(Math.round(volume * 100)) + ' %' : '';

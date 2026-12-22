@@ -8,7 +8,7 @@
 // - Search: a submitted query is one podvoice.music_search (mixed: a top result, songs, playlists, albums,
 //   artists); a result tap starts the track on the room's speaker; the × clears it and the shelves come back.
 // - A tap's item shows in the player at once with its loading mark (pending), then the speaker's own state
-//   (confirmed, the same cover); a start PodConnect refuses brings the previous state back with »Kunne ikke starte
+//   (confirmed, the same cover); a start PodConnect refuses brings the previous state back with »Blev afvist
 //   på …« in the player and where it was tapped (failed).
 // Nothing is inert (but the stack's hidden screens and Ro waiting unseen) or modal afterwards, and no tap waits for an earlier one.
 
@@ -181,8 +181,8 @@ async function findMusicSteps(page, {sleep, assert}) {
   await playAll.waitFor();
   assert.equal((await calls('play_media')).length, beforeRefusal, 'opening a search result leaves Flume playing');
   await playAll.tap();
-  await aside.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 2000});
-  await find.getByText('Kunne ikke starte på Køkkenalrum').waitFor({timeout: 1000});
+  await aside.getByText('Blev afvist på Køkkenalrum').waitFor({timeout: 2000});
+  await find.getByText('Blev afvist på Køkkenalrum').waitFor({timeout: 1000});
   assert.match(await aside.getByRole('article').first().getAttribute('aria-label'), /: Spiller$/,
     'the previous state comes back after a failed start');
   assert.equal(await frame.evaluate(() => document.querySelectorAll('[aria-busy="true"]').length), 0,
