@@ -62,6 +62,34 @@ describe('HA errors in short Danish', () => {
     expect(readHaError(haError('home_assistant_error', '')).reason).toBe('');
   });
 
+  // custom_components/podconnect/reasons.py: with a code there is nothing to guess from the message.
+  const podconnect = (key: string, placeholders: Record<string, string>, message = 'X timed out') =>
+    readHaError({code: 'home_assistant_error', message, translation_domain: 'podconnect', translation_key: key,
+      translation_placeholders: placeholders});
+
+  it.each([
+    ['spotify_paused', 'Spotify holder en pause · prøv igen om lidt'],
+    ['spotify_unreachable', 'Spotify svarer ikke lige nu'],
+    ['spotify_refused', 'Spotify sagde nej'],
+    ['speaker_not_on_spotify', 'Spotify kan ikke se højttaleren lige nu'],
+    ['speaker_unreachable', 'Højttaleren svarer ikke'],
+    ['speaker_not_ready', 'Højttaleren er ikke klar'],
+    ['other_room_busy', 'Der spilles allerede i et andet rum'],
+    ['room_not_playing', 'Der spilles ikke noget i rummet'],
+    ['not_for_radio', 'Det kan radioen ikke'],
+    ['superseded', 'Et nyere tryk tog over'],
+  ])('PodConnect’s %s says that nothing happened, and why', (key, reason) => {
+    expect(podconnect(key, {outcome: 'nothing_happened'})).toMatchObject({outcome: 'rejected', reason});
+    expect(podconnect(key, {outcome: 'unknown'})).toEqual({outcome: 'unknown', reason: 'timeout'});
+  });
+
+  it('PodConnect’s pause says when Spotify takes calls again, and »no_answer« is never a refusal', () => {
+    const until = new Date(2026, 11, 22, 16, 40).toISOString();
+    expect(podconnect('spotify_paused', {outcome: 'nothing_happened', until}).reason)
+      .toBe('Spotify holder pause til kl. 16.40');
+    expect(podconnect('no_answer', {outcome: 'unknown'}, 'Not started').outcome).toBe('unknown');
+  });
+
   it('the notice says the reason; a refusal without one, and an unknown outcome, keep their plain texts', () => {
     expect(wishNotice(wish('rejected', 'PodConnect kan ikke nå højttaleren lige nu')))
       .toBe('Blev afvist · PodConnect kan ikke nå højttaleren lige nu');
