@@ -392,6 +392,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
       // Vehicle confirmation dialogs also close a wish before a command reaches the car.
       if (confirmed) end(key, wish.phase === 'awaiting');
     },
+    // The person took it back, and HA said yes: nothing more is expected of it, and nothing is told.
+    withdraw: (key: string, id: number) => {
+      if (current(key, id) && inFlight(store.getState().wishes[key])) end(key);
+    },
     reconcile,
     touched,
     dispose: () => {
