@@ -120,7 +120,7 @@ describe('the volume never jumps to a finger on its rail', () => {
       artist="Bon Iver" playing progress={{position: '0:30', duration: '1:40', fraction: 0.3}}
       seek={{value: 30, max: 100, disabled: false, onCommit: seek}}
       volume={{value: 30, disabled: false, onCommit: volume}} />);
-    const knob = (name: string) => screen.getByRole('slider', {name}) as HTMLInputElement;
+    const knob = (name: string) => screen.getByRole<HTMLInputElement>('slider', {name});
     return {volume, seek, knob, rail: (name: string) => {
       const rail = thumbOf(knob(name)).parentElement?.parentElement;
       if (!rail) throw Error('no rail');

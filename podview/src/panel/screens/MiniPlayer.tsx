@@ -25,13 +25,13 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
 }) {
   const home = useNav(state => currentScreen(state) === 'home');
   const reduced = useReducedMotion();
-  const {current} = useRoomPlayer();
+  const {speaker} = useRoomPlayer();
   const {connected} = useLink();
   const pending = useSpeakers(state => state.pending);
   const failed = useSpeakers(state => state.failed);
   const queued = useSpeakers(state => state.queued);
   const selected = useSpeakers(state => state.following ?? state.nextDestination);
-  const target = pending?.to ?? current ?? selected;
+  const target = pending?.to ?? speaker ?? selected;
   const room = useRoomName(target);
   const entity = useEntity(target);
   const {model, lastKnown} = useShownPlayer(entity, target ?? '');
@@ -42,7 +42,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const moving = move?.entityId === target && waiting(move);
   const playing = enginePlaying(wishedPlay(play) ?? model?.state);
   const other = accountOf(entity) === 'other' && isActive(entity);
-  const offline = !current || !connected || lastKnown || !model?.available || model.state === 'unavailable';
+  const offline = !speaker || !connected || lastKnown || !model?.available || model.state === 'unavailable';
 
   // Only offer Stop when both the station's owner and this speaker confirm the broadcast in this room.
   const live = useRadioNow();
@@ -90,7 +90,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
 
   const line = [status, room].filter(Boolean).join(' · ');
   const subtitle = !inPanel || status || radioHere ? line : title ? model?.artist || room : '';
-  const allowed = target && target === current && !offline && !other && !pending && !moving && !queued &&
+  const allowed = target && target === speaker && !offline && !other && !pending && !moving && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));
   const showPlayer = !title && inPanel ? openPlayer : undefined;
@@ -136,7 +136,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
           aria-label={broadcast ? 'Stop radio' : playing ? 'Pause' : 'Afspil'}
           onPress={() => {
             if (broadcast) radio.stop(live.current);
-            else if (current) media.playPause(current, !playing);
+            else if (speaker) media.playPause(speaker, !playing);
           }} />
       ) : null}
     </div>

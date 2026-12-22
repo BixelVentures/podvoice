@@ -483,19 +483,36 @@ describe('Musik on the HA panel', () => {
     expect(called('play_media')).toHaveLength(0);
   });
 
-  it('an actual reconnect retains the title and pauses command access until the room is confirmed again', async () => {
+  // AGENTS.md: ordinary controls never wait for a new poll. Pause, skip and volume go to the speaker itself; only
+  // new music waits until the speaker's room is confirmed.
+  it.each([
+    ['has not answered', () => new Promise(() => undefined)],
+    ['is refused', () => ({response: {ok: true, speakers: [], errors: ['unreadable']}})],
+  ])('after a reconnect the player keeps its controls while the room read %s', async (_, read) => {
+    const user = userEvent.setup();
     mount();
     const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
     await aside.findByRole('button', {name: 'Pause'});
     const title = fake.hass.states['media_player.kokkenalrum']?.attributes.media_title as string;
-    fake.handle('podvoice.speaker_rooms', () => new Promise(() => undefined));
+    fake.handle('podvoice.speaker_rooms', read);
+    const before = called('speaker_rooms').length;
     act(() => { transport.resync(); });
-    await waitFor(() => {
-      expect(aside.getByRole<HTMLButtonElement>('button', {name: 'Pause'}).disabled).toBe(true);
-    });
+    await waitFor(() => { expect(called('speaker_rooms').length).toBeGreaterThan(before); });
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
     expect(aside.getByText(title, {ignore: '[aria-hidden="true"] *'})).toBeTruthy();
-    expect(aside.queryByText('Vælg musik')).toBeNull();
-    expect(called('media_pause')).toHaveLength(0);
+    expect(aside.getByRole('button', {name: /^Højttaler: Køkkenalrum/})).toBeTruthy();
+    expect(aside.getByRole<HTMLInputElement>('slider', {name: 'Lydstyrke'}).disabled).toBe(false);
+    await user.click(aside.getByRole('button', {name: 'Næste'}));
+    await user.click(aside.getByRole('button', {name: 'Pause'}));
+    expect(called('media_next_track')).toHaveLength(1);
+    expect(called('media_pause')).toHaveLength(1);
+    expect(called('media_pause')[0]?.entityId).toBe('media_player.kokkenalrum');
+    // New music still waits for the confirmed room: a tap in Find musik sends nothing.
+    act(() => { useNav.getState().push('find'); });
+    const [artist] = await within(musicView()).findAllByRole('button', {name: /^Afspil .*Kunstner$/});
+    expect(artist).toBeDefined();
+    await user.click(artist ?? document.body);
+    expect(called('play_media')).toHaveLength(0);
   });
 
   it('music with no verified account on another speaker never takes over the room', async () => {
