@@ -1,7 +1,7 @@
 // A QR code as one SVG (Opskrifter's »Genvej til iPhone«: the iPhone's camera opens the shortcut from the wall).
-// qrcode-generator (MIT, no dependencies) makes the matrix; the code is drawn as one path of whole modules on the
-// surface, with the standard's four-module quiet zone, in the ink. Its own file, so only the screens that show one
-// (the Recipes chunk) carry the library.
+// qrcode-generator (MIT, no dependencies) makes the matrix; the code is drawn as one path of whole modules on its own
+// light ground, with the standard's four-module quiet zone: dark on light by evening too, as a camera reads it. Its own
+// file, so only the screens that show one (the Recipes chunk) carry the library.
 import qrcode from 'qrcode-generator';
 import {useMemo} from 'react';
 import {cx} from './tv';
@@ -41,7 +41,7 @@ export function QrCode({value, size = 200, className, ...props}: QrCodeProps) {
   return (
     <svg role="img" aria-label={props['aria-label']} width={size} height={size}
       viewBox={`0 0 ${String(count)} ${String(count)}`} shapeRendering="crispEdges" data-qr={value}
-      className={cx('block shrink-0 rounded-xl bg-pv-surface text-pv-ink', className)}>
+      className={cx('block shrink-0 rounded-xl bg-pv-code text-pv-code-ink', className)}>
       <path d={path} fill="currentColor" />
     </svg>
   );

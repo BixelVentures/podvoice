@@ -56,6 +56,14 @@ describe('the evening look', () => {
       expect(read(name), name).toContain('data-darkest');
   });
 
+  it('a QR code is dark on light by night too, the way a phone\'s camera reads it', () => {
+    const [, ground = '', ink = ''] = /\bbg-(pv-[\w-]+) text-(pv-[\w-]+)/.exec(read('../ui/QrCode.tsx')) ?? [];
+    for (const look of [day, evening]) {
+      expect(luminance(look?.get(ground) ?? '')).toBeGreaterThan(luminance(look?.get(ink) ?? ''));
+      expect(contrast(ink, ground, look)).toBeGreaterThanOrEqual(7);
+    }
+  });
+
   it('what keeps the day\'s look gets every colour of the day back', () => {
     expect([...kept ?? []]).toEqual([...evening ?? []].map(([name]) => [name, day.get(name)]));
   });

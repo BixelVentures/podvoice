@@ -78,6 +78,8 @@
   --color-pv-light-on: #E9C879;
   --color-pv-light-track: #C79A3E;
   --color-pv-light-disc: #6A5320;
+  --color-pv-code: #EADFCF;
+  --color-pv-code-ink: #1F1A17;
   --color-pv-tesla-on: #A9DBC0;
   --color-pv-tesla-line: #A3BFAF;
   --color-pv-tesla-known: #B5CCBF;
@@ -168,6 +170,8 @@
   --color-pv-light-on: #7A5205;
   --color-pv-light-track: #E2B04A;
   --color-pv-light-disc: #F6C94E;
+  --color-pv-code: #F7F6F3;
+  --color-pv-code-ink: #17171A;
   --color-pv-tesla-on: #17442F;
   --color-pv-tesla-line: #2E5A43;
   --color-pv-tesla-known: #2E4A3B;
