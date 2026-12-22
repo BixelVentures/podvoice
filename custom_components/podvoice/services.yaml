@@ -513,6 +513,16 @@ music_move:
         entity:
           domain: media_player
           integration: podconnect
+music_choose_profile:
+  name: Vælg Spotify-profil
+  description: >-
+    Vælger, hvis Spotify væggen bruger (PodConnect choose_profile). Stopper eller starter aldrig musik; spiller der
+    noget, gælder valget, næste gang der vælges musik.
+  fields:
+    profile_id:
+      required: true
+      selector:
+        text:
 radio_state:
   name: Radioens tilstand
   description: PodConnect Speakers' radio (stationer, rum, hvad der spiller), eller hvorfor den ikke kan nås.

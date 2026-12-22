@@ -52,6 +52,8 @@ _OPTION = re.compile(r"^[a-f0-9]{24}$")
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _ENTITY = vol.All(str, vol.Match(r"^media_player\.[a-z0-9_]{1,200}$"))
 _READ_BUDGET = 10
+# PodConnect answers a profile change within 30 s: a conversation may finish first, then Spotify's login.
+_CHOOSE_BUDGET = 33
 _SEND_BUDGET = 15
 _MAX_RADIO_BYTES = 32768
 
@@ -125,6 +127,53 @@ def account_key(hass: HomeAssistant, entry_id: str | None = None) -> str | None:
             key = getattr(data, "account_key", None)
             return key if isinstance(key, str) and key else entry.entry_id
     return entry_id
+
+
+def _home(hass: HomeAssistant) -> str | None:
+    """PodConnect's own loaded entry: »Huset«. Added profiles only keep a login."""
+    for entry in hass.config_entries.async_entries(PODCONNECT):
+        if getattr(getattr(entry, "runtime_data", None), "active", False):
+            return entry.entry_id
+    return None
+
+
+def says_whose(hass: HomeAssistant, handler):
+    """A list service whose answer carries the profile it was read for (`account`; absent is »Huset«).
+
+    An answer that arrives after the profile changed is refused: the panel never keeps it under the new one.
+    """
+
+    async def answered(call: ServiceCall) -> dict:
+        whose = account_key(hass)
+        reply = await handler(call)
+        if account_key(hass) != whose:
+            empty = {key: [] for key, value in reply.items() if isinstance(value, list)}
+            return {"ok": False, "error": "account_unavailable", **empty}
+        return reply if whose == _home(hass) else {**reply, "account": whose}
+
+    return answered
+
+
+async def music_choose_profile(hass: HomeAssistant, profile_id: str) -> dict:
+    """Ask PodConnect once to use a profile's Spotify. Without a readable answer the outcome is unknown."""
+    lost = {"ok": False, "phase": "failed", "reason": "unknown", "chosen": None, "playing": None}
+    home = _home(hass)
+    if home is None or not hass.services.has_service(PODCONNECT, "choose_profile"):
+        return {**lost, "reason": "needs_update"}
+    try:
+        async with asyncio.timeout(_CHOOSE_BUDGET):
+            reply = await hass.services.async_call(
+                PODCONNECT,
+                "choose_profile",
+                {"config_entry_id": home, "profile_id": profile_id},
+                blocking=True,
+                return_response=True,
+            )
+    except (HomeAssistantError, vol.Invalid, TimeoutError):
+        return lost
+    if not isinstance(reply, dict) or type(reply.get("ok")) is not bool:
+        return lost
+    return {key: reply[key] if type(reply.get(key)) in (str, bool) else None for key in lost}
 
 
 async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
@@ -872,6 +921,9 @@ RADIO_STATE_SCHEMA = vol.Schema({})
 SHELVES = ("top_tracks", "recently_played")
 SHELF_SCHEMA = vol.Schema({vol.Required("shelf"): vol.In(SHELVES)})
 SPEAKER_ROOMS_SCHEMA = vol.Schema({})
+CHOOSE_PROFILE_SCHEMA = vol.Schema(
+    {vol.Required("profile_id"): vol.All(str, vol.Match(r"^[A-Za-z0-9_-]{1,64}\Z"))}
+)
 RADIO_COMMAND_SCHEMA = vol.Schema(
     {
         vol.Required("action"): vol.In(RADIO_ACTIONS),
@@ -1033,13 +1085,18 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await music_shelf(hass, call.data["shelf"])
 
+    async def choose_profile(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await music_choose_profile(hass, call.data["profile_id"])
+
     async def rooms(call: ServiceCall) -> dict:
         await signed_in(call)
         return await speaker_rooms(hass)
 
     services = (
         ("speaker_rooms", rooms, SPEAKER_ROOMS_SCHEMA),
-        ("music_shelf", shelf, SHELF_SCHEMA),
+        ("music_shelf", says_whose(hass, shelf), SHELF_SCHEMA),
+        ("music_choose_profile", choose_profile, CHOOSE_PROFILE_SCHEMA),
         ("music_queue", queue, QUEUE_SCHEMA),
         ("music_queue_play", queue_play, QUEUE_PLAY_SCHEMA),
         ("music_queue_add", queue_add, QUEUE_ADD_SCHEMA),

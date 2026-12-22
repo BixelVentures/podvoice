@@ -58,7 +58,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .music_bridge import account_key
+from .music_bridge import account_key, says_whose
 
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
@@ -1116,13 +1116,13 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         return result
 
     services = (
-        ("music_search", search, SEARCH_SCHEMA),
+        ("music_search", says_whose(hass, search), SEARCH_SCHEMA),
         ("music_moods", moods, MOODS_SCHEMA),
-        ("music_picks", picks, PICKS_SCHEMA),
-        ("music_recent", recent, RECENT_SCHEMA),
-        ("music_playlists", playlists, PLAYLISTS_SCHEMA),
-        ("music_collection", collection, COLLECTION_SCHEMA),
-        ("music_top_artists", top_artists, PLAYLISTS_SCHEMA),
+        ("music_picks", says_whose(hass, picks), PICKS_SCHEMA),
+        ("music_recent", says_whose(hass, recent), RECENT_SCHEMA),
+        ("music_playlists", says_whose(hass, playlists), PLAYLISTS_SCHEMA),
+        ("music_collection", says_whose(hass, collection), COLLECTION_SCHEMA),
+        ("music_top_artists", says_whose(hass, top_artists), PLAYLISTS_SCHEMA),
     )
     for name, handler, schema in services:
         hass.services.async_register(
