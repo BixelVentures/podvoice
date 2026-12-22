@@ -763,6 +763,25 @@ async def last_known(hass, car: Vehicle) -> dict:
     return last_known_fields(changes, car.entities, now)
 
 
+class LastKnown:
+    """last_known, looked up again only when the car has reported something new, or after an hour."""
+
+    def __init__(self, look_up=last_known, clock=time.monotonic) -> None:
+        self._look_up, self._clock = look_up, clock
+        self._held: dict[str, tuple[list, float, dict]] = {}
+
+    async def read(self, hass, car: Vehicle) -> dict:
+        rows = [hass.states.get(entity_id) for entity_id in sorted(car.entities.values())]
+        reported = [row and (row.entity_id, row.last_updated) for row in rows]
+        held = self._held.get(car.device_id)
+        if held is not None and held[0] == reported and self._clock() < held[1]:
+            return held[2]
+        found = await self._look_up(hass, car)
+        # Nothing found may be a recorder that is still starting: asked again a little sooner.
+        self._held[car.device_id] = (reported, self._clock() + (3600 if found else 300), found)
+        return found
+
+
 async def connection_since(hass, car: Vehicle, value: str) -> float | None:
     """status_since over HA's recorder (the last week); None without it or without the status sensor."""
     eid = car.entities.get("status")
