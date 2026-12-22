@@ -1,11 +1,13 @@
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type {ReactNode} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
+import {Dialog, Sheet} from '../ui';
 import {resetNav} from './nav';
 import {Shell} from './Shell';
 import {resetBell} from '../lib/audio/bell';
@@ -22,7 +24,7 @@ let running: Record<string, unknown>[];
 let claims: Record<string, unknown>[] = [];
 let claimedElsewhere = false;
 
-function mount() {
+function mount(over: ReactNode = null) {
   // Only this test's fake feeds the transport (an earlier test's fake may still publish late effects).
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs: 20, onChange: hass => {
@@ -57,6 +59,7 @@ function mount() {
   return render(
     <Providers>
       <Shell />
+      {over}
     </Providers>,
   );
 }
@@ -94,6 +97,43 @@ describe('Timer alarm on the panel', () => {
     // The alarm comes from the integration's timer bridge; no add-on service is involved in it.
     // Pushed over podvoice/timer_subscribe (read once with podvoice/timer_read), never polled as a service.
     expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+  });
+
+  // An open sheet makes the page outside it inert: the alarm lies over every sheet, so it must stay in reach, take
+  // focus, and leave the sheet as it was (happy-dom has no hit testing: tests/browser/ha_panel_actual_e2e.cjs taps it).
+  it.each([
+    ['a sheet', (closed: () => void, confirmed: () => void) =>
+      <Sheet isOpen title="Afspil på" onClose={closed}><button onClick={confirmed}>Stue</button></Sheet>],
+    ['a confirmation', (closed: () => void, confirmed: () => void) =>
+      <Dialog isOpen title="Lås bilen op?" cancelLabel="Annullér" confirmLabel="Lås op" onCancel={closed}
+        onConfirm={confirmed} />],
+  ])('rings over %s: the first tap stops it and the sheet stands untouched', async (kind, sheet) => {
+    const user = userEvent.setup();
+    const closed = vi.fn();
+    const confirmed = vi.fn();
+    const ringing = finished;
+    finished = [];
+    mount(sheet(closed, confirmed));
+    const behind = await screen.findByRole(kind === 'a sheet' ? 'dialog' : 'alertdialog');
+    finished = ringing;
+    act(() => {
+      fake.pushAll('podvoice/timer_subscribe');
+    });
+    transport.resync();
+    const stop = await screen.findByRole('button', {name: 'Stop alarm'});
+    expect(stop.closest('[inert], [aria-hidden=true]')).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(stop);
+    });
+    await user.click(stop);
+    await waitFor(() => {
+      expect(document.getElementById('timer-alert')).toBeNull();
+    });
+    expect(acknowledged).toHaveLength(1);
+    expect(closed).not.toHaveBeenCalled();
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(behind.isConnected).toBe(true);
+    expect(behind.closest('[inert]')).toBeNull();
   });
 
   it('two finished timers: the name follows the id that Stop will acknowledge', async () => {

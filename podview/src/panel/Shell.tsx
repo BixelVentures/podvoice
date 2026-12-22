@@ -22,7 +22,7 @@ import {useScreenTitles} from './titles';
 import {ScreenStack, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
 import {
-  dismissInsecurePage, FAILURE, holdToTalk, prepareWallTalk, stopWallTalk, talking, toggleWallMicMute,
+  dismissInsecurePage, FAILURE, holdToTalk, prepareWallTalk, restFailure, stopWallTalk, talking, toggleWallMicMute,
   useWallMicLevel, useWallOutputLevel, useWallTalk,
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
@@ -226,6 +226,20 @@ function useConversation() {
       window.removeEventListener('keydown', escape);
     };
   }, [active, toggle]);
+  const failed = talk.phase === 'failed';
+  useEffect(() => {
+    if (!failed) return;
+    const offNav = useNav.subscribe((state, before) => {
+      if (currentScreen(state) !== currentScreen(before)) restFailure();
+    });
+    const offRest = useRest.subscribe(state => {
+      if (state.active) restFailure();
+    });
+    return () => {
+      offNav();
+      offRest();
+    };
+  }, [failed]);
   return {room, phase, active, muted: !!talk.muted, board: talk.board, error: talk.failure, toggle};
 }
 

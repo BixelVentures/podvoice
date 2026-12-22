@@ -21,6 +21,14 @@ export function wishNotice(wish: Wish | undefined): string {
   return '';
 }
 
+// The same end in the few words that fit where a control's own state stands (a room's card, a lamp's row).
+export function shortNotice(wish: Wish | null | undefined): string {
+  if (wish?.phase === 'not_sent') return 'Ikke sendt';
+  if (wish?.phase === 'unknown') return 'Svarede ikke';
+  if (wish?.phase === 'rejected') return 'Blev afvist';
+  return '';
+}
+
 // The live region is always there (a status must exist before it speaks); a new line settles in from just above.
 export function Notice({text}: {text: string}) {
   return (

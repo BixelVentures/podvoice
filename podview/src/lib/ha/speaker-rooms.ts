@@ -3,8 +3,9 @@
 // fallback for a speaker PodConnect places nowhere, so a room is never configured twice. The read is not pushed: it
 // is made on open, after a resync and every five minutes; until it answers, the HA areas show.
 import {queryFailure} from '../diagnostics/cause';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {keep, useKept} from '../query/kept';
 import type {Catalog, Room} from './catalog';
 import {haKeys, serviceResponse, useCatalog, useLink} from './transport';
 
@@ -81,8 +82,16 @@ async function readSpeakerRooms() {
   }
 }
 
+const KEPT = 'speaker-rooms';
+interface Kept {
+  generation: number;
+  placed: SpeakerRooms;
+}
+
 function useSpeakerRoomsRead() {
   const {connected, generation} = useLink();
+  const client = useQueryClient();
+  const last = useKept(KEPT) as Kept | undefined;
   const read = useQuery({
     enabled: connected,
     queryKey: speakerRoomsKey(generation),
@@ -93,14 +102,18 @@ function useSpeakerRoomsRead() {
     retry: 3,
     retryDelay: attempt => SPEAKER_ROOMS_RETRY_MS * 2 ** attempt,
     placeholderData: previous => previous,
-    queryFn: readSpeakerRooms,
+    queryFn: async () => {
+      const placed = await readSpeakerRooms();
+      keep(client, KEPT, {generation, placed} satisfies Kept);
+      return placed;
+    },
   });
   // A failed background read still has data. A new generation can show the previous one as a placeholder.
   // Neither is evidence that a start still belongs in the old room.
   const known = connected && read.isSuccess && !read.isPlaceholderData && !read.isStale && !read.failureCount;
   // Before any PodConnect placement, HA's own live registry remains usable as on initial mount.
-  const firstRead = connected && read.isPending && !read.isFetched && !read.failureCount;
-  return {data: read.data, known, firstRead};
+  const firstRead = connected && (!last || last.generation === generation) && read.isPending && !read.isFetched && !read.failureCount;
+  return {data: read.data ?? last?.placed, known, firstRead};
 }
 
 export function useSpeakerRooms(): SpeakerRooms {
@@ -113,6 +126,16 @@ export function useSpeakerRoomsKnown(): boolean {
 }
 
 const EMPTY: SpeakerRooms = [];
+
+// The rooms as PodConnect last confirmed them, also while it is asked again or does not answer. For names, and for
+// the speaker already in hand: pause, skip and volume go to the speaker itself, whichever room it stands in. Never a
+// destination for new music (useRoomCatalog). Before the first answer it is the room catalog itself.
+export function useLastRoomCatalog(): Catalog {
+  const catalog = useCatalog();
+  const confirmed = useRoomCatalog();
+  const {data, known} = useSpeakerRoomsRead();
+  return known || !data ? confirmed : placeSpeakers(catalog, data);
+}
 
 // The catalog every room view reads: HA's areas with PodConnect's speaker rooms on top.
 export function useRoomCatalog(): Catalog {

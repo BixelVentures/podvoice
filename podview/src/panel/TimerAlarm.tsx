@@ -2,8 +2,9 @@
 // integration's timer bridge reports a finished timer (podvoice.timer_status `finished`), the page is covered by the
 // alarm with »Tiden er gået« (the done state's one wording, as on the timer's face, Hjem and Ro), and Stop acknowledges it once (podvoice.timer_command_v2 acknowledge_finished). It
 // needs no add-on. The bridge's next read is the proof: the row leaves and the alarm goes. »Luk visning« only hides
-// this view; it never claims to stop the alarm on the device. Not modal: React Aria's FocusScope
-// owns focus (into Stop, back where it was) and the page under it is never made inert. Motion: in from .94 on the
+// this view; it never claims to stop the alarm on the device. Not modal: React Aria's
+// FocusScope owns focus (into Stop, back where it was) and the page under it is never made inert; it lies over an open
+// sheet too. Motion: in from .94 on the
 // snappy spring with a quick fade, out as a quick fade (docs/MOTION.md P2); reduced: the fade only. A new alarm's
 // dotted material pulses (opacity) for its first minute. Transform and opacity only.
 // The wall rings its own bell in the kitchen (the old wall's timer-notice.js, the lead's ruling): when a timer this
@@ -313,22 +314,26 @@ export function TimerAlarm() {
       name: timer.name === 'Timer' ? '' : timer.name ?? ''});
   };
   return (
-    <AnimatePresence>
-      {timer ? (
-        <FocusScope key={timer.id} autoFocus restoreFocus>
-          <AlarmView
-            timer={timer}
-            allowed={allowed}
-            busy={waiting(wish)}
-            notice={wishNotice(wish)}
-            onStop={stop}
-            onClose={close}
-            onAdd={add}
-            rangAt={doneAt(timer, now)}
-            bell={ring}
-          />
-        </FocusScope>
-      ) : null}
-    </AnimatePresence>
+    // React Aria makes everything outside an open sheet inert and closes the sheet on a tap there, except its top
+    // layer. The alarm is that layer: it takes every tap itself, and the sheet under it stays as it was.
+    <div data-react-aria-top-layer="true">
+      <AnimatePresence>
+        {timer ? (
+          <FocusScope key={timer.id} autoFocus restoreFocus>
+            <AlarmView
+              timer={timer}
+              allowed={allowed}
+              busy={waiting(wish)}
+              notice={wishNotice(wish)}
+              onStop={stop}
+              onClose={close}
+              onAdd={add}
+              rangAt={doneAt(timer, now)}
+              bell={ring}
+            />
+          </FocusScope>
+        ) : null}
+      </AnimatePresence>
+    </div>
   );
 }

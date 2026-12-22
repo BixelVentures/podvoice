@@ -4,13 +4,12 @@
 // with its own switch and slider. Everything is HA's own data (lib/ha/light-rooms.ts): a Hue room group is the room's
 // power and brightness, never a lamp; Hue's scene select says which scene is active. A tap shows the wish at once and
 // HA's next state confirms it; nothing is ever locked, and a drag never switches anything (ui/tap.ts).
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
-import type {Wish} from '../../lib/ha/commands';
-import {lightRooms, roomEntities, roomLights, sceneKey} from '../../lib/ha/light-rooms';
+import {lightRooms, roomEntities, roomLights} from '../../lib/ha/light-rooms';
 import type {LampView, RoomLights} from '../../lib/ha/light-rooms';
-import {brightnessKey, lights, powerKey, rooms as roomCommands} from '../../lib/ha/lights';
+import {lights, rooms as roomCommands} from '../../lib/ha/lights';
 import {transport, useEntities, useLink} from '../../lib/ha/transport';
 import {useShown} from '../../lib/motion/shown';
 import {
@@ -20,20 +19,29 @@ import {
 import type {ShownNotice} from '../../ui';
 import {useLinkState} from '../link';
 import {useRoom} from '../room';
-import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
+import {shortNotice, wishNotice} from '../ui';
 
 interface Snapshot {
   entityId: string;
   level: number | null;
 }
 
-// The page's own memory for this session: the chosen room and what »Sluk alt« turned off. The lamp fold has none: it
+// The page's own memory for this session: the chosen room, what »Sluk alt« turned off, and the last press of that key.
+// `off`: the home was seen all off since, so what is lit now was lit by someone and the memory is no longer wanted. The lamp fold has none: it
 // is closed whenever Lys opens or another room is chosen (owner decision, 27 Nov).
 interface LightSession {
   selected: string | null;
   restore: Snapshot[] | null;
+  at: number;
+  off: boolean;
+  pressed: {back: boolean; at: number} | null;
 }
-export const useLightSession = create<LightSession>(() => ({selected: null, restore: null}));
+export const useLightSession = create<LightSession>(() => ({selected: null, restore: null, at: 0, off: false,
+  pressed: null}));
+// A second tap this soon is the same press (the light had not gone out yet), never the opposite one.
+export const HOME_KEY_MS = 1500;
+// »Sluk alt« pressed again within this, because a room did not obey, goes on with the same press's memory.
+const AGAIN_MS = 60_000;
 
 const STATUS: Record<RoomLights['state'], string> = {
   taendt: 'Tændt', slukket: 'Slukket', ukendt: 'Status ukendt', tom: 'Ingen lamper',
@@ -55,40 +63,27 @@ export function useLightRooms(detail = true): {models: RoomLights[]; own: RoomLi
   const list = lightRooms(rooms, room?.id ?? null);
   const ids = list.flatMap(roomEntities);
   const states = useEntities(ids);
-  const wishes = useStore(commands.store, state => state.wishes);
+  const {wishes, outcomes} = useStore(commands.store);
   const {connected} = useLink();
   const {fresh} = useLinkState();
   const known = new Map(ids.map((id, index) => [id, states[index] ?? null]));
   const read = (id: string) => known.get(id) ?? null;
   const stale = !connected;
-  const models = list.map(item => roomLights(item, read, key => wishes[key], {own: item.id === room?.id, detail}));
+  const models = list.map(item => roomLights(item, read, key => wishes[key], {own: item.id === room?.id, detail,
+    outcome: key => outcomes[key]}));
   return {models, own: models.find(model => model.own) ?? null, stale, fresh};
 }
 
-// A wish HA did not confirm, as the kit's compact line.
-function wishLine(wish: Wish | undefined): ShownNotice | null {
-  if (!wish) return null;
-  const id = `${wish.key}:${String(wish.seq)}`;
-  if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
-  if (wish.phase === 'unknown') return {id, level: 'info', title: UNKNOWN_TEXT};
-  if (wish.phase === 'rejected') return {id, level: 'fejl', title: wishNotice(wish)};
-  return null;
+// The room's newest failed tap as the kit's compact line.
+function roomNotice({failure}: RoomLights): ShownNotice | null {
+  return failure ? {id: `${failure.key}:${String(failure.seq)}`, level: failure.phase === 'rejected' ? 'fejl' : 'info',
+    title: wishNotice(failure)} : null;
 }
 
-// The newest unconfirmed wish among the room's own controls (its switch, brightness, scenes and lamps).
-function useRoomNotice(model: RoomLights): ShownNotice | null {
-  const wishes = useStore(commands.store, state => state.wishes);
-  const keys = [sceneKey(model.id), ...(model.group ? [powerKey(model.group), brightnessKey(model.group)] : []),
-    ...model.lamps.flatMap(lamp => [powerKey(lamp.entityId), brightnessKey(lamp.entityId)])];
-  const ended = keys.map(key => wishes[key]).filter(wish => wishLine(wish) !== null)
-    .sort((a, b) => (b?.seq ?? 0) - (a?.seq ?? 0));
-  return wishLine(ended[0]);
-}
-
-function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
+function Lamp({lamp, group, stale}: {lamp: LampView; group: string | null; stale: boolean}) {
   // A lamp HA does not know is locked; without a link the last known lamp stays usable (a tap says »Ikke sendt«).
   const locked = !lamp.known;
-  const status = stale && lamp.known ? pastPower(lamp.on) : lamp.status;
+  const status = shortNotice(lamp.failure) || (stale && lamp.known ? pastPower(lamp.on) : lamp.status);
   return (
     <DeviceRow tone="lys" name={lamp.name} status={status} dot={lamp.dot} data-lamp-id={lamp.entityId}
       power={{
@@ -97,7 +92,7 @@ function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
         isDisabled: locked,
         dim: stale,
         onChange: next => {
-          lights.power(lamp.entityId, next);
+          lights.power(lamp.entityId, next, group ? [group] : []);
         },
       }}>
       {lamp.dimmable ? (
@@ -106,7 +101,7 @@ function Lamp({lamp, stale}: {lamp: LampView; stale: boolean}) {
           value={locked ? null : lamp.on ? lamp.level : 0} isDisabled={locked || stale || !lamp.on}
           format={percent}
           onCommit={value => {
-            lights.brightness(lamp.entityId, value);
+            lights.brightness(lamp.entityId, value, group ? [group] : []);
           }} />
       ) : (
         <DeviceNote>Kun tænd og sluk</DeviceNote>
@@ -124,7 +119,7 @@ function RoomPanel({model, stale, fresh}: {model: RoomLights; stale: boolean; fr
     setWasShown(shown);
     if (shown) setOpen(false);
   }
-  const notice = useRoomNotice(model);
+  const notice = roomNotice(model);
   const status = model.lampsKnown && model.resolved
     ? `${String(model.lampsOn)} af ${String(model.lamps.length)} lamper ${stale ? 'var tændt' : 'tændt'}`
     : roomStatus(model.state, stale);
@@ -174,25 +169,51 @@ function RoomPanel({model, stale, fresh}: {model: RoomLights; stale: boolean; fr
       <FoldRow title="Lamper" icon="bulb" count={`${String(model.lamps.length)} stk.`} isExpanded={open}
         onExpandedChange={setOpen}>
         <div className="grid grid-cols-2 gap-x-6">
-          {model.lamps.map(lamp => <Lamp key={lamp.entityId} lamp={lamp} stale={stale} />)}
+          {model.lamps.map(lamp => <Lamp key={lamp.entityId} lamp={lamp} group={model.group}
+            stale={stale} />)}
         </div>
       </FoldRow>
     </Card>
   );
 }
 
+// »Sluk alt« turns to »Gendan lys« once every room is off, and back when a lamp is lit. It keeps the pressed name
+// until the lights have answered and at least HOME_KEY_MS, so two quick taps are one press and never undo it.
 function HomeKey({models, stale}: {models: RoomLights[]; stale: boolean}) {
-  const restore = useLightSession(state => state.restore);
+  const {restore, at, off, pressed} = useLightSession();
   const anyOn = models.some(model => model.on);
-  const back = !anyOn && !!restore?.length;
+  const busy = models.some(model => model.busy);
+  useEffect(() => {
+    if (!pressed || busy) return;
+    const handle = window.setTimeout(() => {
+      useLightSession.setState({pressed: null});
+    }, Math.max(0, pressed.at + HOME_KEY_MS - Date.now()));
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [pressed, busy]);
+  useEffect(() => {
+    if (busy || !restore) return;
+    if (!anyOn) useLightSession.setState({off: true});
+    // Lit again, by »Gendan lys« or by anyone. A refused »Gendan lys« leaves the home off and the way back open.
+    else if (off) useLightSession.setState({restore: null, off: false});
+  }, [busy, anyOn, restore, off]);
+  const back = pressed ? pressed.back : !anyOn && !!restore?.length;
   return (
     <Button variant="lys" size={44} icon="house" id="light-home-power"
       aria-label={back ? 'Gendan lyset i hjemmet som før slukning' : 'Sluk alle lys i hjemmet'}
-      isDisabled={stale || (!anyOn && !back)}
+      isDisabled={stale || (!pressed && !anyOn && !back)}
       onPress={() => {
-        if (anyOn) {
-          useLightSession.setState({restore: models.flatMap(model => model.lamps).filter(lamp => lamp.on)
-            .map(lamp => ({entityId: lamp.entityId, level: lamp.dimmable ? lamp.level : null}))});
+        if (pressed) return;
+        const now = Date.now();
+        useLightSession.setState({pressed: {back, at: now}});
+        if (!back) {
+          const lit = models.flatMap(model => model.lamps).filter(lamp => lamp.on)
+            .map(lamp => ({entityId: lamp.entityId, level: lamp.dimmable ? lamp.level : null}));
+          // A room that did not obey the first press: the lamps that did are still part of what comes back.
+          const before = (!off && now - at < AGAIN_MS && restore ? restore : [])
+            .filter(item => !lit.some(lamp => lamp.entityId === item.entityId));
+          useLightSession.setState({restore: [...before, ...lit], at: now, off: false});
           for (const model of models) if (model.on) roomCommands.power(model, false);
           return;
         }
@@ -200,7 +221,6 @@ function HomeKey({models, stale}: {models: RoomLights[]; stale: boolean}) {
           if (lamp.level === null) lights.power(lamp.entityId, true);
           else lights.brightness(lamp.entityId, lamp.level);
         }
-        useLightSession.setState({restore: null});
       }}>
       {back ? 'Gendan lys' : 'Sluk alt'}
     </Button>
@@ -236,7 +256,7 @@ export function LightsScreen() {
           {models.map(model => (
             <ToggleCard key={model.id} tone="lys" data-room-id={model.id}
               tag={model.own ? 'Denne skærms rum' : 'Rum'} name={model.name}
-              status={roomStatus(model.state, stale)} on={model.on}
+              status={shortNotice(model.failure) || roomStatus(model.state, stale)} on={model.on}
               isSelected={model.id === selected.id}
               onSelect={() => {
                 useLightSession.setState({selected: model.id});

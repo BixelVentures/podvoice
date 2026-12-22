@@ -37,6 +37,15 @@ export interface Wish {
   sentAt: number;
 }
 
+// How the last wish on a control ended, kept until the next tap there, so no screen has to guess it from a wish that
+// is gone. `confirmed`: HA showed the effect. `superseded`: the engine moved on, or a newer state held. `quiet`: a
+// visible control whose answer never came. The other three are failures.
+export interface Outcome {
+  seq: number;
+  value: unknown;
+  as: 'confirmed' | 'superseded' | 'quiet' | 'unknown' | 'rejected' | 'not_sent';
+}
+
 export interface WishRequest {
   // One control: `${entityId}:${what}` (play state, volume, light power, …).
   key: string;
@@ -48,6 +57,9 @@ export interface WishRequest {
   // The entity as now known when HA answers (default: the cache's copy of entityId): an accepted call whose effect is
   // already shown (play while playing, or the effect HA wrote before its answer) ends at once.
   observed?: () => HassEntityState | null;
+  // Other controls that also move this entity (a lamp's room switch): while one of them is on its way, the state HA
+  // shows now is not yet the answer to this tap.
+  behind?: readonly string[];
   timeoutMs?: number;
   // Only for a slow physical effect after acceptance. An unanswered call still expires at timeoutMs.
   confirmationMs?: number;
@@ -82,10 +94,17 @@ function engineMark(entity: HassEntityState | null): string {
 }
 
 export const WISH_TIMEOUT_MS = 6000;
-// A refused or unknown wish is shown this long, unless HA shows something new first.
+// A refused or unknown wish is shown this long, unless HA shows what was asked for first.
 export const NOTICE_MS = 5000;
 // How long a newer state that contradicts an observed wish must hold before it is shown (someone else's tap).
 export const CONTRADICT_MS = 3000;
+
+/** The wish is on its way: sent, or answered and not yet shown by HA. */
+export const inFlight = (wish: Wish | undefined): wish is Wish & {phase: 'sending' | 'awaiting'} =>
+  wish?.phase === 'sending' || wish?.phase === 'awaiting';
+/** The wish failed, and is told until its notice ends. */
+export const failed = (wish: Wish | undefined): wish is Wish & {phase: 'unknown' | 'rejected' | 'not_sent'} =>
+  !!wish && NOTICES.has(wish.phase);
 
 // A wish key normally contains an entity id. Only the control family may leave the command owner.
 function action({key, value}: Wish) {
@@ -111,11 +130,14 @@ function action({key, value}: Wish) {
 
 interface Store {
   wishes: Record<string, Wish | undefined>;
+  outcomes: Record<string, Outcome | undefined>;
 }
 
 export function createCommandStore(source: HaTransport = appTransport) {
-  const store = create<Store>(() => ({wishes: {}}));
+  const store = create<Store>(() => ({wishes: {}, outcomes: {}}));
   const confirms = new Map<string, (entity: HassEntityState | null) => boolean>();
+  // What a wish asked for, also after it failed: a failure is over when HA shows it.
+  const effects = new Map<string, (entity: HassEntityState | null) => boolean>();
   const moved = new Map<string, (entity: HassEntityState | null) => boolean>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Per key: whether a state was produced after that wish's tap.
@@ -135,6 +157,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
       return {wishes};
     });
   };
+  const conclude = ({key, value, seq: id}: Wish, as: Outcome['as']) => {
+    store.setState(state => ({outcomes: {...state.outcomes, [key]: {seq: id, value, as}}}));
+  };
   const clearContradiction = (key: string) => {
     const timer = contradictions.get(key);
     if (timer !== undefined) clearTimeout(timer);
@@ -148,8 +173,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
   };
   // A settled wish drops its confirmation predicate, even if the UI retains its notice. A late
   // response, a new tap replacing it, or dismissal of that notice is never a second result.
-  const end = (key: string, confirmed = false) => {
+  const end = (key: string, confirmed = false, as: Outcome['as'] = confirmed ? 'confirmed' : 'superseded') => {
     const wish = store.getState().wishes[key];
+    // A failure said its outcome when it failed; only the effect shown after all changes it.
+    if (wish && (confirmed || !failed(wish))) conclude(wish, as);
     if (confirmed && wish && confirms.has(key)) recordFault(action(wish), 'ok', Date.now() - wish.sentAt);
     clearTimer(key);
     confirms.delete(key);
@@ -175,9 +202,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
     if (wish.phase === 'held' || (phase === 'unknown' && visible.has(key))) {
       // HA accepted it and shows it (the engine just never said it observed it), or the control shows the speaker's
       // own state, which is the answer: nothing to tell.
-      end(key);
+      end(key, false, wish.phase === 'held' ? 'confirmed' : 'quiet');
       return;
     }
+    conclude(wish, phase);
     confirms.delete(key);
     moved.delete(key);
     observers.delete(key);
@@ -218,9 +246,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const reconcile = (entity: HassEntityState | null, entityId: string) => {
     for (const wish of Object.values(store.getState().wishes)) {
       if (wish?.entityId !== entityId) continue;
-      if (NOTICES.has(wish.phase)) {
-        // HA showed something new: the observed truth replaces the notice.
-        end(wish.key);
+      if (failed(wish)) {
+        // What was asked for happened after all; other news of the entity says nothing about it.
+        if (effects.get(wish.key)?.(entity)) end(wish.key, true);
         continue;
       }
       if ((wish.phase === 'awaiting' || wish.phase === 'held') && observers.has(wish.key)) {
@@ -246,29 +274,29 @@ export function createCommandStore(source: HaTransport = appTransport) {
   function send(request: WishRequest): number {
     seq += 1;
     const id = seq;
-    const {key} = request;
+    const {key, producedAfter} = request;
     clearTimer(key);
     moved.delete(key);
     observers.delete(key);
     if (request.visible) visible.add(key);
     else visible.delete(key);
     const tap: Tap = {at: Date.now(), entity: request.entityId ? source.read(request.entityId) : null};
-    // A drag can return to its original level before HA reports any intermediate level. Neither the cached
-    // match nor a position-only update proves the final command. Wait for a change and return, or the normal
-    // timeout, without sending again. Only applies when replacing a visible level still in flight.
+    // A drag can return to its original level, and a lamp be turned off and on again, before HA reports the step in
+    // between. Neither the cached match nor an unrelated update proves the last command. Wait for a change and
+    // return, or the normal timeout, without sending again. Only while an earlier wish is still on its way.
     const previous = store.getState().wishes[key];
     if (previous?.phase === 'sending' && confirms.has(key) && action(previous) === 'skip') {
       replacedSkips.add(previous);
     }
-    let unchanged = !!request.visible && !!request.observed && typeof request.value === 'number' &&
-      (previous?.phase === 'sending' || previous?.phase === 'awaiting') && request.confirm(tap.entity);
+    const earlier = [previous, ...(request.behind ?? []).map(name => store.getState().wishes[name])].some(inFlight);
+    let unchanged = earlier && !!request.observed && !producedAfter && request.confirm(tap.entity);
     const confirm = unchanged ? (entity: HassEntityState | null) => {
       const matches = request.confirm(entity);
       if (!matches) unchanged = false;
       return !unchanged && matches;
     } : request.confirm;
     confirms.set(key, confirm);
-    const {producedAfter} = request;
+    effects.set(key, request.confirm);
     if (producedAfter) observers.set(key, entity => producedAfter(entity, tap));
     if (request.endsOnChange && request.entityId) {
       const baseline = engineMark(tap.entity);
@@ -278,7 +306,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
       reason: '', answeredAt: 0, sentAt: tap.at};
     put(sending, key);
     const expire = () => {
-      notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
+      // HA never showed the step between two quick taps, and stands where the last one asked: done.
+      if (unchanged && current(key, id) && request.observed && request.confirm(request.observed())) end(key, true);
+      else notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
     };
     timers.set(key, setTimeout(expire, request.timeoutMs ?? WISH_TIMEOUT_MS));
     // A thrown adapter error is not proof of refusal. It may have happened after dispatch.

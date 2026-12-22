@@ -73,6 +73,6 @@ function Playing({entityId}: {entityId: string}) {
 }
 
 export function RestMusic() {
-  const {current} = useRoomPlayer();
-  return current ? <Playing entityId={current} /> : <Empty />;
+  const {speaker} = useRoomPlayer();
+  return speaker ? <Playing entityId={speaker} /> : <Empty />;
 }

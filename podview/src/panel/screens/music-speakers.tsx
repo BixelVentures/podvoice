@@ -14,7 +14,8 @@ import {accountOf, isActive, MOVE_KEY, ownMusic, speakers, START_KEY, useSpeaker
 import type {PickerContext} from '../../lib/ha/podconnect';
 import {RADIO_KEY, useRadio} from '../../lib/ha/radio';
 import {useEntities, useEntity, useLink} from '../../lib/ha/transport';
-import {useRoomCatalog} from '../../lib/ha/speaker-rooms';
+import {useLastRoomCatalog, useRoomCatalog} from '../../lib/ha/speaker-rooms';
+import type {Catalog} from '../../lib/ha/catalog';
 import {cx, Notice as KitNotice, pressable, SheetRow} from '../../ui';
 import {NOT_SENT_TEXT, Notice, wishNotice} from '../ui';
 
@@ -49,14 +50,17 @@ export const nameOf = (entity: HassEntityState | null, entityId: string) => {
 
 // Every PodConnect speaker HA has, with its room's name: the rooms' players, then those HA has not placed (null).
 export function useAllSpeakers(): {id: string; room: string | null}[] {
-  const catalog = useRoomCatalog();
-  return [...catalog.rooms.flatMap(room => room.players.map(id => ({id, room: room.name}))),
-    ...catalog.unplaced.players.map(id => ({id, room: null}))];
+  return speakersOf(useRoomCatalog());
 }
 
-// The room a speaker is in, by PodConnect's room rules (else HA's area), or null.
+export const speakersOf = (catalog: Catalog): {id: string; room: string | null}[] =>
+  [...catalog.rooms.flatMap(room => room.players.map(id => ({id, room: room.name}))),
+    ...catalog.unplaced.players.map(id => ({id, room: null}))];
+
+// The room a speaker is in, by PodConnect's room rules (else HA's area), or null. A name only: the last confirmed one
+// stands while the rooms are read again.
 export function useSpeakerRoom(entityId: string | null): string | null {
-  const all = useAllSpeakers();
+  const all = speakersOf(useLastRoomCatalog());
   return all.find(row => row.id === entityId)?.room ?? null;
 }
 
