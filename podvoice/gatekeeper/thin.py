@@ -267,7 +267,7 @@ def _provider_failure(error: object) -> tuple[str, str]:
     raw = f"{getattr(error, 'code', None) or ''} {error or ''}".lower()
     status = getattr(error, "status_code", None)
     if "diagnostic_busy" in raw:
-        return "diagnostic", "Nabu er midlertidigt låst af en aktiv systemdiagnose"
+        return "diagnostic", "Samtalen er midlertidigt låst af en aktiv systemdiagnose"
     if any(key in raw for key in ("insufficient_quota", "billing_hard_limit", "billing")):
         return "credit", "OpenAI-kontoen mangler saldo eller kredit"
     if any(key in raw for key in ("rate_limit", "rate limit", "too many requests", "429")):

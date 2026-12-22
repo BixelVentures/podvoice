@@ -800,3 +800,20 @@ async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
             assert sum(x["type"] == "live_ready" for x in browser.outgoing) == 1
     finally:
         await finish(browser, task)
+
+
+def test_he_is_chad_on_the_wall_and_nabu_on_a_voice_pe():
+    """chad-11: »Hvad hedder du?« The prepared answer and the tap agree on it, too."""
+    from gatekeeper import __main__ as main_mod
+    from gatekeeper.prompt import SYSTEM_PROMPT_DA
+
+    cfg = SimpleNamespace(openai_api_key="sk-test", system_prompt=SYSTEM_PROMPT_DA)
+    cfg.settings_path = None
+    prepared = main_mod._wall_preparation(cfg, FakeTools(), "kokken")
+    session, _ = _wall_talk(_Wire(), attention=FakeAttention())
+    assert session.live_brain.instructions.startswith("Du er Chad, en dansk stemmeassistent")
+    assert prepared["instructions"].startswith("Du er Chad, en dansk stemmeassistent")
+    backend = prepared["delegation"]["responses"]["instructions"]
+    assert "Nabu" not in prepared["instructions"] + backend
+    puck = main_mod._make_live_brain(cfg, [])
+    assert puck.instructions.startswith("Du er Nabu, en dansk stemmeassistent")

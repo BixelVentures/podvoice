@@ -220,13 +220,18 @@ async def _prepare_saved_live_alpha(enabled: bool) -> None:
 
 
 def _make_live_brain(
-    cfg: Config, declarations: list[dict], *, room_context="", input_rate=C.INPUT_RATE
+    cfg: Config,
+    declarations: list[dict],
+    *,
+    room_context="",
+    input_rate=C.INPUT_RATE,
+    name="Nabu",
 ):
     from .live_prompt import live_instructions
     from .openai_live import OpenAILiveSession
 
     # Construction does not import the SDK or open a provider connection.
-    instructions, backend_instructions = live_instructions(cfg.system_prompt)
+    instructions, backend_instructions = live_instructions(cfg.system_prompt, name)
     return OpenAILiveSession(
         api_key=cfg.openai_api_key,
         instructions=instructions,
@@ -348,14 +353,23 @@ def _saved_live_closing_guard(path: Path | None = None) -> tuple[float | None, s
     return milliseconds / 1000, reference
 
 
+def _wall_brain(cfg: Config, declarations: list[dict], room: str):
+    """The wall's own brain. Preparation and tap share it: their setup must be identical."""
+    return _make_live_brain(
+        cfg,
+        declarations,
+        input_rate=OPENAI_RATE,
+        room_context=_room_context(room),
+        name="Chad",
+    )
+
+
 def _wall_preparation(cfg: Config, tools: Any, room: str) -> dict:
     from .ha_timers import WALL_TIMERS
     from .thin import session_declarations
 
     _, declarations = session_declarations(tools, WALL_TIMERS, live=True, navigate=True)
-    brain = _make_live_brain(
-        cfg, declarations, input_rate=OPENAI_RATE, room_context=_room_context(room)
-    )
+    brain = _wall_brain(cfg, declarations, room)
     brain.confirmation_enabled = hasattr(tools, "execution_policy")
     return brain.webrtc_configuration()
 
@@ -399,12 +413,11 @@ def _make_talk_session(
         raise RuntimeError("talk session needs the attention client")
     # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
     # Legacy model/voice query parameters cannot select another runtime.
-    brain = _make_live_brain(
-        cfg,
-        tools.declarations() if tools is not None else [],
-        input_rate=OPENAI_RATE,
-        room_context=_room_context(wall_room) if wall_room is not None else "",
-    )
+    declarations = tools.declarations() if tools is not None else []
+    if wall_room is None:
+        brain = _make_live_brain(cfg, declarations, input_rate=OPENAI_RATE)
+    else:
+        brain = _wall_brain(cfg, declarations, wall_room)
     link = BrowserLink(send_json, send_bytes)
     if wall_room is not None:
         wall_owner = sessions[wall_room]
