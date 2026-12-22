@@ -49,6 +49,8 @@ export interface WishRequest {
   // already shown (play while playing, or the effect HA wrote before its answer) ends at once.
   observed?: () => HassEntityState | null;
   timeoutMs?: number;
+  // Only for a slow physical effect after acceptance. An unanswered call still expires at timeoutMs.
+  confirmationMs?: number;
   // A wish that only stands for the engine moving on (a start, a queue jump): any other move of the engine — it plays,
   // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
   // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
@@ -275,12 +277,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const sending: Wish = {key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id,
       reason: '', answeredAt: 0, sentAt: tap.at};
     put(sending, key);
-    timers.set(
-      key,
-      setTimeout(() => {
-        notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
-      }, request.timeoutMs ?? WISH_TIMEOUT_MS),
-    );
+    const expire = () => {
+      notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
+    };
+    timers.set(key, setTimeout(expire, request.timeoutMs ?? WISH_TIMEOUT_MS));
     // A thrown adapter error is not proof of refusal. It may have happened after dispatch.
     const interrupted = (error: unknown) => {
       if (current(key, id) && confirms.has(key)) notice(key, id, withCause(readFailure(null), error));
@@ -318,7 +318,13 @@ export function createCommandStore(source: HaTransport = appTransport) {
         return;
       }
       const wish = store.getState().wishes[key];
-      if (wish?.phase === 'sending') put({...wish, phase: 'awaiting', answeredAt: Date.now()}, key);
+      if (wish?.phase === 'sending') {
+        if (request.confirmationMs !== undefined) {
+          clearTimer(key);
+          timers.set(key, setTimeout(expire, request.confirmationMs));
+        }
+        put({...wish, phase: 'awaiting', answeredAt: Date.now()}, key);
+      }
     }, interrupted);
     return id;
   }

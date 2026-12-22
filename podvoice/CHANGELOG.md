@@ -1,3 +1,7 @@
+## 2.1.163
+
+- Robot giver moppen tid til forvask efter en accepteret start ved basen. Integration 0.1.147.
+
 ## 2.1.162
 
 - Opskrifter læser flere ingredienslister og viser, om opskriften er gemt, eller hvad du kan gøre ved en fejl.

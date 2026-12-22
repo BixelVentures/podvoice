@@ -4,6 +4,7 @@
 // so its state is live; the integration pushes the rest over podvoice/robot_subscribe whenever the vacuum or a sensor
 // changes (lib/ha/pushed.ts), so nothing is polled. A command is podvoice.robot_command: sent once from the state the
 // user saw, and the vacuum entity's next state is its proof.
+import {cleaningMode} from '../../screens/robot/model';
 import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
@@ -296,11 +297,19 @@ export function robotStart(store: CommandStore = appCommands, client?: QueryClie
   return (cleaning: RobotCleaning, vacuum: HassEntityState | null, request: StartRequest) => {
     const entityId = cleaning.entityId;
     if (robotBusy(store, entityId)) return;
+    // The Qrevo stayed docked for 145 s after accepting a mop trip. Washing is not proof of cleaning.
+    const expected = vacuum?.state ?? cleaning.state ?? '';
+    const mode = cleaningMode(request.settings.cleaning_mode);
+    const prewash = expected === 'docked' && (mode === 'mop' || mode === 'both');
     store.send({
       key: startWishKey(entityId),
       entityId,
       value: request,
       timeoutMs: 30_000,
+      ...(prewash ? {
+        confirmationMs: 180_000,
+        endsOnChange: entity => ['returning', 'paused', 'error'].includes(entity?.state ?? ''),
+      } : {}),
       confirm: entity => entity?.state === 'cleaning',
       observed: () => store.source.read(entityId),
       call: async () => {
@@ -315,7 +324,7 @@ export function robotStart(store: CommandStore = appCommands, client?: QueryClie
               settings: Object.fromEntries(
                 Object.entries(request.settings).filter((entry): entry is [string, string] => !!entry[1]),
               ),
-              expected_state: vacuum?.state ?? cleaning.state ?? '',
+              expected_state: expected,
               revision: cleaning.revision ?? '',
               ...(request.recipeId ? {recipe_id: request.recipeId} : {}),
             },
