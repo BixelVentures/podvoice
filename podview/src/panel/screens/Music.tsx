@@ -21,7 +21,7 @@ import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
+import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, music, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
@@ -510,6 +510,10 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
           {...transportProps(pendingStart.to, target, !target.lastKnown)}
           // The old song's timeline is not the new song's: it stays in place, empty, until the speaker plays it.
           pending busy progress={null} seek={null}
+          // The key is about the song on its way, not the old one: pause takes it back.
+          {...(target.model?.can.pause && wishedPlay(target.play) !== 'paused' ? {playing: true, onToggle: () => {
+            music.pauseStart(pendingStart.to);
+          }} : {})}
           onCover={() => {
             push('music');
           }}
