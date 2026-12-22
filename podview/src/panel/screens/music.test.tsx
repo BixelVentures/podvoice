@@ -9,7 +9,7 @@ import {resetFindChoices} from '../../lib/ha/find-music';
 import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
-import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
+import {lastKnownPlayers, MUTED_LEVELS_KEY, playerModel} from '../../lib/ha/media';
 import {consumeDestination, SELECTED_IDLE_MS, SELECTED_KEY, ownMusic, QUEUED_MS, resetSpeakers, speakerPicker,
   START_KEY, START_WAIT_MS, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
@@ -348,6 +348,31 @@ describe('Musik on the HA panel', () => {
       expect(aside.getByRole('button', {name: 'Slå lyd fra'}).getAttribute('aria-pressed')).toBe('false');
     });
   });
+
+  it.each([[1 | 4 | 16 | 32 | 16384, 'none'], [1 | 4 | 8 | 16 | 32 | 16384, 'a VOLUME_MUTE'], [0, 'a remembered level']])(
+    'volume 0 is shown as muted, whoever turned it down, and one tap brings the sound back (%s, %s)',
+    async (features, kind) => {
+      const user = userEvent.setup();
+      localStorage.removeItem(MUTED_LEVELS_KEY);
+      if (kind === 'a remembered level') {
+        // Muted before the page was loaded again (the night's reload).
+        localStorage.setItem(MUTED_LEVELS_KEY,
+          JSON.stringify({'media_player.kokkenalrum': {level: 0.44, at: Date.now() - 60_000}}));
+      }
+      mount();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', null, {volume_level: 0,
+          ...(features ? {supported_features: features} : {}), ...(features & 8 ? {is_volume_muted: false} : {})});
+      });
+      const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+      const key = aside.getByRole('button', {name: 'Slå lyd til'});
+      expect(key.getAttribute('aria-pressed')).toBe('true');
+      await user.click(key);
+      expect(called('volume_set').map(call => call.data.volume_level)).toEqual([features ? 0.3 : 0.44]);
+      await waitFor(() => {
+        expect(aside.getByRole('button', {name: 'Slå lyd fra'}).getAttribute('aria-pressed')).toBe('false');
+      });
+    });
 
   it('the speaker key is media_player.volume_mute where HA can mute the speaker', async () => {
     const user = userEvent.setup();
