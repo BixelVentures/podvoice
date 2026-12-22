@@ -284,6 +284,17 @@ describe('Opskrifter on HA', () => {
       await user.click(within(page).getByRole('button', {name: 'Markér trin 1 færdigt'}));
       // 500–750 of 700: under the sticky line (88) it goes.
       expect(scrollTo).toHaveBeenCalledExactlyOnceWith({top: 500 - 88, behavior: 'smooth'});
+      // Chad comes, the recipe moves on by voice, Chad goes: the page stands at the step it has come to, at once.
+      act(() => { useWallTalk.setState({phase: 'listening'}); });
+      act(() => { useRecipeSession.getState().toggleStep(1); });
+      scrollTo.mockClear();
+      act(() => { useWallTalk.setState({phase: 'idle'}); });
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({top: 800 - 88, behavior: 'instant'});
+      // Nothing moved on: the page keeps the place it was left at.
+      scrollTo.mockClear();
+      act(() => { useWallTalk.setState({phase: 'listening'}); });
+      act(() => { useWallTalk.setState({phase: 'idle'}); });
+      expect(scrollTo).not.toHaveBeenCalled();
     } finally {
       rects.mockRestore();
     }
