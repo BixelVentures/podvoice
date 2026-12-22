@@ -176,7 +176,8 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.call(type="unsubscribe_events", subscription=sub))["success"])
 
     async def test_lost_readback_is_unknown_even_if_write_succeeded(self):
-        with patch.object(Store, "async_load", side_effect=[None, OSError("private")]):
+        # The week, the repeating chores, then the readback.
+        with patch.object(Store, "async_load", side_effect=[None, None, OSError("private")]):
             failed = await self.call(type=CHANGE, week=WEEK, revision=0, **ADD)
         self.assertEqual(failed["error"]["code"], "unknown_error")
         self.assertNotIn("private", str(failed))
