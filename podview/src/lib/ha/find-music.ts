@@ -7,13 +7,14 @@
 // own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
 // old one at once (last tap wins). Only transient AI failures get one delayed read while visible.
 import {queryFailure} from '../diagnostics/cause';
-import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
+import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
 import {useNow} from '../hooks/clock';
 import type {StartItem} from './podconnect';
+import {chosenAccount, useProfileAccount} from './profile';
 import {haKeys, serviceResponse} from './transport';
 
 const IMAGE = new RegExp(String.raw`^https://(i\.scdn\.co|image-cdn-fa\.spotifycdn\.com|image-cdn-ak\.spotifycdn\.com)`
@@ -136,7 +137,17 @@ export const ERROR_TEXT: Record<FindError, string> = {
 // marked `stale: 'rate_limited'`: the page keeps them and says so quietly, never a blank.
 export const FIND_WAITING_TEXT = 'Spotify beder os vente lidt · forslagene er fra sidst.';
 export const useFindWaiting = create<{reads: Record<string, true>}>(() => ({reads: {}}));
-function noteWaiting(read: string, value: unknown) {
+// Each profile's lists wait for themselves: another's are not marked by them.
+const waitingKey = (account: string, read: string) => account ? `${account}|${read}` : read;
+/** The chosen profile's reads that Spotify asked to wait. */
+export function useWaitingReads(): (read?: string) => boolean {
+  const account = useProfileAccount();
+  const reads = useFindWaiting(state => state.reads);
+  const own = Object.keys(reads).filter(key => account ? key.startsWith(`${account}|`) : !key.includes('|'));
+  return read => read === undefined ? own.length > 0 : own.includes(waitingKey(account, read));
+}
+function noteWaiting(name: string, value: unknown, account: string) {
+  const read = waitingKey(account, name);
   const waiting = typeof value === 'object' && value !== null && (value as {stale?: unknown}).stale === 'rate_limited';
   const {reads} = useFindWaiting.getState();
   if (!!reads[read] === waiting) return;
@@ -155,16 +166,44 @@ export class FindFailure extends Error {
 
 export const STALE_MS = 10 * 60_000;
 export const findKey = (...parts: string[]) => [...haKeys.read, 'find', ...parts] as const;
+// The key of what belongs to a Spotify profile. The household's own lists have the keys they always had.
+const accountPart = (account: string) => account ? [{account}] : [];
+const ownKey = (account: string, ...parts: string[]) => [...findKey(...parts), ...accountPart(account)] as const;
+const accountIn = (key: readonly unknown[]) => {
+  const last = key.at(-1);
+  return typeof last === 'object' && last !== null && 'account' in last ? last.account : '';
+};
 
-async function read<T>(service: string, data: Record<string, unknown>, schema: z.ZodType<T>) {
-  const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, schema);
+// A list says whose it is (absent: the household's). One read for a profile that is no longer the chosen one, on
+// either side of a switch, is dropped, never shown under another name.
+const whose = z.looseObject({ok: z.literal(true), account: z.string().catch('')});
+const belongsTo = <T>(schema: z.ZodType<T>, account: string) => z.unknown().transform((raw, context) => {
+  const {data, success} = schema.safeParse(raw);
+  if (!success) {
+    context.addIssue('unreadable');
+    return z.NEVER;
+  }
+  const answer = whose.safeParse(raw);
+  return {value: data, moved: answer.success && answer.data.account !== account};
+});
+
+// `account`: whose list it is. A read that is nobody's (the moods' table) has none.
+async function read<T>(service: string, data: Record<string, unknown>, schema: z.ZodType<T>, account?: string) {
+  const answer = account === undefined ? schema.transform(value => ({value, moved: false}))
+    : belongsTo(schema, account);
+  const result = await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, answer);
   // A refused or lost call is shown as such; it is never sent again by itself.
   if (!result.ok) {
     const code = result.reason === 'unreadable' ? 'unreadable' : 'podconnect_unavailable';
     throw queryFailure(result, new FindFailure(code));
   }
-  return result.value;
+  if (result.value.moved) throw new FindFailure('account_unavailable');
+  return result.value.value;
 }
+
+// Chosen away and back while it was read: asked again, twice at most. Any other failure waits for the user, as before.
+const again = (account: string) => (failures: number, error: Error) => failures < 2 &&
+  error instanceof FindFailure && error.code === 'account_unavailable' && chosenAccount() === account;
 
 // Kept a while after Find musik closes (reopening it draws at once), then let go: every search is its own entry.
 export const FIND_GC_MS = 30 * 60_000;
@@ -172,6 +211,8 @@ export const FIND_GC_MS = 30 * 60_000;
 // the page keeps these reads warm from its start (FindMusicPrefetch), and that must not add Spotify calls.
 const options = {staleTime: STALE_MS, gcTime: FIND_GC_MS, retry: false, refetchOnWindowFocus: false,
   refetchOnReconnect: false} as const;
+// A profile's own few lists outlive a loan, so the household's stand ready when it ends.
+const LISTS_GC_MS = 12 * 60 * 60_000;
 
 export function useMoods(enabled: boolean) {
   return useQuery({
@@ -183,32 +224,35 @@ export function useMoods(enabled: boolean) {
   });
 }
 
-async function search(data: Record<string, string>) {
-  const value = await read('music_search', data, searchSchema);
-  noteWaiting(`search:${JSON.stringify(data)}`, value);
+async function search(data: Record<string, string>, account: string) {
+  const value = await read('music_search', data, searchSchema, account);
+  noteWaiting(`search:${JSON.stringify(data)}`, value, account);
   if (!value.ok) throw new FindFailure(value.error);
   return value.items;
 }
 
-const searchKey = (query: string) => findKey('search', 'all', query.toLocaleLowerCase('da'));
+const searchKey = (query: string, account: string) => ownKey(account, 'search', 'all', query.toLocaleLowerCase('da'));
 
 /** Enter on a search that failed asks again; one that is answered (or on its way) is never asked twice. */
-export function searchAgain(client: QueryClient, query: string) {
-  void client.refetchQueries({queryKey: searchKey(query.trim()), exact: true, type: 'active',
+export function searchAgain(client: QueryClient, query: string, account: string) {
+  void client.refetchQueries({queryKey: searchKey(query.trim(), account), exact: true, type: 'active',
     predicate: item => item.state.status === 'error'}, {cancelRefetch: false});
 }
 
 export function useSearch(query: string | null) {
+  const account = useProfileAccount();
   return useQuery({
     ...options,
-    queryKey: searchKey(query ?? ''),
+    queryKey: searchKey(query ?? '', account),
     enabled: !!query,
-    // The rows shown stay while a new search runs: no empty intermediate state.
-    placeholderData: keepPreviousData,
+    retry: again(account),
+    // The rows shown stay while a new search runs: no empty intermediate state. Never another profile's.
+    placeholderData: (previous: MixedResults | undefined, query) =>
+      query && accountIn(query.queryKey) === account ? previous : undefined,
     queryFn: async (): Promise<MixedResults> => {
       const data = {query: query ?? '', kind: 'all'};
-      const value = await read('music_search', data, mixedSchema);
-      noteWaiting(`search:${JSON.stringify(data)}`, value);
+      const value = await read('music_search', data, mixedSchema, account);
+      noteWaiting(`search:${JSON.stringify(data)}`, value, account);
       if (!value.ok) throw new FindFailure(value.error);
       const {top, tracks, playlists, albums, artists, shows} = value;
       // The top result stands once: not again in its own row.
@@ -221,15 +265,17 @@ export function useSearch(query: string | null) {
 
 // A theme's playlists are read once per session (the old page's rule): kept until the page is reloaded.
 export function useTheme(theme: string | null) {
+  const account = useProfileAccount();
   return useQuery({
     ...options,
     staleTime: Infinity,
     gcTime: Infinity,
     // A refused warm-up is still a reply. Mounting the visible row must not retry it behind »Prøv igen«.
     retryOnMount: false,
-    queryKey: findKey('theme', theme ?? ''),
+    queryKey: ownKey(account, 'theme', theme ?? ''),
     enabled: !!theme,
-    queryFn: () => search({theme: theme ?? ''}),
+    retry: again(account),
+    queryFn: () => search({theme: theme ?? ''}, account),
   });
 }
 
@@ -262,8 +308,10 @@ const picksDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Copenhagen
 export function usePicks(enabled: boolean, weatherEntity: string | null, part?: DayPart) {
   const now = useNow();
   const shown = part ?? dayPartOf(now);
+  const account = useProfileAccount();
   return useQuery({
     ...options,
+    retry: again(account),
     // Match the planner's ten-minute cool-down. One delayed read, then only upon a later visit.
     // The integration alone knows which previous shelves belong to the same Spotify account.
     staleTime: ({state}) => state.data?.retryable ? STALE_MS : Infinity,
@@ -272,11 +320,12 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
     refetchInterval: ({state}) => state.dataUpdateCount + state.errorUpdateCount === 1 &&
       (state.data?.retryable || state.error instanceof FindFailure && state.error.code === 'podconnect_unavailable')
       ? STALE_MS : false,
-    queryKey: findKey('picks', picksDate.format(now), shown, weatherEntity ?? ''),
+    queryKey: ownKey(account, 'picks', picksDate.format(now), shown, weatherEntity ?? ''),
     enabled: enabled && part !== undefined && aiPicksAllowed(),
     queryFn: async (): Promise<Picks> => {
-      const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema);
-      noteWaiting('picks', value);
+      const value = await read('music_picks', weatherEntity ? {weather_entity: weatherEntity} : {}, picksSchema,
+        account);
+      noteWaiting('picks', value, account);
       if (!value.ok) {
         if (!NO_PICKS.has(value.error)) throw new FindFailure(value.error);
         const retryable = value.error === 'ai_failed' || value.error === 'addon_unavailable';
@@ -297,13 +346,16 @@ const recentSchema = z.union([
 // »Fortsæt«: what was listened to as contexts (podvoice.music_recent: PodConnect's recently played
 // contexts, newest first, each once). Read with the other shelves, kept as long (Spotify's shared quota).
 export function useRecentContexts(enabled = true) {
+  const account = useProfileAccount();
   return useQuery({
     ...options,
-    queryKey: findKey('recent'),
+    gcTime: LISTS_GC_MS,
+    retry: again(account),
+    queryKey: ownKey(account, 'recent'),
     enabled,
     queryFn: async () => {
-      const value = await withReadDeadline(read('music_recent', {}, recentSchema));
-      noteWaiting('recent', value);
+      const value = await withReadDeadline(read('music_recent', {}, recentSchema, account));
+      noteWaiting('recent', value, account);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: value.items.filter(item => item.kind !== 'track')};
     },
@@ -312,13 +364,16 @@ export function useRecentContexts(enabled = true) {
 
 // The artists in »Jeres musik«: Spotify's short-term top artists (the last four weeks).
 export function useTopArtists(enabled = true) {
+  const account = useProfileAccount();
   return useQuery({
     ...options,
-    queryKey: findKey('top-artists'),
+    gcTime: LISTS_GC_MS,
+    retry: again(account),
+    queryKey: ownKey(account, 'top-artists'),
     enabled,
     queryFn: async () => {
-      const value = await read('music_top_artists', {}, playlistsSchema);
-      noteWaiting('top-artists', value);
+      const value = await read('music_top_artists', {}, playlistsSchema, account);
+      noteWaiting('top-artists', value, account);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: libraryItems(value.items, 'artist')};
     },
@@ -349,14 +404,17 @@ async function withReadDeadline<T>(request: Promise<T>) {
 }
 
 export function usePlaylists(enabled = true) {
+  const account = useProfileAccount();
   return useQuery({
     ...options,
+    gcTime: LISTS_GC_MS,
+    retry: again(account),
     staleTime: PLAYLISTS_STALE_MS,
-    queryKey: findKey('playlists'),
+    queryKey: ownKey(account, 'playlists'),
     enabled,
     queryFn: async () => {
-      const value = await withReadDeadline(read('music_playlists', {}, playlistsSchema));
-      noteWaiting('playlists', value);
+      const value = await withReadDeadline(read('music_playlists', {}, playlistsSchema, account));
+      noteWaiting('playlists', value, account);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: libraryItems(value.items, 'playlist')};
     },
@@ -378,12 +436,15 @@ const collectionSchema = z.union([
 
 // Spotify may skip unplayable entries or repeat tracks. Preserve its order and advance by its cursor, not row count.
 export function useCollectionTracks(uri: string) {
+  const account = useProfileAccount();
   return useInfiniteQuery({
     ...options,
-    queryKey: findKey('collection', uri),
+    retry: again(account),
+    queryKey: ownKey(account, 'collection', uri),
     initialPageParam: 0,
     queryFn: async ({pageParam: offset}) => {
-      const page = await withReadDeadline(read('music_collection', {uri, offset}, collectionSchema));
+      const page = await withReadDeadline(read('music_collection', {uri, offset}, collectionSchema,
+        account));
       if (!page.ok) throw new FindFailure(page.error);
       if (page.uri !== uri || page.offset !== offset ||
         (page.next_offset !== null && (page.next_offset <= offset || page.next_offset >= page.total))) {
@@ -455,6 +516,8 @@ const tracksSchema = z.looseObject({
     )
     .max(50),
 });
+const libraryShelfSchema = z.union([tracksSchema,
+  z.looseObject({ok: z.literal(false), error: z.literal('account_unavailable')})]);
 type Track = z.infer<typeof tracksSchema>['tracks'][number];
 
 // PodConnect's library shelves, the top tracks (»Topsange« in »Jeres musik«) and what was played last (»Fortsæt«).
@@ -470,26 +533,31 @@ const coverOf = (track: Track) => {
   return url?.startsWith('https://') ? url : null;
 };
 
-export const shelfKey = (kind: string) => [...haKeys.read, 'shelf', kind] as const;
+export const shelfKey = (kind: string, account = '') =>
+  [...haKeys.read, 'shelf', kind, ...accountPart(account)] as const;
 
 // One read per shelf, shared by everyone who shows it (Find musik's shelves and the empty player's »Hør igen«): the
 // same key and options, so the query cache holds one answer and nothing is read twice.
 export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
+  const account = useProfileAccount();
   return useQuery({
-    queryKey: shelfKey(shelf.kind),
+    queryKey: shelfKey(shelf.kind, account),
     staleTime: SHELF_STALE_MS,
-    gcTime: Math.max(SHELF_STALE_MS, FIND_GC_MS),
+    gcTime: LISTS_GC_MS,
     refetchOnReconnect: false,
+    retry: again(account),
     enabled,
     queryFn: async (): Promise<{items: FindItem[]}> => {
       const result = await serviceResponse(
         {domain: 'podvoice', service: 'music_shelf', data: {shelf: shelf.service}, returnResponse: true},
-        tracksSchema,
+        belongsTo(libraryShelfSchema, account),
       );
       if (!result.ok) throw queryFailure(result);
-      noteWaiting(`shelf:${shelf.kind}`, result.value);
+      const {value, moved} = result.value;
+      if (!value.ok || moved) throw new FindFailure('account_unavailable');
+      noteWaiting(`shelf:${shelf.kind}`, value, account);
       // The same track twice on a shelf is one card.
-      const items = result.value.tracks
+      const items = value.tracks
         .filter((track, index, all) => all.findIndex(row => row.uri === track.uri) === index)
         .map((track): FindItem => ({kind: 'track', uri: track.uri, name: track.name ?? '',
           byline: track.artist ?? null, artwork: coverOf(track)}));
