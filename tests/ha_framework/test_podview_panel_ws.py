@@ -280,11 +280,14 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             patch.object(wall, "panel_activity", return_value=True) as activity,
             patch.object(wall, "async_reconcile") as reconcile,
         ):
-            await self.heartbeat(self.digest, uptime_s=65, rest=True, visible_s=40)
+            await self.heartbeat(self.digest, uptime_s=60, rest=True, visible_s=35)
+            activity.assert_not_called()  # A browser of the same user is not the wall.
+            beat = {"ipad_app": True}
+            await self.heartbeat(self.digest, uptime_s=65, rest=True, visible_s=40, **beat)
             activity.assert_called_once_with(self.viewer.id, True, 65, 40)
             reconcile.assert_awaited_once()
             activity.return_value = False
-            await self.heartbeat(self.digest, uptime_s=66, rest=False, visible_s=41)
+            await self.heartbeat(self.digest, uptime_s=66, rest=False, visible_s=41, **beat)
             activity.assert_called_with(self.viewer.id, False, 66, 41)
             reconcile.assert_awaited_once()
 
@@ -303,12 +306,14 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             native.assert_not_called()
             reconcile.assert_not_awaited()
             await self.heartbeat(self.digest, ipad_app=True, **beat)
-            web.assert_called_once_with(self.viewer.id, "dev-ipad", True, 75, 50)
+            web.assert_called_once_with(
+                self.viewer.id, "dev-ipad", True, 75, 50, client_id=None, idle_home=False
+            )
             native.assert_not_called()
             reconcile.assert_awaited_once()
             web.return_value = False
             await self.heartbeat(self.digest, ipad_app=True, uptime_s=80, rest=False, visible_s=55)
-            web.assert_called_with(self.viewer.id, None, False, 80, 55)
+            web.assert_called_once()
             native.assert_called_once_with(self.viewer.id, False, 80, 55)
             reconcile.assert_awaited_once()
 
@@ -351,9 +356,8 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         entity_id, entity = self.sensor()
         start = dt_util.utcnow()
         with patch.object(panel_ws, "utcnow", return_value=start) as clock:
-            await self.heartbeat(
-                self.digest, uptime_s=65, rest=False, ipad_app=True, web_client="a" * 32
-            )
+            beat = dict(uptime_s=65, visible_s=65, rest=False, web_client="a" * 32)
+            await self.heartbeat(self.digest, ipad_app=True, **beat)
             await self.heartbeat(self.digest, uptime_s=70, rest=True)
             attrs = self.hass.states.get(entity_id).attributes
             self.assertEqual(attrs["ipad_dim"], "not_in_ro")

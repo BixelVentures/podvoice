@@ -278,15 +278,15 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     {
         vol.Required("type"): "podvoice/panel_leave",
         vol.Required("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
+        # The app stays on screen, on another Home Assistant view.
+        vol.Optional("stays"): bool,
     }
 )
 @callback
 def ws_panel_leave(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     # A release must never count as a new heartbeat from a visible wall.
     wall = hass.data.get("podvoice_wall_screen")
-    if wall and wall.web_dim_activity(
-        connection.user.id, None, False, 0, 0, client_id=msg["web_client"]
-    ):
+    if wall and wall.panel_left(connection.user.id, msg["web_client"], msg.get("stays", False)):
         hass.async_create_task(wall.async_reconcile())
     connection.send_result(msg["id"])
 
@@ -341,32 +341,26 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         msg.get("ipad_app", False),
     )
     wall = hass.data.get("podvoice_wall_screen")
-    if wall is not None:
-        user_id = connection.user.id
-        visible = msg.get("visible_s", 0)
-        web_requested = False
-        if msg.get("ipad_app") is True:
-            if "web_client" not in msg:
-                health.report_dim("no_web_client")
-            web_requested = wall.web_dim_activity(
+    # Only the Companion app on an iPad speaks for the wall: never a browser of the same user.
+    if wall is not None and msg.get("ipad_app") is True:
+        user_id, client = connection.user.id, msg.get("web_client")
+        rest, visible = msg.get("rest"), msg.get("visible_s", 0)
+        if client or "web_dim_device_id" in msg:
+            check = wall.web_dim_activity(
                 user_id,
                 msg.get("web_dim_device_id"),
-                msg.get("rest", False),
+                bool(rest),
                 msg["uptime_s"],
                 visible,
-                **({"client_id": msg["web_client"]} if "web_client" in msg else {}),
-                **(
-                    {"idle_home": msg["web_idle_home"] and msg.get("screen") == "home"}
-                    if "web_idle_home" in msg
-                    else {}
-                ),
+                client_id=client,
+                idle_home=msg.get("web_idle_home", False) and msg.get("screen") == "home",
             )
-        if web_requested or (
-            "web_client" not in msg
-            and "web_dim_device_id" not in msg
-            and "rest" in msg
-            and wall.panel_activity(user_id, msg["rest"], msg["uptime_s"], visible)
-        ):
+        else:
+            health.report_dim("no_web_client")
+            check = rest is not None and wall.panel_activity(
+                user_id, rest, msg["uptime_s"], visible
+            )
+        if check:
             hass.async_create_task(wall.async_reconcile())
     connection.send_result(
         msg["id"], {"expected_bundle": health.expected_bundle, "stale": health.stale}

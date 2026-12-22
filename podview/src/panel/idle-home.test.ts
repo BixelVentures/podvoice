@@ -113,6 +113,21 @@ describe('idle Hjem on an opted-in wall', () => {
     expect(slow()).toBe(false);
   });
 
+  it('says whether the app stays on screen when PodView closes, so the light comes back at once', async () => {
+    const left = panel();
+    left.power('Not Charging');
+    await vi.advanceTimersByTimeAsync(60_000);
+    left.stop();
+    expect(left.last()).toMatchObject({type: 'podvoice/panel_leave', stays: true});
+    const reloaded = panel();
+    reloaded.power('Not Charging');
+    await vi.advanceTimersByTimeAsync(60_000);
+    window.dispatchEvent(new Event('pagehide'));
+    reloaded.stop();
+    expect(reloaded.last()?.type).toBe('podvoice/panel_leave');
+    expect(reloaded.last()).not.toHaveProperty('stays');
+  });
+
   it('relinquishes the idle hold on pagehide and requires a fresh visible minute', async () => {
     const {stop, last, power, sent} = panel();
     try {
