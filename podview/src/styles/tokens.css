@@ -116,6 +116,8 @@
   --color-pv-placeholder: #ECEAE5;
   --color-pv-grey: #8C8A85;
   --color-pv-muted: #6F6A5E;
+  /* K-Switch off: light, with its own thin edge on a white card. */
+  --color-pv-switch-off: #CFCCC5;
   --color-pv-alert: #B07A06;
   --color-pv-weather-dot: #1F55F0;
   --color-pv-weather-line: #3E4660;
