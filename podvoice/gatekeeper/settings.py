@@ -228,6 +228,7 @@ DEFAULTS: dict = {
     # silence) — experimental until verified on the device; buffered is the safe default
     # One response path. The retired direct experiment depended on a stock-VA run.
     "speaker_path": "announce",
+    "record_talks": False,  # sound from every Voice PE talk; on only while hunting a fault
     "panel_lan_open": False,  # False = panel/API only via HA Ingress (the sidebar). True
     # re-opens direct LAN access to :8098 (unauthenticated — you're on your own)
     "podconnect_base_url": "http://homeassistant.local:8099",
