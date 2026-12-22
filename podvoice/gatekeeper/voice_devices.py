@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from . import constants as C
+from .data_result import refused
 from .integration_rules import (
     UNAVAILABLE,
     UNKNOWN_OUTCOME,
@@ -68,12 +69,8 @@ _DOCK_DONE = {
 }
 
 
-def _refused(kind: str, text: str, **extra: Any) -> dict:
-    return {"ok": False, "error_kind": kind, "error": text, "retry_allowed": False, **extra}
-
-
 def _stale() -> dict:
-    return _refused("stale", "Samtalen er slut. Intet blev sendt.")
+    return refused("stale", "Samtalen er slut. Intet blev sendt.")
 
 
 async def run(rules: IntegrationRules, name: str, args: dict, current: Callable[[], bool]) -> dict:
@@ -94,7 +91,7 @@ async def _robot(
     rows = [row for row in state.get("robots") or [] if isinstance(row, dict)]
     if len(rows) != 1:
         text = "Der er flere robotter. Styr dem på skærmen." if rows else "Der er ingen robot."
-        return _refused("robot_unavailable", text)
+        return refused("robot_unavailable", text)
     row = rows[0]
     docks = [action for action in row.get("dockActions") or [] if isinstance(action, str)]
     if op == "read":
@@ -122,7 +119,7 @@ async def _robot(
     if op != "dock_stop":
         wanted = [f"{op}_start"] if f"{op}_start" in docks else []
     if len(wanted) != 1:
-        return _refused("robot_refused", "Basen kan ikke det lige nu. Intet blev sendt.")
+        return refused("robot_refused", "Basen kan ikke det lige nu. Intet blev sendt.")
     if not current():
         return _stale()
     phase["sent"] = True
@@ -141,7 +138,7 @@ async def _robot(
             "data": {"accepted_by_ha": True, "physical_result_verified": False},
         }
     if answer.get("outcome") == "rejected":
-        return _refused("robot_refused", "Basen tog ikke imod det. Intet blev ændret.")
+        return refused("robot_refused", "Basen tog ikke imod det. Intet blev ændret.")
     return dict(UNKNOWN_OUTCOME)
 
 
@@ -155,17 +152,17 @@ async def _car(
     rules: IntegrationRules, args: dict, current: Callable[[], bool], phase: dict[str, bool]
 ) -> dict:
     if ("seat" in args) != ("heat" in args):
-        return _refused("bad_args", "Sædevarme kræver både seat og heat. Intet blev sendt.")
+        return refused("bad_args", "Sædevarme kræver både seat og heat. Intet blev sendt.")
     state = await rules.call("vehicle_panel_state", {})
     rows = [row for row in state.get("vehicles") or [] if isinstance(row, dict)]
     if len(rows) != 1:
         text = "Der er flere biler. Styr dem på skærmen." if rows else "Der er ingen bil."
-        return _refused("vehicle_unavailable", text)
+        return refused("vehicle_unavailable", text)
     row = rows[0]
     if "seat" not in args:
         data = row.get("data")
         if not isinstance(data, dict):
-            return _refused("vehicle_unavailable", "Bilen har ikke meldt sin tilstand.")
+            return refused("vehicle_unavailable", "Bilen har ikke meldt sin tilstand.")
         shown = {key: data[key] for key in ("batteryPercent", "locked", "trunk") if key in data}
         if "rangeKm" in data:
             shown["rangeKm"] = round(data["rangeKm"])
@@ -197,7 +194,7 @@ async def _car(
     phase["sent"] = True
     answer = await rules.vehicle_command(intent)
     if answer.get("outcome") == "confirmation_required":
-        return _refused("vehicle_refused", "Det skal bekræftes på skærmen. Intet blev sendt.")
+        return refused("vehicle_refused", "Det skal bekræftes på skærmen. Intet blev sendt.")
     result = vehicle_reply(intent, answer)
     if result["ok"]:
         del result["data"]["entity_id"]  # The car's device id is not the model's.

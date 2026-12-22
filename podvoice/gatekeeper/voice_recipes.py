@@ -10,9 +10,8 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable
-from typing import Any
 
-from .data_result import fitted
+from .data_result import fitted, missed, refused
 from .voice_rooms import _variants
 
 NAME = "podview_recipes"
@@ -163,37 +162,34 @@ def _row(recipe: dict) -> dict:
     return row
 
 
-def _refused(kind: str, text: str, **extra: Any) -> dict:
-    return {"ok": False, "error_kind": kind, "error": text, "retry_allowed": False, **extra}
-
-
 def read(load: Callable[[], list[dict]], args: dict) -> dict:
     """One bounded piece of the catalogue; blocking file read, called off the event loop."""
     try:
         recipes = [row for row in load() if row.get("steps") and row.get("title")]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return _refused("recipes_unavailable", "Opskrifterne kan ikke læses lige nu.")
+        return refused("recipes_unavailable", "Opskrifterne kan ikke læses lige nu.")
     start = args.get("from", 0)
     hint = args.get("recipe")
     if not hint:
         found = find(recipes, args.get("query", ""))
         if not found:
-            return _refused("no_results", "Familien har ingen opskrift, der passer.")
-        rows = fitted(
+            text = "Ingen af familiens opskrifter hedder det eller har det i sig."
+            return missed("no_results", text, "recipes", [_row(row) for row in recipes])
+        data = fitted(
             {"count": len(found)}, "recipes", [_row(row) for row in found], start, "more_from"
         )
-        return {"ok": True, "data": rows}
+        return {"ok": True, "data": data}
     recipe = one(recipes, hint)
     if recipe is None:
-        return _refused(
-            "unknown_recipe",
-            "Opskriften er ikke entydig. Find den først med query.",
-            recipes=[_row(row) for row in find(recipes, hint)[:5]],
-        )
+        rows = [_row(row) for row in find(recipes, hint)[:5]]
+        if rows:
+            return refused("ambiguous", "Flere opskrifter passer. Spørg hvilken.", recipes=rows)
+        text = "Den opskrift har familien ikke."
+        return missed("unknown_recipe", text, "recipes", [_row(row) for row in recipes])
     step = args.get("step")
     if step is not None:
         if step > len(recipe["steps"]):
-            return _refused("no_step", f"Opskriften har kun {len(recipe['steps'])} trin.")
+            return refused("no_step", f"Opskriften har kun {len(recipe['steps'])} trin.")
         return {"ok": True, "data": step_result(recipe, step, start)}
     base = {"recipe": recipe_id(recipe), "title": recipe["title"], "steps": len(recipe["steps"])}
     if recipe.get("portions"):

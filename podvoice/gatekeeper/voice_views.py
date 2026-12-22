@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import voice_recipes, voice_rooms, voice_tasks
+from .data_result import missed, refused
 
 ITEM_VIEWS = frozenset({"recipes", "tasks", "lights", "answers"})
 _STEPS = ("next", "previous")
@@ -25,10 +26,6 @@ class View:
 
     wire: dict[str, Any] = field(default_factory=dict)
     title: str = ""
-
-
-def refused(kind: str, text: str, **extra: Any) -> dict:
-    return {"ok": False, "error_kind": kind, "error": text, "retry_allowed": False, **extra}
 
 
 def valid(args: dict) -> bool:
@@ -63,12 +60,14 @@ def _recipe(load: Callable[[], list[dict]], args: dict) -> View | dict:
     recipes = load()
     recipe = voice_recipes.one(recipes, args["item"])
     if recipe is None:
+        found = voice_recipes.find(recipes, args["item"])
         rows = [
-            {"id": voice_recipes.recipe_id(row), "title": row["title"]}
-            for row in voice_recipes.find(recipes, args["item"])[:5]
+            {"id": voice_recipes.recipe_id(row), "title": row["title"]} for row in found or recipes
         ]
-        text = "Flere opskrifter passer. Spørg hvilken." if rows else "Opskriften findes ikke."
-        return refused("unknown_item", text, recipes=rows)
+        if found:
+            text = "Flere opskrifter passer. Spørg hvilken."
+            return refused("ambiguous", text, recipes=rows[:5])
+        return missed("unknown_item", "Den opskrift har familien ikke.", "recipes", rows)
     if isinstance(step, int) and step > len(recipe["steps"]):
         return refused("no_step", f"Opskriften har kun {len(recipe['steps'])} trin.")
     return View({"item": voice_recipes.link(recipe), **wire}, recipe["title"])
@@ -100,7 +99,7 @@ async def resolve(bridge: Any, room: str, args: dict) -> View | dict:
             names = {row["name"]: row["area_id"] for row in areas}
             matched, known = voice_rooms.resolve(item, list(names))
             if matched is None:
-                return refused("unknown_item", "Det rum kender skærmen ikke.", rooms=known[:20])
+                return missed("unknown_item", "Det rum kender skærmen ikke.", "rooms", known[:20])
             return View({"item": names[matched]}, matched)
         answers = bridge.tools.podview_receipts.history(room, bridge.sessions[room])["items"]
         words = item.casefold().split()
@@ -108,7 +107,7 @@ async def resolve(bridge: Any, room: str, args: dict) -> View | dict:
             if all(word in answer["title"].casefold() for word in words):
                 return View({"item": answer["receiptId"]}, answer["title"])
         titles = [answer["title"][:80] for answer in answers[:8]]
-        return refused("unknown_item", "Det svar er ikke gemt på skærmen.", answers=titles)
+        return missed("unknown_item", "Det svar er ikke gemt på skærmen.", "answers", titles)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
         return refused("item_unavailable", "Det kan ikke slås op lige nu. Åbn siden i stedet.")
 

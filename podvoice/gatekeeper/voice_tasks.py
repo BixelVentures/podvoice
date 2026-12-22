@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .data_result import fitted
+from .data_result import fitted, missed, refused
 from .voice_rooms import _variants
 
 NAME = "podview_tasks"
@@ -62,28 +62,32 @@ class _Board:
     people: list[str]
 
 
-def _refused(kind: str, text: str, **extra: Any) -> dict:
-    return {"ok": False, "error_kind": kind, "error": text, "retry_allowed": False, **extra}
-
-
-_UNAVAILABLE = _refused("tasks_unavailable", "Pligterne kan ikke læses lige nu. Intet blev ændret.")
-_UNKNOWN = _refused(
+_UNAVAILABLE = refused("tasks_unavailable", "Pligterne kan ikke læses lige nu. Intet blev ændret.")
+_UNKNOWN = refused(
     "unknown_outcome",
     "Det er ikke bekræftet, om ændringen blev gemt. Prøv ikke igen; se listen på skærmen.",
     possible_send=True,
 )
 
 
-def day(text: str, today: date) -> date | None:
-    """A date, »i dag«, »i morgen«, »i går« or the coming weekday (today included)."""
+def day(text: str, today: date, *, this_week: bool = False) -> date | None:
+    """A date, »i dag«, »i morgen«, »i går«, »i mandags« or a weekday.
+
+    A weekday is the coming one (today included), or this week's: a chore someone says is done
+    was on the board's week, not on next week's.
+    """
     folded = re.sub(r"^(?:på|om)\s+|^i\s+", "", text.strip().casefold())
-    if folded in ("", "dag", "today"):
+    if folded in ("", "dag", "today", "formiddag", "eftermiddag", "aften"):
         return today
+    if folded.removesuffix("s") in WEEKDAYS and folded.endswith("s"):
+        back = (today.weekday() - WEEKDAYS.index(folded.removesuffix("s")) - 1) % 7 + 1
+        return today - timedelta(days=back)
     offset = {"morgen": 1, "overmorgen": 2, "går": -1}.get(folded)
     if offset is not None:
         return today + timedelta(days=offset)
     if folded in WEEKDAYS:
-        return today + timedelta(days=(WEEKDAYS.index(folded) - today.weekday()) % 7)
+        ahead = WEEKDAYS.index(folded) - today.weekday()
+        return today + timedelta(days=ahead if this_week else ahead % 7)
     try:
         return date.fromisoformat(folded)
     except ValueError:
@@ -129,7 +133,7 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
     if args.get("person"):
         who = _person(people, args["person"])
         if who is None:
-            return None, _refused(
+            return None, refused(
                 "unknown_person", "Personen er ikke på pligttavlen.", people=people
             )
         jobs = [job for job in jobs if job["who"] == who]
@@ -144,7 +148,7 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
         what = " ".join((args.get("what") or "").split())
         if not what or who is None:
             text = "Spørg, hvem pligten er til." if what else "Spørg, hvad pligten er."
-            return None, _refused("missing_detail", text, people=people)
+            return None, refused("missing_detail", text, people=people)
         clock = args.get("time")
         repeat = args.get("repeat")
         at = "Kl. " + clock.replace(":", ".") if clock else _ANY_TIME
@@ -173,13 +177,11 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
     # The same chore twice on a day: the one the request can change is the one it means.
     found = [job for job in found if job["done"] != done] or found
     if len(found) != 1:
-        text = (
-            "Flere pligter passer. Spørg hvilken."
-            if found
-            else "Den pligt er ikke på dagens liste."
-        )
         rows = [_row(job, people) for job in (found or jobs)[:8]]
-        return None, _refused("ambiguous" if found else "unknown_task", text, tasks=rows)
+        if found:
+            return None, refused("ambiguous", "Flere pligter passer. Spørg hvilken.", tasks=rows)
+        text = "Den pligt er ikke på dagens liste. Intet blev ændret."
+        return None, missed("unknown_task", text, "tasks", rows)
     job = found[0]
     data = {**base, "task": {**_row(job, people), "done": done}}
     if job["done"] == done:
@@ -251,9 +253,9 @@ async def run(
     now: datetime | None = None,
 ) -> dict:
     today = (now or datetime.now(ZONE)).astimezone(ZONE).date()
-    when = day(args.get("day", ""), today)
+    when = day(args.get("day", ""), today, this_week=args["op"] in ("done", "undo"))
     if when is None:
-        return _refused("bad_args", "Dagen skal være en dato, en ugedag, »i dag« eller »i morgen«.")
+        return refused("bad_args", "Dagen skal være en dato, en ugedag, »i dag« eller »i morgen«.")
     week = (when - timedelta(days=when.weekday())).isoformat()
     sent = False
     try:
@@ -266,7 +268,7 @@ async def run(
                 if change is None:
                     return answer
                 if not current():
-                    return _refused("stale", "Samtalen er slut. Intet blev ændret.")
+                    return refused("stale", "Samtalen er slut. Intet blev ændret.")
                 sent = True
                 code = await view.change(identifier, change)
                 if code == "ok":
@@ -275,9 +277,9 @@ async def run(
                     return dict(_UNKNOWN)
                 sent = False  # The integration says nothing was written.
                 if code != "conflict":
-                    return _refused(
+                    return refused(
                         "rejected", "Pligttavlen tog ikke imod ændringen. Intet blev gemt."
                     )
-            return _refused("conflict", "Pligterne blev ændret samtidig. Intet blev gemt.")
+            return refused("conflict", "Pligterne blev ændret samtidig. Intet blev gemt.")
     except Exception:  # No socket text, token or household name reaches a log or the model.
         return dict(_UNKNOWN if sent else _UNAVAILABLE)
