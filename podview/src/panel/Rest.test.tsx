@@ -18,6 +18,7 @@ import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HJEM_LANDS, hjemScale, ID
   useRest} from './Rest';
 import {PREFETCH_TIMING} from './prefetch';
 import {Shell} from './Shell';
+import {BELL_MAX_MS} from './TimerAlarm';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
   let fake: ReturnType<typeof createFakeHass> | null = null;
@@ -657,6 +658,40 @@ describe('Ro on the panel', () => {
     expect(photo()).toBeNull();
   });
 
+  const cardOnRo = async () => {
+    await calmIn();
+    advance(2000);
+    await flush();
+    return document.querySelector('.group\\/rest[data-place=center] [data-rest-activity=timer]')?.textContent;
+  };
+  it('»Luk visning« on a finished timer lets the wall rest again, with »Tiden er gået« as Ro\'s small card', async () => {
+    mount([{id: 'closed', name: 'Pasta'}]);
+    advance(10);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole('button', {name: 'Luk visning'}));
+    advance(IDLE_MS + 100);
+    expect(await cardOnRo()).toContain('Tiden er gået');
+  });
+
+  it('an alarm nobody answered holds the wall lit while the bell may ring, not all night; touched, it is there again',
+    async () => {
+      mount([{id: 'unheard', name: 'Pasta'}]);
+      advance(10);
+      await flush();
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+      advance(BELL_MAX_MS);
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+      advance(IDLE_MS + 100);
+      expect(await cardOnRo()).toContain('Tiden er gået');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      fireEvent.click(openKey());
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+    });
+
   it('an open Svar never holds Ro back: Ro comes over it after three minutes, at night the night screen', async () => {
     mount();
     await flush();
@@ -754,6 +789,22 @@ describe('Ro on the panel', () => {
     expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     tap(600, 400);
     expect(useRest.getState().active).toBe(false);
+  });
+
+  it('at night, Foto-Ro leaves as the photo: no night screen while Hjem opens', async () => {
+    vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+    mount();
+    await flush();
+    openRest();
+    tap(600, 400);
+    expect(restLayer().dataset.rest).toBe('day');
+    tap(600, 400);
+    expect(useRest.getState().active).toBe(false);
+    const leaving = document.querySelector<HTMLElement>('.group\\/rest[data-place=leaving]');
+    expect(leaving?.dataset.rest).toBe('day');
+    // Opened again, it is the night screen.
+    openRest();
+    expect(restLayer().dataset.rest).toBe('night');
   });
 
   it('Foto-Ro: the 168-px clock »12.04«, the date and the weather at the top right', async () => {

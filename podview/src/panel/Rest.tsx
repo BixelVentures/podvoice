@@ -198,6 +198,8 @@ interface RestState {
   awake: boolean;
   leave: RestLeave;
   arrival: RestArrival;
+  /** The alarm of a finished timer is on the wall while its bell may ring (TimerAlarm.tsx): the wall does not rest. */
+  ringing: boolean;
   /** Counts what the wall did by itself that is as good as a touch (a voice answer shown, Svar going back): the
    *  wait for Ro starts again from each. */
   stirred: number;
@@ -229,6 +231,7 @@ export const useRest = create<RestState>(set => ({
   awake: false,
   leave: {by: 'fade'},
   arrival: {by: 'nav'},
+  ringing: false,
   stirred: 0,
   enter: () => {
     const ticket = ++opens;
@@ -267,7 +270,8 @@ export const useRest = create<RestState>(set => ({
   },
   wake: (leave = {by: 'fade'}) => {
     opens += 1;
-    set({active: false, awake: false, leave});
+    // `awake` stands until Ro opens again: what is on the wall fades out as it is, never by way of the night screen.
+    set({active: false, leave});
   },
   stir: () => {
     set(state => ({stirred: state.stirred + 1}));
@@ -835,8 +839,7 @@ export function Rest({background}: Background) {
   const active = useRest(state => state.active);
   const wake = useRest(state => state.wake);
   const cooking = useNav(state => currentScreen(state) === 'recipe');
-  const {timers} = useBridgeTimers();
-  const ringing = timers.some(timer => timer.status === 'done');
+  const ringing = useRest(state => state.ringing);
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   return (
