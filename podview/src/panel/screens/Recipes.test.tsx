@@ -376,6 +376,14 @@ describe('Opskrifter on HA', () => {
     expect(fake.calls.filter(call => call.service === 'timer_command_v2')).toHaveLength(1);
   });
 
+  it('a step of two hours counts in hours and minutes, not in 120 minutes', async () => {
+    const user = userEvent.setup();
+    mount();
+    const page = await openBurger(user);
+    await user.click(within(page).getByRole('button', {name: 'Start timer på 2 t'}));
+    expect(await within(page).findByRole('button', {name: /^Timer kører · (2 t|1 t 59 min)$/})).toBeTruthy();
+  });
+
   it('O3: a step that names a time starts a timer on the bridge with one tap and shows it running', async () => {
     const user = userEvent.setup();
     mount();
