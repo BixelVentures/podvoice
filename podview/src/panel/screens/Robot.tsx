@@ -119,6 +119,9 @@ function commandNotice(wish: Wish | undefined): ShownNotice | null {
   return {id: `${wish.key}:${String(wish.seq)}`, level, title: text};
 }
 
+// The rooms and settings did not answer; the read is tried again by itself.
+export const CLEANING_FAILED = 'Rum og indstillinger kunne ikke hentes. Skærmen prøver igen.';
+
 const CONFIRM = {
   return: {title: 'Kør til basen?', description: '', cancel: 'Behold turen',
     confirm: 'Kør til basen', variant: 'primaer'},
@@ -258,8 +261,10 @@ function RobotView({row, vacuum, robots, link}: {
           ) : null}
           <EventsSection cleaning={cleaning} telemetry={row.telemetry} connected={connected} rest={rest} />
         </>
-      ) : view.read.isPending ? (
-        <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">Henter aktuel betjening…</p>
+      ) : view.read.isPending || view.read.isError ? (
+        <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">
+          {view.read.isError ? CLEANING_FAILED : 'Henter aktuel betjening…'}
+        </p>
       ) : null}
       {main ? createPortal(
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-[736px]">

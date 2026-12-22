@@ -20,7 +20,7 @@ import {reasonText} from './errors';
 import {itemSchema} from './find-music';
 import {enginePlaying, revisionOf} from './media';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
-import {callService, haKeys, serviceResponse} from './transport';
+import {callService, haKeys, readService, serviceResponse} from './transport';
 
 // ---- Reading the room's PodConnect facts ------------------------------------------------------------------------
 
@@ -147,10 +147,7 @@ export function useQueue(entityId: string | null, track: string, generation: num
     retry: (failures: number) => failures < QUEUE_FIRST_RETRY_MS.length,
     retryDelay: (attempt: number) => QUEUE_FIRST_RETRY_MS[Math.min(attempt, QUEUE_FIRST_RETRY_MS.length - 1)] ?? 3000,
     queryFn: async (): Promise<QueueRead> => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'music_queue', data: {entity_id: entityId ?? ''}, returnResponse: true},
-        queueSchema,
-      );
+      const result = await readService('music_queue', {entity_id: entityId ?? ''}, queueSchema);
       const shown = client.getQueryData<QueueRead>(key);
       if (!result.ok) {
         if (shown) return shown;

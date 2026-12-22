@@ -14,7 +14,7 @@ import {create} from 'zustand';
 import {recordFault} from '../diagnostics/faults';
 import {historicalAnswers, ownedAnswers} from '../answers/owner';
 import type {Answer, AnswerSnapshot} from '../../screens/answers/types';
-import {haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
+import {haKeys, readService, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
 // The wall's TalkConnection, not the room's Voice PE, owns this one browser conversation.
@@ -40,7 +40,9 @@ export type AnswersReply = z.infer<typeof answersReplySchema>;
 // What the screen draws: the saved answers (newest first, as the add-on keeps them) and the live ones, or why there
 // are none.
 export type AnswersRead =
-  | {ok: true; answers: Answer[]; live?: Answer[]; building?: boolean; buildingSession?: string}
+  | {ok: true; answers: Answer[]; live?: Answer[]; building?: boolean; buildingSession?: string;
+    // The saved answers could not be read (why); the live one stands on its own.
+    missing?: string}
   | {ok: false; error: string};
 
 // The history envelope is self-describing (boot, room, revisions, receipt order), so it is checked against itself
@@ -115,28 +117,26 @@ function localProjection(push: Extract<AnswersPush, {ok: true}>, now: number) {
 }
 
 // The cache value after one push: a push without the history (it did not move, or it could not be read) keeps the
-// saved answers already read.
+// saved answers already read; with none, the live answer is still shown and the missing history is said.
 export function applyPush(previous: AnswersRead | undefined, push: AnswersPush, now = Date.now()): AnswersRead {
   if (!push.ok) return previous?.ok ? previous : {ok: false, error: push.error};
   const saved = push.history ? readAnswers({ok: true, history: push.history}) : null;
   if (saved && !saved.ok) recordFault('card_display', 'unreadable', 0, 'answers');
-  const answers = saved?.ok ? saved.answers : previous?.ok ? previous.answers : null;
-  if (!answers) return {ok: false, error: saved && !saved.ok ? saved.error : 'unreadable'};
+  const earlier = previous?.ok && !previous.missing ? previous.answers : null;
+  const answers = saved?.ok ? saved.answers : earlier;
+  const missing = answers ? '' : saved && !saved.ok ? saved.error : 'unreadable';
   const projection = localProjection(push, now);
   const live = liveAnswers(projection, now);
   const building = buildingAnswer(projection, live);
   const session = (push.live as {pending?: {sessionId?: string}} | null)?.pending?.sessionId;
-  return {ok: true, answers, live, building, ...(building && session ? {buildingSession: session} : {})};
+  return {ok: true, answers: answers ?? [], live, building, ...(building && session ? {buildingSession: session} : {}),
+    ...(missing ? {missing} : {})};
 }
 
 const live = new Map<string, {count: number; stop: () => void}>();
 
 async function readOnce(client: QueryClient, key: readonly unknown[], room: string | null, source: HaTransport) {
-  const result = await serviceResponse(
-    {domain: 'podvoice', service: 'answers_snapshot', data: room ? {room} : {}, returnResponse: true},
-    answersReplySchema,
-    source,
-  );
+  const result = await readService('answers_snapshot', room ? {room} : {}, answersReplySchema, source);
   // A service HA does not have (or refuses) means the history is not available here, not that the add-on is down.
   const error = result.ok ? null : result.outcome === 'rejected' ? 'service_unavailable' : 'addon_unavailable';
   client.setQueryData<AnswersRead>(key, result.ok ? readAnswers(result.value) : {ok: false, error: error ?? ''});

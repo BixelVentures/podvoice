@@ -9,12 +9,13 @@ import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {useLast} from '../query/kept';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
 import type {HassEntityState} from './hass';
 import {usePushedState} from './pushed';
 import type {PushedState} from './pushed';
-import {haKeys, serviceResponse, watchDomains} from './transport';
+import {haKeys, READ_RETRY_MS, readService, serviceResponse, watchDomains} from './transport';
 
 watchDomains('vacuum');
 
@@ -227,25 +228,25 @@ export const cleaningKey = (entityId: string, generation: number) =>
 
 // Read when the page starts and whenever the vacuum's state changes (the shell's RobotPrefetch, so Robot opens with
 // it), after every command, and every minute while Robot is open; HA has no push for the area mapping, the add-on's
-// journal or the panel's own. Kept for half an hour without a reader, so Robot never opens cold.
+// journal or the panel's own. Kept for half an hour without a reader, so Robot never opens cold. A read that failed is
+// tried again after READ_RETRY_MS, and what was read last stands meanwhile.
 export function cleaningQuery(entityId: string, generation: number) {
   return {
     queryKey: cleaningKey(entityId, generation),
     staleTime: 2000,
     gcTime: 30 * 60_000,
     queryFn: async (): Promise<RobotCleaning> => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'robot_cleaning_state', data: {entity_id: entityId}, returnResponse: true},
-        cleaningSchema,
-      );
+      const result = await readService('robot_cleaning_state', {entity_id: entityId}, cleaningSchema);
       if (!result.ok) throw queryFailure(result);
       return result.value;
     },
   };
 }
 
-export function useRobotCleaning(entityId: string | null, generation: number) {
-  return useQuery({...cleaningQuery(entityId ?? '', generation), enabled: !!entityId, refetchInterval: 60_000});
+export function useRobotCleaning(entityId: string | null, generation: number, everyMs: number | false = 60_000) {
+  const read = useQuery({...cleaningQuery(entityId ?? '', generation), enabled: !!entityId,
+    refetchInterval: ({state}) => state.status === 'error' ? READ_RETRY_MS : everyMs});
+  return {...read, data: useLast(`robot-cleaning:${entityId ?? ''}`, read.data)};
 }
 
 // The order the add-on applies settings in, and the order the old screen showed them (model.ts settingOrder).

@@ -87,17 +87,25 @@ export function combinedAnswers(saved: readonly Answer[], current: readonly Answ
   return [...current.filter(answer => !answer.receiptId || !savedReceipts.has(answer.receiptId)), ...saved];
 }
 
+const NO_ANSWERS: readonly Answer[] = [];
+
 // The answers this panel knows for its room: the newest read, else the last one that succeeded.
 function useKnownAnswers() {
   const link = useLink();
   const room = useAnswerRoom();
   const read = useAnswers(room, link.generation, link.connected);
   const data = read.data;
-  const fresh = useMemo(() => (data?.ok ? combinedAnswers(data.answers, data.live ?? []) : null), [data]);
+  // The saved answers as last read, also while a new link's first read of them fails.
+  const history = data?.ok && !data.missing ? data.answers : null;
+  const [saved, setSaved] = useState<{room: string | null; items: readonly Answer[]} | null>(null);
+  if (history && (history !== saved?.items || room !== saved.room)) setSaved({room, items: history});
+  const standing = history ?? (saved?.room === room ? saved.items : NO_ANSWERS);
+  const fresh = useMemo(() => (data?.ok ? combinedAnswers(standing, data.live ?? []) : null), [data, standing]);
   const [known, setKnown] = useState<{room: string | null; items: Answer[]} | null>(null);
   if (fresh && (fresh !== known?.items || room !== known.room)) setKnown({room, items: fresh});
   const live = new Set((data?.ok ? (data.live ?? []) : []).map(item => item.id));
-  return {link, room, data, answers: fresh ?? (known?.room === room ? known.items : []), live,
+  return {link, room, data, missing: data?.ok ? data.missing ?? null : data?.error ?? null,
+    answers: fresh ?? (known?.room === room ? known.items : []), live,
     building: data?.ok === true && !!data.building,
     buildingSession: data?.ok ? data.buildingSession ?? null : null};
 }
@@ -174,7 +182,7 @@ function contextOf(answer: Answer) {
 }
 
 export function AnswersScreen() {
-  const {link, data, answers, live, building, room} = useKnownAnswers();
+  const {link, data, missing, answers, live, building, room} = useKnownAnswers();
   const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
   const push = useNav(state => state.push);
   const route = useNav(state => state.stack.findLast(entry => entry.screen === 'answers'));
@@ -200,13 +208,13 @@ export function AnswersScreen() {
     setScope(room);
     setOffset(0);
     setSeen(null);
-  } else if (route && answers.length && (!seen || (selected && !seen.has(answerKey(selected))))) {
+  } else if (route && answers.length && !missing && (!seen || (selected && !seen.has(answerKey(selected))))) {
     setSeen(new Set(known));
   }
   useLayoutEffect(() => {
     if (!active || !page) return;
     if (!selected) {
-      if (data?.ok) open(null);
+      if (data?.ok && !missing) open(null);
       return;
     }
     const context = contextOf(selected);
@@ -214,16 +222,16 @@ export function AnswersScreen() {
       open(page.id, page.presented, context);
       if (page.expanded) useNav.getState().expandAnswer(page.expanded);
     }
-  }, [active, page, selected, open, data]);
+  }, [active, page, selected, open, data, missing]);
   const choose = (answer: Answer, presented = false) => {
     if (!selected) setOffset(scroll.current);
-    setSeen(new Set(known));
+    // Saved answers that arrive late were there all along: they are not news.
+    if (!missing) setSeen(new Set(known));
     open(answerKey(answer), presented, contextOf(answer));
   };
   const state = answersState({
     connected: link.connected, loading: !data, failure: null,
-    error: data && !data.ok ? data.error : null, retained: answers.length > 0,
-    empty: data?.ok === true && !answers.length,
+    error: missing, retained: answers.length > 0, empty: data?.ok === true && !answers.length,
   });
   const isLive = !!selected && (live.has(selected.id) || speaking || page?.presented);
   return (
@@ -238,7 +246,8 @@ export function AnswersScreen() {
           checklist={checklist} expanded={expanded} speaking={speaking}
           onTurn={answer => { choose(answer, page?.presented); }}
           failed={phase === 'error' && selected === newest}
-          note={state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
+          note={state && !live.has(selected.id) ? <Notice compact level={link.connected ? 'fejl' : 'info'}
+            title={state.title} /> : null}
           onOpen={screen => { push(screen); }} />
       ) : threads.length ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
