@@ -829,16 +829,20 @@ class AudioTraceRecorder:
         max_seconds: int = 60,
         keep: int = 12,
         automatic: bool = False,
+        diagnostics: bool = False,
         retention_bytes: int = 512 * 1024 * 1024,
         retention_age_s: float = 24 * 60 * 60,
     ) -> None:
         self.path = path
+        # Record every Voice PE talk. The owner's own choice, and it may change while running.
         self.automatic = bool(automatic)
         self._rolling_active = False
         self._rolling_offsets: dict[str, int] = {}
         self._writer = (
             _RollingWriter(path, byte_limit=retention_bytes, age_s=retention_age_s)
-            if self.automatic
+            # The events without sound, and the clean-up of recordings already made, need no
+            # permission to record.
+            if self.automatic or diagnostics
             else None
         )
         self.max_seconds = max(5, int(max_seconds))

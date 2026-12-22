@@ -7,7 +7,7 @@
 // cannot be reached, with the product's reason).
 import {useEffect} from 'react';
 import {create, useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {commands, failed} from '../../lib/ha/commands';
 import {sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {catalogueOrder, RADIO_KEY, radioPlaying, STATION_LOOK, STATION_ORDER, stationLogo, useRadio}
   from '../../lib/ha/radio';
@@ -54,6 +54,8 @@ export interface RadioNow {
   stoppedOn: string | null;
   /** Why it is not available (the hero's sub line), or ''. */
   reason: string;
+  /** The station whose start failed (its name), while that is told; the reason is the wish's. */
+  failed: {station: string; unknown: boolean} | null;
   /** A read that failed with nothing known: »Prøv igen« reads once. */
   retry: (() => void) | null;
 }
@@ -161,8 +163,12 @@ export function useRadioNow(): RadioNow {
     : live && !live.enabled ? NOT_ENABLED : isError && !data ? READ_FAILED : '';
   const phase: RadioPhase = reason ? 'ikketilg' : !station ? 'vaelg'
     : wishedStation || (preparing && !playing) ? 'starter' : playing ? 'spiller' : 'stoppet';
+  const tried = failed(wish) && typeof wish.value === 'object' && wish.value
+    ? (wish.value as {station?: string}).station : undefined;
   return {
     phase,
+    failed: tried !== undefined && !reason ? {station: stations.find(row => row.id === tried)?.name ?? 'Radioen',
+      unknown: wish?.phase === 'unknown'} : null,
     station: phase === 'ikketilg' ? null : station,
     stations,
     live,

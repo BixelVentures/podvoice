@@ -172,7 +172,7 @@ export interface SwitchKeyProps {
   isSelected: boolean;
   onChange: (next: boolean) => void;
   isDisabled?: boolean;
-  /** On, but the source is not current: the track greys (K-Switch »dim«). */
+  /** The source is not current: the switch fades (K-Switch »dim«); a disabled one fades by itself. */
   dim?: boolean;
   /** Asked for and on its way (a switch the device confirms before the knob moves, as Segment's): the mark pulses. */
   isPending?: boolean;
@@ -189,7 +189,7 @@ export function SwitchKey({isSelected, onChange, isDisabled = false, dim = false
       <SwitchButton data-pending={isPending ? 'true' : undefined} className={cx(pressable,
         'inline-flex shrink-0 rounded-pv-pill px-1.5', isPending && 'animate-pv-pulse motion-reduce:animate-none',
         className)}>
-        <SwitchMark on={isSelected} dim={dim || isDisabled} />
+        <SwitchMark on={isSelected} dim={dim && !isDisabled} />
       </SwitchButton>
     </SwitchField>
   );

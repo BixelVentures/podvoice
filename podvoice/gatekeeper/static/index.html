@@ -546,7 +546,11 @@
               </details>
           <div class="section">
             <h2>Lydbevis</h2>
-            <p class="sub" style="margin:2px 0 10px">GPT-Live gemmer automatisk diagnose fra dine Voice PE-samtaler: hændelser, mikrofon, lyd sendt mod OpenAI og svarlyd. Der gemmes ikke løbende lyd mellem samtaler. Efter et registreret wake kan op til 1,5 sekunders lokal vækkeordsreference gemmes; den sendes ikke til OpenAI. Data beholdes lokalt i højst 24 timer og inden for 512 MiB. Lyd sendt mod OpenAI er ikke bevis for modtagelse; svarlyd er ikke en optagelse af lyden i rummet. Manuel optagelse er også mulig.</p>
+            <p class="sub" style="margin:2px 0 10px">Dine Voice PE-samtaler optages ikke, medmindre du beder om det: én samtale ad gangen, eller alle ved at sætte flueben og gemme. Så gemmes hændelser, mikrofon, lyd sendt mod OpenAI og svarlyd. Der gemmes ikke løbende lyd mellem samtaler. Efter et registreret wake kan op til 1,5 sekunders lokal vækkeordsreference gemmes; den sendes ikke til OpenAI. Data beholdes lokalt i højst 24 timer og inden for 512 MiB. Lyd sendt mod OpenAI er ikke bevis for modtagelse; svarlyd er ikke en optagelse af lyden i rummet.</p>
+            <div class="setgrid">
+              <label for="s_record_talks">Optag alle samtaler</label>
+              <input id="s_record_talks" type="checkbox">
+            </div>
             <button id="trace_arm">Optag næste samtale</button>
             <button id="trace_cancel" class="ghost" hidden>Annullér</button>
             <div id="trace_status" class="tx" role="status" aria-live="polite" style="min-height:0;margin-top:10px"></div>
@@ -2074,7 +2078,7 @@ setInterval(function () {
 (function () {
   var FIELDS = ["openai_backend_tpm", "openai_voice", "voicepe_noise_psk",
     "wake_word", "idle_timeout_s", "max_session_min", "mic_channel", "mic_gain",
-    "duck_level", "system_prompt", "panel_lan_open",
+    "duck_level", "system_prompt", "panel_lan_open", "record_talks",
     "podconnect_base_url", "podconnect_token", "podconnect_radio_token", "ha_mcp_url", "ha_mcp_token",
     "extended_device_control", "device_control_entities"];
   var NUM = { openai_backend_tpm: 1, duck_level: 1, idle_timeout_s: 1, max_session_min: 1, mic_channel: 1, mic_gain: 1 };

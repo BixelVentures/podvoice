@@ -110,6 +110,9 @@ WALL_TALK_SPEECH_POWER = 2.5e-4
 WALL_TALK_WORDS_LAG_S = 2.0
 # Sound alone never holds longer than this past the window: a fan or music is not a question.
 WALL_TALK_SOUND_CAP_S = 5.0
+# Words with no speech-level sound at the wall may be a song in the room: they hold the talk no
+# longer than the puck's own ceiling beside a television.
+WALL_TALK_FAINT_WORDS_CAP_S = 30.0
 # »Slå mikrofon fra« is a pause, not a slow stop.
 WALL_TALK_PAUSE_S = 60.0
 # Ring in the window: dim, decaying from 60 % to 15 % of the listening brightness.
@@ -856,6 +859,7 @@ class ThinSession:
         self._wall_output_at = 0.0
         self._wall_output_mark: tuple | None = None
         self._wall_sound_at = 0.0
+        self._wall_present_at = 0.0
         self._wall_input_mark: tuple | None = None
         self._live_output_transcript_generation: int | None = None
         self._talk_output_text_revision = 0
@@ -1839,6 +1843,7 @@ class ThinSession:
         self._live_output_bytes = 0
         self._live_last_turn_at = time.monotonic()
         self._wall_quiet_from, self._wall_output_at = self._live_last_turn_at, 0.0
+        self._wall_present_at = self._live_last_turn_at
         self._wall_sound_at = 0.0
         self._wall_output_mark = self._wall_input_mark = None
         self._voice_window = (
@@ -3617,7 +3622,18 @@ class ThinSession:
         if not isinstance(ev, (LiveSessionReady, LiveTransportReady, LiveUsage)) and not (
             isinstance(ev, LiveAudioChunk) and not any(ev.pcm)
         ):
-            self._live_last_turn_at = time.monotonic()
+            now = time.monotonic()
+            if not (
+                isinstance(ev, LiveTranscript)
+                and ev.direction == "input"
+                and self._wall_words_faint(now)
+            ):
+                self._live_last_turn_at = self._wall_present_at = now
+            elif (
+                now - max(self._wall_present_at, self._wall_output_at, self._wall_quiet_from)
+                < WALL_TALK_FAINT_WORDS_CAP_S
+            ):
+                self._live_last_turn_at = now
         if isinstance(ev, LiveSessionReady):
             if self._live_output_transcript_generation != ev.generation:
                 self._live_output_transcript_generation = None
@@ -5954,6 +5970,14 @@ class ThinSession:
         if previous is None or previous[0] != mark[0] or mark[2] <= previous[2]:
             return mark, 0.0
         return mark, (mark[1] - previous[1]) / (mark[2] - previous[2])
+
+    def _wall_words_faint(self, now: float) -> bool:
+        """The wall reports its microphone, and nobody is speaking up at it."""
+        return (
+            self._wall_talk()
+            and self._wall_input_mark is not None
+            and now - self._wall_sound_at >= WALL_TALK_WORDS_LAG_S
+        )
 
     def _wall_talk_window_due(self, now: float) -> bool:
         """The wall talk's follow-up window ran out: close it as the puck's window would.

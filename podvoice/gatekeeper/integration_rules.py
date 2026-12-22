@@ -31,6 +31,8 @@ from . import constants as C
 
 ROBOT_SERVICES = frozenset({"robot_panel_state", "robot_command"})
 VEHICLE_SERVICES = frozenset({"vehicle_panel_state", "vehicle_command"})
+# What the wall's own voice tools use (voice_queue.py).
+MUSIC_SERVICES = frozenset({"music_queue", "music_queue_add", "music_queue_play"})
 # HA intents that can reach a car control entity through Assist.
 VEHICLE_INTENTS = frozenset({"HassTurnOn", "HassTurnOff", "HassClimateSetTemperature"})
 VEHICLE_DOMAINS = frozenset({"lock", "climate", "switch", "cover"})
@@ -252,7 +254,8 @@ class IntegrationRules:
             found = frozenset(
                 name
                 for name in names
-                if isinstance(name, str) and name in ROBOT_SERVICES | VEHICLE_SERVICES
+                if isinstance(name, str)
+                and name in ROBOT_SERVICES | VEHICLE_SERVICES | MUSIC_SERVICES
             )
         self.services = found
 

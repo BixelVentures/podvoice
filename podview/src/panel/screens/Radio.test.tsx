@@ -1,5 +1,5 @@
-import {act, render, waitFor, within} from '@testing-library/react';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {act, fireEvent, render, waitFor, within} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {FAKE_STATIONS} from '../../lib/ha/fixtures/music';
@@ -76,6 +76,36 @@ describe('Radio: the hero and »Spiller på« say the same thing', () => {
       expect(within(view()).getByRole('button', {name: 'Afspil på Køkkenalrum'})).toBeTruthy();
     });
   }
+
+  it.each([
+    [{ok: false, outcome: 'rejected', reason: 'pending'}, 'P1 startede ikke', 'Radioen er i gang med noget andet'],
+    [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Home Assistant afviste'],
+    [{ok: false, outcome: 'unknown', reason: 'unreachable'}, 'P1 svarede ikke', ''],
+  ])('a start that fails is told in the hero, in Danish, until the wall is touched (%o)', async (reply, status, why) => {
+    const view = mount({});
+    fake.handle('podvoice.radio_command', () => ({response: reply}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+    try {
+      const later = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+      fireEvent.click(tile);
+      await later(200);
+      const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+      expect(hero()).toContain(status);
+      expect(hero()).toContain(why);
+      expect(view().textContent).not.toMatch(/pending|unreachable|some_new_code/);
+      await later(60_000);
+      expect(hero()).toContain(status);
+      fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      expect(hero()).toContain(status);
+      await later(1100);
+      expect(hero()).not.toContain(status);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('the radio as the source: the station in the hero and »Spiller på« beside the stations', async () => {
     const view = mount({state: 'playing', source_kind: 'radio', station_id: 'p3', actions: ['start', 'stop', 'move']});
