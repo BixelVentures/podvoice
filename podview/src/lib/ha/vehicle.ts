@@ -335,6 +335,7 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
       entityId,
       value: {action, args, waking, preparing},
       timeoutMs: 60_000,
+      stands: true,
       confirm,
       ...(entityId ? {observed: () => store.source.read(entityId)} : {}),
       call: async () => {

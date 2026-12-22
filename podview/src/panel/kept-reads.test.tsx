@@ -1,6 +1,6 @@
 // A read that fails or never answers, seen on the wall: what Home Assistant said last stands, the read is tried again
 // by itself, and a screen with nothing to stand on says so.
-import {act, render, screen, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
@@ -10,7 +10,9 @@ import type {FakeHass} from '../lib/ha/ha-fixture';
 import {READ_RETRY_MS, READ_TIMEOUT_MS, transport} from '../lib/ha/transport';
 import {queryClient} from '../lib/query/client';
 import {resetNav, useNav} from './nav';
+import {useRest} from './Rest';
 import {Shell} from './Shell';
+import {UNKNOWN_TEXT} from './ui';
 
 let fake: FakeHass;
 const advance = async (ms: number) => {
@@ -114,4 +116,65 @@ describe('reads that fail', () => {
     await advance(READ_RETRY_MS + 1000);
     expect(screen.getByRole('group', {name: 'Vælg rum'})).toBeTruthy();
   });
+});
+
+describe('robot and car at work', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
+    vi.setSystemTime(new Date('2026-11-23T11:04:00Z'));
+    queryClient.clear();
+    resetNav();
+    commands.store.setState({wishes: {}});
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const touch = () => { fireEvent.pointerDown(document.body); fireEvent.pointerUp(document.body); };
+
+  it('Start says »Starter robotten …« at once; an answer that never comes stands until the wall is touched', async () => {
+    await mount(own => { robotVehicleFake(own); });
+    act(() => { useNav.getState().push('robot'); });
+    await advance(1000);
+    fake.handle('podvoice.robot_start', () => ({response: {outcome: 'accepted'}}));
+    const hero = () => document.getElementById('robot-hero')?.textContent ?? '';
+    const start = document.querySelector<HTMLElement>('#robot-hero [data-action-id="start"]');
+    if (!start) throw new Error('no start key');
+    fireEvent.click(start);
+    await advance(50);
+    expect(hero()).toContain('Starter robotten …');
+    await advance(200_000);
+    expect(hero()).not.toContain('Starter robotten …');
+    expect(hero()).toContain(UNKNOWN_TEXT);
+    // The wall has gone home meanwhile. The touch that opens Robot again only uncovers the message.
+    await advance(3_600_000);
+    act(() => { resetNav(); useRest.setState({active: false}); });
+    touch();
+    act(() => { useNav.getState().push('robot'); });
+    await advance(5000);
+    expect(hero()).toContain(UNKNOWN_TEXT);
+    touch();
+    await advance(1500);
+    expect(hero()).not.toContain(UNKNOWN_TEXT);
+  });
+
+  it('the climate card says that the sleeping car is being woken, and keeps the failure for whoever comes back',
+    async () => {
+      await mount(own => { robotVehicleFake(own); });
+      act(() => { useNav.getState().push('vehicle'); });
+      await advance(1000);
+      fake.mode = 'silent';
+      const card = () => document.querySelector('[aria-label="Klimaindstillinger"]')?.parentElement?.textContent ?? '';
+      fireEvent.click(screen.getByRole('switch', {name: 'Tænd klima'}));
+      await advance(300);
+      const ask = screen.getByRole('alertdialog');
+      for (const key of within(ask).getAllByRole('button').slice(-1)) fireEvent.click(key);
+      await advance(300);
+      expect(card()).toContain('Vækker bilen …');
+      await advance(90_000);
+      expect(card()).not.toContain('Vækker bilen …');
+      expect(card()).toContain('kontrollér bilen');
+      await advance(20_000);
+      expect(card()).toContain('kontrollér bilen');
+      touch();
+      await advance(1500);
+      expect(card()).not.toContain('kontrollér bilen');
+    });
 });

@@ -143,6 +143,7 @@ export function robotCommands(store: CommandStore = appCommands, client?: QueryC
       entityId: robot.entityId,
       value: action,
       timeoutMs: 15_000,
+      stands: true,
       confirm: entity => !!entity && ROBOT_EFFECT[action].includes(entity.state),
       observed: () => store.source.read(robot.entityId),
       call: async () => {
@@ -307,6 +308,7 @@ export function robotStart(store: CommandStore = appCommands, client?: QueryClie
       entityId,
       value: request,
       timeoutMs: 30_000,
+      stands: true,
       ...(prewash ? {
         confirmationMs: 180_000,
         endsOnChange: entity => ['returning', 'paused', 'error'].includes(entity?.state ?? ''),
@@ -351,6 +353,7 @@ export function robotSetting(store: CommandStore = appCommands, client?: QueryCl
       entityId: row.entityId,
       value,
       timeoutMs: 15_000,
+      stands: true,
       confirm: shows,
       observed: () => store.source.read(row.entityId),
       call: async () => {
@@ -421,6 +424,7 @@ export function robotDock(store: CommandStore = appCommands, client?: QueryClien
       entityId: target.entityId,
       value: operation,
       timeoutMs: DOCK_TIMEOUT_MS,
+      stands: true,
       confirm: entity => entity?.state === (verb === 'start' ? 'on' : 'off'),
       observed: () => store.source.read(target.entityId),
       call: async () => {
@@ -473,6 +477,7 @@ export function robotDnd(store: CommandStore = appCommands, client?: QueryClient
       entityId: 'enabled' in change ? dnd.enabled : change.end !== seen.end ? endId : startId,
       value: change,
       timeoutMs: 15_000,
+      stands: true,
       confirm: () => shows(),
       call: async () => {
         const data =

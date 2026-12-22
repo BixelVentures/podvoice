@@ -365,13 +365,22 @@ export function chargeLine(car: VehicleRow): string {
 
 export const LOW_CLIMATE_TEXT = 'Klimaet tænder måske ikke ved lavt batteri';
 
-// The hero's one notice: only a command that ended badly, said whole (the key says it short): what the car did
-// not do, the honest unknown, »Ikke sendt«. Nothing while a command runs or after it went well (the key says that).
+// A command on its way to a car that sleeps: waking it takes the time, and that is said at once.
+const wakingCar = (car: VehicleRow, wish: Wish | undefined) => waiting(wish) && car.connection?.state !== 'online' &&
+  !!(wish?.value as {waking?: boolean} | undefined)?.waking;
+const doingNotice = (wish: Wish, title: string): ShownNotice =>
+  ({id: `${wish.key}:${String(wish.seq)}:doing`, level: 'info', title});
+export const WAKING_CAR = 'Vækker bilen …';
+export const TELLING_CAR = 'Sender til bilen …';
+
+// The hero's one notice: a command that ended badly, said whole (the key says it short): what the car did not do, the
+// honest unknown, »Ikke sendt«; and »Vækker bilen …« while it does. Otherwise a running command is said by its key.
 export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>; door: Wish | undefined; trunk: Wish | undefined}): ShownNotice | null {
   const ended = [door, trunk].filter((wish): wish is Wish => !!wish).sort((a, b) => b.seq - a.seq);
   for (const wish of ended) {
     const id = `${wish.key}:${String(wish.seq)}`;
+    if (wakingCar(car, wish)) return doingNotice(wish, WAKING_CAR);
     if (wish.phase === 'not_sent') return {id, level: 'info', title: 'Ikke sendt – ingen forbindelse'};
     const outcome = wishOutcome(wish, wishEntity(car, wish, live), car, connected);
     if (!outcome) continue;
@@ -484,6 +493,14 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
   return null;
 }
 
+// The newest climate choice on its way, when it takes time: a car being woken, or the climate itself turning on or off.
+function climateDoing(car: VehicleRow, wishes: (Wish | undefined)[], ended: Wish | undefined): ShownNotice | null {
+  const newest = wishes.filter((wish): wish is Wish => waiting(wish)).sort((a, b) => b.seq - a.seq)
+    .find(wish => wakingCar(car, wish) || ['climateOn', 'climateOff'].includes(wishedAction(wish).action ?? ''));
+  if (!newest || newest.seq < (ended?.seq ?? 0)) return null;
+  return doingNotice(newest, wakingCar(car, newest) ? WAKING_CAR : TELLING_CAR);
+}
+
 // The climate card's message: what the car did not do (with a low battery, Tesla's likely reason), the honest
 // unknown, »Ikke sendt«, or the car's ✓ for DONE_MS.
 export function climateNotice({wish, outcome, done, battery}: {wish: Wish | undefined;
@@ -577,8 +594,9 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   // »Slukket · kabine 9,5°«, »Tændt · kabine 9,5°«: the cabin with the state (the hero does not say it).
   const state = on ? ['Tændt', cabin].filter(Boolean).join(' · ')
     : words === 'Slukket' ? [words, cabin].filter(Boolean).join(' · ') : words;
-  const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
-    battery: low ? Math.round(battery) : null})
+  const notice = climateDoing(car, all.map(item => item.wish), wish)
+    ?? climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
+      battery: low ? Math.round(battery) : null})
     ?? (low && can('climateOn') && !on ? {id: 'low-battery', level: 'info' as const, title: LOW_CLIMATE_TEXT} : null);
   // The card's width rule: the seats' four levels are its longest row; Fra/Til and the stepper take half of it.
   const slots = segmentSlots(SEAT_LEVELS.length, 2);

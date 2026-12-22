@@ -111,8 +111,25 @@ function heroModel(row: RobotRow, vacuum: HassEntityState | null, connected: boo
   }
 }
 
-// The newest unconfirmed command for this robot (transport or start), as the hero's compact notice.
+// What a command that takes its time is doing, said at once where its answer comes. Pausing is immediate: its key says it.
+function working(wish: Wish): string {
+  if (typeof wish.value !== 'string') return 'Starter robotten …';
+  switch (wish.value) {
+    case 'resume': return 'Starter robotten …';
+    case 'return': return 'Sender robotten til basen …';
+    case 'stop': return 'Afslutter rengøringen …';
+    case 'pause': return '';
+    default: return wish.value.endsWith('_stop') ? 'Stopper basen …' : 'Starter basen …';
+  }
+}
+
+// The newest command for this robot (transport, start or dock) as the hero's compact notice: on its way, or how it
+// ended when the robot did not confirm it.
 function commandNotice(wish: Wish | undefined): ShownNotice | null {
+  if (wish && pending(wish)) {
+    const doing = working(wish);
+    return doing ? {id: `${wish.key}:${String(wish.seq)}:doing`, level: 'info', title: doing} : null;
+  }
   const text = wishNotice(wish);
   if (!wish || !text) return null;
   const level = text === NOT_SENT_TEXT || text === UNKNOWN_TEXT ? 'info' : 'fejl';

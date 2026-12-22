@@ -307,6 +307,10 @@ function ScrollHairline() {
   );
 }
 
+// The screen that tells how a slow command ended (commands.ts `stands`).
+const toldOn = (key: string): ScreenId => key.startsWith('vehicle:') ? 'vehicle'
+  : key.startsWith('vacuum.') ? 'robot' : 'radio';
+
 // How long the previous screen stays mounted without a visit, and a prewarmed one without its push.
 export const PREVIOUS_KEEP_MS = 60_000;
 export const WARM_KEEP_MS = 3000;
@@ -458,12 +462,12 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   }, [connected, generation, covered, voice.phase, voice.room]);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
-  // A failure that stands until someone is at the wall has been read when it is touched; the touch that opens Ro only
-  // uncovers it.
+  // A failure that stands until someone is at the wall has been read when the screen that tells it is touched; the
+  // touch that goes there, or opens Ro, only uncovers it.
   useEffect(() => {
-    let uncovering = false;
-    const down = () => { uncovering = useRest.getState().active; };
-    const up = () => { if (!uncovering) commands.touched(); };
+    let on: ScreenId | null = null;
+    const down = () => { on = useRest.getState().active ? null : currentScreen(useNav.getState()); };
+    const up = () => { if (on) commands.touched(key => toldOn(key) === on); };
     window.addEventListener('pointerdown', down, {capture: true, passive: true});
     window.addEventListener('pointerup', up, {capture: true, passive: true});
     return () => {

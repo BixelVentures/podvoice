@@ -228,13 +228,14 @@ export function createCommandStore(source: HaTransport = appTransport) {
       if (current(key, id)) end(key);
     }, ms));
   };
-  // Someone is at the wall: what stood for them is read, after at least the time every notice has.
-  const touched = () => {
-    for (const [key, at] of standing) {
+  // Someone is at the wall: what stood where they are (`told`) is read, after at least the time every notice has.
+  const touched = (told: (key: string) => boolean = () => true) => {
+    for (const [key, at] of [...standing]) {
+      if (!told(key)) continue;
+      standing.delete(key);
       const wish = store.getState().wishes[key];
       if (wish) endLater(key, wish.seq, Math.max(TOUCH_READ_MS, at + NOTICE_MS - Date.now()));
     }
-    standing.clear();
   };
 
   // An answered wish with an observation time, judged against the entity as HA now shows it.
