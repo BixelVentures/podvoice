@@ -8,6 +8,7 @@ import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying, isMuted, media, playKey, wishedPlay} from '../../lib/ha/media';
 import {accountOf, hasTrack, isActive, MOVE_KEY, movingTo, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
+import {spotifyOf, useSoundProfile} from '../../lib/ha/profile';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, GlideGroup, GlideText, Glyph, pressable, TapButton} from '../../ui';
@@ -35,6 +36,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const room = useRoomName(target);
   const entity = useEntity(target);
   const {model, lastKnown} = useShownPlayer(entity, target ?? '');
+  const borrowed = useSoundProfile(entity);
   const play = useStore(commands.store, state => target ? state.wishes[playKey(target)] : undefined);
   const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   const radioWish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
@@ -88,8 +90,11 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   else if (isActive(entity)) status = sound;
   else if (model.state === 'off') status = 'Slukket';
 
-  const line = [status, moving ? '' : room].filter(Boolean).join(' · ');
-  const subtitle = !inPanel || status || radioHere ? line : title ? model?.artist || room : '';
+  // Whose Spotify plays, where nothing else has to be said: »Køkkenalrum · Nora«, »Bon Iver · Noras Spotify«.
+  const lent = !status && !radioHere && title && target ? borrowed : null;
+  const line = [status, moving ? '' : room, inPanel ? '' : lent?.name].filter(Boolean).join(' · ');
+  const subtitle = !inPanel || status || radioHere ? line
+    : title ? [model?.artist || room, spotifyOf(lent)].filter(Boolean).join(' · ') : '';
   const allowed = target && target === speaker && !offline && !other && !pending && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));

@@ -63,6 +63,14 @@ export const RULES: readonly Rule[] = [
     text: error => `Familiens højttalerregler tillader det ikke${inRoom(error)}`},
   {fault: 'policy', domain: 'podconnect', key: 'other_account_playing',
     text: error => `En anden Spotify-konto spiller${inRoom(error)}`},
+  // A start on a profile whose owner hears music elsewhere is refused: nobody's music is taken (PodConnect names the
+  // household's own »Huset«).
+  {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere', text: error => {
+    const name = place(error, 'name');
+    return name === 'Huset' ? 'Husets Spotify spiller et andet sted' : `${name || 'Profilen'} hører musik et andet sted`;
+  }},
+  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Vi kan ikke se, om profilen er ledig · prøv igen'},
+  {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
   {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
 
   // ---- PodConnect: media_player commands (HomeAssistantError messages) -----------------------------------------
