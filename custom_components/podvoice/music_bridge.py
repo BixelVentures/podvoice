@@ -113,6 +113,20 @@ def entity_for_room(hass: HomeAssistant, room_id: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def account_key(hass: HomeAssistant, entry_id: str | None = None) -> str | None:
+    """Whose Spotify lists PodConnect answers with now: an opaque key, never a name.
+
+    PodConnect's entry (`entry_id`, else the active one) stays when the wall changes profile, so everything kept
+    from one person's Spotify is kept under this key. Without profiles it is the entry's own id.
+    """
+    for entry in hass.config_entries.async_entries(PODCONNECT):
+        data = getattr(entry, "runtime_data", None)
+        if entry.entry_id == entry_id or (entry_id is None and getattr(data, "active", False)):
+            key = getattr(data, "account_key", None)
+            return key if isinstance(key, str) and key else entry.entry_id
+    return entry_id
+
+
 async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
     """One PodConnect service call with its response; raises when PodConnect does not answer."""
     if not hass.services.has_service(PODCONNECT, service):
@@ -872,18 +886,24 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
     """One of PodConnect's library reads for Find musik (the only account, as PodConnect resolves it)."""
     if shelf not in SHELVES:
         raise HomeAssistantError("Unknown shelf")
-    last = _last_shelves(hass)
+    last, whose = _last_shelves(hass), account_key(hass)
     try:
         response = await podconnect(hass, shelf, {})
     except HomeAssistantError as error:
         # PodConnect says »rate limited« in its own words (the text is never shown): the last rows stay, marked.
         if "rate limit" in str(error).lower():
-            if shelf in last:
-                return {"ok": True, "tracks": last[shelf], "stale": "rate_limited"}
+            if (whose, shelf) in last:
+                return {"ok": True, "tracks": last[whose, shelf], "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "tracks": []}
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     except (LookupError, TimeoutError):
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+    if account_key(hass) != whose:
+        return {
+            "ok": False,
+            "error": "account_unavailable",
+            "tracks": [],
+        }  # The profile changed meanwhile.
     tracks = response.get("tracks") if isinstance(response, dict) else None
     if not isinstance(tracks, list):
         return {"ok": False, "error": "unreadable", "tracks": []}
@@ -901,7 +921,7 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
                 "artwork": url if isinstance(url, str) and url.startswith("https://") else None,
             }
         )
-    last[shelf] = rows
+    last[whose, shelf] = rows
     return {"ok": True, "tracks": rows}
 
 

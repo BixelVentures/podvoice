@@ -955,6 +955,24 @@ async def test_music_shelf_while_spotify_asks_us_to_wait_keeps_the_last_rows_mar
     assert (await module.music_shelf(hass, "recently_played"))["error"] == "rate_limited"
 
 
+async def test_a_kept_shelf_belongs_to_the_profile_it_was_read_for():
+    account = SimpleNamespace(
+        entry_id=ENTRY,
+        data={},
+        disabled_by=None,
+        runtime_data=SimpleNamespace(active=True, account_key="nora"),
+    )
+    hass = Hass({"top_tracks": {"tracks": [{"name": "Noras", "artist": "A", "uri": URI}]}}, {})
+    hass.data = {}
+    hass.config_entries = SimpleNamespace(async_entries=lambda domain: [account])
+    assert (await module.music_shelf(hass, "top_tracks"))["ok"] is True
+    hass.handlers["top_tracks"] = HomeAssistantError("Spotify rate limited top_tracks")
+    account.runtime_data = SimpleNamespace(active=True, account_key="emil")
+    assert (await module.music_shelf(hass, "top_tracks"))["error"] == "rate_limited"
+    account.runtime_data = SimpleNamespace(active=True, account_key="nora")
+    assert (await module.music_shelf(hass, "top_tracks"))["tracks"][0]["name"] == "Noras"
+
+
 def _paused_rows():
     return {
         "media_player.kokken": state(
