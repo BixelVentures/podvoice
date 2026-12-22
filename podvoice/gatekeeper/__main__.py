@@ -566,9 +566,9 @@ async def run(cfg: Config) -> None:
         hub.set_service("voicepe", "down", reason=reason, source="settings")
         if cfg.settings_source_untrusted:
             hub.set_service("openai", "down", reason=reason, source="settings")
-    # Physical GPT-Live conversations keep bounded local diagnostic evidence by default.
-    # Thin admits capture only after wake; Talk retains explicit manual capture.
-    audio_trace = AudioTraceRecorder(automatic=True)
+    # Events without sound are always kept, bounded and local. Sound is recorded only when the
+    # owner asks for it in Settings, or for the one next talk.
+    audio_trace = AudioTraceRecorder(automatic=cfg.record_talks, diagnostics=True)
     live_audio = LiveAudioStreams()
     reply_bus = ReplyBus()  # AI-reply audio -> /reply/<room>.flac -> device media_player announce
     # Per-boot token protecting /reply/* (the one route exempt from the ingress lock,
@@ -699,6 +699,7 @@ async def run(cfg: Config) -> None:
     def save_runtime_settings(values: dict) -> dict:
         saved = save_settings(values, settings_path, provider_api_key=cfg.openai_api_key)
         tools.configure_device_control(saved)
+        audio_trace.automatic = saved["record_talks"]  # From the next talk, without a restart.
         return saved
 
     if attention is not None:
