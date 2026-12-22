@@ -17,15 +17,10 @@ export function useStarting(): string | null {
   return useStore(commands.store, startingUri);
 }
 
-/** One tap, one start; a newer tap on something else replaces it (last tap wins). */
-export const startItem = (destination: string | null, item: FindItem, source: string) => {
-  if (!destination) return;
-  startMusic(destination, startItemOf(item), source);
-};
-
-/** A play key's start: a second tap while the same start is on its way adds nothing. */
-export const playItem = (destination: string | null, item: FindItem, source: string) => {
-  if (startingUri() !== item.uri) startItem(destination, item, source);
+/** One tap, one start; a newer tap on something else replaces it (last tap wins). A song chosen in a playlist or an
+ *  album (`list`) goes on through it. */
+export const startItem = (destination: string | null, item: FindItem, source: string, list?: string) => {
+  startMusic(destination, {...startItemOf(item), ...(list ? {list} : {})}, source);
 };
 
 /** Opens a playlist's or an album's page in Find musik. */

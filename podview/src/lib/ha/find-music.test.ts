@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 import {act, renderHook, waitFor} from '@testing-library/react';
 import {Providers} from '../../app/Providers';
-import {alike, continueItems, distinctTracks, failureText, homeShortcuts, isCollection, useCollectionTracks} from './find-music';
+import {
+  alike, continueItems, distinctTracks, failureText, homeShortcuts, isCollection, useCollectionTracks,
+} from './find-music';
 import {createFakeHass} from './ha-fixture';
 import {transport} from './transport';
 import type {FindItem} from './find-music';

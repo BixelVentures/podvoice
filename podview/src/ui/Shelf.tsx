@@ -495,12 +495,14 @@ export function MixCover({title, line, cover, count, playing, paused, play, onPr
           <ShelfCover title={title} src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
           <span className="block bg-linear-to-b from-black/90 via-black/65 via-[calc(100%-12cqw)] to-transparent
             px-[7%] pt-[7%] pb-[12cqw]">
-            <span className={cx(titleSize, 'leading-[1.1] font-bold tracking-[-.02em] text-balance break-words text-white')}>
+            <span className={cx(titleSize,
+              'leading-[1.1] font-bold tracking-[-.02em] text-balance break-words text-white')}>
               {title}
             </span>
           </span>
           {state ? (
-            <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-pv-pill bg-pv-surface px-3 py-1.5
+            <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-pv-pill bg-pv-surface px-3
+              py-1.5
               text-[13px] font-bold text-pv-ink">
               {playing || paused ? <QueueBars still={paused ?? false} /> : null}
               {state}

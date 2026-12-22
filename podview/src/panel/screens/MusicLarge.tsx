@@ -8,7 +8,7 @@ import {useShown} from '../../lib/motion/shown';
 import {Widget} from '../../ui';
 import {currentScreen, useNav} from '../nav';
 import {useStartDestination} from './Music';
-import {openMix, playItem, useStarting} from './start-music';
+import {openMix, startItem, useStarting} from './start-music';
 
 const TEXT = {
   forslag: {prim: 'Forslag', ctx: ''},
@@ -60,7 +60,7 @@ export function MusicLarge() {
           push('find');
           openMix(item);
         },
-        onPlay: () => { playItem(destination, item, 'home'); },
+        onPlay: () => { startItem(destination, item, 'home'); },
       }))} />
   );
 }
