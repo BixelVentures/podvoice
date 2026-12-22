@@ -241,8 +241,11 @@ def assess_tool(
         return Assessment(Risk.HIGH_RISK, "alarm_disarm", target)
     if words & {"unlock", "unlatch"}:
         return Assessment(Risk.HIGH_RISK, "unlock_access", target)
-    # Declaration prose can strengthen a denial but never grant permission.
-    if _contains(description_text, ("unlock", "disarm", "purchase", "delete")):
+    # Declaration prose can strengthen a denial but never grant permission. It describes the whole
+    # tool: HA's TurnOff mentions "unlock" for locks. A server-resolved light is not a lock.
+    if trusted_risk not in {Risk.READ_ONLY, Risk.LOW_RISK} and _contains(
+        description_text, ("unlock", "disarm", "purchase", "delete")
+    ):
         return Assessment(Risk.HIGH_RISK, "sensitive_tool_description", target)
     if name == "podview_music_select_option":
         return Assessment(Risk.HIGH_RISK, "selected_music_change", target)

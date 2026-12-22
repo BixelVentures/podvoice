@@ -564,6 +564,49 @@ async def test_router_uses_actual_cover_and_lock_inverse_semantics() -> None:
     ]
 
 
+async def test_turning_off_a_light_never_asks_because_ha_describes_locks_too() -> None:
+    """HA's own TurnOff description names "unlock"; the resolved target decides, not the prose."""
+    mcp = _RecordingMCP()
+    client = _StatesClient(
+        [
+            _state("light.table", "Bordlampen"),
+            _state("light.ceiling", "Loftlys"),
+            _state("lock.front", "Hoveddør"),
+            _state("cover.trunk", "Bagagerum", device_class="door"),
+            _state("climate.car", "Bilens klima"),
+        ]
+    )
+    client.area_payload = ["light.table", "light.ceiling"]
+    router = _ha_router(mcp, client, "HassTurnOn", "HassTurnOff")
+    descriptions = {
+        "HassTurnOn": "Turns on/opens/presses a device or entity. For locks, this performs a "
+        "'lock' action. Use for requests like 'turn on', 'activate', 'enable', or 'lock'.",
+        "HassTurnOff": "Turns off/closes a device or entity. For locks, this performs an "
+        "'unlock' action. Use for requests like 'turn off', 'deactivate', 'disable', or 'unlock'.",
+    }
+    router._discovery = replace(
+        router._discovery,
+        mcp_tools=tuple(
+            {**tool, "description": descriptions[tool["name"]]}
+            for tool in router._discovery.mcp_tools
+        ),
+    )
+
+    assert (await router.dispatch("HassTurnOff", {"name": "Bordlampen"}))["ok"] is True
+    room = await router.dispatch("HassTurnOff", {"area": "Stuen", "domain": ["light"]})
+    assert room["ok"] is True
+    sent = len(mcp.calls)
+
+    for tool, target in (
+        ("HassTurnOff", "Hoveddør"),  # unlock
+        ("HassTurnOn", "Bagagerum"),  # open the trunk
+        ("HassTurnOn", "Bilens klima"),
+    ):
+        denied = await router.dispatch(tool, {"name": target})
+        assert denied["error_kind"] == "needs_confirmation", target
+    assert len(mcp.calls) == sent == 3
+
+
 async def test_alarm_turn_semantics_are_not_inferred_from_unsupported_ha_intent() -> None:
     mcp = _RecordingMCP()
     client = _StatesClient([_state("alarm_control_panel.home", "Alarm")])
