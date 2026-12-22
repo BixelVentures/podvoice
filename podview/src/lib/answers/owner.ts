@@ -305,7 +305,9 @@ export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date
   const items = list(value?.items);
   const receiptIds = list(value?.receiptIds);
   const known = list(snapshot?.answerHistoryReceiptIds);
-  if (value?.schema !== 'podview.answer-history.v1' || Object.keys(value).filter(key => key !== 'newAnswers').sort().join(',') !== HISTORY_KEYS ||
+  // `newAnswers`: the owner's switch »Nye svar« (lib/ha/answers.ts), the only thing the envelope may say more.
+  const keys = Object.keys(value ?? {}).filter(key => key !== 'newAnswers').sort().join(',');
+  if (value?.schema !== 'podview.answer-history.v1' || keys !== HISTORY_KEYS ||
     !snapshot || value.bootId !== snapshot.bootId || value.roomId !== snapshot.roomId ||
     record(snapshot.capabilities)?.answerRead !== true || !Number.isSafeInteger(value.revision) ||
     (value.revision as number) < 0 || value.revision !== snapshot.answerHistoryRevision ||
