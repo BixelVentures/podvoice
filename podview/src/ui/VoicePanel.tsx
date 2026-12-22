@@ -1,5 +1,6 @@
 // The open conversation replaces the large player. Its music controls stay separate from the one voice action.
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
+import {useLayoutEffect, useRef} from 'react';
 import type {ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {button, pressable, TapButton, TapToggle} from './Button';
@@ -48,6 +49,8 @@ function MicKey({mic}: {mic: WallMicrophone}) {
 
 interface VoicePanelProps {
   microphone?: WallMicrophone;
+  /** Built ahead, out of sight and reach (panel/Shell.tsx): it is not yet the page's Chad. */
+  waiting?: boolean;
   phase: ChadPhase;
   /** Latest microphone sample. This is never the level of Chad's reply. */
   level: number | null;
@@ -89,9 +92,14 @@ function MicLevel({value, reduced}: {value: number; reduced: boolean}) {
 }
 
 export function VoicePanel({
-  phase, level, outputLevel, error, hint, onDismiss, onPress, microphone, children,
+  phase, level, outputLevel, error, hint, onDismiss, onPress, microphone, waiting = false, children,
 }: VoicePanelProps) {
   const reduced = useReducedMotion() ?? false;
+  // React Aria keeps the id a button was born with, so the one that waits is given its name when it is shown.
+  const key = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (key.current) key.current.id = waiting ? '' : 'chad-panel-action';
+  }, [waiting]);
   const idle = phase === 'ready';
   const failed = phase === 'error';
   const live = !idle && !failed;
@@ -134,7 +142,7 @@ export function VoicePanel({
       {/* Split extra height equally above the face group and around the microphone.
           Its centre stays halfway between the stop hint and music, even when the face shrinks. */}
       <div aria-hidden="true" className="flex-1" />
-      <TapButton id="chad-panel-action" data-chad-phase={phase} aria-label={action}
+      <TapButton ref={key} id="chad-panel-action" data-chad-phase={phase} aria-label={action}
         aria-description={idle ? undefined : failed && hint ? status + '. ' + hint : status}
         onPress={dismiss ?? onPress}
         className={cx(pressable, 'relative flex min-h-0 w-full basis-auto flex-col items-center justify-center',

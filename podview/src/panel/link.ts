@@ -4,11 +4,12 @@
 // than the transport's grace (LINK_GRACE, 2 s) never gets here. `fresh` is K-Fresh's »Opdateret hh.mm« for what the
 // screen still shows: true until the link dropped, and only said once that is over 30 minutes ago.
 import {useEffect, useState, useSyncExternalStore} from 'react';
+import {OFFLINE_TEXT} from '../lib/ha/outcome';
 import {useLink} from '../lib/ha/transport';
 import {freshText} from '../ui';
 
 export const CONNECTING_TEXT = 'Forbinder til Home Assistant …';
-export const LOST_TEXT = 'Ingen forbindelse til Home Assistant';
+export const LOST_TEXT = OFFLINE_TEXT;
 // How long a drop is »Forbinder …« before it is said to be gone.
 export const LOST_AFTER_MS = 30_000;
 // How often the words and the age are looked at again while there is no link.

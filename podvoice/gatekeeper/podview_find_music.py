@@ -112,7 +112,7 @@ WEATHER_NOUNS = {
     "windy-variant": "blæst",
 }
 _WEATHER_WORDS = re.compile(
-    r"regn|øsregn|torden|sne|slud|hagl|solskin|\bsol|tåge|blæs|storm|\bvind|skyer|skyet|overskyet"
+    r"regn|øsregn|torden|sne|slud|hagl|solskin|\bsol|tåge|blæs|storm|\bvind|skyer|skyet|overskyet|grå"
 )
 _SEASON_WORDS = {
     "jul": lambda d: d.month == 11 or (d.month == 12 and d.day <= 26),
@@ -140,7 +140,14 @@ _PROMPT = (
     "given facts the choice rests on, and short Spotify playlist search queries (genre or mood "
     "words, Danish or English, no personal data): 3-5 different ones for moment, 1-3 for the "
     "others. Slots: moment = this moment (weather, weekday, "
-    "time of day); artist = music in the spirit of the top artists. Always give two distinct "
+    "time of day); its title names the atmosphere, e.g. Hygge i gråvejret, never just the day or "
+    "the time. Each moment query is an idea of its own in another genre or mood, best first: the "
+    "first three stand alone on the home screen, so no two may share a genre or a main word, and "
+    "at most one is about the weather. If topArtists is given, let two of the first three follow "
+    "the genre, language and energy of those artists, without their names. Use 2-3 plain words "
+    "that real playlists are called, e.g. dansk pop, soft indie, italian dinner; music the whole "
+    "family can hear together, nothing explicit. "
+    "artist = music in the spirit of the top artists. Always give two distinct "
     "themes with short Danish names (2-3 words, up to 24 characters) and matching queries: "
     "daypart = Stemning, an activity or atmosphere fitting the given time of day, e.g. Køkkenhygge; "
     "season = Humør, a musical feeling inspired by the current season, e.g. Vinterro or Sommerglæde. "
@@ -441,11 +448,36 @@ def _model_shelves(result: Any, slots: list[str]) -> list[dict] | None:
     return shelves
 
 
+_FILLER = {
+    *("playlist", "playliste", "music", "musik", "songs", "sange", "hits", "best", "bedste"),
+    *("the", "for", "and", "til", "og", "med", "i", "a", "of", "to", "in", "on"),
+}
+
+
+def _same_idea(one: str, other: str) -> bool:
+    """Two searches that mostly say the same (»rainy jazz«, »jazz for rainy days«) are one idea."""
+    first, second = (
+        {word[:4] for word in re.findall(r"\w+", query.casefold()) if word not in _FILLER}
+        for query in (one, other)
+    )
+    return bool(first and second) and 2 * len(first & second) >= min(len(first), len(second))
+
+
+def _different_first(queries: list[str]) -> list[str]:
+    """The model's order, but an idea that repeats an earlier one waits until the different ones."""
+    ideas: list[str] = []
+    repeats: list[str] = []
+    for query in queries:
+        (repeats if any(_same_idea(query, idea) for idea in ideas) else ideas).append(query)
+    return ideas + repeats
+
+
 def compose(facts: dict, rows: list[dict]) -> list[dict]:
     """Closed shelves: honest title, reasons from cited facts, normalized, de-duplicated queries.
 
     The moment's shelf keeps up to five of the model's ideas and then the day part's own Stemning query, so the
-    integration finds 8-10 playlists for Find musik's first row even when the model gave only one idea.
+    integration finds enough playlists for Find musik's first row even when the model gave only one idea. Its first
+    ideas are the three Hjem shows, so near-copies of an idea come after the different ones.
     """
     shelves = []
     for row in rows:
@@ -469,6 +501,7 @@ def compose(facts: dict, rows: list[dict]) -> list[dict]:
             theme = MOOD_THEMES[DAY_PART_THEME[facts["dayPart"]]]["query"]
             if theme.casefold() not in (q.casefold() for q in queries):
                 queries.append(theme)
+            queries = _different_first(queries)
         shelves.append(
             {
                 "slot": slot,

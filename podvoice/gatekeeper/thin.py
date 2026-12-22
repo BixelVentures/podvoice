@@ -2226,6 +2226,8 @@ class ThinSession:
                     if not opening_is_current():
                         return
                     self.sm.state = State.LISTENING
+                    # The time to speak in runs from »Tal nu«, never from the press.
+                    self._wall_quiet_from = self._wall_present_at = time.monotonic()
                     self._hub_state("LISTENING", "Live-browseren er klar")
                     self._trace_event("live_browser_primary_started")
                     if self._wall_talk():

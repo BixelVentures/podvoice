@@ -14,7 +14,7 @@
 // 7. The loader: HA busy (the bundle answers 503 twice) delays the panel, it never fails it.
 // 8. A reload while HA is disconnected: the cards are marked last known and a tap says »Ikke sendt«; the link
 //    coming back clears it.
-// 9. The parity screens: Find musik (one queue, AI-valgt, Stemning/Humør, search), »Afspil på« (pull down to close),
+// 9. The parity screens: Find musik (one queue, AI-valgt, Humør, search), »Afspil på« (pull down to close),
 //    Radio (P1 first, starter → needle, Stop in the player and on Ro),
 //    Robot (rooms, settings, recipes, journal), Bil (hero, history, wake warning, the integration's confirmation
 //    step), Svar from the topbar with a live answer and »1 nyt svar«, Ro with its music button and the full-screen
@@ -176,7 +176,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.deepEqual([fit.top,fit.player,fit.offset],[24,[784,104,372,692],0],'safe area and player stay aligned');
  // Hjem and Find musik share one set of suggestions for the current day part.
  await panel.getByRole('button',{name:/^Musik, Forslag/}).waitFor({timeout:3000});
- await panel.locator('#home-music').getByText('Rainy Jazz',{exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Åbn Rainy Jazz',exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Afspil Rainy Jazz',exact:true}).waitFor({timeout:3000});
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='music_picks').length),1);
  await panel.locator('#home-timers').scrollIntoViewIfNeeded();
  const lower=await homeGeometry();
@@ -509,10 +510,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // The tile still opens Lyt nu after a direct queue visit.
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
- await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}),false,
+ await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}).locator('[data-widget-title]'),false,
   {hold:true});
  await panel.locator('#find-view').getByRole('button',{name:/^Afspil /}).first().waitFor();
- // Find musik: »AI-valgt« with its reason, Stemning/Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
+ // Find musik: »AI-valgt« with its reason, Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
  await findMusicSteps(page,{sleep,assert});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await transition('Radio (cold)',panel.locator('#home-view').getByRole('button',{name:/^Radio, /}),false,{hold:true});
@@ -1063,7 +1064,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByRole('button',{name:/^Lamper/}).tap();
  await row(cold.getByRole('switch',{name:/Stuelampe/})).tap();
  await cold.getByText('Ikke sendt – ingen forbindelse').waitFor({timeout:300});
- assert.equal(await cold.getByText(/Udfald ukendt/).count(),0);
+ assert.equal(await cold.getByText(/Ikke bekræftet/).count(),0);
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.length),0,'nothing was sent without a link');
  await page.evaluate(()=>{window.fakeHass.setConnected(true);});
  await cold.getByText('Forbinder til Home Assistant …').waitFor({state:'detached'});

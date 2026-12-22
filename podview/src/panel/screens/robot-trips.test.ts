@@ -40,7 +40,7 @@ describe('the robot\'s trips', () => {
     const [own, unknown] = said([start('1', at(13, 0), {outcome: 'unknown', acceptedAt: null})],
       last(at(13, 55), at(14, 24)));
     expect(own).toBe('Rengøring | I dag 13.55 · 12,5 m² · 10 min');
-    expect(unknown).toBe('Køkkenalrum og Stue | I dag 13.00 · Udfald ukendt');
+    expect(unknown).toBe('Køkkenalrum og Stue | I dag 13.00 · Ikke bekræftet');
   });
 });
 
