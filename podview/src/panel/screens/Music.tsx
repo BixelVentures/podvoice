@@ -36,6 +36,7 @@ import {useQueueRead} from './music-queue';
 import {nameOf, OTHER_ACCOUNT, SpeakerChoice, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
   useSpeakerRoom, useStartFailure}
   from './music-speakers';
+import {spotifyOf, useSoundProfile, useStartProfile} from '../../lib/ha/profile';
 import {radio as radio_, RADIO_KEY} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
@@ -419,6 +420,8 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   const handover = useSpeakers(state => state.handover);
   const pendingRoom = useSpeakerRoom(pendingStart?.to ?? null);
   const target = useControls(pendingStart?.to ?? null);
+  const whose = spotifyOf(useSoundProfile(here.entity));
+  const startsOn = spotifyOf(useStartProfile(pendingStart));
   const failure = useStartFailure();
   const failed = failure ? {notice: <StartFailed />} : {};
   // A speaker choice queued during a warm-up or a start is made here: the player column is always mounted.
@@ -504,7 +507,9 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
           // Its name keeps the room first, as every player state does (the room never leaves the player).
           aria-label={`${where}: ${pendingStart.title} · Starter afspilning`} aria-busy="true"
           data-player-state="starting"
-          title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
+          title={pendingStart.title} artist={pendingStart.artist}
+          whose={startsOn}
+          cover={pendingStart.artwork} tone={tone}
           // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
           // Nothing locks while it starts: the speaker's own transport stays (last tap wins), with the busy mark.
           {...transportProps(pendingStart.to, target, !target.lastKnown)}
@@ -552,6 +557,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
     mode, picker,
     title: model.title,
     artist: other ? `${model.artist}${model.artist ? ' · ' : ''}en anden konto` : model.artist,
+    ...(whose && mode === 'mine' ? {whose} : {}),
     cover, tone,
     ...(lastKnown || (!quiet && !((mode === 'idle' || mode === 'radio') && model.state === 'idle'))
       ? {status: mode === 'idle' && model.state === 'off' ? 'Slukket' : status} : {}),
@@ -606,7 +612,8 @@ function ShownPlayer({entityId = null, destination, onQuiet, ...shown}: PlayerPr
   const idleRows = useIdleRows(destination ?? null, rows);
   const [held, setHeld] = useState<Held | null>(null);
   const plays = !!entityId && (shown.mode === 'mine' || shown.mode === 'radio');
-  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.cover, shown.radio?.station, shown.playing]);
+  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.whose, shown.cover,
+    shown.radio?.station, shown.playing]);
   // What plays is kept while it plays (state from the previous render, as useProgress's anchor).
   if (plays && (held?.key !== key || held.entityId !== entityId)) setHeld({entityId, key, shown});
   else if (!plays && (shown.mode !== 'idle' || !!entityId && !held?.shown.playing) && held) setHeld(null);

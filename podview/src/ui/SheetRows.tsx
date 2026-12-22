@@ -16,7 +16,19 @@ import type {Key} from 'react-aria-components';
 
 /** A sheet's content when it may outgrow the screen: many rooms scroll inside it (a finger here scrolls; the sheet's
  *  own surface still pulls it down). */
-export function SheetBody({children}: {children: ReactNode}) {
+export function SheetBody({children, foot}: {children: ReactNode;
+  /** What stands under the rows and never covers one: the rows give it room and scroll. */
+  foot?: ReactNode}) {
+  if (foot !== undefined) {
+    return (
+      <div className="flex max-h-[min(600px,calc(100vh-200px))] flex-col">
+        <ScrollArea className="-ml-1 flex min-h-0 touch-pan-y flex-col gap-pv-s3 pl-1" data-no-drag="">
+          {children}
+        </ScrollArea>
+        <div className="shrink-0">{foot}</div>
+      </div>
+    );
+  }
   return (
     <ScrollArea className="-ml-1 flex max-h-[min(600px,calc(100vh-200px))] touch-pan-y flex-col gap-pv-s3 pl-1"
       data-no-drag="">
@@ -68,14 +80,15 @@ export function PendingDots({className, ...data}: {className?: string; [data: `d
   );
 }
 
-function Copy({icon, name, detail, status, pending = false, done = false}: {icon: GlyphName; name: string;
-  detail: string; status?: string; pending?: boolean; done?: boolean}) {
+function Copy({icon, mark, name, detail, status, pending = false, done = false}: {icon: GlyphName;
+  mark?: ReactNode; name: string; detail: string; status?: string; pending?: boolean; done?: boolean}) {
   return (
     <>
-      <Glyph name={icon} size={28} stroke={1.6} className="mx-1" />
+      {mark ?? <Glyph name={icon} size={28} stroke={1.6} className="mx-1" />}
       <span className="grid min-w-0 flex-1 gap-pv-s1">
         <strong className="truncate text-pv-label font-semibold">{name}</strong>
-        <small className="truncate text-pv-meta opacity-75">{detail}</small>
+        {/* A row with its own picture and nothing more to say has its name alone, in the middle. */}
+        {mark && !detail ? null : <small className="truncate text-pv-meta opacity-75">{detail}</small>}
       </span>
       {status ? <span className="shrink-0 text-pv-meta font-semibold">{status}</span> : null}
       <Answer pending={pending} done={done} />
@@ -111,6 +124,8 @@ export function SheetChoice<K extends Key>({items, value, onChange, ...props}: {
 
 export interface SheetRowProps {
   icon?: GlyphName;
+  /** A picture in the icon's place (a Spotify profile). */
+  mark?: ReactNode;
   name: string;
   detail: string;
   status?: string;
@@ -126,7 +141,7 @@ export interface SheetRowProps {
 }
 
 /** An action row (aria-pressed: the chosen one is filled dark). */
-export function SheetRow({icon = 'speaker', name, detail, status, chosen = false, pending = false, done = false,
+export function SheetRow({icon = 'speaker', mark, name, detail, status, chosen = false, pending = false, done = false,
   isDisabled = false, onPress, label, ...data}: SheetRowProps) {
   return (
     <TapButton {...data}
@@ -136,7 +151,8 @@ export function SheetRow({icon = 'speaker', name, detail, status, chosen = false
       aria-label={label ?? [name, status].filter(Boolean).join(' · ')}
       isDisabled={isDisabled}
       onPress={onPress}>
-      <Copy icon={icon} name={name} detail={detail} pending={pending} done={done} {...(status ? {status} : {})} />
+      <Copy icon={icon} mark={mark} name={name} detail={detail} pending={pending} done={done}
+        {...(status ? {status} : {})} />
     </TapButton>
   );
 }
