@@ -530,6 +530,44 @@ export function continueItems(contexts: readonly FindItem[], tracks: readonly Fi
   return rows.slice(0, limit);
 }
 
+// Words that say nothing about what a list is.
+const COMMON = new Set(['playlist', 'playliste', 'music', 'musik', 'songs', 'sange', 'hits', 'mix', 'best', 'bedste',
+  'the', 'for', 'and', 'til', 'og', 'med', 'i', 'a', 'of', 'to', 'in', 'on', 'days', 'day']);
+const wordsOf = (name: string) => new Set((name.toLocaleLowerCase('da').match(/[\p{L}\p{N}]+/gu) ?? [])
+  .filter(word => !COMMON.has(word) && !/^\d{4}$/.test(word)).map(word => word.slice(0, 4)));
+
+/** Two names that mostly say the same (»Rainy Day Jazz«, »Jazz for Rainy Days«). */
+export function alike(one: string, other: string): boolean {
+  const [first, second] = [wordsOf(one), wordsOf(other)];
+  const shared = [...first].filter(word => second.has(word)).length;
+  return shared > 0 && 2 * shared >= Math.min(first.size, second.size);
+}
+
+/** Hjem's three shortcuts: one from each of three of the AI's ideas for now. Without AI what was heard last, then the
+ *  family's own playlists. Names that say the same come last, so there are never three alike while others exist. */
+export function homeShortcuts(moment: readonly FindItem[] | undefined, recent: readonly FindItem[],
+  playlists: readonly FindItem[]): FindItem[] {
+  const ideas = new Set<number>();
+  const best: FindItem[] = [];
+  const rest: FindItem[] = [];
+  for (const item of moment ?? []) {
+    const known = item.idea !== undefined && ideas.has(item.idea);
+    if (known || best.some(row => alike(row.name, item.name))) rest.push(item);
+    else best.push(item);
+    if (item.idea !== undefined && best.at(-1) === item) ideas.add(item.idea);
+  }
+  const chosen: FindItem[] = [];
+  const add = (item: FindItem, strict: boolean) => {
+    if (chosen.length === 3 || !isCollection(item) || chosen.some(row => row.uri === item.uri ||
+      (strict && alike(row.name, item.name)))) return;
+    chosen.push(item);
+  };
+  const rows = [...best, ...rest, ...recent, ...playlists];
+  for (const item of rows) add(item, true);
+  for (const item of rows) add(item, false);
+  return chosen;
+}
+
 export const failureText = (error: unknown) =>
   ERROR_TEXT[error instanceof FindFailure ? error.code : 'unreadable'];
 

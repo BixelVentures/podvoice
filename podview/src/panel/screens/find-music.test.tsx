@@ -343,7 +343,8 @@ describe('Find musik on the HA panel', () => {
         {id: 'ai_moment', title: 'Efter regnen', why: 'Efter regnen', items},
       ]}}));
     });
-    const home = await screen.findByRole('button', {name: /^Musik, Forslag/});
+    const home = (await screen.findByRole('button', {name: /^Musik, Forslag/})).closest<HTMLElement>('[data-widget]');
+    if (!home) throw new Error('no widget');
     for (const item of items.slice(0, 3)) expect(within(home).getByText(item.name)).toBeTruthy();
     for (const item of items.slice(3)) expect(within(home).queryByText(item.name)).toBeNull();
     expect(called('music_picks').map(call => call.data)).toEqual([{weather_entity: 'weather.forecast_hjem'}]);
@@ -362,7 +363,7 @@ describe('Find musik on the HA panel', () => {
     globalThis.localStorage.setItem('podview.ai', 'off');
     try {
       mountHome();
-      await screen.findByRole('button', {name: /^Musik, Playlister/});
+      await screen.findByRole('button', {name: /^Musik, Hør igen/});
       expect(called('music_picks')).toHaveLength(0);
       const find = openFind();
       const part = dayPartOf(Date.now());

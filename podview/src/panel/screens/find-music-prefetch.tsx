@@ -36,7 +36,8 @@ function RecentlyPlayed() {
   return null;
 }
 
-function RecentContexts() {
+// Also Hjem's shortcuts without AI: what was heard last, then the playlists. Both reads have the first slots.
+export function RecentContextsPrefetch() {
   useRecentContexts(useReady());
   return null;
 }
@@ -47,7 +48,6 @@ function TopArtists() {
   return null;
 }
 
-// Also fills Hjem's music widget. Give this read an early slot in the same staggered budget.
 export function PlaylistsPrefetch() {
   usePlaylists(useReady());
   return null;
@@ -66,5 +66,5 @@ function DayPartTheme() {
 }
 
 export const FIND_MUSIC_PREFETCH = [
-  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, DayPartTheme,
+  Moods, RecentlyPlayed, TopTracks, TopArtists, DayPartTheme,
 ] as const;

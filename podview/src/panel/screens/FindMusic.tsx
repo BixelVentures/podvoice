@@ -1,19 +1,17 @@
 // Find musik. One sticky toolbar, one navigation history, and the same queue and room as the player.
 import {memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
-import {useStore} from 'zustand';
 import {useSpeakerFault} from '../../lib/diagnostics/speaker';
-import {commands} from '../../lib/ha/commands';
 import type {AiShelf, DayPart, FindItem, LibraryTab, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
-  KIND_LABEL, mixedCount, orderByDayPart, playedWhen, SHELVES, startItemOf, useFindChoices,
+  KIND_LABEL, mixedCount, orderByDayPart, playedWhen, SHELVES, useFindChoices,
   useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
   isCollection, useCollectionTracks, useTopArtists,
 } from '../../lib/ha/find-music';
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
-import {playsNow, START_KEY, startMusic} from '../../lib/ha/podconnect';
+import {playsNow} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
 import {AiTag} from '../../ui/AiTag';
@@ -30,6 +28,7 @@ import {
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {ScreenHeading, speakerStatus, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
+import {openMix, startItem, useStarting} from './start-music';
 
 const SHELF_ITEMS = 12;
 // The AI's shelf (or the day part's own): a row that scrolls, 8-10 playlists.
@@ -38,17 +37,6 @@ const EMPTY = 'Ingen forslag matcher. Prøv en anden retning.';
 export const SEARCH_EMPTY = 'Ingen resultater. Prøv et andet søgeord.';
 
 // ---- Cards and shelves ------------------------------------------------------------------------------------------
-
-function useStarting(): string | null {
-  const start = useStore(commands.store, state => state.wishes[START_KEY]);
-  return start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
-}
-
-// One tap, one start; a newer tap replaces it (last tap wins).
-export const startItem = (destination: string | null, item: FindItem, source: string) => {
-  if (!destination) return;
-  startMusic(destination, startItemOf(item), source);
-};
 
 // What plays now (G7 #14): only what the player's selected speaker reports right now (the one rule, playsNow).
 function usePlaying(destination: string | null): (item: FindItem) => boolean {
@@ -63,7 +51,7 @@ const bylineOf = (item: FindItem, detail?: string) =>
 const kindOf = (item: FindItem) => item.kind === 'track' ? item.byline ?? '' : KIND_LABEL[item.kind];
 function choose(destination: string | null, item: FindItem, source: string) {
   if (isCollection(item)) {
-    useNav.getState().openFind({kind: 'mix', title: item.name, item});
+    openMix(item);
   } else {
     startItem(destination, item, source);
   }
@@ -552,7 +540,7 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
           {items.slice(0, MOMENT_ITEMS).map(item => (
             <MixCover key={item.uri} title={item.name} cover={item.artwork} line={item.byline ?? ''}
               playing={playing(item) && !paused} paused={playing(item) && paused}
-              onPress={() => { useNav.getState().openFind({kind: 'mix', title: item.name, item}); }} />
+              onPress={() => { openMix(item); }} />
           ))}
         </MixStrip>
       ) : busy ? (

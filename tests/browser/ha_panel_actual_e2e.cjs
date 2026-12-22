@@ -176,7 +176,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.deepEqual([fit.top,fit.player,fit.offset],[24,[784,104,372,692],0],'safe area and player stay aligned');
  // Hjem and Find musik share one set of suggestions for the current day part.
  await panel.getByRole('button',{name:/^Musik, Forslag/}).waitFor({timeout:3000});
- await panel.locator('#home-music').getByText('Rainy Jazz',{exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Åbn Rainy Jazz',exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Afspil Rainy Jazz',exact:true}).waitFor({timeout:3000});
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='music_picks').length),1);
  await panel.locator('#home-timers').scrollIntoViewIfNeeded();
  const lower=await homeGeometry();

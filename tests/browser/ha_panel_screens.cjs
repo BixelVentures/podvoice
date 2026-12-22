@@ -166,8 +166,8 @@ async function compare(page, actual, expected) {
 
     // Hjem.
     await panel.getByRole('button', {name: /^Vis kø · Holocene af Bon Iver/}).waitFor();
-    // Hjem shows playlists. AI picks wait until Lyt nu opens.
-    await panel.getByRole('button', {name: /^Musik, Playlister/}).waitFor();
+    // Without AI Hjem's three shortcuts are what was heard last.
+    await panel.getByRole('button', {name: /^Musik, Hør igen/}).waitFor();
     await shoot('hjem');
     // Lys.
     await panel.getByRole('button', {name: /^Lys/}).tap();

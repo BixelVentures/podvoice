@@ -863,7 +863,7 @@ describe('Musik on the HA panel', () => {
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
       act(() => { useNav.getState().back(); });
-      await screen.findByRole('button', {name: /^Musik, Playlister/});
+      await screen.findByRole('button', {name: /^Musik, Hør igen/});
     } finally {
       fakeFindMusic.addon = 'up';
     }
