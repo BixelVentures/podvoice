@@ -1,9 +1,11 @@
-// The evening look follows Natskærm's clock: dark at 21, light at 7, softly, and never under anyone's Ro.
+// The evening look is put away: PodView is light all night. Taken out again, it follows Natskærm's clock: dark at 21,
+// light at 7, softly, and never under anyone's Ro.
 import {act, render} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {DUSK_MS, Evening} from './evening';
+import {DUSK_MS, Evening, eveningLook} from './evening';
 import {useScreenSettings} from './screen-settings';
 
+const asReleased = eveningLook.on;
 const dark = () => document.documentElement.hasAttribute('data-evening');
 const layer = () => document.querySelector('[data-dusk]');
 const at = (time: string) => { vi.setSystemTime(new Date(`2026-11-19T${time}+01:00`)); };
@@ -12,10 +14,22 @@ const pass = (ms: number) => { act(() => { vi.advanceTimersByTime(ms); }); };
 beforeEach(() => {
   vi.useFakeTimers();
   useScreenSettings.setState({autoDim: true, nightFrom: '21:00', nightUntil: '07:00'});
+  eveningLook.on = true;
 });
 afterEach(() => {
+  eveningLook.on = asReleased;
   vi.useRealTimers();
   document.documentElement.removeAttribute('data-evening');
+});
+
+it('is light all night, from the first paint and past 21: the owner has put the evening colours away', () => {
+  eveningLook.on = asReleased;
+  at('20:59:30');
+  render(<Evening covered={false} />);
+  pass(31_000);
+  pass(DUSK_MS);
+  expect(layer()).toBeNull();
+  expect(dark()).toBe(false);
 });
 
 it('turns dark at 21 under a soft layer, and light again at 7', () => {
