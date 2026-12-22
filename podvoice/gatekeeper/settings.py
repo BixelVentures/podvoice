@@ -242,6 +242,9 @@ DEFAULTS: dict = {
     "ha_mcp_token": "",
     "rooms": [],  # list of {"voicepe_host": str, "room": str}
     "duck_level": C.DUCK_LEVEL,
+    # Written by every Save since the default became faint music: a 0 saved beside it is the
+    # owner's own silence, a 0 without it is only a copy of the old default.
+    "duck_level_faint": True,
     "lounge_level": C.LOUNGE_LEVEL,
     "lounge_window_s": C.LOUNGE_WINDOW_S,
     "heartbeat_ms": C.HEARTBEAT_MS,
@@ -353,6 +356,8 @@ def _project_settings(saved: dict) -> dict:
 
         if hashlib.sha256(sp.strip().encode()).hexdigest() in LEGACY_PROMPT_HASHES:
             saved.pop("system_prompt", None)  # stale copy of an old default
+    if "duck_level_faint" not in saved and str(saved.get("duck_level")) == "0":
+        saved.pop("duck_level")  # stale copy of an old default (Save writes every field)
     data.update({k: v for k, v in saved.items() if k in DEFAULTS})
     # Architecture invariants, not user preferences. Old settings cannot resurrect a
     # second engine, the stock-VA-dependent direct speaker experiment, or the parked

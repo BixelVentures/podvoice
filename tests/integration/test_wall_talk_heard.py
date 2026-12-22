@@ -10,11 +10,13 @@ from test_thin_live import until
 from test_wall_talk import _wall_talk
 from test_wall_talk import browser as browser
 
+from gatekeeper.openai_live import LiveTranscript
 from gatekeeper.talk import run_talk
 
 pytestmark = pytest.mark.virtual_time
 WINDOW = 4.0  # The wall's follow-up window after an answer.
 SPEECH, ROOM_NOISE = 1e-2, 1e-6  # Mean power: about -20 and -60 dBFS.
+FAINT_MUSIC = 5e-5  # About -43 dBFS: a HomePod at 6 % across the room.
 
 
 class Wall:
@@ -51,6 +53,17 @@ class Wall:
                 render={"status": "unknown"},
             )
             await asyncio.sleep(0.25)
+
+    async def words(self, seconds, power):
+        """One recognised word a second, at the given sound level."""
+        for _ in range(seconds):
+            if not self.session._active:
+                return
+            generation = self.session.brain._connection_generation
+            await self.session._on_live_event(
+                LiveTranscript("input", "la", self.seq * 250, self.seq * 250 + 200, generation)
+            )
+            await self.hear(1, power)
 
     async def closed_after(self):
         await until(lambda: not self.session._active)
@@ -111,3 +124,25 @@ async def test_unmuting_gives_the_whole_window_to_speak_in(browser):
         await asyncio.sleep(WINDOW - 0.5)
         assert wall.session._active
         assert 33.5 <= await wall.closed_after() <= 35
+
+
+@pytest.mark.parametrize("power", [FAINT_MUSIC, SPEECH])
+async def test_music_behind_the_talk_does_not_hold_it_open(browser, power):
+    """Owner, 22 Dec 2026: music plays at 6 % during a talk. The louder case is one beside the wall."""
+    async with answered(browser) as wall:
+        await wall.hear(30, power)
+        assert await wall.closed_after() <= WINDOW + (0.6 if power is FAINT_MUSIC else 5.6)
+
+
+async def test_song_words_heard_faintly_end_like_a_television_beside_the_puck(browser):
+    async with answered(browser) as wall:
+        await wall.words(90, FAINT_MUSIC)
+        assert await wall.closed_after() <= 30 + WINDOW + 1.5
+
+
+async def test_a_quiet_voice_still_has_time_and_a_clear_one_is_never_cut(browser):
+    async with answered(browser) as wall:
+        await wall.words(20, FAINT_MUSIC)  # Speaking softly, far from the wall.
+        assert wall.session._active
+        await wall.words(60, SPEECH)
+        assert wall.session._active
