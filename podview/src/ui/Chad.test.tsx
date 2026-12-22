@@ -3,6 +3,7 @@ import {frame, frameSteps, MotionGlobalConfig, prefersReducedMotion} from 'motio
 import {afterEach, expect, it, vi} from 'vitest';
 import {useIdleHomeOnBattery} from '../lib/motion/idle-home';
 import {Shown} from '../lib/motion/shown';
+import {holdStill} from '../lib/motion/still';
 import {Chad} from './Chad';
 
 const initialMotion = prefersReducedMotion.current;
@@ -243,4 +244,23 @@ it('cancels the quiet delay on hide and never throttles an active conversation',
   view.unmount();
   vi.advanceTimersByTime(1000);
   expect(update).toHaveBeenCalledTimes(1);
+});
+
+it('holds its resting pose while a screen moves, and goes on from there', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const ctx = canvas();
+  vi.spyOn(performance, 'now').mockReturnValue(1000);
+  const update = vi.spyOn(frame, 'update');
+  render(<Chad phase="ready" size={322} />);
+  const step = (timestamp: number) => { update.mock.calls[0]?.[0]({timestamp, delta: 16, isProcessing: true}); };
+  step(1040);
+  const drawn = ctx.clearRect.mock.calls.length;
+  const tilt = Number(ctx.rotate.mock.calls.at(-1)?.[0]);
+  const release = holdStill();
+  for (let at = 1056; at < 1500; at += 16) step(at);
+  expect(ctx.clearRect).toHaveBeenCalledTimes(drawn);
+  release();
+  step(1520);
+  expect(ctx.clearRect).toHaveBeenCalledTimes(drawn + 1);
+  expect(Math.abs(Number(ctx.rotate.mock.calls.at(-1)?.[0]) - tilt)).toBeLessThan(.02);
 });
