@@ -43,7 +43,7 @@ const hero = tv({
     root: 'relative flex shrink-0 flex-col overflow-hidden rounded-pv-widget font-pv text-pv-ink shadow-pv-edge',
     head: 'relative flex justify-between',
     eyebrow: 'text-[15px] font-semibold text-pv-ink-3',
-    title: 'm-0 font-extrabold',
+    title: 'm-0 font-extrabold [word-spacing:.1em]',
     sub: 'm-0 font-semibold text-pv-ink-2',
   },
   variants: {

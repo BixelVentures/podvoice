@@ -59,8 +59,8 @@ export interface ModalProps {
 const SURFACE = {dialog: 'w-[480px] p-7', sheet: 'w-[560px] p-8'} as const;
 const GAP = {dialog: 'gap-5', sheet: 'gap-6'} as const;
 const TITLE = {
-  dialog: 'text-2xl leading-[30px] font-extrabold tracking-[-0.01em]',
-  sheet: 'text-[28px] leading-[34px] font-extrabold tracking-[-0.02em]',
+  dialog: 'text-2xl leading-[30px] font-extrabold tracking-[-0.01em] [word-spacing:.08em]',
+  sheet: 'text-[28px] leading-[34px] font-extrabold tracking-[-0.02em] [word-spacing:.08em]',
 } as const;
 const DESCRIPTION = {
   dialog: 'text-[17px] leading-6 text-pv-ink-2',

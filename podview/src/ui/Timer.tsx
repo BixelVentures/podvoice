@@ -46,7 +46,7 @@ export interface TimerFaceProps {
 }
 
 // The dotted material at the right: coral cells radiating from the right edge (asset drawn from the canvas's own
-// loop), masked in from 200 px.
+// loop), masked in where the title and its lines end, so the cells stand beside the words, never behind them.
 function Material({tone}: {tone: TimerTone}) {
   const reduced = useReducedMotion() ?? false;
   const shown = useShown();
@@ -56,7 +56,8 @@ function Material({tone}: {tone: TimerTone}) {
       key={breathes ? 'breathes' : 'still'}
       aria-hidden="true"
       className="pointer-events-none absolute top-0 right-0 h-[458px] w-[520px] bg-[url(/assets/timer/timer-material.svg)]
-        bg-size-[520px_458px] bg-right bg-no-repeat [mask-image:linear-gradient(90deg,transparent_0,#000_200px)]"
+        bg-size-[520px_458px] bg-right bg-no-repeat 
+        [mask-image:linear-gradient(90deg,transparent_400px,#0004_452px,#0009_486px,#000_518px)]"
       initial={{opacity: tone === 'pause' ? 0.3 : tone === 'faerdig' ? 0.9 : 0.55}}
       animate={breathes ? {opacity: [0.4, 0.6, 0.4]} : {opacity: tone === 'pause' ? 0.3 : tone === 'faerdig' ? 0.9
         : 0.55}}
@@ -114,8 +115,8 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       </div>
       <div className="relative z-[1] flex min-w-0 flex-col gap-3">
         <span className="text-[17px] font-semibold wrap-anywhere text-pv-on-dark-3">{kicker}</span>
-        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] whitespace-nowrap
-          text-pv-on-dark">{title}</span>
+        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] [word-spacing:.1em]
+          whitespace-nowrap text-pv-on-dark">{title}</span>
         {sub ? <span className={cx('text-[18px] text-pv-on-dark-2', sub === title && 'invisible')}>{sub}</span>
           : null}
         {actions ? <div className="mt-5 flex flex-wrap gap-2.5" role="group" aria-label="Betjen timer">{actions}</div>
