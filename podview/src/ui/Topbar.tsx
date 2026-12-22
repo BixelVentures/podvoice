@@ -365,8 +365,8 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                     ring.toFixed(1)} />
               </svg>
               {/* »12:34« in the clock's figures; »1 t 29 min« in words, no wider than the pill's place. */}
-              <span className={cx('whitespace-nowrap', timer.count.includes(':') ? 'font-pv-mono text-lg font-medium'
-                + ' tracking-[-0.03em]' : 'text-base font-semibold tabular-nums')}>{timer.count}</span>
+              <ClockTime time={timer.count} className={cx('font-semibold', timer.count.includes(':') ? 'text-lg'
+                : 'text-base')} />
             </TapButton>
           </motion.span>
         ) : null}

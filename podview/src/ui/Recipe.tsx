@@ -10,6 +10,7 @@ import type {MotionValue, PanInfo} from 'motion/react';
 import {Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
+import {ClockTime} from './ClockTime';
 import {Segment, ViewSelector} from './Controls';
 import {pressable, TapButton, TapToggle} from './Button';
 import {Stepper} from './Domain';
@@ -591,7 +592,7 @@ export function CheckRow({amount, text, isSelected, onChange, scaled = false, is
         isSelected ? 'bg-pv-recipe-ink shadow-[inset_0_0_0_1.8px_var(--color-pv-recipe-ink)]'
           : 'shadow-[inset_0_0_0_1.8px_rgb(var(--pv-rgb)/.35)]')} aria-hidden="true" />
       {/* The amount's colour follows the portions on the token tween (a colour, never a move). */}
-      <span className={cx('truncate font-pv-mono text-base font-medium transition-colors',
+      <span className={cx('truncate text-base font-medium transition-colors',
         'duration-(--duration-pv-quick) ease-pv-out',
         scaled && amount ? 'text-pv-recipe-scaled' : isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
         {amount ?? '—'}</span>
@@ -634,7 +635,7 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
   const layout = !reduced;
   const position = reduced ? false : 'position' as const;
   const mark = (
-    <span className={cx('relative flex size-8 items-center justify-center rounded-full font-pv-mono text-[15px]',
+    <span className={cx('relative flex size-8 items-center justify-center rounded-full text-[15px]',
       'font-semibold transition-colors duration-[250ms]',
       done ? 'bg-pv-recipe-ink text-pv-on-dark' : current ? 'bg-pv-ink text-pv-on-dark' : 'bg-pv-step-todo text-pv-ink-3')}>
       {/* The number and the ✓ stand on top of each other (no popLayout, which measures and injects a style). */}
@@ -720,7 +721,7 @@ export function StepTimer({duration, current, running, onStart, onOpen, isDisabl
             strokeLinecap="round" transform="rotate(-90 12 12)"
             strokeDasharray={`${(ring * Math.max(0, Math.min(1, running.left))).toFixed(1)} ${ring.toFixed(1)}`} />
         </svg>
-        <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{running.count}</span>
+        <ClockTime time={running.count} className="text-lg font-semibold" />
       </TapButton>
     );
   }

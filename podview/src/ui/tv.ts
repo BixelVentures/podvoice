@@ -22,7 +22,7 @@ const COLORS = [
 const theme = {
   color: COLORS,
   text: ['pv-meta', 'pv-body', 'pv-label', 'pv-title', 'pv-value', 'pv-hero', 'pv-clock'],
-  font: ['pv', 'pv-mono'],
+  font: ['pv'],
   'font-weight': ['pv-regular', 'pv-medium', 'pv-semibold'],
   spacing: ['pv-s1', 'pv-s2', 'pv-s3', 'pv-s4', 'pv-s5', 'pv-hit', 'pv-hit-min', 'pv-icon-s', 'pv-icon-m', 'pv-icon-l'],
   radius: ['pv-s', 'pv-l', 'pv-hero', 'pv-pill', 'pv-dialog', 'pv-widget'],

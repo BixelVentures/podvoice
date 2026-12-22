@@ -13,6 +13,7 @@ import type {ReactNode, Ref} from 'react';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {RollingDigits} from '../lib/motion/value';
+import {ClockTime} from './ClockTime';
 import {pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {cx} from './tv';
@@ -94,7 +95,7 @@ function LongTime({time}: {time: string}) {
       <span className="flex items-baseline gap-1.5">
         {time.split(' ').map((part, index) => /\d/.test(part)
           ? <span key={index} className={cx('text-[64px]', index > 0 && 'ml-1.5')}>{part}</span>
-          : <span key={index} className="font-pv text-[24px] font-semibold tracking-normal">{part}</span>)}
+          : <span key={index} className="text-[24px] font-semibold tracking-normal">{part}</span>)}
       </span>
     </span>
   );
@@ -117,7 +118,8 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       <div className="relative z-[1] size-[340px]">
         <Ring progress={progress} done={done} />
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5" aria-hidden="true">
-          <span className="font-pv-mono text-[88px] leading-none font-medium tracking-[-0.06em] whitespace-nowrap">
+          <span className="text-[88px] leading-none font-semibold tracking-[-0.05em] whitespace-nowrap
+            tabular-nums">
             {long ? <LongTime time={time} /> : <RollingDigits text={time} still={2} />}
           </span>
           {total && !stepper ? <span className="text-[17px] text-pv-on-dark-3">{total}</span> : null}
@@ -221,8 +223,9 @@ export function TimerDraft({time, unit, long = false, presets, onMinus, onPlus, 
         </TapButton>
         <div className="flex size-[200px] flex-col items-center justify-center rounded-full
           shadow-[inset_0_0_0_3px_var(--color-pv-ink-2)]">
-          <output className={cx('font-pv-mono leading-none font-medium tracking-[-0.04em]',
-            long ? 'text-[44px]' : 'text-[64px]')} aria-live="polite" aria-label="Valgt tid">{time}</output>
+          <output className={cx('leading-none font-semibold tracking-[-0.04em]',
+            long ? 'text-[44px]' : 'text-[64px]')} aria-live="polite" aria-label="Valgt tid">
+            <ClockTime time={time} /></output>
           <span className="mt-2 text-[15px]">{unit}</span>
         </div>
         <TapButton className={ROUND} aria-label="1 minut mere" isDisabled={plusDisabled} onPress={onPlus}>
@@ -275,7 +278,7 @@ export function RecentTimers({choices, isDisabled = false, onChoose, className}:
             onPress={() => {
               onChoose(choice.seconds);
             }}>
-            <span className="font-pv-mono text-[18px] leading-tight font-semibold">{choice.time}</span>
+            <ClockTime time={choice.time} className="text-[18px] leading-tight font-semibold" />
             <span className="text-[15px] leading-tight font-medium text-pv-ink-2">{choice.label}</span>
           </TapButton>
         ))}

@@ -113,9 +113,9 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
     <SvarCard {...head(byKey('weather'))} title="I morgen" time="11.32"
       actions={<SvarAction label="Se vejret" variant="primaer" onPress={noop} />}>
       <SvarMedia className="grid grid-cols-[auto_1fr] items-end gap-8">
-        <span className="font-pv-mono text-[160px] leading-[.8] font-medium tracking-[-0.09em]">6°</span>
+        <span className="text-[160px] leading-[.8] font-semibold tracking-[-0.05em]">6°</span>
         <span className="flex flex-col gap-2 pb-2">
-          <span className="font-pv-mono text-[44px] leading-none font-medium tracking-[-0.05em] text-pv-ink-3">
+          <span className="text-[44px] leading-none font-medium tracking-[-0.05em] text-pv-ink-3">
             nat 2°</span>
           <span className="text-[22px] font-bold">Regn · 2 mm</span>
         </span>
