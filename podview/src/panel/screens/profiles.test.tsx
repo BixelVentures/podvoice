@@ -286,6 +286,20 @@ describe('a start on another profile', () => {
     expect(document.body.textContent).not.toMatch(/afvist|Ikke bekræftet|ukendt/i);
   });
 
+  it('keeps the name a song was started on, when somebody else is chosen while it is on its way', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => new Promise(() => { /* on its way */ }));
+    });
+    openFind();
+    act(() => { startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', ...CHOICE}, 'find'); });
+    await waitFor(() => { expect(player()).toContain('Noras Spotify'); });
+    act(() => { fakeProfiles.put(fake, {chosen: 'p-emil', playing: 'p-home', phase: 'next_start'}); });
+    expect(player()).toContain('Noras Spotify');
+    expect(player()).not.toContain('Emils Spotify');
+  });
+
   it('names the one who plays, not the chosen one, for a row in the queue that is there', async () => {
     mount(own => {
       own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own'});

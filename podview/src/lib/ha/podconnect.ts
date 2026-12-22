@@ -19,7 +19,7 @@ import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
 import {itemSchema} from './find-music';
 import {enginePlaying, playKey, revisionOf} from './media';
-import {profilesOf} from './profile';
+import {chosenAt, profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
 
@@ -382,6 +382,8 @@ export interface PendingStart extends StartItem {
   to: string;
   // Where the tap came from (a Find musik shelf, the activity results, the idle player, the queue).
   source: string;
+  // Whose Spotify it was tapped for. Absent where there is nothing to choose between.
+  profile?: string;
 }
 // A start without confirmation. Only an explicit refusal marks the speaker as failed.
 export interface StartFailure {
@@ -566,10 +568,11 @@ export function startMusic(to: string | null, item: StartItem, source: string, c
   if (pending ? pending.key === START_KEY && pending.to === to && pending.uri === item.uri
     : item.kind === 'music' && playsNow(commands.source.read(to), item.uri) &&
       !playsForAnother(commands.source.read(to))) return;
+  const profile = chosenAt(commands.source.read(to));
   const seq = commands.start(to, item.uri, item.kind, item.resumeId, item.list);
   if (seq === null) return;
   useSpeakers.setState(current => ({
-    pending: {...item, key: START_KEY, seq, to, source},
+    pending: {...item, key: START_KEY, seq, to, source, ...(profile ? {profile} : {})},
     failed: null,
     handover: null,
     failedSpeakers: current.failedSpeakers.filter(id => id !== to),

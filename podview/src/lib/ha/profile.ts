@@ -182,11 +182,20 @@ export function useSoundProfile(entity: HassEntityState | null): Profile | null 
   return UNAVAILABLE.has(entity.state) ? null : now.playing;
 }
 
-/** The chosen profile when it is borrowed: whose lists they are, and whose Spotify a start goes to. What goes on with
- * the music that is there (a queue row, an interrupted song) stays with the one who plays it. */
-export function useStartProfile(start?: {source: string; resumeId?: string} | null): Profile | null {
+/** Whose Spotify a tap on this speaker goes to right now, or undefined where there is nothing to choose between. */
+export function chosenAt(entity: HassEntityState | null, store: CommandStore = appCommands): string | undefined {
+  const wish = store.store.getState().wishes[PROFILE_KEY];
+  const chosen = profilesOf(entity)?.chosen.id;
+  return chosen && inFlight(wish) ? String(wish.value) : chosen;
+}
+
+/** The chosen profile when it is borrowed: whose lists they are. For a start on its way: the one it was tapped for,
+ * whoever is chosen since. What goes on with the music that is there (a queue row, an interrupted song) stays with
+ * the one who plays it. */
+export function useStartProfile(start?: {source: string; resumeId?: string; profile?: string} | null): Profile | null {
   const now = useProfile();
-  const whose = start && (start.resumeId || start.source === 'queue') ? now?.playing : now?.chosen;
+  const whose = !start ? now?.chosen : start.resumeId || start.source === 'queue' ? now?.playing
+    : now?.profiles.find(row => row.id === start.profile);
   return whose && !whose.home ? whose : null;
 }
 
