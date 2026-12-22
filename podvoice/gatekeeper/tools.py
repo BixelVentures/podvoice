@@ -280,6 +280,18 @@ _ACCESS_OPEN_COVER_CLASSES = {"door", "garage", "gate", "window"}
 _TEMPERATURE_KEYS = ("temperature", "target_temperature", "target_temp", "temp")
 
 
+def _harmless_scene(entity: _CanonicalEntity) -> bool:
+    """Only lights and players: HA lists its own scene's entities; a Hue room scene is light only."""
+    members = entity.attributes.get("entity_id")
+    if members is None:
+        return entity.attributes.get("group_type") in {"room", "zone"}
+    return (
+        isinstance(members, (list, tuple))
+        and bool(members)
+        and all(str(row).split(".", 1)[0] in {"light", "media_player"} for row in members)
+    )
+
+
 def _mcp_result_to_contract(result: dict, *, tool_name: str | None = None) -> dict:
     """Fold an MCP tools/call result into the one flat contract the prompt teaches:
     ``{ok, summary?, data?}`` on success, ``{ok: False, error_kind, error}`` on
@@ -2575,6 +2587,8 @@ class ToolRouter:
             # HA core maps TurnOn -> open and TurnOff -> close.  Opening an unknown
             # valve is not generally reversible/safe; closing is conservative.
             return None if turning_on else Risk.LOW_RISK
+        if domain == "scene":
+            return Risk.LOW_RISK if turning_on and _harmless_scene(entity) else None
         # Alarm panels are not part of HA core's HassTurnOn/Off handler.  Without an
         # exact declared arm/disarm tool contract, neither direction is granted here.
         return None
