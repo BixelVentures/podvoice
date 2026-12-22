@@ -31,8 +31,20 @@ import {Shown, useShown} from '../lib/motion/shown';
 import {EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {onPanelInterrupt} from './interrupt';
-import {useNav} from './nav';
-import type {ScreenId} from './nav';
+import {currentScreen, useNav} from './nav';
+import type {NavState, ScreenId} from './nav';
+
+// The route the shell around the stack shows (its title and keys, the player column). It follows nav at once, except
+// for a push whose screen is still being built: that waits with the screens until they move, so the title, the player
+// and the screen are one motion (the player's place used to stand empty for up to 180 ms before anything moved).
+export const useOnStage = create<NavState>(() => useNav.getState());
+let holds: ((state: NavState) => boolean) | null = null;
+const stage = () => {
+  if (useOnStage.getState() !== useNav.getState()) useOnStage.setState(useNav.getState(), true);
+};
+useNav.subscribe(state => {
+  if (!holds?.(state)) stage();
+});
 
 // The stack's width in stage px: the whole content width (Shell.tsx). A screen with the player keeps to the 736
 // column; one without it (Opskrifter) has all 1132.
@@ -405,6 +417,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     let cancelled = false;
     const go = () => {
       if (cancelled) return;
+      if (role === 'center') stage();
       // A change made out of sight (under Ro, nav.jump) is simply there: only Ro's dissolve moves.
       if (useNav.getState().instant) p.jump(target);
       if (p.get() === target) {
@@ -443,6 +456,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       stop();
       p.jump(target);
       settle();
+      if (role === 'center') stage();
     };
     // The screen on top may register later in this same commit (its layer comes after this one).
     if (pushing && role === 'under') void Promise.resolve().then(start);
@@ -544,6 +558,21 @@ export function ScreenStack({mounted, render, wide}: {
   const under = screens.length > 1 ? (screens.at(-2) ?? null) : null;
   // The screen on the stack's first render is simply there.
   const [initial] = useState(center);
+  // The shell waits for a push exactly when its screen does (ScreenLayer's `start`).
+  useLayoutEffect(() => {
+    const waits = (state: NavState) => {
+      const top = currentScreen(state);
+      if (reduced || MotionGlobalConfig.skipAnimations || state.instant || state.direction !== 1 || top === 'find' ||
+        currentScreen(useOnStage.getState()) === top) return false;
+      const layer = layers.get(top);
+      return !layer || (!layer.ready?.is && layer.p.get() === 0);
+    };
+    holds = waits;
+    return () => {
+      if (holds === waits) holds = null;
+      stage();
+    };
+  }, [layers, reduced]);
   useEffect(() => {
     // WebKit may discard a first-paint callback or suspend a spring when switching apps. The old
     // layer is already inert, so land the committed route without waiting for another animation.
