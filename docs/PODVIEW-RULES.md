@@ -57,6 +57,7 @@ andet spor.
 | Nattetid | 21–07 | 21–07 (Ro og dæmpning bruger samme tider) | Som før |
 | Natskærm | sort, uret og vejret i dæmpet rødt, kun en kørende timer | sort, uret og vejret i dæmpet rødt, kun en kørende timer | Som før |
 | Natskærm kun med Automatisk dæmpning | (ingen indstilling) | ja; slået fra beholder Ro dagens udseende | Ny |
+| Aftenens farver | – | hele PodView er varm og mørk i natskærmens tider (21–07) og lys resten af dagen; skiftet toner over på et sekund, også mens nogen ser på. Slået fra sammen med Natskærm. Timerens sorte felt, alarmen og Svars tegninger beholder dagens farver (`data-daylight`). Farverne lægges ikke oven i dæmpningen: Green dæmper kun iPad'en, mens Ro vises | Ny (22. dec.) |
 | Tryk om natten | viser Foto-Ro i 30 s; første tryk åbner intet | viser Foto-Ro i 30 s uden berøring (`NIGHT_WAKE_MS`); første tryk åbner intet; i Foto-Ro gælder dagens regler (tryk = hint, stryg op = Hjem) | Rettet: var 3 min |
 | Stryg op om natten | – | åbner Hjem, som om dagen (et stryg er et ønske, et tryk kan være et uheld) | Ny |
 

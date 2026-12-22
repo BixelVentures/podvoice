@@ -171,7 +171,7 @@ function DayJobs({board, day, jobs, onOpen}: {
             className={cx(pressable, 'grid h-16 w-11 shrink-0 place-items-center rounded-pv-s')}
             isSelected={job.done} onChange={done => { board.update(job, {done}); }}>
             <span className={cx('grid size-7 place-items-center rounded-full',
-              job.done ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2px_rgba(23,23,26,.32)]')}>
+              job.done ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2px_rgb(var(--pv-rgb)/.32)]')}>
               {job.done ? <Glyph name="check" size={18} /> : null}
             </span>
           </TapToggle>

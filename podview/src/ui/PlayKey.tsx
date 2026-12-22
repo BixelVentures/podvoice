@@ -24,10 +24,12 @@ export interface PlayKeyProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-export function PlayKey({name, size, tone = 'dark', busy = false, isDisabled = false, className, ...props}: PlayKeyProps) {
+export function PlayKey({name, size, tone = 'dark', busy = false, isDisabled = false, className, ...props}:
+  PlayKeyProps) {
   const {box, glyph} = SIZE[size];
   return (
-    <TapButton {...props} isDisabled={isDisabled} aria-label={`Afspil ${name}`} {...(busy ? {'aria-description': 'Starter'} : {})}
+    <TapButton {...props} isDisabled={isDisabled} aria-label={`Afspil ${name}`}
+      {...(busy ? {'aria-description': 'Starter'} : {})}
       data-play-key="" data-busy={busy ? 'true' : undefined}
       className={cx(pressable, 'grid shrink-0 place-items-center rounded-full data-[pressed]:brightness-[.92]', box,
         tone === 'light' ? 'bg-pv-surface text-pv-ink shadow-pv-lift' : 'bg-pv-ink text-pv-on-dark',

@@ -656,6 +656,84 @@ async def test_move_never_moves_another_accounts_music_and_failures_are_unknown(
     }
 
 
+def podconnect_error(key, outcome=None, domain="podconnect"):
+    """An error as PodConnect raises it (custom_components/podconnect/reasons.py); its text is never shown."""
+    error = HomeAssistantError("Køkken: timed out")
+    error.translation_domain, error.translation_key = domain, key
+    error.translation_placeholders = {"room": "Køkken", **({"outcome": outcome} if outcome else {})}
+    return error
+
+
+UNKNOWN = {"ok": False, "outcome": "unknown"}
+# What PodConnect raised, and what the wall is told: a refusal only when PodConnect says that nothing happened.
+TOLD = [
+    (podconnect_error("spotify_paused", "nothing_happened"), "spotify_paused"),
+    (podconnect_error("speaker_unreachable", "nothing_happened"), "speaker_unreachable"),
+    (podconnect_error("spotify_login_needed", "nothing_happened"), "spotify_login_needed"),
+    (podconnect_error("profile_plays_elsewhere", "nothing_happened"), "profile_plays_elsewhere"),
+    (podconnect_error("room_action_not_allowed"), "room_action_not_allowed"),
+    (podconnect_error("speaker_unreachable", "unknown"), None),
+    (podconnect_error("no_answer", "unknown"), None),
+    (podconnect_error("no_answer", "nothing_happened"), None),
+    (podconnect_error("spotify_paused"), None),
+    (podconnect_error("Et rum i huset", "nothing_happened"), None),
+    (podconnect_error("spotify_paused", "nothing_happened", domain="other"), None),
+]
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_move_carries_podconnects_own_code_and_an_unknown_outcome_stays_unknown(
+    setup, error, reason
+):
+    hass = setup(handlers={"move_playback": error})
+    result = await module.music_move(hass, "media_player.kokken", "media_player.stue")
+    assert result == ({"ok": False, "outcome": "rejected", "reason": reason} if reason else UNKNOWN)
+    assert [service for service, _ in hass.calls].count("move_playback") == 1
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_sent_queue_row_carries_podconnects_own_code_and_is_never_sent_again(
+    setup, error, reason
+):
+    hass = setup(handlers={"control_room_queue": error})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == ({"ok": False, "outcome": "rejected", "reason": reason} if reason else UNKNOWN)
+    assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_queue_row_that_could_not_be_prepared_says_why_and_sent_nothing(
+    setup, quick, error, reason
+):
+    hass = setup(handlers={"prepare_room_queue": error})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": reason or "unavailable"}
+    services = [service for service, _ in hass.calls]
+    # Preparing has no effect, so it is tried again as before; a no that waiting cannot change is an answer at once.
+    at_once = ("room_action_not_allowed", "spotify_login_needed", "profile_plays_elsewhere")
+    assert (services.count("prepare_room_queue") > 1) == (reason not in at_once)
+    assert "control_room_queue" not in services
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [
+        (
+            podconnect_error("speaker_unreachable", "nothing_happened"),
+            {"ok": False, "outcome": "rejected", "reason": "speaker_unreachable"},
+        ),
+        (podconnect_error("no_answer", "unknown"), UNKNOWN),
+    ],
+)
+async def test_a_resume_that_fails_carries_podconnects_own_code(setup, quick, error, told):
+    hass = setup(
+        handlers={"get_room_queue_controls": queue_value(actions=()), "media_play": error},
+        states=_paused_rows(),
+    )
+    assert await module.music_queue_play(hass, "media_player.kokken", OPTION, URI) == told
+    assert [service for service, _ in hass.calls].count("media_play") == 1
+
+
 class Response:
     def __init__(self, status, body):
         self.status = status

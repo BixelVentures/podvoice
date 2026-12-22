@@ -66,6 +66,8 @@ export function WeatherArt({tone, faded = false}: {tone: WeatherArtTone; faded?:
       data-weather-art={tone}
       className={cx(
         'pointer-events-none absolute top-0 right-0 z-0 bg-size-[100%_100%] bg-no-repeat',
+        // The art ends above the advice, so no dots stand behind its words.
+        'mask-[linear-gradient(to_bottom,black_250px,transparent_296px)]',
         art ? 'h-[300px] w-[380px]' : 'h-[360px] w-[470px]',
         art?.image ?? 'bg-[url(/assets/weather/raster/weather-cloud.webp)]',
         faded ? 'opacity-9' : 'opacity-45',

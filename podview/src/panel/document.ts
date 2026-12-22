@@ -62,9 +62,10 @@ export function paintPanelHost(doc: Document = globalThis.document) {
   }
   if (!win || parent?.localName !== 'ha-panel-custom') return;
   const host = parent;
-  const colour = win.getComputedStyle(doc.documentElement).backgroundColor;
-  if (!colour || colour === 'transparent' || colour === 'rgba(0, 0, 0, 0)') return;
+  // Read each time: the page's colour follows the evening (evening.tsx).
   const paint = () => {
+    const colour = win.getComputedStyle(doc.documentElement).backgroundColor;
+    if (!colour || colour === 'transparent' || colour === 'rgba(0, 0, 0, 0)') return;
     host.style.setProperty('--primary-background-color', colour);
   };
   paint();

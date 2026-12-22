@@ -134,9 +134,7 @@ export function decodePhoto(src: string, key = src): Promise<void> {
 }
 
 function dayOpening() {
-  const {autoDim, nightFrom, nightUntil} = useScreenSettings.getState();
-  if (document.visibilityState === 'hidden') return null;
-  if (autoDim && restClock(new Date(), nightFrom, nightUntil).night) return null;
+  if (document.visibilityState === 'hidden' || darkHours()) return null;
   const photo = openingPhoto();
   return photo && signatureHolds(photo.src, Date.now()) ? photo : null;
 }
@@ -310,8 +308,14 @@ export function restClock(now: Date, from = NIGHT_FROM, until = NIGHT_UNTIL) {
   return {time, date, night};
 }
 
+/** The clock is in Natskærm's hours (and Natskærm is on): Ro is its night screen, PodView wears the evening. */
+export function darkHours(now = new Date(), settings = useScreenSettings.getState()) {
+  const {autoDim, nightFrom, nightUntil} = settings;
+  return autoDim && restClock(now, nightFrom, nightUntil).night;
+}
+
 // The minute: a setInterval aligned to the minute (started just after it changes), for as long as Ro is mounted.
-function useMinute(): Date {
+export function useMinute(): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     let interval = 0;

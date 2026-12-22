@@ -53,6 +53,7 @@ const inRoom = (error: HaError) => (place(error, 'room') ? ` i ${place(error, 'r
 const PODCONNECT = {
   spotify_paused: 'Spotify holder en pause · prøv igen om lidt',
   spotify_unreachable: 'Spotify svarer ikke lige nu',
+  spotify_login_needed: 'Spotify skal logges ind igen i Home Assistant',
   spotify_refused: 'Spotify sagde nej',
   speaker_not_on_spotify: 'Spotify kan ikke se højttaleren lige nu',
   speaker_unreachable: 'Højttaleren svarer ikke',
@@ -81,7 +82,7 @@ export const RULES: readonly Rule[] = [
       : `Spotify holder pause til kl. ${until.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'})}`;
   }},
   ...Object.entries(PODCONNECT).map(([key, text]): Rule => ({domain: 'podconnect', key, text,
-    ...(key === 'superseded' ? {fault: 'conflict'}
+    ...(key === 'superseded' ? {fault: 'conflict'} : key === 'spotify_login_needed' ? {fault: 'login'}
       : /_unreachable$|^speaker_not/.test(key) ? {fault: 'unavailable'} : {})})),
 
   // ---- No answer: the outcome is not known --------------------------------------------------------------------
@@ -186,6 +187,14 @@ export function readHaError(error: unknown): HaFailure {
 // The integration bridges' closed refusal codes (podvoice's music bridge: queue rows, moves), in the same words.
 export const REASON_CODES: Record<string, string> = {
   ...PODCONNECT,
+  // The family's speaker rules, from a bridge that does not name the room.
+  room_action_not_allowed: 'Familiens højttalerregler tillader det ikke',
+  other_account_playing: 'En anden Spotify-konto spiller der',
+  room_unknown: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i',
+  // The family's Spotify profiles, from a bridge that does not name the person.
+  profile_plays_elsewhere: 'Kontoen er i brug på en anden enhed',
+  profile_unconfirmed: 'Kan ikke se, om profilen er ledig',
+  profile_login_failed: 'Kunne ikke skifte Spotify-profil',
   not_podconnect: 'Højttaleren styres ikke af PodConnect',
   other_account: 'En anden Spotify-konto spiller der',
   same_room: 'Musikken spiller allerede der',
