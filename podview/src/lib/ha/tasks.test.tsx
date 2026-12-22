@@ -93,6 +93,28 @@ describe('household tasks', () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it('says nothing when another screen has already made the same change', async () => {
+    const {fake, result, writes} = await setup();
+    const elsewhere = (jobs: object[], revision: number) => {
+      fake.subscribers.set(subscribe, msg => ({week: msg.week, revision, jobs}));
+      fake.commands.set(change, () => {
+        fake.pushAll(subscribe);
+        throw Object.assign(new Error('Changed'), {code: 'conflict'});
+      });
+    };
+    elsewhere([{...task, done: true}], 4);
+    act(() => { result.current.update(first(result.current), {done: true}); });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(first(result.current).done).toBe(true);
+    expect(result.current.error).toBe('');
+    elsewhere([], 5);
+    act(() => { result.current.remove(first(result.current)); });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(result.current.week[0]).toHaveLength(0);
+    expect(result.current.error).toBe('');
+    expect(writes()).toHaveLength(2);
+  });
+
   it('keeps every tick on a chore nobody else touched when another screen changes the board in between', async () => {
     const chores = ['a', 'b', 'c', 'd'].map((letter, n) => ({...task, id: letter.repeat(32), what: `Pligt ${String(n)}`}));
     let board = {revision: 3, jobs: chores};
