@@ -1,6 +1,6 @@
 import {render, screen} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import {TimerFace, Topbar} from '../../ui';
+import {StepTimer, TimerFace, Topbar} from '../../ui';
 import type {Timer} from './model';
 import {cardContent, recentChoices} from './presentation';
 import {timerDurationLabel, timerLeft} from './timer-model';
@@ -28,6 +28,11 @@ describe('a timer\'s remaining time reads the same everywhere (owner, 22 Dec)', 
     const {container} = render(<TimerFace tone="koerer" long time={content.time} progress={99} kicker="Steg"
       title="Tæller ned" />);
     expect(container.textContent).toContain('1t29min');
+  });
+
+  it('a recipe step\'s chip says it as the top bar does, not »120:00«', () => {
+    render(<StepTimer duration="2 t" current running={{count: timerLeft(7200), left: 1}} onStart={() => undefined} />);
+    expect(screen.getByRole('button', {name: 'Timer kører · 2 t'}).textContent).toBe('2 t');
   });
 
   it('the top bar\'s pill and its label say the same', () => {
