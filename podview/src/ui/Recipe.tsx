@@ -488,6 +488,8 @@ export interface RecipeHeroProps {
     total: number;
     step: number;
   } | null;
+  /** While cooking (wide): the low field with the step, the progress and the facts. */
+  cooking?: {done: readonly number[]; total: number; step: number} | null;
   title: string;
   /** Over the title (»5 trin«, »Trin 2 af 5«). */
   label: string;
@@ -505,11 +507,25 @@ export interface RecipeHeroProps {
   id?: string;
 }
 
+/** One mark per step: done ink, the current one the recipe's orange, the rest pale. */
+function StepBar({done, total, step, className, mark}: {done: readonly number[]; total: number; step: number;
+  className: string; mark: string}) {
+  return (
+    <span className={cx('flex', className)} aria-hidden="true">
+      {Array.from({length: total}, (_, index) => (
+        <i key={index} className={cx('min-w-0 flex-1 rounded-full transition-colors',
+          'duration-(--duration-pv-quick) ease-pv-out', mark, done.includes(index)
+            ? 'bg-pv-ink' : index + 1 === step ? 'bg-pv-recipe-now' : 'bg-pv-recipe-ahead')} />
+      ))}
+    </span>
+  );
+}
+
 /** A-Opskrift's hero, 221 high on the recipe tint: the photo 160 with its source, the label, the title 40/800 and the
  *  description; at the right one ordered column, 320 wide, standing on the photo's foot: the facts, the portions,
  *  and the primary action at its full width. */
-export function RecipeHero({title, label, publisher, description, facts, image, children, action, id, compact}:
-  RecipeHeroProps) {
+export function RecipeHero({title, label, publisher, description, facts, image, children, action, id, compact,
+  cooking}: RecipeHeroProps) {
   if (compact) {
     const {pane, select, done, total, step} = compact;
     return (
@@ -519,12 +535,7 @@ export function RecipeHero({title, label, publisher, description, facts, image, 
           <span className="shrink-0 text-xl font-extrabold tracking-tight" role="status">{label}</span>
           {/* Beyond twenty 3px marks and their 4px gaps, use just the explicit step count. */}
           {!action && total <= 20 && (
-            <span className="flex w-[140px] shrink-0 gap-1" aria-hidden="true">
-              {Array.from({length: total}, (_, index) => (
-                <i key={index} className={cx('h-1.5 min-w-0 flex-1 rounded-full', done.includes(index)
-                  ? 'bg-pv-ink' : index + 1 === step ? 'bg-pv-recipe-now' : 'bg-pv-recipe-ahead')} />
-              ))}
-            </span>
+            <StepBar done={done} total={total} step={step} className="w-[140px] shrink-0 gap-1" mark="h-1.5" />
           )}
           <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-pv-recipe-meta">{facts}</span>
           {action}
@@ -534,6 +545,24 @@ export function RecipeHero({title, label, publisher, description, facts, image, 
           </div>
         </div>
         {children}
+      </section>
+    );
+  }
+  if (cooking) {
+    // The title stands in the topbar and on the sticky line: what the cook needs here is where the recipe is.
+    const {done, total, step} = cooking;
+    return (
+      <section id={id} aria-labelledby={id ? `${id}-title` : undefined}
+        className="flex h-[78px] shrink-0 items-center gap-5 rounded-pv-widget bg-pv-recipe px-6 font-pv text-pv-ink
+          shadow-pv-edge">
+        <h2 id={id ? `${id}-title` : undefined} className="sr-only">{title}</h2>
+        <span className="shrink-0 text-[22px] font-extrabold tracking-[-0.02em]" role="status">{label}</span>
+        <StepBar done={done} total={total} step={step} mark="h-2"
+          className={cx('min-w-0 flex-1', total > 20 ? 'gap-0.5' : 'gap-1.5')} />
+        {facts ? (
+          <span className="shrink-0 text-[17px] leading-[22px] font-semibold text-pv-recipe-meta">{facts}</span>
+        ) : null}
+        {action}
       </section>
     );
   }
@@ -619,17 +648,20 @@ export interface StepRowProps {
   onToggle: () => void;
   /** Without a cooking session the step only reads. */
   isInteractive?: boolean;
-  /** The step's timer key or running chip, at the right. */
+  /** The step's timer key or running chip: at the right, on the current step beside its large key. */
   timer?: ReactNode;
+  /** The current step's one large key (»Næste trin«, on the last one left »Færdig«): it marks the step done. */
+  next?: {label: string; last: boolean; onPress: () => void} | null;
 }
 
 /** A step on A-Opskrift: the mark (its number, ✓ when done) and the words are both the press that marks it done; a
- *  second press brings it back. The current step stands on the tint with a ring, larger; a done one greys and is
- *  struck through.
+ *  second press brings it back. The current step stands on the tint with a ring, its words at 24 to be read from the
+ *  stove, over one large key to the next step; a done one greys and is struck through.
  *  A change moves only by transform and opacity: the words take their new size at once and a layout animation
  *  carries them there from where and how large they were (the canvas's 250 ms, `quick`), the row and its mark and
  *  timer travel by position, and the tint and ring fade. Nothing animates font-size, padding or a shadow. */
-export function StepRow({number, heading, text, state, onToggle, isInteractive = true, timer, compact}: StepRowProps) {
+export function StepRow({number, heading, text, state, onToggle, isInteractive = true, timer, compact, next}:
+  StepRowProps) {
   const done = state === 'done';
   const current = state === 'current';
   const reduced = useReducedMotion() ?? false;
@@ -654,18 +686,19 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
   const words = (
     <>
       {heading ? (
-        // The current step is A-Opskrift's 22/19 (never in one jump: the layout animation scales it there).
+        // The current step is 28/24, 22/19 beside Chad (never in one jump: the layout animation scales it there).
         <motion.span layout={layout} transition={move} style={{originX: 0, originY: 0}}
           className={cx('font-extrabold decoration-2 transition-colors duration-[250ms] ease-pv-out',
             'motion-reduce:transition-none',
-            current ? 'text-[22px] leading-7' : 'text-[17px] leading-[22px]', done ? 'text-pv-ink-3 line-through' : '')}>
+            !current ? 'text-[19px] leading-6' : compact ? 'text-[22px] leading-7'
+              : 'text-[28px] leading-[34px] tracking-[-0.015em]', done ? 'text-pv-ink-3 line-through' : '')}>
           {heading}</motion.span>
       ) : null}
       {compact && done && heading ? null : (
         <motion.span layout={layout} transition={move} style={{originX: 0, originY: 0}}
-          className={cx('leading-[1.4] transition-colors duration-[250ms] ease-pv-out',
-            'motion-reduce:transition-none', current ? 'text-[19px] text-pv-step-now' : 'text-[15px] text-pv-ink-3',
-            done && 'line-through')}>{text}</motion.span>
+          className={cx('transition-colors duration-[250ms] ease-pv-out', 'motion-reduce:transition-none',
+            !current ? 'text-[17px] leading-6' : compact ? 'text-[19px] leading-[1.4]' : 'text-[24px] leading-[34px]',
+            current ? 'text-pv-step-now' : done ? 'text-pv-ink-3 line-through' : 'text-pv-ink-2')}>{text}</motion.span>
       )}
     </>
   );
@@ -673,7 +706,7 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
   return (
     <motion.div data-step={number} data-state={state} layout={position} transition={move}
       className={cx('relative grid grid-cols-[36px_minmax(0,1fr)_auto] items-start gap-3.5 rounded-[18px] font-pv',
-        current ? 'p-4' : 'px-4 py-1.5')}>
+        !current ? 'px-4 py-1.5' : compact ? 'p-4' : 'p-5')}>
       {/* The current step's tint and ring: a layer under the row that fades (its size is the row's at once). */}
       <motion.span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[18px] bg-pv-recipe
         shadow-[inset_0_0_0_2px_var(--color-pv-recipe-ring)]" initial={false} animate={{opacity: current ? 1 : 0}}
@@ -686,11 +719,28 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
       </motion.div>
       {isInteractive ? (
         <TapButton aria-pressed={done} onPress={onToggle}
-          className={cx(pressable, 'relative flex min-h-11 flex-col gap-[3px] text-left')}>
+          className={cx(pressable, 'relative flex min-h-11 flex-col gap-[3px] text-left', next && 'col-span-2')}>
           {words}</TapButton>
       ) : <div className="relative flex min-h-11 flex-col gap-[3px]">{words}</div>}
-      {timer ? <motion.div layout={position} transition={move} className="relative self-center">{timer}</motion.div>
-        : null}
+      {next || timer ? (
+        // One place for the keys, so a running timer stays the same press as its step becomes the current one.
+        <motion.div layout={position} transition={move}
+          className={next ? 'relative col-span-2 col-start-2 mt-2.5 flex gap-3' : 'relative self-center'}>
+          {next ? (
+            <motion.div key="next" className="flex min-w-0 flex-1" initial={{opacity: 0}} animate={{opacity: 1}}
+              transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+              <TapButton onPress={next.onPress} className={cx(pressable, 'flex h-[68px] min-w-0 flex-1 items-center',
+                'justify-center gap-3 rounded-pv-pill bg-pv-ink px-6 font-pv text-[22px] font-bold text-pv-on-dark',
+                'data-[pressed]:brightness-[.92]')}>
+                {next.last ? <Glyph name="check" size={24} stroke={2.2} /> : null}
+                {next.label}
+                {next.last ? null : <Glyph name="forward" size={24} stroke={2.2} />}
+              </TapButton>
+            </motion.div>
+          ) : null}
+          <Fragment key="timer">{timer}</Fragment>
+        </motion.div>
+      ) : null}
     </motion.div>
   );
 }
@@ -698,8 +748,10 @@ export function StepRow({number, heading, text, state, onToggle, isInteractive =
 export interface StepTimerProps {
   /** »30 min«, »2 t«. */
   duration: string;
-  /** On the current step the key is the dark 56 »Start timer · 30 min«; elsewhere a grey 48 with the time alone. */
+  /** On the current step the key says »Start timer · 30 min«; elsewhere it is a grey 48 with the time alone. */
   current: boolean;
+  /** Beside the current step's large key: as high as it, and light, so there is one dark key. */
+  large?: boolean;
   /** The step's timer is running: the dark chip with its ring and count (the topbar's chip). */
   running?: {count: string; left: number} | null;
   onStart: () => void;
@@ -710,31 +762,32 @@ export interface StepTimerProps {
 
 /** A step's timer (Opskrift-TimerKoerer): one tap starts a timer named after the step; while it runs, the step shows
  *  the same chip as the topbar. */
-export function StepTimer({duration, current, running, onStart, onOpen, isDisabled = false}: StepTimerProps) {
+export function StepTimer({duration, current, large = false, running, onStart, onOpen, isDisabled = false}:
+  StepTimerProps) {
   const ring = 2 * Math.PI * 9;
   if (running) {
     return (
       <TapButton {...(onOpen ? {onPress: onOpen} : {})} aria-label={`Timer kører · ${running.count}`}
         data-opens="timers"
-        className={cx(pressable, 'flex h-11 shrink-0 items-center gap-2.5 rounded-pv-pill bg-pv-ink pr-3.5 pl-2.5',
-          'text-pv-on-dark data-[pressed]:brightness-[.92]')}>
+        className={cx(pressable, 'flex shrink-0 items-center gap-2.5 rounded-pv-pill bg-pv-ink',
+          'text-pv-on-dark data-[pressed]:brightness-[.92]', large ? 'h-[68px] pr-6 pl-5' : 'h-11 pr-3.5 pl-2.5')}>
         <svg width={24} height={24} viewBox="0 0 24 24" aria-hidden="true">
           <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-track" strokeWidth={3} />
           <circle cx={12} cy={12} r={9} fill="none" className="stroke-pv-timer-accent" strokeWidth={3}
             strokeLinecap="round" transform="rotate(-90 12 12)"
             strokeDasharray={`${(ring * Math.max(0, Math.min(1, running.left))).toFixed(1)} ${ring.toFixed(1)}`} />
         </svg>
-        <TimerCount count={running.count} />
+        <TimerCount count={running.count} large={large} />
       </TapButton>
     );
   }
   return (
     <TapButton onPress={onStart} isDisabled={isDisabled}
       aria-label={`Start timer på ${duration}`}
-      className={cx(pressable, 'flex shrink-0 items-center gap-2 rounded-pv-pill px-4 font-pv text-[15px] font-semibold',
-        'whitespace-nowrap data-[pressed]:brightness-[.92]',
-        current ? 'h-14 bg-pv-ink text-pv-on-dark' : 'h-12 bg-pv-step-todo text-pv-ink')}>
-      <Glyph name="timer" size={18} stroke={2} />
+      className={cx(pressable, 'flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
+        'whitespace-nowrap data-[pressed]:brightness-[.92]', large ? 'h-[68px] bg-pv-surface px-6 text-lg text-pv-ink'
+          : cx('px-4 text-[15px]', current ? 'h-14 bg-pv-ink text-pv-on-dark' : 'h-12 bg-pv-step-todo text-pv-ink'))}>
+      <Glyph name="timer" size={large ? 20 : 18} stroke={2} />
       {current ? `Start timer · ${duration}` : duration}
     </TapButton>
   );

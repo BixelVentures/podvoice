@@ -35,7 +35,7 @@ DECLARATION = {
     "description": (
         "Familiens pligter. op read læser en dag; done krydser af, undo fjerner krydset (task = id "
         "eller titel); add tilføjer what til person, med repeat hver uge eller hver dag. day er "
-        "dato, ugedag, »i dag« eller »i morgen« (udeladt = i dag). Kan ikke slette."
+        "dato, ugedag, »i dag« eller »i morgen« (udeladt = i dag); done forud kræver dato. Kan ikke slette."
     ),
     "parameters": {
         "type": "object",
@@ -257,6 +257,14 @@ async def run(
     when = day(args.get("day", ""), today, this_week=args["op"] in ("done", "undo"))
     if when is None:
         return refused("bad_args", "Dagen skal være en dato, en ugedag, »i dag« eller »i morgen«.")
+    if args["op"] == "done" and when > today and args["day"].strip() != when.isoformat():
+        # »Søndag« said on a Monday is as likely the Sunday that was: only a date ticks a chore off ahead.
+        weekday = WEEKDAYS[when.weekday()]
+        text = (
+            f"Det er {weekday} den {when.isoformat()}, som ikke er kommet endnu. Spørg, hvilken dag der "
+            "menes, og kald så igen med datoen. Intet blev ændret."
+        )
+        return refused("coming_day", text, date=when.isoformat(), weekday=weekday)
     week = (when - timedelta(days=when.weekday())).isoformat()
     sent = False
     try:
