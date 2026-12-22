@@ -193,7 +193,8 @@ describe('Hjem · Musik L', () => {
 
   it('does not flash playlists on the way to what was heard last at cold start', () => {
     const {client, fake} = mount();
-    const initial = widget().getAttribute('aria-label');
+    const tile = widget();
+    const initial = tile.getAttribute('aria-label');
     act(() => {
       client.setQueryData(findKey('playlists'), {items: FAKE_OWN_PLAYLISTS});
     });
@@ -203,7 +204,9 @@ describe('Hjem · Musik L', () => {
       client.setQueryData(findKey('recent'), {items: fakeRecentContexts()});
     });
     // The podcast cannot be opened as a page: an own playlist takes its place.
-    expect(widget().getAttribute('aria-label')).toMatch(/^Musik, Hør igen .*Fra jeres musik$/);
+    // The same press all the way: a finger already on it still opens Find musik.
+    expect(widget()).toBe(tile);
+    expect(tile.getAttribute('aria-label')).toMatch(/^Musik, Hør igen .*Fra jeres musik$/);
     expect(shortcuts()).toEqual(['Kind of Blue', 'Søndagsmorgen', 'Fredagsbar']);
     expect(reads(fake)).toEqual([]);
   });
@@ -230,11 +233,12 @@ describe('Hjem · Musik L', () => {
     const {rerender} = renderHook((enabled: boolean) => usePlaylists(enabled), {
       initialProps: true, wrapper: ({children}) => <Providers client={client}>{children}</Providers>,
     });
-    await screen.findByRole('button', {name: /^Musik, Hør igen/});
+    const tile = await screen.findByRole('button', {name: /^Musik, Hør igen/});
     rerender(false);
     fake.mode = 'drop';
     rerender(true);
     expect(client.isFetching()).toBe(1);
+    expect(widget()).toBe(tile);
     expect(shortcuts()).toEqual(['Kind of Blue', 'Søndagsmorgen']);
   });
 
@@ -251,13 +255,14 @@ describe('Hjem · Musik L', () => {
       act(() => {
         client.setQueryData(findKey('recent'), {items: fakeRecentContexts()});
       });
+      const tile = widget();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
-      expect(screen.getByRole('button', {name: /^Musik, Find musik/})).toBeTruthy();
+      expect(screen.getByRole('button', {name: /^Musik, Find musik/})).toBe(tile);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
       expect(client.isFetching()).toBe(0);
-      expect(screen.getByRole('button', {name: /^Musik, Hør igen/})).toBeTruthy();
+      expect(screen.getByRole('button', {name: /^Musik, Hør igen/})).toBe(tile);
       await act(() => vi.advanceTimersByTimeAsync(3_000));
-      expect(screen.getByRole('button', {name: /^Musik, Hør igen/})).toBeTruthy();
+      expect(screen.getByRole('button', {name: /^Musik, Hør igen/})).toBe(tile);
       expect(useFindWaiting.getState().reads).toEqual({});
       expect(reads(fake).map(call => call.service)).toEqual(['music_playlists']);
     } finally {

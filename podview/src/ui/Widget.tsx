@@ -297,7 +297,6 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const unit = kind === 'robot' ? ['robot', 'robotter'] : kind === 'lys' ? ['rum', 'rum'] : ['enhed', 'enheder'];
   const moreLabel = more ? `, ${String(more)} ${more === 1 ? (unit[0] ?? '') : (unit[1] ?? '')} mere` : '';
   const rows = kind === 'musik' && size === 'L' ? props.musicRows : undefined;
-  const shortcuts = rows?.length ? rows : null;
   const name = [`${label}, ${prim}${moreLabel}`, description, fresh, ...(rows ? [ctx] : [])].filter(Boolean).join(' · ');
   const materialClass = cx(look.fill, look.opacity);
   const widget = (
@@ -309,7 +308,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       data-kind={kind}
       data-state={state}
       data-opens={opens}
-      {...(action || shortcuts ? {} : {'data-widget': ''})}
+      {...(action || rows ? {} : {'data-widget': ''})}
       {...(onPress ? {onPress} : {})}
     >
       {look.material === 'cloud' ? <CloudMaterial className={materialClass} /> : null}
@@ -331,7 +330,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
             bg-pv-ink/8 px-2 text-[15px] font-bold tabular-nums">{`+${String(more)}`}</b>
         ) : null}
       </span>
-      {rows ? <MusicHead prim={prim} ctx={ctx} empty={!shortcuts} /> : <>
+      {rows ? <MusicHead prim={prim} ctx={ctx} empty={!rows.length} /> : <>
       {big ? (
         <span className={cx('relative z-2 mt-[22px] text-[120px] leading-[.85] font-medium tracking-[-0.06em]',
           look.big ?? 'text-pv-ink')}>{big}</span>
@@ -392,10 +391,11 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       </>}
     </TapButton>
   );
-  if (shortcuts) return (
+  // The same frame with and without shortcuts: a press begun while they arrive is not lost.
+  if (rows) return (
     <div className="grid size-full" data-widget="">
       <div className="col-start-1 row-start-1 min-h-0 min-w-0">{widget}</div>
-      <MusicShortcuts rows={shortcuts} opens={opens} />
+      <MusicShortcuts rows={rows} opens={opens} />
     </div>
   );
   if (!action) return widget;
