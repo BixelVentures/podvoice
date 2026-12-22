@@ -1,6 +1,7 @@
 // Hjem has four fixed columns beside the room player. A domain that HA does not offer keeps its slot empty.
 // The outer scroll area belongs to Shell. Widgets keep their full size even when the last row is below the fold.
 import type {ReactNode} from 'react';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {roomFact} from '../../lib/ha/light-rooms';
 import {useNow} from '../../lib/hooks/clock';
 import {weatherOverviewDetail} from '../../screens/weather/view-model';
@@ -98,7 +99,7 @@ function RadioWidget() {
   const target = phase === 'spiller' ? current : destination;
   const here = !!target?.entity_id && !!room?.players.includes(target.entity_id);
   const where = here ? '' : target?.name ?? '';
-  const lines = phase === 'ikketilg' ? {prim: 'Ikke tilgængelig', ctx: reason === HA_AWAY ? 'Home Assistant svarer ikke' : reason}
+  const lines = phase === 'ikketilg' ? {prim: 'Ikke tilgængelig', ctx: reason === HA_AWAY ? OUTCOME.offline : reason}
     : !station ? {prim: 'Vælg station', ctx: stationMarks(stations.map(row => row.mark))}
       : phase === 'starter' ? {prim: station.name, ctx: `Starter ${station.name}…`}
         : phase === 'stoppet' ? {prim: station.name, ctx: where ? `Stoppet · ${where}` : 'Stoppet'}

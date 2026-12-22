@@ -185,7 +185,7 @@ describe('Timer alarm on the panel', () => {
     await waitFor(() => {
       expect(acknowledged).toHaveLength(1);
     });
-    expect(await within(screen.getByRole('alertdialog')).findByText('Timeren findes ikke længere.'))
+    expect(await within(screen.getByRole('alertdialog')).findByText('Blev afvist · Timeren findes ikke længere.'))
       .toBeTruthy();
     expect(started).toHaveLength(0);
   });
@@ -213,7 +213,7 @@ describe('Timer alarm on the panel', () => {
     mount();
     await user.click(await screen.findByRole('button', {name: /^Stop alarm$/}));
     const alarm = screen.getByRole('alertdialog');
-    expect(await within(alarm).findByText('Timeren findes ikke længere.')).toBeTruthy();
+    expect(await within(alarm).findByText('Blev afvist · Timeren findes ikke længere.')).toBeTruthy();
     expect(acknowledged).toHaveLength(1);
   });
 

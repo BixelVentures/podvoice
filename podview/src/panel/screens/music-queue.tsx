@@ -2,7 +2,7 @@
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
 import {useState} from 'react';
 import {useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {commands, failed} from '../../lib/ha/commands';
 import {enginePlaying, media, playKey, wishedPlay} from '../../lib/ha/media';
 import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANSIENT_QUEUE, useQueue}
   from '../../lib/ha/podconnect';
@@ -12,7 +12,7 @@ import {itemSchema} from '../../lib/ha/find-music';
 import {MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
   SheetRow} from '../../ui';
 import {FavoriteAction} from './find-favorites';
-import {refusalReason, UNKNOWN_TEXT} from '../ui';
+import {wishNotice} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
 
 // The row last chosen per player (K6: the same song twice in the queue: the list moves at the chosen occurrence):
@@ -133,9 +133,7 @@ export function Queue({entityId}: {entityId: string}) {
   // Only a read that does not get through is an error; no session, radio or another login are quiet facts.
   const failing = reason === QUEUE_FAILED_TEXT;
   // The row a tap did not play says so itself (and the music goes on as it was).
-  const failedRow = wish && (wish.phase === 'rejected' || wish.phase === 'unknown' || wish.phase === 'not_sent')
-    ? {id: wish.value as string, text: wish.phase === 'unknown' ? UNKNOWN_TEXT
-      : ['Kunne ikke afspilles', refusalReason(wish)].filter(Boolean).join(' · ')} : null;
+  const failedRow = failed(wish) ? {id: wish.value as string, text: wishNotice(wish)} : null;
   const pending = transient && data?.status === 'pending';
   // The heading's line says only why the rows are missing or late (owner, 30 Nov: no »21 numre · Køkkenalrum«).
   const meta = reason || (pending ? QUEUE_PENDING_TEXT : '') || (later ? QUEUE_LATER_TEXT : '');

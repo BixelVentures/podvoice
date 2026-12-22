@@ -4,6 +4,7 @@
 // so its state is live; the integration pushes the rest over podvoice/robot_subscribe whenever the vacuum or a sensor
 // changes (lib/ha/pushed.ts), so nothing is polled. A command is podvoice.robot_command: sent once from the state the
 // user saw, and the vacuum entity's next state is its proof.
+import {UNKNOWN_TEXT} from './outcome';
 import {cleaningMode} from '../../screens/robot/model';
 import {queryFailure} from '../diagnostics/cause';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
@@ -264,7 +265,7 @@ export const CLEANING_REASONS: Record<string, string> = {
   unsupported_action: 'Du kan ikke ændre rengøringen her lige nu.',
   previous_unknown: 'Tidligere start er uvis; kontrollér robotten, gentag ikke',
   journal_unavailable: 'Rengøringsjournalen kunne ikke gemmes; ingen ny start tilladt',
-  setting_failed: 'Udfald ukendt · handlingen gentages ikke',
+  setting_failed: UNKNOWN_TEXT,
   state_unavailable: 'Robotten er ikke tilgængelig',
 };
 

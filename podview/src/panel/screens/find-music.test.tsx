@@ -1013,7 +1013,7 @@ describe('Find musik on the HA panel', () => {
     const grid = await find.findByRole('region', {name: 'Genveje'});
     expect(tileLabels(grid)).toEqual(FAKE_TOP_ARTISTS.map(row => `Afspil ${row.name} · Kunstner`));
     await user.click(within(grid).getByRole('button', {name: 'Afspil Phoebe Bridgers · Kunstner'}));
-    expect(await find.findByText(/Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
+    expect(await find.findByText(/Blev afvist på Køkkenalrum/)).toBeTruthy();
     expect(called('play_media')).toHaveLength(1);
     expect(find.getByRole('region', {name: 'Genveje'})).toBe(grid);
   });
