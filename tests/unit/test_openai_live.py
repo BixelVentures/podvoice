@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -458,7 +459,8 @@ async def test_noncompleted_or_missing_usage_never_releases_calls(status, usage)
     await session.connect()
     await session._handle(created(), 1)
     await session._handle(call(), 1)
-    with pytest.raises(LiveProtocolError):
+    # One unfinished answer is not a broken connection; a completed one without usage is.
+    with nullcontext() if status != "completed" else pytest.raises(LiveProtocolError):
         await session._handle(terminal(status=status, usage=usage), 1)
     assert not session._batches
     sdk.response.item.create.assert_not_called()
@@ -1484,8 +1486,7 @@ async def test_terminal_receipt_failed_continuation_cancels(status):
     receipt = await terminal_receipt(session)
     await submit_terminal_results(session)
     await session._handle(created("r2"), 1)
-    with pytest.raises(LiveProtocolError, match="live_backend_not_completed"):
-        await session._handle(terminal("r2", status=status), 1)
+    await session._handle(terminal("r2", status=status), 1)
     assert receipt.cancelled()
     await session.close()
 
@@ -2632,8 +2633,7 @@ async def test_diagnostics_failed_backend_terminal_reports_only_machine_error():
         "type": "failed",
         "error": {"code": "server_error", "message": "private-provider-detail"},
     }
-    with pytest.raises(LiveProtocolError, match="live_backend_not_completed"):
-        await session._handle(event, 1)
+    await session._handle(event, 1)
     error = next(row for row in rows if row["kind"] == "live_provider_error")
     assert error["stage"] == "backend_terminal"
     assert error["provider_error_code"] == "server_error"

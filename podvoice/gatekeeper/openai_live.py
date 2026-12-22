@@ -233,6 +233,8 @@ class LiveBackendComplete:
     generation: int
     tool_call_count: int = 0
     final_message: str | None = None
+    partial_text: str | None = None  # What an unfinished answer reached before it was cut.
+    error_code: str | None = None  # The provider's own known code for an unfinished answer.
 
 
 @dataclass(frozen=True)
@@ -281,6 +283,21 @@ class LiveProtocolError(ConnectionError):
         self.code = code if isinstance(code, str) and code in _DIAGNOSTIC_ERROR_CODES else None
 
 
+def _partial_text(parts: object) -> str | None:
+    """The text a cut-off answer reached, bounded like any other result."""
+    if not isinstance(parts, list):
+        return None
+    texts = [
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and part.get("type") == "output_text"
+        and isinstance(part.get("text"), str)
+    ]
+    text = "\n".join(texts).strip()
+    return text if text and len(text.encode()) <= MAX_TOOL_RESULT_BYTES else None
+
+
 def _error_code(event: dict) -> object:
     error = event.get("error")
     return error.get("code") if isinstance(error, dict) else None
@@ -292,6 +309,7 @@ class _Response:
     calls: list[dict[str, Any]]
     input_index: int
     final_message: str | None = None
+    partial_text: str | None = None
     message_rejected: bool = False
 
 
@@ -1510,6 +1528,8 @@ class OpenAILiveSession:
                     and len(parts[0]["text"].encode()) <= MAX_TOOL_RESULT_BYTES
                     and not parts[0].get("annotations")
                 )
+                if not valid and item.get("status") == "incomplete":
+                    state.partial_text = _partial_text(parts)
                 if not valid or state.final_message is not None:
                     state.message_rejected = True
                 elif not state.message_rejected:
@@ -1537,6 +1557,8 @@ class OpenAILiveSession:
             self.provider_budget.account_usage(
                 self.api_key, self.backend_model, usage["total_tokens"], lease=self._lease
             )
+        details = response.get("status_details")
+        details = details if status != "completed" and isinstance(details, dict) else None
         self._emit(
             LiveBackendComplete(
                 delegation,
@@ -1548,11 +1570,12 @@ class OpenAILiveSession:
                 state.final_message
                 if status == "completed" and not state.calls and not state.message_rejected
                 else None,
+                state.partial_text or state.final_message if status != "completed" else None,
+                LiveProtocolError("", code=_error_code(details or {})).code,
             )
         )
         if status != "completed":
-            details = response.get("status_details")
-            if isinstance(details, dict):
+            if details is not None:
                 self._observe_provider_error(
                     details,
                     generation,
@@ -1560,7 +1583,10 @@ class OpenAILiveSession:
                     delegation_id=delegation,
                     response_id=state.id,
                 )
-            raise LiveProtocolError("live_backend_not_completed")
+            # One answer failed, not the conversation: its calls are never released, and
+            # ThinSession tells the user. Only a real connection fault ends the talk.
+            self._cancel_terminal_receipt()
+            return
         receipt = self._terminal_receipt
         if (
             receipt is not None
