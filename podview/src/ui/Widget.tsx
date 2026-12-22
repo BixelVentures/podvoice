@@ -324,7 +324,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       aria-label={name}
       data-kind={kind}
       data-state={state}
-      {...(kind === 'timer' ? {'data-daylight': ''} : {})}
+      {...(kind === 'timer' ? {'data-darkest': ''} : {})}
       data-opens={opens}
       {...(action || rows ? {} : {'data-widget': ''})}
       {...(onPress ? {onPress} : {})}

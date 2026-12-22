@@ -1,7 +1,8 @@
 /* The evening look (owner, 22 Dec): in Natskærm's hours PodView wears warm, dark colours (panel/evening.tsx sets
    data-evening on the page). The same tokens, other values: a screen never knows. Every text keeps WCAG AA on its
-   surface (styles/evening.test.ts). What has its own picture keeps the day's look on
-   purpose (data-daylight): the timer's black faces, the alarm, and Svar's drawn scenes. */
+   surface (styles/evening.test.ts). Svar's drawn scenes keep the day's look on purpose
+   (data-daylight). The timer, its alarm and Svar's score are the darkest surface by evening too (data-darkest): warm
+   black, and their keys and words cream. */
 :root[data-evening] {
   --pv-rgb: 234 223 207;
   --color-pv-bg: #1C1815;
@@ -76,6 +77,9 @@
   --color-pv-light-dot-off: #6B5F45;
   --color-pv-light-on: #E9C879;
   --color-pv-light-track: #C79A3E;
+  --color-pv-light-disc: #6A5320;
+  --color-pv-code: #EADFCF;
+  --color-pv-code-ink: #1F1A17;
   --color-pv-tesla-on: #A9DBC0;
   --color-pv-tesla-line: #A3BFAF;
   --color-pv-tesla-known: #B5CCBF;
@@ -165,6 +169,9 @@
   --color-pv-light-dot-off: #B9AE93;
   --color-pv-light-on: #7A5205;
   --color-pv-light-track: #E2B04A;
+  --color-pv-light-disc: #F6C94E;
+  --color-pv-code: #F7F6F3;
+  --color-pv-code-ink: #17171A;
   --color-pv-tesla-on: #17442F;
   --color-pv-tesla-line: #2E5A43;
   --color-pv-tesla-known: #2E4A3B;
@@ -180,9 +187,29 @@
   --color-pv-attention-icon: #7A4A06;
   --color-pv-live: #E5261E;
 }
+/* Dark by day as by night, so nothing turns around in here: dark stays dark, and what stands on it stays light. */
+:root[data-evening] [data-darkest] {
+  --color-pv-surface: #EADFCF;
+  --color-pv-surface-2: #D3C6B4;
+  --color-pv-ink: #110E0C;
+  --color-pv-ink-2: #3D352D;
+  --color-pv-on-dark: #EADFCF;
+  --color-pv-on-dark-2: #D3C6B4;
+  --color-pv-on-dark-3: #B0A190;
+  --color-pv-dark: #110E0C;
+  --color-pv-dark-2: #332C26;
+}
 @layer base {
+  /* The moment the values change (panel/evening.tsx): no part fades from the old colour. */
+  :root[data-evening-swap] *, :root[data-evening-swap] *::before, :root[data-evening-swap] *::after {
+    transition: none !important;
+  }
   [data-daylight] {
     color: var(--color-pv-ink);
+  }
+  /* The weather's dots are pictures in the day's deep blue: on the dark card they take the widget's lighter one. */
+  :root[data-evening] [data-weather-art] {
+    filter: brightness(1.7) saturate(.6);
   }
   /* Photos and covers step back a little; Ro has its own night. */
   :root[data-evening] img {

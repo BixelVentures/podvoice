@@ -22,7 +22,7 @@ export interface KitchenTimerProps {
 
 export function KitchenTimer({name, time, line, share, stale = false, label, onOpen, ...data}: KitchenTimerProps) {
   return (
-    <div {...data} data-daylight="" className="h-[250px] w-[700px] font-pv"
+    <div {...data} data-darkest="" className="h-[250px] w-[700px] font-pv"
       data-kitchen-timer={stale ? 'stale' : 'fresh'}>
       <TapButton aria-label={label} onPress={onOpen}
         className={cx(pressable, 'flex size-full items-center gap-9 rounded-[32px] bg-pv-dark/92 px-9 text-left',

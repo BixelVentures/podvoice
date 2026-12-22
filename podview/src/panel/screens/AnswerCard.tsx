@@ -18,7 +18,8 @@ import type {HomeDomain} from './svar-model';
 
 // The home card's disc in its domain's widget colour (as the kit's gallery shows it).
 const HOME_DISC: Record<HomeDomain, string> = {
-  light: 'bg-[#F6C94E]', robot: 'bg-pv-robot', climate: 'bg-pv-weather', timer: 'bg-pv-answer', device: 'bg-pv-answer'};
+  light: 'bg-pv-light-disc', robot: 'bg-pv-robot', climate: 'bg-pv-weather', timer: 'bg-pv-answer',
+  device: 'bg-pv-answer'};
 
 // A saved answer never fetches a picture again, except the app's own illustration; a picture that fails keeps its
 // caption and credit and says so.

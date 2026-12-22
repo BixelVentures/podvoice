@@ -23,7 +23,13 @@ export function Evening({covered}: {covered: boolean}) {
   const due = darkHours(now, settings);
   const [worn, setWorn] = useState(due);
   useLayoutEffect(() => {
-    document.documentElement.toggleAttribute('data-evening', worn);
+    // The parts' own colour fades (CSS transitions) are off while the values change: the new colours stand, laid out,
+    // before the layer lifts, never the day's light tiles once more. (A call: the build drops a bare property read.)
+    const root = document.documentElement;
+    root.toggleAttribute('data-evening-swap', true);
+    root.toggleAttribute('data-evening', worn);
+    document.body.getBoundingClientRect();
+    root.removeAttribute('data-evening-swap');
     paintPanelHost();
   }, [worn]);
   const visible = useDocumentVisible();

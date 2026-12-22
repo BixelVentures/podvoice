@@ -1,7 +1,7 @@
 // @vitest-environment node
 // The evening colours, read from the stylesheets: every text stays readable on every surface it stands on, the parts
 // that keep the day's look get exactly the day's values back, and nothing is left behind when a token is added.
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
 import {GROUND} from '../panel/evening';
@@ -10,7 +10,7 @@ const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.m
 const values = (css: string) => new Map([...css.matchAll(/^\s*--color-(pv-[\w-]+):\s*([^;]+);/gm)]
   .map(match => [match[1] ?? '', match[2] ?? ''] as const));
 const day = values(read('tokens.css'));
-const [evening, kept] = read('evening.css').split(':root[data-evening] [data-daylight] {').map(values);
+const [evening, kept, darkest] = read('evening.css').split(/^:root\[data-evening\] \[data-\w+\] \{$/m).map(values);
 
 function luminance(hex: string) {
   const channel = (at: number) => {
@@ -19,8 +19,8 @@ function luminance(hex: string) {
   };
   return .2126 * channel(1) + .7152 * channel(3) + .0722 * channel(5);
 }
-const contrast = (text: string, ground: string) => {
-  const a = luminance(evening?.get(text) ?? day.get(text) ?? ''), b = luminance(evening?.get(ground) ?? '');
+const contrast = (text: string, ground: string, look = evening) => {
+  const a = luminance(look?.get(text) ?? day.get(text) ?? ''), b = luminance(look?.get(ground) ?? '');
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 };
 
@@ -40,10 +40,29 @@ describe('the evening look', () => {
     ['notice-action-ink', 'notice-action'], ['weather-hour', 'weather'], ['weather-ink', 'weather'],
     ['robot-ink', 'robot'], ['light-ink', 'light'], ['light-on', 'light'], ['tesla-ink', 'tesla'],
     ['tesla-line', 'tesla'], ['music-meta', 'music'], ['recipe-ink', 'recipe'], ['recipe-meta', 'recipe'],
-    ['recipe-scaled', 'surface'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'], ['muted', 'surface']])(
+    ['recipe-scaled', 'surface'], ['ink', 'light-disc'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'],
+    ['muted', 'surface']])(
     '%s is readable on %s', (text, ground) => {
       expect(contrast(`pv-${text}`, `pv-${ground}`)).toBeGreaterThanOrEqual(4.5);
     });
+
+  it('the timer, its alarm and the score are warm and still the darkest surface, by their own values', () => {
+    expect(luminance(darkest?.get('pv-dark') ?? '')).toBeLessThan(luminance(evening?.get('pv-bg') ?? ''));
+    for (const [text, ground] of [['on-dark', 'dark'], ['on-dark-2', 'dark'], ['on-dark-3', 'dark'],
+      ['on-dark', 'dark-2'], ['on-dark', 'ink'], ['on-dark', 'ink-2'], ['ink', 'surface'],
+      ['ink', 'on-dark'], ['ink-2', 'surface-2'], ['timer-accent', 'dark']] as const)
+      expect(contrast(`pv-${text}`, `pv-${ground}`, darkest), `${text} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    for (const name of ['../ui/Timer.tsx', '../ui/KitchenTimer.tsx', '../ui/Widget.tsx', '../panel/TimerAlarm.tsx'])
+      expect(read(name), name).toContain('data-darkest');
+  });
+
+  it('a QR code is dark on light by night too, the way a phone\'s camera reads it', () => {
+    const [, ground = '', ink = ''] = /\bbg-(pv-[\w-]+) text-(pv-[\w-]+)/.exec(read('../ui/QrCode.tsx')) ?? [];
+    for (const look of [day, evening]) {
+      expect(luminance(look?.get(ground) ?? '')).toBeGreaterThan(luminance(look?.get(ink) ?? ''));
+      expect(contrast(ink, ground, look)).toBeGreaterThanOrEqual(7);
+    }
+  });
 
   it('what keeps the day\'s look gets every colour of the day back', () => {
     expect([...kept ?? []]).toEqual([...evening ?? []].map(([name]) => [name, day.get(name)]));
@@ -53,6 +72,21 @@ describe('the evening look', () => {
     expect([...day.keys()].filter(name => !evening?.has(name))).toEqual(['pv-warning', 'pv-recipe-now',
       'pv-listen-ring', 'pv-timer-accent', 'pv-light-lit', 'pv-today', 'pv-starting', 'pv-night', 'pv-night-2',
       'pv-night-3']);
+  });
+
+  // A surface written as a colour of its own stays light in the evening under words that turn light. Kept on purpose:
+  // the parts with their own picture (data-daylight) and Ro.
+  it('no screen or kit part paints a surface past the tokens', () => {
+    const own = ['Rest.tsx', 'SvarArt.tsx', 'rest-offline.tsx'];
+    const files = ['../ui', '../panel', '../panel/screens'].flatMap(dir => readdirSync(fileURLToPath(new URL(
+      dir, import.meta.url))).filter(name => /(?<!\.test)\.tsx$/.test(name) && !own.includes(name))
+      .map(name => `${dir}/${name}`));
+    expect(files.length).toBeGreaterThan(40);
+    expect(files.filter(name => /\bbg-(\[(#|rgba?\(\d)|white\b(?!\/1\d\b)|black\b)/.test(read(name)))).toEqual([]);
+  });
+
+  it('no part fades from the old colour while the values change', () => {
+    expect(read('evening.css')).toMatch(/:root\[data-evening-swap\] \*[^{]*\{\s*transition: none !important;/);
   });
 
   it('the layer that carries the change has the two grounds\' own colours', () => {
