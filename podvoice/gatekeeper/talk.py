@@ -249,6 +249,7 @@ class BrowserLink:
         self.navigation_enabled = False
         self._navigation: tuple[str, str, asyncio.Future[str]] | None = None
         self.resolve_answer: Callable[[object], tuple[str, str] | None] | None = None
+        self.answer_use: Callable[[object], str | None] | None = None
         self.room = room
         self._send_json = send_json  # async callable(dict)
         self._send_bytes = send_bytes  # async callable(bytes)
@@ -1267,6 +1268,7 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
             "rate": 24000,
             "conversation": "idle",
             **({"answer_context": True} if getattr(link, "resolve_answer", None) else {}),
+            **({"answer_use": True} if getattr(link, "answer_use", None) else {}),
         }
     )
     commands: asyncio.Queue[tuple[int, dict, bool] | None] = asyncio.Queue()
@@ -1423,6 +1425,13 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                         begin_stop("live-fault-" + uuid.uuid4().hex, reason="live-fault")
                 elif kind == "navigate_result" and not stopping and isinstance(link, BrowserLink):
                     link.receive_navigation(data)
+                elif kind == "answer_use" and not stopping:
+                    # Something was changed on the open answer while Chad listens: he is told, once and
+                    # only in this conversation. Nothing is run by it and no result is awaited.
+                    told = getattr(link, "answer_use", None)
+                    text = told(data.get("answer")) if told else None
+                    if text:
+                        session.tell_answer_use(text)
                 elif kind == "live_input_mode":
                     if link.admit_live_input_mode(data):
                         commands.put_nowait((command_epoch, data, stopping))

@@ -19,6 +19,9 @@ from typing import Any
 
 import httpx
 
+from .podview_board import PROMPT as BOARD_PROMPT
+from .podview_board import SCHEMA as BOARD_SCHEMA
+from .podview_board import honest_board
 from .podview_voice_faults import record_voice_event
 from .provider_budget import PROVIDER_BUDGET, ProviderBudgetCoordinator, ProviderBudgetUnavailable
 
@@ -850,10 +853,55 @@ class AnswerCardSummarizer:
     def available(self) -> bool:
         return bool(self._key and not self._disabled and time.monotonic() >= self._paused_until)
 
-    async def summarize(self, question: str | None, answer: str, sources: list[str]) -> dict | None:
-        """Return a closed card presentation for the spoken answer, or None (no card)."""
+    @staticmethod
+    def _board(
+        card: object,
+        question: str | None,
+        answer: str,
+        excerpts: list[dict],
+        trace: dict | None,
+        skip: Callable[[str], None],
+    ) -> dict | None:
+        from .podview_presentation import bicycle_context, owned_image_sources
+
+        if isinstance(card, dict) and card.get("show") is False:
+            skip("no_card")
+            return None
+        # The owned drivetrain sketch only illustrates the user's own bicycle question.
+        result, dropped = honest_board(
+            card,
+            question,
+            answer,
+            [row["uddrag"] for row in excerpts],
+            bicycle=bicycle_context(question) and bool(owned_image_sources()),
+        )
+        if trace is not None:
+            trace["left_out"] = sorted(set(dropped))
+        elif dropped:
+            # Field names only: never names, figures or text from the card or the answer.
+            _LOG.info("podview card stage=left_out fields=%s", ",".join(sorted(set(dropped))))
+        if result is None:
+            skip("invalid")
+        return result
+
+    async def summarize(
+        self,
+        question: str | None,
+        answer: str,
+        sources: list[str],
+        *,
+        board: bool = False,
+        trace: dict | None = None,
+    ) -> dict | None:
+        """Return a closed card presentation for the spoken answer, or None (no card).
+
+        ``board`` asks for one of the new answers (podview_board.py): the same single call with
+        its own prompt and schema. ``trace`` is the trial's own record (answer_trial.py)."""
 
         def skip(cause: str) -> None:
+            if trace is not None:
+                trace["cause"] = cause
+                return
             code = "ok" if cause == "no_card" else "blocked"
             record_voice_event("card_skip", code, cause=cause)
             _LOG.info("podview card stage=model_skip reason=%s", cause)
@@ -876,7 +924,7 @@ class AnswerCardSummarizer:
                 "reasoning": {"effort": "none"},
                 "max_output_tokens": 700,
                 "input": [
-                    {"role": "system", "content": _CARD_PROMPT},
+                    {"role": "system", "content": BOARD_PROMPT if board else _CARD_PROMPT},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                 ],
                 "text": {
@@ -884,7 +932,7 @@ class AnswerCardSummarizer:
                         "type": "json_schema",
                         "name": "podview_answer_card",
                         "strict": True,
-                        "schema": _CARD_SCHEMA,
+                        "schema": BOARD_SCHEMA if board else _CARD_SCHEMA,
                     }
                 },
             }
@@ -937,6 +985,10 @@ class AnswerCardSummarizer:
                 skip("malformed_response")
                 return None
             raw_card = _closed_json(parts[0]["text"])
+            if trace is not None:
+                trace.update(card=raw_card, usage=data.get("usage"))
+            if board:
+                return self._board(raw_card, question, answer[:2000], excerpts, trace, skip)
             result = card_presentation(raw_card)
             if result is None:
                 if isinstance(raw_card, dict) and raw_card.get("family") == "ingen":

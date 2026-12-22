@@ -1,0 +1,481 @@
+[
+ {
+  "receiptId": "00000000000000000000000000000001",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000000,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000001",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000001",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000002",
+  "family": "comparison",
+  "title": "En forklaring",
+  "observedAt": 1760000060,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000002",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000002",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "columns": [
+    {
+     "id": "column:0",
+     "label": "Materiale"
+    }
+   ],
+   "items": [
+    {
+     "id": "presentation:00000000000000000000000000000002:0",
+     "label": "Papirfly",
+     "values": [
+      "Papir"
+     ],
+     "sourceId": "source:00000000000000000000000000000002"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000003",
+  "family": "choices",
+  "title": "En forklaring",
+  "observedAt": 1760000120,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000003",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000003",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "items": [
+    {
+     "id": "presentation:00000000000000000000000000000003:0",
+     "label": "Tegn",
+     "sourceId": "source:00000000000000000000000000000003",
+     "detail": "Et lokalt forslag"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000004",
+  "family": "steps",
+  "title": "En forklaring",
+  "observedAt": 1760000180,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000004",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000004",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "steps": [
+    {
+     "id": "presentation:00000000000000000000000000000004:0",
+     "text": "Fold papiret på midten.",
+     "sourceId": "source:00000000000000000000000000000004"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000005",
+  "family": "checklist",
+  "title": "En forklaring",
+  "observedAt": 1760000240,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000005",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000005",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "items": [
+    {
+     "id": "presentation:00000000000000000000000000000005:0",
+     "label": "Find papir",
+     "sourceId": "source:00000000000000000000000000000005",
+     "checked": false
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000006",
+  "family": "answer-timeline",
+  "title": "En forklaring",
+  "observedAt": 1760000300,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000006",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000006",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "events": [
+    {
+     "id": "presentation:00000000000000000000000000000006:0",
+     "time": "Først",
+     "label": "Find materialer",
+     "detail": "Et foreslået forløb",
+     "status": "planned",
+     "sourceId": "source:00000000000000000000000000000006"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000007",
+  "family": "simple-diagram",
+  "title": "En forklaring",
+  "observedAt": 1760000360,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000007",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000007",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "presentation:00000000000000000000000000000007:0",
+     "label": "Pedaler",
+     "detail": "Driver kæden",
+     "sourceId": "source:00000000000000000000000000000007"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000008",
+  "family": "sourced-image",
+  "title": "En forklaring",
+  "observedAt": 1760000420,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000008",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000008",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "image": {
+    "url": "assets/bicycle-drivetrain-illustration.webp",
+    "alt": "AI-illustration af cyklens baghjul, kæde og pedaler, set fra siden.",
+    "caption": "AI-genereret illustration · principskitse, ikke en teknisk tegning.",
+    "credit": "PodView · AI-genereret eksempel",
+    "kind": "illustration",
+    "sourceId": "source:00000000000000000000000000000008"
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000009",
+  "family": "sport-result",
+  "title": "En forklaring",
+  "observedAt": 1760000480,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000009",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000009",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "match": {
+    "home": "Sevilla",
+    "away": "FC Barcelona",
+    "homeScore": 1,
+    "awayScore": 3,
+    "date": "I går",
+    "competition": null
+   },
+   "scorers": []
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000a",
+  "family": "key-points",
+  "title": "En forklaring",
+  "observedAt": 1760000540,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000a",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000a",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "points": [
+    {
+     "id": "presentation:0000000000000000000000000000000a:0",
+     "text": "Fold papiret",
+     "sourceId": "source:0000000000000000000000000000000a"
+    },
+    {
+     "id": "presentation:0000000000000000000000000000000a:1",
+     "text": "Kast let",
+     "sourceId": "source:0000000000000000000000000000000a"
+    }
+   ]
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000b",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000600,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000b",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000b",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "interaction": {
+    "kind": "orbit",
+    "gravity": false
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000c",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000660,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000c",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000c",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "interaction": {
+    "kind": "clock",
+    "hour": 7,
+    "minute": 30
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000d",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000720,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000d",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000d",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "interaction": {
+    "kind": "quantity",
+    "portions": 4,
+    "items": [
+     {
+      "label": "Papir",
+      "amount": 1.5,
+      "unit": "ark"
+     }
+    ]
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000e",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000780,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000e",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000e",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "interaction": {
+    "kind": "breakdown",
+    "unit": "km",
+    "total": 42,
+    "part": 21,
+    "label": "Cykel"
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "0000000000000000000000000000000f",
+  "family": "concise",
+  "title": "En forklaring",
+  "observedAt": 1760000840,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:0000000000000000000000000000000f",
+     "kind": "owner_receipt",
+     "receiptId": "0000000000000000000000000000000f",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "interaction": {
+    "kind": "bars",
+    "unit": "m",
+    "items": [
+     {
+      "label": "Bro A",
+      "value": 20
+     },
+     {
+      "label": "Bro B",
+      "value": 75
+     }
+    ]
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ },
+ {
+  "receiptId": "00000000000000000000000000000010",
+  "family": "simple-diagram",
+  "title": "En forklaring",
+  "observedAt": 1760000900,
+  "content": {
+   "summary": "Et undervisningseksempel.",
+   "sources": [
+    {
+     "id": "source:00000000000000000000000000000010",
+     "kind": "owner_receipt",
+     "receiptId": "00000000000000000000000000000010",
+     "label": "AI-forklaring fra PodVoice",
+     "scope": "conversation_answer"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "presentation:00000000000000000000000000000010:0",
+     "label": "Pedaler",
+     "detail": "Driver kæden",
+     "sourceId": "source:00000000000000000000000000000010"
+    }
+   ],
+   "illustration": {
+    "url": "assets/bicycle-drivetrain-illustration.webp",
+    "alt": "AI-illustration af cyklens baghjul, kæde og pedaler, set fra siden.",
+    "caption": "AI-genereret illustration · principskitse, ikke en teknisk tegning.",
+    "credit": "PodView · AI-genereret eksempel",
+    "kind": "illustration",
+    "sourceId": "source:00000000000000000000000000000010"
+   }
+  },
+  "provenance": {
+   "kind": "ai_explanation"
+  }
+ }
+]
