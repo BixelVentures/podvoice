@@ -128,26 +128,21 @@ def _selects(hass, robot) -> dict:
     return found
 
 
-def coordinator(hass, row):
-    """HA's Roborock coordinator for this vacuum entity, or None while its integration is not loaded."""
-    if row.platform != "roborock":
-        return None
-    entry = hass.config_entries.async_get_entry(row.config_entry_id)
-    if entry is None or entry.domain != "roborock":
-        return None
-    if getattr(entry.state, "value", entry.state) != "loaded":
-        return None
-    matches = [c for c in entry.runtime_data.values() if c.duid_slug == row.unique_id]
-    return matches[0] if len(matches) == 1 else None
-
-
 def _water_status(hass, robot) -> bool | None:
     """None without custom water distance; else whether the water is Extreme now (HA's cache)."""
+    row = robot["entity"]
+    if row.platform != "roborock":
+        return None
     try:
-        owner = coordinator(hass, robot["entity"])
-        if owner is None:
+        entry = hass.config_entries.async_get_entry(row.config_entry_id)
+        if entry is None or entry.domain != "roborock":
             return None
-        api = owner.properties_api
+        if getattr(entry.state, "value", entry.state) != "loaded":
+            return None
+        matches = [c for c in entry.runtime_data.values() if c.duid_slug == row.unique_id]
+        if len(matches) != 1:
+            return None
+        api = matches[0].properties_api
         if api.device_features.is_custom_water_box_distance_supported is not True:
             return None
         status = api.status
@@ -201,23 +196,32 @@ def settings(hass, robot) -> list[dict]:
     return rows
 
 
-def _area_mapping(row) -> tuple[Mapping, dict | None]:
-    """HA's area mapping on the vacuum entity, and segment -> map name for the segments that dated it."""
+def rooms(hass, robot) -> dict:
+    """HA's area mapping joined to the segments HA last saw on the active map."""
+    areas, _ = _registries(hass)
+    row = robot["entity"]
     options = row.options.get("vacuum", {}) if isinstance(row.options, Mapping) else {}
     options = options if isinstance(options, Mapping) else {}
     mapping, seen = options.get("area_mapping"), options.get("last_seen_segments")
-    segments = None
-    if isinstance(seen, (list, tuple)):
-        rows = [item for item in seen if isinstance(item, Mapping) and _text(item.get("id"))]
-        segments = {item["id"]: item.get("group") for item in rows}
-    return (mapping if isinstance(mapping, Mapping) else {}), segments
-
-
-def mapped_areas(hass, row) -> list[dict]:
-    """Every area HA maps to the robot, on any of its maps. A partly stale area is not a smaller valid one."""
-    areas, _ = _registries(hass)
-    mapping, segments = _area_mapping(row)
-    found = []
+    selects = _selects(hass, robot)
+    active = hass.states.get(selects[MAP_KEY]) if MAP_KEY in selects else None
+    map_name = active.state if active is not None and _text(active.state) else None
+    if map_name in {"unknown", "unavailable"}:
+        map_name = None
+    result = {"mapName": map_name, "rooms": [], "reason": None}
+    if not isinstance(mapping, Mapping) or not mapping:
+        result["reason"] = "area_mapping_not_configured"
+        return result
+    # HA's last seen segments date the mapping; without them only a single-map robot is trusted.
+    segments = {}
+    known = isinstance(seen, (list, tuple))
+    if known:
+        for item in seen:
+            if isinstance(item, Mapping) and _text(item.get("id")):
+                segments[item["id"]] = item.get("group")
+    elif map_name is not None:
+        result["reason"] = "area_mapping_not_configured"
+        return result
     for area_id, members in mapping.items():
         if (
             not _text(area_id)
@@ -225,36 +229,17 @@ def mapped_areas(hass, row) -> list[dict]:
             or not 1 <= len(members) <= 32
             or any(not _text(m) for m in members)
             or len(set(members)) != len(members)
-            or (segments is not None and any(m not in segments for m in members))
         ):
+            continue
+        # A partly stale area is not a smaller valid one; another map's area is not this map's.
+        if known and any(m not in segments for m in members):
+            continue
+        if map_name is not None and any(segments[m] != map_name for m in members):
             continue
         area = areas.async_get_area(area_id)
         if area is None or not _text(area.name):
             continue
-        found.append({"id": area_id, "name": area.name, "segments": list(members)})
-    return found
-
-
-def rooms(hass, robot) -> dict:
-    """HA's area mapping joined to the segments HA last saw on the active map."""
-    row = robot["entity"]
-    mapping, segments = _area_mapping(row)
-    selects = _selects(hass, robot)
-    active = hass.states.get(selects[MAP_KEY]) if MAP_KEY in selects else None
-    map_name = active.state if active is not None and _text(active.state) else None
-    if map_name in {"unknown", "unavailable"}:
-        map_name = None
-    result = {"mapName": map_name, "rooms": [], "reason": None}
-    # HA's last seen segments date the mapping; without them only a single-map robot is trusted.
-    if not mapping or (segments is None and map_name is not None):
-        result["reason"] = "area_mapping_not_configured"
-        return result
-    # Another map's area is not this map's.
-    result["rooms"] = [
-        area
-        for area in mapped_areas(hass, row)
-        if map_name is None or all(segments[m] == map_name for m in area["segments"])
-    ]
+        result["rooms"].append({"id": area_id, "name": area.name, "segments": list(members)})
     result["rooms"].sort(key=lambda room: (room["name"].casefold(), room["id"]))
     if len(result["rooms"]) > 32:
         result["rooms"] = []

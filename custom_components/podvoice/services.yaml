@@ -264,9 +264,6 @@ robot_cleaning_state:
       selector:
         entity:
           domain: vacuum
-house_map:
-  name: PodView husets plan
-  description: The rooms of each stored robot map as outlines in centimetres with HA's areas, the openings between them, the dock and the robot's last seen place. Read from HA's Roborock cache only. For any signed-in user.
 robot_setting:
   name: PodView robotindstilling
   description: One cleaning setting (cleaning mode, water, route, suction or floor), sent once only if HA still shows the value the user saw. The floor changes only while the robot is idle or docked.
