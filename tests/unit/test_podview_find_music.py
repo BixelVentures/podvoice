@@ -16,6 +16,7 @@ from gatekeeper.podview import BRIDGE
 from gatekeeper.podview_enrichment import MODEL, RequestAllowance
 from gatekeeper.podview_find_music import (
     FindMusicPlanner,
+    _model_body,
     compose,
     configured_planner,
     facts_for,
@@ -185,8 +186,39 @@ def test_the_moments_ideas_are_up_to_five_distinct_then_the_day_parts_own():
     ]
     [moment] = compose(facts, rows)
     # The day part's own theme (afternoon: indie) is one of the model's already: not twice, case-blind.
-    assert moment["queries"] == ["Indie", "sunny indie", "acoustic pop", "nordic folk", "dream pop"]
+    # Hjem shows the first three ideas: the near-copies (»sunny indie«, more pop) wait behind the different ones.
+    assert moment["queries"] == ["Indie", "acoustic pop", "nordic folk", "sunny indie", "dream pop"]
     assert moment["line"] == "Solskin og mandag eftermiddag"
+
+
+def test_near_copies_of_one_idea_wait_behind_the_different_ideas():
+    facts = facts_for(date(2026, 11, 19), 15, {"condition": "cloudy", "temperature": 6}, [])
+    row = {"slot": "moment", "title": "Hygge i gråvejret", "basis": ["weather"]}
+    asked = ["rainy jazz", "rainy day jazz", "jazz for rainy days", "dansk pop", "nordic folk"]
+    [moment] = compose(facts, [{**row, "queries": asked}])
+    assert moment["queries"] == [
+        "rainy jazz",
+        "dansk pop",
+        "nordic folk",
+        "indie",
+        "rainy day jazz",
+        "jazz for rainy days",
+    ]
+    assert moment["title"] == "Hygge i gråvejret"
+    # The same title on a sunny day would be untrue: the page shows its own headline instead.
+    sunny = facts_for(date(2026, 11, 19), 15, {"condition": "sunny", "temperature": 6}, [])
+    [moment] = compose(sunny, [{**row, "queries": asked}])
+    assert moment["title"] == "Til torsdag eftermiddag"
+
+
+def test_the_longest_facts_still_fit_the_bounded_request():
+    facts = facts_for(
+        date(2026, 12, 23),
+        23,
+        {"condition": "lightning-rainy", "temperature": -10},
+        ["å" * 128] * 5,
+    )
+    assert _model_body(facts, ["moment", "artist", "daypart", "season"])
 
 
 async def test_a_failed_plan_is_not_asked_again_and_no_allowance_means_no_call(tmp_path):
@@ -384,6 +416,26 @@ async def test_an_unavailable_plan_says_which_limit_is_spent_or_that_the_provide
         assert len(hits) == 1
         shared._paused_until = 0.0
         assert not shared._disabled and shared.available
+
+
+async def test_each_profile_has_its_own_plan_for_the_day_part(tmp_path, plans_file):
+    sent = []
+
+    def receive(request):
+        sent.append(request)
+        return model_answer(SHELVES)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        planner = configured_planner(selector(client, tmp_path))
+        await planner.plan(parse_request({**REQUEST, "account": "a" * 26}))
+        await planner.plan(parse_request({**REQUEST, "account": "b" * 26}))
+        assert len(sent) == 2, "Emil got the plan made from Nora's artists"
+        await planner.plan(parse_request({**REQUEST, "account": "a" * 26}))
+        assert len(sent) == 2
+        assert "a" * 26 not in str([request.content for request in sent]), "the key left the house"
+    for wrong in ("", "x" * 65, 7, None, "a|b"):
+        with pytest.raises(ValueError):
+            parse_request({**REQUEST, "account": wrong})
 
 
 async def test_one_plan_per_day_part_kept_across_a_restart_and_composed_with_todays_facts(

@@ -39,7 +39,7 @@
 // macOS-nøgleringen (tjenesten "podvoice-green-check") og skrives aldrig ud eller til disk.
 // Lydregler: kun Køkkenalrum, lydstyrke sættes til 8 % før afspilning, stop til sidst, aldrig 18–08.
 // Robot, bil, lys, timere og andre rum får aldrig en kommando. Uden --sound trykker tjekket kun på navigation og
-// læsende knapper (sider, Tilbage, »Afspil på«-listen og dens Luk, Find musiks Stemning/Humør).
+// læsende knapper (sider, Tilbage, »Afspil på«-listen og dens Luk, Find musiks Humør).
 
 import {readFaults} from './green-faults.mjs';
 import {createRequire} from 'node:module';
@@ -63,7 +63,7 @@ Brug:
   node scripts/green-check.mjs rollback [--yes] [--component <update.entitet>=<version>]
 
 Tjek (lydløst, i panelet /podview):
-  Hver side (Hjem, Musik med afspiller og »Afspil på«, Find musik og Stemning/Humør, radio, robot, vejr, timer,
+  Hver side (Hjem, Musik med afspiller og »Afspil på«, Find musik og Humør, radio, robot, vejr, timer,
   Svar) viser indhold i første billede efter navigation; ingen knap blinker; ingen stående "afvist"/"udfald
   ukendt"/"kunne ikke hentes"/"ingen forbindelse"; højttalervælger, kø og Find musik er aldrig låst; Hjem åbner i
   Køkkenalrum; forsidekort genopbygges ikke; ingen JavaScript-fejl i panelet; ingen nye WARNING/ERROR i PodVoice-,
@@ -583,7 +583,8 @@ async function findRoute(check) {
   await check.home();
   if (await check.count(CHAD_FIND)) return [CHAD_FIND];
   const opens = await check.frame.locator('#home-music').getAttribute('data-opens', {timeout: 3000}).catch(() => null);
-  if (opens === 'find') return ['#home-music'];
+  // Its title: the middle of the tile holds the three shortcuts, which are presses of their own.
+  if (opens === 'find') return ['#home-music [data-widget-title]'];
   if (await check.count(`${PLAYER} [data-opens="find"]`)) return [`${PLAYER} [data-opens="find"]`];
   return null;
 }
@@ -689,7 +690,7 @@ async function silentChecks(check, kitchen) {
   }
 
   // Find musik: Hjem's Musik widget while music plays, else the empty player's »Find musik« (F1 F11), then
-  // Stemning/Humør (F5).
+  // Humør (F5).
   const find = await findRoute(check);
   if (find) {
     await check.visit('Find musik', 'F1 F11', find, {screen: 'find', extra: () => findMusicLocks(check)});
@@ -800,7 +801,7 @@ async function findMusicLocks(check) {
   return locked.length ? [`Find musik-forslag låst: ${locked.length} af ${total}`] : [];
 }
 
-// F5: Find musik's Stemning/Humør chips (the panel's collections) open their shelf; the second round finds every
+// F5: Find musik's Humør chips (the panel's collections) open their shelf; the second round finds every
 // shelf in the cache at once, without loading, flashes or locks. A chip tap only reads (podvoice.music_search);
 // the last tap on the chosen chip closes it again, so the page is left as it was.
 async function findMusicMoods(check, route) {
@@ -814,12 +815,12 @@ async function findMusicMoods(check, route) {
       await frame.waitForFunction(b => window.__gc.focus() !== b, before, {timeout: 4000});
       await sleep(600);
     }
-    const groups = frame.locator('#find-view [data-mood-group] [role="radiogroup"]');
+    const groups = frame.locator('#find-view [data-chip-row="mood"] [role="radiogroup"]');
     await groups.first().waitFor({state: 'visible', timeout: 8000});
     const chips = [];
     for (const group of await groups.all()) {
       const name = await group.getAttribute('aria-label');
-      for (const chip of (await group.locator('[role="radio"]').allInnerTexts()).slice(0, 2)) chips.push([name, chip]);
+      for (const chip of (await group.locator('[role="radio"]').allInnerTexts()).slice(0, 4)) chips.push([name, chip]);
     }
     let chosen = null;
     for (const [round, [group, chip]] of [...chips.map(c => [1, c]), ...chips.map(c => [2, c])]) {
@@ -844,18 +845,18 @@ async function findMusicMoods(check, route) {
       const flash = flashes(seen, 1);
       if (flash.length) problems.push(`${where}: blink ${describeFlashes(flash)}`);
       if ((await locator.getAttribute('aria-checked')) !== 'true') problems.push(`${where}: valget vises ikke`);
-      const shelf = await text(frame.locator('#find-view [data-mood-group] [data-bare-row] p[role="status"]'));
+      const shelf = await text(frame.locator('#find-view [data-chip-row="mood"] [data-bare-row] p[role="status"]'));
       if (shelf) problems.push(`${where}: ${shelf}`);
       problems.push(...(await findMusicLocks(check)).map(p => `${where}: ${p}`));
     }
     if (chosen && (await chosen.getAttribute('aria-checked')) === 'true') await chosen.tap();
-    if (!chips.length) problems.push('Find musik har ingen Stemning/Humør');
+    if (!chips.length) problems.push('Find musik har ingen Humør');
   } catch (error) {
     problems.push(error.message.split('\n')[0]);
   }
   const unique = [...new Set(problems)];
   if (unique.length) await check.shot('find-musik-stemning');
-  check.record('Find musik Stemning/Humør', 'F5', unique.length ? 'fejl' : 'ok', unique.join('; '));
+  check.record('Find musik Humør', 'F5', unique.length ? 'fejl' : 'ok', unique.join('; '));
 }
 
 // ---------- Sound ----------

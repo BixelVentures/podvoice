@@ -7,6 +7,7 @@
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
+import {NOT_SENT_TEXT, OUTCOME, rejectedText, UNKNOWN_TEXT} from '../../lib/ha/outcome';
 import {commands, failed as failedWish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {lastKnownPlayers} from '../../lib/ha/media';
@@ -17,7 +18,7 @@ import {useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useLastRoomCatalog, useRoomCatalog} from '../../lib/ha/speaker-rooms';
 import type {Catalog} from '../../lib/ha/catalog';
 import {cx, Notice as KitNotice, pressable, SheetRow} from '../../ui';
-import {NOT_SENT_TEXT, refusalReason} from '../ui';
+import {wishNotice} from '../ui';
 
 export const OTHER_ACCOUNT = 'En anden Spotify-konto spiller her';
 
@@ -78,9 +79,9 @@ export function useNotReady(): ReadonlySet<string> {
 export function useStartFailure(source?: string) {
   const failed = useSpeakers(state => state.failed);
   if (!failed || (source !== undefined && failed.source !== source)) return null;
-  if (failed.outcome === 'unknown') return {level: 'handling' as const, title: 'Afspilning ikke bekræftet'};
+  if (failed.outcome === 'unknown') return {level: 'handling' as const, title: UNKNOWN_TEXT};
   const title = failed.outcome === 'not_sent' ? NOT_SENT_TEXT
-    : [`Kunne ikke starte på ${failed.name}`, failed.reason].filter(Boolean).join(' · ');
+    : rejectedText(failed.reason, failed.name);
   return {level: 'fejl' as const, title};
 }
 
@@ -149,9 +150,7 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
   const [problem, setProblem] = useState<{to: string; seq: number; text: string} | null>(null);
   if (failedWish(move) && problem?.seq !== move.seq) {
     setFlight(null);
-    setProblem({to: move.value as string, seq: move.seq, text: move.phase === 'unknown' ? 'Flytningen er ikke bekræftet'
-      : ['Kunne ikke flytte hertil', move.phase === 'not_sent' ? NOT_SENT_TEXT : refusalReason(move)]
-        .filter(Boolean).join(' · ')});
+    setProblem({to: move.value as string, seq: move.seq, text: wishNotice(move)});
   }
   const done = !!flight && (!flight.moved || !move);
   useEffect(() => {
@@ -178,7 +177,7 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
           const status = flying ? 'Flytter…' : confirmed ? (flight.moved ? 'Flyttet' : 'Valgt') : chosen ? 'Valgt'
             : actual ? 'Spiller nu' : '';
           const title = typeof entity?.attributes.media_title === 'string' ? entity.attributes.media_title : '';
-          const state = !ready ? 'Ikke klar' : problem?.to === id ? problem.text : failed ? 'Kunne ikke starte · Prøv igen'
+          const state = !ready ? 'Ikke klar' : problem?.to === id ? problem.text : failed ? `${OUTCOME.rejected} · Prøv igen`
             : entity.state === 'playing' && title ? `Spiller · ${title}`
               : entity.state === 'paused' && title ? `På pause · ${title}` : '';
           const speaker = nameOf(entity, id);

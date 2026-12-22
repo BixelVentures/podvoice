@@ -96,6 +96,10 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
   const transition = reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade};
   const pullable = isDismissable && role === 'dialog';
   const drag = useDragControls();
+  // React Aria hides a new overlay until it is ready (react-aria's useEnterAnimation) and then puts back the inline
+  // opacity it found: motion's 0. A fade that ended before that (a busy main thread) was undone, and the dialog stayed
+  // invisible over a blocked page. So motion starts only once React Aria is done (onEnter). jsdom never calls onEnter.
+  const [entered, setEntered] = useState(() => !('getAnimations' in Element.prototype));
   // A sheet taller than the stage scrolls: then only its heading row is the pull (touch-none there), and the rest of
   // it scrolls natively; a sheet that fits is pulled anywhere outside its controls.
   const [head, setHead] = useState<HTMLElement | null>(null);
@@ -119,8 +123,9 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
       isDismissable={isDismissable && role === 'dialog'}
       className={cx('fixed inset-0 z-20 grid bg-pv-scrim p-6', PLACEMENT[placement])}
       style={{pointerEvents: present ? 'auto' : 'none'}}
+      onEnter={() => { setEntered(true); }}
       initial={{opacity: 0}}
-      animate={{opacity: 1}}
+      animate={{opacity: entered ? 1 : 0}}
       exit={{opacity: 0}}
       transition={transition}
     >
@@ -131,7 +136,7 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
           pullable && !overflows && 'touch-none', className)}
         data-pv-sheet=""
         initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}}
-        animate={reduced ? {opacity: 1} : {opacity: 1, scale: 1, y: 0}}
+        animate={!entered ? false : reduced ? {opacity: 1} : {opacity: 1, scale: 1, y: 0}}
         exit={reduced ? {opacity: 0} : thrown ? {opacity: 0, y: 480} : {opacity: 0, scale: 0.98}}
         transition={thrown ? {...TRANSITION.page, opacity: TRANSITION.fade} : transition}
         {...(pullable

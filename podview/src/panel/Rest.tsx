@@ -46,7 +46,7 @@ import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName, timerPresentation} from '../screens/timer/presentation';
 import {timerLeft, timerProgress} from '../screens/timer/timer-model';
 import {useRobotWidget} from './screens/robot-tile';
-import {useBridgeTimers, useTimerWidget} from './screens/Timers';
+import {useBridgeTimers} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {useLinkState} from './link';
@@ -396,6 +396,10 @@ function KitchenClock({timer, live, onOpen}: {timer: Timer; live: boolean; onOpe
   );
 }
 
+// A timer that still counts comes before one that is up: an alarm with someone to answer covers Ro itself.
+const leading = (timers: Timer[]) =>
+  timerPresentation(timers.filter(item => item.status !== 'done')).current ?? timerPresentation(timers).current;
+
 /** What Ro shows is going on: `clock`, a timer under an hour as the kitchen clock (or null), and the glass cards. */
 function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement | null; cards: ReactElement[]} {
   const {timers} = useBridgeTimers();
@@ -405,7 +409,7 @@ function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement
   const cards: ReactElement[] = [];
   let clock: ReactElement | null = null;
   // The timers in order: an alarm first, then the one ending first; at most two.
-  const first = timerPresentation(timers).current;
+  const first = leading(timers);
   const next = first ? timerPresentation(timers.filter(item => item.id !== first.id)).current : null;
   const openTimer = () => { onOpen('timers'); };
   if (first && first.remaining < 3600) clock = <KitchenClock timer={first} live={link === 'live'} onOpen={openTimer} />;
@@ -506,7 +510,7 @@ function Night({onShow}: {onShow: () => void}) {
   const now = useMinute();
   const {time} = restClock(now);
   const {model} = useHaWeather();
-  const timer = useTimerWidget();
+  const timer = leading(useBridgeTimers().timers);
   const {ripples, pressed} = useRipples();
   const current = model.current;
   const sub = current ? `${degrees(current.temperature)} · ${current.condition}` : '';
@@ -515,8 +519,7 @@ function Night({onShow}: {onShow: () => void}) {
       <TapButton className="sr-only" onPress={onShow}>Vis Foto-Ro</TapButton>
       <span className="pointer-events-none">
         <NightFace time={time} sub={sub}
-          timer={timer.state === 'koerer' || timer.state === 'pause' ? `${timer.name ?? 'Timer'} · ${timer.prim}`
-            : null} />
+          timer={timer && timer.status !== 'done' ? `${timerName(timer)} · ${timerLeft(timer.remaining)}` : null} />
       </span>
       <Ripples ripples={ripples} tone="night" />
     </div>

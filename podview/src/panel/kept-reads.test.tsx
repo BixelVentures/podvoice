@@ -12,7 +12,7 @@ import {queryClient} from '../lib/query/client';
 import {resetNav, useNav} from './nav';
 import {useRest} from './Rest';
 import {Shell} from './Shell';
-import {UNKNOWN_TEXT} from './ui';
+import {UNKNOWN_TEXT} from '../lib/ha/outcome';
 
 let fake: FakeHass;
 const advance = async (ms: number) => {

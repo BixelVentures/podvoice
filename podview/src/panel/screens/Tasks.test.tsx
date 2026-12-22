@@ -306,7 +306,7 @@ describe('Ny pligt', () => {
       throw Object.assign(new Error('Changed'), {code: 'conflict'});
     });
     await user.click(tile('Skrald'));
-    expect(await sheet.findByText('Ændringen blev afvist. Tjek listen igen.')).toBeTruthy();
+    expect(await sheet.findByText('Pligterne er ændret. Tjek listen igen.')).toBeTruthy();
     expect(pressed('Skrald')).toBe(false);
     act(() => { fake.setConnected(false); });
     await user.click(tile('Opvask'));

@@ -270,7 +270,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     const start = within(view()).getByRole('button', {name: 'Start i Stue'});
     await user.click(start);
     expect(
-      await within(view()).findByText('Du kan ikke ændre rengøringen her lige nu.'),
+      await within(view()).findByText('Blev afvist · Du kan ikke ændre rengøringen her lige nu.'),
     ).toBeTruthy();
     expect(calls('robot_start')).toHaveLength(1);
     expect(start.hasAttribute('disabled')).toBe(false);
@@ -292,7 +292,7 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     await rooms();
     // The hero says why, and the trip itself says that its outcome is unknown.
     expect(within(view()).getByText('Tidligere start er uvis; kontrollér robotten, gentag ikke')).toBeTruthy();
-    expect(within(view()).getByText(/ · Udfald ukendt$/)).toBeTruthy();
+    expect(within(view()).getByText(/ · Ikke bekræftet$/)).toBeTruthy();
     expect(within(view()).getByRole('button', {name: 'Start · alle rum'}).hasAttribute('disabled')).toBe(true);
   });
 
