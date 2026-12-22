@@ -20,6 +20,8 @@ export interface Timer {
   alerted?: boolean | null | undefined;
   // It ended while Home Assistant was down (the bridge restored it as an alarm).
   missed?: boolean | undefined;
+  // It reached 0:00 while Home Assistant was out of reach: only this page says so.
+  offline?: boolean | undefined;
   displayState?: string | undefined;
   sourceRevision?: string | undefined;
 }

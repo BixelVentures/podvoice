@@ -8,7 +8,7 @@ import type {Ref} from 'react';
 import {mergeRefs} from 'react-aria';
 import {useStore} from 'zustand';
 import {useShallow} from 'zustand/react/shallow';
-import {commands} from '../../lib/ha/commands';
+import {commands, inFlight} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {
   bridgeTimers,
@@ -73,6 +73,10 @@ export function useBridgeTimers() {
   return {endpoints, ...useEndpointTimers(theTimer(endpoints))};
 }
 
+// The timers that ended while Home Assistant was out of reach. Timer ids are never reused.
+const endedAlone = new Set<string>();
+const stops = (value: unknown) => (value as TimerAction | null)?.action === 'cancel';
+
 // One endpoint's timers from the bridge, its wishes and what a card may do.
 function useEndpointTimers(endpoint: TimerEndpoint | null) {
   const link = useLink();
@@ -95,7 +99,17 @@ function useEndpointTimers(endpoint: TimerEndpoint | null) {
   // Count down between reads while a timer runs: the page's clock is read again at each whole second after the read.
   const now = useNow();
   useRefreshAt(nextTimerTick(read.data, now));
-  const timers = bridgeTimers(read.data, now);
+  // Home Assistant is out of reach at 0:00: the page says itself that the time is up, and keeps saying it until a new
+  // read tells what became of the timer. Not for one that was asked to stop: that it still runs is a guess.
+  const outcomes = useStore(commands.store, state => state.outcomes);
+  const timers = bridgeTimers(read.data, now, id => {
+    if (link.connected) return endedAlone.has(id);
+    const wish = wishOf(`id:${id}`);
+    const outcome = endpoint ? outcomes[timerWishKey(endpoint.endpoint, `id:${id}`)] : undefined;
+    if ((inFlight(wish) && stops(wish.value)) || (outcome?.as === 'unknown' && stops(outcome.value))) return false;
+    endedAlone.add(id);
+    return true;
+  });
   const accessFor = (target: string) => timerAccess(read.data, wishOf(target));
   return {endpoint, read, timers, accessFor, wishFor: wishOf, startWish: wishOf('start')};
 }
