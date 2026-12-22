@@ -12,6 +12,7 @@
 import {useState} from 'react';
 import {createPortal} from 'react-dom';
 import {motion} from 'motion/react';
+import {NOT_SENT_TEXT, UNKNOWN_TEXT} from '../../lib/ha/outcome';
 import {useShown} from '../../lib/motion/shown';
 import {useStore} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
@@ -32,7 +33,7 @@ import {
 } from '../../ui';
 import type {HeroTitleTone, MenuGroup, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
-import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
+import {wishNotice} from '../ui';
 import {
   chooseRecipe, choiceSlots, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer,
   TripRoomsSection, UNKNOWN_START, useCleaning, useDraft,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 MAX_TOOL_RESULT_BYTES = 2_048
 MAX_PLAYBACK_TARGET_RESULT_BYTES = 4_096
@@ -138,6 +139,24 @@ def bounded_tool_output(response: object, *, max_bytes: int = MAX_TOOL_RESULT_BY
         bounded["summary"] = fallback_summary
         output = tool_result_json(bounded)
     return output
+
+
+def refused(kind: str, text: str, **extra: Any) -> dict:
+    """An honest no: nothing was done, and the same call is not made again."""
+    return {"ok": False, "error_kind": kind, "error": text, "retry_allowed": False, **extra}
+
+
+def missed(kind: str, text: str, key: str, rows: list) -> dict:
+    """Nothing carries the spoken words; the rows are what there is, and one of them may be chosen.
+
+    The words were heard, not spelled (»skraldespanden« for »Skrald ud«), so a sure match in the
+    rows allows one new try, which the prompt otherwise forbids after an error.
+    """
+    if not rows:
+        return refused(kind, text, **{key: []})
+    text += " Er én af dem helt sikkert den, så prøv igen med den; ellers spørg."
+    base = refused(kind, text, retry_allowed=True)
+    return {k: v for k, v in fitted(base, key, rows, 0, "more_from").items() if k != "more_from"}
 
 
 def fitted(base: dict, key: str, values: list, start: int, more: str) -> dict:

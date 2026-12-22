@@ -3,7 +3,8 @@ import {useState} from 'react';
 import {create} from 'zustand';
 import {sameChore, useTasks} from '../../lib/ha/tasks';
 import type {Job, Repeat} from '../../lib/ha/tasks';
-import {Button, cx, Glyph, Notice, pressable, ScrollArea, Segment, Sheet, TapButton, TapToggle, Widget} from '../../ui';
+import {Button, cx, GlideGroup, GlideText, Glyph, Notice, pressable, ScrollArea, Segment, Sheet, TapButton, TapToggle,
+  Widget} from '../../ui';
 import {SegmentLinks, ViewSelector} from '../../ui/Controls';
 import {useNav} from '../nav';
 
@@ -65,15 +66,22 @@ const taskGrid = 'grid grid-cols-[minmax(0,1fr)_268px] gap-4';
 
 // The stage is a fixed canvas, so a week cell holds six lines of 19 px, and five while a notice takes its part.
 // What is left to do comes first. Few chores may use two lines each; more than there is room for are counted.
-function WeekCell({jobs, lines}: {jobs: Job[]; lines: number}) {
+// A name too long for its lines glides to its end and back, one at a time in the whole week and today's first. What
+// is done stands still.
+const twoLines = 24;
+
+function WeekCell({jobs, lines, today}: {jobs: Job[]; lines: number; today: boolean}) {
   const shown = jobs.length > lines ? jobs.slice(0, lines - 1) : jobs;
-  const full = jobs.length >= lines;
+  const wraps = (job: Job) => jobs.length * 2 <= lines && (job.done || job.what.length <= twoLines);
+  const look = cx('shrink-0 text-[15.5px] leading-[19px] tracking-[-.02em]', jobs.length < lines && 'mb-[5px]');
   return (
     <>
-      {shown.map(job => (
-        <span lang="da" key={job.id} className={cx('w-full shrink-0 text-[15.5px] leading-[19px] tracking-[-.02em]',
-          jobs.length * 2 <= lines ? 'line-clamp-2 wrap-break-word hyphens-auto' : 'truncate',
-          !full && 'mb-[5px]', job.done ? 'font-medium text-pv-ink-3 line-through' : 'font-[650]')}>{job.what}</span>
+      {shown.map(job => !job.done && !wraps(job) ? (
+        <GlideText key={job.id} order={today ? 0 : 1} className={cx(look, 'font-[650]')}>{job.what}</GlideText>
+      ) : (
+        <span lang="da" key={job.id} className={cx(look,
+          wraps(job) ? 'line-clamp-2 wrap-break-word hyphens-auto' : 'truncate',
+          job.done ? 'font-medium text-pv-ink-3 line-through' : 'font-[650]')}>{job.what}</span>
       ))}
       {shown.length < jobs.length ? (
         <span className="text-[15.5px] leading-[19px] font-semibold tracking-[-.02em] text-pv-ink-3">
@@ -97,7 +105,7 @@ function WeekDays({board, id, lines}: {board: Board; id: number; lines: number})
         className={cx(pressable, 'flex min-h-0 min-w-0 flex-col overflow-hidden pt-[15px] pr-1.5 pl-2.5 text-left',
           'border-l border-pv-ink/10 first:border-0 data-[pressed]:bg-pv-surface-2', today && 'bg-pv-today/5')}
         onPress={() => { openDay(date, id); }}>
-        <WeekCell jobs={rows} lines={lines} />
+        <WeekCell jobs={rows} lines={lines} today={today} />
       </TapButton>
     );
   });
@@ -543,8 +551,10 @@ function TaskBoard({board}: {board: Board}) {
           {loading ? 'Henter pligter…' : 'Pligterne kan ikke vises lige nu.'}
         </p>
       ) : (
-        <FamilyBoard board={board} day={day} person={person} mode={mode} lines={problem ? 5 : 6}
-          onOpen={job => { setDraft({page: 'choose', job}); }} />
+        <GlideGroup resting={!!draft}>
+          <FamilyBoard board={board} day={day} person={person} mode={mode} lines={problem ? 5 : 6}
+            onOpen={job => { setDraft({page: 'choose', job}); }} />
+        </GlideGroup>
       )}
       <TaskSheet board={board} day={day} person={person} draft={draft} setDraft={setDraft} />
     </section>

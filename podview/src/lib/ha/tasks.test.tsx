@@ -83,6 +83,16 @@ describe('household tasks', () => {
     expect(result.current.error).toBeTruthy();
   });
 
+  it('says the list changed when another screen came first, shows its change and never sends again', async () => {
+    const {fake, read, result, writes} = await setup();
+    fake.commands.set(change, () => { throw Object.assign(new Error('Tasks changed'), {code: 'conflict'}); });
+    read.mockImplementation(message => ({week: message.week, revision: 4, jobs: [{...task, who: 3}]}));
+    act(() => { result.current.update(first(result.current), {done: true}); });
+    await waitFor(() => { expect(result.current.error).toBe('Pligterne er ændret. Tjek listen igen.'); });
+    expect(first(result.current)).toMatchObject({who: 3, done: false});
+    expect(writes()).toHaveLength(1);
+  });
+
   it('queues rapid taps, displaying the latest choice until both revisions are acknowledged', async () => {
     const {fake, result, writes} = await setup();
     fake.commands.set(change, message => ({
