@@ -121,6 +121,7 @@ _SAFE_TEMP_C = (17.0, 24.0)
 # must be added through reviewed exact metadata rather than silently becoming trusted.
 _EXPLICIT_READ_ONLY = {
     "podview_music_options",
+    "podview_recipes",
     "podvoice_timer_status",
     "GetDateTime",
     "GetLiveContext",

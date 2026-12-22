@@ -541,6 +541,10 @@ class PodViewBridge:
 
         return await podview_voice_music.start(self, plan, query, media_class, current)
 
+    def recipe_catalog(self) -> list[dict]:
+        """The recipes Opskrifter shows (blocking file read)."""
+        return _published_recipes(self.recipe_catalog_path)
+
     def wall_talk_opened(self, session: object) -> None:
         self._wall_talks.add(session)
 
