@@ -303,7 +303,7 @@ describe('Musik on the HA panel', () => {
     });
     await new Promise(resolve => setTimeout(resolve, 16_000));
     const row = speakers.queryByRole('button', {name: /^Stue/})?.textContent ?? '';
-    expect({shown: useSpeakers.getState().nextDestination, told: /ikke bekræftet/.test(row)})
+    expect({shown: useSpeakers.getState().nextDestination, told: row.includes('ikke bekræftet')})
       .toEqual({shown: 'media_player.stue', told: false});
   }, 30_000);
 
