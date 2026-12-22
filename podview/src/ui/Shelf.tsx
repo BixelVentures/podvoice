@@ -355,7 +355,9 @@ export function TopResult({title, line, cover, round = false, label, busy = fals
 
 /** The 56-px search field with its clear key (×, »Ryd søgning«; Escape too) and its »Søg« key. Its owner decides
  *  what typing does (Find musik searches by itself once the typing pauses). */
-export function SearchBox({value, onChange, onSubmit, onClear, label, placeholder, inline}: {value: string;
+export function SearchBox({value, onChange, onSubmit, onClear, label, placeholder, inline, lead}: {value: string;
+  /** A round 44-px key at the field's left end (whose Spotify it searches). The field keeps its size. */
+  lead?: ReactNode;
   inline?: {input: RefObject<HTMLInputElement | null>; active: boolean; enter: () => void; leave: () => void};
   onChange: (value: string) => void; onSubmit: () => void; onClear: () => void; label: string; placeholder: string}) {
   const submit = (event: SyntheticEvent) => {
@@ -366,8 +368,12 @@ export function SearchBox({value, onChange, onSubmit, onClear, label, placeholde
     const {input, active, enter, leave} = inline;
     return (
       <form role="search" aria-label={label} onSubmit={submit}
-        className="relative flex h-[52px] min-w-0 flex-1 items-center gap-3 rounded-pv-pill bg-pv-surface pr-1 pl-5
-          text-pv-ink-3 shadow-pv-edge focus-within:shadow-[inset_0_0_0_2px_var(--color-pv-ink)]">
+        className={cx(`relative flex h-[52px] min-w-0 flex-1 items-center gap-3 rounded-pv-pill bg-pv-surface pr-1
+          text-pv-ink-3 shadow-pv-edge`,
+        // Only the text field lights the edge, not the key in front of it.
+        lead ? 'pl-1 has-[input:focus]:shadow-[inset_0_0_0_2px_var(--color-pv-ink)]'
+          : 'pl-5 focus-within:shadow-[inset_0_0_0_2px_var(--color-pv-ink)]')}>
+        {lead}
         <Glyph name="search" size={20} />
         <input type="search" enterKeyHint="search" aria-label={label} placeholder={placeholder}
           ref={input} maxLength={160} value={value} onFocus={enter}

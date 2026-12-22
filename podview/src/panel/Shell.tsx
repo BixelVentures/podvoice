@@ -15,6 +15,7 @@ import {useCatalog, useLink, usePanelConfig} from '../lib/ha/transport';
 import {cx, installScrollGuard, Topbar, weatherGlyph} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
+import {PROFILE_KEY} from '../lib/ha/profile';
 import {installIdleHome, modalOpen} from './health';
 import {CONNECTING_TEXT, useLinkState} from './link';
 import {Evening} from './evening';
@@ -344,7 +345,7 @@ function ScrollHairline() {
 
 // The screen that tells how a slow command ended (commands.ts `stands`).
 const toldOn = (key: string): ScreenId => key.startsWith('vehicle:') ? 'vehicle'
-  : key.startsWith('vacuum.') ? 'robot' : 'radio';
+  : key.startsWith('vacuum.') ? 'robot' : key === PROFILE_KEY ? 'find' : 'radio';
 
 // How long the previous screen stays mounted without a visit, and a prewarmed one without its push.
 export const PREVIOUS_KEEP_MS = 60_000;

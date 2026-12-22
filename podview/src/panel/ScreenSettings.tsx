@@ -279,7 +279,7 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
             {/* The build stays for diagnostics, as a labelled row (G7 #23). */}
             <ListRow tone="line" className={cx(ROW, 'justify-between gap-6')}>
               <span className="shrink-0 font-semibold">Version</span>
-              <ListValue className="min-w-0 shrink truncate font-pv-mono text-[13px] leading-[18px]" data-diag="">
+              <ListValue className="min-w-0 shrink truncate text-[13px] leading-[18px]" data-diag="">
                 {diagnostics}</ListValue>
             </ListRow>
           </div>

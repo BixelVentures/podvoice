@@ -234,7 +234,7 @@ function AlarmView({
         >
           Tiden er gået
         </span>
-        <strong className="mt-2 font-pv-mono text-[64px] leading-none font-medium tracking-[-0.04em]">0:00</strong>
+        <strong className="mt-2 text-[64px] leading-none font-semibold tracking-[-0.04em]">0:00</strong>
       </div>
       <p
         id="timer-alert-status"

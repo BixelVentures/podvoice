@@ -24,6 +24,9 @@ export function failureCode(failure: HaFailure) {
 }
 
 export const NO_ANSWER = 'timeout';
+// A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
+export const aboutProfile = (reason: string) =>
+  / et andet sted$|profilen er ledig$|Spotify-profil$/.test(reason);
 
 interface HaError {
   code: string;
@@ -74,6 +77,17 @@ export const RULES: readonly Rule[] = [
   {fault: 'policy', domain: 'podconnect', key: 'other_account_playing',
     text: error => `En anden Spotify-konto spiller${inRoom(error)}`},
   {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
+
+  // ---- PodConnect: the Spotify profiles --------------------------------------------------------------------------
+  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken. The household's own
+  // profile is named »Huset«.
+  {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere', text: error => {
+    const name = place(error, 'name');
+    return name === 'Huset' ? 'Husets Spotify spiller et andet sted'
+      : `${name || 'Profilen'} hører musik et andet sted`;
+  }},
+  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Kan ikke se, om profilen er ledig'},
+  {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
 
   // ---- PodConnect: why nothing happened -------------------------------------------------------------------------
   {fault: 'rate_limited', domain: 'podconnect', key: 'spotify_paused', text: error => {
