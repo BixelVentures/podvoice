@@ -54,7 +54,7 @@ from .device_control import (
 )
 from .execution_policy import ExecutionContext, ExecutionPolicy, Risk, normalize_arguments
 from .ha_timers import TOOLS as TIMER_TOOLS
-from .ha_timers import HomeAssistantTimers
+from .ha_timers import WALL_TIMERS, HomeAssistantTimers, WallTimers
 from .integration_rules import IntegrationRules
 from .mcp_client import HomeAssistantMCP, McpError
 from .podview_locality import LocalityOwner
@@ -472,6 +472,7 @@ class ToolRouter:
         self._entity_index_at = 0.0
         self._entity_lock = asyncio.Lock()
         self.timers = HomeAssistantTimers(client, supervisor_token)
+        self.wall_timers = WallTimers(client, supervisor_token)
         # The integration's robot and car rules, shared with the PodView panel.
         self.integration_rules = IntegrationRules(client, supervisor_token)
         self._podview_music_owner = None
@@ -834,6 +835,7 @@ class ToolRouter:
                 else None
             )
             self.timers.discover(domains)
+            self.wall_timers.discover(domains)
             self.integration_rules.discover(domains)
             self._services_retry = None
             snap = self._discovery
@@ -876,6 +878,7 @@ class ToolRouter:
             )
             self._recovery_wakeup.set()
             self.timers.discover([])
+            self.wall_timers.discover([])
             self.integration_rules.discover([])
             snap = self._discovery
             self._discovery = _DiscoverySnapshot(
@@ -1328,7 +1331,13 @@ class ToolRouter:
         return declarations
 
     def timer_declarations(self, endpoint: str) -> list[dict]:
-        return self.timers.declarations(endpoint)
+        return self._timer_owner(endpoint).declarations(endpoint)
+
+    def _timer_owner(self, endpoint: str) -> HomeAssistantTimers:
+        return self.wall_timers if endpoint == WALL_TIMERS else self.timers
+
+    async def prepare_wall_timers(self) -> None:
+        await self.wall_timers.prepare()
 
     @staticmethod
     def _compose_declarations(
@@ -1646,7 +1655,7 @@ class ToolRouter:
                 return self._stale_execution()
             try:
                 result = await asyncio.wait_for(
-                    self.timers.dispatch(
+                    self._timer_owner(timer_endpoint).dispatch(
                         name,
                         dispatch_args,
                         timer_endpoint,

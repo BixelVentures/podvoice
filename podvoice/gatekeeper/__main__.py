@@ -349,10 +349,10 @@ def _saved_live_closing_guard(path: Path | None = None) -> tuple[float | None, s
 
 
 def _wall_preparation(cfg: Config, tools: Any, room: str) -> dict:
-    from .talk import TALK_ROOM
+    from .ha_timers import WALL_TIMERS
     from .thin import session_declarations
 
-    _, declarations = session_declarations(tools, TALK_ROOM, live=True, navigate=True)
+    _, declarations = session_declarations(tools, WALL_TIMERS, live=True, navigate=True)
     brain = _make_live_brain(
         cfg, declarations, input_rate=OPENAI_RATE, room_context=_room_context(room)
     )
@@ -786,6 +786,7 @@ async def run(cfg: Config) -> None:
     async def _prepare_talk(room, owner, sdp):
         if not cfg.openai_api_key or room not in sessions or attention is None:
             raise ValueError("unavailable")
+        await tools.prepare_wall_timers()
         return await tickets.prepare(
             room, owner, cfg.openai_api_key, _wall_preparation(cfg, tools, room), sdp
         )

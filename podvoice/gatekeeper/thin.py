@@ -33,6 +33,7 @@ from .device_control import TOOL_NAMES as DEVICE_CONTROL_TOOL_NAMES
 from .events import Event, EventType, State
 from .execution_policy import ExecutionContext, PendingAction, Risk, assess_tool
 from .ha_timers import TOOLS as TIMER_TOOLS
+from .ha_timers import WALL_TIMERS
 from .led import led_command_for
 from .playout import PlayoutClock
 from .podconnect import AttentionRefused
@@ -665,11 +666,13 @@ def _direct_weather_input(name: object, args: object) -> bool:
     )
 
 
-def session_declarations(tools, room: str, *, live: bool, navigate: bool) -> tuple[list, list]:
+def session_declarations(
+    tools, timer_endpoint: str, *, live: bool, navigate: bool
+) -> tuple[list, list]:
     """The same tool contract at preparation and wake. Only wake can authorize execution."""
     decls = list(tools.declarations()) if tools is not None else []
     if tools is not None and hasattr(tools, "timer_declarations"):
-        decls.extend(tools.timer_declarations(room))
+        decls.extend(tools.timer_declarations(timer_endpoint))
     private_domain_declarations = decls
     # Lifecycle semantics are available for every provider/session, but this
     # reserved signal is handled by ThinSession and never dispatched to HA.
@@ -745,6 +748,8 @@ class ThinSession:
         # room's cards. Identity only; the other session is never called.
         self._presentation_room = presentation_room or room
         self._presentation_owner = presentation_owner
+        # A conversation that speaks for a room on the wall uses the wall's own timers.
+        self._timer_endpoint = room if presentation_owner is None else WALL_TIMERS
         self._wall_thread: str | None = None
         self._wall_navigation_revision: int | None = None
         self._wall_navigation_delegations: set[str] = set()
@@ -1639,12 +1644,17 @@ class ThinSession:
         # goes green from on_link(True) — a REAL completed connect (0.86 field bug:
         # device changed IP, dot stayed green for days while every wake died).
         self.playback.start()
-        if self.tools is not None and hasattr(self.tools, "timers"):
+        # The wall's timers are shown and rung by PodView itself: no delivery loop here.
+        if (
+            self.tools is not None
+            and hasattr(self.tools, "timers")
+            and self._timer_endpoint != WALL_TIMERS
+        ):
             self._timer_poll_task = asyncio.create_task(self._poll_timers(), name="thin-ha-timers")
 
     async def aclose(self) -> None:
         self._closing = True
-        if self.tools is not None and hasattr(self.tools, "timers"):
+        if self._timer_poll_task is not None:
             self.tools.timers.unbind(self.room)
         self._timer_interrupt.set()
         if self._timer_alarm_task is not None:
@@ -2093,9 +2103,13 @@ class ThinSession:
                 )
         # Tool declarations are part of session.update, which connect() sends. Setting
         # them afterwards made HA/PodConnect changes arrive one conversation late.
+        if self._timer_endpoint == WALL_TIMERS and hasattr(self.tools, "prepare_wall_timers"):
+            await self.tools.prepare_wall_timers()
+            if not opening_is_current():
+                return
         private_domain_declarations, decls = session_declarations(
             self.tools,
-            self.room,
+            self._timer_endpoint,
             live=self.live_alpha,
             navigate=self._wall_talk()
             and isinstance(self.voicepe, BrowserLink)
@@ -4263,7 +4277,10 @@ class ThinSession:
                             call.args,
                             execution_context=context,
                             **(
-                                {"timer_endpoint": self.room, "completed_call_id": call.id}
+                                {
+                                    "timer_endpoint": self._timer_endpoint,
+                                    "completed_call_id": call.id,
+                                }
                                 if self._accepts_keyword(self.tools.dispatch, "completed_call_id")
                                 else {}
                             ),
@@ -7910,7 +7927,7 @@ class ThinSession:
             if self._accepts_keyword(dispatch, "execution_context"):
                 dispatch_kwargs["execution_context"] = self._execution_context(turn)
             if self._accepts_keyword(dispatch, "completed_call_id"):
-                dispatch_kwargs.update(timer_endpoint=self.room, completed_call_id=tc.id)
+                dispatch_kwargs.update(timer_endpoint=self._timer_endpoint, completed_call_id=tc.id)
                 if tc.name in TIMER_TOOLS and self._accepts_keyword(dispatch, "execution_guard"):
                     dispatch_kwargs["execution_guard"] = lambda: (
                         self._active
