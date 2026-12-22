@@ -1,7 +1,7 @@
 // Find musik's reads kept warm from the page's start (the shell's staggered warm-up, panel/prefetch.tsx): the same
 // queries with the same keys and options as Find musik, one read per step, so Find musik's first frame has its
 // shelves, never an empty busy one. Nothing more is read than Find musik reads when it opens: each read once now, then
-// only when Find musik opens on an answer older than its staleTime (and the default themes once per
+// only when Find musik opens on an answer older than its staleTime (and the default theme once per
 // session), never by itself; the integration caches them too (Spotify's shared quota). The shell starts the steps
 // once HA and the room catalogue are there. The AI picks are never read here: the visible music widget, idle player
 // and Find musik share their own cached read.
@@ -41,7 +41,7 @@ function RecentContexts() {
   return null;
 }
 
-// »Mest spillet« fills its six with the short-term top artists.
+// »Jeres musik«: the short-term top artists.
 function TopArtists() {
   useTopArtists(useReady());
   return null;
@@ -65,15 +65,6 @@ function DayPartTheme() {
   return null;
 }
 
-// The second row has its own default. Warm only its first available theme in a separate idle slot.
-function FeelingTheme() {
-  const ready = useReady();
-  const moods = useMoods(ready);
-  const first = moods.data?.find(group => group.id === 'feeling')?.themes[0];
-  useTheme(ready && first ? first.id : null);
-  return null;
-}
-
 export const FIND_MUSIC_PREFETCH = [
-  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, DayPartTheme, FeelingTheme,
+  Moods, RecentlyPlayed, TopTracks, RecentContexts, TopArtists, DayPartTheme,
 ] as const;

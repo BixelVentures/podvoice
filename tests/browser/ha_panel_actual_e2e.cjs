@@ -14,7 +14,7 @@
 // 7. The loader: HA busy (the bundle answers 503 twice) delays the panel, it never fails it.
 // 8. A reload while HA is disconnected: the cards are marked last known and a tap says »Ikke sendt«; the link
 //    coming back clears it.
-// 9. The parity screens: Find musik (one queue, AI-valgt, Stemning/Humør, search), »Afspil på« (pull down to close),
+// 9. The parity screens: Find musik (one queue, AI-valgt, Humør, search), »Afspil på« (pull down to close),
 //    Radio (P1 first, starter → needle, Stop in the player and on Ro),
 //    Robot (rooms, settings, recipes, journal), Bil (hero, history, wake warning, the integration's confirmation
 //    step), Svar from the topbar with a live answer and »1 nyt svar«, Ro with its music button and the full-screen
@@ -509,7 +509,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}),false,
   {hold:true});
  await panel.locator('#find-view').getByRole('button',{name:/^Afspil /}).first().waitFor();
- // Find musik: »AI-valgt« with its reason, Stemning/Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
+ // Find musik: »AI-valgt« with its reason, Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
  await findMusicSteps(page,{sleep,assert});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await transition('Radio (cold)',panel.locator('#home-view').getByRole('button',{name:/^Radio, /}),false,{hold:true});

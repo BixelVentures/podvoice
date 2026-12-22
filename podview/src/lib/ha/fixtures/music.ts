@@ -165,7 +165,7 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     if (fakeFindMusic.addon !== 'up')
       return answer({ok: false, error: fakeFindMusic.addon, shelves: []});
     return answer({ok: true, ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}), shelves: [
-      {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
+      {id: 'ai_moment', title: 'Hygge i regnvejret', why: 'Fordi det regner og det er torsdag aften.',
         line: 'Regnvejr og torsdag aften', items: FAKE_PLAYLISTS.map(playlist)},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',
         items: FAKE_PLAYLISTS.slice(3, 5).map(playlist)},

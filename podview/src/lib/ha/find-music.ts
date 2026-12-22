@@ -1,7 +1,7 @@
 // Find musik B's reads beyond the library shelves (custom_components/podvoice/find_music.py): Spotify search through
 // PodConnect (podvoice.music_search: a theme's playlists, at most 10; the page's own search mixed, a top result then
 // songs, playlists, albums and artists, at most 8 of each, from one Spotify search), the Stemning and Humør themes
-// (podvoice.music_moods, the add-on's own tables), the AI's shelves (podvoice.music_picks: the add-on's search ideas
+// (podvoice.music_moods, the add-on's own tables: one row, »Humør«), the AI's shelves (podvoice.music_picks: the add-on's search ideas
 // and reasons, real playlists from Spotify search) and the short-term top artists (podvoice.music_top_artists). Everything is read only on request and kept in the query cache: Spotify's quota is shared, so
 // a theme, a query or the AI picks are read at most once per ten minutes (the integration caches as well). The page's
 // own choices (the submitted query, each row's choice) are UI state in one Zustand store; a new choice replaces the
@@ -27,10 +27,12 @@ export const itemSchema = z.object({
   name: z.string().min(1).max(256),
   byline: z.string().max(512).nullable(),
   artwork: z.string().regex(IMAGE).nullable(),
-  // When it was last played (»Fortsæt med at lytte«), else absent.
+  // When it was last played (»Fortsæt«), else absent.
   played_at: z.string().regex(PLAYED_AT).nullable().optional(),
   // How often it occurs in Spotify's recently played window (»Mest spillet«), when PodConnect says so.
   play_count: z.number().int().min(1).max(50).optional(),
+  // Which of the AI's ideas for the moment it came from (Hjem shows three that differ); absent elsewhere.
+  idea: z.number().int().min(0).max(9).optional(),
 }).refine(item => item.uri.split(':')[1] === item.kind);
 export type FindItem = z.infer<typeof itemSchema>;
 
@@ -283,7 +285,7 @@ const recentSchema = z.union([
   z.looseObject({ok: z.literal(false), error: errorSchema}),
 ]);
 
-// »Fortsæt med at lytte«: what was listened to as contexts (podvoice.music_recent: PodConnect's recently played
+// »Fortsæt«: what was listened to as contexts (podvoice.music_recent: PodConnect's recently played
 // contexts, newest first, each once). Read with the other shelves, kept as long (Spotify's shared quota).
 export function useRecentContexts(enabled = true) {
   return useQuery({
@@ -291,7 +293,7 @@ export function useRecentContexts(enabled = true) {
     queryKey: findKey('recent'),
     enabled,
     queryFn: async () => {
-      const value = await read('music_recent', {}, recentSchema);
+      const value = await withReadDeadline(read('music_recent', {}, recentSchema));
       noteWaiting('recent', value);
       if (!value.ok) throw new FindFailure(value.error);
       return {items: value.items.filter(item => item.kind !== 'track')};
@@ -299,7 +301,7 @@ export function useRecentContexts(enabled = true) {
   });
 }
 
-// The shortcuts and the artist shelf share Spotify's short-term top artists (the last four weeks).
+// The artists in »Jeres musik«: Spotify's short-term top artists (the last four weeks).
 export function useTopArtists(enabled = true) {
   return useQuery({
     ...options,
@@ -446,11 +448,10 @@ const tracksSchema = z.looseObject({
 });
 type Track = z.infer<typeof tracksSchema>['tracks'][number];
 
-// PodConnect's library shelves, titled as Hylder: the top tracks (»Det, I spiller mest«) and what was played last
-// (»Fortsæt med at lytte«).
+// PodConnect's library shelves, the top tracks (»Topsange« in »Jeres musik«) and what was played last (»Fortsæt«).
 export const SHELVES = [
-  {kind: 'top', label: 'For dig', service: 'top_tracks', detail: 'Dine topsange'},
-  {kind: 'recent', label: 'Fortsæt med at lytte', service: 'recently_played', detail: ''},
+  {kind: 'top', label: 'Topsange', service: 'top_tracks', detail: 'Dine topsange'},
+  {kind: 'recent', label: 'Fortsæt', service: 'recently_played', detail: ''},
 ] as const;
 export type LibraryShelfKind = (typeof SHELVES)[number];
 
@@ -519,13 +520,7 @@ function libraryItems(items: FindItem[], kind: 'playlist' | 'artist'): FindItem[
   return items.filter((item, index) => item.kind === kind && items.findIndex(row => row.uri === item.uri) === index);
 }
 
-/** Up to three of each, using spare places for more of the other kind. The two URI namespaces are disjoint. */
-export function musicShortcuts(playlists: readonly FindItem[], artists: readonly FindItem[]): FindItem[] {
-  const first = playlists.slice(0, Math.max(3, 6 - artists.length));
-  return [...first, ...artists.slice(0, 6 - first.length)];
-}
-
-/** »Fortsæt med at lytte«: the contexts first, then what was played on its own, each album once. */
+/** »Fortsæt«: the contexts first, then what was played on its own, each album once. */
 export function continueItems(contexts: readonly FindItem[], tracks: readonly FindItem[], limit: number): FindItem[] {
   const rows: FindItem[] = [];
   for (const item of [...contexts, ...tracks]) {
@@ -540,19 +535,25 @@ export const failureText = (error: unknown) =>
 
 // ---- The page's own choices ------------------------------------------------------------------------------------
 
+// »Jeres musik«: one row that switches between what the account and this wall have.
+export type LibraryTab = 'playlists' | 'artists' | 'top' | 'favorites';
+
 interface FindChoices {
   // The last submitted search (trimmed), or none.
   query: string | null;
-  // Explicit choices only. Until then the first visible chip follows the current order in each row.
-  themes: Partial<Record<MoodGroup['id'], string>>;
+  // Explicit choices only. Until then each row has its own default.
+  theme: string | null;
+  library: LibraryTab | null;
   submit: (query: string) => void;
   clear: () => void;
-  choose: (group: MoodGroup['id'], theme: string) => void;
+  choose: (theme: string) => void;
+  chooseLibrary: (tab: LibraryTab) => void;
 }
 
 export const useFindChoices = create<FindChoices>(set => ({
   query: null,
-  themes: {},
+  theme: null,
+  library: null,
   submit: query => {
     const text = query.split(/\s+/).filter(Boolean).join(' ').slice(0, 160);
     set({query: text || null});
@@ -560,13 +561,16 @@ export const useFindChoices = create<FindChoices>(set => ({
   clear: () => {
     set({query: null});
   },
-  choose: (group, theme) => {
-    set(state => ({themes: {...state.themes, [group]: theme}}));
+  choose: theme => {
+    set({theme});
+  },
+  chooseLibrary: library => {
+    set({library});
   },
 }));
 
 export function resetFindChoices() {
-  useFindChoices.setState({query: null, themes: {}});
+  useFindChoices.setState({query: null, theme: null, library: null});
   useFindWaiting.setState({reads: {}});
 }
 

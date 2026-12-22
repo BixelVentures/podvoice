@@ -16,6 +16,7 @@ from gatekeeper.podview import BRIDGE
 from gatekeeper.podview_enrichment import MODEL, RequestAllowance
 from gatekeeper.podview_find_music import (
     FindMusicPlanner,
+    _model_body,
     compose,
     configured_planner,
     facts_for,
@@ -185,8 +186,39 @@ def test_the_moments_ideas_are_up_to_five_distinct_then_the_day_parts_own():
     ]
     [moment] = compose(facts, rows)
     # The day part's own theme (afternoon: indie) is one of the model's already: not twice, case-blind.
-    assert moment["queries"] == ["Indie", "sunny indie", "acoustic pop", "nordic folk", "dream pop"]
+    # Hjem shows the first three ideas: the near-copies (»sunny indie«, more pop) wait behind the different ones.
+    assert moment["queries"] == ["Indie", "acoustic pop", "nordic folk", "sunny indie", "dream pop"]
     assert moment["line"] == "Solskin og mandag eftermiddag"
+
+
+def test_near_copies_of_one_idea_wait_behind_the_different_ideas():
+    facts = facts_for(date(2026, 11, 19), 15, {"condition": "cloudy", "temperature": 6}, [])
+    row = {"slot": "moment", "title": "Hygge i gråvejret", "basis": ["weather"]}
+    asked = ["rainy jazz", "rainy day jazz", "jazz for rainy days", "dansk pop", "nordic folk"]
+    [moment] = compose(facts, [{**row, "queries": asked}])
+    assert moment["queries"] == [
+        "rainy jazz",
+        "dansk pop",
+        "nordic folk",
+        "indie",
+        "rainy day jazz",
+        "jazz for rainy days",
+    ]
+    assert moment["title"] == "Hygge i gråvejret"
+    # The same title on a sunny day would be untrue: the page shows its own headline instead.
+    sunny = facts_for(date(2026, 11, 19), 15, {"condition": "sunny", "temperature": 6}, [])
+    [moment] = compose(sunny, [{**row, "queries": asked}])
+    assert moment["title"] == "Til torsdag eftermiddag"
+
+
+def test_the_longest_facts_still_fit_the_bounded_request():
+    facts = facts_for(
+        date(2026, 12, 23),
+        23,
+        {"condition": "lightning-rainy", "temperature": -10},
+        ["å" * 128] * 5,
+    )
+    assert _model_body(facts, ["moment", "artist", "daypart", "season"])
 
 
 async def test_a_failed_plan_is_not_asked_again_and_no_allowance_means_no_call(tmp_path):

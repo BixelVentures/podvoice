@@ -221,8 +221,8 @@ async function compare(page, actual, expected) {
     // Opening the music widget after a direct visit to Kø restores Lyt nu and the first collection.
     await find.getByRole('radio', {name: 'Lyt nu', exact: true, checked: true}).waitFor();
     await find.getByRole('button', {name: 'Åbn Rainy Jazz'}).waitFor();
-    await find.getByRole('group', {name: 'Hør igen', exact: true})
-      .getByRole('button', {name: /^Afspil /}).nth(3).waitFor();
+    await find.getByRole('group', {name: 'Fortsæt', exact: true})
+      .getByRole('button', {name: /^(Åbn|Afspil) /}).nth(5).waitFor();
     await shoot('find-musik');
     // A row scrolled into its middle fades at both ends, on its frame that does not scroll (owner, 30 Nov: while a
     // shelf was dragged both fades went; the fades follow the scroll position only).
@@ -659,7 +659,7 @@ async function compare(page, actual, expected) {
     await panel.getByRole('button', {name: 'Opdater lys'}).waitFor();
     await shoot('lys-ikke-forbundet');
 
-    // Find musik without AI (the add-on is away): the day part's own Stemning theme under the same title, no tag;
+    // Find musik without AI (the add-on is away): the day part's own theme under the same title, no tag;
     // then a search with mixed results (a top result and songs, then playlists, albums and artists). A fresh page,
     // so the AI picks are read again (they are kept per day part).
     await page.goto(base + '/ha_panel/host.html', {waitUntil: 'load'});
@@ -671,8 +671,8 @@ async function compare(page, actual, expected) {
     await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
     const plain = panel.locator('[data-screen=find]');
     await plain.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
-    await plain.getByRole('group', {name: 'Hør igen', exact: true})
-      .getByRole('button', {name: /^Afspil /}).nth(3).waitFor();
+    await plain.getByRole('group', {name: 'Fortsæt', exact: true})
+      .getByRole('button', {name: /^(Åbn|Afspil) /}).nth(5).waitFor();
     await page.waitForFunction(() => window.fakeHass.calls.some(call => call.service === 'music_picks'));
     await shoot('find-musik-uden-ai');
     const field = plain.getByRole('searchbox', {name: 'Søg efter musik'});
