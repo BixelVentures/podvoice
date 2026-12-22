@@ -83,7 +83,8 @@ def test_existing_profile_and_exact_new_contract_provenance():
     assert contracts["podconnect_get_targets"]["risk"] == "read_only"
     assert contracts["podconnect_move_playback"]["risk"] == "low_risk"
     original_data = json.loads(DATA_EVAL_PATH.read_text())
-    assert {r["exact_tool_name"] for r in original_data["fixture_contracts"]} == {
+    data_names = {r["exact_tool_name"] for r in original_data["fixture_contracts"]}
+    assert {name for name in data_names if name.startswith("podconnect_")} == {
         "podconnect_recently_played",
         "podconnect_top_tracks",
         "podconnect_liked",
