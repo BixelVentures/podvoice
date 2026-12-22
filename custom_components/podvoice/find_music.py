@@ -26,9 +26,11 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
 - ``podvoice.music_picks``: the AI's shelves. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
   allowance); it is asked on loopback (``POST /view/api/find-music/picks``, the addon_bridge pattern) for search
   ideas and honest reasons, from the local date and hour, the panel's weather entity and the top artist names. The
-  playlists come from PodConnect search here; the moment's shelf (Find musik's first) searches its ideas in order
-  until it has 8-10 different playlists, the others two ideas each. A stopped add-on is ``addon_unavailable``
-  within seconds, and search and moods keep working without it.
+  playlists come from PodConnect search here; the moment's shelf (Find musik's first) takes the best few from each
+  of its ideas in turn until it has ten different playlists (usually four searches), the others two ideas each. What
+  the family already plays comes first within an idea. Each of the moment's rows carries its idea's number, so Hjem
+  can show three that differ. A stopped add-on is ``addon_unavailable`` within seconds, and search and moods keep
+  working without it.
 
 While Spotify asks us to wait (a rate limit), a read answers with the last answer of the same read that got through,
 marked ``stale: "rate_limited"``: the panel keeps its shelves and says so quietly. For picks, one private
@@ -88,10 +90,11 @@ READ_BUDGET_S = 10
 CACHE_ENTRIES = 64
 SHELF_ITEMS = 12
 QUERIES_PER_SHELF = 2
-# Find musik's first shelf: its row scrolls with 8-10 playlists; up to six ideas (the add-on's five and the day
-# part's own Stemning query), searched one after the other only until the row is full.
+# Find musik's first shelf: its row scrolls with ten playlists; up to six ideas (the add-on's five and the day
+# part's own Stemning query), searched one after the other only until the best few of each fill the row.
 MOMENT_ITEMS = 10
 MOMENT_QUERIES = 6
+MOMENT_PER_IDEA = 3
 # The mixed search: the five types Find musik shows, each row at most this many (one Spotify call in all). A podcast
 # is its show (PodConnect's room players start it as a context); an episode alone is left out (Spotify's search
 # names no show for it).
@@ -907,6 +910,46 @@ class FindMusic:
             items.append(item)
         return items
 
+    @classmethod
+    def _mixed_ideas(cls, found: list[list[dict]], limit: int) -> list[dict]:
+        """The best few of every idea in turn, so the row never shows one idea's near-copies side by side.
+
+        Only a plan with too few ideas to fill the row takes more than MOMENT_PER_IDEA from one of them.
+        """
+        ideas: list[list[dict]] = []
+        used: set[str] = set()
+        names: set[str] = set()
+        for number, rows in enumerate(found):
+            fresh = [row for row in rows if row["name"].casefold() not in names]
+            ideas.append([{**row, "idea": number} for row in cls._distinct([fresh], used, limit)])
+            used.update(row["uri"] for row in ideas[-1])
+            names.update(row["name"].casefold() for row in ideas[-1])
+        turns = [
+            [idea[turn] for idea in ideas if turn < len(idea)]
+            for turn in range(max(map(len, ideas), default=0))
+        ]
+        return [item for turn in turns for item in turn][:limit]
+
+    def _played_first(self, account: str, rows: list[dict], artists: list[str]) -> list[dict]:
+        """Within one idea: what the family has played or saved, then lists named after an artist they hear a lot.
+
+        Only answers this module already holds are used: no Spotify read is made for the order.
+        """
+        known = {
+            item["uri"]
+            for kind in ("recent", "playlists")
+            for item in self._last.get((kind, account), [])
+        }
+        favourites = [f" {name.casefold()} " for name in artists]
+
+        def rank(row: dict) -> int:
+            if row["uri"] in known:
+                return 0
+            words = f" {row['name'].casefold()} "
+            return 1 if any(artist in words for artist in favourites) else 2
+
+        return sorted(rows, key=rank)
+
     async def _remember_picks(self, account: str, shelves: list[dict]) -> None:
         # One snapshot, no listening history, model facts, queries or reasons.
         rows = {}
@@ -914,7 +957,11 @@ class FindMusic:
             key = shelf["id"]
             rows[key] = {
                 "items": [
-                    {field: item[field] for field in ("uri", "name", "artwork")}
+                    {
+                        field: item[field]
+                        for field in ("uri", "name", "artwork", "idea")
+                        if field in item
+                    }
                     for item in shelf["items"]
                 ]
             }
@@ -959,6 +1006,9 @@ class FindMusic:
                 return []
             if len(playlists) != len(items):
                 return []
+            for playlist, item in zip(playlists, items, strict=True):
+                if type(item.get("idea")) is int and 0 <= item["idea"] < MOMENT_QUERIES:
+                    playlist["idea"] = item["idea"]
             title = _text(row.get("title"), 48) or "Tidligere forslag"
             shelves.append(_earlier_shelf(key, title, playlists))
         self._last_picks[account] = snapshot
@@ -1038,12 +1088,15 @@ class FindMusic:
             if moment:
                 found = []
                 for query in shelf["queries"]:
-                    found.append(await lookup(query))
-                    if failure or len(self._distinct(found, used, limit)) >= limit:
+                    rows = await lookup(query)
+                    found.append(self._played_first(account, rows, facts["artists"]))
+                    best = [row for idea in found for row in idea[:MOMENT_PER_IDEA]]
+                    if failure or len(self._distinct([best], used, limit)) >= limit:
                         break
+                items = self._mixed_ideas(found, limit)
             else:
                 found = await asyncio.gather(*(lookup(query) for query in shelf["queries"]))
-            items = self._distinct(found, used, limit)
+                items = self._distinct(found, used, limit)
             used.update(item["uri"] for item in items)
             if items:
                 shelves.append(

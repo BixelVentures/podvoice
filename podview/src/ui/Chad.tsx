@@ -2,6 +2,7 @@ import {cancelFrame, frame, MotionGlobalConfig, useReducedMotion} from 'motion/r
 import {useEffectEvent, useLayoutEffect, useRef} from 'react';
 import {useIdleHomeOnBattery} from '../lib/motion/idle-home';
 import {useShown} from '../lib/motion/shown';
+import {still as wall} from '../lib/motion/still';
 import {DUR, SPRING, springParams} from '../lib/motion/tokens';
 import {cx} from './tv';
 
@@ -343,6 +344,13 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
     const update = ({timestamp}: {timestamp: number}) => {
       // Motion may still finish a callback in the current frame after cancelFrame.
       if (!running || last === null || delay !== undefined) return;
+      // While a screen moves, the resting face keeps its pose: the frame is the move's. It goes on from there.
+      if (phase === 'ready' && wall.getState().moves > 0) {
+        since += timestamp - last;
+        last = timestamp;
+        if (quiet) schedule();
+        return;
+      }
       if (quiet) {
         since += max(0, timestamp - last - 32);
         paint(timestamp);

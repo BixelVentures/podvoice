@@ -736,6 +736,79 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         # An older add-on without the short line: the long reason stands in its place.
         self.assertEqual(result["shelves"][1]["line"], "Fordi der er 35 dage til jul.")
 
+    def answer_with(self, lists):
+        """Spotify's playlists for each query, in its own order."""
+
+        async def search_playlists(call):
+            query = call.data["query"]
+            self.calls.append(("search_playlists", dict(call.data)))
+            return {
+                "ok": True,
+                "schema": "podconnect.search_playlists.v1",
+                "config_entry_id": call.data["config_entry_id"],
+                "source": "spotify_web_api",
+                "query": query,
+                "playlists": [
+                    {"uri": playlist(f"{query}{i}".replace(" ", "")), "name": name}
+                    for i, name in enumerate(lists.get(query, ()))
+                ],
+            }
+
+        self.hass.services.async_register(
+            "podconnect",
+            "search_playlists",
+            search_playlists,
+            supports_response=SupportsResponse.ONLY,
+        )
+
+    async def test_the_moments_row_mixes_the_ideas_with_what_the_family_plays_first(self):
+        self.answer_with(
+            {
+                "rainy jazz": [f"Rainy Jazz {i}" for i in range(10)],
+                "indie folk": ["Indie Folk", "This Is Bon Iver", "Folk Mix", "Quiet Folk"],
+                "dansk pop": ["Dansk Pop", "Ny Dansk Pop", "Fredagsbar"],
+                "evening jazz": ["Evening Jazz", "Late Jazz"],
+            }
+        )
+        queries = ["rainy jazz", "indie folk", "dansk pop", "evening jazz", "never asked"]
+        self.addon_answer = {**PLAN, "shelves": [{**PLAN["shelves"][0], "queries": queries}]}
+        owner = find_music.FindMusic(self.hass)
+        # Already read for »Jeres musik«: the order costs no Spotify read of its own.
+        saved = {"uri": playlist("danskpop2"), "name": "Fredagsbar"}
+        owner._last[("playlists", ACCOUNT)] = [saved]
+        result = await owner.picks(None)
+        moment = result["shelves"][0]["items"]
+        self.assertEqual(
+            [(item["idea"], item["name"]) for item in moment],
+            [
+                (0, "Rainy Jazz 0"),
+                (1, "This Is Bon Iver"),
+                (2, "Fredagsbar"),
+                (3, "Evening Jazz"),
+                (0, "Rainy Jazz 1"),
+                (1, "Indie Folk"),
+                (2, "Dansk Pop"),
+                (3, "Late Jazz"),
+                (0, "Rainy Jazz 2"),
+                (1, "Folk Mix"),
+            ],
+        )
+        asked = [data["query"] for name, data in self.calls if name == "search_playlists"]
+        self.assertEqual(asked, queries[:4])
+        # A restart without AI still knows which of them belong together.
+        self.addon_answer = {"ok": False, "error": "ai_failed"}
+        earlier = await find_music.FindMusic(self.hass).picks(None)
+        self.assertEqual(earlier["shelves"][0]["items"], moment)
+
+    async def test_one_idea_alone_still_fills_the_moments_row(self):
+        self.answer_with({"rainy jazz": [f"Rainy Jazz {i}" for i in range(10)]})
+        self.addon_answer = {
+            **PLAN,
+            "shelves": [{**PLAN["shelves"][0], "queries": ["rainy jazz"]}],
+        }
+        result = await find_music.FindMusic(self.hass).picks(None)
+        self.assertEqual(len(result["shelves"][0]["items"]), 10)
+
     async def test_the_mixed_search_is_one_spotify_search_shown_by_type_with_a_top_result(self):
         speaker = "media_player.podconnect_kokken"
         album = "spotify:album:" + "L" * 22

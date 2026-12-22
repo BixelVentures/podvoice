@@ -3,7 +3,8 @@
 // open). Drives every new interaction against the fake hass (podview/src/lib/ha/fixtures/music.ts):
 // - The AI's shelf: the moment as its title with the kit's »AI« tag and the add-on's short why; a tap opens the mix,
 //   »Afspil alle« starts it as a context, once.
-// - Stemning/Humør: a theme chip opens a shelf of real playlists, read once; the chip shows the choice at once.
+// - Fortsæt: the six latest first on the page, all of the history behind »Vis alle«; »Jeres musik« is one row.
+// - Humør: one row of moods, the AI's first; a theme chip opens a shelf of real playlists, read once; the chip shows the choice at once.
 // - Search: a submitted query is one podvoice.music_search (mixed: a top result, songs, playlists, albums,
 //   artists); a result tap starts the track on the room's speaker; the × clears it and the shelves come back.
 // - A tap's item shows in the player at once with its loading mark (pending), then the speaker's own state
@@ -31,20 +32,18 @@ async function findMusicSteps(page, {sleep, assert}) {
   await views.getByRole('radio', {name: 'Lyt nu'}).tap();
   await selected('Lyt nu');
 
-  const shortcuts = find.getByRole('region', {name: 'Genveje'});
-  const picks = shortcuts.getByRole('button');
+  const latest = find.getByRole('group', {name: 'Fortsæt', exact: true});
+  const picks = latest.getByRole('button', {name: /^(Åbn|Afspil) /});
   await picks.nth(5).waitFor();
-  assert.equal(await find.getByRole('radiogroup', {name: 'Samling'}).count(), 0);
-  assert.deepEqual(await picks.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), [
-    'Åbn Fredagsbar · Playliste', 'Åbn Søndagsmorgen i køkkenet · Playliste', 'Åbn Julehygge · Playliste',
-    'Afspil Bon Iver · Kunstner', 'Afspil Phoebe Bridgers · Kunstner', 'Afspil Agnes Obel · Kunstner',
-  ]);
-  const top = await shortcuts.boundingBox();
+  assert.equal(await picks.count(), 6);
+  assert.equal(await picks.first().getAttribute('aria-label'), 'Åbn Kind of Blue · Album · i går');
+  const top = await latest.boundingBox();
   const heading = await find.locator('#find-moment').boundingBox();
-  assert.ok(top.y + top.height < heading.y, 'shortcuts precede the AI mixes');
-  // A shortcut opens the selected playlist. Browsing its songs leaves the room alone.
+  assert.ok(top.y + top.height < heading.y, 'what was heard last precedes the AI mixes');
+  const own = find.getByRole('group', {name: 'Playlister', exact: true});
+  // A cover opens the selected playlist. Browsing its songs leaves the room alone.
   const reads = (await calls('music_collection')).length;
-  await shortcuts.getByRole('button', {name: 'Åbn Fredagsbar · Playliste', exact: true}).tap();
+  await own.getByRole('button', {name: 'Åbn Fredagsbar · Playliste', exact: true}).tap();
   const playAll = find.getByRole('button', {name: 'Afspil alle', exact: true});
   await playAll.waitFor();
   await find.getByRole('group', {name: 'Sange', exact: true})
@@ -53,21 +52,17 @@ async function findMusicSteps(page, {sleep, assert}) {
   assert.deepEqual((await calls('music_collection')).slice(reads).map(c => c.data),
     [{uri: 'spotify:playlist:' + '1'.padStart(22, 'O'), offset: 0}]);
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
-  await shortcuts.waitFor();
+  await latest.waitFor();
   await selected('Lyt nu');
   const searchTop = (await find.getByRole('searchbox').boundingBox()).y;
-  const again = find.getByRole('group', {name: 'Hør igen', exact: true}).getByRole('button', {name: /^Afspil /});
-  await shortcuts.waitFor();
-  await again.nth(3).waitFor();
-  assert.equal(await again.count(), 4);
   const more = find.getByRole('button', {name: 'Vis alle', exact: true});
   await more.evaluate(el => el.scrollIntoView({block: 'center'}));
   await sleep(250);
-  assert.equal((await find.getByRole('searchbox').boundingBox()).y, searchTop, 'search stays pinned over Hør igen');
+  assert.equal((await find.getByRole('searchbox').boundingBox()).y, searchTop, 'search stays pinned over Fortsæt');
   await more.tap();
-  await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
+  await find.getByRole('heading', {name: 'Fortsæt', exact: true}).waitFor();
   await selected('Lyt nu');
-  assert.equal(await again.count(), 5);
+  assert.equal(await picks.count(), 8, 'three contexts and five songs');
   // The same cover opens Kø within the existing Find screen and Back returns to this exact collection.
   await panel.getByRole('button', {name: /^Vis kø/}).first().tap();
   await selected('Kø');
@@ -75,11 +70,11 @@ async function findMusicSteps(page, {sleep, assert}) {
   assert.equal(await panel.locator('#find-view').count(), 1);
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
   await selected('Lyt nu');
-  await find.getByRole('heading', {name: 'Hør igen', exact: true}).waitFor();
-  assert.equal(await again.count(), 5);
+  await find.getByRole('heading', {name: 'Fortsæt', exact: true}).waitFor();
+  assert.equal(await picks.count(), 8, 'three contexts and five songs');
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
-  await shortcuts.waitFor();
-  assert.equal(await again.count(), 4);
+  await latest.waitFor();
+  assert.equal(await picks.count(), 6);
 
   // The AI's first shelf opens a mix without interrupting the speaker, even when a second AI shelf is present.
   const shelf = find.locator('section:has(h2 [data-badge="ai"])').first();
@@ -87,7 +82,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   await moment.getByRole('button', {name: 'Åbn Rainy Jazz'}).waitFor();
   assert.equal((await shelf.locator('h2 [data-badge="ai"]').textContent()).trim(), 'AI');
   assert.match(await shelf.locator('h2').first().textContent(), /^Til |^Tid på dagen/);
-  await shelf.getByText('Regnvejr og torsdag aften', {exact: true}).waitFor();
+  await shelf.getByText('Hygge i regnvejret', {exact: true}).waitFor();
   await find.getByRole('group', {name: 'Fordi I hører Bon Iver'}).waitFor();
   assert.equal((await calls('music_picks')).length, 1, 'AI picks are read once');
   await moment.evaluate(el => el.scrollIntoView({block: 'center'}));
@@ -106,17 +101,21 @@ async function findMusicSteps(page, {sleep, assert}) {
   await panel.getByRole('button', {name: 'Tilbage', exact: true}).tap();
   await selected('Lyt nu');
 
-  // The first chip in each row is selected before any tap, with its corresponding playlists.
-  for (const name of ['Stemning', 'Humør']) {
-    const first = find.getByRole('radiogroup', {name}).getByRole('radio').first();
-    assert.equal(await first.getAttribute('aria-checked'), 'true');
-    await find.getByRole('group', {name: await first.innerText(), exact: true}).getByRole('button').first().waitFor();
-  }
-  // Stemning: the chip shows the choice within 100 ms; its playlists are read once.
-  const chip = find.getByRole('radiogroup', {name: 'Stemning'}).getByRole('radio', {name: 'Rolig aften', exact: true});
+  // The AI's first mood is chosen before any tap, with its playlists, and costs no search.
+  const moods = find.getByRole('radiogroup', {name: 'Humør'});
+  assert.equal(await moods.getByRole('radio', {name: 'Køkkenhygge'}).getAttribute('aria-checked'), 'true');
+  await find.getByRole('group', {name: 'Køkkenhygge', exact: true}).getByRole('button').first().waitFor();
+  // »Jeres musik«: one row, switched in place without a read.
+  const library = find.getByRole('radiogroup', {name: 'Jeres musik'});
+  await library.getByRole('radio', {name: 'Kunstnere', exact: true}).tap();
+  await find.getByRole('group', {name: 'Kunstnere', exact: true}).getByRole('button').first().waitFor();
+  await library.getByRole('radio', {name: 'Playlister', exact: true}).tap();
+  await own.waitFor();
+  // The chip shows the choice within 100 ms; its playlists are read once.
+  const chip = moods.getByRole('radio', {name: 'Rolig aften', exact: true});
   // The moods stand at the bottom of the long page (Hylder): the finger reaches them after the scroll settles, so the
   // 100 ms measures the chip's answer, not the scroll.
-  // The return scroll from Humør used to put the first Stemning chip beneath the sticky search field.
+  // The return scroll from the rows below used to put a chip beneath the sticky search field.
   await chip.evaluate(node => node.scrollIntoView({block: 'start', inline: 'nearest'}));
   await sleep(300);
   assert(await chip.evaluate(node => {
@@ -128,13 +127,12 @@ async function findMusicSteps(page, {sleep, assert}) {
   await frame.waitForFunction(() => [...document.querySelectorAll('[role=radio]')].some(node =>
     node.textContent === 'Rolig aften' && node.getAttribute('aria-checked') === 'true'), null, {timeout: 100});
   await find.getByRole('group', {name: 'Rolig aften', exact: true}).getByRole('button').first().waitFor();
-  await find.getByRole('radiogroup', {name: 'Humør'}).getByRole('radio', {name: 'Lounge', exact: true}).tap();
+  await moods.getByRole('radio', {name: 'Lounge', exact: true}).tap();
   await find.getByRole('group', {name: 'Lounge', exact: true}).getByRole('button').first().waitFor();
   await chip.tap();
   await find.getByRole('group', {name: 'Rolig aften', exact: true}).waitFor();
-  await find.getByRole('group', {name: 'Lounge', exact: true}).waitFor();
   assert.deepEqual((await calls('music_search')).map(c => c.data.theme).sort(),
-    ['indie', 'jazz_lounge', 'evening_jazz', 'lounge'].sort(),
+    ['indie', 'evening_jazz', 'lounge'].sort(),
     'each theme is read once (the cache answers the second visit)');
 
   // Search: one Spotify search per submitted query; a result starts the track on the room's speaker.
@@ -202,14 +200,14 @@ async function findMusicSteps(page, {sleep, assert}) {
   // The × clears the search; the shelves come back.
   await find.getByRole('button', {name: 'Ryd', exact: true}).tap();
   await results.waitFor({state: 'detached', timeout: 1000});
-  await shortcuts.waitFor();
+  await latest.waitFor();
   await find.getByRole('button', {name: 'Luk', exact: true}).tap();
   await selected('Lyt nu');
-  await shortcuts.waitFor();
+  await latest.waitFor();
   assert.equal(await picks.count(), 6);
   assert.equal(await find.getByRole('radio', {name: 'Mest spillet'}).count(), 0);
-  assert.equal((await calls('music_top_artists')).length, 1, 'artist shortcuts share the library read');
-  assert.equal((await calls('music_playlists')).length, 1, 'playlist shortcuts share the library read');
+  assert.equal((await calls('music_top_artists')).length, 1, 'the artists are read once');
+  assert.equal((await calls('music_playlists')).length, 1, 'the playlists are read once');
 
   await sleep(200);
   assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]
