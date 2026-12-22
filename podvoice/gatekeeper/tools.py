@@ -3715,6 +3715,9 @@ class ToolRouter:
         logged = _TOOL_LOGGED.get()
         if logged is not None:
             logged.append(name)
+        if name in voice_panel.NAMES:  # Household names and chores never reach the log.
+            log.info("tool %s -> %s", name, "ok" if result.get("ok") else result.get("error_kind"))
+            return
         if name == _PODVIEW_PLAY_MUSIC:
             if result.get("ok"):
                 log.info("tool podview_play_music -> ok")

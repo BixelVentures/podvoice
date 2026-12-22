@@ -12,12 +12,10 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from .data_result import MAX_TOOL_RESULT_BYTES, tool_result_size
+from .data_result import fitted
 from .voice_rooms import _variants
 
 NAME = "podview_recipes"
-# Room for the envelope the session puts around a result.
-_BUDGET = MAX_TOOL_RESULT_BYTES - 100
 STEP_CHARS = 700
 _FILLERS = frozenset({"opskrift", "opskriften", "opskrifter", "med", "og", "på", "til", "for"})
 # The first duration a step names, as the wall's own step timer reads it (screens/recipe/model.ts).
@@ -122,18 +120,6 @@ def _phase(recipe: dict, index: int) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
-def _fitted(base: dict, key: str, values: list, start: int, more: str) -> dict:
-    """As many whole values as one result holds, and where the rest begins."""
-    kept: list = []
-    for value in values[start:]:
-        rest = start + len(kept) + 1
-        trial = {**base, key: [*kept, value], more: rest}
-        if kept and tool_result_size({"ok": True, "data": trial}) > _BUDGET:
-            return {**base, key: kept, more: start + len(kept)}
-        kept.append(value)
-    return {**base, key: kept}
-
-
 def step_result(recipe: dict, step: int, start: int = 0) -> dict:
     index = step - 1
     text = recipe["steps"][index]
@@ -177,7 +163,7 @@ def read(load: Callable[[], list[dict]], args: dict) -> dict:
         found = find(recipes, args.get("query", ""))
         if not found:
             return _refused("no_results", "Familien har ingen opskrift, der passer.")
-        rows = _fitted(
+        rows = fitted(
             {"count": len(found)}, "recipes", [_row(row) for row in found], start, "more_from"
         )
         return {"ok": True, "data": rows}
@@ -196,4 +182,4 @@ def read(load: Callable[[], list[dict]], args: dict) -> dict:
     base = {"recipe": recipe_id(recipe), "title": recipe["title"], "steps": len(recipe["steps"])}
     if recipe.get("portions"):
         base["portions"] = recipe["portions"]
-    return {"ok": True, "data": _fitted(base, "ingredients", _lines(recipe), start, "more_from")}
+    return {"ok": True, "data": fitted(base, "ingredients", _lines(recipe), start, "more_from")}

@@ -11,10 +11,10 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from . import voice_recipes
+from . import voice_recipes, voice_tasks
 from .execution_policy import Risk
 
-NAMES = frozenset({voice_recipes.NAME})
+NAMES = frozenset({voice_recipes.NAME, voice_tasks.NAME})
 # What the backend must know beyond a tool's own description, only for the tools a session has.
 _GUIDANCE = {
     voice_recipes.NAME: (
@@ -22,6 +22,10 @@ _GUIDANCE = {
         "spørger til deres egne. Læs ét trin ad gangen; »næste« og »forrige« er trinnet efter eller "
         "før det sidst læste. Et læst trin er ikke en udført opgave: hold samtalen åben, mens der "
         "laves mad."
+    ),
+    voice_tasks.NAME: (
+        "Pligter læses og ændres med podview_tasks, aldrig HA's lister. Kryds kun af, når brugeren "
+        "siger, at pligten er gjort. Sig kun, at noget er gemt, når resultatet er ok."
     ),
 }
 
@@ -51,11 +55,19 @@ class VoicePanel:
         rows = []
         if getattr(self.bridge, "recipe_catalog_path", None) is not None:
             rows.append(voice_recipes.DECLARATION)
+        tools = self.router
+        if tools.integration_rules.services and tools.home_event_connect is not None:
+            rows.append(voice_tasks.DECLARATION)
         return rows
 
     @staticmethod
     def risk(name: str, args: dict) -> Risk:
+        if name == voice_tasks.NAME and args.get("op") != "read":
+            return Risk.LOW_RISK
         return Risk.READ_ONLY
 
     async def dispatch(self, name: str, args: dict, current: Callable[[], bool]) -> dict:
+        if name == voice_tasks.NAME:
+            tools = self.router
+            return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
         return await asyncio.to_thread(voice_recipes.read, self.bridge.recipe_catalog, args)
