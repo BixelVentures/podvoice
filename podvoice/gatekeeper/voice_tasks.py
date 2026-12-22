@@ -34,8 +34,8 @@ DECLARATION = {
     "name": NAME,
     "description": (
         "Familiens pligter. op read læser en dag; done krydser af, undo fjerner krydset (task = id "
-        "eller titel); add tilføjer what til person, med repeat hver uge eller hver dag. day er dato, ugedag, »i dag« eller »i morgen« "
-        "(udeladt = i dag). Kan ikke slette."
+        "eller titel); add tilføjer what til person, med repeat hver uge eller hver dag. day er "
+        "dato, ugedag, »i dag« eller »i morgen« (udeladt = i dag). Kan ikke slette."
     ),
     "parameters": {
         "type": "object",
