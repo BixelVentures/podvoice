@@ -159,6 +159,17 @@ describe('Opskrifter model', () => {
     expect(burger.steps.map(stepMinutes)).toEqual([6, 30, null, 120, 12]);
     expect(stepMinutes('Bag 25–30 min. ved 180 °C')).toBe(25);
     expect(stepMinutes('Forvarm ovnen til 200 °C varmluft.')).toBeNull();
+  });
+
+  it.each([
+    ['Bag i 1 time og 30 minutter.', 90], ['Bages 1 t. 15 min midt i ovnen', 75], ['Kog 2 timer, 10 min', 130],
+    ['Lad det hæve 1½ time', 90], ['Hæv i 1 1/2 time', 90], ['Hvil ½ time', 30], ['Kog 1/2 time', 30],
+    ['Lad hvile en halv time.', 30], ['Simrer halvanden time', 90], ['Lad det hæve i en time', 60],
+    ['Hæv 1,5 timer', 90], ['Bag 1½–2 timer', 90], ['Vend den efter 1 minut', 1], ['Rør i 10 min. og bag 1 time', 10],
+    ['Hæv 2 timer. 10 min før slut tændes ovnen', 120],
+    ['Tag 2 æg og 3 dl mælk', null], ['Skær 1 tomat i både', null], ['Form 12 boller', null],
+  ])('%s → %s min', (step, minutes) => {
+    expect(stepMinutes(step)).toBe(minutes);
     expect(minutesLabel(30)).toBe('30 min');
     expect(minutesLabel(120)).toBe('2 t');
     expect(minutesLabel(90)).toBe('1½ t');
