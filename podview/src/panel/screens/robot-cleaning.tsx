@@ -1,7 +1,7 @@
 // Robot on HA, below the hero (A-Robot): »Rum« (the floor's rooms as chips with a dot, »Vælg alle«, the plan picker;
 // while the robot works the same chips, locked, with the trip's rooms chosen), »Rengøringsvalg« (Type as the main
 // choice, then Sugeevne, Vandmængde, Rute and Antal gange, each Type with the old screen's choices), and »Seneste
-// hændelser« beside »Vedligehold«. The data is podvoice.robot_cleaning_state
+// ture« (one line per trip) beside »Vedligehold« (the tasks). The data is podvoice.robot_cleaning_state
 // (lib/ha/robot.ts) and the vacuum's own HA entities. At rest the choices are the next start's draft (UI state, per
 // robot); the hero's Start sends it once to the integration, which checks rooms, settings and recipe again against
 // what HA shows, and the vacuum cleaning is its proof. While the robot works the same rows set the setting directly,
@@ -16,13 +16,12 @@ import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {SETTING_ORDER, settingWishKey, useRobotCleaning, useRobotCleaningCommands} from '../../lib/ha/robot';
 import type {JournalItem, RobotCleaning, RobotRow, RobotSetting, SettingKey, StartRequest} from '../../lib/ha/robot';
-import {dateLabel, robotValue} from '../../lib/robot/observation';
+import {robotValue} from '../../lib/robot/observation';
 import type {TelemetryRow} from '../../lib/robot/observation';
 import {useEntities} from '../../lib/ha/transport';
 import {
-  Button, ChoiceTile, DotChip, EventList, MeterRow, Notice, OptionsCard, SectionTitle, Segment, segmentSlots, SettingRow,
-  Sheet,
-  useEventPages,
+  Button, CareRow, ChoiceTile, cx, DotChip, EventList, Notice, OptionsCard, SectionTitle, Segment, segmentSlots,
+  SettingRow, Sheet, useEventPages,
 } from '../../ui';
 import type {GlyphName} from '../../ui';
 import {wishNotice} from '../ui';
@@ -85,11 +84,6 @@ const times = (count: number) => `${String(count)} ${count === 1 ? 'gang' : 'gan
 export function valueLabel(key: SettingKey, value: string): string {
   if (key === 'map') return value;
   return choiceLabel(descriptor({key}), {id: value, label: value});
-}
-
-function roomsText(item: JournalItem): string {
-  const names = item.areaNames.map(name => name ?? '').filter(Boolean);
-  return names.length === item.areaIds.length ? names.join(', ') : 'Valgte rum er ikke oplyst';
 }
 
 function settingChoices(row: RobotSetting) {
@@ -512,11 +506,9 @@ export function OptionsSection({cleaning, live, connected, rest}: {
   );
 }
 
-// ---- Seneste hændelser and Vedligehold ---------------------------------------------------------------------------
+// ---- Seneste ture and Vedligehold --------------------------------------------------------------------------------
 
-const clock = (seconds: number) => dateLabel(seconds).replace(' kl.', ' ·');
-
-interface RobotEvent {
+interface RobotTrip {
   key: string;
   at: number;
   title: string;
@@ -524,60 +516,102 @@ interface RobotEvent {
   recipe?: JournalItem;
 }
 
-// The journal's starts (requested; confirmed or unknown) and the robot's last finished trip, newest first.
-export function robotEvents(cleaning: RobotCleaning, telemetry: readonly TelemetryRow[]): RobotEvent[] {
-  const events: RobotEvent[] = [];
-  const end = telemetry.find(row => row.key === 'last_clean_end');
-  if (typeof end?.value === 'number' && end.value > 0) {
-    const area = telemetry.find(row => row.key === 'cleaning_area');
-    const time = telemetry.find(row => row.key === 'cleaning_time');
-    events.push({key: 'end', at: end.value, title: 'Senest afsluttet',
-      detail: [cleaning.mapName ?? '', area ? robotValue(area) : '', time ? robotValue(time) : '']
-        .filter(Boolean).join(' · ')});
-  }
-  // The robot's own last start (HA's last_clean_start): every start, also from the Roborock app or its schedule. A
-  // panel start the robot confirmed within five minutes of it is the same start and is said once.
-  const begin = telemetry.find(row => row.key === 'last_clean_start');
-  const startedAt = begin?.value;
-  if (typeof startedAt === 'number' && startedAt > 0 && !cleaning.journal.items.some(item =>
-    typeof item.acceptedAt === 'number' && Math.abs(item.acceptedAt - startedAt) < 300)) {
-    events.push({key: 'begin', at: startedAt, title: 'Senest startet', detail: cleaning.mapName ?? ''});
-  }
-  for (const item of cleaning.journal.items) {
-    const detail = [item.mapName ?? '', roomsText(item), times(item.repeat)].filter(Boolean).join(' · ');
-    events.push({key: `${item.id}:asked`, at: item.recordedAt, title: 'Start anmodet', detail,
-      ...(item.reusable ? {recipe: item} : {})});
-    if (item.outcome === 'unknown') {
-      events.push({key: `${item.id}:unknown`, at: item.recordedAt, title: 'Udfald ukendt', detail: UNKNOWN_START});
-    } else if (typeof item.acceptedAt === 'number') {
-      events.push({key: `${item.id}:started`, at: item.acceptedAt, title: 'Senest startet',
-        detail: 'Robotten bekræftede start'});
-    }
-  }
-  return events.sort((a, b) => b.at - a.at);
+const DAY_MS = 86_400_000;
+
+/** »I dag 15.24«, »I går 15.24«, else »19. nov. 15.24«. */
+function tripTime(seconds: number, now: number): string {
+  const at = new Date(seconds * 1000);
+  const clock = at.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'}).replace(':', '.');
+  const day = [now, now - DAY_MS].map(time => new Date(time).toDateString()).indexOf(at.toDateString());
+  return `${['I dag', 'I går'][day] ?? at.toLocaleDateString('da-DK', {day: 'numeric', month: 'short'})} ${clock}`;
 }
 
-// Roborock's own replacement intervals (hours), the base of each counter's bar.
+/** Where a trip went: the whole floor, or its rooms (»Køkkenalrum og Stue«). */
+function tripTitle(item: JournalItem, cleaning: RobotCleaning): string {
+  const floor = cleaning.rooms;
+  if (item.mapName && item.mapName === cleaning.mapName && floor.length > 1 &&
+    floor.every(room => item.areaIds.includes(room.id))) {
+    return `Hele ${item.mapName.charAt(0).toLocaleLowerCase('da-DK')}${item.mapName.slice(1)}`;
+  }
+  const names = item.areaNames.map(name => name ?? '').filter(Boolean);
+  return names.length === item.areaIds.length ? new Intl.ListFormat('da-DK').format(names)
+    : 'Rummene er ikke oplyst';
+}
+
+// One line per trip, newest first: the journal's starts (from the panel or by voice) and the robot's own last start,
+// also from the Roborock app or its schedule. A panel start the robot confirmed within five minutes of that is the
+// same trip. The robot reports the area and the time of its last finished trip only, so no other trip says them, and
+// a start whose outcome is unknown says so.
+export function robotTrips(cleaning: RobotCleaning, telemetry: readonly TelemetryRow[], now = Date.now()):
+RobotTrip[] {
+  const seconds = (key: string) => {
+    const value = telemetry.find(row => row.key === key)?.value;
+    return typeof value === 'number' && value > 0 ? value : null;
+  };
+  const text = (key: string) => {
+    const row = telemetry.find(item => item.key === key);
+    return row ? robotValue(row) : '';
+  };
+  interface Start {key: string; at: number; title: string; facts: string[]; sure: boolean; recipe?: JournalItem}
+  const starts: Start[] = cleaning.journal.items.map(item => ({
+    key: item.id,
+    at: item.acceptedAt ?? item.recordedAt,
+    title: tripTitle(item, cleaning),
+    facts: [item.mapName && item.mapName !== cleaning.mapName ? item.mapName : '',
+      item.repeat > 1 ? times(item.repeat) : '', item.outcome === 'unknown' ? 'Udfald ukendt' : ''],
+    sure: item.outcome !== 'unknown',
+    ...(item.reusable ? {recipe: item} : {}),
+  }));
+  const own = seconds('last_clean_start');
+  const end = seconds('last_clean_end');
+  if (own !== null && !starts.some(item => item.sure && Math.abs(item.at - own) < 300)) {
+    starts.push({key: 'own', at: own, title: 'Rengøring', facts: [], sure: true});
+  }
+  // While a newer trip runs, the counters belong to that one: the finished trip's are not known any more.
+  if (end !== null && (own === null || own <= end)) {
+    const finished = [text('cleaning_area'), text('cleaning_time')];
+    const trip = starts.filter(item => item.sure && item.at <= end).sort((a, b) => b.at - a.at)[0];
+    if (trip && (own === null || Math.abs(trip.at - own) < 300)) trip.facts.push(...finished);
+    else starts.push({key: 'end', at: end, title: 'Rengøring', facts: finished, sure: true});
+  }
+  return starts.sort((a, b) => b.at - a.at).map(({key, at, title, facts, recipe}) => ({
+    key, at, title, detail: [tripTime(at, now), ...facts].filter(Boolean).join(' · '),
+    ...(recipe ? {recipe} : {}),
+  }));
+}
+
+// Roborock's own replacement intervals (hours), the base for what is near.
 const CARE: readonly [string, string, number][] = [
-  ['main_brush_time_left', 'Hovedbørste', 300],
-  ['side_brush_time_left', 'Sidebørste', 200],
-  ['filter_time_left', 'Filter', 150],
-  ['sensor_time_left', 'Sensorer', 30],
+  ['main_brush_time_left', 'Skift hovedbørste', 300],
+  ['side_brush_time_left', 'Skift sidebørste', 200],
+  ['filter_time_left', 'Skift filter', 150],
+  ['sensor_time_left', 'Rens sensorer', 30],
   // The dock's own (python-roborock's CLEANING_BRUSH_REPLACE_TIME and STRAINER_REPLACE_TIME).
-  ['cleaning_brush_time_left', 'Dockbørste', 300],
-  ['strainer_time_left', 'Dockfilter', 150],
+  ['cleaning_brush_time_left', 'Skift dockbørste', 300],
+  ['strainer_time_left', 'Skift dockfilter', 150],
 ];
 
-export function careRows(telemetry: readonly TelemetryRow[]) {
-  return CARE.flatMap(([key, label, interval]) => {
+const hoursText = (hours: number) => {
+  const whole = Math.round(hours);
+  return whole < 1 ? 'under en time' : `${whole.toLocaleString('da-DK')} ${whole === 1 ? 'time' : 'timer'}`;
+};
+
+/** The parts as tasks, the most urgent first: what is due or near (a tenth of its life left) by itself, and the rest as
+ *  one line from the first of them. */
+export function careTasks(telemetry: readonly TelemetryRow[]) {
+  const parts = CARE.flatMap(([key, title, interval]) => {
     const row = telemetry.find(item => item.key === key);
     if (typeof row?.value !== 'number' || !['s', 'min', 'h'].includes(row.unit ?? '')) return [];
     const hours = row.unit === 's' ? row.value / 3600 : row.unit === 'min' ? row.value / 60 : row.value;
-    const left = Math.max(0, Math.round(hours));
-    const percent = (Math.max(0, hours) / interval) * 100;
-    return [{key, label, value: hours <= 0 ? 'Nu' : `${left.toLocaleString('da-DK')} t`, percent,
-      due: percent <= 10}];
-  });
+    return [{key, title, hours, near: hours <= interval / 10}];
+  }).sort((a, b) => a.hours - b.hours);
+  const later = parts.filter(part => !part.near);
+  const names = later.every(part => part.key.includes('brush')) ? 'Børster' : 'Resten';
+  return {
+    tasks: parts.filter(part => part.near).map(({key, title, hours}) => ({key, title, due: hours <= 0,
+      when: hours <= 0 ? 'Nu' : `Om ${hoursText(hours)}`})),
+    later: later[0] ? `${names}: ${hoursText(later[0].hours)} eller mere` : '',
+  };
 }
 
 export function EventsSection({cleaning, telemetry, connected, rest}: {
@@ -589,23 +623,24 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
   const draft = useDraft(cleaning.entityId);
   const eventsId = useId();
   const careId = useId();
-  const events = robotEvents(cleaning, telemetry);
+  const trips = robotTrips(cleaning, telemetry);
   // At most 5 at first, »Vis flere« 5 more (the journal is one bounded read: at most 12 starts).
   const [limit, more] = useEventPages();
-  const care = careRows(telemetry);
-  if (!events.length && !care.length && cleaning.journal.addon !== 'addon_unavailable') return null;
+  const {tasks, later} = careTasks(telemetry);
+  const care = tasks.length > 0 || later !== '';
+  if (!trips.length && !care && cleaning.journal.addon !== 'addon_unavailable') return null;
   const choose = (recipe: JournalItem) => {
     chooseRecipe(cleaning.entityId, recipe);
   };
   return (
-    <div className={care.length ? 'grid grid-cols-[1.5fr_1fr] items-start gap-4' : 'grid'}>
+    <div className={care ? 'grid grid-cols-[1.5fr_1fr] items-start gap-4' : 'grid'}>
       <section className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
         aria-labelledby={eventsId}>
-        <SectionTitle id={eventsId}>Seneste hændelser</SectionTitle>
-        {events.length ? (
-          <EventList more={events.length > limit} onMore={more} rows={events.slice(0, limit).map(event => {
-            const recipe = event.recipe;
-            return {key: event.key, time: clock(event.at), title: event.title, detail: event.detail,
+        <SectionTitle id={eventsId}>Seneste ture</SectionTitle>
+        {trips.length ? (
+          <EventList more={trips.length > limit} onMore={more} rows={trips.slice(0, limit).map(trip => {
+            const recipe = trip.recipe;
+            return {key: trip.key, title: trip.title, detail: trip.detail,
               ...(recipe && rest && cleaning.startable ? {action: (
                 <Button variant="sekundaer" size={44} className="text-[15px]"
                   isDisabled={!connected || cleaning.blocked} data-recipe={recipe.id}
@@ -617,20 +652,26 @@ export function EventsSection({cleaning, telemetry, connected, rest}: {
               )} : {})};
           })} />
         ) : null}
-        {!events.length ? <p className="m-0 text-[15px] text-pv-ink-3">Ingen hændelser at vise endnu.</p> : null}
+        {!trips.length ? <p className="m-0 text-[15px] text-pv-ink-3">Ingen ture at vise endnu.</p> : null}
         {cleaning.journal.addon === 'addon_unavailable' ? (
           <p className="m-0 text-[15px] text-pv-ink-3" data-robot-journal="addon_unavailable">
             PodVoice svarer ikke lige nu – prøv igen om et minut
           </p>
         ) : null}
       </section>
-      {care.length ? (
+      {care ? (
         <section className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge"
           aria-labelledby={careId}>
-          {/* The parts due show in red on their own bar; no count above them. */}
           <SectionTitle id={careId}>Vedligehold</SectionTitle>
-          {care.map(row => <MeterRow key={row.key} label={row.label} value={row.value} percent={row.percent}
-            due={row.due} />)}
+          {tasks.length ? (
+            <div className="flex flex-col gap-4" role="list">
+              {tasks.map(task => <CareRow key={task.key} title={task.title} when={task.when} due={task.due} />)}
+            </div>
+          ) : <p className="m-0 text-[17px] leading-6 font-bold">Intet at gøre nu</p>}
+          {later ? (
+            <p className={cx('m-0 text-[15px] leading-5 text-pv-ink-3', tasks.length > 0 &&
+              'mt-0.5 border-t border-pv-ink/7 pt-3.5')}>{later}</p>
+          ) : null}
         </section>
       ) : null}
     </div>

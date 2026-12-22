@@ -138,10 +138,23 @@ export const timerTime = (seconds: number): string => {
   return h ? `${String(h)}:${two(m)}:${two(s)}` : `${String(m)}:${two(s)}`;
 };
 
-// Lærred »A-Timer«: a whole number of minutes reads »10 min«; anything else is the clock form.
+// A running or paused timer's remaining time, the same words on every surface (owner, 22 Dec): »1 t 29 min« from an
+// hour up (seconds mean nothing there), »12:34« under it. A screen reader hears the same words.
+export const timerLeft = (seconds: number): string => {
+  const n = Math.max(0, Math.ceil(seconds));
+  if (n < 3600) return timerTime(n);
+  const minutes = Math.floor((n % 3600) / 60);
+  return `${String(Math.floor(n / 3600))} t${minutes ? ` ${String(minutes)} min` : ''}`;
+};
+
+// Lærred »A-Timer«: a whole number of minutes reads »10 min« or »1 t 30 min«; anything else is the clock form.
 export const timerDurationLabel = (seconds: number): string =>
-  integer(seconds) && seconds > 0 && seconds < 3600 && seconds % 60 === 0 ? `${String(seconds / 60)} min`
-    : timerTime(seconds);
+  !integer(seconds) || seconds <= 0 || seconds % 60 !== 0 ? timerTime(seconds)
+    : seconds < 3600 ? `${String(seconds / 60)} min` : timerLeft(seconds);
+
+// A chosen length on the clock (»10:00«), and in words from an hour up, as the countdown itself.
+export const timerLength = (seconds: number): string =>
+  seconds < 3600 ? timerTime(seconds) : timerDurationLabel(seconds);
 
 // Touch picker operates on a draft. It never changes an already running timer.
 export const adjustTimerDuration = (seconds: number, delta: number): number =>
