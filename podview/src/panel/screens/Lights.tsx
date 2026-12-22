@@ -4,7 +4,7 @@
 // with its own switch and slider. Everything is HA's own data (lib/ha/light-rooms.ts): a Hue room group is the room's
 // power and brightness, never a lamp; Hue's scene select says which scene is active. A tap shows the wish at once and
 // HA's next state confirms it; nothing is ever locked, and a drag never switches anything (ui/tap.ts).
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import {lightRooms, roomEntities, roomLights} from '../../lib/ha/light-rooms';
@@ -26,13 +26,22 @@ interface Snapshot {
   level: number | null;
 }
 
-// The page's own memory for this session: the chosen room and what »Sluk alt« turned off. The lamp fold has none: it
+// The page's own memory for this session: the chosen room, what »Sluk alt« turned off, and the last press of that key.
+// `off`: the home was seen all off since, so what is lit now was lit by someone and the memory is no longer wanted. The lamp fold has none: it
 // is closed whenever Lys opens or another room is chosen (owner decision, 27 Nov).
 interface LightSession {
   selected: string | null;
   restore: Snapshot[] | null;
+  at: number;
+  off: boolean;
+  pressed: {back: boolean; at: number} | null;
 }
-export const useLightSession = create<LightSession>(() => ({selected: null, restore: null}));
+export const useLightSession = create<LightSession>(() => ({selected: null, restore: null, at: 0, off: false,
+  pressed: null}));
+// A second tap this soon is the same press (the light had not gone out yet), never the opposite one.
+export const HOME_KEY_MS = 1500;
+// »Sluk alt« pressed again within this, because a room did not obey, goes on with the same press's memory.
+const AGAIN_MS = 60_000;
 
 const STATUS: Record<RoomLights['state'], string> = {
   taendt: 'Tændt', slukket: 'Slukket', ukendt: 'Status ukendt', tom: 'Ingen lamper',
@@ -168,18 +177,43 @@ function RoomPanel({model, stale, fresh}: {model: RoomLights; stale: boolean; fr
   );
 }
 
+// »Sluk alt« turns to »Gendan lys« once every room is off, and back when a lamp is lit. It keeps the pressed name
+// until the lights have answered and at least HOME_KEY_MS, so two quick taps are one press and never undo it.
 function HomeKey({models, stale}: {models: RoomLights[]; stale: boolean}) {
-  const restore = useLightSession(state => state.restore);
+  const {restore, at, off, pressed} = useLightSession();
   const anyOn = models.some(model => model.on);
-  const back = !anyOn && !!restore?.length;
+  const busy = models.some(model => model.busy);
+  useEffect(() => {
+    if (!pressed || busy) return;
+    const handle = window.setTimeout(() => {
+      useLightSession.setState({pressed: null});
+    }, Math.max(0, pressed.at + HOME_KEY_MS - Date.now()));
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [pressed, busy]);
+  useEffect(() => {
+    if (busy || !restore) return;
+    if (!anyOn) useLightSession.setState({off: true});
+    // Lit again, by »Gendan lys« or by anyone. A refused »Gendan lys« leaves the home off and the way back open.
+    else if (off) useLightSession.setState({restore: null, off: false});
+  }, [busy, anyOn, restore, off]);
+  const back = pressed ? pressed.back : !anyOn && !!restore?.length;
   return (
     <Button variant="lys" size={44} icon="house" id="light-home-power"
       aria-label={back ? 'Gendan lyset i hjemmet som før slukning' : 'Sluk alle lys i hjemmet'}
-      isDisabled={stale || (!anyOn && !back)}
+      isDisabled={stale || (!pressed && !anyOn && !back)}
       onPress={() => {
-        if (anyOn) {
-          useLightSession.setState({restore: models.flatMap(model => model.lamps).filter(lamp => lamp.on)
-            .map(lamp => ({entityId: lamp.entityId, level: lamp.dimmable ? lamp.level : null}))});
+        if (pressed) return;
+        const now = Date.now();
+        useLightSession.setState({pressed: {back, at: now}});
+        if (!back) {
+          const lit = models.flatMap(model => model.lamps).filter(lamp => lamp.on)
+            .map(lamp => ({entityId: lamp.entityId, level: lamp.dimmable ? lamp.level : null}));
+          // A room that did not obey the first press: the lamps that did are still part of what comes back.
+          const before = (!off && now - at < AGAIN_MS && restore ? restore : [])
+            .filter(item => !lit.some(lamp => lamp.entityId === item.entityId));
+          useLightSession.setState({restore: [...before, ...lit], at: now, off: false});
           for (const model of models) if (model.on) roomCommands.power(model, false);
           return;
         }
@@ -187,7 +221,6 @@ function HomeKey({models, stale}: {models: RoomLights[]; stale: boolean}) {
           if (lamp.level === null) lights.power(lamp.entityId, true);
           else lights.brightness(lamp.entityId, lamp.level);
         }
-        useLightSession.setState({restore: null});
       }}>
       {back ? 'Gendan lys' : 'Sluk alt'}
     </Button>

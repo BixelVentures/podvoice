@@ -15,7 +15,7 @@ import {queryClient} from '../../lib/query/client';
 import {resetTapGuard} from '../../ui';
 import {resetNav} from '../nav';
 import {Shell} from '../Shell';
-import {useLightSession} from './Lights';
+import {HOME_KEY_MS, useLightSession} from './Lights';
 
 let fake: FakeHass;
 
@@ -45,12 +45,16 @@ async function openLights(user: ReturnType<typeof userEvent.setup>, {lamps = tru
   return panel;
 }
 
+const card = (id: string) => within(screen.getByRole('region', {name: 'Rum'}))
+  .getByText(id === 'stue' ? 'Stue' : 'Køkkenalrum').closest<HTMLElement>('[data-room-id]') ?? document.body;
+const roomSwitch = (id: string) => within(card(id)).getByRole<HTMLInputElement>('switch');
+
 describe('Lys with Philips Hue', () => {
   beforeEach(() => {
     resetNav();
     resetTapGuard();
     commands.store.setState({wishes: {}, outcomes: {}});
-    useLightSession.setState({selected: null, restore: null});
+    useLightSession.setState({selected: null, restore: null, at: 0, off: false, pressed: null});
   });
 
   it('Hjem: one fact about the wall’s room, never its name, and no cryptic »+N« for the other rooms', () => {
@@ -189,6 +193,62 @@ describe('Lys with Philips Hue', () => {
     expect(within(panel).getAllByText('Ikke forbundet')).toHaveLength(2);
   });
 
+  // The key turns once the lights are off and a second tap can no longer be the same press.
+  const restoreKey = () => screen.findByRole('button', {name: 'Gendan lyset i hjemmet som før slukning'},
+    {timeout: 3000});
+
+  it('»Sluk alt« tapped twice turns the lights off once and never on again', async () => {
+    const user = userEvent.setup();
+    mount();
+    await openLights(user, {lamps: false});
+    const key = screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'});
+    await user.click(key);
+    await act(() => new Promise(resolve => setTimeout(resolve, 350)));
+    expect(roomSwitch('kokken').checked).toBe(false);
+    await user.click(key);
+    expect(key.textContent).toContain('Sluk alt');
+    expect(lightCalls().map(call => call.service)).toEqual(['turn_off', 'turn_off']);
+  });
+
+  it('»Gendan lys« stays when Home Assistant refuses it, and goes once a light is on again', async () => {
+    const user = userEvent.setup();
+    mount();
+    await openLights(user, {lamps: false});
+    await user.click(screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'}));
+    const key = await restoreKey();
+    fake.mode = 'refuse';
+    await user.click(key);
+    expect(await within(card('kokken')).findByText('Blev afvist')).toBeTruthy();
+    await act(() => new Promise(resolve => setTimeout(resolve, HOME_KEY_MS + 100)));
+    fake.mode = 'confirm';
+    fake.calls.length = 0;
+    await user.click(await restoreKey());
+    expect(lightCalls().map(call => call.entityId)).toEqual(['light.kokken_loft', 'light.stue_lampe']);
+    await screen.findByRole('button', {name: 'Sluk alle lys i hjemmet'}, {timeout: 3000});
+    expect(useLightSession.getState().restore).toBeNull();
+  }, 15_000);
+
+  it('»Sluk alt« again after one room refused still brings every lamp back', async () => {
+    const user = userEvent.setup();
+    let refusing = true;
+    mount(own => {
+      const real = own.handlerOf('light.turn_off');
+      own.handle('light.turn_off', (data, entityId, returned) => {
+        if (refusing && entityId === HUE.stueGroup) throw Object.assign(new Error('no'), {code: 'not_allowed'});
+        return real?.(data, entityId, returned);
+      });
+    });
+    await openLights(user, {lamps: false});
+    await user.click(screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'}));
+    await act(() => new Promise(resolve => setTimeout(resolve, HOME_KEY_MS + 100)));
+    refusing = false;
+    await user.click(screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'}));
+    const key = await restoreKey();
+    fake.calls.length = 0;
+    await user.click(key);
+    expect(lightCalls().map(call => call.entityId)).toEqual(['light.kokken_loft', 'light.stue_lampe']);
+  }, 15_000);
+
   it('»Sluk alt« turns every lit room off and »Gendan lys« brings the same lamps back at their level', async () => {
     const user = userEvent.setup();
     mount();
@@ -196,18 +256,14 @@ describe('Lys with Philips Hue', () => {
     await user.click(screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'}));
     expect(lightCalls().map(call => [call.service, call.entityId])).toEqual([
       ['turn_off', HUE.kokkenGroup], ['turn_off', HUE.stueGroup]]);
-    const restore = await screen.findByRole('button', {name: 'Gendan lyset i hjemmet som før slukning'});
+    const restore = await restoreKey();
     expect(restore.textContent).toContain('Gendan lys');
     fake.calls.length = 0;
     await user.click(restore);
     expect(lightCalls().map(call => [call.service, call.entityId, call.data.brightness_pct])).toEqual([
       ['turn_on', 'light.kokken_loft', 50], ['turn_on', 'light.stue_lampe', 100]]);
-    await screen.findByRole('button', {name: 'Sluk alle lys i hjemmet'});
-  });
-
-  const card = (id: string) => within(screen.getByRole('region', {name: 'Rum'}))
-    .getByText(id === 'stue' ? 'Stue' : 'Køkkenalrum').closest<HTMLElement>('[data-room-id]') ?? document.body;
-  const roomSwitch = (id: string) => within(card(id)).getByRole<HTMLInputElement>('switch');
+    await screen.findByRole('button', {name: 'Sluk alle lys i hjemmet'}, {timeout: 3000});
+  }, 15_000);
 
   it('a room that is not the chosen one says on its own card that it refused', async () => {
     const user = userEvent.setup();
@@ -233,9 +289,10 @@ describe('Lys with Philips Hue', () => {
   it('»Sluk alt« with one room that refuses: that room’s card says so, the other is off', async () => {
     const user = userEvent.setup();
     mount(own => {
-      own.handle('light.turn_off', (_, entityId) => {
+      const real = own.handlerOf('light.turn_off');
+      own.handle('light.turn_off', (data, entityId, returned) => {
         if (entityId === HUE.stueGroup) throw Object.assign(new Error('no'), {code: 'home_assistant_error'});
-        return undefined;
+        return real?.(data, entityId, returned);
       });
     });
     await openLights(user, {lamps: false});
