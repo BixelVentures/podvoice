@@ -6,6 +6,7 @@
 // by the integration. Unlock, trunk and climate on ask for confirmation within 15 s; the other actions
 // normally go directly. Only the integration can decide whether a send is allowed or an override is required.
 // The car's own HA entity (lock, climate, cover, switch, select) is the proof; nothing is resent.
+import {UNKNOWN_CAR_TEXT} from './outcome';
 import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
@@ -217,7 +218,7 @@ export const ERROR_TEXTS: Record<string, string> = {
   // The integration's own: the fresh read still did not say whether the trunk is open; nothing reached it.
   trunk_unknown: 'Bilen meldte ikke, om bagagerummet er åbent. Intet er sendt.',
 };
-export const UNKNOWN_OUTCOME = 'Udfald ukendt · kontrollér bilen.';
+export const UNKNOWN_OUTCOME = UNKNOWN_CAR_TEXT;
 export const PENDING_TEXT = 'Svar mangler · Kontrollér bilen før en ny kommando.';
 export const SETUP_FAILED = 'Betjeningen kunne ikke hentes.';
 

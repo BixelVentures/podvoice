@@ -9,6 +9,7 @@
 // next start names that recipe. Nothing is locked or resent.
 import {useEffect, useId, useRef, useState} from 'react';
 import {create, useStore} from 'zustand';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {choiceLabel, cleaningMode, irrelevantSetting, settingConcept, settingLabel, visibleSettingChoices}
   from '../../screens/robot/model';
 import {commands} from '../../lib/ha/commands';
@@ -558,7 +559,7 @@ RobotTrip[] {
     at: item.acceptedAt ?? item.recordedAt,
     title: tripTitle(item, cleaning),
     facts: [item.mapName && item.mapName !== cleaning.mapName ? item.mapName : '',
-      item.repeat > 1 ? times(item.repeat) : '', item.outcome === 'unknown' ? 'Udfald ukendt' : ''],
+      item.repeat > 1 ? times(item.repeat) : '', item.outcome === 'unknown' ? OUTCOME.unknown : ''],
     sure: item.outcome !== 'unknown',
     ...(item.reusable ? {recipe: item} : {}),
   }));

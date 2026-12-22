@@ -2,6 +2,7 @@
 // local preview fixture into the WeatherDetailModel the detail, header, photo and overview render.
 // Pure functions, no DOM. Erasable TypeScript only with explicit .ts imports, so the server's tests
 // can run it in plain Node with type stripping.
+import {OFFLINE_TEXT} from '../../lib/ha/outcome';
 import {formatDate} from '../../lib/format/date-format.ts';
 import {updatedLabel} from '../../lib/format/updated-label.ts';
 import type {
@@ -342,7 +343,7 @@ export interface LiveWeatherOptions {
 
 const CONNECTION_REASONS: Record<WeatherConnectionReason, string> = {
   setup: 'Tilføj i Home Assistant',
-  unavailable: 'Home Assistant svarer ikke lige nu',
+  unavailable: OFFLINE_TEXT,
   denied: 'PodView har ikke adgang – log ind i Home Assistant',
 };
 const AI_OWNER_KEYS = ['roomId', 'sessionId', 'turnId', 'taskId', 'inputRevision', 'providerGeneration'] as const;

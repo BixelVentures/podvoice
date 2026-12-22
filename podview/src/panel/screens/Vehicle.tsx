@@ -15,6 +15,7 @@
 // never guessed. Nothing here wakes the car by itself (only the user's own confirmed tap may, as in the Tesla app): the
 // screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
+import {NOT_SENT_TEXT, OUTCOME, rejectedText} from '../../lib/ha/outcome';
 import {commands as appCommands} from '../../lib/ha/commands';
 import {createPortal} from 'react-dom';
 import {motion, useReducedMotion} from 'motion/react';
@@ -42,7 +43,7 @@ import {
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
-import {REJECTED_TEXT} from '../ui';
+import {refusalReason} from '../ui';
 import {
   CHARGE_STATUS, CLIMATE_NOT_DONE, carState, climateAdmits, CRITICAL_BATTERY_PERCENT, DONE_MS, driving,
   LOW_BATTERY_PERCENT, SEAT_LEVELS,
@@ -254,13 +255,13 @@ function shownKey(car: VehicleRow, family: Family, observed: boolean | null, wor
       busy: true, state: word, alert: observed === true};
   }
   if (family.wish?.phase === 'not_sent') {
-    return {tone: 'error' as const, value: word, detail: 'Ikke sendt', open: observed === true, busy: false,
+    return {tone: 'error' as const, value: word, detail: OUTCOME.not_sent, open: observed === true, busy: false,
       state: word, alert: observed === true};
   }
   if (family.outcome) {
     return {tone: 'error' as const, value: word, open: observed === true, busy: false, state: word,
       alert: observed === true,
-      detail: family.outcome === 'unknown' ? 'Udfald ukendt' : opening ? words.notOpened : words.notClosed};
+      detail: family.outcome === 'unknown' ? OUTCOME.unknown : opening ? words.notOpened : words.notClosed};
   }
   if (family.already) {
     // The integration's fresh read found it as wished: that is its state now.
@@ -381,7 +382,7 @@ export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow
   for (const wish of ended) {
     const id = `${wish.key}:${String(wish.seq)}`;
     if (wakingCar(car, wish)) return doingNotice(wish, WAKING_CAR);
-    if (wish.phase === 'not_sent') return {id, level: 'info', title: 'Ikke sendt – ingen forbindelse'};
+    if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
     const outcome = wishOutcome(wish, wishEntity(car, wish, live), car, connected);
     if (!outcome) continue;
     const reason = wish.reason && !['rejected', 'timeout', SETUP_FAILED, PENDING_TEXT].includes(wish.reason)
@@ -487,9 +488,9 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
       ? {text: wish.reason} : {text: PENDING_TEXT})};
   }
   if (wish.phase === 'rejected') {
-    return {id, level: 'fejl', title: wish.reason && wish.reason !== 'rejected' ? wish.reason : REJECTED_TEXT};
+    return {id, level: 'fejl', title: rejectedText(refusalReason(wish))};
   }
-  if (wish.phase === 'not_sent') return {id, level: 'info', title: 'Ikke sendt – ingen forbindelse'};
+  if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
   return null;
 }
 

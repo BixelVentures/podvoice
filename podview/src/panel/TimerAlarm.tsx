@@ -17,7 +17,8 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import {FocusScope} from 'react-aria';
-import {installBellUnlock, ringBell} from '../lib/audio/bell';
+import {OFFLINE_TEXT} from '../lib/ha/outcome';
+import {installBellUnlock, prepareBell, ringBell} from '../lib/audio/bell';
 import type {Wish} from '../lib/ha/commands';
 import {claimTimerBell, useTimerCommands} from '../lib/ha/timers';
 import {useNow, useRefreshAt} from '../lib/hooks/clock';
@@ -39,6 +40,8 @@ const BLOCKED = 'Timeren kan ikke afsluttes herfra lige nu.';
 export const BELL_EVERY_MS = 4000;
 export const BELL_MAX_MS = 5 * 60_000;
 export const SOUND_FAILED = 'Lyden kunne ikke afspilles.';
+// The time is the last known; whether the timer was changed elsewhere meanwhile cannot be known here.
+export const RINGS_ALONE = `${OFFLINE_TEXT}. Skærmen ringer efter den sidst kendte tid.`;
 
 // The timers this page saw running (only their end rings the bell), and when each one's bell first rang.
 const seenRunning = new Set<string>();
@@ -184,7 +187,8 @@ function AlarmView({
   const ringing = alarmRinging(timer) || sound === 'ringing';
   // »Stop alarm« while something rings (the old wall's word), »Færdig« once nothing does.
   const label = ringing ? 'Stop alarm' : 'Færdig';
-  const message = notice || (busy ? BUSY_TEXT : !allowed ? (alarmRinging(timer) ? BLOCKED_NATIVE : BLOCKED)
+  const message = notice || (timer.offline ? [RINGS_ALONE, sound === 'failed' ? SOUND_FAILED : ''].filter(Boolean).join(' ')
+    : busy ? BUSY_TEXT : !allowed ? (alarmRinging(timer) ? BLOCKED_NATIVE : BLOCKED)
     : sound === 'failed' ? SOUND_FAILED : '');
   const silence = (then: () => void) => () => {
     setSilenced(true);
@@ -290,6 +294,11 @@ export function TimerAlarm() {
   useEffect(() => {
     for (const row of timers) if (row.status === 'running' || row.status === 'paused') seenRunning.add(row.id);
   }, [timers]);
+  // The bell is at hand before the timer ends: Home Assistant may be out of reach by then.
+  const running = timers.some(row => row.status === 'running');
+  useEffect(() => {
+    if (running) void prepareBell();
+  }, [running]);
   const status = read.data?.status;
   const epoch = status?.ok ? status.epoch : null;
   const finished = timers.filter(timer => timer.status === 'done');
@@ -298,7 +307,7 @@ export function TimerAlarm() {
   const resting = useRest(state => state.active);
   const silentAt = (item: Timer) => doneAt(item, now) + BELL_MAX_MS;
   const open = finished.filter(item => !dismissed.has(item.id));
-  const timer = open.find(item => !resting || now < silentAt(item)) ?? null;
+  const timer = open.find(item => now < silentAt(item)) ?? (resting ? null : open[0]) ?? null;
   const ringing = !!timer && now < silentAt(timer);
   useRefreshAt(ringing ? silentAt(timer) : null);
   useEffect(() => {
@@ -311,10 +320,18 @@ export function TimerAlarm() {
   const wish = wishFor(target);
 
   const allowed = access.canCancel === true && !!endpoint && !!epoch;
-  const ring = useBellClaim(id, !!timer && (seenRunning.has(timer.id) || timer.missed === true),
+  // Without Home Assistant nobody else can ring for it: this page does, also when it woke up a little late.
+  const alone = timer?.offline === true;
+  const claimed = useBellClaim(id, !!timer && !alone && (seenRunning.has(timer.id) || timer.missed === true),
     endpoint?.endpoint ?? null, epoch);
+  const ring = alone ? seenRunning.has(timer.id) && now - (timer.deadline ?? now) < BELL_MAX_MS : claimed;
   const stop = () => {
     if (!timer || !endpoint || !epoch) return;
+    // Nothing can be sent, and it is only this page that rings.
+    if (alone) {
+      close();
+      return;
+    }
     send(endpoint.endpoint, epoch, {action: 'acknowledge_finished', timerId: timer.id});
   };
   const close = () => {

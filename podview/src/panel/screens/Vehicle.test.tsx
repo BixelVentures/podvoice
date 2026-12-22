@@ -269,12 +269,12 @@ describe('Bil on HA', () => {
     await user.click(key('door'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     const section = await hero();
-    expect(await within(section).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(section).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(section.textContent).toContain('Bilen kunne ikke vækkes.');
     // Unknown is not »did not«: the notice says it whole; the key says it short in red for DONE_MS, live, then
     // offers its action again in its resting look.
     expect(within(view()).queryByText(/låste ikke/i)).toBeNull();
-    expect(said('door')).toBe('Låst · Udfald ukendt');
+    expect(said('door')).toBe('Låst · Ikke bekræftet');
     expect(look('door')).toBe('error');
     expect(key('door').className).toContain('bg-pv-danger-tint');
     expect(key('door').hasAttribute('disabled')).toBe(false);
@@ -430,7 +430,7 @@ describe('Bil on HA', () => {
     });
     await hero();
     await user.click(climateSwitch());
-    expect(await within(climateCard()).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(climateCard()).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(climateCard().textContent).toContain('Lavt batteri. Bilen er i strømsparetilstand.');
     expect(climateCard().textContent).not.toContain('Klimastart');
     expect(commandCalls().map(call => call.data.action)).toEqual(['climateOff']);
@@ -444,7 +444,7 @@ describe('Bil on HA', () => {
     await hero();
     await user.click(climateSwitch());
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
-    expect(await within(climateCard()).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(climateCard()).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(within(view()).queryByText(/tændte ikke/)).toBeNull();
   });
 

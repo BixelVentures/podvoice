@@ -7,6 +7,7 @@
 // cannot be reached, with the product's reason).
 import {useEffect} from 'react';
 import {create, useStore} from 'zustand';
+import {OFFLINE_TEXT} from '../../lib/ha/outcome';
 import {commands, failed} from '../../lib/ha/commands';
 import {sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {catalogueOrder, RADIO_KEY, radioPlaying, STATION_LOOK, STATION_ORDER, stationLogo, useRadio}
@@ -25,7 +26,7 @@ export const UNAVAILABLE_TEXT: Record<string, string> = {
   unreachable: 'PodConnect Speakers svarer ikke.',
   unreadable: 'Radioens svar kunne ikke læses.',
 };
-export const HA_AWAY = 'Home Assistant svarer ikke lige nu';
+export const HA_AWAY = OFFLINE_TEXT;
 export const NOT_ENABLED = 'Radioen er ikke slået til i PodConnect Speakers.';
 export const READ_FAILED = 'Radioen kunne ikke hentes.';
 
