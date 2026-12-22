@@ -106,10 +106,13 @@ function useKnownAnswers() {
   const fresh = useMemo(() => (data?.ok ? combinedAnswers(standing, data.live ?? []) : null), [data, standing]);
   const [known, setKnown] = useState<{room: string | null; items: Answer[]} | null>(null);
   if (fresh && (fresh !== known?.items || room !== known.room)) setKnown({room, items: fresh});
+  // The look stands as the answers do: a new link that waits for the add-on, or finds it stopped, changes nothing.
+  const [look, setLook] = useState(false);
+  if (history && look !== (data?.ok === true && !!data.newAnswers)) setLook(!look);
   const live = new Set((data?.ok ? (data.live ?? []) : []).map(item => item.id));
   return {link, room, data, missing: data?.ok ? data.missing ?? null : data?.error ?? null,
     answers: fresh ?? (known?.room === room ? known.items : []), live,
-    building: data?.ok === true && !!data.building, newAnswers: data?.ok === true && !!data.newAnswers,
+    building: data?.ok === true && !!data.building, newAnswers: look,
     buildingSession: data?.ok ? data.buildingSession ?? null : null};
 }
 
@@ -228,6 +231,8 @@ export function AnswersScreen() {
   const expanded = !!selected && page?.expanded === answerKey(selected);
   const art = selected && answerArtKind(selected);
   useScreenTitle('answers', selected ? (art ? LABELS[art] : svarKind(selected)) : 'Tidligere svar');
+  // The shelf starts with the newest: what comes while its top is in sight has been seen.
+  const [atTop, setAtTop] = useState(true);
   const [seen, setSeen] = useState<Set<string> | null>(null);
   const known = answers.map(answerKey);
   const fresh = seen ? known.filter(id => !seen.has(id)) : [];
@@ -236,7 +241,8 @@ export function AnswersScreen() {
     setScope(room);
     setOffset(0);
     setSeen(null);
-  } else if (route && answers.length && !missing && (!seen || (selected && !seen.has(answerKey(selected))))) {
+  } else if (route && answers.length && !missing && (!seen || (selected && !seen.has(answerKey(selected))) ||
+    (newAnswers && !selected && atTop && fresh.length))) {
     setSeen(new Set(known));
   }
   const receipts = known.join();
@@ -301,8 +307,10 @@ export function AnswersScreen() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           {newAnswers ? (
-            <SvarShelf threads={threads} scrollTop={offset} onScrollTop={value => { scroll.current = value; }}
-              building={building} onOpen={choose} />
+            <SvarShelf threads={threads} scrollTop={offset} onScrollTop={value => {
+              scroll.current = value;
+              setAtTop(value < 60);
+            }} building={building} onOpen={choose} />
           ) : (
             <AnswerHistory threads={threads} scrollTop={offset}
               onScrollTop={value => { scroll.current = value; }} building={building}

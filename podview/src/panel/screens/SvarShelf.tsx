@@ -43,7 +43,8 @@ function GoingCard({going, onOpen}: {going: Going; onOpen: (answer: Answer) => v
   const title = scene.title || svarThreadTitle(thread) || svarKind(answer);
   const far = progress(going, mine?.remaining ?? null);
   return (
-    <TapButton data-answer-row="" data-answer-id={thread.id} data-thread={thread.id} aria-label={`Fortsæt ${title}, ${far}`} onPress={() => { onOpen(answer); }}
+    <TapButton data-answer-row="" data-answer-id={thread.id} data-thread={thread.id} aria-label={`Fortsæt ${title}, ${far}`}
+      {...(tone.dark ? {'data-daylight': ''} : {})} onPress={() => { onOpen(answer); }}
       className={cx(pressable, 'relative flex h-[172px] w-full items-center overflow-hidden rounded-pv-widget pr-7 pl-[232px]',
         'text-left', tone.table, tone.ink)}>
       <span aria-hidden="true" className="absolute bottom-5 left-6">
@@ -72,13 +73,14 @@ function ShelfItem({thread, onOpen}: {thread: SvarThread; onOpen: (answer: Answe
     <TapButton data-answer-row="" data-answer-id={id} data-thread={id} onPress={() => { onOpen(main); }}
       aria-label={[title, count > 1 ? `${String(count)} svar` : '', time].filter(Boolean).join(', ')}
       className={cx(pressable, 'flex w-full flex-col gap-3 rounded-pv-widget text-left')}>
-      <span className={cx('relative flex h-[172px] w-full overflow-hidden rounded-pv-widget', tone.table, tone.ink)}>
+      <span {...(tone.dark ? {'data-daylight': ''} : {})}
+        className={cx('relative flex h-[172px] w-full overflow-hidden rounded-pv-widget', tone.table, tone.ink)}>
         {gist ? <span className={cx('absolute top-3.5 left-4 font-extrabold tracking-[-.04em] whitespace-nowrap',
           gist.length <= 6 ? 'text-[44px] leading-[48px]' : gist.length <= 11 ? 'text-[32px] leading-[48px]'
             : 'text-[22px] leading-8')}>{gist}</span> : null}
         <span aria-hidden="true" className={cx('absolute', gist ? 'right-3 bottom-3' : 'bottom-3.5 left-1/2 -translate-x-1/2')}>
           <TopicProp topic={topic} dot={gist ? 3 : 4}
-            {...(scene?.hero?.kind === 'number' ? {time: clockOf(scene.hero.value)} : {})} /></span>
+            time={gist ? clockOf(gist) : null} /></span>
       </span>
       <span className="flex w-full flex-col gap-0.5 px-1.5">
         <span className="line-clamp-2 text-[21px] leading-[26px] font-semibold tracking-[-.012em]">{title}</span>

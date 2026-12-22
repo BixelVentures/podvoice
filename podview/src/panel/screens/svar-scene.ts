@@ -7,6 +7,7 @@ import {isTypedFamily, isVisualFamily, validateTypedAnswerContent, validateVisua
 import type {Interaction, Picture, Source, TypedContent, VisualContent} from '../../lib/answers/content';
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
+import {underBars} from '../../ui/SvarScene';
 import {svarGlyph, svarHomeDomain, svarTone} from './svar-model';
 
 export type SceneHero = BoardHero
@@ -190,11 +191,15 @@ export function ticksOf(answer: Answer): number[] {
 const HALVES: Readonly<Record<string, string>> = {'0.25': '¼', '0.5': '½', '0.75': '¾', '0.33': '⅓', '0.67': '⅔'};
 const WHOLE_UNITS = /^(g|gram|ml|kcal|kr\.?)$/i;
 
-/** An amount for the hand: halves and quarters as such, grams without decimals. */
-export function amountText(amount: number, unit: string | null): string {
+/** An amount for the hand: halves and quarters as such, grams without decimals. An amount worked out for another
+ *  number of people (`scaled`) is one that can be measured: a spoon in quarters, an egg at most halved. */
+export function amountText(amount: number, unit: string | null, scaled = false): string {
   if (unit && WHOLE_UNITS.test(unit)) return number(amount >= 20 ? Math.round(amount / 5) * 5 : Math.round(amount) || amount);
   const whole = Math.floor(amount + 0.005);
   const rest = HALVES[String(Math.round((amount - whole) * 100) / 100)];
+  const finest = !unit || /^stk/i.test(unit) ? .5 : /^(tsk|spsk)/i.test(unit) && !rest ? .25 : 0;
+  const measured = scaled && finest && amount < 20 ? Math.max(finest, Math.round(amount / finest) * finest) : amount;
+  if (measured !== amount) return amountText(measured, unit);
   if (rest) return `${whole ? String(whole) : ''}${rest}`;
   if (amount >= 20) return number(Math.round(amount));
   const quarter = Math.round(amount * 4) / 4;
@@ -218,6 +223,7 @@ export function barsOf(hero: Extract<BoardHero, {kind: 'comparison'}>):
   const values = read.map(item => item?.value ?? NaN);
   const max = Math.max(...values);
   if (read.some(item => !item) || units.size !== 1 || !(max > 0)) return null;
+  if (!underBars(hero.rows.map(row => row.label))) return null;
   return hero.rows.map((row, index) => ({label: row.label, text: row.values[0] ?? '', share: (values[index] ?? 0) / max}));
 }
 

@@ -5,6 +5,7 @@ import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import type {BoardHero, Labelled, PictureHero, Topic} from '../lib/answers/board';
 import type {Picture} from '../lib/answers/content';
+import {useEveningLook} from '../lib/hooks/evening';
 import {TRANSITION} from '../lib/motion/tokens';
 import {RollingDigits} from '../lib/motion/value';
 import {pressable, TapButton, TapToggle} from './Button';
@@ -31,22 +32,37 @@ interface Tone {
   /** The dots of a filled share or bar, and of what is left of it. */
   dots: string;
   rest: string;
+  /** The same two in the evening look: what is filled is still the brighter one. */
+  evening?: readonly [string, string];
   dark?: true;
 }
 const light = {ink: 'text-pv-ink', soft: 'text-pv-ink-2'} as const;
 export const TOPIC_TONE: Record<Topic, Tone> = {
-  mad: {...light, table: 'bg-pv-recipe', accent: 'text-pv-recipe-scaled', dots: '#a8622c', rest: '#e0c8a8'},
+  mad: {...light, table: 'bg-pv-recipe', accent: 'text-pv-recipe-scaled', dots: '#a8622c', rest: '#e0c8a8',
+    evening: ['#e8a05c', '#5e4a38']},
   rum: {table: 'bg-pv-dark', ink: 'text-pv-on-dark', soft: 'text-pv-on-dark-2', accent: 'text-pv-on-dark',
     dots: '#fa8751', rest: '#3f3e3b', dark: true},
-  vejr: {...light, table: 'bg-pv-weather', accent: 'text-pv-weather-ink', dots: '#1f55f0', rest: '#b9c9ee'},
-  natur: {...light, table: 'bg-pv-tesla', accent: 'text-pv-tesla-ink', dots: '#2f7a55', rest: '#aacdb8'},
-  krop: {...light, table: 'bg-pv-robot', accent: 'text-pv-robot-ink', dots: '#b23a62', rest: '#e6b9c6'},
-  hjem: {...light, table: 'bg-pv-light', accent: 'text-pv-light-ink', dots: '#c08410', rest: '#e8d29a'},
-  musik: {...light, table: 'bg-pv-music', accent: 'text-pv-music-meta', dots: '#a8622c', rest: '#e3bfa6'},
-  sport: {...light, table: 'bg-pv-tesla-live', accent: 'text-pv-tesla-on', dots: '#17442f', rest: '#a3cbb4'},
-  tid: {...light, table: 'bg-pv-answer', accent: 'text-pv-ai-ink', dots: '#5b4b9a', rest: '#cbc4e4'},
-  viden: {...light, table: 'bg-pv-ai-tint', accent: 'text-pv-ai-ink', dots: '#26364a', rest: '#c2cad8'},
+  vejr: {...light, table: 'bg-pv-weather', accent: 'text-pv-weather-ink', dots: '#1f55f0', rest: '#b9c9ee',
+    evening: ['#8fa8f5', '#414b66']},
+  natur: {...light, table: 'bg-pv-tesla', accent: 'text-pv-tesla-ink', dots: '#2f7a55', rest: '#aacdb8',
+    evening: ['#78c29e', '#3c5548']},
+  krop: {...light, table: 'bg-pv-robot', accent: 'text-pv-robot-ink', dots: '#b23a62', rest: '#e6b9c6',
+    evening: ['#e89ab0', '#604249']},
+  hjem: {...light, table: 'bg-pv-light', accent: 'text-pv-light-ink', dots: '#c08410', rest: '#e8d29a',
+    evening: ['#edbe5a', '#62542f']},
+  musik: {...light, table: 'bg-pv-music', accent: 'text-pv-music-meta', dots: '#a8622c', rest: '#e3bfa6',
+    evening: ['#e8a05c', '#5e4736']},
+  sport: {...light, table: 'bg-pv-tesla-live', accent: 'text-pv-tesla-on', dots: '#17442f', rest: '#a3cbb4',
+    evening: ['#b4e4ca', '#3c5c4b']},
+  tid: {...light, table: 'bg-pv-answer', accent: 'text-pv-ai-ink', dots: '#5b4b9a', rest: '#cbc4e4',
+    evening: ['#b3a6ea', '#4f4968']},
+  viden: {...light, table: 'bg-pv-ai-tint', accent: 'text-pv-ai-ink', dots: '#26364a', rest: '#c2cad8',
+    evening: ['#adc2e2', '#495366']},
 };
+
+function useToneDots({dots, rest, evening}: Tone): readonly [dots: string, rest: string] {
+  return useEveningLook() && evening ? evening : [dots, rest];
+}
 
 // ---- Where Chad is ---------------------------------------------------------------------------------------------------
 
@@ -92,6 +108,10 @@ export const fit = (text: string, sizes: Sizes, width: number) => {
     .concat(sizes.slice(-1)));
 };
 
+/** Whether a text stands whole in so many lines of its column, every word on one line. */
+const stands = (text: string, px: number, width: number, lines: number) =>
+  text.split(/[\s-]+/).every(word => word.length * .54 * px <= width) && text.length * .5 * px <= width * lines * .9;
+
 const HEADLINE = [[34, 'text-[52px] leading-[56px]'], [64, 'text-[44px] leading-[48px]'],
   [110, 'text-[34px] leading-[40px]'], [600, 'text-[26px] leading-[34px]']] as const;
 
@@ -114,7 +134,7 @@ function Facts({facts, tone, className}: {facts: readonly SceneFact[]; tone: Ton
         <div key={`${fact.label}:${fact.value}`} className="flex max-w-[320px] flex-col-reverse justify-end">
           <dt className={cx('text-[19px] leading-6 font-medium', tone.soft)}>{fact.label}
             {fact.detail ? <span className="block text-[16px] leading-5 font-normal">{fact.detail}</span> : null}</dt>
-          <dd className="text-[34px] leading-10 font-bold tracking-[-.02em]">{fact.value}</dd>
+          <dd className="text-[34px] leading-10 font-bold tracking-[-.02em]">{fact.value.replace(' °', '°')}</dd>
         </div>
       ))}
     </dl>
@@ -138,15 +158,19 @@ export function Figure({value, unit, label, note, part, topic, headline, facts, 
   unit: string | null; label: string | null; note?: string | null; part: number | null; topic: Topic; headline: string;
   facts: readonly SceneFact[]; time?: {hour: number; minute: number} | null}) {
   const tone = TOPIC_TONE[topic];
+  const dots = useToneDots(tone);
+  // A degree is a part of its number.
+  const [shown, after] = unit?.startsWith('°') ? [value + unit, null] : [value, unit];
   return (
     <>
       <div className={cx(LEFT, 'top-[92px] bottom-[116px] w-[712px]! justify-center gap-6')}>
         <p className="flex flex-wrap items-baseline gap-x-4 font-extrabold tracking-[-.05em]">
-          <span className={cx('max-w-full wrap-break-word', step(value.length + (unit && unit.length > 2 ? 1 : 0), FIGURE))}>{value}</span>
-          {unit ? <span className="text-[64px] leading-[64px] font-bold tracking-[-.03em]">{unit}</span> : null}
+          <span className={cx('max-w-full wrap-break-word', step(shown.length + (after && after.length > 2 ? 1 : 0), FIGURE))}>
+            {shown}</span>
+          {after ? <span className="text-[64px] leading-[64px] font-bold tracking-[-.03em]">{after}</span> : null}
         </p>
         {label ? <p className="text-[32px] leading-9 font-semibold tracking-[-.015em]">{label}</p> : null}
-        {part === null ? null : <Dots width={624} height={48} value={part} paint={share(tone.dots, tone.rest)} />}
+        {part === null ? null : <Dots width={624} height={48} value={part} paint={share(...dots)} />}
         {headline ? <p className={cx('max-w-[620px] text-balance', headline.length > 110
           ? 'text-[20px] leading-7' : 'text-[26px] leading-[34px]', tone.soft)}>{headline}</p> : null}
         {note ? <p className={cx('max-w-[600px] text-[19px] leading-7', tone.soft)}>{note}</p> : null}
@@ -239,8 +263,10 @@ export const POT_SPOT: Spot = {x: 20 + PROPS.mad.seat.x * DOT, foot: FLOOR - PRO
 
 // A path of stones: the steps of a guide or the hours of a plan. Chad stands on the one it is about.
 const PATH = {left: 72, right: 72} as const;
+/** The width each of so many places on the path has. */
+const columnOf = (count: number) => (SCENE.w - PATH.left - PATH.right) / count;
 export const stoneX = (index: number, count: number) => {
-  const width = (SCENE.w - PATH.left - PATH.right) / count;
+  const width = columnOf(count);
   return PATH.left + width * (index + .5);
 };
 const stone = (color: string): Paint => (pen, w, h) => {
@@ -252,7 +278,8 @@ const stone = (color: string): Paint => (pen, w, h) => {
 
 function Stones({count, y, current, done, tone, label, onPick}: {count: number; y: number; current: number | null;
   done: (index: number) => boolean; tone: Tone; label: (index: number) => string; onPick: (index: number) => void}) {
-  const gap = (SCENE.w - PATH.left - PATH.right) / count;
+  const [dots, rest] = useToneDots(tone);
+  const gap = columnOf(count);
   return (
     <>
       {Array.from({length: count}, (_, index) => {
@@ -263,7 +290,7 @@ function Stones({count, y, current, done, tone, label, onPick}: {count: number; 
             className={cx(pressable, 'absolute grid h-16 place-items-center')}
             style={{left: stoneX(index, count) - gap / 2, top: y - 32, width: gap}}>
             <Dots width={Math.min(136, Math.floor((gap - 16) / DOT) * DOT)} height={32}
-              paint={stone(lit ? tone.dots : tone.rest)} />
+              paint={stone(lit ? dots : rest)} />
           </TapButton>
         );
       })}
@@ -304,10 +331,16 @@ export function Steps({steps, at, topic, headline, facts, enter, onStep, timer}:
 
 type TimelineEvent = Extract<BoardHero, {kind: 'timeline'}>['events'][number];
 export const PLAN_Y = 372;
-/** A plan with room for its hours on one path; a longer one is a list. */
-export const onPath = (events: readonly TimelineEvent[]) => events.length <= 5;
+/** A plan with room for its hours and words on one path; a longer one is a list. */
+export const onPath = (events: readonly TimelineEvent[]) => {
+  const width = columnOf(events.length) - 24;
+  return events.length <= 5 && events.every(({label, detail}) =>
+    stands(label, 24, width, 2) && stands(detail ?? '', 19, width, 2));
+};
 
-export function Timeline({events, at, topic, headline, facts, onPick}: {events: readonly TimelineEvent[];
+export function Timeline({events, at, time, topic, headline, facts, onPick}: {events: readonly TimelineEvent[];
+  /** What the clock beside a long plan shows: when it begins. */
+  time: {hour: number; minute: number} | null;
   at: number | null; topic: Topic; headline: string; facts: readonly SceneFact[]; onPick: (index: number) => void}) {
   const tone = TOPIC_TONE[topic];
   if (!onPath(events)) {
@@ -319,7 +352,7 @@ export function Timeline({events, at, topic, headline, facts, onPick}: {events: 
             {events.map((event, index) => (
               <li key={`${String(index)}:${event.label}`} className="flex items-baseline gap-5 border-b border-pv-ink/10
                 py-2.5 last:border-0">
-                <span className="w-[132px] flex-none text-[30px] leading-9 font-bold tracking-[-.02em] tabular-nums">
+                <span className="w-[132px] flex-none text-[30px] leading-9 font-bold tracking-[-.02em]">
                   {event.time ?? ''}</span>
                 <span className="text-[24px] leading-8 font-medium">{event.label}
                   {event.detail ? <span className={cx('block text-[18px] leading-6 font-normal', tone.soft)}>
@@ -329,11 +362,11 @@ export function Timeline({events, at, topic, headline, facts, onPick}: {events: 
           </ScrollArea>
           <Facts facts={facts} tone={tone} />
         </div>
-        <RightProp topic={topic} />
+        <RightProp topic={topic} time={time} />
       </>
     );
   }
-  const gap = (SCENE.w - PATH.left - PATH.right) / events.length;
+  const gap = columnOf(events.length);
   return (
     <>
       <div className="absolute top-[84px] right-10 left-10 flex items-start justify-between gap-8">
@@ -378,7 +411,7 @@ export function Picks({items, picked, large, tone, onPick}: {items: readonly Lab
             picked !== null && picked !== index && 'opacity-60')}>
           <span className={cx('font-bold tracking-[-.028em] wrap-break-word', size,
             index === picked && tone.accent)}>{item.label}</span>
-          {item.detail ? <span className={cx('text-[23px] leading-[30px]', tone.soft)}>{item.detail}</span> : null}
+          {item.detail ? <span className={cx('max-w-full text-[23px] leading-[30px] wrap-anywhere', tone.soft)}>{item.detail}</span> : null}
         </TapToggle>
       ))}
     </div>
@@ -426,7 +459,7 @@ export function CheckBoard({items, ticks, topic, headline, facts, onTick}: {item
                   className={cx(pressable, 'flex min-h-[72px] items-center gap-4 rounded-pv-l px-4 py-3 text-left',
                     tone.dark ? 'bg-pv-dark-2' : on ? 'bg-pv-surface/45' : 'bg-pv-surface')}>
                   <span aria-hidden="true" className={cx('grid size-9 flex-none place-items-center rounded-[11px]',
-                    on ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2.5px_rgba(23,23,26,.3)]')}>
+                    on ? 'bg-pv-ink text-pv-on-dark' : 'shadow-[inset_0_0_0_2.5px_rgb(var(--pv-rgb)/.34)]')}>
                     <motion.span initial={false} animate={{opacity: on ? 1 : 0, scale: on ? 1 : .6}}
                       transition={{...TRANSITION.quick, opacity: TRANSITION.fade}}>
                       <Glyph name="check" size={24} stroke={2.6} /></motion.span>
@@ -448,6 +481,9 @@ export function CheckBoard({items, ticks, topic, headline, facts, onTick}: {item
 }
 
 const BARS = {foot: FLOOR - 100, height: 176} as const;
+/** Whether every bar's name has room under it; else the comparison is a table. */
+export const underBars = (labels: readonly string[]) =>
+  labels.every(label => stands(label, 21, columnOf(labels.length) - 16, 2));
 /** Chad sits on the highest bar. */
 export function barSpot(shares: readonly number[]): Spot {
   const top = shares.indexOf(Math.max(...shares));
@@ -458,7 +494,8 @@ export function Bars({rows, topic, headline, facts, picked, onPick}: {
   rows: readonly {label: string; text: string; share: number}[]; topic: Topic; headline: string;
   facts: readonly SceneFact[]; picked: number | null; onPick: (index: number | null) => void}) {
   const tone = TOPIC_TONE[topic];
-  const gap = (SCENE.w - PATH.left - PATH.right) / rows.length;
+  const [dots] = useToneDots(tone);
+  const gap = columnOf(rows.length);
   const width = Math.floor(Math.min(208, gap - 24) / DOT) * DOT;
   return (
     <>
@@ -474,7 +511,7 @@ export function Bars({rows, topic, headline, facts, picked, onPick}: {
               picked !== null && picked !== index && 'opacity-60')}
             style={{left: stoneX(index, rows.length) - gap / 2, width: gap, top: BARS.foot - BARS.height,
               height: BARS.height + 100}}>
-            <Dots width={width} height={BARS.height} value={row.share} paint={bar(tone.dots, topic === 'natur')} />
+            <Dots width={width} height={BARS.height} value={row.share} paint={bar(dots, topic === 'natur')} />
             <span className={cx('mt-2 font-extrabold tracking-[-.03em]',
               row.text.length > 9 || rows.length > 5 ? 'text-[30px] leading-[50px]' : 'text-[42px] leading-[50px]')}>
               {row.text}</span>
@@ -500,7 +537,7 @@ export function Table({columns, rows, topic, headline, facts}: {columns: readonl
         <ScrollArea className="flex min-h-0 flex-1 flex-col">
           <table className="my-auto w-full table-fixed border-collapse text-left">
             <thead><tr className={cx('text-[21px] leading-7 font-semibold', tone.accent)}>
-              <td className="w-[28%]" />
+              <td className={columns.length > 1 ? 'w-[28%]' : 'w-[56%]'} />
               {columns.map(column => <th key={column} scope="col" className="pb-2 pl-4 font-semibold">{column}</th>)}
             </tr></thead>
             <tbody>{rows.map(row => (
@@ -584,7 +621,8 @@ export function Orbit({hero, topic, headline, facts, picked, onPick}: HeroProps<
         <Dots width={216} height={216} paint={earth} value={part && SUMMER.test(part.label) ? 1 : 0} /></div>
       <div className="absolute top-[84px] bottom-[116px] left-10 flex w-[430px] flex-col gap-6">
         <Headline width={430}>{headline}</Headline>
-        <Picks items={hero.parts} picked={picked} large={false} tone={tone} onPick={onPick} />
+        <ScrollArea className="min-h-0 flex-1">
+          <Picks items={hero.parts} picked={picked} large={false} tone={tone} onPick={onPick} /></ScrollArea>
         <Facts facts={facts} tone={tone} />
       </div>
     </>

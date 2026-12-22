@@ -1,8 +1,11 @@
 // A picture made of dots: it is painted small, one pixel per dot, and every pixel is drawn as a soft square whose size
 // follows how solid it is. That is the same grain Chad is made of, so he can sit in the picture. A picture is drawn
 // once and then stands still; only a changed value (the pot's level, a filled share) moves it, on the smooth spring.
+// In the evening look the whites step back and what is nearly black is lifted off the dark table; a picture with its
+// own night (data-daylight) is the same all day.
 import {animate, useMotionValue, useReducedMotion} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef} from 'react';
+import {useEveningLook} from '../lib/hooks/evening';
 import {TRANSITION} from '../lib/motion/tokens';
 import {cx} from './tv';
 
@@ -12,8 +15,19 @@ export type Paint = (pen: Pen, w: number, h: number, value: number) => void;
 
 const DOT = 8;
 const FAINT = 14;
+// The evening: how much light is left in a dot, and what the darkest ones move towards.
+const DUSK = .86;
+const DARK = 96;
+const LIFTED = [164, 148, 128] as const;
 
-function draw(canvas: HTMLCanvasElement, small: HTMLCanvasElement, paint: Paint, value: number, dot: number) {
+function eveningOf(rgb: readonly [number, number, number]) {
+  const lift = .8 * Math.max(0, 1 - Math.max(...rgb) / DARK);
+  return rgb.map((part, index) => Math.round(part * DUSK * (1 - lift) + (LIFTED[index] ?? 0) * lift)) as
+    [number, number, number];
+}
+
+function draw(canvas: HTMLCanvasElement, small: HTMLCanvasElement, paint: Paint, value: number, dot: number,
+  evening: boolean) {
   const pen = small.getContext('2d', {willReadFrequently: true});
   const out = canvas.getContext('2d');
   if (!pen || !out) return;
@@ -34,7 +48,8 @@ function draw(canvas: HTMLCanvasElement, small: HTMLCanvasElement, paint: Paint,
       if (alpha < FAINT) continue;
       const size = dot * (.2 + .68 * (alpha / 255));
       const inset = (dot - size) / 2;
-      out.fillStyle = `rgb(${String(data[at])},${String(data[at + 1])},${String(data[at + 2])})`;
+      const rgb = [data[at] ?? 0, data[at + 1] ?? 0, data[at + 2] ?? 0] as [number, number, number];
+      out.fillStyle = `rgb(${(evening ? eveningOf(rgb) : rgb).join()})`;
       out.beginPath();
       out.roundRect(x * dot + inset, y * dot + inset, size, size, size * .3);
       out.fill();
@@ -48,6 +63,7 @@ export function Dots({width, height, paint, value = 1, dot = DOT, className}: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const small = useRef<HTMLCanvasElement | null>(null);
   const reduced = useReducedMotion() ?? false;
+  const evening = useEveningLook();
   const shown = useMotionValue(value);
   useLayoutEffect(() => {
     const node = canvas.current;
@@ -55,12 +71,13 @@ export function Dots({width, height, paint, value = 1, dot = DOT, className}: {
     small.current ??= document.createElement('canvas');
     small.current.width = Math.round(width / dot);
     small.current.height = Math.round(height / dot);
+    const dusk = evening && !node.closest('[data-daylight]');
     const render = (at: number) => {
-      if (small.current) draw(node, small.current, paint, at, dot);
+      if (small.current) draw(node, small.current, paint, at, dot, dusk);
     };
     render(shown.get());
     return shown.on('change', render);
-  }, [dot, height, paint, shown, width]);
+  }, [dot, evening, height, paint, shown, width]);
   useEffect(() => {
     if (reduced) {
       shown.set(value);

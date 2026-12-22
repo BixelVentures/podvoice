@@ -267,9 +267,17 @@ export function useSearch(query: string | null) {
   });
 }
 
-/** One search for one press (an answer's »Spil …«); Find musik shows the same answer if it is opened after it. */
-export const searchMusic = (client: QueryClient, query: string) =>
-  client.query(searchOptions(query, chosenAccount() ?? ''));
+/** One search for one press (an answer's »Spil …«); Find musik shows the same answer if it is opened after it. The
+ *  music starts on whoever is chosen, so a profile chosen while it was read is asked for instead. */
+export async function searchMusic(client: QueryClient, query: string): Promise<MixedResults> {
+  const account = chosenAccount() ?? '';
+  try {
+    return await client.query(searchOptions(query, account));
+  } catch (error) {
+    if ((chosenAccount() ?? '') === account) throw error;
+    return searchMusic(client, query);
+  }
+}
 
 // A theme's playlists are read once per session (the old page's rule): kept until the page is reloaded.
 export function useTheme(theme: string | null) {

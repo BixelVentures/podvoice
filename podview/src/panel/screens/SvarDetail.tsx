@@ -90,8 +90,8 @@ function ChadHere({voice, spot}: {voice: AnswerVoiceControl; spot: Spot}) {
           : phase === 'error' ? 'Prøv igen' : 'Stop samtalen med Chad'}
         {...(phase === 'ready' ? {} : {'aria-description': voice.hint ? `${status}. ${voice.hint}` : status})}
         className={cx(pressable, 'relative block rounded-full')}>
-        {spot.filled ? <span aria-hidden="true" className="absolute top-[30%] left-[19%] h-[50%] w-[62%] rounded-[48%]
-          bg-[#ffb583]" /> : null}
+        {spot.filled ? <span aria-hidden="true" className="absolute top-[21%] left-[13%] h-[61%] w-[75%]
+          bg-[radial-gradient(closest-side,#ffb583_76%,transparent_99%)]" /> : null}
         <span className="relative block"><Chad phase={muted ? 'ready' : phase} size={CHAD_SIZE} level={level ?? 0} />
         </span>
       </TapButton>
@@ -161,7 +161,7 @@ function Hero({scene, answer, use, id, enter}: {scene: Scene; answer: Answer; us
       return <Quantity {...shared} portions={portions} of={hero.of} changed={portions !== hero.portions}
         level={.3 + .6 * Math.min(1, (portions - 1) / 11)}
         rows={hero.items.map(item => ({label: item.label, unit: item.unit,
-          amount: amountText(item.amount * factor, item.unit)}))}
+          amount: amountText(item.amount * factor, item.unit, factor !== 1)}))}
         onPortions={next => {
           touchAnswer(id, {portions: next === hero.portions ? undefined : Math.min(24, Math.max(1, next))});
         }} />;
@@ -175,7 +175,8 @@ function Hero({scene, answer, use, id, enter}: {scene: Scene; answer: Answer; us
           name={`${scene.title || svarKind(answer)}, trin ${String(at + 1)}`} /> : null} />;
     }
     case 'timeline':
-      return <Timeline {...shared} events={hero.events} at={picked ?? 0} onPick={pick} />;
+      return <Timeline {...shared} events={hero.events} at={picked ?? 0}
+        time={clockOf(hero.events[0]?.time ?? '')} onPick={pick} />;
     case 'list': {
       if (!hero.check) return <ChoiceList {...shared} items={hero.items} picked={picked} onPick={pick} />;
       const ticks = new Set(use?.ticks ?? ticksOf(answer));
@@ -206,9 +207,12 @@ function Hero({scene, answer, use, id, enter}: {scene: Scene; answer: Answer; us
   }
 }
 
+/** The sky is dark all day: it has the same colours in the evening look (styles/evening.css). */
+const ownNight = (dark: boolean) => dark ? {'data-daylight': ''} : {};
+
 function SourceSheet({sources, dark}: {sources: readonly Source[]; dark: boolean}) {
   return (
-    <motion.div initial={{opacity: 0, y: -8}} animate={{opacity: 1, y: 0}} exit={{opacity: 0}}
+    <motion.div {...ownNight(dark)} initial={{opacity: 0, y: -8}} animate={{opacity: 1, y: 0}} exit={{opacity: 0}}
       transition={{...TRANSITION.quick, opacity: TRANSITION.fade}}
       className={cx('absolute top-[76px] right-8 z-[4] w-[420px] rounded-pv-l p-5 shadow-pv-float',
         dark ? 'bg-pv-dark-2 text-pv-on-dark' : 'bg-pv-surface text-pv-ink')}>
@@ -252,8 +256,9 @@ function OneAnswer({answer, scene, enter, children}: AnswerProps) {
     !(action.kind === 'timer' && steps.some(step => step.seconds === action.seconds)));
   const at = Math.min(use?.step ?? 0, steps.length - 1);
   return (
-    <motion.div className="pointer-events-none absolute inset-0 z-[1] [&_[data-pv-scroll]]:pointer-events-auto
-      [&_a]:pointer-events-auto [&_button]:pointer-events-auto" inert={!present}
+    <motion.div {...ownNight(dark)} className={cx('pointer-events-none absolute inset-0 z-[1]',
+      '[&_[data-pv-scroll]]:pointer-events-auto [&_a]:pointer-events-auto [&_button]:pointer-events-auto',
+      scene ? TOPIC_TONE[scene.topic].ink : 'text-pv-ink')} inert={!present}
       initial={enter ? 'hidden' : false} animate="shown" exit={{opacity: 0, transition: TRANSITION.fade}}>
       <motion.div className="absolute inset-0" variants={rise(0, reduced)}>
         {scene ? <Hero scene={scene} answer={answer} use={use} id={id} enter={enter} /> : (
@@ -328,6 +333,7 @@ export function SvarDetail({answer, thread, connected, failed, enter, note, onTu
   const tone = scene ? TOPIC_TONE[scene.topic] : {table: 'bg-pv-surface', ink: 'text-pv-ink', soft: 'text-pv-ink-2',
     dark: false};
   const dark = tone.dark ?? false;
+  const daylight = ownNight(dark);
   const state = answer.historical ? 'ready' : connected ? answer.readStatus ?? answer.status ?? 'ready' : 'offline';
   const sources = !answer.historical && scene?.sources.length ? scene.sources : null;
   const open = sourcesOf === id && sources;
@@ -336,17 +342,18 @@ export function SvarDetail({answer, thread, connected, failed, enter, note, onTu
     <article data-answer-card="" data-answer-current="true" data-answer-id={answer.id} data-answer-family={answer.kind}
       data-answer-state={scene ? state : 'unreadable'} data-answer-topic={scene?.topic}
       aria-label={scene?.title || scene?.headline || svarKind(answer)}
-      className={cx('relative isolate flex-none overflow-hidden rounded-pv-widget font-pv', tone.ink)}
+      className={cx('relative isolate flex-none overflow-hidden rounded-pv-widget font-pv')}
       style={{width: SCENE.w, height: SCENE.h}}>
       <AnimatePresence initial={false}>
-        <motion.div key={tone.table} aria-hidden="true" className={cx('absolute inset-0 -z-[1]', tone.table)}
+        <motion.div key={tone.table} {...daylight} aria-hidden="true" className={cx('absolute inset-0 -z-[1]', tone.table)}
           initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.dissolve}>
           {dark ? <SKY /> : null}
         </motion.div>
       </AnimatePresence>
       {voice ? <ChadHere voice={voice} spot={spot} /> : null}
-      <header className="pointer-events-none absolute top-6 right-8 left-10 z-[3] flex h-11 items-center gap-4">
+      <header {...daylight} className={cx('pointer-events-none absolute top-6 right-8 left-10 z-[3] flex h-11 items-center gap-4',
+        tone.ink)}>
         <p className={cx('min-w-0 flex-1 truncate text-[21px] leading-7 font-semibold', tone.soft)}>
           {scene?.title || svarKind(answer)}
           {answer.observedAt ? <span className="font-medium opacity-80">{` · ${svarClock(answer.observedAt)}`}</span> : null}

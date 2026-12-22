@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
 import {GROUND} from '../panel/evening';
+import {TOPIC_TONE} from '../ui/SvarScene';
 
 const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8');
 const values = (css: string) => new Map([...css.matchAll(/^\s*--color-(pv-[\w-]+):\s*([^;]+);/gm)]
@@ -43,6 +44,15 @@ describe('the evening look', () => {
     ['recipe-scaled', 'surface'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'], ['muted', 'surface']])(
     '%s is readable on %s', (text, ground) => {
       expect(contrast(`pv-${text}`, `pv-${ground}`)).toBeGreaterThanOrEqual(4.5);
+    });
+
+  it.each(Object.entries(TOPIC_TONE).filter(([, tone]) => !tone.dark))(
+    'a filled share and the step Chad stands on are the clearest on an answer\'s table (%s)', (_, tone) => {
+      const table = luminance(evening?.get(tone.table.replace('bg-', '')) ?? '');
+      const [filled, rest] = (tone.evening ?? [tone.dots, tone.rest]).map(color => (luminance(color) + .05) / (table + .05));
+      expect(filled).toBeGreaterThanOrEqual(4.5);
+      expect(rest).toBeLessThan(2.4);
+      expect(rest).toBeGreaterThan(1.2);
     });
 
   it('what keeps the day\'s look gets every colour of the day back', () => {

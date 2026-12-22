@@ -656,8 +656,10 @@ export function ScreenStack({mounted, render, wide}: {
   // Deeper in the stack is further down; a screen leaving stays over the one it reveals.
   const zOf = (id: ScreenId) => (screens.includes(id) ? screens.lastIndexOf(id) + 1 : screens.length + 1);
 
+  // Clipped, not only hidden: a hidden frame can still be scrolled by the browser when a press moves the focus.
   return (
-    <section className="relative min-h-0 flex-1 overflow-hidden contain-[layout_paint]" aria-label="Hjemmet">
+    <section className="relative min-h-0 flex-1 overflow-hidden contain-[layout_paint]
+      supports-[overflow:clip]:overflow-clip" aria-label="Hjemmet">
       {mounted.map(id => (
         <ScreenLayer key={id} id={id} role={roleOf(id)} shown={id === initial} upper={id === upperId} z={zOf(id)}
           over={id === upperId ? lowerId : null}
