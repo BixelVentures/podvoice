@@ -98,7 +98,9 @@ export interface StatusHeroProps {
 export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, title, titleTone = 'ink', sub,
   action, notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
   const slots = hero({variant, size});
-  const height = size === 'S' ? 221 : 458;
+  // A notice over the keys needs a little more room than the sub line it replaces, or it stands against them.
+  const crowded = variant === 'robot' && size === 'S' && !!notice && !!footer;
+  const height = crowded ? 249 : size === 'S' ? 221 : 458;
   // One line as it always was; Tesla's lines one under the other (each a line of its own).
   const lines = typeof sub === 'string' ? [] : (sub ?? []).filter(Boolean);
   const subLine = typeof sub === 'string' ? (sub ? <p className={slots.sub()} data-hero-sub="">{sub}</p> : null)
@@ -110,7 +112,7 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
       </div>
     ) : null;
   const noticeLine = notice ? (
-    <div className={cx('relative h-10', variant === 'robot' ? 'mt-1.5' : 'z-1 mt-3')}>
+    <div className={cx('relative h-10', variant === 'robot' ? 'mt-2.5' : 'z-1 mt-3')}>
       <NoticeSlot compact notice={notice} />
     </div>
   ) : null;
