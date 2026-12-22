@@ -8,6 +8,7 @@
 // old one at once (last tap wins). Only transient AI failures get one delayed read while visible.
 import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useInfiniteQuery, useQuery} from '@tanstack/react-query';
+import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
@@ -187,10 +188,18 @@ async function search(data: Record<string, string>) {
   return value.items;
 }
 
+const searchKey = (query: string) => findKey('search', 'all', query.toLocaleLowerCase('da'));
+
+/** Enter on a search that failed asks again; one that is answered (or on its way) is never asked twice. */
+export function searchAgain(client: QueryClient, query: string) {
+  void client.refetchQueries({queryKey: searchKey(query.trim()), exact: true, type: 'active',
+    predicate: item => item.state.status === 'error'}, {cancelRefetch: false});
+}
+
 export function useSearch(query: string | null) {
   return useQuery({
     ...options,
-    queryKey: findKey('search', 'all', (query ?? '').toLocaleLowerCase('da')),
+    queryKey: searchKey(query ?? ''),
     enabled: !!query,
     // The rows shown stay while a new search runs: no empty intermediate state.
     placeholderData: keepPreviousData,
