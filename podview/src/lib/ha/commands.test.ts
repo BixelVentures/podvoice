@@ -2,7 +2,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as diagnostics from '../diagnostics/faults';
 import {createQueryClient} from '../query/client';
 import {CONTRADICT_MS, createCommandStore, NOTICE_MS, WISH_TIMEOUT_MS} from './commands';
-import {createFakeHass} from './ha-fixture';
+import {createFakeHass, entity} from './ha-fixture';
+import {cleaningSchema, robotStart, startWishKey} from './robot';
 import {lightCommands, powerKey} from './lights';
 import {mediaCommands, playKey, skipKey, volumeKey, volumeTolerance} from './media';
 import {settleTimerWishes, timerCommands, timerWishKey} from './timers';
@@ -35,6 +36,63 @@ describe('HA command lifecycle', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('keeps one accepted mop start pending through dock washing until the vacuum reports cleaning', async () => {
+    const {fake, store, transport} = setup();
+    const entityId = 'vacuum.qrevo';
+    const robot = cleaningSchema.parse({entityId, status: 'observed', state: 'docked'});
+    const request = {areaIds: ['stue'], repeat: 2, settings: {cleaning_mode: 'vac_and_mop'}};
+    fake.handle('podvoice.robot_start', () => ({response: {outcome: 'accepted'}}));
+    const start = () => { robotStart(store)(robot, transport.read(entityId), request); };
+    start();
+    await vi.advanceTimersByTimeAsync(35_000);
+    start();
+    expect(fake.calls.filter(c => c.service === 'robot_start')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(113_000);
+    expect(store.store.getState().wishes[startWishKey(entityId)]?.phase).toBe('awaiting');
+    expect(diagnostics.recordFault).not.toHaveBeenCalled();
+    store.reconcile(entity(entityId, 'cleaning', {}, Date.now()), entityId);
+    await vi.advanceTimersByTimeAsync(190_000);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([['robot', 'ok', 148_000]]);
+    store.dispose();
+  });
+
+  it.each([
+    ['mop', 'docked', false, 30_000], ['vacuum', 'docked', true, 30_000],
+    ['mop', 'idle', true, 30_000], ['mop', 'docked', true, 180_000],
+  ] as const)('bounds a %s start from %s (accepted=%s)', async (mode, state, accepted, limit) => {
+    const {fake, store} = setup();
+    const entityId = 'vacuum.qrevo';
+    const robot = cleaningSchema.parse({entityId, status: 'observed', state});
+    fake.handle('podvoice.robot_start', () =>
+      accepted ? {response: {outcome: 'accepted'}} : new Promise(() => undefined));
+    robotStart(store)(robot, entity(entityId, state, {}, Date.now()), {
+      areaIds: ['stue'], repeat: 1, settings: {cleaning_mode: mode},
+    });
+    await vi.advanceTimersByTimeAsync(limit);
+    expect(store.store.getState().wishes[startWishKey(entityId)]?.phase).toBe('unknown');
+    expect(vi.mocked(diagnostics.recordFault).mock.calls[0]?.slice(0, 3))
+      .toEqual(['robot', accepted ? 'unconfirmed' : 'timeout', limit]);
+    expect(fake.calls.filter(c => c.service === 'robot_start')).toHaveLength(1);
+    store.dispose();
+  });
+
+  it('a return during dock preparation cancels the wait and a later trip cannot confirm it', async () => {
+    const {fake, store, transport} = setup();
+    const entityId = 'vacuum.qrevo';
+    const robot = cleaningSchema.parse({entityId, status: 'observed', state: 'docked'});
+    fake.handle('podvoice.robot_start', () => ({response: {outcome: 'accepted'}}));
+    robotStart(store)(robot, transport.read(entityId), {
+      areaIds: ['stue'], repeat: 1, settings: {cleaning_mode: 'mop'},
+    });
+    await vi.advanceTimersByTimeAsync(35_000);
+    store.reconcile(entity(entityId, 'returning', {}, Date.now()), entityId);
+    expect(store.store.getState().wishes[startWishKey(entityId)]).toBeUndefined();
+    store.reconcile(entity(entityId, 'cleaning', {}, Date.now()), entityId);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(diagnostics.recordFault).not.toHaveBeenCalled();
+    store.dispose();
   });
 
   it('counts a novel transport failure once without a device id or error detail', async () => {
