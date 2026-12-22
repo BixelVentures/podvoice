@@ -28,6 +28,7 @@ import {getWebKioskSnapshot, subscribeWebKiosk} from './web-kiosk';
 import {photosOpened, signatureHolds, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {formatDate} from '../lib/format/date-format';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
+import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, mergeAlbum, NightFace, PhotoCarousel, photoReady, RestClock, RestHint, Ripples, RestWeather,
   useRipples} from '../ui/Rest';
@@ -492,7 +493,8 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
       <div className="absolute bottom-10 left-10 flex flex-col gap-3">{clock ?? cards}</div>
       <div className="absolute right-10 bottom-10 flex flex-col gap-3">
         {clock ? cards : null}
-        <RestMusic />
+        {/* In the dark hours nothing moves by itself. */}
+        <Shown value={!dimPhoto}><RestMusic /></Shown>
       </div>
       <RestOffline raised={!!clock} />
       <Ripples ripples={ripples} />

@@ -19,7 +19,7 @@ import {currentScreen, directQueue, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack, useScrolled} from './stack';
+import {ScreenStack, useOnStage, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
 import {
   dismissInsecurePage, FAILURE, holdToTalk, prepareWallTalk, restFailure, stopWallTalk, talking, toggleWallMicMute,
@@ -122,7 +122,8 @@ interface VoiceControl {
 }
 
 function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boolean}) {
-  const screen = useNav(currentScreen);
+  // What the bar shows moves with the screens (stack.tsx useOnStage); its keys act on where nav already is.
+  const screen = useOnStage(currentScreen);
   const title = useScreenTitles(state => state.titles[screen]);
   // Skærm og enhed (A-Skaerm) opens from the clock.
   const [settings, setSettings] = useState(false);
@@ -130,13 +131,13 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   useEffect(() => useRest.subscribe(state => {
     if (state.active) setSettings(false);
   }), []);
-  const depth = useNav(level);
-  const answer = useNav(state => state.stack.at(-1)?.answer);
-  const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
-  const under = useNav(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
+  const depth = useOnStage(level);
+  const answer = useOnStage(state => state.stack.at(-1)?.answer);
+  const detail = useOnStage(state => screen === 'find' ? state.findPages.at(-1) : undefined);
+  const under = useOnStage(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
   const home = useNav(state => state.home);
-  const direction = useNav(state => state.direction);
+  const direction = useOnStage(state => state.direction);
   const push = useNav(state => state.push);
   const {model} = useHaWeather();
   const {time, date} = useClock();
@@ -164,7 +165,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
       chad={chad}
       svar={{current: screen === 'answers' && !answer, onPress: () => {
         stopWallTalk();
-        if (screen === 'answers') useNav.getState().openAnswer(null);
+        if (currentScreen(useNav.getState()) === 'answers') useNav.getState().openAnswer(null);
         else push('answers');
       }}}
       svarState={pill.state}
@@ -267,6 +268,8 @@ function PlayerColumn({shown, chad, error, children}: {
   shown: boolean; chad: VoiceControl; error: string | null; children: ReactNode;
 }) {
   const reduced = useReducedMotion() ?? false;
+  const [covered, setCovered] = useState(chad.inPanel);
+  if (covered && !chad.inPanel) setCovered(false);
   return (
     <motion.aside
       className="absolute top-4 right-0 bottom-6 z-[2] flex w-[372px] min-w-0 flex-col"
@@ -278,13 +281,17 @@ function PlayerColumn({shown, chad, error, children}: {
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
-      <div className="absolute inset-0 flex flex-col" hidden={chad.inPanel || !shown}
-        style={{display: chad.inPanel || !shown ? 'none' : undefined}}>
+      {/* The player leaves with the column's fade, and stays drawn under Chad until his panel has covered it: its
+          place never stands empty. */}
+      <div className="absolute inset-0 flex flex-col" inert={chad.inPanel}
+        aria-hidden={chad.inPanel ? true : undefined}
+        style={{visibility: chad.inPanel && covered ? 'hidden' : undefined}}>
         {children}
       </div>
       {chad.inPanel ? (
-        <motion.div className="flex min-h-0 flex-1 flex-col bg-pv-bg"
+        <motion.div className="relative flex min-h-0 flex-1 flex-col bg-pv-bg"
           initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
+          onAnimationComplete={() => { setCovered(true); }}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
           <WallVoice chad={chad} error={error} />
         </motion.div>
@@ -430,24 +437,28 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const mounted = useNav(useShallow(state => mountedScreens(state, ORDER)));
   const detail = useNav(state => state.stack.findLast(entry => entry.screen === 'answers')?.answer);
   const screen = useNav(currentScreen);
+  // The screen the column beside the stack belongs to: it changes as the screens start to move.
+  const beside = useOnStage(currentScreen);
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
-  const board = voice.board && (screen === 'recipes' || screen === 'tasks');
-  const requested = (voice.active && !board) || voice.phase === 'error';
+  const wants = (id: ScreenId) => (voice.active && !(voice.board && (id === 'recipes' || id === 'tasks'))) ||
+    voice.phase === 'error';
+  const requested = wants(screen);
+  const asked = wants(beside);
   // Keep the detail canvas mounted while its question list slides away. A new automatic
   // answer belongs beside Chad even when it arrives just after speech has finished.
   const companion = !!detail && !detail.expanded && (detail.presented || requested);
-  const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
-  const column = narrow(screen) || (screen === 'answers' && companion);
+  const narrow = (id: ScreenId, talk = requested) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || talk;
+  const column = narrow(beside, asked) || (beside === 'answers' && companion);
   // Only an explicit tap can replace a quiet panel with the room picker and resume offers.
   // This choice belongs to the current music screen, never to the next visit or track.
   const [playerFor, setPlayerFor] = useState<ScreenId | null>(null);
-  const manual = playerFor === screen && quiet && !requested;
+  const manual = playerFor === beside && quiet && !asked;
   if (playerFor && !manual) setPlayerFor(null);
-  const musicScreen = screen === 'find' || screen === 'radio';
+  const musicScreen = beside === 'find' || beside === 'radio';
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
-    ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(screen); }} : {}),
-    inPanel: column && (requested || screen === 'answers' || (quiet && !manual))};
+    ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(beside); }} : {}),
+    inPanel: column && (asked || beside === 'answers' || (quiet && !manual))};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
