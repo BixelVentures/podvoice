@@ -597,7 +597,9 @@ describe('Musik on the HA panel', () => {
     });
     await within(panel).findByRole('button', {name: 'Pause'});
     expect(panel.getAttribute('aria-label')).toBe('Rummets musik');
-    expect(face.isConnected).toBe(false);
+    // Chad waits, built, out of sight and reach.
+    expect(face.closest<HTMLElement>('[inert]')?.style.visibility).toBe('hidden');
+    expect(document.querySelector('#chad-panel-action')).toBeNull();
     expect(called('play_media')).toHaveLength(0);
   });
 
