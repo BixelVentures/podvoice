@@ -277,7 +277,9 @@ describe('a start on another profile', () => {
         media_artist: undefined, media_content_id: undefined});
     });
     expect(player()).toContain('Noras valg');
-    await userEvent.click(within(screen.getAllByRole('article')[0] as HTMLElement).getByRole('button', {name: 'Pause'}));
+    const [card] = screen.getAllByRole('article');
+    if (!card) throw new Error('no player');
+    await userEvent.click(within(card).getByRole('button', {name: 'Pause'}));
     await waitFor(() => { expect(document.body.textContent).not.toContain('Noras valg'); });
     expect(document.body.textContent).not.toMatch(/afvist|Ikke bekræftet|ukendt/i);
   });
