@@ -318,11 +318,14 @@ export function musicCommands(store: CommandStore = appCommands) {
       const whose = profilesOf(before);
       // A song that goes on where it was interrupted stays on the login that plays.
       const login = !resumeId && whose && whose.chosen.id !== whose.playing?.id ? whose.chosen.id : null;
+      // The very song that plays, chosen on another profile: it has started when it plays there.
+      const same = login && playsNow(before, uri);
       return store.send({
         key: START_KEY,
         entityId,
         value: uri,
-        confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, contentOf(before), at),
+        confirm: entity => kind === 'music'
+          ? playsNow(entity, uri) && (!same || profilesOf(entity)?.playing?.id === login) : startedSince(entity, contentOf(before), at),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: content, media_content_type: kind,
             ...(list ? {extra: {context_uri: list}} : {})}}, store.source),
@@ -549,13 +552,20 @@ function watchStarts(store: CommandStore) {
   });
 }
 
+const playsForAnother = (entity: HassEntityState | null) => {
+  const whose = profilesOf(entity);
+  return !!whose?.playing && whose.playing.id !== whose.chosen.id;
+};
+
 // One tap on an item: the start is sent and the player shows the item at once (last tap wins).
 export function startMusic(to: string | null, item: StartItem, source: string, commands = music) {
   if (!to) return;
   // The same song again while it starts, or while it plays, is a double tap: it never starts from the beginning.
+  // Chosen on another profile than the one it plays on, it is a new start there.
   const {pending} = useSpeakers.getState();
   if (pending ? pending.key === START_KEY && pending.to === to && pending.uri === item.uri
-    : item.kind === 'music' && playsNow(commands.source.read(to), item.uri)) return;
+    : item.kind === 'music' && playsNow(commands.source.read(to), item.uri) &&
+      !playsForAnother(commands.source.read(to))) return;
   const seq = commands.start(to, item.uri, item.kind, item.resumeId, item.list);
   if (seq === null) return;
   useSpeakers.setState(current => ({

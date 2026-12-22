@@ -243,6 +243,45 @@ describe('a start on another profile', () => {
     expect(player()).toContain('Holocene');
   });
 
+  it('starts the very song that plays, when it is chosen on another profile', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => ({}));
+    });
+    openFind();
+    const again = {uri: track?.uri ?? '', kind: 'music' as const, title: 'Holocene', artist: 'Bon Iver', artwork: null};
+    act(() => { startMusic(KITCHEN, again, 'find'); });
+    await waitFor(() => { expect(player()).toContain('Bon Iver · Noras Spotify'); });
+    expect(called('play_media')).toHaveLength(1);
+    expect(commands.store.getState().wishes['music:start']).toBeTruthy();
+    act(() => { fakeProfiles.put(fake, {chosen: 'p-nora', playing: 'p-nora'}); });
+    await waitFor(() => { expect(commands.store.getState().wishes['music:start']).toBeUndefined(); });
+    act(() => { startMusic(KITCHEN, again, 'find'); });
+    expect(called('play_media')).toHaveLength(1);
+  });
+
+  it('is taken back by Pause while the speaker changes login, and nothing is called a failure', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => new Promise(() => { /* on its way */ }));
+      own.handle('media_player.media_pause', () => ({}));
+    });
+    openFind();
+    act(() => { startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', ...CHOICE}, 'find'); });
+    await waitFor(() => { expect(player()).toContain('Noras valg'); });
+    act(() => {
+      fakeProfiles.put(fake, {chosen: 'p-nora', playing: 'p-nora'});
+      fake.patch(KITCHEN, 'idle', {podconnect_account: 'unknown', podconnect_source: null, media_title: undefined,
+        media_artist: undefined, media_content_id: undefined});
+    });
+    expect(player()).toContain('Noras valg');
+    await userEvent.click(within(screen.getAllByRole('article')[0] as HTMLElement).getByRole('button', {name: 'Pause'}));
+    await waitFor(() => { expect(document.body.textContent).not.toContain('Noras valg'); });
+    expect(document.body.textContent).not.toMatch(/afvist|Ikke bekræftet|ukendt/i);
+  });
+
   it('names the one who plays, not the chosen one, for a row in the queue that is there', async () => {
     mount(own => {
       own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own'});
