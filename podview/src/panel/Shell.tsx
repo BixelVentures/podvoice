@@ -5,6 +5,8 @@ import {motion, useReducedMotion, useTransform} from 'motion/react';
 import {Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import type {ComponentType, ReactNode} from 'react';
 import {AnswerCompanion} from './answer-companion';
+import {AnswerVoice} from './answer-voice';
+import {toldChad, useSvarUse} from './screens/svar-use';
 import {Shown, useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
@@ -209,7 +211,8 @@ function useConversation() {
     const page = nav.stack.at(-1)?.answer;
     if (page?.expanded) nav.expandAnswer(null);
     if (!talking(useWallTalk.getState())) {
-      holdToTalk(room, undefined, page?.context);
+      const use = page && toldChad(useSvarUse.getState().uses[page.id]);
+      holdToTalk(room, undefined, page?.context && {...page.context, ...(use ? {use} : {})});
       return;
     }
     // Stop speech, not reading. Svar keeps the displayed answer until Back or its normal idle return.
@@ -467,13 +470,16 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const beside = useOnStage(currentScreen);
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
-  const wants = (id: ScreenId) => (voice.active && !(voice.board && (id === 'recipes' || id === 'tasks'))) ||
-    voice.phase === 'error';
+  // A picture has Chad in it (screens/SvarDetail.tsx): the voice needs no column beside it.
+  const pictured = (id: ScreenId) => id === 'answers' && !!detail?.board;
+  const inAnswer = pictured(screen);
+  const wants = (id: ScreenId) => !pictured(id) && ((voice.active &&
+    !(voice.board && (id === 'recipes' || id === 'tasks'))) || voice.phase === 'error');
   const requested = wants(screen);
   const asked = wants(beside);
   // Keep the detail canvas mounted while its question list slides away. A new automatic
   // answer belongs beside Chad even when it arrives just after speech has finished.
-  const companion = !!detail && !detail.expanded && (detail.presented || requested);
+  const companion = !!detail && !detail.board && !detail.expanded && (detail.presented || requested);
   const narrow = (id: ScreenId, talk = requested) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || talk;
   const column = narrow(beside, asked) || (beside === 'answers' && companion);
   // Only an explicit tap can replace a quiet panel with the room picker and resume offers.
@@ -485,6 +491,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
     ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(beside); }} : {}),
     inPanel: column && (asked || beside === 'answers' || (quiet && !manual))};
+  const hint = voice.error ? voiceHelp[voice.error] : undefined;
+  const answerVoice = {phase: voice.phase, microphone: chad.microphone, onPress: voice.toggle, error: voice.error,
+    ...(hint ? {hint} : {}), ...(voice.error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})};
   const reduced = useReducedMotion();
   const {connected, generation} = useLink();
   useMountBounds();
@@ -528,7 +537,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       <Shown value={!covered}>
       <motion.div ref={background} className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
-        <TopBar chad={chad} playerVisible={column} />
+        {/* An open picture has Chad in it: the top bar does not show him once more. */}
+        <TopBar chad={inAnswer ? {...chad, inPanel: true} : chad} playerVisible={column} />
         {/* Edge 24 · the column 736 · 24 · the player 372 · 24; content 16 under the bar (the screen's own first
             spacer, stack.tsx) and 24 above the bottom. The screens' stack spans the whole width; a screen with the
             player keeps to the 736 column, one without it (FULL_WIDTH) takes all 1132, and the player steps aside
@@ -555,7 +565,8 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
               if (!FULL_WIDTH.includes(id)) {
                 return <div className={cx('flex flex-[1_0_auto] flex-col', width)}>
                   {id === 'answers'
-                    ? <AnswerCompanion.Provider value={companion}>{content}</AnswerCompanion.Provider>
+                    ? <AnswerCompanion.Provider value={companion}><AnswerVoice.Provider value={answerVoice}>{content}
+                    </AnswerVoice.Provider></AnswerCompanion.Provider>
                     : content}
                 </div>;
               }

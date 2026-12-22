@@ -50,7 +50,9 @@ def _history_shape(value: object) -> bool:
     """The add-on's closed history envelope; the panel validates every saved answer itself."""
     return (
         isinstance(value, dict)
-        and set(value) == HISTORY_KEYS
+        # »Nye svar« is on (PodVoice's own page): the only thing the envelope may say more.
+        and set(value) - {"newAnswers"} == HISTORY_KEYS
+        and value.get("newAnswers", True) is True
         and value["schema"] == HISTORY_SCHEMA
         and isinstance(value["roomId"], str)
         and isinstance(value["bootId"], str)

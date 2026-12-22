@@ -364,6 +364,7 @@ LIVE_AUDIO: web.AppKey = web.AppKey("live_audio")
 AUDIO_TRACE: web.AppKey = web.AppKey("audio_trace")
 LIVE_EVAL: web.AppKey = web.AppKey("live_eval")
 AUDIO_ANALYSIS: web.AppKey = web.AppKey("audio_analysis")
+ANSWER_TRIAL: web.AppKey = web.AppKey("answer_trial")
 DIAGNOSTIC_STATUS: web.AppKey = web.AppKey("diagnostic_status")
 
 
@@ -383,6 +384,7 @@ def create_app(
     audio_trace=None,
     live_eval=None,
     audio_analysis=None,
+    answer_trial=None,
     diagnostic_status=None,
     reply_bus=None,
     live_audio: LiveAudioStreams | None = None,
@@ -438,6 +440,7 @@ def create_app(
             await app[AUDIO_ANALYSIS].close()
 
         app.on_cleanup.append(close_audio_analysis)
+    app[ANSWER_TRIAL] = answer_trial
     app[DIAGNOSTIC_STATUS] = diagnostic_status
     app[REPLY] = reply_bus
     app[LIVE_AUDIO] = live_audio
@@ -466,6 +469,9 @@ def create_app(
             web.post("/api/audio-trace/cancel", _audio_trace_cancel),
             web.post("/api/audio-trace/private-contract", _private_live_contract),
             web.get("/api/audio-trace/{trace_id}/{stage}", _audio_trace_artifact),
+            web.get("/api/answer-trial", _answer_trial_status),
+            web.post("/api/answer-trial", _answer_trial_control),
+            web.get("/api/answer-trial/file", _answer_trial_file),
             web.post("/api/eval/live", _live_eval),
             web.get("/api/eval/live", _live_eval_status),
             web.post("/api/eval/replay", _audio_replay_eval),
@@ -3016,6 +3022,53 @@ async def _audio_trace_status(request: web.Request) -> web.Response:
             {"ok": False, "error": "Lydbevis er ikke tilgængeligt"}, status=501
         )
     return web.json_response({"ok": True, **recorder.snapshot()})
+
+
+def _answer_trial(request: web.Request):
+    """The trial costs money: only PodVoice's own page may reach it, also when the panel is LAN-open."""
+    if not _protocol_owner_source_allowed(request.remote):
+        raise web.HTTPForbidden()
+    return request.app[ANSWER_TRIAL]
+
+
+async def _answer_trial_status(request: web.Request) -> web.Response:
+    trial = _answer_trial(request)
+    settings = request.app[SETTINGS_GET]
+    result = trial.status() if trial is not None else {"ok": True, "available": False}
+    result["new_answers"] = bool(settings().get("new_answers")) if settings is not None else False
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
+async def _answer_trial_control(request: web.Request) -> web.Response:
+    trial = _answer_trial(request)
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise web.HTTPBadRequest() from None
+    if trial is None:
+        return web.json_response({"ok": False, "available": False}, status=503)
+    if body == {"action": "start"}:
+        result = trial.start()
+        return web.json_response(result, status=202 if result["ok"] else 409)
+    if body == {"action": "stop"}:
+        return web.json_response(await trial.stop())
+    raise web.HTTPBadRequest()
+
+
+async def _answer_trial_file(request: web.Request) -> web.Response:
+    trial = _answer_trial(request)
+    if trial is None:
+        raise web.HTTPNotFound()
+    return web.Response(
+        text=json.dumps(trial.report(), ensure_ascii=False, indent=2),
+        content_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="podvoice-svarproeve.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 async def _audio_analysis_status(request: web.Request) -> web.Response:

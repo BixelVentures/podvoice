@@ -5,8 +5,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   ACTIVITY_MS, FAILURE, FAILURE_SHOW_MS, holdToTalk, ICE_TIMEOUT_MS, installWallTalkGuard, LIVE_START_TIMEOUT_MS,
   liveAudioStats, pcmFramer, prepareWallTalk, resetWallTalk, START_TIMEOUT_MS, STOP_RECEIPT_MS, stopWallTalk, talkPill, toggleWallMicMute,
-  useWallMicLevel, useWallTalk, useWallOutputLevel, wavDataStart,
-} from './wall-talk';
+  useWallMicLevel, useWallTalk, useWallOutputLevel, wavDataStart, tellAnswerUse} from './wall-talk';
 import type {ChannelLike, PeerLike, ReceiverLike, SenderLike, SocketLike, StatsLike, TalkDeps} from
   './wall-talk';
 
@@ -649,6 +648,26 @@ describe('the wall talk', () => {
         status: 'rejected', code: 'answer_context_unavailable'});
     } else expect(wake).toBeUndefined();
     expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.context});
+  });
+
+  it.each([true, false])('tells a running talk what was changed on the answer (add-on knows it: %s)', async known => {
+    const fake = setup();
+    const ref = {receiptId: '4'.repeat(32), sessionId: 'chat'};
+    tellAnswerUse({...ref, use: {step: 1}});
+    holdToTalk('kokken', fake.deps, {...ref, use: {portions: 6}});
+    await settle();
+    fake.socket().open();
+    fake.socket().server({type: 'hello', answer_context: true, ...(known ? {answer_use: true} : {})});
+    await settle();
+    tellAnswerUse({...ref, use: {step: 1}});
+    const sent = () => fake.socket().json().filter(message => message.type === 'answer_use');
+    const wake = fake.socket().json().find(message => message.type === 'wake');
+    expect(wake?.answer_context).toEqual(known ? {...ref, use: {portions: 6}} : ref);
+    expect(sent()).toHaveLength(0);
+    fake.socket().server({type: 'command_result', command_id: wake?.command_id, status: 'accepted'});
+    await settle();
+    tellAnswerUse({...ref, use: {step: 2}});
+    expect(sent().map(message => message.answer)).toEqual(known ? [{...ref, use: {step: 2}}] : []);
   });
 
   it('a refused wake is said', async () => {

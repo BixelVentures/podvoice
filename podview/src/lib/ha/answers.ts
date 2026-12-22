@@ -41,8 +41,10 @@ export type AnswersReply = z.infer<typeof answersReplySchema>;
 // are none.
 export type AnswersRead =
   | {ok: true; answers: Answer[]; live?: Answer[]; building?: boolean; buildingSession?: string;
-    // The saved answers could not be read (why); the live one stands on its own.
-    missing?: string}
+      // The saved answers could not be read (why); the live one stands on its own.
+      missing?: string;
+      // The owner's switch »Nye svar« on PodVoice's own page: every answer is shown as a picture (SvarDetail.tsx).
+      newAnswers?: true}
   | {ok: false; error: string};
 
 // The history envelope is self-describing (boot, room, revisions, receipt order), so it is checked against itself
@@ -59,7 +61,8 @@ export function readAnswers(reply: AnswersReply): AnswersRead {
     answerHistoryReceiptIds: history.receiptIds,
   };
   try {
-    return {ok: true, answers: historicalAnswers(history, snapshot).items};
+    return {ok: true, answers: historicalAnswers(history, snapshot).items,
+      ...(history.newAnswers === true ? {newAnswers: true} : {})};
   } catch {
     return {ok: false, error: 'unreadable'};
   }
@@ -129,8 +132,9 @@ export function applyPush(previous: AnswersRead | undefined, push: AnswersPush, 
   const live = liveAnswers(projection, now);
   const building = buildingAnswer(projection, live);
   const session = (push.live as {pending?: {sessionId?: string}} | null)?.pending?.sessionId;
+  const newAnswers = saved?.ok ? saved.newAnswers : previous?.ok && previous.newAnswers;
   return {ok: true, answers: answers ?? [], live, building, ...(building && session ? {buildingSession: session} : {}),
-    ...(missing ? {missing} : {})};
+    ...(missing ? {missing} : {}), ...(newAnswers ? {newAnswers} : {})};
 }
 
 const live = new Map<string, {count: number; stop: () => void}>();

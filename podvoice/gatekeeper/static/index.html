@@ -81,6 +81,24 @@
 
   .list { display: flex; flex-direction: column; gap: 10px; }
 
+  /* Nye svar. */
+  .na-switch { display:flex; align-items:center; gap:14px; min-height:44px; cursor:pointer; }
+  .na-switch input { width:44px; height:44px; flex:none; accent-color:var(--accent); }
+  .na-switch .sub { display:block; }
+  .na-cost { margin:10px 0 0; font-weight:650; }
+  .na-file { min-height:44px; display:inline-flex; align-items:center; padding:0 6px; color:var(--accent); font-weight:650; }
+  .na-file[hidden] { display:none; }
+  .room .rname.na-q { white-space:normal; text-transform:none; overflow:visible; }
+  .na-answer { margin-top:8px; }
+  .na-wrong { margin-top:6px; color:var(--amber); font-weight:650; }
+  .na-card { margin:12px 0 8px; padding:16px 18px; border-radius:16px; background:var(--accent-soft); overflow-wrap:anywhere; }
+  .na-card ul, .na-card ol { margin:8px 0; padding-left:20px; }
+  .na-title { font-size:.82rem; font-weight:650; color:var(--fg-dim); }
+  .na-big { font-size:2.4rem; line-height:1.15; font-weight:800; letter-spacing:-.03em; }
+  .na-mid, .na-say { font-size:1.3rem; line-height:1.3; font-weight:750; }
+  .na-keys { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .na-keys span { padding:7px 14px; border-radius:999px; background:var(--fg); color:var(--bg); font-size:.85rem; font-weight:650; }
+
   /* Room cards. */
   .room { padding: 16px; border-radius: 16px; border: 1px solid var(--border);
           background: var(--card); box-shadow: var(--card-elev); }
@@ -165,7 +183,7 @@
   .crow select, .crow input { min-width: 0; max-width: 100%; }
 
   /* Tabs */
-  .tabs { display: grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap: 4px; margin: 18px 0 4px; border-bottom: 1px solid var(--border);
+  .tabs { display: grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap: 4px; margin: 18px 0 4px; border-bottom: 1px solid var(--border);
           overflow:visible; }
   .tabbtn { background: transparent; border: 0; border-bottom: 2px solid transparent;
             color: var(--fg-dim); font-weight: 700; font-size: .88rem;
@@ -339,6 +357,7 @@
     <button id="tab-home" class="tabbtn active" data-tab="home" role="tab" aria-selected="true" aria-controls="pane-home">Hjem</button>
     <button id="tab-talk" class="tabbtn" data-tab="talk" role="tab" aria-selected="false" aria-controls="pane-talk" tabindex="-1">Tal</button>
     <button id="tab-history" class="tabbtn" data-tab="history" role="tab" aria-selected="false" aria-controls="pane-history" tabindex="-1">Historik</button>
+    <button id="tab-answers" class="tabbtn" data-tab="answers" role="tab" aria-selected="false" aria-controls="pane-answers" tabindex="-1">Nye svar</button>
     <button id="tab-settings" class="tabbtn" data-tab="settings" role="tab" aria-selected="false" aria-controls="pane-settings" tabindex="-1">Indstillinger</button>
   </div>
 
@@ -387,6 +406,26 @@
         <button id="h_refresh" class="ghost" style="flex:0 0 auto">↻ Opdatér</button>
       </div>
       <div id="h_list" class="list"></div>
+    </div>
+  </div>
+
+  <div class="pane" id="pane-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
+    <div class="section">
+      <h2>Nye svar på skærmen</h2>
+      <label class="na-switch"><input id="na_switch" type="checkbox" disabled>
+        <span><b>Vis nye svar</b><span class="sub" id="na_switch_note">Slået fra: svarene ser ud som i dag.</span></span></label>
+    </div>
+    <div class="section">
+      <h2>Prøv med 25 spørgsmål</h2>
+      <p class="sub">Hverdagsspørgsmål bliver stillet i skrift til den samme model, som Chad bruger, med jeres egen OpenAI-nøgle. Der er ingen mikrofon og ingen lyd, og intet i hjemmet bliver styret. Prøven tager omkring 5 minutter og venter, hvis nogen taler med Chad.</p>
+      <p id="na_cost" class="na-cost"></p>
+      <div class="actions">
+        <button id="na_start" disabled>Start prøven</button>
+        <button id="na_stop" class="ghost" hidden>Stop</button>
+        <a id="na_file" class="na-file" href="api/answer-trial/file" download hidden>Hent alt som én fil</a>
+      </div>
+      <p id="na_state" class="sub" role="status" aria-live="polite" style="margin-top:12px"></p>
+      <div id="na_rows" class="list" style="margin-top:14px"></div>
     </div>
   </div>
 
@@ -2491,6 +2530,117 @@ setInterval(function () {
   var hbtn = document.querySelector('.tabbtn[data-tab="history"]');
   if (hbtn) hbtn.addEventListener("click", load);
   load();
+})();
+</script>
+
+<script>
+"use strict";
+// ---- Nye svar: the switch, and the trial of 25 questions (gatekeeper/answer_trial.py) ----
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var box = $("na_switch"), note = $("na_switch_note"), start = $("na_start"), stop = $("na_stop");
+  var file = $("na_file"), state = $("na_state"), rows = $("na_rows"), pane = $("pane-answers");
+  var drawn = 0, timer = null, open = false;
+  function da(n, d) { return Number(n).toLocaleString("da-DK", {minimumFractionDigits: d, maximumFractionDigits: d}); }
+  function line(parent, cls, text) { if (text) parent.appendChild(el("div", cls, text)); }
+  function action(a) {
+    if (a.kind === "timer") return "Start " + (a.seconds % 60 ? a.seconds + " sek" : a.seconds / 60 + " min");
+    if (a.kind === "light") return a.percent ? a.room + " på " + a.percent + " %" : "Sluk " + a.room;
+    if (a.kind === "music") return "Spil " + a.query;
+    if (a.kind === "recipe") return "Åbn " + a.query;
+    return "Se " + a.page;
+  }
+  // What the wall would show, small: the main thing, the facts and the keys. A key here does nothing.
+  function picture(shown) {
+    var card = el("div", "na-card"), h = shown.hero;
+    line(card, "na-title", shown.title);
+    if (!h) line(card, "na-say", shown.summary);
+    else if (h.kind === "number") {
+      line(card, "na-big", h.value + (h.unit ? " " + h.unit : ""));
+      line(card, "", h.label);
+    } else if (h.kind === "match") {
+      line(card, "na-big", h.homeScore == null ? h.home + " mod " + h.away : h.homeScore + "–" + h.awayScore);
+      if (h.homeScore != null) line(card, "", h.home + " mod " + h.away);
+    } else {
+      if (h.kind === "quantity") line(card, "na-mid", h.portions + " " + h.of);
+      if (h.kind === "comparison") line(card, "sub", h.columns.join(" · "));
+      var list = el(h.kind === "steps" ? "ol" : "ul");
+      (h.items || h.steps || h.events || h.parts || h.rows).forEach(function (row) {
+        var text = h.kind === "quantity" ? [da(row.amount, row.amount % 1 ? 1 : 0), row.unit, row.label].filter(Boolean).join(" ")
+          : h.kind === "steps" ? row.text
+          : [row.time, row.label, row.detail].filter(Boolean).join(" · ") + (row.values ? ": " + row.values.map(function (v) { return v || "–"; }).join(" · ") : "");
+        list.appendChild(el("li", "", text));
+      });
+      card.appendChild(list);
+    }
+    if (h) line(card, "sub", shown.summary);
+    line(card, "", shown.facts.map(function (f) { return f.label + ": " + f.value; }).join(" · "));
+    if (shown.actions.length) {
+      var keys = el("div", "na-keys");
+      shown.actions.forEach(function (a) { keys.appendChild(el("span", "", action(a))); });
+      card.appendChild(keys);
+    }
+    return card;
+  }
+  function row(r) {
+    var item = el("div", "room"), top = el("div", "top");
+    top.appendChild(el("div", "rname na-q", r.question));
+    top.appendChild(el("span", "pill " + (r.wrong.length ? "pill-degraded" : "pill-up"), r.wrong.length ? "Se her" : "Bestået"));
+    item.appendChild(top);
+    r.wrong.forEach(function (text) { line(item, "na-wrong", text); });
+    line(item, "na-answer", r.answer);
+    if (r.shown) item.appendChild(picture(r.shown));
+    else if (!r.wrong.length) line(item, "sub", "Ingen visning, som ventet.");
+    line(item, "sub", "Svar " + da(r.answer_s || 0, 1) + " s" + (r.card_s == null ? "" : " · visning " + da(r.card_s, 1) + " s"));
+    return item;
+  }
+  function render(d) {
+    box.disabled = false; box.checked = !!d.new_answers;
+    note.textContent = d.new_answers ? "Slået til: nye svar vises i det nye udseende." : "Slået fra: svarene ser ud som i dag.";
+    if (!d.available) { $("na_cost").textContent = "Prøven kræver en OpenAI-nøgle i add-onens konfiguration."; start.disabled = true; return; }
+    var going = d.status === "running" || d.status === "waiting", n = d.rows.length;
+    $("na_cost").textContent = "Koster højst " + da(d.estimate.usd, 2) + " dollar (cirka " + da(d.estimate.kroner, 0) + " kr.), og stopper selv, hvis den når " + da(d.estimate.cap_usd, 2) + " dollar.";
+    start.disabled = going; start.textContent = n && !going ? "Prøv igen" : "Start prøven";
+    stop.hidden = !going; file.hidden = !n;
+    if (n < drawn) { rows.textContent = ""; drawn = 0; }
+    for (; drawn < n; drawn++) rows.appendChild(row(d.rows[drawn]));
+    state.textContent = d.status === "idle" ? "" : [
+      d.status === "waiting" ? "Venter, mens nogen taler med Chad" : going ? "Spørgsmål " + Math.min(n + 1, d.total) + " af " + d.total : d.stopped || "Færdig",
+      n ? d.passed + " af " + n + " bestået" : "", "brugt " + da(d.cost_usd, 2) + " dollar"].filter(Boolean).join(" · ");
+    clearTimeout(timer);
+    if (going && open) timer = setTimeout(load, 1000);
+  }
+  function failed() { state.textContent = "PodVoice svarer ikke lige nu. Prøv igen."; }
+  async function load() {
+    try {
+      var response = await fetch("api/answer-trial", {cache: "no-store"});
+      if (!response.ok) throw new Error();
+      render(await response.json());
+    } catch (e) { failed(); if (open) { clearTimeout(timer); timer = setTimeout(load, 5000); } }
+  }
+  async function press(name) {
+    try {
+      var response = await fetch("api/answer-trial", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: name})});
+      var data = await response.json();
+      if (!data.ok && data.error) toast(data.error);
+    } catch (e) { failed(); }
+    load();
+  }
+  start.onclick = function () { start.disabled = true; press("start"); };
+  stop.onclick = function () { press("stop"); };
+  box.onchange = async function () {
+    var on = box.checked;
+    try {
+      var response = await fetch("api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({new_answers: on})});
+      if (!(await response.json()).ok) throw new Error();
+      toast(on ? "Nye svar er slået til" : "Nye svar er slået fra");
+    } catch (e) { toast("Det blev ikke gemt. Prøv igen."); }
+    load();
+  };
+  new MutationObserver(function () {
+    open = !pane.hidden;
+    if (open) load(); else clearTimeout(timer);
+  }).observe(pane, {attributes: true, attributeFilter: ["hidden"]});
 })();
 </script>
 

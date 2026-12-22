@@ -1,4 +1,4 @@
-"""The twelve closed PodView presentation families and their validators.
+"""The closed PodView presentation families and their validators.
 
 The answer-card summarizer (podview_enrichment.AnswerCardSummarizer) is the only AI that
 proposes a card; everything here only validates and shapes its proposal. No provider,
@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import re
 from typing import Any
+
+from .podview_board import FAMILY, valid_board
 
 FAMILIES = frozenset(
     {
@@ -25,6 +27,8 @@ FAMILIES = frozenset(
         "simple-diagram",
         "sport-result",
         "key-points",
+        # The new answers (podview_board.py), while they are switched on.
+        FAMILY,
     }
 )
 
@@ -148,6 +152,27 @@ def owned_image_sources() -> dict:
             "credit": "PodView · AI-genereret eksempel",
             "kind": "illustration",
         }
+    }
+
+
+def board_content(presentation: dict, receipt_id: str, *, source_label: str) -> dict:
+    """The board the wall gets: identity and source are assigned here, never by the model."""
+    if presentation.get("origin") != "ai_explanation" or presentation.get("sourceCalls") != []:
+        raise InvalidPresentationField("origin", "not_explanation")
+    if presentation.get("family") != FAMILY or not valid_board(presentation["content"]):
+        raise InvalidPresentationField("content", "not_a_board")
+    return {
+        "summary": _text(presentation["summary"], 600, "summary"),
+        "sources": [
+            {
+                "id": "source:" + receipt_id,
+                "kind": "owner_receipt",
+                "receiptId": receipt_id,
+                "label": source_label,
+                "scope": "conversation_answer",
+            }
+        ],
+        **copy.deepcopy(presentation["content"]),
     }
 
 

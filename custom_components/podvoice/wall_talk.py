@@ -62,6 +62,8 @@ PANEL_TYPES = frozenset(
         "mic_config",
         "mic_muted",
         "navigate_result",
+        # What was changed on the answer that is open while Chad listens (podview_receipts.wall_use).
+        "answer_use",
         # The Live WebRTC handshake and its reports (the Talk tab's; gatekeeper/talk.py run_talk).
         "live_offer",
         "live_instant_started",

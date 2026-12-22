@@ -63,7 +63,7 @@ interface VoicePanelProps {
   children: ReactNode;
 }
 
-const captions: Record<ChadPhase, string> = {
+export const VOICE_CAPTION: Record<ChadPhase, string> = {
   ready: 'Tryk for at tale',
   starting: 'Starter …',
   listening: 'Tal nu',
@@ -105,7 +105,7 @@ export function VoicePanel({
   const live = !idle && !failed;
   const muted = live && microphone?.muted;
   const listening = phase === 'listening' || phase === 'interrupted' || phase === 'followup';
-  const status = listening && muted ? 'Mikrofon slukket' : (failed && error?.trim()) || captions[phase];
+  const status = listening && muted ? 'Mikrofon slukket' : (failed && error?.trim()) || VOICE_CAPTION[phase];
   const dismiss = failed ? onDismiss : undefined;
   const action = dismiss ? 'Luk beskeden' : idle ? 'Tryk for at tale med Chad'
     : failed ? 'Prøv igen' : 'Stop samtalen med Chad';

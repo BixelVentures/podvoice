@@ -108,7 +108,7 @@ async def publish(sink, owner, card, **changes):
 
 
 def test_twelve_closed_families():
-    assert len(FAMILIES) == 12
+    assert len(FAMILIES - {"board"}) == 12  # The new answers are their own (test_podview_board.py).
 
 
 @pytest.mark.parametrize("family", AI_FAMILIES)

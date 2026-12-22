@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 if TYPE_CHECKING:
     from .history import History
 
+from .podview_board import used, valid_board
 from .podview_enrichment import AnswerCardSummarizer, VisualSelector
 from .podview_presentation import validate_interaction
 from .podview_voice_faults import record_voice_event
@@ -74,6 +75,7 @@ def validated_archive_display(value: object) -> dict | None:
             "sourced-image": {"image"},
             "sport-result": {"match", "scorers"},
             "key-points": {"points"},
+            "board": {"topic", "hero", "facts", "actions"},
         }
         if family not in additions or type(content) is not dict:
             return None
@@ -186,6 +188,9 @@ def validated_archive_display(value: object) -> dict | None:
                 row["status"] not in ({"planned"} if ai else {"planned", "observed"})
                 for row in content[key]
             ):
+                return None
+        elif family == "board":
+            if not ai or not valid_board({k: content[k] for k in additions[family]}):
                 return None
         elif family == "key-points":
             if not rows("points", 4, {"text": 240, "sourceId": 0}):
@@ -564,6 +569,7 @@ class VisualReceiptOwner:
         self._research_admitted = False
         self._subscribers: dict[asyncio.Event, tuple[str, asyncio.AbstractEventLoop]] = {}
         self._summarizer: AnswerCardSummarizer | None = None
+        self.new_answers = False
         self._card_tasks: dict[str, asyncio.Task] = {}
         self._card_sources: dict[str, dict] = {}
         self._pending_removals: list[tuple[str, dict]] = []
@@ -870,11 +876,13 @@ class VisualReceiptOwner:
         self._notify(room_id)
         return job
 
-    def wall_answer(self, room: str, owner: object, ref: object) -> tuple[str, str] | None:
-        """Resolve only a displayed answer. No transcript, URLs, source IDs or executable receipt."""
+    def _wall_row(self, room: str, owner: object, ref: object) -> dict | None:
+        """The displayed answer the wall names, and nothing else."""
         if (
             type(ref) is not dict
-            or set(ref) not in ({"receiptId", "sessionId"}, {"receiptId", "sessionId", "turnId"})
+            or not {"receiptId", "sessionId"}
+            <= set(ref)
+            <= {"receiptId", "sessionId", "turnId", "use"}
             or not _text(ref.get("sessionId"), 256)
             or not _text(ref.get("receiptId"), 32)
             or ("turnId" in ref and not _text(ref["turnId"], 160))
@@ -885,11 +893,25 @@ class VisualReceiptOwner:
             return None
         for row in state["items"]:
             if (
-                row["display"]["receiptId"] != ref["receiptId"]
-                or row["binding"][1] != ref["sessionId"]
-                or row.get("turn") != ref.get("turnId")
+                row["display"]["receiptId"] == ref["receiptId"]
+                and row["binding"][1] == ref["sessionId"]
+                and row.get("turn") == ref.get("turnId")
             ):
-                continue
+                return row
+        return None
+
+    def wall_use(self, room: str, owner: object, ref: object) -> str | None:
+        """What the family just did with the open answer, for a conversation that is already running."""
+        row = self._wall_row(room, owner, ref)
+        told = (
+            used(row["display"]["content"], ref.get("use")) if row and isinstance(ref, dict) else {}
+        )
+        return json.dumps(told, ensure_ascii=False) if told else None
+
+    def wall_answer(self, room: str, owner: object, ref: object) -> tuple[str, str] | None:
+        """Resolve only a displayed answer. No transcript, URLs, source IDs or executable receipt."""
+        row = self._wall_row(room, owner, ref)
+        if row is not None and isinstance(ref, dict):
             card = row["display"]
             content = {
                 k: v
@@ -909,12 +931,15 @@ class VisualReceiptOwner:
                     }
                 return value
 
+            told = used(card["content"], ref.get("use"))
+            done = {"brugt på skærmen": told} if told else {}
             text = json.dumps(
-                {"title": card["title"], "content": visible(content)}, ensure_ascii=False
+                {"title": card["title"], "content": visible(content), **done}, ensure_ascii=False
             )
             if len(text.encode()) > 5400:
                 text = json.dumps(
-                    {"title": card["title"], "summary": content["summary"]}, ensure_ascii=False
+                    {"title": card["title"], "summary": content["summary"], **done},
+                    ensure_ascii=False,
                 )
             return row.get("thread") or row["binding"][1], text
         return None
@@ -950,6 +975,7 @@ class VisualReceiptOwner:
             "removalRevision": state["removalRevision"] if state else 0,
             "receiptIds": [row["receiptId"] for row in items],
             "items": copy.deepcopy(items) if include_items else [],
+            **({"newAnswers": True} if self.new_answers and include_items else {}),
         }
 
     def subscribe(self, room_id: str) -> asyncio.Event | None:
@@ -983,6 +1009,15 @@ class VisualReceiptOwner:
     def configure_card_summarizer(self, summarizer: AnswerCardSummarizer | None) -> None:
         """The answer card: one quick model call per delegated answer, in parallel with speech."""
         self._summarizer = summarizer
+
+    def switch_new_answers(self, on: bool) -> None:
+        """The owner's switch »Nye svar« (settings.new_answers). Off: every answer is made and shown as before."""
+        if on == self.new_answers:
+            return
+        self.new_answers = on
+        for room, state in self._history.items():
+            state["revision"] += 1  # The walls read their history again and change look at once.
+            self._notify(room)
 
     def _supersede_card(self, room_id: str, pending: dict | None) -> None:
         task = self._card_tasks.pop(room_id, None)
@@ -1140,6 +1175,7 @@ class VisualReceiptOwner:
         from .podview_presentation import (
             FAMILIES,
             bicycle_context,
+            board_content,
             explanation_content,
             owned_image_sources,
         )
@@ -1149,7 +1185,11 @@ class VisualReceiptOwner:
             if summarizer is None:
                 return
             sources = list(pending["texts"])
-            presentation = await summarizer.summarize(question, answer, sources)
+            presentation = await (
+                summarizer.summarize(question, answer, sources, board=True)
+                if self.new_answers
+                else summarizer.summarize(question, answer, sources)
+            )
             if (
                 self._closed
                 or self._card_sources.get(room_id) is not pending
@@ -1171,7 +1211,9 @@ class VisualReceiptOwner:
                 return
             family = presentation.get("family")
             family = family if family in FAMILIES else "other"
-            ungrounded = ungrounded_field(presentation, answer, sources)
+            # A board (the new answers) has already had every detail held against the answer.
+            board = family == "board"
+            ungrounded = None if board else ungrounded_field(presentation, answer, sources)
             if ungrounded is not None:
                 # Field name only: never names, scores or text from the card or the answer.
                 _LOG.info(
@@ -1190,7 +1232,7 @@ class VisualReceiptOwner:
                 else "AI-forklaring fra PodVoice"
             )
             image = bicycle_context(question)
-            if not image and "ownedImage" in presentation["content"]:
+            if not board and not image and "ownedImage" in presentation["content"]:
                 if presentation["family"] != "simple-diagram":
                     self._card_over(room_id, pending, "image_context")
                     return
@@ -1199,11 +1241,15 @@ class VisualReceiptOwner:
                     k: v for k, v in presentation["content"].items() if k != "ownedImage"
                 }
             try:
-                content = explanation_content(
-                    presentation,
-                    receipt_id,
-                    owned_images=owned_image_sources() if image else {},
-                    source_label=label,
+                content = (
+                    board_content(presentation, receipt_id, source_label=label)
+                    if board
+                    else explanation_content(
+                        presentation,
+                        receipt_id,
+                        owned_images=owned_image_sources() if image else {},
+                        source_label=label,
+                    )
                 )
             except ValueError as error:
                 # Field and rule names only: never names, scores or text from the card.
