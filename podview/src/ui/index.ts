@@ -10,7 +10,7 @@ export {IconKey, LinkField, Segment, segmentSlots, segmentWidth, SectionLabel, S
   from './Controls';
 export type {IconKeyProps, LinkFieldProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
 export {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial, GlowMaterial, HeroArcs, HeroCar} from './DotMaterial';
-export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow,
+export {ActionDrawer, ActionMenu, CareRow, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics,
   MoreKey, OptionsCard, ProgressCells, SettingRow, StatusHero, Stepper, StickyLine, useEventPages} from './Domain';
 export type {EventItem, HeroMetric, HeroSurface, HeroTitleTone, MenuAction, MenuGroup, MoreKeyProps, StatusHeroProps,
   StickyLineProps} from './Domain';

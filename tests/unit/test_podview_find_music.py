@@ -418,6 +418,26 @@ async def test_an_unavailable_plan_says_which_limit_is_spent_or_that_the_provide
         assert not shared._disabled and shared.available
 
 
+async def test_each_profile_has_its_own_plan_for_the_day_part(tmp_path, plans_file):
+    sent = []
+
+    def receive(request):
+        sent.append(request)
+        return model_answer(SHELVES)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        planner = configured_planner(selector(client, tmp_path))
+        await planner.plan(parse_request({**REQUEST, "account": "a" * 26}))
+        await planner.plan(parse_request({**REQUEST, "account": "b" * 26}))
+        assert len(sent) == 2, "Emil got the plan made from Nora's artists"
+        await planner.plan(parse_request({**REQUEST, "account": "a" * 26}))
+        assert len(sent) == 2
+        assert "a" * 26 not in str([request.content for request in sent]), "the key left the house"
+    for wrong in ("", "x" * 65, 7, None, "a|b"):
+        with pytest.raises(ValueError):
+            parse_request({**REQUEST, "account": wrong})
+
+
 async def test_one_plan_per_day_part_kept_across_a_restart_and_composed_with_todays_facts(
     tmp_path, plans_file
 ):

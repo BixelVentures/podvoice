@@ -868,8 +868,35 @@ describe('Ro on the panel', () => {
     await flush();
     // The roast runs, so it is the first; nothing is shown large while the first has more than an hour left.
     expect(document.querySelector('[data-kitchen-timer]')).toBeNull();
+    expect(card('timer').textContent).toContain('1 t 30 min');
     expect(card('timer').textContent).toContain('Steg · tæller ned');
     expect(card('timer-2').textContent).toContain('Pasta · på pause');
+  });
+
+  it('a closed alarm never takes the kitchen clock from the timer still running', async () => {
+    mount([{id: 'pasta', name: 'Pasta'}],
+      [{id: 'steg', name: 'Steg', seconds_left: 222, state: 'active', duration_seconds: 300}]);
+    advance(10);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole('button', {name: 'Luk visning'}));
+    openRest();
+    await flush();
+    const big = document.querySelector('[data-kitchen-timer]');
+    expect(big?.textContent).toContain('Steg');
+  });
+
+  it('at night the running timer is shown although another alarm was only closed', async () => {
+    vi.setSystemTime(new Date('2026-11-06T21:30:00Z'));
+    mount([{id: 'pasta', name: 'Pasta'}],
+      [{id: 'steg', name: 'Steg', seconds_left: 222, state: 'active', duration_seconds: 300}]);
+    advance(10);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole('button', {name: 'Luk visning'}));
+    openRest();
+    await flush();
+    expect(document.querySelector('[data-rest=night]')?.textContent).toContain('Steg');
   });
 
   it('a finished timer on Ro says »Tiden er gået« once (G7 #16)', async () => {

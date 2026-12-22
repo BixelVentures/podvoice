@@ -238,8 +238,9 @@ function session(client: QueryClient, week: string, generation: number) {
     if (queue[0] !== current) return;
     clearTimeout(timer);
     if (!result.ok) {
+      const code = failureCode(result);
       read(result.outcome === 'unknown' ? unknown : result.outcome === 'not_sent' ? offline :
-        'Ændringen blev afvist. Tjek listen igen.', failureCode(result), commandTrace(result));
+        code === 'conflict' ? conflict : 'Ændringen blev afvist. Tjek listen igen.', code, commandTrace(result));
       return;
     }
     const next = result.value;

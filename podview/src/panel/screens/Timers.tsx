@@ -8,7 +8,7 @@ import type {Ref} from 'react';
 import {mergeRefs} from 'react-aria';
 import {useStore} from 'zustand';
 import {useShallow} from 'zustand/react/shallow';
-import {commands} from '../../lib/ha/commands';
+import {commands, inFlight} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {
   bridgeTimers,
@@ -28,7 +28,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import type {Timer, TimerAccess, TimerEvent} from '../../screens/timer/model';
 import {adjustAllowed, cancelAllowed, cardActions, cardContent, pageModel, recentChoices, runningLabel,
   timerName, timerPresentation} from '../../screens/timer/presentation';
-import {adjustTimerDuration, timerDurationLabel, timerTime} from '../../screens/timer/timer-model';
+import {adjustTimerDuration, timerDurationLabel, timerLeft, timerLength} from '../../screens/timer/timer-model';
 import {Button, RecentTimers, SectionLabel, TimerDraft, TimerFace} from '../../ui';
 import type {WidgetState} from '../../ui';
 import {useScreenTitle} from '../titles';
@@ -73,6 +73,10 @@ export function useBridgeTimers() {
   return {endpoints, ...useEndpointTimers(theTimer(endpoints))};
 }
 
+// The timers that ended while Home Assistant was out of reach. Timer ids are never reused.
+const endedAlone = new Set<string>();
+const stops = (value: unknown) => (value as TimerAction | null)?.action === 'cancel';
+
 // One endpoint's timers from the bridge, its wishes and what a card may do.
 function useEndpointTimers(endpoint: TimerEndpoint | null) {
   const link = useLink();
@@ -95,7 +99,17 @@ function useEndpointTimers(endpoint: TimerEndpoint | null) {
   // Count down between reads while a timer runs: the page's clock is read again at each whole second after the read.
   const now = useNow();
   useRefreshAt(nextTimerTick(read.data, now));
-  const timers = bridgeTimers(read.data, now);
+  // Home Assistant is out of reach at 0:00: the page says itself that the time is up, and keeps saying it until a new
+  // read tells what became of the timer. Not for one that was asked to stop: that it still runs is a guess.
+  const outcomes = useStore(commands.store, state => state.outcomes);
+  const timers = bridgeTimers(read.data, now, id => {
+    if (link.connected) return endedAlone.has(id);
+    const wish = wishOf(`id:${id}`);
+    const outcome = endpoint ? outcomes[timerWishKey(endpoint.endpoint, `id:${id}`)] : undefined;
+    if ((inFlight(wish) && stops(wish.value)) || (outcome?.as === 'unknown' && stops(outcome.value))) return false;
+    endedAlone.add(id);
+    return true;
+  });
   const accessFor = (target: string) => timerAccess(read.data, wishOf(target));
   return {endpoint, read, timers, accessFor, wishFor: wishOf, startWish: wishOf('start')};
 }
@@ -323,7 +337,6 @@ export function TimersScreen() {
 
 // The Home shortcut's line: the running timer, else what can be done.
 export const RECENT_MS = 6 * 3600_000;
-const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
 // The Home widget's content (K-Widget timer): the first timer's count and state with its ring, else »Start en
 // timer«.
@@ -342,7 +355,8 @@ export function useTimerWidget(): {state: WidgetState<'timer'>; prim: string; ct
   if (!current) {
     // »Senest brugt 5:00« for six hours after the last timer started here (K-Widget, besluttet 11. nov.), then an
     // empty line that keeps its height.
-    return last && until !== null && now < until ? {state: 'start', prim: 'Start en timer', ctx: `Senest brugt ${timerTime(last.seconds)}`}
+    return last && until !== null && now < until ? {state: 'start', prim: 'Start en timer',
+      ctx: `Senest brugt ${timerLength(last.seconds)}`}
       : {state: 'startTom', prim: 'Start en timer', ctx: '\u00a0'};
   }
   const ring = current.duration ? Math.max(0, Math.min(1, current.remaining / current.duration)) : 1;
@@ -352,5 +366,5 @@ export function useTimerWidget(): {state: WidgetState<'timer'>; prim: string; ct
   }
   const paused = current.status === 'paused';
   const ctx = name === 'Timer' ? (paused ? 'På pause' : 'Tæller ned') : paused ? `På pause · ${name}` : name;
-  return {state: paused ? 'pause' : 'koerer', prim: clockOf(current.remaining), ctx, ring, name};
+  return {state: paused ? 'pause' : 'koerer', prim: timerLeft(current.remaining), ctx, ring, name};
 }

@@ -1,6 +1,7 @@
 """Find musik's panel services (search, Stemning/Humør, AI picks) in a real HA core, for a non-admin user."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ha_fixture as fixture
@@ -8,6 +9,7 @@ import voluptuous as vol
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from custom_components.podvoice import find_music
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 
@@ -918,3 +920,100 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertEqual(len([c for c in self.calls if c[0] == "top_artists"]), 1)
         self.assertEqual(self.addon_requests[0][1]["artists"], ["Bon Iver"])
+
+    async def test_one_persons_lists_are_never_shown_under_another_name(self):
+        """Nora, then Emil, then Nora again on the same wall: PodConnect's entry stays, the Spotify login changes."""
+        whose = ["nora"]
+        names = {"nora": "Noras jazz", "emil": "Emils metal"}
+
+        def rows():
+            return [{"uri": playlist(1), "name": names[whose[0]]}]
+
+        async def user_playlists(call):
+            self.calls.append(("get_user_playlists", dict(call.data)))
+            return {
+                "ok": True,
+                "schema": "podconnect.user_playlists.v1",
+                "config_entry_id": ACCOUNT,
+                "owner_epoch": whose[0],
+                "source": "spotify_web_api",
+                "coverage": "first_page",
+                "limit": 20,
+                "returned_count": 1,
+                "source_has_more": False,
+                "playlists": rows(),
+            }
+
+        self.hass.services.async_register(
+            "podconnect",
+            "get_user_playlists",
+            user_playlists,
+            supports_response=SupportsResponse.ONLY,
+        )
+        patcher = patch.object(find_music, "account_key", lambda hass, entry_id: whose[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        owner = find_music.FindMusic(self.hass)
+        mine = await owner.playlists()
+        self.assertEqual([row["name"] for row in mine["items"]], ["Noras jazz"])
+        picks = await owner.picks(None)
+        whose[0] = "emil"
+        self.assertEqual((await owner.playlists())["items"][0]["name"], "Emils metal")
+        # Emil's request never gets Nora's saved plan, and names him only by PodConnect's opaque key.
+        await owner.picks(None)
+        self.assertEqual([body["account"] for _, body in self.addon_requests], ["nora", "emil"])
+        # Spotify asks us to wait: Emil's own last list, never Nora's.
+        self.limited = True
+        self.addon_answer = {"ok": False, "error": "ai_failed"}
+        self.assertEqual((await owner.playlists())["items"][0]["name"], "Emils metal")
+        # Back on Nora's: at once, without a new read.
+        whose[0], before = "nora", len(self.calls)
+        self.assertEqual(await owner.playlists(), mine)
+        self.assertEqual(await owner.picks(None), picks)
+        self.assertEqual(len(self.calls), before)
+
+    async def test_an_answer_that_arrives_after_the_switch_is_not_shown(self):
+        whose = ["nora"]
+
+        async def top_artists(call):
+            whose[0] = "emil"  # The wall changed profile while Spotify answered.
+            return {
+                "ok": True,
+                "schema": "podconnect.top_artists.v1",
+                "config_entry_id": ACCOUNT,
+                "artists": [{"uri": "spotify:artist:" + "x" * 22, "name": "Noras artist"}],
+            }
+
+        self.hass.services.async_register(
+            "podconnect", "top_artists", top_artists, supports_response=SupportsResponse.ONLY
+        )
+        with patch.object(find_music, "account_key", lambda hass, entry_id: whose[0]):
+            owner = find_music.FindMusic(self.hass)
+            late = await owner.artists()
+            self.assertNotIn("Noras artist", str(late))
+            self.assertEqual((late["ok"], late["error"]), (False, "account_unavailable"))
+
+    async def test_a_home_with_one_account_asks_the_addon_exactly_as_before(self):
+        await self.call("music_picks", {"weather_entity": "weather.hjem"})
+        self.assertEqual(set(self.addon_requests[0][1]), {"date", "hour", "weather", "artists"})
+
+
+class PodConnectAccountTests(unittest.TestCase):
+    def test_a_waiting_profile_is_never_taken_for_the_home(self):
+        """The home's own entry reloads: the one entry left loaded is a profile that only keeps a login."""
+
+        def entry(entry_id, state, active):
+            return SimpleNamespace(
+                entry_id=entry_id, state=state, runtime_data=SimpleNamespace(active=active)
+            )
+
+        entries = [
+            entry("home", ConfigEntryState.SETUP_IN_PROGRESS, False),
+            entry("nora", ConfigEntryState.LOADED, False),
+        ]
+        hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_entries=lambda domain: list(entries))
+        )
+        self.assertIsNone(find_music.podconnect_account(hass))
+        entries[0] = entry("home", ConfigEntryState.LOADED, True)
+        self.assertEqual(find_music.podconnect_account(hass), "home")

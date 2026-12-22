@@ -17,6 +17,7 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import type {ReactNode, RefObject} from 'react';
 import {createPortal} from 'react-dom';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {deleteRecipe, recipesKey, useRecipeUploads} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
@@ -439,7 +440,7 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
 // »Slet opskrift«'s outcomes on the page (the add-on's catalog is the truth; nothing is sent again by itself).
 export const DELETE_FAILED_TEXT = 'Opskriften blev ikke slettet. Prøv igen.';
 export const DELETE_TEXT = 'Den kan ikke gendannes.';
-export const DELETE_UNKNOWN_TEXT = 'Det er uvist, om opskriften blev slettet. Se kataloget, før I prøver igen.';
+export const DELETE_UNKNOWN_TEXT = `${OUTCOME.unknown}. Se kataloget, før I prøver igen.`;
 
 // Keep the full page and each compact list at their own position in the stack's single scroll area.
 function useRecipePane(id: string | null) {

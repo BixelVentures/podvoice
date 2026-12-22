@@ -30,6 +30,19 @@ def test_a_recipe_is_found_by_dish_or_ingredient():
     assert "http" not in json.dumps(everything)  # The source link stays in the add-on.
 
 
+def test_a_dish_said_in_other_words_can_be_chosen_from_the_familys_titles():
+    missed = read(query="kyllingekarry")
+    assert missed["error_kind"] == "no_results" and missed["retry_allowed"] is True
+    assert "Kylling i karry" in [row["title"] for row in missed["recipes"]]
+    assert "http" not in json.dumps(missed) and tool_result_size(missed) <= 2048
+    many = [
+        {"title": f"Ret {n} " + "x" * 90, "steps": ["Rør"], "source": {"url": f"u{n}"}}
+        for n in range(60)
+    ]
+    assert tool_result_size(read(many, query="hummer")) <= 2048
+    assert read(recipe="kyllingekarry")["retry_allowed"] is True
+
+
 def test_ingredients_and_one_step_are_read_with_the_walls_own_timer():
     row = read(query="Kylling i karry")["data"]["recipes"][0]
     ingredients = read(recipe=row["id"])["data"]

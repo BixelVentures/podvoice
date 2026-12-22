@@ -34,7 +34,7 @@ const VEJR: Record<string, Partial<WeatherHeroProps>> = {
   raadfejl: {advice: {state: 'text', text: 'Vejrrådet er ikke tilgængeligt lige nu.', ai: false, muted: true}},
   gammel: {advice: {state: 'none'}, line: 'Skyet · Overvej en varm jakke.', fresh: 'Opdateret 11.02', state: 'stale'},
   ukendt: {advice: {state: 'none'}, big: '—', unknown: true, line: 'Vejret kunne ikke hentes', sub: 'Met.no',
-    notice: 'Home Assistant svarer ikke lige nu', state: 'empty'},
+    notice: 'Ingen forbindelse til Home Assistant', state: 'empty'},
 };
 
 const STATIONS = [
@@ -48,7 +48,7 @@ const RADIO: Record<RadioPhase, {index: number | null; status: string; title: st
   starter: {index: 2, status: 'Starter P4 Østjylland…', title: 'P4 Østjylland', sub: 'Musik og regionalt indhold'},
   spiller: {index: 4, status: 'Spiller på Køkkenalrum HomePod', title: 'P8 Jazz', sub: 'Jazz'},
   stoppet: {index: null, status: 'Ingen station valgt', title: 'Vælg station', sub: '5 stationer'},
-  ikketilg: {index: null, status: 'Ikke tilgængelig', title: 'Radio', sub: 'Home Assistant svarer ikke lige nu'},
+  ikketilg: {index: null, status: 'Ikke tilgængelig', title: 'Radio', sub: 'Ingen forbindelse til Home Assistant'},
 };
 
 const COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">' +

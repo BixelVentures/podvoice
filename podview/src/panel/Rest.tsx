@@ -44,9 +44,9 @@ import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
 import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName, timerPresentation} from '../screens/timer/presentation';
-import {timerProgress} from '../screens/timer/timer-model';
+import {timerLeft, timerProgress} from '../screens/timer/timer-model';
 import {useRobotWidget} from './screens/robot-tile';
-import {useBridgeTimers, useTimerWidget} from './screens/Timers';
+import {useBridgeTimers} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {useLinkState} from './link';
@@ -381,12 +381,11 @@ export const ACTIVITY_CAP = 3;
 const DOCK_WORK: ReadonlySet<string> = new Set(['Vasker moppe', 'På vej til moppevask', 'Tømmer støvbeholder',
   'Tørrer moppe']);
 const ROBOT_BUSY: ReadonlySet<string> = new Set(['rengoer', 'tilbasen', 'pause', 'fejl']);
-const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
 // The timer the kitchen follows from the stove. Without the link the countdown is only the last known, and says so.
 function KitchenClock({timer, live, onOpen}: {timer: Timer; live: boolean; onOpen: () => void}) {
   const done = timer.status === 'done';
-  const time = done ? null : clockOf(timer.remaining);
+  const time = done ? null : timerLeft(timer.remaining);
   const until = timer.status === 'running' && timer.deadline ? `Færdig kl. ${clockTime(timer.deadline)}` : 'På pause';
   const line = done ? 'Tiden er gået' : live ? until : `Ikke opdateret · ${until}`;
   const share = timerProgress(timer);
@@ -397,6 +396,10 @@ function KitchenClock({timer, live, onOpen}: {timer: Timer; live: boolean; onOpe
   );
 }
 
+// A timer that still counts comes before one that is up: an alarm with someone to answer covers Ro itself.
+const leading = (timers: Timer[]) =>
+  timerPresentation(timers.filter(item => item.status !== 'done')).current ?? timerPresentation(timers).current;
+
 /** What Ro shows is going on: `clock`, a timer under an hour as the kitchen clock (or null), and the glass cards. */
 function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement | null; cards: ReactElement[]} {
   const {timers} = useBridgeTimers();
@@ -406,14 +409,14 @@ function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement
   const cards: ReactElement[] = [];
   let clock: ReactElement | null = null;
   // The timers in order: an alarm first, then the one ending first; at most two.
-  const first = timerPresentation(timers).current;
+  const first = leading(timers);
   const next = first ? timerPresentation(timers.filter(item => item.id !== first.id)).current : null;
   const openTimer = () => { onOpen('timers'); };
   if (first && first.remaining < 3600) clock = <KitchenClock timer={first} live={link === 'live'} onOpen={openTimer} />;
   for (const timer of [first, next]) {
     if (!timer || (clock && timer === first)) continue;
     const done = timer.status === 'done';
-    const prim = done ? 'Tiden er gået' : clockOf(timer.remaining);
+    const prim = done ? 'Tiden er gået' : timerLeft(timer.remaining);
     const id = timer === first ? 'timer' : 'timer-2';
     cards.push(
       <GlassCard key={id} data-rest-activity={id}
@@ -507,7 +510,7 @@ function Night({onShow}: {onShow: () => void}) {
   const now = useMinute();
   const {time} = restClock(now);
   const {model} = useHaWeather();
-  const timer = useTimerWidget();
+  const timer = leading(useBridgeTimers().timers);
   const {ripples, pressed} = useRipples();
   const current = model.current;
   const sub = current ? `${degrees(current.temperature)} · ${current.condition}` : '';
@@ -516,8 +519,7 @@ function Night({onShow}: {onShow: () => void}) {
       <TapButton className="sr-only" onPress={onShow}>Vis Foto-Ro</TapButton>
       <span className="pointer-events-none">
         <NightFace time={time} sub={sub}
-          timer={timer.state === 'koerer' || timer.state === 'pause' ? `${timer.name ?? 'Timer'} · ${timer.prim}`
-            : null} />
+          timer={timer && timer.status !== 'done' ? `${timerName(timer)} · ${timerLeft(timer.remaining)}` : null} />
       </span>
       <Ripples ripples={ripples} tone="night" />
     </div>

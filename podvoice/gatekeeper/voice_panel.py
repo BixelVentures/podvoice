@@ -25,16 +25,21 @@ _GUIDANCE = {
     voice_recipes.NAME: (
         "Familiens opskrifter læses med podview_recipes, aldrig fra hukommelsen eller web, når de "
         "spørger til deres egne. Læs ét trin ad gangen; »næste« og »forrige« er trinnet efter eller "
-        "før det sidst læste. Et læst trin er ikke en udført opgave: hold samtalen åben, mens der "
-        "laves mad."
+        "før det sidst læste, men »næste sang« er musikken. Et læst trin er ikke en udført opgave: "
+        "hold samtalen åben, mens der laves mad."
     ),
     voice_tasks.NAME: (
-        "Pligter læses og ændres med podview_tasks, aldrig HA's lister. Kryds kun af, når brugeren "
-        "siger, at pligten er gjort. Sig kun, at noget er gemt, når resultatet er ok."
+        "Pligter er familiens fælles og læses og ændres uden ekstra ja med podview_tasks, aldrig HA's "
+        "lister. Varer og indkøb hører til HA's indkøbsliste, aldrig pligterne. Kryds kun af, når "
+        "brugeren siger, at pligten er gjort. Sig kun, at noget er gemt, når resultatet er ok."
+    ),
+    voice_queue.NAME: (
+        "»Sæt … i kø« og »spil … bagefter« er podview_queue add uden ekstra ja; »spil …« alene er "
+        "podview_play_music. Ét nummer frem eller tilbage er medieværktøjet, et bestemt i køen er play."
     ),
     voice_devices.ROBOT: (
-        "Pause, afslut, hjem til basen og basens handlinger er podview_robot. En ny rengøring startes "
-        "med HA's robotfunktion, som beder om et ja."
+        "Robottens status, pause, afslut, hjem og basens handlinger er altid podview_robot, også når "
+        "andre værktøjer kan det samme. En ny rengøring startes som før, aldrig herfra."
     ),
     voice_devices.CAR: (
         "Bilens tilstand og sædevarme er podview_car. Lås op, bagagerum og tænd klima går gennem HA's "
@@ -65,6 +70,8 @@ def guidance(names: list[str]) -> str:
 class VoicePanel:
     def __init__(self, router: Any) -> None:
         self.router = router
+        # Two chores said in one breath, or in two rooms, never fight over the same revision.
+        self._tasks_lock = asyncio.Lock()
 
     @property
     def bridge(self) -> Any:
@@ -97,7 +104,8 @@ class VoicePanel:
     async def dispatch(self, name: str, args: dict, current: Callable[[], bool]) -> dict:
         if name == voice_tasks.NAME:
             tools = self.router
-            return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
+            async with self._tasks_lock:
+                return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
         if name == voice_queue.NAME:
             return await voice_queue.run(self.bridge, args, current)
         if name in (voice_devices.ROBOT, voice_devices.CAR):

@@ -28,13 +28,14 @@ _REPEATS = f"{_KEY}.repeats"
 _HIDDEN = f"{_KEY}.hidden"
 _SLOTS = 4
 _MAX_JOBS = 256
-_MAX_REPEATS = 128
+# Of a whole week's rows, so a week nobody has opened yet always has room for its own chores too.
+_MAX_REPEATS = 192
 _MAX_HIDDEN = 512
 _USED_WEEKS = 9
 _FIELDS = {"what", "when", "who", "day", "done"}
 _HEADER = {"id", "type", "op", "week", "revision"}
 _SERIES = {"what", "when", "who"}
-_KINDS = ("weekly", "daily")
+_WEEKLY_ROWS = {"weekly": 1, "daily": 7}
 
 
 def _monday(week: str) -> bool:
@@ -178,12 +179,14 @@ def _start(repeats: dict, msg: dict) -> list[dict] | None:
     days, job = msg.get("days"), {key: msg.get(key) for key in ("who", "what", "when")}
     if (
         msg.keys() - _HEADER != {"days", "who", "what", "when", "repeat"}
-        or msg["repeat"] not in _KINDS
+        or msg["repeat"] not in _WEEKLY_ROWS
         or not isinstance(days, list)
         or not 1 <= len(days) <= (1 if msg["repeat"] == "daily" else 7)
         or not all(_valid(dict(job, day=day, done=False)) for day in days)
         or len(set(days)) != len(days)
-        or sum(not rule["until"] for rule in repeats["rules"]) + len(days) > _MAX_REPEATS
+        or sum(_WEEKLY_ROWS[rule["kind"]] for rule in repeats["rules"] if not rule["until"])
+        + _WEEKLY_ROWS[msg["repeat"]] * len(days)
+        > _MAX_REPEATS
     ):
         return None
     monday = date.fromisoformat(msg["week"])
@@ -323,7 +326,7 @@ async def _read_repeats(hass: HomeAssistant) -> dict:
         or any(
             not _valid(dict(rule, done=False))
             or not re.fullmatch("[0-9a-f]{32}", rule["id"])
-            or rule["kind"] not in _KINDS
+            or rule["kind"] not in _WEEKLY_ROWS
             or not _iso(rule["from"])
             or not (rule["until"] is None or _iso(rule["until"]))
             for rule in data["rules"]

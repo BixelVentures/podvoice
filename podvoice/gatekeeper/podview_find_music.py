@@ -154,6 +154,7 @@ _PROMPT = (
     "Offer feelings, never claim how anyone feels. Mention only facts that are given: no weather "
     "words without weather, no other weekday, no clock times, habits or listening history."
 )
+_ACCOUNT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _REQUEST_KEYS = {"date", "hour", "weather", "artists"}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -173,8 +174,12 @@ def _days_to_christmas(day: date) -> int | None:
 
 def parse_request(value: Any) -> dict:
     """The integration's closed fact request, or ValueError."""
-    if not isinstance(value, dict) or set(value) != _REQUEST_KEYS:
+    if not isinstance(value, dict) or set(value) - {"account"} != _REQUEST_KEYS:
         raise ValueError("invalid request")
+    # Whose plan it is (the integration's opaque key), only sent by a home with Spotify profiles.
+    account = value.get("account", "home")
+    if not isinstance(account, str) or _ACCOUNT.fullmatch(account) is None:
+        raise ValueError("invalid account")
     if not isinstance(value["date"], str) or _DATE.fullmatch(value["date"]) is None:
         raise ValueError("invalid date")
     today = date.fromisoformat(value["date"])
@@ -208,6 +213,7 @@ def parse_request(value: Any) -> dict:
         "hour": hour,
         "weather": weather,
         "artists": [" ".join(name.split()) for name in artists],
+        **({"account": account} if "account" in value else {}),
     }
 
 
@@ -632,7 +638,14 @@ class FindMusicPlanner:
 
     async def plan(self, request: dict) -> dict:
         facts = facts_for(request["date"], request["hour"], request["weather"], request["artists"])
-        key = f"{facts['date']}|{facts['dayPart']}"
+        # Another profile's plan was made from another person's artists: it is never served to this one.
+        key = "|".join(
+            [
+                facts["date"],
+                facts["dayPart"],
+                *([request["account"]] if "account" in request else []),
+            ]
+        )
         ledger = self._roll(facts["date"])
         saved = self.state["plans"].get(key)
         if isinstance(saved, dict):

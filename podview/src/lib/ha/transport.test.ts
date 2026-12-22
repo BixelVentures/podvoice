@@ -135,7 +135,7 @@ describe('HA transport', () => {
       expect(attempts).toBe(3);
       expect(pushed).toEqual([{ok: true}]);
       // The first failure only: a fallback read runs once.
-      expect(errors).toEqual(['Home Assistant afviste: not ready']);
+      expect(errors).toEqual(['Blev afvist · not ready']);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(attempts).toBe(3);
       stop();

@@ -349,7 +349,7 @@ describe('Find musik on the HA panel', () => {
     });
     await user.click(await find.findByRole('button', {name: 'Afspil Rainy Jazz'}));
     const section = find.getByRole('region', {name: new RegExp(`^${dayPartTitle(Date.now())}`)});
-    expect(await within(section).findByText(/Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
+    expect(await within(section).findByText(/Blev afvist på Køkkenalrum/)).toBeTruthy();
     expect(called('play_media')).toHaveLength(1);
   });
 

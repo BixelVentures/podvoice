@@ -553,35 +553,31 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
   );
 }
 
-// ---- Maintenance meter, event row --------------------------------------------------------------------------------
+// ---- Maintenance task, event row --------------------------------------------------------------------------------
 
-/** A-Robot's »Vedligehold«: the part, what is left in mono, and a 6-px bar; red when it is (nearly) due. */
-export function MeterRow({label, value, percent, due}: {label: string; value: string; percent: number;
-  due: boolean}) {
+/** One maintenance task (A-Robot »Vedligehold«; owner, 22 Dec): what to do, and when; red when it is due, amber when it
+ *  is near. */
+export function CareRow({title, when, due}: {title: string; when: string; due: boolean}) {
   return (
-    <div className="flex flex-col gap-1.5 font-pv">
-      <div className="flex justify-between gap-3">
-        <span className="text-base">{label}</span>
-        <span className={cx('font-pv-mono text-[15px] font-medium', due ? 'text-pv-danger' : 'text-pv-ink')}>
-          {value}
-        </span>
-      </div>
-      <div className="h-1.5 rounded-[3px] bg-pv-bg" role="meter" aria-label={`${label}: ${value}`}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
-        <div className={cx('h-1.5 rounded-[3px]', due ? 'bg-pv-danger' : 'bg-pv-ink')}
-          style={{width: `${String(Math.max(0, Math.min(100, percent)))}%`}} />
-      </div>
+    <div role="listitem" className="flex gap-3.5 font-pv" data-care={due ? 'due' : 'soon'}>
+      <i aria-hidden="true" className={cx('mt-[7px] block size-2.5 flex-none rounded-full',
+        due ? 'bg-pv-danger' : 'bg-pv-warning')} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[17px] leading-6 font-bold">{title}</span>
+        <span className="text-[15px] leading-5 text-pv-ink-3">{when}</span>
+      </span>
     </div>
   );
 }
 
-/** One event (A-Robot »Seneste hændelser«): when in mono, what in bold, the detail quiet, and an action beside. */
-export function EventRow({time, title, detail, action}: {time: string; title: string; detail?: string;
+/** One event: when in mono (none in a list whose detail says when: the robot's trips), what in bold, the detail quiet,
+ *  and an action beside. The last row of a list has no line under it. */
+export function EventRow({time, title, detail, action}: {time?: string; title: string; detail?: string;
   action?: ReactNode}) {
   return (
-    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv">
+    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv" data-event-row="">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span>
+        {time ? <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span> : null}
         <span className="text-[17px] font-bold">{title}</span>
         {detail ? <span className="text-[15px] text-pv-ink-3">{detail}</span> : null}
       </div>
@@ -611,7 +607,8 @@ export function useEventPages(step = EVENT_PAGE): [number, () => void] {
 
 export interface EventItem {
   key: string;
-  time: string;
+  /** None when the detail says when. */
+  time?: string;
   title: string;
   detail?: string;
   action?: ReactNode;
@@ -627,11 +624,12 @@ export function EventList({rows, more, onMore, loading = false}: {
 }) {
   return (
     <>
-      <div className="flex flex-col gap-3.5" data-event-list="">
+      <div className="flex flex-col gap-3.5 [&>:last-child_[data-event-row]]:border-0 [&>:last-child_[data-event-row]]:pb-0"
+        data-event-list="">
         <MotionList>
           {rows.map(row => (
             <MotionRow key={row.key}>
-              <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
+              <EventRow {...(row.time ? {time: row.time} : {})} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
                 {...(row.action ? {action: row.action} : {})} />
             </MotionRow>
           ))}

@@ -105,7 +105,9 @@ async def test_jumping_plays_the_one_named_song(room):
     assert service == "music_queue_play" and data["option_id"] == "00000002" + "0" * 16
     assert lifted == ["kitchen"]
     assert (await ask(op="play", item="blur"))["error_kind"] == "ambiguous"
-    assert (await ask(op="play", item="Vågn op"))["error_kind"] == "unknown_song"
+    missed = await ask(op="play", item="Vågn op")
+    assert (missed["error_kind"], missed["retry_allowed"]) == ("unknown_song", True)
+    assert len(missed["next"]) == 3
     assert [name for name, _ in calls].count("music_queue_play") == 1
 
 

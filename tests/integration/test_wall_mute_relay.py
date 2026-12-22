@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -22,22 +23,23 @@ from gatekeeper import thin
 from gatekeeper.hub import StatusHub
 from gatekeeper.web import create_app
 
-PAUSE, WINDOW = 1.5, 0.3  # A minute and the follow-up window, shortened for real sockets.
+# Which of the engine's two ends closed the talk decides these tests, never how long it took.
+PAUSED, UNMUTED = "wall_talk_pause_ended", "wall_talk_idle"
 
 
 @pytest.fixture
-async def home(wall, browser, monkeypatch):
+async def home(wall, browser, monkeypatch, caplog):
     """The wall signed in to a Home Assistant whose relay reaches a real add-on server."""
-    monkeypatch.setattr(thin, "WALL_TALK_PAUSE_S", PAUSE)
-    sessions = []
+    caplog.set_level(logging.INFO, logger="podvoice.thin")
+    monkeypatch.setattr(thin, "WALL_TALK_PAUSE_S", 0.3)  # The minute, shortened for real sockets.
+    home = SimpleNamespace(browser=browser, sessions=[], answer_delay=0.0, log=caplog)
 
     def make_talk(send_json, send_bytes, model=None, voice=None, room=None):
         wire = SimpleNamespace(send_json=send_json, send_bytes=send_bytes, sdk=browser.sdk)
         session, link = _wall_talk(wire, attention=FakeAttention())
-        session.voice_window_knobs = replace(
-            session.voice_window_knobs, followup_window_s=WINDOW, question_window_s=WINDOW
-        )
-        sessions.append(session)
+        # The provider's own limit in production; the shared fixture's 0.2 s is for in-memory wires.
+        session.live_brain.timeout_s = 15
+        home.sessions.append(session)
         return session, link
 
     addon = TestServer(create_app(StatusHub(), {"kokken": object()}, make_talk=make_talk))
@@ -48,7 +50,8 @@ async def home(wall, browser, monkeypatch):
     relay.router.add_get("/talk", wall.module.WallTalkView().get)
     async with aiohttp.ClientSession() as http, TestClient(TestServer(relay)) as panel:
         monkeypatch.setattr(wall.module, "async_get_clientsession", lambda _hass: http)
-        yield SimpleNamespace(panel=panel, sessions=sessions, browser=browser)
+        home.panel = panel
+        yield home
     await addon.close()
 
 
@@ -70,7 +73,10 @@ async def talk(home, *first):
 
     async def listen():
         async for message in socket:
-            await wire.send_json(json.loads(message.data))
+            data = json.loads(message.data)
+            if data["type"] == "live_answer":
+                await asyncio.sleep(home.answer_delay)
+            await wire.send_json(data)
 
     listening = asyncio.create_task(listen())
     try:
@@ -84,37 +90,51 @@ async def talk(home, *first):
         await asyncio.gather(listening, *answers, return_exceptions=True)
 
 
-async def lasts(session):
-    """How long the talk stays open with nobody speaking."""
-    loop = asyncio.get_running_loop()
-    began = loop.time()
+async def ended_by(home, session):
+    """Why the engine closed a talk nobody spoke in."""
     await until(lambda: not session._active)
-    return loop.time() - began
+    said = [end for end in (PAUSED, UNMUTED) if end in home.log.text]
+    home.log.clear()
+    return said
+
+
+def short_window(session):
+    session.voice_window_knobs = replace(
+        session.voice_window_knobs, followup_window_s=0.3, question_window_s=0.3
+    )
 
 
 def mute(muted=True):
     return {"type": "mic_muted", "muted": muted}
 
 
-async def test_mute_during_the_talk_holds_it_and_unmute_lets_it_end_as_usual(home):
+async def test_mute_during_the_talk_is_a_pause(home):
     async with talk(home) as (socket, session):
         await socket.send_json(mute())
-        await asyncio.sleep(PAUSE * 0.7)
-        assert session._active, "the pause did not reach the engine"
+        assert await ended_by(home, session) == [PAUSED]
+
+
+async def test_unmute_lets_the_talk_end_as_usual(home, monkeypatch):
+    monkeypatch.setattr(thin, "WALL_TALK_PAUSE_S", 60)
+    async with talk(home, mute()) as (socket, session):
+        short_window(session)
         await socket.send_json(mute(False))
-        assert await lasts(session) < PAUSE
+        assert await ended_by(home, session) == [UNMUTED]
 
 
-async def test_mute_pressed_before_the_talk_is_ready_is_a_pause_too(home):
+@pytest.mark.parametrize("answer_delay", [0.0, 0.5])
+async def test_mute_pressed_before_the_talk_is_ready_is_a_pause_too(home, answer_delay):
+    """Also on a slow wall: an early mute never makes the engine refuse the talk."""
+    home.answer_delay = answer_delay
     async with talk(home, mute()) as (_, session):
-        assert PAUSE - 0.3 <= await lasts(session) <= PAUSE + 1
+        assert await ended_by(home, session) == [PAUSED]
 
 
 async def test_a_new_socket_starts_unmuted_unless_the_wall_says_otherwise(home):
     async with talk(home, mute()) as (_, session):
-        await asyncio.sleep(WINDOW * 2)
-        assert session._active
+        assert await ended_by(home, session) == [PAUSED]
     async with talk(home) as (_, session):  # The connection was lost: a fresh talk, microphone on.
-        assert await lasts(session) < PAUSE - 0.3
+        short_window(session)
+        assert await ended_by(home, session) == [UNMUTED]
     async with talk(home, mute()) as (_, session):  # Reconnected while still muted: said again.
-        assert PAUSE - 0.3 <= await lasts(session) <= PAUSE + 1
+        assert await ended_by(home, session) == [PAUSED]

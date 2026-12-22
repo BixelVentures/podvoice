@@ -6,6 +6,7 @@
 // never a weaker colour). Without any weather the temperature is »—«, the art steps back to 20 % and the hours to
 // 30 %; Home Assistant away is a compact notice in the advice's slot (the hybrid rule). React keys keep each hour and
 // day the same element across updates (no rebuild, no blink).
+import {OFFLINE_TEXT} from '../../lib/ha/outcome';
 import {weatherGlyph} from '../../ui';
 import {ColumnFade, WeatherDays, WeatherHero} from '../../ui/Weather';
 import type {WeatherAdvice, WeatherDayRow, WeatherHourCell} from '../../ui/Weather';
@@ -21,7 +22,7 @@ const rangeDash = (text: string) => text.replace(RANGE, '$1–$2');
 // »7 °C« reads »7°« on the hero and in the hours, as on the canvas.
 const degrees = (value: string) => value.replace(/\s*°[CF]$/, '°');
 
-export const HA_AWAY = 'Home Assistant svarer ikke lige nu';
+export const HA_AWAY = OFFLINE_TEXT;
 
 function hourCell(hour: WeatherHour): WeatherHourCell {
   const direction = windFrom(hour.windBearing);
