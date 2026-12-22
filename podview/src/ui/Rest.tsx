@@ -11,6 +11,7 @@ import {flushSync} from 'react-dom';
 import {SPRING, TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {pageStep} from './rest-gesture';
+import {GlideGroup, GlideText} from './GlideText';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
 import {cx} from './tv';
@@ -780,13 +781,18 @@ export interface GlassCardProps {
   opens?: string;
   /** Music and radio only: the round key (pause/play or stop/play); the rest keep the arrow. */
   control?: {icon: FilledName; label: string; onPress: () => void; busy?: boolean; disabled?: boolean} | null;
+  /** The music card: words that do not fit glide (GlideText); `resting` while it is paused. */
+  glide?: 'playing' | 'resting';
   className?: string;
   [data: `data-${string}`]: string | undefined;
 }
 
+const CARD_PRIM = 'text-[20px] leading-[26px] font-extrabold tabular-nums';
+const CARD_CTX = 'text-[15px] leading-5 text-pv-ink-2';
+
 /** A glass card (340×80, radius 24): the chip, two lines, then the key or the arrow. Its backdrop blur is off while
  * an ancestor `group/rest` is `data-moving` (Ro dissolving). */
-export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, className, ...data}: GlassCardProps) {
+export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, glide, className, ...data}: GlassCardProps) {
   return (
     <div {...data} className={cx('box-border flex h-20 w-[340px] items-center gap-3 rounded-pv-widget',
       'bg-pv-surface/88 pr-4 pl-5 text-pv-ink shadow-pv-overlay backdrop-blur-[18px]',
@@ -810,8 +816,17 @@ export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, class
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[20px] leading-[26px] font-extrabold tabular-nums">{prim}</span>
-          <span className="truncate text-[15px] leading-5 text-pv-ink-2">{ctx}</span>
+          {glide ? (
+            <GlideGroup key={prim} resting={glide === 'resting'}>
+              <GlideText className={CARD_PRIM}>{prim}</GlideText>
+              <GlideText className={CARD_CTX}>{ctx}</GlideText>
+            </GlideGroup>
+          ) : (
+            <>
+              <span className={cx('truncate', CARD_PRIM)}>{prim}</span>
+              <span className={cx('truncate', CARD_CTX)}>{ctx}</span>
+            </>
+          )}
         </span>
       </TapButton>
       {control ? (
