@@ -150,11 +150,24 @@ class _WallRoomAttention:
 
 
 _ROOM_NAMES: dict[str, str] = {}  # PodConnect room id -> friendly speaker name
+ROOM_NAMES_RETRY_S = 5  # until Speakers has named the rooms (it may start after PodVoice)
 
 
 def _room_speaker_name(room_id: str) -> str:
-    """The friendly speaker name for a PodConnect room (filled once at boot)."""
+    """The friendly speaker name for a PodConnect room (kept fresh by the health probe)."""
     return _ROOM_NAMES.get(room_id, "")
+
+
+async def _refresh_room_names(attention: Any) -> None:
+    """Take Speakers' current room names. No answer keeps the names already known."""
+    names = {}
+    for r in await attention.rooms():
+        if rid := str(r.get("id") or r.get("room") or ""):
+            names[rid] = str(r.get("name") or rid)
+    if names and names != _ROOM_NAMES:
+        _ROOM_NAMES.clear()
+        _ROOM_NAMES.update(names)
+        _LOG.info("podconnect rooms: %s", _ROOM_NAMES)
 
 
 def _room_context(room_id: str) -> str:
@@ -262,8 +275,9 @@ def _build_session(
     declarations = tools.declarations() if tools is not None else []
     # WHERE this puck stands, in the model's own words. Without it, every media
     # command hits HA's "multiple targets" error because the model has no default
-    # speaker to name (field log 14:36: HassMediaSearchAndPlay FAILED).
-    brain = _make_live_brain(cfg, declarations, room_context=_room_context(room.room))
+    # speaker to name (field log 14:36: HassMediaSearchAndPlay FAILED). Looked up per
+    # conversation: Speakers may start after this session is built.
+    brain = _make_live_brain(cfg, declarations, room_context=lambda: _room_context(room.room))
     voicepe = VoicePELink(room.voicepe_host, psk, room=room.room)
     voicepe.mic_channel = cfg.mic_channel
     voicepe.mic_gain = cfg.mic_gain
@@ -466,6 +480,8 @@ async def _health_probe(cfg: Config, hub: StatusHub, attention: AttentionClient)
             _LOG.debug("podconnect health probe failed: %s", e)
             state = None
         if state is not None:
+            with contextlib.suppress(Exception):
+                await _refresh_room_names(attention)
             hub.set_service(
                 "podconnect", "up", reason="Attention API svarede", source="aktiv probe"
             )
@@ -494,7 +510,7 @@ async def _health_probe(cfg: Config, hub: StatusHub, attention: AttentionClient)
                 reason="API-nøgle fundet; afventer rigtig GPT-Live-forbindelse",
                 source="konfiguration",
             )
-        await asyncio.sleep(30)
+        await asyncio.sleep(30 if _ROOM_NAMES else ROOM_NAMES_RETRY_S)
 
 
 async def _restart_addon(token: str) -> bool:
@@ -673,12 +689,11 @@ async def run(cfg: Config) -> None:
     if attention is not None:
         # Room names power the model's default speaker (see _build_session): without
         # them every media call fails with HA's "multiple targets".
+        # The health probe keeps asking when Speakers is not up yet.
         with contextlib.suppress(Exception):
-            for r in await attention.rooms():
-                rid = str(r.get("id") or r.get("room") or "")
-                if rid:
-                    _ROOM_NAMES[rid] = str(r.get("name") or rid)
-            _LOG.info("podconnect rooms: %s", _ROOM_NAMES or "none")
+            await _refresh_room_names(attention)
+        if not _ROOM_NAMES:
+            _LOG.info("podconnect rooms: none yet")
     await tools.start()  # fetch the MCP tool list BEFORE sessions copy declarations
     artifact_kind, artifact_sha = runtime_artifact_identity()
     discovery = tools.discovery_status()

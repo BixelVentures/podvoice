@@ -7095,7 +7095,9 @@ def _manager_custody_handler_bytes():
 
 
 @pytest.mark.parametrize("surface", ["voicepe", "talk"])
-async def test_actual_manager_custody_receipt_settles_in_background_of_next_wake(monkeypatch, surface):
+async def test_actual_manager_custody_receipt_settles_in_background_of_next_wake(
+    monkeypatch, surface
+):
     import hashlib
 
     import httpx

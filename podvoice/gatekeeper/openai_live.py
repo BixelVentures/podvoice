@@ -338,7 +338,7 @@ class OpenAILiveSession:
         instructions: str = "",
         backend_instructions: str = "",
         confirmation_enabled: bool = False,
-        room_context: str = "",
+        room_context: str | Callable[[], str] = "",
         input_rate: int = 16000,
         voice: str = "marin",
         backend_model: str = "gpt-6-sol",
@@ -383,7 +383,7 @@ class OpenAILiveSession:
         self.backend_instructions = backend_instructions
         # Thin enables this only after its complete capture/rotation capability check.
         self.confirmation_enabled = confirmation_enabled
-        self.room_context = room_context
+        self._room_context = room_context
         self._next_confirmation: PendingAction | None = None
         self._next_confirmation_text: tuple[tuple[str, str], ...] = ()
         self.input_rate = input_rate
@@ -438,6 +438,11 @@ class OpenAILiveSession:
         self._usage_session_id: str | None = None
         self._usage_voice_seconds: float | None = None
         self._usage_backend: dict[str, dict | None] = {}
+
+    @property
+    def room_context(self) -> str:
+        """Where this conversation stands, as it is known now."""
+        return self._room_context() if callable(self._room_context) else self._room_context
 
     @property
     def webrtc_offer(self) -> str | None:
