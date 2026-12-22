@@ -111,6 +111,19 @@ describe('GlideText', () => {
     expect(texts()).toEqual([LONG, OTHER, LONG]);
   });
 
+  it('a lower order goes first, wherever it stands, and the rest follow as they are read', () => {
+    const [early, today, late] = ['En lang linje fra om mandagen', 'En lang linje fra i dag torsdag',
+      'En lang linje fra om søndagen'];
+    render(<GlideGroup><GlideText order={1}>{early}</GlideText><GlideText order={0}>{today}</GlideText>
+      <GlideText order={1}>{late}</GlideText></GlideGroup>);
+    after(GLIDE.startMs);
+    after(long(today) + GLIDE.turnMs);
+    after(long(early) + GLIDE.turnMs);
+    expect(texts()).toEqual([today, early, late]);
+    after(long(late) + GLIDE.restMs);
+    expect(texts()).toEqual([today, early, late, today]);
+  });
+
   it('the same song read again does not start over, and a new line under it does not send the title back', () => {
     const {rerender} = render(song(LONG, 'Venter'));
     after(GLIDE.startMs + 1000);
