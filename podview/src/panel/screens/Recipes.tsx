@@ -127,6 +127,7 @@ function Catalogue({recipes, active}: {recipes: Recipe[]; active: Recipe | null}
           <li key={recipeId(recipe)} className="min-w-0" data-recipe={recipeId(recipe)}>
             <RecipeCard title={recipe.title} meta={factsLine(factsOf(recipe))} image={imageOf(recipe)}
               publisher={recipe.publisher} active={current} eager={index < 10} data-opens="recipe"
+              flight={recipeId(recipe)}
               badge={isFresh(fresh, recipe) ? 'Ny' : undefined}
               data-active={current ? 'true' : undefined} onPress={() => {
                 open(recipe);
@@ -606,7 +607,7 @@ export function RecipeScreen() {
           description={recipe.description} facts={compact && cooking ? locked ?? '' : facts}
           compact={compact ? {pane, select, ...progress, done: cooking ? session.steps : NO_STEPS} : null}
           cooking={cooking ? {...progress, done: session.steps} : null}
-          image={imageOf(recipe)} action={action}>
+          image={imageOf(recipe)} flight={id} action={action}>
           {portions && count && !cooking ? (
             <PortionStepper value={count} unit={portions.unit} min={portions.min} max={portions.max}
               step={portions.step} onChange={value => {
@@ -621,7 +622,8 @@ export function RecipeScreen() {
             interactive={interactive} onTouch={touch} />
         </div>
         <div hidden={compact && pane !== 'steps'}>
-          <Steps recipe={recipe} cooking={cooking} compact={compact} interactive={interactive}
+          {/* Another recipe's steps are new rows: they never stretch out of the last recipe's words. */}
+          <Steps key={id} recipe={recipe} cooking={cooking} compact={compact} interactive={interactive}
             onTouch={touch} footer={reset} />
         </div>
       </div>

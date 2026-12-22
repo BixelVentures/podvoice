@@ -143,12 +143,15 @@ export interface RecipeCardProps {
   badge?: string | undefined;
   onPress: () => void;
   eager?: boolean;
+  /** The photo's key: it flies to and from the page it opens (panel/photo-flight.ts). */
+  flight?: string | undefined;
   [data: `data-${string}`]: string | undefined;
 }
 
 /** A-Opskrifter's card: the photo 150 high with the source on it, the title at most two lines (44 always kept), the
  *  facts pinned to the card's foot, so every card in a row stands as high as the row and its facts line up. */
-export function RecipeCard({title, meta, image, publisher, active = false, badge, onPress, eager = false, ...data}:
+export function RecipeCard({title, meta, image, publisher, active = false, badge, onPress, eager = false, flight,
+  ...data}:
   RecipeCardProps) {
   const pill = active ? 'I gang' : badge;
   return (
@@ -156,7 +159,8 @@ export function RecipeCard({title, meta, image, publisher, active = false, badge
       meta, publisher].filter(Boolean).join(', ')}
       className={cx(pressable, 'flex h-full w-full min-w-0 flex-col gap-3 overflow-hidden rounded-pv-widget',
         'bg-pv-surface p-3 text-left font-pv text-pv-ink shadow-pv-edge')}>
-      <span className="relative block h-[150px] shrink-0 overflow-hidden rounded-2xl bg-pv-surface-2">
+      <span className="relative block h-[150px] shrink-0 overflow-hidden rounded-2xl bg-pv-surface-2"
+        data-flight={image ? flight : undefined}>
         <RecipePhoto src={image} eager={eager} className="pointer-events-none absolute inset-0 size-full" />
         {publisher ? (
           <small className="absolute bottom-2 left-2 h-7 max-w-[calc(100%-16px)] truncate rounded-pv-pill
@@ -499,6 +503,8 @@ export interface RecipeHeroProps {
   /** The facts at the top of the right column (»15 stk. · 2–3 t hævning«); only the ones that exist. */
   facts?: string;
   image?: string | undefined;
+  /** The photo's key: it flies to and from the card with the same one (panel/photo-flight.ts). */
+  flight?: string | undefined;
   /** The portions under the facts (the PortionStepper, or the locked count as quiet text). */
   children?: ReactNode;
   /** The column's foot: the one primary action at the column's full width (»Start opskrift«). */
@@ -523,8 +529,8 @@ function StepBar({done, total, step, className, mark}: {done: readonly number[];
 /** A-Opskrift's hero, 221 high on the recipe tint: the photo 160 with its source, the label, the title 40/800 and the
  *  description; at the right one ordered column, 320 wide, standing on the photo's foot: the facts, the portions,
  *  and the primary action at its full width. */
-export function RecipeHero({title, label, publisher, description, facts, image, children, action, id, compact,
-  cooking}: RecipeHeroProps) {
+export function RecipeHero({title, label, publisher, description, facts, image, flight, children, action, id,
+  compact, cooking}: RecipeHeroProps) {
   if (compact) {
     const {pane, select, done, total, step} = compact;
     return (
@@ -569,7 +575,7 @@ export function RecipeHero({title, label, publisher, description, facts, image, 
     <section id={id} aria-labelledby={id ? `${id}-title` : undefined}
       className="grid h-[221px] shrink-0 grid-cols-[160px_minmax(0,1fr)_320px] items-center gap-[22px] rounded-pv-widget
         bg-pv-recipe p-6 font-pv text-pv-ink shadow-pv-edge">
-      <span className="relative block size-40 overflow-hidden rounded-2xl">
+      <span className="relative block size-40 overflow-hidden rounded-2xl" data-flight={image ? flight : undefined}>
         <RecipePhoto src={image} eager className="absolute inset-0 size-full rounded-2xl" />
         {publisher ? (
           <small className="absolute bottom-2 left-2 h-7 max-w-[calc(100%-16px)] truncate rounded-pv-pill
