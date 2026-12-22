@@ -3,8 +3,8 @@
 ``podvoice/radio_subscribe`` (any signed-in HA user, also non-admin) replaces the page's 5 s
 ``podvoice.radio_state`` poll, which HA recorded as a service call on the Green's slow eMMC. While at least one
 panel is subscribed, this module reads Speakers' radio API (music_bridge.Radio, the same read as radio_state) every
-5 s, at once after a radio command (``poke``) and when a PodConnect speaker starts or stops playing, and pushes the
-state only when it changed. The read is a plain HTTP read from HA Core to Speakers: nothing goes to HA's state
+5 s while radio plays or is on its way and every 30 s while it is quiet, at once when a panel opens, after a radio
+command (``poke``) and when a PodConnect speaker starts or stops playing, and pushes the state only when it changed. The read is a plain HTTP read from HA Core to Speakers: nothing goes to HA's state
 machine, the event bus or the recorder.
 """
 
@@ -28,6 +28,14 @@ if TYPE_CHECKING:
 _KEY = "podvoice_radio_live"
 _REGISTERED_KEY = "podvoice_radio_live_registered"
 INTERVAL_S = 5.0
+QUIET_INTERVAL_S = 30.0
+
+
+def quiet(state: dict) -> bool:
+    """Nothing is about to happen by itself: the radio is off, or this home has none."""
+    if state.get("available"):
+        return state.get("state") in ("idle", "stopped") or state.get("source_kind") == "spotify"
+    return state.get("reason") in ("not_configured", "not_installed", "no_supervisor", "no_token")
 
 
 class RadioWatch:
@@ -46,6 +54,7 @@ class RadioWatch:
         self.listeners.append(listener)
         if self.last is not None:
             listener(self.last)
+            self._wake.set()  # The last read may be half a minute old.
         if self._task is None:
             self._unlisten = self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._speaker_changed)
             self._task = self.hass.async_create_background_task(self._run(), "podvoice radio live")
@@ -96,8 +105,9 @@ class RadioWatch:
                 self.last = state
                 for listener in list(self.listeners):
                     listener(state)
+            wait = QUIET_INTERVAL_S if quiet(state) else INTERVAL_S
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=INTERVAL_S)
+                await asyncio.wait_for(self._wake.wait(), timeout=wait)
 
 
 def watch(hass: HomeAssistant) -> RadioWatch:

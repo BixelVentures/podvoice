@@ -662,6 +662,8 @@ class Radio:
         self.hass = hass
         self.endpoint = endpoint
         self.session = session
+        # Asked of the Supervisor once and kept until a request with it fails.
+        self._known: tuple[str, str] | None = None
 
     def _session(self):
         if self.session is None:
@@ -673,13 +675,16 @@ class Radio:
     async def _json(
         self, method: str, path: str, *, body: dict | None = None, budget: int = _READ_BUDGET
     ):
-        base, token = await self.endpoint(self.hass)
+        known, self._known = self._known, None
+        base, token = endpoint = known or await self.endpoint(self.hass)
         headers = {"X-PodConnect-Token": token, "Accept": "application/json"}
         try:
             async with asyncio.timeout(budget):
                 async with self._session().request(
                     method, base + path, json=body, headers=headers, allow_redirects=False
                 ) as response:
+                    if response.status == 401 and known and method == "GET":
+                        return await self._json(method, path, budget=budget)  # A new token.
                     if response.status == 401:
                         raise RadioUnavailable("unauthorized")
                     if response.status not in (200, 409, 503):
@@ -689,6 +694,7 @@ class Radio:
             raise
         except Exception as err:  # Timeouts, refused connections and aiohttp's ClientError family.
             raise RadioUnavailable("unreachable") from err
+        self._known = endpoint
         if len(raw) > _MAX_RADIO_BYTES:
             raise RadioUnavailable("unreadable")
         try:
