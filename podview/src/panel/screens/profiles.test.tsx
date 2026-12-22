@@ -10,7 +10,7 @@ import type {FakeProfile} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers} from '../../lib/ha/media';
-import {resetSpeakers} from '../../lib/ha/podconnect';
+import {resetSpeakers, startMusic} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
@@ -156,6 +156,21 @@ describe('choosing', () => {
     expect(sheet.getByText('Nora er stadig valgt. Prøv igen om lidt.')).toBeTruthy();
     expect(sheet.getByRole('button', {name: 'Nora · Valgt'})).toBeTruthy();
     expect(called('music_choose_profile')).toHaveLength(1);
+    // Another wall chooses the household: the line says what is true now.
+    act(() => { fakeProfiles.put(fake, {chosen: 'p-home'}); });
+    expect(sheet.getByText('Huset er stadig valgt. Prøv igen om lidt.')).toBeTruthy();
+  });
+
+  it('says it in Find musik when the sheet was closed before it failed, also after another screen', async () => {
+    mount(with_({chosen: 'p-nora'}));
+    const sheet = await openSheet(openFind());
+    Object.assign(fakeProfiles, {refuse: 'timeout', delayMs: 2500});
+    await userEvent.click(sheet.getByRole('button', {name: /^Emil/}));
+    await userEvent.click(sheet.getByRole('button', {name: 'Luk'}));
+    act(() => { useNav.getState().home(); });
+    await act(() => new Promise(resolve => setTimeout(resolve, 6000)));
+    const find = openFind();
+    expect(await find.findByText('Kunne ikke skifte til Emil')).toBeTruthy();
   });
 
   it('lets the newest press win and says nothing about the one it replaced', async () => {
@@ -173,10 +188,72 @@ describe('choosing', () => {
     mount(with_({profiles: people('ready', 'needs_phone', 'needs_login')}));
     const sheet = await openSheet(openFind());
     await userEvent.click(sheet.getByRole('button', {name: /^Nora/}));
-    expect(await sheet.findByText('Åbn Spotify på Noras telefon, og vælg højttaleren der én gang.')).toBeTruthy();
+    expect(await sheet.findByText('Vælg højttaleren i Spotify på Noras telefon én gang.')).toBeTruthy();
     await userEvent.click(sheet.getByRole('button', {name: /^Emil/}));
     expect(await sheet.findByText('Emil skal kobles til igen')).toBeTruthy();
     expect(called('music_choose_profile')).toEqual([]);
+  });
+});
+
+describe('a start on another profile', () => {
+  const CHOICE = {title: 'Noras valg', artist: 'Agnes Obel', artwork: null};
+  it.each([['song', 'music', FAKE_TRACKS[2]?.uri], ['playlist', 'playlist', `spotify:playlist:${'B'.repeat(22)}`]] as
+    const)('stays on its way while the speaker changes login (%s)', async (_what, kind, uri) => {
+    let release = () => { /* set below */ };
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => new Promise(resolve => { release = () => { resolve({}); }; }));
+    });
+    openFind();
+    act(() => { startMusic(KITCHEN, {uri: uri ?? '', kind, ...CHOICE}, 'find'); });
+    await waitFor(() => { expect(player()).toContain('Agnes Obel · Noras Spotify'); });
+    act(() => {
+      fakeProfiles.put(fake, {chosen: 'p-nora', playing: 'p-nora'});
+      fake.patch(KITCHEN, 'playing', {podconnect_account: 'other'});
+    });
+    expect(player()).toContain('Noras valg');
+    act(() => {
+      fake.patch(KITCHEN, 'idle', {podconnect_account: 'unknown', podconnect_source: null, media_title: undefined,
+        media_artist: undefined, media_content_id: undefined});
+    });
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(player()).toContain('Noras valg');
+    release();
+    act(() => {
+      fake.patch(KITCHEN, 'playing', {podconnect_account: 'own', podconnect_source: 'spotify', media_title: 'Noras valg',
+        media_artist: 'Agnes Obel', media_content_id: kind === 'music' ? uri : FAKE_TRACKS[3]?.uri});
+    });
+    await waitFor(() => { expect(commands.store.getState().wishes).toEqual({}); });
+    expect(player()).toContain('Agnes Obel · Noras Spotify');
+  });
+
+  it('says that Nora hears music elsewhere when the start is refused, and lets the old song go on', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => {
+        throw Object.assign(new Error('refused'), {code: 'home_assistant_error', translation_domain: 'podconnect',
+          translation_key: 'profile_plays_elsewhere', translation_placeholders: {name: 'Nora'}});
+      });
+    });
+    openFind();
+    act(() => { startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', ...CHOICE}, 'find'); });
+    await waitFor(() => { expect(document.body.textContent).toContain('Nora hører musik et andet sted'); });
+    expect(player()).toContain('Holocene');
+  });
+
+  it('names the one who plays, not the chosen one, for a row in the queue that is there', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own'});
+      fakeProfiles.install(own, {chosen: 'p-nora', playing: 'p-home', phase: 'next_start'});
+    });
+    openFind();
+    act(() => {
+      startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', ...CHOICE}, 'queue');
+    });
+    await waitFor(() => { expect(player()).toContain('Agnes Obel'); });
+    expect(player()).not.toContain('Noras Spotify');
   });
 });
 

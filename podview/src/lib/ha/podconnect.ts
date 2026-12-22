@@ -19,6 +19,7 @@ import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
 import {itemSchema} from './find-music';
 import {enginePlaying, revisionOf} from './media';
+import {profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
 
@@ -221,7 +222,9 @@ export function startedSince(entity: HassEntityState | null, before: unknown, at
 
 // A room may go idle between songs or finish the previous tap before it starts this one. Neither
 // settles the new selection. An unrelated song, pause, account or source still takes over immediately.
-function trackChange(before: HassEntityState | null, previous: string | null) {
+// `login`: the profile this start changes the speaker's login to. The old song's last row then belongs to a login that
+// has ended, and that is the start's own work, not somebody taking over.
+function trackChange(before: HassEntityState | null, previous: string | null, login: string | null) {
   const revision = revisionOf(before);
   // Only the pending starts can explain these transitions. A later Control command wins, even a stop.
   const lastStart = revision === null ? null : revision + (previous ? 2 : 1);
@@ -232,7 +235,8 @@ function trackChange(before: HassEntityState | null, previous: string | null) {
       return current !== null && lastStart !== null && current > lastStart;
     }
     return entity.state !== before?.state || contentOf(entity) !== contentOf(before) ||
-      sourceOf(entity) !== sourceOf(before) || accountOf(entity) !== accountOf(before) ||
+      sourceOf(entity) !== sourceOf(before) ||
+      (accountOf(entity) !== accountOf(before) && (!login || profilesOf(entity)?.playing?.id !== login)) ||
       entity.attributes.media_title !== before.attributes.media_title;
   };
 }
@@ -309,6 +313,9 @@ export function musicCommands(store: CommandStore = appCommands) {
       const previous = prior?.entityId === entityId && !isNotice(prior.phase) &&
         typeof prior.value === 'string' && prior.value !== uri ? prior.value : null;
       const at = Date.now();
+      const whose = profilesOf(before);
+      // A song that goes on where it was interrupted stays on the login that plays.
+      const login = !resumeId && whose && whose.chosen.id !== whose.playing?.id ? whose.chosen.id : null;
       return store.send({
         key: START_KEY,
         entityId,
@@ -317,7 +324,7 @@ export function musicCommands(store: CommandStore = appCommands) {
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: content, media_content_type: kind}}, store.source),
         timeoutMs: START_WAIT_MS,
-        endsOnChange: kind === 'music' ? trackChange(before, previous) : true,
+        endsOnChange: kind === 'music' || login ? trackChange(before, previous, login) : true,
       });
     },
   };

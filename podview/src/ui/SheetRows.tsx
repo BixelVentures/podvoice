@@ -16,7 +16,19 @@ import type {Key} from 'react-aria-components';
 
 /** A sheet's content when it may outgrow the screen: many rooms scroll inside it (a finger here scrolls; the sheet's
  *  own surface still pulls it down). */
-export function SheetBody({children}: {children: ReactNode}) {
+export function SheetBody({children, foot}: {children: ReactNode;
+  /** What stands under the rows and never covers one: the rows give it room and scroll. */
+  foot?: ReactNode}) {
+  if (foot !== undefined) {
+    return (
+      <div className="flex max-h-[min(600px,calc(100vh-200px))] flex-col">
+        <ScrollArea className="-ml-1 flex min-h-0 touch-pan-y flex-col gap-pv-s3 pl-1" data-no-drag="">
+          {children}
+        </ScrollArea>
+        <div className="shrink-0">{foot}</div>
+      </div>
+    );
+  }
   return (
     <ScrollArea className="-ml-1 flex max-h-[min(600px,calc(100vh-200px))] touch-pan-y flex-col gap-pv-s3 pl-1"
       data-no-drag="">

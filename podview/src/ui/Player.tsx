@@ -237,9 +237,9 @@ function Mark({name}: {name: 'play' | 'pause' | 'stop'}) {
 const CONTROL = 'button, a, input, select, textarea, [role="slider"], [role="button"], [role="group"], [role="dialog"]';
 
 export function Player(props: PlayerProps) {
-  const {mode, picker, title = '', artist = '', whose = '', cover, tone, status, progress, playing = false, busy = false,
-    disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline, notice,
-    className, idleRows, seek, pending = false, ...data} = props;
+  const {mode, picker, title = '', artist = '', whose = '', cover, tone, status, progress, playing = false,
+    busy = false, disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline,
+    notice, className, idleRows, seek, pending = false, ...data} = props;
   const shownTone = tone && TONE.test(tone) ? tone : null;
   const mood = shownTone && (mode === 'mine' || (mode === 'radio' && radio?.live !== 'stoppet'));
   // The room key is always active when it has a press (G7 ruling: also while another account plays).

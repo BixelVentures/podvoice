@@ -136,7 +136,7 @@ export function chooseProfile(id: string, entityId: string, store: CommandStore 
     const reason = result.value.reason ?? 'failed';
     return {ok: false, outcome: reason === 'unknown' ? 'unknown' : 'rejected', reason};
   };
-  const seq = store.send({
+  return store.send({
     key: PROFILE_KEY,
     entityId,
     value: id,
@@ -146,8 +146,9 @@ export function chooseProfile(id: string, entityId: string, store: CommandStore 
     },
     call,
     timeoutMs: PROFILE_WAIT_MS,
+    // Nobody waits half a minute for a login: a failure is told when somebody is at Find musik again.
+    stands: true,
   });
-  return seq;
 }
 
 export interface ProfileView extends Profiles {
@@ -181,10 +182,12 @@ export function useSoundProfile(entity: HassEntityState | null): Profile | null 
   return UNAVAILABLE.has(entity.state) ? null : now.playing;
 }
 
-/** Whose Spotify a start on its way goes to: the chosen one, when it is borrowed. */
-export function useStartProfile(): Profile | null {
+/** The chosen profile when it is borrowed: whose lists they are, and whose Spotify a start goes to. What goes on with
+ * the music that is there (a queue row, an interrupted song) stays with the one who plays it. */
+export function useStartProfile(start?: {source: string; resumeId?: string} | null): Profile | null {
   const now = useProfile();
-  return now && !now.chosen.home ? now.chosen : null;
+  const whose = start && (start.resumeId || start.source === 'queue') ? now?.playing : now?.chosen;
+  return whose && !whose.home ? whose : null;
 }
 
 export const spotifyOf = (profile: Profile | null) => profile ? `${genitive(profile.name)} Spotify` : '';

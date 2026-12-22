@@ -9,11 +9,12 @@ import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying} from '../../lib/ha/media';
 import type {Profile, ProfileView} from '../../lib/ha/profile';
 import {chooseProfile, genitive, PROFILE_KEY, useProfile} from '../../lib/ha/profile';
-import {useCatalog, useEntities} from '../../lib/ha/transport';
+import {useCatalog, useEntities, useLink} from '../../lib/ha/transport';
 import {NoticeSlot, ProfileMark, Sheet, SheetBody, SheetRow, TapButton} from '../../ui';
 import type {ShownNotice} from '../../ui';
 
-const useSheet = create<{open: boolean}>(() => ({open: false}));
+// `told`: the failed press the sheet has already told, so Find musik does not say it again.
+const useSheet = create<{open: boolean; told: number}>(() => ({open: false, told: 0}));
 const close = () => { useSheet.setState({open: false}); };
 // The chosen row says »Valgt« this long before the sheet goes by itself.
 const DONE_MS = 700;
@@ -53,7 +54,7 @@ const MISSING: Partial<Record<Profile['state'], {detail: string; title: (name: s
   text: (name: string) => string}>> = {
   needs_phone: {detail: 'Mangler at blive forbundet',
     title: name => `${name} er ikke forbundet endnu`,
-    text: name => `Åbn Spotify på ${genitive(name)} telefon, og vælg højttaleren der én gang.`},
+    text: name => `Vælg højttaleren i Spotify på ${genitive(name)} telefon én gang.`},
   needs_login: {detail: 'Skal kobles til igen',
     title: name => `${name} skal kobles til igen`, text: () => 'Det gøres i Home Assistant under PodConnect.'},
   needs_update: {detail: 'Højttaleren skal opdateres',
@@ -65,15 +66,18 @@ const missing = ({name, state}: Profile, id: string): ShownNotice | null => {
   return why ? {id, level: 'info', title: why.title(name), text: why.text(name)} : null;
 };
 
-/** What a choice that did not succeed says, or null (a newer choice took its place, or it is not a failure). */
-function failure(wish: Wish, now: ProfileView): ShownNotice | null {
+/** What a choice that did not succeed says, as things stand now, or null: a newer choice took its place, it happened
+ * after all, or it is not a failure. */
+function failure(wish: Wish, now: ProfileView, connected: boolean): ShownNotice | null {
   if (!failed(wish) || wish.reason === 'superseded') return null;
   const asked = now.profiles.find(row => row.id === wish.value);
-  if (!asked) return null;
+  if (!asked || (now.chosen.id === asked.id && now.phase !== 'switching')) return null;
   const id = `profile-${String(wish.seq)}`;
-  if (wish.phase === 'unknown') return {id, level: 'info', title: 'Vi kan ikke se det lige nu',
+  // PodConnect says who is chosen, so it is only unknown while PodConnect cannot be heard or is still at it.
+  if (wish.phase === 'unknown' && (!connected || now.phase === 'switching')) return {id, level: 'info', title: 'Vi kan ikke se det lige nu',
     text: 'Se her igen om lidt, før I prøver igen.'};
-  const why = Object.hasOwn(MISSING, wish.reason) ? missing({...asked, state: wish.reason as Profile['state']}, id) : null;
+  const why = Object.hasOwn(MISSING, wish.reason) ? missing({...asked, state: wish.reason as Profile['state']}, id)
+    : null;
   if (why) return why;
   const still = now.chosen.id === asked.id ? '' : `${now.chosen.name} er stadig valgt. `;
   return {id, level: 'fejl', title: `Kunne ikke skifte til ${asked.name}`,
@@ -85,12 +89,14 @@ function ProfileRows({now}: {now: ProfileView}) {
   const outcome = useStore(commands.store, state => state.outcomes[PROFILE_KEY]);
   // The press made in this sheet, and what it came to say. It stands until the next press, or the sheet is closed.
   const [pressed, setPressed] = useState(0);
-  const [told, setTold] = useState<ShownNotice | null>(null);
+  const [told, setTold] = useState<{wish: Wish} | {missing: Profile} | null>(null);
+  const {connected} = useLink();
   const {wish, switching, chosen, playing} = now;
-  if (wish?.seq === pressed) {
-    const said = failure(wish, now);
-    if (said && said.id !== told?.id) setTold(said);
-  }
+  if (failed(wish) && wish.seq === pressed && !told) setTold({wish});
+  const notice = !told ? null : 'wish' in told ? failure(told.wish, now, connected)
+    : missing(told.missing, `missing-${told.missing.id}`);
+  const toldSeq = told && 'wish' in told ? told.wish.seq : 0;
+  useEffect(() => { if (toldSeq) useSheet.setState({told: toldSeq}); }, [toldSeq]);
   const done = pressed > 0 && outcome?.seq === pressed && outcome.as === 'confirmed';
   useEffect(() => {
     if (!done) return;
@@ -99,14 +105,13 @@ function ProfileRows({now}: {now: ProfileView}) {
   }, [done]);
   const press = (row: Profile) => {
     setTold(null);
-    const why = missing(row, `missing-${row.id}`);
-    if (why) setTold(why);
+    if (MISSING[row.state]) setTold({missing: row});
     else if (row.id === chosen.id) {
       if (!switching) close();
     } else setPressed(chooseProfile(row.id, now.entityId));
   };
   return (
-    <SheetBody>
+    <SheetBody foot={<NoticeSlot notice={notice} className="mt-pv-s2" />}>
       <div className="grid gap-pv-s2" role="group" aria-label="Spotify-profiler">
         {now.profiles.map(row => {
           const mine = row.id === chosen.id;
@@ -114,22 +119,23 @@ function ProfileRows({now}: {now: ProfileView}) {
           const detail = MISSING[row.state]?.detail ?? (playing?.id === row.id && place ? place
             : row.home ? 'Husets egen profil' : '');
           return (
-            <SheetRow key={row.id} data-profile-row={row.id} name={row.name} detail={detail} chosen={mine} pending={busy}
+            <SheetRow key={row.id} data-profile-row={row.id} name={row.name} detail={detail} chosen={mine}
+              pending={busy}
               mark={<ProfileMark name={row.name} home={row.home} picture={row.picture} order={row.order} size={48} />}
               {...(busy ? {status: 'Skifter…'} : mine ? {status: 'Valgt'} : {})}
               onPress={() => { press(row); }} />
           );
         })}
       </div>
-      {/* Always in view, also when the family is longer than the sheet. */}
-      <div className="sticky bottom-0"><NoticeSlot notice={told} /></div>
     </SheetBody>
   );
 }
 
-/** A choice that failed after its sheet was closed: said once in Find musik, as long as any failed press. */
+/** A choice that failed after its sheet was closed: said once in Find musik, until somebody has been there. */
 export function ProfileNotice() {
   const now = useProfile();
-  const open = useSheet(state => state.open);
-  return <NoticeSlot compact notice={now?.wish && !open ? failure(now.wish, now) : null} />;
+  const {open, told} = useSheet();
+  const {connected} = useLink();
+  const wish = open ? undefined : now?.wish;
+  return <NoticeSlot compact notice={now && wish && wish.seq !== told ? failure(wish, now, connected) : null} />;
 }
