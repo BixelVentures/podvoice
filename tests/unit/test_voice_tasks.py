@@ -1,5 +1,6 @@
 """Chad reads, ticks off and adds chores on Pligter's own contract, and never writes twice."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -137,6 +138,31 @@ async def test_a_chore_said_in_other_words_can_be_chosen_from_the_days_list():
     assert (await home.ask(op="done", task=found))["ok"] and len(home.changes) == 1
     empty = await home.ask(op="done", task="skraldespanden", day="torsdag")
     assert empty["tasks"] == [] and empty["retry_allowed"] is False
+
+
+async def test_a_long_day_is_offered_whole_and_a_name_may_carry_an_apostrophe():
+    chores = [job(n << 100, f"Pligt {n}", n % 4) for n in range(1, 15)]
+    missed = await Home(chores).ask(op="done", task="skraldespanden")
+    assert len(missed["tasks"]) == 14 and tool_result_size(missed) <= 2048
+    assert (await Home(chores).ask(op="read", person="Bo's"))["data"]["count"] == 4
+
+
+async def test_several_chores_done_in_one_breath_are_each_ticked_off_once(monkeypatch):
+    family = Family(monkeypatch)
+    router = ToolRouter(
+        None, supervisor_token="t", home_event_connect=lambda: RealBoard(family).connect()
+    )
+    router.integration_rules.services = frozenset({"robot_panel_state"})
+
+    async def ask(**args):
+        return await router.dispatch("podview_tasks", args)
+
+    names = ["Skrald", "Opvask", "Støvsug", "Dæk bord", "Red seng"]
+    for name in names:
+        assert (await ask(op="add", what=name, person="Barn 1"))["ok"]
+    done = await asyncio.gather(*(ask(op="done", task=name) for name in names))
+    assert [row["ok"] for row in done] == [True] * 5
+    assert (await ask(op="read"))["data"]["left"] == 0
 
 
 async def test_two_matching_chores_are_asked_about_and_nothing_is_written():

@@ -70,6 +70,8 @@ def guidance(names: list[str]) -> str:
 class VoicePanel:
     def __init__(self, router: Any) -> None:
         self.router = router
+        # Two chores said in one breath, or in two rooms, never fight over the same revision.
+        self._tasks_lock = asyncio.Lock()
 
     @property
     def bridge(self) -> Any:
@@ -102,7 +104,8 @@ class VoicePanel:
     async def dispatch(self, name: str, args: dict, current: Callable[[], bool]) -> dict:
         if name == voice_tasks.NAME:
             tools = self.router
-            return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
+            async with self._tasks_lock:
+                return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
         if name == voice_queue.NAME:
             return await voice_queue.run(self.bridge, args, current)
         if name in (voice_devices.ROBOT, voice_devices.CAR):
