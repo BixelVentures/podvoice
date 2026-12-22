@@ -122,6 +122,9 @@ function Placeholder({glyph}: {glyph: 'disc' | 'offline'}) {
   );
 }
 
+// Percentage points one tap on the volume's rail moves it.
+const VOLUME_TAP_STEP = 5;
+
 function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
   const muted = volume.muted === true;
   const wave = muted ? GLYPH.mute : GLYPH.volumeWave;
@@ -143,8 +146,10 @@ function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
           <path d={wave} />
         </svg>
       </TapButton>
-      {/* A volume follows the finger (iOS, AirPlay, Spotify): it is heard while the drag runs, not only after it. */}
+      {/* A volume follows the finger (iOS, AirPlay, Spotify): it is heard while the drag runs, not only after it. It
+          never jumps to the finger: a stray tap on the rail moves it one small step. */}
       <Slider className={cx('flex-1 transition-opacity duration-200', muted && 'opacity-45')} variant="player" live
+        tapStep={VOLUME_TAP_STEP}
         label="Lydstyrke" value={muted ? 0 : volume.value === null ? null : Math.round(volume.value)}
         isDisabled={volume.disabled} format={value => `${String(value)} %`} onCommit={volume.onCommit} />
     </div>

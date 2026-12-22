@@ -2,6 +2,7 @@
 // Spotify): sent live during a drag at most every LIVE_MS, the newest value only, and exactly once more on release.
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {Player} from './Player';
 import {LIVE_MS, Slider} from './Slider';
 
 // happy-dom has no layout: the track is 100 px wide from x = 0, so a finger at x is level x.
@@ -24,8 +25,9 @@ function thumbOf(input: HTMLElement): HTMLElement {
   return thumb;
 }
 
-function drag(thumb: HTMLElement) {
-  pointer('pointerDown', thumb, 30);
+// `from`: where the finger lands (the thumb, or the rail beside it).
+function drag(target: Element, from = 30) {
+  pointer('pointerDown', target, from);
   return {
     to(x: number) {
       pointer('pointerMove', window, x);
@@ -98,5 +100,63 @@ describe('a live level', () => {
     expect(commit).not.toHaveBeenCalled();
     finger.up(70);
     expect(commit.mock.calls).toEqual([[70]]);
+  });
+});
+
+describe('the volume never jumps to a finger on its rail', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    layout();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The player as it is mounted: the volume at 30 %, and the song's timeline at 30 s of 100.
+  function player() {
+    const volume = vi.fn();
+    const seek = vi.fn();
+    render(<Player mode="mine" picker={{label: 'Køkkenalrum', 'aria-label': 'Vælg højttaler'}} title="Holocene"
+      artist="Bon Iver" playing progress={{position: '0:30', duration: '1:40', fraction: 0.3}}
+      seek={{value: 30, max: 100, disabled: false, onCommit: seek}}
+      volume={{value: 30, disabled: false, onCommit: volume}} />);
+    const knob = (name: string) => screen.getByRole('slider', {name}) as HTMLInputElement;
+    return {volume, seek, knob, rail: (name: string) => {
+      const rail = thumbOf(knob(name)).parentElement?.parentElement;
+      if (!rail) throw Error('no rail');
+      return rail;
+    }};
+  }
+
+  it.each([[95, 35], [2, 25], [33, 33]])('a tap at %i with the volume at 30 sends %i, once', (at, level) => {
+    const {volume, rail} = player();
+    const finger = drag(rail('Lydstyrke'), at);
+    expect(volume).not.toHaveBeenCalled();
+    finger.up(at);
+    expect(volume.mock.calls).toEqual([[level]]);
+  });
+
+  it('a drag taken hold of far from the knob moves the volume from where it stands, at once', () => {
+    const {volume, knob, rail} = player();
+    const finger = drag(rail('Lydstyrke'), 90);
+    finger.to(88);
+    expect(volume.mock.calls).toEqual([[28]]);
+    expect(knob('Lydstyrke').value).toBe('28');
+    finger.to(70);
+    finger.up(70);
+    expect(volume.mock.calls).toEqual([[28], [10]]);
+  });
+
+  it('a level set without a finger (assistive technology) is still exact', () => {
+    const {volume, knob} = player();
+    fireEvent.change(knob('Lydstyrke'), {target: {value: '80'}});
+    expect(volume.mock.calls).toEqual([[80]]);
+  });
+
+  it('a tap on the song’s timeline still goes to the finger', () => {
+    const {seek, rail} = player();
+    const finger = drag(rail('Tidslinje'), 80);
+    finger.up(80);
+    expect(seek.mock.calls).toEqual([[80]]);
   });
 });
