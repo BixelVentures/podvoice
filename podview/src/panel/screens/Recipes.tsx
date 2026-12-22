@@ -450,7 +450,7 @@ function useRecipePane(id: string | null) {
   useEffect(() => { if (!compact) select('steps'); }, [compact, select]);
   const root = useRef<HTMLElement>(null);
   const positions = useRef({id, wide: 0, steps: 0, ingredients: 0});
-  const layout = compact ? pane : 'wide';
+  const layout: 'wide' | 'steps' | 'ingredients' = compact ? pane : 'wide';
   useLayoutEffect(() => {
     const port = root.current?.closest<HTMLElement>('[data-screen="recipe"]');
     if (!port) return;
@@ -460,21 +460,26 @@ function useRecipePane(id: string | null) {
     port.addEventListener('scroll', save, {passive: true});
     return () => { port.removeEventListener('scroll', save); };
   }, [layout, id]);
-  return {root, compact, pane, select};
+  return {root, compact, pane, select, layout};
 }
 
 // The current step stands whole on the page: a recipe in progress opens at it, and a step that comes next scrolls
-// calmly into place, only when it is not already there. Under the sticky line (72 px), or beside Chad under its field.
+// calmly into place, only when it is not already there. A layout shown again (Chad came or went) keeps its own place,
+// unless the recipe has moved on since. Under the sticky line (72 px), or beside Chad under its field.
 const STICKY = 88;
 const FOOT = 32;
-function useCurrentStep(root: RefObject<HTMLElement | null>, id: string | null, current: number, compact: boolean) {
+function useCurrentStep(root: RefObject<HTMLElement | null>, id: string | null, current: number,
+  layout: 'wide' | 'steps' | 'ingredients') {
   const reduced = useReducedMotion() ?? false;
-  const seen = useRef<{id: string | null; current: number} | null>(null);
+  // The step each layout last stood at.
+  const seen = useRef<{id: string | null; layout: string; at: Partial<Record<string, number>>} | null>(null);
   useLayoutEffect(() => {
     const last = seen.current;
-    seen.current = {id, current};
-    const opened = last?.id !== id;
-    if (current < 0 || (!opened && last.current === current)) return;
+    const at = last?.id === id ? last.at : {};
+    const stays = last?.id === id && last.layout === layout;
+    const before = at[layout];
+    seen.current = {id, layout, at: {...at, [layout]: current}};
+    if (current < 0 || before === current) return;
     const port = root.current?.closest<HTMLElement>('[data-screen="recipe"]');
     const step = port?.querySelector('li[data-current]')?.getBoundingClientRect();
     if (!port || !step?.height) return;
@@ -482,10 +487,10 @@ function useCurrentStep(root: RefObject<HTMLElement | null>, id: string | null, 
     // The stage may be drawn scaled: client px to the page's own.
     const k = port.offsetHeight > 0 ? area.height / port.offsetHeight : 1;
     const top = (step.top - area.top) / k, bottom = (step.bottom - area.top) / k;
-    const cover = compact ? (port.querySelector<HTMLElement>('#recipe-hero')?.offsetHeight ?? 0) + 32 : STICKY;
+    const cover = layout !== 'wide' ? (port.querySelector<HTMLElement>('#recipe-hero')?.offsetHeight ?? 0) + 32 : STICKY;
     if (top >= cover && bottom <= port.clientHeight - FOOT) return;
-    port.scrollTo({top: port.scrollTop + top - cover, behavior: opened || reduced ? 'instant' : 'smooth'});
-  }, [root, id, current, compact, reduced]);
+    port.scrollTo({top: port.scrollTop + top - cover, behavior: !stays || reduced ? 'instant' : 'smooth'});
+  }, [root, id, current, layout, reduced]);
 }
 
 export function RecipeScreen() {
@@ -509,9 +514,9 @@ export function RecipeScreen() {
   const [last, setLast] = useState<Recipe | null>(found);
   if (found && found !== last) setLast(found);
   const recipe = found ?? (!shown && last && recipeId(last) === openId ? last : null);
-  const {root, compact, pane, select} = useRecipePane(recipe ? openId : null);
+  const {root, compact, pane, select, layout} = useRecipePane(recipe ? openId : null);
   useCurrentStep(root, recipe ? openId : null, recipe && session?.id === openId ? nextStep(recipe, session.steps) : -1,
-    compact);
+    layout);
   const follow = useStickyFollow();
   const {heroRef, past, main} = useStickyHero();
   useScreenTitle('recipe', recipe?.title ?? null);
