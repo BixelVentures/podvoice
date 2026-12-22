@@ -101,7 +101,8 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
         </AnimatePresence>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <span className="text-[17px] leading-[normal] font-semibold text-pv-ink-2">{status}</span>
-          <span className={cx('truncate text-[56px] leading-none font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
+          <span className={cx('-mb-[.14em] truncate pb-[.14em] text-[56px] leading-none',
+            'font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
             off ? 'text-pv-ink-3' : 'text-pv-ink')}>{title}</span>
           <span className="text-[20px] leading-[normal] text-pv-ink-2">{sub}</span>
         </div>
