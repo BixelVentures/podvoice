@@ -61,31 +61,48 @@ const dayOptions = ({dates, today}: Board) => dates.map((date, i) => ({
 // The right column is the shared 208 px selector, its 16 px gap and the 44 px add key.
 const taskGrid = 'grid grid-cols-[minmax(0,1fr)_268px] gap-4';
 
+// The stage is a fixed canvas, so a week cell holds six lines of 19 px, and five while a notice takes its part.
+// What is left to do comes first. Few chores may use two lines each; more than there is room for are counted.
+function WeekCell({jobs, lines}: {jobs: Job[]; lines: number}) {
+  const shown = jobs.length > lines ? jobs.slice(0, lines - 1) : jobs;
+  const full = jobs.length >= lines;
+  return (
+    <>
+      {shown.map(job => (
+        <span lang="da" key={job.id} className={cx('w-full shrink-0 text-[15.5px] leading-[19px] tracking-[-.02em]',
+          jobs.length * 2 <= lines ? 'line-clamp-2 wrap-break-word hyphens-auto' : 'truncate',
+          !full && 'mb-[5px]', job.done ? 'font-medium text-pv-ink-3 line-through' : 'font-[650]')}>{job.what}</span>
+      ))}
+      {shown.length < jobs.length ? (
+        <span className="text-[15.5px] leading-[19px] font-semibold tracking-[-.02em] text-pv-ink-3">
+          +{jobs.length - shown.length} flere
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 // Even an empty cell opens that person's day. The week never changes a task on a tap.
-function WeekDays({board, id}: {board: Board; id: number}) {
+function WeekDays({board, id, lines}: {board: Board; id: number; lines: number}) {
   return board.dates.map((date, d) => {
-    const rows = (board.week[d] ?? []).filter(item => item.who === id);
+    const own = (board.week[d] ?? []).filter(item => item.who === id);
+    const rows = [...own.filter(job => !job.done), ...own.filter(job => job.done)];
     const today = d === board.today;
     const summary = rows.map(item => item.what).join(', ') || 'Ingen pligter';
     const label = (board.people[id] ?? '') + ' · ' + dayName(d) + ' ' + dateLabel(date) + (today ? ' · I dag' : '');
     return (
       <TapButton key={date} aria-current={today ? 'date' : false} aria-label={label + ' · ' + summary}
-        className={cx(pressable, 'flex min-w-0 flex-col justify-center gap-1 px-2 text-left',
+        className={cx(pressable, 'flex min-h-0 min-w-0 flex-col overflow-hidden pt-[15px] pr-1.5 pl-2.5 text-left',
           'border-l border-pv-ink/10 first:border-0 data-[pressed]:bg-pv-surface-2', today && 'bg-pv-today/5')}
         onPress={() => { openDay(date, id); }}>
-        {rows.slice(0, 2).map(job => (
-          <span lang="da" key={job.id} className={cx('text-base leading-5 font-bold tracking-[-.015em] hyphens-auto',
-            'wrap-anywhere', rows.length === 1 ? 'line-clamp-4' : 'line-clamp-2',
-            job.done && 'text-pv-ink-3 line-through')}>{job.what}</span>
-        ))}
-        {rows.length > 2 ? <span className="text-sm text-pv-ink-3">{rows.length - 2} flere</span> : null}
+        <WeekCell jobs={rows} lines={lines} />
       </TapButton>
     );
   });
 }
 
-function FamilyBoard({board, day, person, mode, onOpen}: {
-  board: Board; day: number; person: number | null; mode: View['mode']; onOpen: (job: Job) => void;
+function FamilyBoard({board, day, person, mode, lines, onOpen}: {
+  board: Board; day: number; person: number | null; mode: View['mode']; lines: number; onOpen: (job: Job) => void;
 }) {
   const weekly = mode === 'week';
   const list = weekly ? board.week.flat() : board.week[day] ?? [];
@@ -121,7 +138,7 @@ function FamilyBoard({board, day, person, mode, onOpen}: {
             </div>
             {weekly ? (
               <div className="grid grid-cols-7 overflow-hidden rounded-pv-widget bg-pv-surface shadow-pv-edge">
-                <WeekDays board={board} id={id} />
+                <WeekDays board={board} id={id} lines={lines} />
               </div>
             ) : (
               <DayJobs board={board} day={day} jobs={jobs} onOpen={onOpen} />
@@ -371,7 +388,7 @@ function TaskBoard({board}: {board: Board}) {
           {loading ? 'Henter pligter…' : 'Pligterne kan ikke vises lige nu.'}
         </p>
       ) : (
-        <FamilyBoard board={board} day={day} person={person} mode={mode}
+        <FamilyBoard board={board} day={day} person={person} mode={mode} lines={problem ? 5 : 6}
           onOpen={job => { setDraft({page: 'choose', job}); }} />
       )}
       <TaskSheet board={board} day={day} person={person} draft={draft} setDraft={setDraft} />
