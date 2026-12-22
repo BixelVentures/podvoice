@@ -315,6 +315,9 @@ export interface PreparedPhoto {
 }
 type TakeOpening = (key: string, src: string) => PreparedPhoto | undefined;
 
+// A spring still creeps for about its own length after it looks landed; the pixel read waits it out.
+export const STAND_IN_MS = 2 * SPRING.nav.duration * 1000;
+
 interface SlideProps {
   takeOpening?: TakeOpening | undefined;
   layerKey: string;
@@ -345,7 +348,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
     calls.current = {onDecoded, onGone, onFail};
   });
   // A decoded landscape covers its whole backdrop. Only make its future stand-in if the
-  // photo actually comes into view, once the move has landed. Reading two neighbours'
+  // photo actually comes into view, once the move and its spring's tail are over. Reading two neighbours'
   // pixels back from the GPU during Ro's first frame blocks WebKit. Portraits need their
   // side fill immediately, even while still neighbours.
   const source = useRef<HTMLImageElement | null>(null);
@@ -356,7 +359,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
       if (!element?.naturalWidth || element.naturalHeight > element.naturalWidth) return;
       rememberPhoto(layerKey, element);
       calls.current.onDecoded(layerKey, false, seenTone(layerKey));
-    }, SPRING.nav.duration * 1000);
+    }, STAND_IN_MS);
     return () => { window.clearTimeout(timer); };
   }, [layerKey, shown, decoded, portrait]);
   const backdrop = useRef<HTMLCanvasElement | null>(null);
