@@ -3,14 +3,16 @@
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
-import {enginePlaying, isMuted, media, mutedLevels, playKey, wishedPlay} from '../../lib/ha/media';
-import {accountOf, hasTrack, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
+import {enginePlaying, isMuted, media, playKey, wishedPlay} from '../../lib/ha/media';
+import {accountOf, hasTrack, isActive, MOVE_KEY, movingTo, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
+import {spotifyOf, useSoundProfile} from '../../lib/ha/profile';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
-import {Button, cx, Glyph, pressable, TapButton} from '../../ui';
+import {Button, cx, GlideGroup, GlideText, Glyph, pressable, TapButton} from '../../ui';
 import {MusicArtwork} from '../../ui/Cover';
 import {currentScreen, useNav} from '../nav';
 import {stopWallTalk} from '../wall-talk';
@@ -25,24 +27,25 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
 }) {
   const home = useNav(state => currentScreen(state) === 'home');
   const reduced = useReducedMotion();
-  const {current} = useRoomPlayer();
+  const {speaker} = useRoomPlayer();
   const {connected} = useLink();
   const pending = useSpeakers(state => state.pending);
   const failed = useSpeakers(state => state.failed);
   const queued = useSpeakers(state => state.queued);
   const selected = useSpeakers(state => state.following ?? state.nextDestination);
-  const target = pending?.to ?? current ?? selected;
+  const target = pending?.to ?? speaker ?? selected;
   const room = useRoomName(target);
   const entity = useEntity(target);
   const {model, lastKnown} = useShownPlayer(entity, target ?? '');
-  const remembered = useStore(mutedLevels, state => target ? state.levels[target] : undefined);
+  const borrowed = useSoundProfile(entity);
   const play = useStore(commands.store, state => target ? state.wishes[playKey(target)] : undefined);
   const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   const radioWish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
-  const moving = move?.entityId === target && waiting(move);
+  const moving = movingTo(move);
+  const movingRoom = useRoomName(moving);
   const playing = enginePlaying(wishedPlay(play) ?? model?.state);
   const other = accountOf(entity) === 'other' && isActive(entity);
-  const offline = !current || !connected || lastKnown || !model?.available || model.state === 'unavailable';
+  const offline = !speaker || !connected || lastKnown || !model?.available || model.state === 'unavailable';
 
   // Only offer Stop when both the station's owner and this speaker confirm the broadcast in this room.
   const live = useRadioNow();
@@ -64,12 +67,11 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const title = track || (activeOnly ? 'Musik' : '');
   const picture = pending ? pending.artwork : radioHere ? station?.logo : model?.artwork;
 
-  const error = failed?.to === target ? failed.outcome : move?.entityId === target ? move.phase
+  const error = failed?.to === target ? failed.outcome : move ? move.phase
     : radioHere && radioWish?.entityId === target ? radioWish.phase : play?.phase;
-  const notice = error === 'unknown' ? 'Ikke bekræftet' : error === 'not_sent' ? 'Ikke sendt'
-    : error === 'rejected' ? 'Afvist' : '';
+  const notice = error === 'unknown' || error === 'not_sent' || error === 'rejected' ? OUTCOME[error] : '';
   const volume = model?.volume;
-  const sound = isMuted(model, remembered) || volume === 0 ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
+  const sound = isMuted(model) ? 'Lydløs' : volume == null ? 'Ukendt lydstyrke'
     : volume <= 0.1 ? String(Math.round(volume * 100)) + ' %' : '';
   let status = '';
   // Without a destination the chip is just the shortcut to Find musik.
@@ -77,7 +79,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   else if (offline) status = 'Offline';
   else if (other) status = 'Anden konto';
   else if (pending) status = 'Starter…';
-  else if (moving) status = 'Flytter…';
+  else if (moving) status = `Flytter til ${movingRoom} …`;
   else if (queued) status = 'Skifter rum…';
   else if (starting) status = 'Starter radio…';
   else if (radioBusy) status = live.stopping ? 'Stopper…' : 'Skifter…';
@@ -88,9 +90,12 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   else if (isActive(entity)) status = sound;
   else if (model.state === 'off') status = 'Slukket';
 
-  const line = [status, room].filter(Boolean).join(' · ');
-  const subtitle = !inPanel || status || radioHere ? line : title ? model?.artist || room : '';
-  const allowed = target && target === current && !offline && !other && !pending && !moving && !queued &&
+  // Whose Spotify plays, where nothing else has to be said: »Køkkenalrum · Nora«, »Bon Iver · Noras Spotify«.
+  const lent = !status && !radioHere && title && target ? borrowed : null;
+  const line = [status, moving ? '' : room, inPanel ? '' : lent?.name].filter(Boolean).join(' · ');
+  const subtitle = !inPanel || status || radioHere ? line
+    : title ? [model?.artist || room, spotifyOf(lent)].filter(Boolean).join(' · ') : '';
+  const allowed = target && target === speaker && !offline && !other && !pending && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));
   const showPlayer = !title && inPanel ? openPlayer : undefined;
@@ -116,11 +121,13 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
               : <Glyph name="music" size={inPanel ? 26 : 22} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cx('truncate font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
-            {title || emptyLabel}
-          </span>
-          {subtitle ? <span className={cx('truncate font-medium text-pv-ink-3',
-            inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</span> : null}
+          <GlideGroup key={title} resting={!playing}>
+            <GlideText className={cx('font-bold', inPanel ? 'text-xl leading-6' : 'text-base leading-[18px]')}>
+              {title || emptyLabel}
+            </GlideText>
+            {subtitle ? <GlideText className={cx('font-medium text-pv-ink-3',
+              inPanel ? 'text-[15px] leading-5' : 'text-[14px] leading-4')}>{subtitle}</GlideText> : null}
+          </GlideGroup>
         </span>
         {inPanel && home && !title ? (
           <motion.span data-music-chevron="" aria-hidden="true" className="mr-2 text-pv-ink-2"
@@ -136,7 +143,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
           aria-label={broadcast ? 'Stop radio' : playing ? 'Pause' : 'Afspil'}
           onPress={() => {
             if (broadcast) radio.stop(live.current);
-            else if (current) media.playPause(current, !playing);
+            else if (speaker) media.playPause(speaker, !playing);
           }} />
       ) : null}
     </div>

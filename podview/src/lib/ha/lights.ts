@@ -43,31 +43,38 @@ const pctOf = (entity: HassEntityState | null) => {
   return typeof raw === 'number' ? Math.round((raw / 255) * 100) : null;
 };
 
+// Every wish that may still move a light: its own switch and level, and those of the lights it follows.
+const lightKeys = (entityIds: readonly string[]) => entityIds.flatMap(id => [powerKey(id), brightnessKey(id)]);
+
 export function lightCommands(store: CommandStore = appCommands) {
   return {
-    power(entityId: string, on: boolean) {
+    // `others`: the lights that move with this one (a lamp's room group, a group's lamps).
+    power(entityId: string, on: boolean, others: readonly string[] = []) {
       const wish = on ? 'on' : 'off';
       store.send({
         key: powerKey(entityId),
         entityId,
         value: on,
+        behind: lightKeys([entityId, ...others]),
         confirm: entity => entity?.state === wish,
         observed: () => store.source.read(entityId),
         call: () => callService({domain: 'light', service: on ? 'turn_on' : 'turn_off', entityId}, store.source),
       });
     },
-    brightness(entityId: string, percent: number) {
+    brightness(entityId: string, percent: number, others: readonly string[] = []) {
       const value = Math.round(Math.min(100, Math.max(1, percent)));
       store.send({
         key: brightnessKey(entityId),
         entityId,
         value,
+        behind: lightKeys([entityId, ...others]),
         confirm: entity => {
           const seen = pctOf(entity);
           return entity?.state === 'on' && seen !== null && Math.abs(seen - value) <= 1;
         },
         observed: () => store.source.read(entityId),
-        call: () => callService({domain: 'light', service: 'turn_on', entityId, data: {brightness_pct: value}}, store.source),
+        call: () => callService({domain: 'light', service: 'turn_on', entityId, data: {brightness_pct: value}},
+          store.source),
       });
     },
   };
@@ -88,7 +95,7 @@ export function roomCommands(store: CommandStore = appCommands, lamp = lightComm
     /** The room's switch: its group when HA has one (one call, the bridge switches the room), else each lamp. */
     power(room: RoomTarget, on: boolean) {
       if (room.group) {
-        lamp.power(room.group, on);
+        lamp.power(room.group, on, room.lamps.map(item => item.entityId));
         return;
       }
       for (const item of room.lamps) if (item.available && item.on !== on) lamp.power(item.entityId, on);
@@ -96,7 +103,7 @@ export function roomCommands(store: CommandStore = appCommands, lamp = lightComm
     /** The room's brightness: its group, else every lit, dimmable lamp. */
     brightness(room: RoomTarget, percent: number) {
       if (room.group) {
-        lamp.brightness(room.group, percent);
+        lamp.brightness(room.group, percent, room.lamps.map(item => item.entityId));
         return;
       }
       for (const item of room.lamps) if (item.on && item.dimmable) lamp.brightness(item.entityId, percent);

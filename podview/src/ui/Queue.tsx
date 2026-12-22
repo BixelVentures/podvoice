@@ -65,6 +65,10 @@ function Spinner() {
   );
 }
 
+// The line between two rows: straight and as wide as the list, not bent by the row's round corners. Beside a row stands
+// its options key (44 px, 16 px from it), which the line passes over.
+const LINE = 'before:absolute before:left-3 before:top-0 before:h-px before:bg-pv-ink/7';
+
 export interface QueueRowProps {
   /** The row's place in the list (1 is the current song). */
   index: number;
@@ -96,7 +100,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
         options ? '-ml-3 min-w-0 flex-1' : '-mx-3 w-[calc(100%+24px)]',
         'items-center gap-3.5 rounded-[14px] px-3 text-left data-[pressed]:bg-pv-surface-2',
         'data-[focus-visible]:outline-offset-0 data-[disabled]:opacity-100',
-        index > 1 && 'shadow-[inset_0_1px_0_rgba(23,23,26,.07)]')}
+        'relative', index > 1 && [LINE, options ? 'before:-right-15' : 'before:right-3'])}
       aria-label={label}
       {...(current ? {'aria-current': 'true' as const} : {})}
       data-mark={mark ?? 'none'}
@@ -106,7 +110,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
       <span className="flex h-8 items-center justify-center">
         {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={20} />
           : starting ? <Spinner /> : (
-            <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{index}</span>
+            <span className="text-[15px] font-medium text-pv-ink-3 tabular-nums">{index}</span>
           )}
       </span>
       <motion.span className="relative size-14 overflow-hidden rounded-lg bg-pv-placeholder"
@@ -137,7 +141,7 @@ export function QueuePlaceholder({index}: {index: number}) {
   const reduced = useReducedMotion() ?? false;
   return (
     <div className={cx('-mx-3 grid h-[72px] grid-cols-[32px_56px_minmax(0,1fr)] items-center gap-3.5 px-3',
-      index > 1 && 'shadow-[inset_0_1px_0_rgba(23,23,26,.07)]')} data-placeholder="true" aria-hidden="true">
+      'relative', index > 1 && [LINE, 'before:right-3'])} data-placeholder="true" aria-hidden="true">
       <span />
       <motion.span className="size-14 rounded-lg bg-pv-surface-2" initial={{opacity: 0.6}}
         {...(reduced ? {} : {animate: {opacity: [0.6, 1, 0.6]}, transition: TRANSITION.ambient()})} />

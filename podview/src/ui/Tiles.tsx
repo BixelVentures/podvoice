@@ -21,9 +21,9 @@ export type TileTone = 'lys' | 'robot' | 'tesla';
 const TONE: Record<TileTone, {surface: string; on: string; ring: string; mark: string; lit: string}> = {
   lys: {surface: 'bg-pv-light', on: 'text-pv-light-on', ring: 'shadow-[inset_0_0_0_1px_rgba(122,82,5,.12)]',
     mark: 'text-pv-light-dot-off', lit: 'bg-pv-light-lit'},
-  robot: {surface: 'bg-pv-robot', on: 'text-pv-robot-line', ring: 'shadow-[inset_0_0_0_2px_var(--color-pv-robot-dot)]',
+  robot: {surface: 'bg-pv-robot', on: 'text-pv-robot-line', ring: 'shadow-pv-edge',
     mark: 'text-pv-grey', lit: 'bg-pv-robot-dot'},
-  tesla: {surface: 'bg-pv-tesla', on: 'text-pv-tesla-line', ring: 'shadow-[inset_0_0_0_1px_rgba(23,23,26,.08)]',
+  tesla: {surface: 'bg-pv-tesla', on: 'text-pv-tesla-line', ring: 'shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.08)]',
     mark: 'text-pv-car-unknown', lit: 'bg-pv-ok'},
 };
 
@@ -52,7 +52,8 @@ export function Hero({tone, eyebrow, title, text, action, size = 'S', className,
       'shadow-pv-edge', TONE[tone].surface, small ? 'p-6' : 'p-8', className)} style={{height}}>
       <GlowMaterial height={height} className={TONE[tone].mark} />
       {eyebrow ? <span className="relative text-[17px] leading-6 font-semibold text-pv-muted">{eyebrow}</span> : null}
-      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] text-pv-muted',
+      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
+        'text-pv-muted',
         small ? 'text-[40px]' : 'text-[56px]')}>{title}</h2>
       {text ? <p className="relative m-0 mt-3 max-w-[460px] text-[17px] leading-6 text-pv-ink-3">{text}</p> : null}
       {action ? <div className="relative mt-auto self-start">{action}</div> : null}
@@ -141,7 +142,7 @@ export function ChoiceTile({tone, title, meta = null, isSelected, isPending = fa
       ) : null}
       <span className="max-w-full truncate text-[19px] leading-6 font-extrabold">{title}</span>
       {meta ? (
-        <span className={cx('font-pv-mono text-[15px] leading-5 font-medium opacity-75',
+        <span className={cx('text-[15px] leading-5 font-medium opacity-75',
           isPending && 'animate-pv-pulse motion-reduce:animate-none')}>{meta}</span>
       ) : null}
     </TapButton>
@@ -217,7 +218,7 @@ export function FoldRow({title, icon, count, isExpanded, onExpandedChange, child
           aria-expanded={isExpanded} {...(isExpanded ? {'aria-controls': panel} : {})} onPress={toggle}>
           {icon ? <Glyph name={icon} size={22} stroke={1.6} /> : null}
           <span className="flex-1">{title}</span>
-          {count ? <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{count}</span> : null}
+          {count ? <span className="text-[15px] font-medium text-pv-ink-3">{count}</span> : null}
           <motion.span className="inline-flex" initial={false} animate={{rotate: isExpanded ? 180 : 0}}
             transition={reduced ? {duration: 0} : {type: 'tween', duration: 0.2, ease: 'easeOut'}}>
             <Glyph name="chevronDown" size={20} stroke={2} />

@@ -10,6 +10,8 @@
 //   a screen without the player). A copy of the widget rides the surface's corner and fades out in the first 40 %;
 //   the screen fades in over the surface (with an 8 px settle) in the last 40 %; the rest of Hjem recedes to .1 and
 //   .98. Back is the reverse, into the widget's rect as it is then.
+// - »The photo flies« (a recipe's card opens the recipe): the screens cross-fade as below, and the card's photo grows
+//   into the photo at the top of the page over them; back is the reverse (photo-flight.ts).
 // - Everything else (Find musik from the player, Svar, a list row, Tilbage from a screen that did not grow) is a
 //   plain cross-fade of the screen above. The mini player opens the queue on the player column’s fade.
 // Nothing ever passes over the player column: each screen is clipped to its area, and a screen with the player
@@ -27,12 +29,27 @@ import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useR
 import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {resumeMotionFrame} from '../lib/motion/panel-frame';
+import {holdStill} from '../lib/motion/still';
 import {Shown, useShown} from '../lib/motion/shown';
 import {EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
 import {onPanelInterrupt} from './interrupt';
-import {useNav} from './nav';
-import type {ScreenId} from './nav';
+import {currentScreen, useNav} from './nav';
+import type {NavState, ScreenId} from './nav';
+import {flyPhoto} from './photo-flight';
+import type {Flight} from './photo-flight';
+
+// The route the shell around the stack shows (its title and keys, the player column). It follows nav at once, except
+// for a push whose screen is still being built: that waits with the screens until they move, so the title, the player
+// and the screen are one motion (the player's place used to stand empty for up to 180 ms before anything moved).
+export const useOnStage = create<NavState>(() => useNav.getState());
+let holds: ((state: NavState) => boolean) | null = null;
+const stage = () => {
+  if (useOnStage.getState() !== useNav.getState()) useOnStage.setState(useNav.getState(), true);
+};
+useNav.subscribe(state => {
+  if (!holds?.(state)) stage();
+});
 
 // The stack's width in stage px: the whole content width (Shell.tsx). A screen with the player keeps to the 736
 // column; one without it (Opskrifter) has all 1132.
@@ -285,12 +302,14 @@ function buildMorph(box: HTMLElement, widget: HTMLElement, hjem: HTMLElement, hj
   };
 }
 
-function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduced, playerFade, layers,
+function ScreenLayer({id, role, shown, upper, over, grow: pair, growOf, z, wide, reduced, playerFade, layers,
   children}: {
   id: ScreenId;
   shown: boolean;
   role: Role;
   upper: boolean;
+  // The screen this one (the upper of a move) lies over.
+  over: ScreenId | null;
   // The screen whose widget grows in this move (this layer is one of its two), or null for a cross-fade.
   grow: ScreenId | null;
   growOf: (pair: ScreenId) => HTMLElement | null;
@@ -329,7 +348,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
     node.current = element;
     edges(element);
   }, [edges]);
-  const mode = useRef<{upper: boolean; grow: boolean; morph: Morph | null}>({upper, grow: false, morph: null});
+  const mode = useRef<{upper: boolean; grow: boolean; morph: Morph | null; flight: Flight | null}>({upper, grow: false,
+    morph: null, flight: null});
   // Find's shelves reserve their cover frames and fade in each picture independently. Forcing decode()
   // here loads the whole library on pointerdown and holds both layers for up to 150 ms plus two frames.
   const [ready] = useState(() => id === 'find' ? null : makeReady());
@@ -366,6 +386,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       y.set(next.y);
       scale.set(next.scale);
       mode.current.morph?.update(value);
+      mode.current.flight?.update(value);
     };
     paint(p.get());
     return p.on('change', paint);
@@ -380,6 +401,8 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       if (state.morph && target === 0) showWidgets();
       state.morph?.remove();
       state.morph = null;
+      state.flight?.remove();
+      state.flight = null;
     };
     // Hjem coming back by a cross-fade fades its hidden widget in.
     if (id === 'home' && target === 1 && !state.grow) showWidgets(!reduced);
@@ -394,17 +417,33 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
         state.morph = buildMorph(box.current, widget, hjemNode, hjemScale, wide);
       } else state.grow = false;
     }
+    // A cross-fade whose two screens show the same photo carries it over. A push needs the lower screen in sight; one
+    // opened again on another card mid-way flies that card's photo.
+    if (upper && over && !state.grow && !reduced && !useNav.getState().instant && p.get() !== target) {
+      const below = layers.get(over), lower = below?.node();
+      const key = node.current?.querySelector<HTMLElement>('[data-flight]')?.dataset.flight;
+      if (state.flight && state.flight.key !== key) {
+        state.flight.remove();
+        state.flight = null;
+      }
+      if (!state.flight && box.current && node.current && lower &&
+        (target === 0 || below?.p.get() === 1 || p.get() > 0)) {
+        state.flight = flyPhoto(box.current, node.current, lower);
+      }
+    }
     const next = look(p.get(), state.upper, state.grow, reduced);
     opacity.set(next.opacity);
     pointer.set(hits(role, next.opacity));
     y.set(next.y);
     scale.set(next.scale);
     state.morph?.update(p.get());
+    state.flight?.update(p.get());
     let move: ReturnType<typeof animate> | null = null;
     let done: (() => void) | null = null;
     let cancelled = false;
     const go = () => {
       if (cancelled) return;
+      if (role === 'center') stage();
       // A change made out of sight (under Ro, nav.jump) is simply there: only Ro's dissolve moves.
       if (useNav.getState().instant) p.jump(target);
       if (p.get() === target) {
@@ -415,7 +454,12 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       const spring = pair === 'find' && state.grow ? TRANSITION.quick : TRANSITION.nav;
       const transition = playerFade ? TRANSITION.fade : {...spring, ...REST};
       move = animate(p, target, reduced ? TRANSITION.reduced : transition);
-      const held = holdMeter();
+      const metered = holdMeter();
+      const quiet = holdStill();
+      const held = () => {
+        metered();
+        quiet();
+      };
       done = held;
       void move.finished.then(() => {
         if (!cancelled && p.get() === target) settle();
@@ -439,10 +483,11 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       done?.();
     };
     if (layer) layer.finish = () => {
-      if (cancelled || (p.get() === target && !state.morph)) return;
+      if (cancelled || (p.get() === target && !state.morph && !state.flight)) return;
       stop();
       p.jump(target);
       settle();
+      if (role === 'center') stage();
     };
     // The screen on top may register later in this same commit (its layer comes after this one).
     if (pushing && role === 'under') void Promise.resolve().then(start);
@@ -451,7 +496,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       if (layer) delete layer.finish;
       if (!cancelled) stop();
     };
-  }, [role, upper, pair, growOf, wide, reduced, playerFade, id, p, layers, opacity, y, scale, pointer]);
+  }, [role, upper, over, pair, growOf, wide, reduced, playerFade, id, p, layers, opacity, y, scale, pointer]);
   // The finger on »Tilbage« (data-opens="home") builds the shrink's surface and copy ahead, unseen under the screen,
   // so the back's first frame only moves them. Unused, they are let go again.
   useEffect(() => {
@@ -486,6 +531,7 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
   useEffect(() => () => {
     if (mode.current.morph) showWidgets();
     mode.current.morph?.remove();
+    mode.current.flight?.remove();
     noteScrolled(id, '');
   }, [id]);
   const place: Place = role === 'center' ? 'center' : role === 'after' ? 'after' : 'before';
@@ -544,6 +590,21 @@ export function ScreenStack({mounted, render, wide}: {
   const under = screens.length > 1 ? (screens.at(-2) ?? null) : null;
   // The screen on the stack's first render is simply there.
   const [initial] = useState(center);
+  // The shell waits for a push exactly when its screen does (ScreenLayer's `start`).
+  useLayoutEffect(() => {
+    const waits = (state: NavState) => {
+      const top = currentScreen(state);
+      if (reduced || MotionGlobalConfig.skipAnimations || state.instant || state.direction !== 1 || top === 'find' ||
+        currentScreen(useOnStage.getState()) === top) return false;
+      const layer = layers.get(top);
+      return !layer || (!layer.ready?.is && layer.p.get() === 0);
+    };
+    holds = waits;
+    return () => {
+      if (holds === waits) holds = null;
+      stage();
+    };
+  }, [layers, reduced]);
   useEffect(() => {
     // WebKit may discard a first-paint callback or suspend a spring when switching apps. The old
     // layer is already inert, so land the committed route without waiting for another animation.
@@ -599,6 +660,7 @@ export function ScreenStack({mounted, render, wide}: {
     <section className="relative min-h-0 flex-1 overflow-hidden contain-[layout_paint]" aria-label="Hjemmet">
       {mounted.map(id => (
         <ScreenLayer key={id} id={id} role={roleOf(id)} shown={id === initial} upper={id === upperId} z={zOf(id)}
+          over={id === upperId ? lowerId : null}
           wide={wide(id)} reduced={reduced} grow={id === upperId || id === lowerId ? pair : null} growOf={growOf}
           playerFade={playerFade && (id === upperId || id === lowerId)} layers={layers}>
           {render(id)}

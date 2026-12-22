@@ -435,6 +435,67 @@ describe('HA command lifecycle', () => {
     expect(fake.calls).toHaveLength(2);
   });
 
+  it('a refusal stays while other news of the entity arrives, and ends when what was asked for happens', async () => {
+    const {fake, store} = setup();
+    fake.mode = 'refuse';
+    const id = 'light.kokken_loft';
+    lightCommands(store).power(id, false);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.patch(id, 'on', {brightness: 91});
+    expect(store.store.getState().wishes[powerKey(id)]?.phase).toBe('rejected');
+    expect(store.store.getState().outcomes[powerKey(id)]).toMatchObject({value: false, as: 'rejected'});
+    fake.patch(id, 'off');
+    expect(store.store.getState().wishes[powerKey(id)]).toBeUndefined();
+    expect(store.store.getState().outcomes[powerKey(id)]?.as).toBe('confirmed');
+  });
+
+  it('remembers how the last press ended until the next one, also when the answer never came', async () => {
+    const {fake, store} = setup();
+    const lights = lightCommands(store);
+    const ended = () => store.store.getState().outcomes[powerKey('light.kokken_o')]?.as;
+    lights.power('light.kokken_o', true);
+    expect(ended()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ended()).toBe('confirmed');
+    fake.mode = 'silent';
+    lights.power('light.kokken_o', false);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + NOTICE_MS);
+    expect(ended()).toBe('unknown');
+    fake.mode = 'drop';
+    mediaCommands(store).playPause('media_player.kokkenalrum', false);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().outcomes[playKey('media_player.kokkenalrum')]?.as).toBe('quiet');
+  });
+
+  it('a lamp turned off and on again: the late report of the first tap never shows over the second', async () => {
+    const {fake, store} = setup();
+    const id = 'light.kokken_loft';
+    const lights = lightCommands(store);
+    fake.confirmMs = 100;
+    lights.power(id, false);
+    await vi.advanceTimersByTimeAsync(60);
+    lights.power(id, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.store.getState().wishes[powerKey(id)]).toMatchObject({value: true, phase: 'awaiting'});
+    await vi.advanceTimersByTimeAsync(41);
+    expect(fake.hass.states[id]?.state).toBe('off');
+    expect(store.store.getState().wishes[powerKey(id)]?.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(store.store.getState().wishes[powerKey(id)]).toBeUndefined();
+    expect(fake.hass.states[id]?.state).toBe('on');
+  });
+
+  it('a home that never shows the step between two taps ends the last one as done, not unknown', async () => {
+    const {fake, store} = setup();
+    fake.mode = 'silent';
+    const id = 'light.kokken_loft';
+    lightCommands(store).power(id, false);
+    lightCommands(store).power(id, true);
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(store.store.getState().wishes[powerKey(id)]).toBeUndefined();
+    expect(store.store.getState().outcomes[powerKey(id)]?.as).toBe('confirmed');
+  });
+
   it('ends at once when the effect is already shown (play while playing)', async () => {
     const {store} = setup();
     mediaCommands(store).playPause('media_player.kokkenalrum', true);

@@ -1,12 +1,15 @@
 """The panel's music services (queue, room move, radio) registered in a real HA core."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ha_fixture as fixture
+import voluptuous as vol
 from custom_components.podvoice import music_bridge
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, State, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 
 ENTRY = "podconnect-entry"
 OPTION = "a" * 24
@@ -208,3 +211,83 @@ class PodViewPanelMusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state, {"ok": True, "available": False, "reason": "not_configured"})
         result = await self.call("radio_command", {"action": "stop"})
         self.assertEqual(result["outcome"], "rejected")
+
+    def profiles(self, key):
+        """PodConnect's loaded home; `key` is the profile whose lists it reads now."""
+        home = SimpleNamespace(
+            entry_id=ENTRY,
+            state=ConfigEntryState.LOADED,
+            runtime_data=SimpleNamespace(active=True, account_key=key),
+        )
+        patcher = patch.object(
+            self.hass.config_entries, "async_entries", lambda domain=None, *a, **k: [home]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return home.runtime_data
+
+    async def test_choosing_a_profile_reaches_podconnect_once_and_says_how_it_went(self):
+        self.profiles(ENTRY)
+        chosen = {"chosen": "nora", "playing": ENTRY, "phase": "next_start", "reason": None}
+        self.hass.services.async_register(
+            "podconnect",
+            "choose_profile",
+            self.answer("choose_profile", {"ok": True, **chosen, "secret": "x"}),
+            supports_response=SupportsResponse.ONLY,
+        )
+        with self.assertRaises(Unauthorized):
+            await self.call("music_choose_profile", {"profile_id": "nora"}, Context())
+        self.assertEqual(self.calls, [])
+        result = await self.call("music_choose_profile", {"profile_id": "nora"})
+        self.assertEqual(result, {"ok": True, **chosen})
+        self.assertEqual(
+            self.calls, [("choose_profile", {"config_entry_id": ENTRY, "profile_id": "nora"})]
+        )
+        for wrong in ("", "a b", "x" * 65):
+            with self.assertRaises(vol.Invalid):
+                await self.call("music_choose_profile", {"profile_id": wrong})
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_a_lost_answer_is_unknown_and_never_sent_again(self):
+        self.profiles(ENTRY)
+        lost = {"ok": False, "phase": "failed", "reason": "unknown", "chosen": None}
+        lost["playing"] = None
+        for outcome in (TimeoutError(), HomeAssistantError("a name"), {"ok": "yes"}):
+            self.calls.clear()
+
+            async def choose(call, outcome=outcome):
+                self.calls.append("choose_profile")
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+            self.hass.services.async_register(
+                "podconnect", "choose_profile", choose, supports_response=SupportsResponse.ONLY
+            )
+            self.assertEqual(await self.call("music_choose_profile", {"profile_id": "nora"}), lost)
+            self.assertEqual(len(self.calls), 1)
+
+    async def test_every_list_says_whose_it_is_and_a_late_one_is_dropped(self):
+        data = self.profiles("nora")
+        rows = {"tracks": [{"name": "Holocene", "artist": "Bon Iver", "uri": URI}]}
+        self.hass.services.async_register(
+            "podconnect",
+            "top_tracks",
+            self.answer("top_tracks", rows),
+            supports_response=SupportsResponse.ONLY,
+        )
+        noras = await self.call("music_shelf", {"shelf": "top_tracks"})
+        self.assertEqual((noras["account"], noras["tracks"][0]["name"]), ("nora", "Holocene"))
+        self.assertEqual((await self.call("music_playlists", {}))["account"], "nora")
+        data.account_key = ENTRY  # Huset: the answer is exactly as in a home with one account.
+        self.assertNotIn("account", await self.call("music_shelf", {"shelf": "top_tracks"}))
+
+        async def late(call):
+            data.account_key = "emil"
+            return rows
+
+        self.hass.services.async_register(
+            "podconnect", "top_tracks", late, supports_response=SupportsResponse.ONLY
+        )
+        dropped = await self.call("music_shelf", {"shelf": "top_tracks"})
+        self.assertEqual(dropped, {"ok": False, "error": "account_unavailable", "tracks": []})

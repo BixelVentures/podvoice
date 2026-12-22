@@ -129,7 +129,7 @@ describe('Bil on HA', () => {
   });
 
   it('Lås op asks first, then the key itself carries it: »Låser op…«, ✓ »Ulåst«, then »Ulåst · Lås«; '
-    + 'nothing else in the hero moves', async () => {
+    + 'the hero says that the car is being woken, nothing else in it moves', async () => {
     const user = userEvent.setup();
     mount();
     const section = await hero();
@@ -166,7 +166,9 @@ describe('Bil on HA', () => {
     await user.click(key('trunk'));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(commandCalls()).toHaveLength(2);
-    expect(still()).toEqual(before);
+    // What takes the time is said at once where the answer comes (the owner, 22 Dec), in place of the hero's line.
+    expect(still()).toEqual({...before, lines: []});
+    expect(section.textContent).toContain('Vækker bilen …');
     act(() => {
       fake.patch('sensor.model_y_fleet_status', 'online');
     });
@@ -267,12 +269,12 @@ describe('Bil on HA', () => {
     await user.click(key('door'));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     const section = await hero();
-    expect(await within(section).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(section).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(section.textContent).toContain('Bilen kunne ikke vækkes.');
     // Unknown is not »did not«: the notice says it whole; the key says it short in red for DONE_MS, live, then
     // offers its action again in its resting look.
     expect(within(view()).queryByText(/låste ikke/i)).toBeNull();
-    expect(said('door')).toBe('Låst · Udfald ukendt');
+    expect(said('door')).toBe('Låst · Ikke bekræftet');
     expect(look('door')).toBe('error');
     expect(key('door').className).toContain('bg-pv-danger-tint');
     expect(key('door').hasAttribute('disabled')).toBe(false);
@@ -428,7 +430,7 @@ describe('Bil on HA', () => {
     });
     await hero();
     await user.click(climateSwitch());
-    expect(await within(climateCard()).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(climateCard()).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(climateCard().textContent).toContain('Lavt batteri. Bilen er i strømsparetilstand.');
     expect(climateCard().textContent).not.toContain('Klimastart');
     expect(commandCalls().map(call => call.data.action)).toEqual(['climateOff']);
@@ -442,7 +444,7 @@ describe('Bil on HA', () => {
     await hero();
     await user.click(climateSwitch());
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Tænd klima'}));
-    expect(await within(climateCard()).findByText('Udfald ukendt · kontrollér bilen.')).toBeTruthy();
+    expect(await within(climateCard()).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
     expect(within(view()).queryByText(/tændte ikke/)).toBeNull();
   });
 
@@ -581,6 +583,34 @@ describe('Bil on HA', () => {
       expect(within(climateCard()).queryByRole('radiogroup', {name: 'Førersæde'})).toBeNull();
     });
   }, 15_000);
+
+  it('two climate choices at once: each keeps its own value on the way, and each one\'s refusal is told', async () => {
+    const user = userEvent.setup();
+    let refuse: ((answer: unknown) => void) | null = null;
+    mount(hass => {
+      hass.patch('climate.model_y_climate', 'heat_cool');
+      // The car has not shown either yet; the temperature is refused later.
+      hass.handle('podvoice.vehicle_command', data => data.action === 'temperature'
+        ? new Promise(resolve => {
+          refuse = resolve;
+        }) : {response: {outcome: 'accepted'}});
+    });
+    await user.click(await within(view()).findByRole('button', {name: 'Hæv temperatur'}));
+    await waitFor(() => {
+      expect(commandCalls()).toHaveLength(1);
+    }, {timeout: TEMPERATURE_SETTLE_MS + 1000});
+    const seat = within(view()).getByRole('radiogroup', {name: 'Førersæde'});
+    await user.click(within(seat).getByRole('radio', {name: 'Høj'}));
+    expect(commandCalls().map(call => call.data.action)).toEqual(['temperature', 'driverSeatHeat']);
+    expect(within(view()).getByText('21,5°')).toBeTruthy();
+    expect(within(seat).getByRole('radio', {name: 'Høj'}).getAttribute('aria-checked')).toBe('true');
+    act(() => {
+      refuse?.({response: {outcome: 'rejected', vehicleError: 'refused'}});
+    });
+    expect(await within(view()).findByText('Bilen ændrede ikke temperaturen')).toBeTruthy();
+    expect(within(view()).getByText('21°')).toBeTruthy();
+    expect(within(seat).getByRole('radio', {name: 'Høj'}).getAttribute('aria-checked')).toBe('true');
+  });
 
   it('a −/+ run not yet sent is sent at once when the screen goes away', async () => {
     const user = userEvent.setup();

@@ -10,13 +10,14 @@ export {IconKey, LinkField, Segment, segmentSlots, segmentWidth, SectionLabel, S
   from './Controls';
 export type {IconKeyProps, LinkFieldProps, SegmentOption, SegmentProps, SwitchKeyProps} from './Controls';
 export {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial, GlowMaterial, HeroArcs, HeroCar} from './DotMaterial';
-export {ActionDrawer, ActionMenu, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics, MeterRow,
+export {ActionDrawer, ActionMenu, CareRow, DotChip, EVENT_PAGE, EventList, EventRow, HeroBig, HeroFooter, HeroMetrics,
   MoreKey, OptionsCard, ProgressCells, SettingRow, StatusHero, Stepper, StickyLine, useEventPages} from './Domain';
 export type {EventItem, HeroMetric, HeroSurface, HeroTitleTone, MenuAction, MenuGroup, MoreKeyProps, StatusHeroProps,
   StickyLineProps} from './Domain';
 export type {CarTone} from './DotMaterial';
 export {Fresh, freshAgo, freshText, freshWhen} from './Fresh';
-export {FILLED, GLYPH, Glyph} from './glyphs';
+export {GlideGroup, GlideText} from './GlideText';
+export {FILLED, GLYPH, Glyph, weatherGlyph} from './glyphs';
 export type {FilledName, GlyphName} from './glyphs';
 export {Icon, iconUrl} from './Icon';
 export {Dialog, Modal, Sheet} from './Modal';
@@ -46,6 +47,8 @@ export {SVAR_TONE, SvarAction, SvarCard, SvarChart, SvarChecklist, SvarChoices, 
 export type {SvarCardProps, SvarChoice, SvarEvent, SvarFact, SvarFollowUp, SvarMiniProps, SvarNode,
   SvarTone} from './Svar';
 export {CoverPlaceholder, useCover} from './Cover';
+export {ProfileMark} from './ProfileMark';
+export type {ProfileMarkProps} from './ProfileMark';
 export {QueueBars, QueueCard, QueueNote, QueuePlaceholder, QueueRow} from './Queue';
 export type {QueueMark, QueueRowProps} from './Queue';
 export {SheetBody, SheetChoice, SheetRow, SheetSection} from './SheetRows';

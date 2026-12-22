@@ -2,8 +2,9 @@
 // integration's timer bridge reports a finished timer (podvoice.timer_status `finished`), the page is covered by the
 // alarm with »Tiden er gået« (the done state's one wording, as on the timer's face, Hjem and Ro), and Stop acknowledges it once (podvoice.timer_command_v2 acknowledge_finished). It
 // needs no add-on. The bridge's next read is the proof: the row leaves and the alarm goes. »Luk visning« only hides
-// this view; it never claims to stop the alarm on the device. Not modal: React Aria's FocusScope
-// owns focus (into Stop, back where it was) and the page under it is never made inert. Motion: in from .94 on the
+// this view; it never claims to stop the alarm on the device. Not modal: React Aria's
+// FocusScope owns focus (into Stop, back where it was) and the page under it is never made inert; it lies over an open
+// sheet too. Motion: in from .94 on the
 // snappy spring with a quick fade, out as a quick fade (docs/MOTION.md P2); reduced: the fade only. A new alarm's
 // dotted material pulses (opacity) for its first minute. Transform and opacity only.
 // The wall rings its own bell in the kitchen (the old wall's timer-notice.js, the lead's ruling): when a timer this
@@ -16,15 +17,17 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import {FocusScope} from 'react-aria';
-import {installBellUnlock, ringBell} from '../lib/audio/bell';
+import {OFFLINE_TEXT} from '../lib/ha/outcome';
+import {installBellUnlock, prepareBell, ringBell} from '../lib/audio/bell';
 import type {Wish} from '../lib/ha/commands';
 import {claimTimerBell, useTimerCommands} from '../lib/ha/timers';
-import {useNow} from '../lib/hooks/clock';
+import {useNow, useRefreshAt} from '../lib/hooks/clock';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, Glyph} from '../ui';
 import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName} from '../screens/timer/presentation';
 import {timerDurationLabel} from '../screens/timer/timer-model';
+import {useRest} from './Rest';
 import {doneAt, useBridgeTimers} from './screens/Timers';
 import {wishNotice} from './ui';
 
@@ -37,6 +40,8 @@ const BLOCKED = 'Timeren kan ikke afsluttes herfra lige nu.';
 export const BELL_EVERY_MS = 4000;
 export const BELL_MAX_MS = 5 * 60_000;
 export const SOUND_FAILED = 'Lyden kunne ikke afspilles.';
+// The time is the last known; whether the timer was changed elsewhere meanwhile cannot be known here.
+export const RINGS_ALONE = `${OFFLINE_TEXT}. Skærmen ringer efter den sidst kendte tid.`;
 
 // The timers this page saw running (only their end rings the bell), and when each one's bell first rang.
 const seenRunning = new Set<string>();
@@ -182,7 +187,8 @@ function AlarmView({
   const ringing = alarmRinging(timer) || sound === 'ringing';
   // »Stop alarm« while something rings (the old wall's word), »Færdig« once nothing does.
   const label = ringing ? 'Stop alarm' : 'Færdig';
-  const message = notice || (busy ? BUSY_TEXT : !allowed ? (alarmRinging(timer) ? BLOCKED_NATIVE : BLOCKED)
+  const message = notice || (timer.offline ? [RINGS_ALONE, sound === 'failed' ? SOUND_FAILED : ''].filter(Boolean).join(' ')
+    : busy ? BUSY_TEXT : !allowed ? (alarmRinging(timer) ? BLOCKED_NATIVE : BLOCKED)
     : sound === 'failed' ? SOUND_FAILED : '');
   const silence = (then: () => void) => () => {
     setSilenced(true);
@@ -197,6 +203,7 @@ function AlarmView({
       className="fixed inset-0 z-[1000] overflow-hidden bg-pv-ink text-center text-pv-on-dark outline-none touch-pan-y"
       aria-describedby="timer-alert-kicker timer-alert-status"
       data-timer-id={timer.id}
+      data-daylight=""
       data-pulse={String(pulse && !reduced)}
       // In over 360 ms from 1.04 with a fade (Timer-Alarm), out as a quick fade.
       initial={reduced ? {opacity: 0} : {opacity: 0, scale: 1.04}}
@@ -227,7 +234,7 @@ function AlarmView({
         >
           Tiden er gået
         </span>
-        <strong className="mt-2 font-pv-mono text-[64px] leading-none font-medium tracking-[-0.04em]">0:00</strong>
+        <strong className="mt-2 text-[64px] leading-none font-semibold tracking-[-0.04em]">0:00</strong>
       </div>
       <p
         id="timer-alert-status"
@@ -287,10 +294,25 @@ export function TimerAlarm() {
   useEffect(() => {
     for (const row of timers) if (row.status === 'running' || row.status === 'paused') seenRunning.add(row.id);
   }, [timers]);
+  // The bell is at hand before the timer ends: Home Assistant may be out of reach by then.
+  const running = timers.some(row => row.status === 'running');
+  useEffect(() => {
+    if (running) void prepareBell();
+  }, [running]);
   const status = read.data?.status;
   const epoch = status?.ok ? status.epoch : null;
   const finished = timers.filter(timer => timer.status === 'done');
-  const timer = finished.find(item => !dismissed.has(item.id)) ?? null;
+  // While its bell may ring, an alarm holds the wall lit. One nobody answered gives way to Ro after that (Ro's small
+  // card says it), and is there again when someone wakes the wall.
+  const resting = useRest(state => state.active);
+  const silentAt = (item: Timer) => doneAt(item, now) + BELL_MAX_MS;
+  const open = finished.filter(item => !dismissed.has(item.id));
+  const timer = open.find(item => now < silentAt(item)) ?? (resting ? null : open[0]) ?? null;
+  const ringing = !!timer && now < silentAt(timer);
+  useRefreshAt(ringing ? silentAt(timer) : null);
+  useEffect(() => {
+    useRest.setState({ringing});
+  }, [ringing]);
   const id = timer?.id ?? null;
   // The alarm's own timer: its wish and access (one wish per timer).
   const target = `id:${id ?? ''}`;
@@ -298,10 +320,18 @@ export function TimerAlarm() {
   const wish = wishFor(target);
 
   const allowed = access.canCancel === true && !!endpoint && !!epoch;
-  const ring = useBellClaim(id, !!timer && (seenRunning.has(timer.id) || timer.missed === true),
+  // Without Home Assistant nobody else can ring for it: this page does, also when it woke up a little late.
+  const alone = timer?.offline === true;
+  const claimed = useBellClaim(id, !!timer && !alone && (seenRunning.has(timer.id) || timer.missed === true),
     endpoint?.endpoint ?? null, epoch);
+  const ring = alone ? seenRunning.has(timer.id) && now - (timer.deadline ?? now) < BELL_MAX_MS : claimed;
   const stop = () => {
     if (!timer || !endpoint || !epoch) return;
+    // Nothing can be sent, and it is only this page that rings.
+    if (alone) {
+      close();
+      return;
+    }
     send(endpoint.endpoint, epoch, {action: 'acknowledge_finished', timerId: timer.id});
   };
   const close = () => {
@@ -313,22 +343,26 @@ export function TimerAlarm() {
       name: timer.name === 'Timer' ? '' : timer.name ?? ''});
   };
   return (
-    <AnimatePresence>
-      {timer ? (
-        <FocusScope key={timer.id} autoFocus restoreFocus>
-          <AlarmView
-            timer={timer}
-            allowed={allowed}
-            busy={waiting(wish)}
-            notice={wishNotice(wish)}
-            onStop={stop}
-            onClose={close}
-            onAdd={add}
-            rangAt={doneAt(timer, now)}
-            bell={ring}
-          />
-        </FocusScope>
-      ) : null}
-    </AnimatePresence>
+    // React Aria makes everything outside an open sheet inert and closes the sheet on a tap there, except its top
+    // layer. The alarm is that layer: it takes every tap itself, and the sheet under it stays as it was.
+    <div data-react-aria-top-layer="true">
+      <AnimatePresence>
+        {timer ? (
+          <FocusScope key={timer.id} autoFocus restoreFocus>
+            <AlarmView
+              timer={timer}
+              allowed={allowed}
+              busy={waiting(wish)}
+              notice={wishNotice(wish)}
+              onStop={stop}
+              onClose={close}
+              onAdd={add}
+              rangAt={doneAt(timer, now)}
+              bell={ring}
+            />
+          </FocusScope>
+        ) : null}
+      </AnimatePresence>
+    </div>
   );
 }

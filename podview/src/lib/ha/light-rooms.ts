@@ -6,7 +6,8 @@
 // is Hue's scene select (its state is the scene's name). Nothing is guessed: a scene without a brightness shows no %.
 // A wish (a tap not yet confirmed by HA) is shown at once over HA's state (commands.ts).
 import type {Room} from './catalog';
-import type {Wish} from './commands';
+import {failed, inFlight} from './commands';
+import type {Outcome, Wish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {brightnessKey, lightModel, powerKey} from './lights';
@@ -14,6 +15,7 @@ import type {LightModel} from './lights';
 
 export type Read = (entityId: string) => HassEntityState | null;
 export type ReadWish = (key: string) => Wish | undefined;
+export type ReadOutcome = (key: string) => Outcome | undefined;
 
 // A group seen once stays a group, also when HA drops its attributes while it is unavailable.
 const groups = new Set<string>();
@@ -27,7 +29,8 @@ export function isGroupLight(entity: HassEntityState | null): boolean {
 
 export const sceneKey = (roomId: string) => `${roomId}:scene`;
 
-const pending = (wish: Wish | undefined) => !!wish && (wish.phase === 'sending' || wish.phase === 'awaiting');
+const newest = (wishes: (Wish | undefined)[]) =>
+  wishes.reduce<Wish | undefined>((last, wish) => wish && wish.seq > (last?.seq ?? 0) ? wish : last, undefined);
 
 export interface LampView {
   entityId: string;
@@ -42,6 +45,8 @@ export interface LampView {
   level: number | null;
   status: string;
   dot: 'on' | 'off' | 'unknown';
+  /** The lamp's own tap that failed, while it is told. */
+  failure: Wish | null;
 }
 
 export interface SceneView {
@@ -81,6 +86,10 @@ export interface RoomLights {
   activeScene: string | null;
   /** A scene tap on its way (shown chosen before HA confirms it). */
   scenePending: boolean;
+  /** A switch or level of the room or one of its lamps is on its way. */
+  busy: boolean;
+  /** The newest tap in the room that failed, on whichever control, while it is told. */
+  failure: Wish | null;
 }
 
 const pct = (raw: unknown) => typeof raw === 'number' && raw >= 0 && raw <= 255
@@ -96,7 +105,7 @@ function summary(entity: HassEntityState): LightModel {
     available: !UNAVAILABLE.has(entity.state), on, dimmable: level !== null, brightness: level};
 }
 
-function lampView(entity: HassEntityState, wish: ReadWish, groupWish: Wish | undefined,
+function lampView(entity: HassEntityState, wish: ReadWish, outcome: ReadOutcome, groupWish: Wish | undefined,
   detail: boolean): LampView {
   const model = detail ? lightModel(entity) : summary(entity);
   const unavailable = entity.state === 'unavailable';
@@ -105,10 +114,14 @@ function lampView(entity: HassEntityState, wish: ReadWish, groupWish: Wish | und
   const known = entity.state === 'on' || entity.state === 'off';
   const power = wish(powerKey(entity.entity_id));
   const level = wish(brightnessKey(entity.entity_id));
-  // The room's switch (a group) speaks for every lamp it reaches until HA shows the result.
-  const on = !known ? false : pending(power) ? power?.value === true
-    : pending(groupWish) ? groupWish?.value === true : model.on;
-  const brightness = on && model.dimmable ? (pending(level) ? (level?.value as number) : model.brightness) : null;
+  // The room's switch (a group) speaks for every lamp it reaches until HA shows the result, except a lamp tapped
+  // after it: the newest press wins, also once the lamp's own is confirmed. A chosen level is a lamp turned on.
+  const mine = newest([power, level].filter(inFlight));
+  const seq = Math.max(mine?.seq ?? 0, outcome(powerKey(entity.entity_id))?.seq ?? 0,
+    outcome(brightnessKey(entity.entity_id))?.seq ?? 0);
+  const spoken = inFlight(groupWish) && groupWish.seq > seq ? groupWish : mine;
+  const on = !known ? false : spoken ? spoken.value !== false : model.on;
+  const brightness = on && model.dimmable ? (inFlight(level) ? (level.value as number) : model.brightness) : null;
   return {
     entityId: entity.entity_id,
     name: model.name,
@@ -119,6 +132,7 @@ function lampView(entity: HassEntityState, wish: ReadWish, groupWish: Wish | und
     level: brightness,
     status: unavailable ? 'Ikke forbundet' : !known ? 'Status ukendt' : on ? 'Tændt' : 'Slukket',
     dot: !known ? 'unknown' : on ? 'on' : 'off',
+    failure: newest([power, level].filter(failed)) ?? null,
   };
 }
 
@@ -144,15 +158,15 @@ const same = (a: string, b: string) => a.trim().toLocaleLowerCase('da-DK') === b
 
 /** Without a link to HA the rooms are read from the last known states (they stay controllable: a tap says it was
  *  not sent). */
-export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false, detail = true}:
-  {own?: boolean; detail?: boolean} = {}): RoomLights {
+export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false, detail = true,
+  outcome = () => undefined}: {own?: boolean; detail?: boolean; outcome?: ReadOutcome} = {}): RoomLights {
   const entities = room.lights.map(read).filter((entity): entity is HassEntityState => !!entity);
   const groupEntities = entities.filter(isGroupLight);
   // The room's group: Hue's room group first, else a group whose members are this room's lamps.
   const group = groupEntities.find(entity => entity.attributes.hue_type === 'room') ?? groupEntities[0] ?? null;
   const groupWish = group ? wish(powerKey(group.entity_id)) : undefined;
-  const lamps = entities.filter(entity => !isGroupLight(entity)).map(entity => lampView(entity, wish, groupWish,
-    detail));
+  const lamps = entities.filter(entity => !isGroupLight(entity)).map(entity => lampView(entity, wish, outcome,
+    groupWish, detail));
   const lampsKnown = lamps.filter(lamp => lamp.known).length;
   const lampsOn = lamps.filter(lamp => lamp.on).length;
   const resolved = entities.length === room.lights.length
@@ -161,18 +175,18 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
   // the lamps then only add a lamp switched on that the group has not shown yet. Without a known group the lamps
   // HA reaches decide.
   const groupKnown = !!group && (group.state === 'on' || group.state === 'off');
-  const groupOn = pending(groupWish) ? groupWish?.value === true : group?.state === 'on';
+  const groupOn = inFlight(groupWish) ? groupWish.value === true : group?.state === 'on';
   const known = groupKnown || lampsKnown > 0;
   const on = groupKnown ? groupOn || lampsOn > 0 : lampsOn > 0;
   const state: RoomState = !lamps.length && !group ? 'tom' : !known ? 'ukendt' : on ? 'taendt' : 'slukket';
   const groupModel = group ? (detail ? lightModel(group) : summary(group)) : null;
   const groupLevelWish = group ? wish(brightnessKey(group.entity_id)) : undefined;
   const groupLevel = group && groupModel?.dimmable && groupKnown
-    ? pending(groupLevelWish) ? (groupLevelWish?.value as number) : pct(group.attributes.brightness)
+    ? inFlight(groupLevelWish) ? (groupLevelWish.value as number) : pct(group.attributes.brightness)
     : null;
   const lit = lamps.flatMap(lamp => (lamp.on && lamp.level !== null ? [lamp.level] : []));
   const level = state !== 'taendt' ? null
-    : groupLevel !== null && (group?.state === 'on' || pending(groupLevelWish)) ? groupLevel
+    : groupLevel !== null && (group?.state === 'on' || inFlight(groupLevelWish)) ? groupLevel
       : lit.length ? Math.max(...lit) : null;
   const dimmable = state === 'taendt' && (!!groupModel?.dimmable || lamps.some(lamp => lamp.on && lamp.dimmable));
 
@@ -183,7 +197,7 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
       .some(option => typeof option === 'string' && scenes.some(scene => same(scene.name, option))));
   const select = selects.find(entity => entity.entity_id.endsWith('_scene')) ?? selects[0] ?? null;
   const sceneWish = wish(sceneKey(room.id));
-  const scenePending = pending(sceneWish) && scenes.some(scene => scene.entityId === sceneWish?.value);
+  const scenePending = inFlight(sceneWish) && scenes.some(scene => scene.entityId === sceneWish.value);
   const fromSelect = select ? scenes.find(scene => same(scene.name, select.state))?.entityId ?? null : null;
   return {
     id: room.id,
@@ -200,8 +214,12 @@ export function roomLights(room: Room, read: Read, wish: ReadWish, {own = false,
     dimmable,
     scenes,
     select: select?.entity_id ?? null,
-    activeScene: scenePending ? (sceneWish?.value as string) : fromSelect,
+    activeScene: scenePending ? (sceneWish.value as string) : fromSelect,
     scenePending,
+    busy: [groupWish, groupLevelWish, ...lamps.flatMap(lamp => [wish(powerKey(lamp.entityId)),
+      wish(brightnessKey(lamp.entityId))])].some(inFlight),
+    failure: newest([groupWish, groupLevelWish, sceneWish, ...lamps.map(lamp => lamp.failure ?? undefined)]
+      .filter(failed)) ?? null,
   };
 }
 

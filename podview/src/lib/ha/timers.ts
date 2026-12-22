@@ -12,7 +12,7 @@ import {z} from 'zod';
 import type {Timer} from '../../screens/timer/model';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
-import {callWs, haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
+import {haKeys, readWs, serviceResponse, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
 export const endpointSchema = z.object({
@@ -77,7 +77,7 @@ export const timerKey = (endpoint: string) => [...haKeys.read, 'timers', endpoin
 const readOf = (status: TimerStatus, at = Date.now()): TimerRead => ({status, readAt: at});
 
 export async function readTimers(endpoint: string, source: HaTransport = appTransport): Promise<TimerRead> {
-  const result = await callWs({type: 'podvoice/timer_read', endpoint}, timerStatusSchema, source);
+  const result = await readWs({type: 'podvoice/timer_read', endpoint}, timerStatusSchema, source);
   if (!result.ok) throw queryFailure(result);
   return readOf(result.value);
 }
@@ -138,11 +138,24 @@ export function useTimerStatus(endpoint: string | null, generation: number) {
 
 // The bridge's timers as PodView's timer records (screens/timer/model.ts): the screen's cards draw these unchanged.
 // `now` (ms epoch) is always passed: a clock read hidden in a default would be memoized away by the React Compiler.
-export function bridgeTimers(read: TimerRead | undefined, now: number): Timer[] {
+// `endedAlone`: whether a running timer that reached 0:00 ended with Home Assistant out of reach, so that nobody but
+// this page can say that its time is up (`offline`).
+export function bridgeTimers(read: TimerRead | undefined, now: number,
+  endedAlone: (id: string) => boolean = () => false): Timer[] {
   const status = read?.status;
   if (!read || !status?.ok) return [];
   const elapsed = Math.max(0, Math.floor((now - read.readAt) / 1000));
-  const running = status.timers.map(row => ({
+  const alone = (row: (typeof status.timers)[number]) =>
+    row.state === 'active' && elapsed >= row.seconds_left && endedAlone(row.id);
+  const running = status.timers.map(row => alone(row) ? {
+    id: row.id,
+    name: row.name || 'Timer',
+    status: 'done',
+    remaining: 0,
+    duration: row.duration_seconds ?? null,
+    deadline: read.readAt + row.seconds_left * 1000,
+    offline: true,
+  } : {
     id: row.id,
     name: row.name || 'Timer',
     status: row.state === 'active' ? 'running' : row.state === 'paused' ? 'paused' : 'done',
@@ -152,7 +165,7 @@ export function bridgeTimers(read: TimerRead | undefined, now: number): Timer[] 
     // »Færdig kl. 14.39«: from the read, so it holds still between ticks.
     deadline: row.state === 'active' ? read.readAt + row.seconds_left * 1000 : null,
     ownerBootId: status.epoch,
-  }));
+  });
   // A finished row carries no duration; the start's own receipt in the history does (the same timer id).
   const finished = status.finished.map(row => ({
     id: row.id,

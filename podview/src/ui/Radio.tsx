@@ -10,13 +10,9 @@ import {useShown} from '../lib/motion/shown';
 import {pressable, TapButton} from './Button';
 import {cx} from './tv';
 
-// The canvas's tint recipe: the station colour mixed toward the paper surface (#F7F6F3).
-export function stationTint(hex: string, t: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const m = 0xF7F6F3;
-  const channel = (shift: number) => Math.round(((n >> shift) & 255) * (1 - t) + ((m >> shift) & 255) * t);
-  return `rgb(${String(channel(16))},${String(channel(8))},${String(channel(0))})`;
-}
+// The canvas's tint recipe: the station colour mixed toward the paper surface (the evening's own after dark).
+export const stationTint = (hex: string, t: number) =>
+  `color-mix(in srgb, var(--color-pv-surface) ${String(Math.round(t * 100))}%, ${hex})`;
 
 const TICKS = Array.from({length: 61}, (_, index) => (index % 10 === 0 ? 96 : index % 5 === 0 ? 64 : 38));
 /** The scale position of the station at `index` of `count` (the canvas: 10 %, 30 %, … 90 % for five). */
@@ -90,7 +86,7 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
     <div
       className={cx('relative flex h-[458px] flex-none flex-col overflow-hidden rounded-pv-widget p-8',
         'shadow-pv-edge transition-[background-color] duration-500 ease-out',
-        has ? '' : off ? 'bg-[#EEEDEA]' : 'bg-pv-surface')}
+        has ? '' : off ? 'bg-pv-surface-2' : 'bg-pv-surface')}
       style={tint ? {backgroundColor: tint} : undefined}
       data-radio-phase={phase}
     >
@@ -101,7 +97,8 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
         </AnimatePresence>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <span className="text-[17px] leading-[normal] font-semibold text-pv-ink-2">{status}</span>
-          <span className={cx('truncate text-[56px] leading-none font-extrabold tracking-[-0.035em]',
+          <span className={cx('-mb-[.14em] truncate pb-[.14em] text-[56px] leading-none',
+            'font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
             off ? 'text-pv-ink-3' : 'text-pv-ink')}>{title}</span>
           <span className="text-[20px] leading-[normal] text-pv-ink-2">{sub}</span>
         </div>
@@ -129,7 +126,6 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
 export interface StationTileProps {
   name: string;
   logo: string;
-  colour: string;
   selected: boolean;
   disabled?: boolean;
   /** The accessible name (the station and where it plays). */
@@ -138,14 +134,15 @@ export interface StationTileProps {
   id?: string;
 }
 
-/** One station on the canvas's grid: the 56-px logo and the name; the chosen one is ringed in its colour. */
-export function StationTile({name, logo, colour, selected, disabled = false, label, onPress, id}: StationTileProps) {
+/** One station on the canvas's grid: the 56-px logo and the name; the chosen one is black (owner, 22 Dec: chosen
+ *  looks the same on every page; its colour stands in the logo). */
+export function StationTile({name, logo, selected, disabled = false, label, onPress, id}: StationTileProps) {
   return (
     <TapButton
       className={cx(pressable, 'flex min-w-0 flex-col items-start gap-2 rounded-pv-widget bg-pv-surface p-4',
         'text-left font-pv text-pv-ink data-[pressed]:scale-[.97] data-[pressed]:brightness-[.92]',
-        'data-[disabled]:opacity-45 transition-[box-shadow] duration-300')}
-      style={{boxShadow: selected && !disabled ? `inset 0 0 0 3px ${colour}` : 'inset 0 0 0 1px rgba(23,23,26,.06)'}}
+        'data-[disabled]:opacity-45 transition-[scale,background-color,color,filter] duration-300',
+        selected && !disabled ? 'bg-pv-ink text-pv-on-dark' : 'shadow-pv-edge')}
       aria-pressed={selected}
       aria-label={label}
       isDisabled={disabled}

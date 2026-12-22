@@ -9,9 +9,12 @@ import {motion, useReducedMotion} from 'motion/react';
 import type {TargetAndTransition, Transition} from 'motion/react';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
+import {ClockTime} from './ClockTime';
 import {SectionTitle} from './Controls';
 import {Fresh} from './Fresh';
 import {Notice} from './Notice';
+import {Glyph} from './glyphs';
+import type {GlyphName} from './glyphs';
 import {ScrollArea} from './ScrollArea';
 import {AiTag} from './AiTag';
 import {cx} from './tv';
@@ -64,6 +67,8 @@ export function WeatherArt({tone, faded = false}: {tone: WeatherArtTone; faded?:
       data-weather-art={tone}
       className={cx(
         'pointer-events-none absolute top-0 right-0 z-0 bg-size-[100%_100%] bg-no-repeat',
+        // The art ends above the advice, so no dots stand behind its words.
+        'mask-[linear-gradient(to_bottom,black_250px,transparent_296px)]',
         art ? 'h-[300px] w-[380px]' : 'h-[360px] w-[470px]',
         art?.image ?? 'bg-[url(/assets/weather/raster/weather-cloud.webp)]',
         faded ? 'opacity-9' : 'opacity-45',
@@ -76,8 +81,8 @@ export function WeatherArt({tone, faded = false}: {tone: WeatherArtTone; faded?:
 export interface WeatherHourCell {
   id: string;
   time: string;
-  /** The condition's icon (an assets/icons path), or null: the place stays. */
-  icon: string | null;
+  /** The condition's glyph (weatherGlyph), or null: the place stays. */
+  icon: GlyphName | null;
   condition: string;
   temperature: string;
   /** »0,4 mm · 60 %« or »10 %«; empty keeps the line's height. */
@@ -124,12 +129,12 @@ function HourCell({hour}: {hour: WeatherHourCell}) {
     'text-pv-weather-ink';
   return (
     <div role="listitem" aria-label={hour.label} className="flex snap-start flex-col items-center gap-2">
-      <span className="font-pv-mono text-[16px] leading-5 font-medium text-pv-weather-line">{hour.time}</span>
+      <ClockTime time={hour.time} className="text-[16px] leading-5 font-medium text-pv-weather-line" />
       {/* The icon and the temperature side by side on one line (owner, 30 Nov): the row stands 36 px lower. The
           temperature in tabular figures, so the hours' numbers keep one width. */}
       <span className="flex h-7 items-center gap-2">
         {hour.icon ? (
-          <img className="size-7" src={hour.icon} alt="" draggable={false} />
+          <Glyph name={hour.icon} size={28} />
         ) : (
           <span className="size-7" aria-hidden="true" />
         )}
@@ -243,7 +248,7 @@ export function WeatherHero(props: WeatherHeroProps) {
 export interface WeatherDayRow {
   id: string;
   day: string;
-  icon: string | null;
+  icon: GlyphName | null;
   condition: string;
   low: string;
   high: string;
@@ -265,10 +270,10 @@ export function WeatherDays({days, credit, creditId}: {days: WeatherDayRow[]; cr
               Number.isFinite(day.length);
             return (
               <div key={day.id} role="listitem" aria-label={day.label}
-                className={'grid h-[65px] grid-cols-[120px_40px_minmax(0,1fr)_60px_60px] items-center gap-4 border-b ' +
-                  'border-pv-ink/7'}>
+                className={'grid h-[65px] grid-cols-[120px_40px_minmax(0,1fr)_60px_60px] items-center gap-4 ' +
+                  'border-pv-ink/7 not-last:border-b'}>
                 <span className="truncate text-[18px] font-bold">{day.day}</span>
-                {day.icon ? <img className="size-7" src={day.icon} alt="" draggable={false} />
+                {day.icon ? <Glyph name={day.icon} size={28} />
                   : <span className="size-7" aria-hidden="true" />}
                 <span className="relative h-2 rounded-[4px] bg-pv-bg">
                   {bar ? (

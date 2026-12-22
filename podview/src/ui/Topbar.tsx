@@ -9,8 +9,10 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Chad} from './Chad';
 import type {ChadPhase} from './Chad';
+import {ClockTime} from './ClockTime';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
+import {TimerCount} from './TimerCount';
 import {cx} from './tv';
 
 // Svar's grille: three calm rows of seven dots, the edge columns a little smaller (a speaker grille).
@@ -307,7 +309,9 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
           'text-[17px] leading-5 font-semibold text-pv-ink-2',
           alone ? 'bg-pv-line px-[17px]' : 'w-20',
           svar.current && 'bg-pv-ink text-pv-on-dark',
-          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
+          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
+          // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
+          state === 'offline' && 'max-w-[168px] text-balance')}>
         {alone && !status ? <Glyph name="answer" size={20} /> : null}
         {label}
       </TapButton>
@@ -347,7 +351,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
               'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
               aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
               <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
-                font-extrabold text-white">!</span>
+                font-extrabold text-pv-on-danger">!</span>
               <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
             </TapButton>
           </motion.span>
@@ -363,7 +367,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                   strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
                     ring.toFixed(1)} />
               </svg>
-              <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{timer.count}</span>
+              <TimerCount count={timer.count} />
             </TapButton>
           </motion.span>
         ) : null}
@@ -452,12 +456,12 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
             <TapButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
               'leading-[1.1] whitespace-nowrap')}
               aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
-              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <ClockTime time={clock} className={BAR_VALUE} />
               <span className="text-[15px] text-pv-ink-3">{date}</span>
             </TapButton>
           ) : (
             <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
-              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <ClockTime time={clock} className={BAR_VALUE} />
               <span className="text-[15px] text-pv-ink-3">{date}</span>
             </div>
           )}
@@ -466,6 +470,10 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
     </nav>
   );
 }
+
+// The bar's weather and clock are twins: the same value line over the same 15-px line, so the date and the condition
+// stand on one baseline.
+const BAR_VALUE = 'text-[21px] font-semibold tracking-[-0.01em]';
 
 // The bar's weather: its mark, the temperature and the condition; a key to Vejr when `onPress` is given (the old
 // wall page's shortcut), plain on Vejr itself.
@@ -483,7 +491,7 @@ function TopbarWeather({weather, onPress}: {
         </svg>
       )}
       <span className="flex min-w-0 flex-col text-left leading-[1.1]">
-        <span className="text-[19px] font-semibold tabular-nums">{weather.temperature}</span>
+        <span className={cx(BAR_VALUE, 'tabular-nums')}>{weather.temperature}</span>
         <span className="text-[15px] whitespace-nowrap text-pv-ink-3">{weather.condition}</span>
       </span>
     </>

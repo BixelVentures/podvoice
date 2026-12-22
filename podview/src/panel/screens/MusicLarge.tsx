@@ -1,12 +1,22 @@
 import {EMPTY_CATALOG} from '../../lib/ha/catalog';
 import {
-  dayPartOf, dayPartTitle, useFindWaiting, usePicks, usePlaylists, useRecentContexts,
+  dayPartOf, dayPartTitle, homeShortcuts, usePicks, usePlaylists, useRecentContexts, useWaitingReads,
 } from '../../lib/ha/find-music';
+import {genitive, useStartProfile} from '../../lib/ha/profile';
 import {useCatalog, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
 import {Widget} from '../../ui';
 import {currentScreen, useNav} from '../nav';
+import {useStartDestination} from './Music';
+import {openMix, startItem, useStarting} from './start-music';
+
+const TEXT = {
+  forslag: {prim: 'Forslag', ctx: ''},
+  seneste: {prim: 'Hør igen', ctx: 'Senest spillet'},
+  playlister: {prim: 'Playlister', ctx: 'Fra jeres bibliotek'},
+  soeg: {prim: 'Find musik', ctx: 'Søg efter sange og kunstnere'},
+} as const;
 
 export function MusicLarge() {
   // Hjem stays mounted under other screens and Ro. Only the visible wall may request Find musik's current picks.
@@ -24,24 +34,38 @@ export function MusicLarge() {
 
   // The existing staggered warm-up owns both fallback reads. Never issue a second library request from the tile.
   const library = usePlaylists(false);
-  const playlists = library.data?.items;
-  const recent = useRecentContexts(false).data?.items;
-  const waiting = useFindWaiting(state => state.reads);
+  const history = useRecentContexts(false);
+  const own = library.data?.items ?? [];
+  const recent = history.data?.items ?? [];
+  const waiting = useWaitingReads();
   const push = useNav(state => state.push);
-  const own = !!playlists?.length;
-  // A cold read is not an empty library. Never paint recent covers just to replace them a moment later.
+  const destination = useStartDestination();
+  const starting = useStarting();
+  // A cold read is not an empty library. Never paint playlists just to replace them with what was heard a moment later.
   // After a failed read, keep the fallback visible during a reconnect, even when the query is pending again.
-  const fallback = own ? playlists : library.isFetched ? recent : undefined;
-  const items = moment ?? fallback;
-  const hasItems = !!items?.length;
-  const stale = moment ? picks.data?.stale : waiting[own ? 'playlists' : 'recent'];
-  const context = moment ? dayPartTitle(now, part) : own ? 'Fra jeres bibliotek' : 'Senest spillet';
+  const heard = history.isFetched ? homeShortcuts(undefined, recent, []) : [];
+  const settled = heard.length === 3 || (history.isFetched && library.isFetched);
+  const items = moment?.length ? homeShortcuts(moment, recent, own) : settled ? homeShortcuts(undefined, recent, own)
+    : [];
+  const state = !items.length ? 'soeg' : moment?.length ? 'forslag' : heard.length ? 'seneste' : 'playlister';
+  const stale = moment?.length ? picks.data?.stale : waiting(heard.length ? 'recent' : 'playlists');
+  const borrowed = useStartProfile();
+  // A borrowed profile's lists are that person's, never »jeres«.
+  const whose = borrowed ? `Fra ${genitive(borrowed.name)} bibliotek` : null;
+  const ctx = state === 'forslag' ? dayPartTitle(now, part)
+    : state === 'seneste' && heard.length < items.length ? whose ?? 'Fra jeres musik'
+      : state === 'playlister' && whose ? whose : TEXT[state].ctx;
   return (
-    <Widget id="home-music" kind="musik" size="L"
-      state={moment ? 'forslag' : own ? 'playlister' : hasItems ? 'seneste' : 'soeg'}
-      prim={moment ? 'Forslag' : own ? 'Playlister' : hasItems ? 'Hør igen' : 'Find musik'}
-      ctx={hasItems ? (stale ? 'Sidst hentet' : context) : 'Søg efter sange og kunstnere'}
-      musicRows={items?.slice(0, 3) ?? []} opens="find" description="Åbn Find musik"
-      onPress={() => { push('find'); }} />
+    <Widget id="home-music" kind="musik" size="L" state={state} prim={TEXT[state].prim}
+      ctx={items.length && stale ? 'Sidst hentet' : ctx} opens="find" description="Åbn Find musik"
+      onPress={() => { push('find'); }}
+      musicRows={items.map(item => ({
+        uri: item.uri, name: item.name, artwork: item.artwork, busy: starting === item.uri, disabled: !destination,
+        onOpen: () => {
+          push('find');
+          openMix(item);
+        },
+        onPlay: () => { startItem(destination, item, 'home'); },
+      }))} />
   );
 }

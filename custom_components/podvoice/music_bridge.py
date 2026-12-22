@@ -32,6 +32,8 @@ from homeassistant.helpers import entity_registry as er
 
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
+# PodConnect's mark on a family member's Spotify profile: it belongs to the home with this entry id and has no rooms.
+_PROFILE_OF = "home_entry_id"
 _LOGGER = logging.getLogger(__name__)
 
 QUEUE_ACTION = "play_queue_occurrence"
@@ -50,6 +52,8 @@ _OPTION = re.compile(r"^[a-f0-9]{24}$")
 _TRACK = re.compile(r"^spotify:track:[A-Za-z0-9]{22}$")
 _ENTITY = vol.All(str, vol.Match(r"^media_player\.[a-z0-9_]{1,200}$"))
 _READ_BUDGET = 10
+# PodConnect answers a profile change within 30 s: a conversation may finish first, then Spotify's login.
+_CHOOSE_BUDGET = 33
 _SEND_BUDGET = 15
 _MAX_RADIO_BYTES = 32768
 
@@ -111,6 +115,67 @@ def entity_for_room(hass: HomeAssistant, room_id: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def account_key(hass: HomeAssistant, entry_id: str | None = None) -> str | None:
+    """Whose Spotify lists PodConnect answers with now: an opaque key, never a name.
+
+    PodConnect's entry (`entry_id`, else the active one) stays when the wall changes profile, so everything kept
+    from one person's Spotify is kept under this key. Without profiles it is the entry's own id.
+    """
+    for entry in hass.config_entries.async_entries(PODCONNECT):
+        data = getattr(entry, "runtime_data", None)
+        if entry.entry_id == entry_id or (entry_id is None and getattr(data, "active", False)):
+            key = getattr(data, "account_key", None)
+            return key if isinstance(key, str) and key else entry.entry_id
+    return entry_id
+
+
+def _home(hass: HomeAssistant) -> str | None:
+    """PodConnect's own loaded entry: »Huset«. Added profiles only keep a login."""
+    for entry in hass.config_entries.async_entries(PODCONNECT):
+        if getattr(getattr(entry, "runtime_data", None), "active", False):
+            return entry.entry_id
+    return None
+
+
+def says_whose(hass: HomeAssistant, handler):
+    """A list service whose answer carries the profile it was read for (`account`; absent is »Huset«).
+
+    An answer that arrives after the profile changed is refused: the panel never keeps it under the new one.
+    """
+
+    async def answered(call: ServiceCall) -> dict:
+        whose = account_key(hass)
+        reply = await handler(call)
+        if account_key(hass) != whose:
+            empty = {key: [] for key, value in reply.items() if isinstance(value, list)}
+            return {"ok": False, "error": "account_unavailable", **empty}
+        return reply if whose == _home(hass) else {**reply, "account": whose}
+
+    return answered
+
+
+async def music_choose_profile(hass: HomeAssistant, profile_id: str) -> dict:
+    """Ask PodConnect once to use a profile's Spotify. Without a readable answer the outcome is unknown."""
+    lost = {"ok": False, "phase": "failed", "reason": "unknown", "chosen": None, "playing": None}
+    home = _home(hass)
+    if home is None or not hass.services.has_service(PODCONNECT, "choose_profile"):
+        return {**lost, "reason": "needs_update"}
+    try:
+        async with asyncio.timeout(_CHOOSE_BUDGET):
+            reply = await hass.services.async_call(
+                PODCONNECT,
+                "choose_profile",
+                {"config_entry_id": home, "profile_id": profile_id},
+                blocking=True,
+                return_response=True,
+            )
+    except (HomeAssistantError, vol.Invalid, TimeoutError):
+        return lost
+    if not isinstance(reply, dict) or type(reply.get("ok")) is not bool:
+        return lost
+    return {key: reply[key] if type(reply.get(key)) in (str, bool) else None for key in lost}
+
+
 async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
     """One PodConnect service call with its response; raises when PodConnect does not answer."""
     if not hass.services.has_service(PODCONNECT, service):
@@ -119,6 +184,49 @@ async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
         return await hass.services.async_call(
             PODCONNECT, service, data, blocking=True, return_response=True
         )
+
+
+# Why PodConnect did nothing: its closed codes (custom_components/podconnect/reasons.py), which the wall says in Danish.
+_CAUSES = frozenset(
+    {
+        "spotify_paused",
+        "spotify_unreachable",
+        "spotify_refused",
+        "speaker_not_on_spotify",
+        "speaker_unreachable",
+        "speaker_not_ready",
+        "other_room_busy",
+        "room_not_playing",
+        "not_for_radio",
+        "superseded",
+    }
+)
+# The same, but waiting does not help: somebody must log in, or the account is in use.
+_LASTING = frozenset(
+    {
+        "spotify_login_needed",
+        "profile_plays_elsewhere",
+        "profile_unconfirmed",
+        "profile_login_failed",
+    }
+)
+# The family's speaker rules; these always mean that nothing happened.
+_RULES = frozenset({"room_action_not_allowed", "other_account_playing", "room_unknown"})
+
+
+def _told(err: Exception) -> dict | None:
+    """What PodConnect itself says about a call that failed; None when it says nothing the wall may pass on.
+
+    Only a code from the closed lists goes further, never the message or its placeholders (they name rooms). It is a
+    refusal only when PodConnect says that nothing happened.
+    """
+    if getattr(err, "translation_domain", None) != PODCONNECT:
+        return None
+    code = getattr(err, "translation_key", None)
+    outcome = (getattr(err, "translation_placeholders", None) or {}).get("outcome")
+    if code in _RULES or (code in _CAUSES | _LASTING and outcome == "nothing_happened"):
+        return {"ok": False, "outcome": "rejected", "reason": code}
+    return {"ok": False, "outcome": "unknown"} if outcome == "unknown" else None
 
 
 def _text(value: object, limit: int = 256) -> str:
@@ -530,8 +638,16 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
     while True:
         try:
             kind, detail = await _choose_once(hass, room, option_id, uri)
-        except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
-            kind, detail = "rejected", {"reason": "unavailable"}
+        except (
+            LookupError,
+            KeyError,
+            TypeError,
+            HomeAssistantError,
+            TimeoutError,
+            vol.Invalid,
+        ) as err:
+            # Nothing is sent before the commit, so an unknown outcome here is still a choice that was not made.
+            kind, detail = "rejected", {"reason": (_told(err) or {}).get("reason", "unavailable")}
         if kind == "sent":
             break
         reason = detail["reason"]
@@ -553,17 +669,18 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
                 await hass.services.async_call(
                     "media_player", "media_play", {"entity_id": entity_id}, blocking=True
                 )
-            except (HomeAssistantError, TimeoutError, vol.Invalid):
-                return {**rejected, "reason": "resume_failed"}
+            except (HomeAssistantError, TimeoutError, vol.Invalid) as err:
+                return _told(err) or {**rejected, "reason": "resume_failed"}
             deadline = loop.time() + _RESUMED_BUDGET
             continue
-        if reason not in TRANSIENT or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
+        passing = reason in TRANSIENT or reason in _CAUSES
+        if not passing or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
             return {**rejected, "reason": reason}
         await asyncio.sleep(_CHOICE_RETRY)
     try:
         receipt = await podconnect(hass, "control_room_queue", detail)
-    except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
-        return {"ok": False, "outcome": "unknown"}
+    except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid) as err:
+        return _told(err) or {"ok": False, "outcome": "unknown"}
     outcome = receipt.get("outcome") if isinstance(receipt, dict) else None
     if outcome not in ("accepted", "rejected", "unknown"):
         outcome = "unknown"
@@ -599,9 +716,10 @@ async def music_move(hass: HomeAssistant, entity_id: str, target_entity_id: str)
             )
     except vol.Invalid:
         return {**rejected, "reason": "invalid"}
-    except (HomeAssistantError, TimeoutError):
-        # PodConnect may have moved part of the way: the rooms' own states tell; nothing is sent again.
-        return {"ok": False, "outcome": "unknown"}
+    except (HomeAssistantError, TimeoutError) as err:
+        # PodConnect may have moved part of the way unless it says that nothing happened: the rooms' own states tell;
+        # nothing is sent again.
+        return _told(err) or {"ok": False, "outcome": "unknown"}
     return {"ok": True, "outcome": "accepted"}
 
 
@@ -662,6 +780,8 @@ class Radio:
         self.hass = hass
         self.endpoint = endpoint
         self.session = session
+        # Asked of the Supervisor once and kept until a request with it fails.
+        self._known: tuple[str, str] | None = None
 
     def _session(self):
         if self.session is None:
@@ -673,13 +793,16 @@ class Radio:
     async def _json(
         self, method: str, path: str, *, body: dict | None = None, budget: int = _READ_BUDGET
     ):
-        base, token = await self.endpoint(self.hass)
+        known, self._known = self._known, None
+        base, token = endpoint = known or await self.endpoint(self.hass)
         headers = {"X-PodConnect-Token": token, "Accept": "application/json"}
         try:
             async with asyncio.timeout(budget):
                 async with self._session().request(
                     method, base + path, json=body, headers=headers, allow_redirects=False
                 ) as response:
+                    if response.status == 401 and known and method == "GET":
+                        return await self._json(method, path, budget=budget)  # A new token.
                     if response.status == 401:
                         raise RadioUnavailable("unauthorized")
                     if response.status not in (200, 409, 503):
@@ -689,6 +812,7 @@ class Radio:
             raise
         except Exception as err:  # Timeouts, refused connections and aiohttp's ClientError family.
             raise RadioUnavailable("unreachable") from err
+        self._known = endpoint
         if len(raw) > _MAX_RADIO_BYTES:
             raise RadioUnavailable("unreadable")
         try:
@@ -850,6 +974,9 @@ RADIO_STATE_SCHEMA = vol.Schema({})
 SHELVES = ("top_tracks", "recently_played")
 SHELF_SCHEMA = vol.Schema({vol.Required("shelf"): vol.In(SHELVES)})
 SPEAKER_ROOMS_SCHEMA = vol.Schema({})
+CHOOSE_PROFILE_SCHEMA = vol.Schema(
+    {vol.Required("profile_id"): vol.All(str, vol.Match(r"^[A-Za-z0-9_-]{1,64}\Z"))}
+)
 RADIO_COMMAND_SCHEMA = vol.Schema(
     {
         vol.Required("action"): vol.In(RADIO_ACTIONS),
@@ -864,18 +991,24 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
     """One of PodConnect's library reads for Find musik (the only account, as PodConnect resolves it)."""
     if shelf not in SHELVES:
         raise HomeAssistantError("Unknown shelf")
-    last = _last_shelves(hass)
+    last, whose = _last_shelves(hass), account_key(hass)
     try:
         response = await podconnect(hass, shelf, {})
     except HomeAssistantError as error:
         # PodConnect says »rate limited« in its own words (the text is never shown): the last rows stay, marked.
         if "rate limit" in str(error).lower():
-            if shelf in last:
-                return {"ok": True, "tracks": last[shelf], "stale": "rate_limited"}
+            if (whose, shelf) in last:
+                return {"ok": True, "tracks": last[whose, shelf], "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "tracks": []}
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     except (LookupError, TimeoutError):
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
+    if account_key(hass) != whose:
+        return {
+            "ok": False,
+            "error": "account_unavailable",
+            "tracks": [],
+        }  # The profile changed meanwhile.
     tracks = response.get("tracks") if isinstance(response, dict) else None
     if not isinstance(tracks, list):
         return {"ok": False, "error": "unreadable", "tracks": []}
@@ -893,7 +1026,7 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
                 "artwork": url if isinstance(url, str) and url.startswith("https://") else None,
             }
         )
-    last[shelf] = rows
+    last[whose, shelf] = rows
     return {"ok": True, "tracks": rows}
 
 
@@ -917,6 +1050,8 @@ async def speaker_rooms(hass: HomeAssistant) -> dict:
     for account in hass.config_entries.async_entries(PODCONNECT):
         if not isinstance(account.entry_id, str):
             continue
+        if getattr(account, "disabled_by", None) or _PROFILE_OF in getattr(account, "data", {}):
+            continue  # Turned off, or a profile: the home answers for the rooms.
         try:
             response = await podconnect(
                 hass, "get_targets_with_room_context", {"config_entry_id": account.entry_id}
@@ -1003,13 +1138,18 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await music_shelf(hass, call.data["shelf"])
 
+    async def choose_profile(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await music_choose_profile(hass, call.data["profile_id"])
+
     async def rooms(call: ServiceCall) -> dict:
         await signed_in(call)
         return await speaker_rooms(hass)
 
     services = (
         ("speaker_rooms", rooms, SPEAKER_ROOMS_SCHEMA),
-        ("music_shelf", shelf, SHELF_SCHEMA),
+        ("music_shelf", says_whose(hass, shelf), SHELF_SCHEMA),
+        ("music_choose_profile", choose_profile, CHOOSE_PROFILE_SCHEMA),
         ("music_queue", queue, QUEUE_SCHEMA),
         ("music_queue_play", queue_play, QUEUE_PLAY_SCHEMA),
         ("music_queue_add", queue_add, QUEUE_ADD_SCHEMA),

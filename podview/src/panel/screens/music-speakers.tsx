@@ -7,16 +7,19 @@
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {aboutProfile} from '../../lib/ha/errors';
+import {NOT_SENT_TEXT, OUTCOME, rejectedText, UNKNOWN_TEXT} from '../../lib/ha/outcome';
+import {commands, failed as failedWish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {lastKnownPlayers} from '../../lib/ha/media';
 import {accountOf, isActive, MOVE_KEY, ownMusic, speakers, START_KEY, useSpeakers} from '../../lib/ha/podconnect';
 import type {PickerContext} from '../../lib/ha/podconnect';
 import {RADIO_KEY, useRadio} from '../../lib/ha/radio';
 import {useEntities, useEntity, useLink} from '../../lib/ha/transport';
-import {useRoomCatalog} from '../../lib/ha/speaker-rooms';
+import {useLastRoomCatalog, useRoomCatalog} from '../../lib/ha/speaker-rooms';
+import type {Catalog} from '../../lib/ha/catalog';
 import {cx, Notice as KitNotice, pressable, SheetRow} from '../../ui';
-import {NOT_SENT_TEXT, Notice, wishNotice} from '../ui';
+import {wishNotice} from '../ui';
 
 export const OTHER_ACCOUNT = 'En anden Spotify-konto spiller her';
 
@@ -49,14 +52,17 @@ export const nameOf = (entity: HassEntityState | null, entityId: string) => {
 
 // Every PodConnect speaker HA has, with its room's name: the rooms' players, then those HA has not placed (null).
 export function useAllSpeakers(): {id: string; room: string | null}[] {
-  const catalog = useRoomCatalog();
-  return [...catalog.rooms.flatMap(room => room.players.map(id => ({id, room: room.name}))),
-    ...catalog.unplaced.players.map(id => ({id, room: null}))];
+  return speakersOf(useRoomCatalog());
 }
 
-// The room a speaker is in, by PodConnect's room rules (else HA's area), or null.
+export const speakersOf = (catalog: Catalog): {id: string; room: string | null}[] =>
+  [...catalog.rooms.flatMap(room => room.players.map(id => ({id, room: room.name}))),
+    ...catalog.unplaced.players.map(id => ({id, room: null}))];
+
+// The room a speaker is in, by PodConnect's room rules (else HA's area), or null. A name only: the last confirmed one
+// stands while the rooms are read again.
 export function useSpeakerRoom(entityId: string | null): string | null {
-  const all = useAllSpeakers();
+  const all = speakersOf(useLastRoomCatalog());
   return all.find(row => row.id === entityId)?.room ?? null;
 }
 
@@ -74,9 +80,9 @@ export function useNotReady(): ReadonlySet<string> {
 export function useStartFailure(source?: string) {
   const failed = useSpeakers(state => state.failed);
   if (!failed || (source !== undefined && failed.source !== source)) return null;
-  if (failed.outcome === 'unknown') return {level: 'handling' as const, title: 'Afspilning ikke bekræftet'};
+  if (failed.outcome === 'unknown') return {level: 'handling' as const, title: UNKNOWN_TEXT};
   const title = failed.outcome === 'not_sent' ? NOT_SENT_TEXT
-    : [`Kunne ikke starte på ${failed.name}`, failed.reason].filter(Boolean).join(' · ');
+    : aboutProfile(failed.reason) ? failed.reason : rejectedText(failed.reason, failed.name);
   return {level: 'fejl' as const, title};
 }
 
@@ -141,8 +147,12 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
   const [flight, setFlight] = useState<{to: string; moved: boolean} | null>(null);
   const other = accountOf(context.entity) === 'other' && isActive(context.entity);
   const moving = move && pending(move.phase) ? (move.value as string) : null;
-  // A refused or unknown move forgets its row's answer (the notice says what happened).
-  if (flight?.moved && move && !pending(move.phase)) setFlight(null);
+  // A move that did not come through is told on the speaker that was tapped, until the next tap or the sheet closes.
+  const [problem, setProblem] = useState<{to: string; seq: number; text: string} | null>(null);
+  if (failedWish(move) && problem?.seq !== move.seq) {
+    setFlight(null);
+    setProblem({to: move.value as string, seq: move.seq, text: wishNotice(move)});
+  }
   const done = !!flight && (!flight.moved || !move);
   useEffect(() => {
     if (!done || !onDone) return;
@@ -168,17 +178,18 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
           const status = flying ? 'Flytter…' : confirmed ? (flight.moved ? 'Flyttet' : 'Valgt') : chosen ? 'Valgt'
             : actual ? 'Spiller nu' : '';
           const title = typeof entity?.attributes.media_title === 'string' ? entity.attributes.media_title : '';
-          const state = !ready ? 'Ikke klar' : failed ? 'Kunne ikke starte · Prøv igen'
+          const state = !ready ? 'Ikke klar' : problem?.to === id ? problem.text : failed ? `${OUTCOME.rejected} · Prøv igen`
             : entity.state === 'playing' && title ? `Spiller · ${title}`
               : entity.state === 'paused' && title ? `På pause · ${title}` : '';
           const speaker = nameOf(entity, id);
           return (
             <SheetRow key={id} data-speaker-id={id} data-ready={ready ? 'true' : 'false'}
-              data-failed={failed ? 'true' : undefined} name={room ?? speaker}
+              data-failed={failed || problem?.to === id ? 'true' : undefined} name={room ?? speaker}
               detail={[room && room !== speaker ? speaker : '', state].filter(Boolean).join(' · ')}
               {...(status ? {status} : {})} pending={flying} done={confirmed}
-              chosen={chosen || confirmed || (!queued && !moving && !next && actual)} isDisabled={!ready || other}
+              chosen={chosen || confirmed || (!queued && !moving && !next && actual)} isDisabled={!ready || (other && accountOf(entity) === 'other' && isActive(entity))}
               onPress={() => {
+                setProblem(told => told && {...told, to: ''});
                 const result = speakers.choose(id, context);
                 onChoose?.(id);
                 if (result === 'move') setFlight({to: id, moved: true});
@@ -191,7 +202,6 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
       <p className="text-pv-body text-pv-ink-3" role="status" hidden={!note}>
         {note}
       </p>
-      <Notice text={wishNotice(move)} />
     </div>
   );
 }

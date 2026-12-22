@@ -33,16 +33,18 @@ export function Switch({className, children, onChange, ...props}: SwitchProps) {
   );
 }
 
-// K-Switch's look: a 56×34 track in a 44-high box, the knob left (off) or right (on); `dim` greys an on switch whose
-// source is not there. The press belongs to the row around it (Switch).
+// K-Switch's look: a 56×34 track in a 44-high box. On is black with the knob right; off is light grey with a thin
+// edge (it stands on white cards) and the knob left, so the two read apart across the room (owner, 22 Dec). `dim`
+// fades either when its source is not there, on still darker than off. The press belongs to the row around it (Switch).
 export function SwitchMark({on, dim = false, className}: {on: boolean; dim?: boolean; className?: string}) {
   const reduced = useReducedMotion() ?? false;
   return (
     <span className={cx('inline-flex h-11 w-14 shrink-0 items-center justify-center', className)} aria-hidden="true">
       <span className={cx('relative block h-[34px] w-14 rounded-[17px] transition-colors duration-300',
-        dim ? 'bg-pv-ink/16' : on ? 'bg-pv-ink' : 'bg-pv-ink-3')}>
+        on ? dim ? 'bg-pv-ink/45' : 'bg-pv-ink'
+          : cx('bg-pv-switch-off shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.12)]', dim && 'opacity-60'))}>
         {/* The knob travels on the quick spring (canvas .25 s); first paint stands where it is. */}
-        <motion.i className="absolute top-[3px] left-[3px] block size-7 rounded-full bg-pv-surface
+        <motion.i className="absolute top-[3px] left-[3px] block size-7 rounded-full bg-pv-entry
           shadow-pv-lift" initial={false} animate={{x: on ? 22 : 0}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.quick} />
       </span>

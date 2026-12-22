@@ -564,10 +564,10 @@ describe('the wall talk', () => {
     expect(phase()).toBe('idle');
   });
 
-  it('a lost link mid-conversation simply ends it', async () => {
+  it('a lost link mid-conversation ends it and says so', async () => {
     const fake = await listening();
     fake.socket().drop(1006);
-    expect(phase()).toBe('idle');
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.lost});
     expect(fake.track.stop).toHaveBeenCalled();
   });
 
@@ -1226,6 +1226,34 @@ describe('muting only the microphone of this wall talk', () => {
     expect(muted()).toBe(false);
   });
 
+  it('tells the engine of the pause, so the conversation waits: right after the start, and at every press', async () => {
+    const fake = setup({webrtc: false});
+    const told = () => fake.socket().json().filter(message => message.type === 'mic_muted').map(message => message.muted);
+    holdToTalk('kokken', fake.deps);
+    toggleWallMicMute();
+    await settle();
+    fake.socket().open();
+    // The engine has not opened the conversation yet.
+    expect(told()).toEqual([]);
+    fake.socket().server({type: 'hello'});
+    await settle();
+    const kinds = fake.socket().json().map(message => message.type);
+    expect(kinds.indexOf('mic_muted')).toBe(kinds.indexOf('wake') + 1);
+    toggleWallMicMute();
+    toggleWallMicMute();
+    expect(told()).toEqual([true, false, true]);
+    // A new conversation starts unmuted, and says nothing about it.
+    stopWallTalk();
+    fake.socket().drop(1000);
+    const next = setup({webrtc: false});
+    holdToTalk('kokken', next.deps);
+    await settle();
+    next.socket().open();
+    next.socket().server({type: 'hello'});
+    await settle();
+    expect(next.socket().json().map(message => message.type)).not.toContain('mic_muted');
+  });
+
   it('does not open a pending sender, give a misleading cue or let a PCM gate override Live', async () => {
     const fake = await offered();
     toggleWallMicMute();
@@ -1330,6 +1358,45 @@ describe('muting only the microphone of this wall talk', () => {
 });
 
 describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
+  it('says »Jeg svarer« while his voice is heard and »Jeg lytter igen« after it; the microphone stays open', async () => {
+    const fake = await liveListening();
+    const peer = fake.peer();
+    let voice = 0;
+    peer.receiver.getStats = () => Promise.resolve(stats([{type: 'inbound-rtp', kind: 'audio', id: 'rx',
+      timestamp: Date.now(), totalAudioEnergy: Date.now() / 4000, totalSamplesDuration: Date.now() / 1000,
+      audioLevel: voice}]));
+    const after = (samples: number) => vi.advanceTimersByTimeAsync(samples * ACTIVITY_MS);
+    await after(4);
+    expect(phase()).toBe('listening');
+    voice = .3;
+    await after(1);
+    expect(phase()).toBe('speaking');
+    expect(fake.track.enabled).toBe(true);
+    // A breath between two sentences is not the end of the answer.
+    voice = 0;
+    await after(2);
+    expect(phase()).toBe('speaking');
+    voice = .3;
+    await after(1);
+    voice = 0;
+    await after(5);
+    expect(phase()).toBe('followup');
+    // The engine at work (as when it looks something up) stands again after a word on the way.
+    voice = .3;
+    await after(1);
+    fake.socket().server({type: 'state', state: 'THINKING'});
+    expect(phase()).toBe('speaking');
+    voice = 0;
+    await after(5);
+    expect(phase()).toBe('thinking');
+    // A voice nobody can hear is not an answer.
+    fake.socket().server({type: 'state', state: 'LISTENING'});
+    voice = .3;
+    fake.speaker.muted = true;
+    await after(3);
+    expect(phase()).toBe('listening');
+  });
+
   it('keeps received level separate from the mic and clears it on a hold', async () => {
     const fake = await liveListening();
     const peer = fake.peer();
@@ -1366,7 +1433,10 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     peer.receiver.getStats = () => Promise.reject(new Error('missing receiver stats'));
     await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
     expect(useWallOutputLevel.getState()).toBeNull();
-    expect(phase()).toBe('listening');
+    // Heard a moment ago; without evidence he is not said to speak on.
+    expect(phase()).toBe('speaking');
+    await vi.advanceTimersByTimeAsync(3 * ACTIVITY_MS);
+    expect(phase()).toBe('followup');
   });
 
   it('expires a stuck receiver sample and cannot revive it after stop', async () => {
@@ -1714,7 +1784,8 @@ describe('the wall talk over Live (WebRTC, as the Talk tab)', () => {
     expect(sent(fake, 'live_offer')).toHaveLength(0);
     expect(sent(fake, 'wake')).toHaveLength(0);
     expect(sent(retry, 'live_offer')).toHaveLength(1);
-    expect(phase()).toBe('listening');
+    // The retry is live: this peer measures a voice, so Chad is speaking.
+    expect(phase()).toBe('speaking');
   });
 
   it('ignores a local offer promise resolved after the wall was hidden', async () => {

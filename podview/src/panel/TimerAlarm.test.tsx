@@ -1,15 +1,17 @@
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type {ReactNode} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
 import {commands} from '../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
+import {Dialog, Sheet} from '../ui';
 import {resetNav} from './nav';
 import {Shell} from './Shell';
 import {resetBell} from '../lib/audio/bell';
-import {alarmKicker, alarmRinging, BELL_EVERY_MS, BELL_MAX_MS, resetTimerBell, SOUND_FAILED} from './TimerAlarm';
+import {alarmKicker, alarmRinging, BELL_EVERY_MS, BELL_MAX_MS, resetTimerBell, RINGS_ALONE, SOUND_FAILED} from './TimerAlarm';
 
 const EPOCH = 'e'.repeat(32);
 let fake: FakeHass;
@@ -22,7 +24,7 @@ let running: Record<string, unknown>[];
 let claims: Record<string, unknown>[] = [];
 let claimedElsewhere = false;
 
-function mount() {
+function mount(over: ReactNode = null) {
   // Only this test's fake feeds the transport (an earlier test's fake may still publish late effects).
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs: 20, onChange: hass => {
@@ -57,6 +59,7 @@ function mount() {
   return render(
     <Providers>
       <Shell />
+      {over}
     </Providers>,
   );
 }
@@ -94,6 +97,43 @@ describe('Timer alarm on the panel', () => {
     // The alarm comes from the integration's timer bridge; no add-on service is involved in it.
     // Pushed over podvoice/timer_subscribe (read once with podvoice/timer_read), never polled as a service.
     expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+  });
+
+  // An open sheet makes the page outside it inert: the alarm lies over every sheet, so it must stay in reach, take
+  // focus, and leave the sheet as it was (happy-dom has no hit testing: tests/browser/ha_panel_actual_e2e.cjs taps it).
+  it.each([
+    ['a sheet', (closed: () => void, confirmed: () => void) =>
+      <Sheet isOpen title="Afspil på" onClose={closed}><button onClick={confirmed}>Stue</button></Sheet>],
+    ['a confirmation', (closed: () => void, confirmed: () => void) =>
+      <Dialog isOpen title="Lås bilen op?" cancelLabel="Annullér" confirmLabel="Lås op" onCancel={closed}
+        onConfirm={confirmed} />],
+  ])('rings over %s: the first tap stops it and the sheet stands untouched', async (kind, sheet) => {
+    const user = userEvent.setup();
+    const closed = vi.fn();
+    const confirmed = vi.fn();
+    const ringing = finished;
+    finished = [];
+    mount(sheet(closed, confirmed));
+    const behind = await screen.findByRole(kind === 'a sheet' ? 'dialog' : 'alertdialog');
+    finished = ringing;
+    act(() => {
+      fake.pushAll('podvoice/timer_subscribe');
+    });
+    transport.resync();
+    const stop = await screen.findByRole('button', {name: 'Stop alarm'});
+    expect(stop.closest('[inert], [aria-hidden=true]')).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(stop);
+    });
+    await user.click(stop);
+    await waitFor(() => {
+      expect(document.getElementById('timer-alert')).toBeNull();
+    });
+    expect(acknowledged).toHaveLength(1);
+    expect(closed).not.toHaveBeenCalled();
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(behind.isConnected).toBe(true);
+    expect(behind.closest('[inert]')).toBeNull();
   });
 
   it('two finished timers: the name follows the id that Stop will acknowledge', async () => {
@@ -145,7 +185,7 @@ describe('Timer alarm on the panel', () => {
     await waitFor(() => {
       expect(acknowledged).toHaveLength(1);
     });
-    expect(await within(screen.getByRole('alertdialog')).findByText('Timeren findes ikke længere.'))
+    expect(await within(screen.getByRole('alertdialog')).findByText('Blev afvist · Timeren findes ikke længere.'))
       .toBeTruthy();
     expect(started).toHaveLength(0);
   });
@@ -173,7 +213,7 @@ describe('Timer alarm on the panel', () => {
     mount();
     await user.click(await screen.findByRole('button', {name: /^Stop alarm$/}));
     const alarm = screen.getByRole('alertdialog');
-    expect(await within(alarm).findByText('Timeren findes ikke længere.')).toBeTruthy();
+    expect(await within(alarm).findByText('Blev afvist · Timeren findes ikke længere.')).toBeTruthy();
     expect(acknowledged).toHaveLength(1);
   });
 
@@ -356,6 +396,68 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     expect(FakeAudioContext.rings).toHaveLength(0);
   });
 
+  // Home Assistant goes out of reach while a timer with one second left is known.
+  async function loseLink(id: string, state = 'active') {
+    running = [{id, name: 'Pasta', seconds_left: 1, state, duration_seconds: 300}];
+    finished = [];
+    mount();
+    await waitFor(() => {
+      expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+    });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    act(() => { fake.setConnected(false); });
+    // Nothing can be fetched any more: the bell is at hand already.
+    vi.mocked(fetch).mockImplementation(() => Promise.reject(new Error('offline')));
+  }
+  const alarmView = () => screen.queryByRole('alertdialog', {name: 'Tiden er gået'});
+
+  it('without Home Assistant the wall rings at 0:00 by itself, says why, and is stopped here; nothing is sent',
+    async () => {
+      const user = userEvent.setup();
+      await loseLink('alone');
+      expect(await screen.findByRole('alertdialog', {name: 'Tiden er gået'}, {timeout: 3000})).toBeTruthy();
+      expect(screen.getByText(RINGS_ALONE)).toBeTruthy();
+      await waitFor(() => { expect(FakeAudioContext.rings).toHaveLength(1); });
+      expect(claims).toHaveLength(0);
+      const id = 'alone';
+      await user.click(screen.getByRole('button', {name: 'Stop alarm'}));
+      await waitFor(() => { expect(alarmView()).toBeNull(); });
+      expect(FakeAudioContext.rings[0]?.stopped).toBe(true);
+      expect(acknowledged).toHaveLength(0);
+      // The link is back and the bridge says it finished: heard once already, no second alarm.
+      running = [];
+      finished = [{id, name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];
+      act(() => { fake.setConnected(true); });
+      await new Promise(resolve => setTimeout(resolve, 500));
+      expect(alarmView()).toBeNull();
+      expect(FakeAudioContext.rings).toHaveLength(1);
+    }, 15_000);
+
+  it('an alarm still ringing when the link returns stays the same one, and is stopped at the bridge', async () => {
+    const user = userEvent.setup();
+    await loseLink('alone-back');
+    const view = await screen.findByRole('alertdialog', {name: 'Tiden er gået'}, {timeout: 3000});
+    const id = 'alone-back';
+    running = [];
+    finished = [{id, name: 'Pasta', alert_state: 'ringing', physical_stopped: false}];
+    act(() => { fake.setConnected(true); });
+    await waitFor(() => { expect(screen.queryByText(RINGS_ALONE)).toBeNull(); });
+    expect(alarmView()).toBe(view);
+    await user.click(screen.getByRole('button', {name: 'Stop alarm'}));
+    await waitFor(() => { expect(acknowledged.map(data => data.timer_id)).toEqual([id]); });
+  }, 15_000);
+
+  it('a paused timer never rings by itself, and an iPad that refuses sound says so', async () => {
+    await loseLink('alone-paused', 'paused');
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    expect(alarmView()).toBeNull();
+    cleanup();
+    FakeAudioContext.allowed = false;
+    resetBell();
+    await loseLink('alone-silent');
+    expect(await screen.findByText(`${RINGS_ALONE} ${SOUND_FAILED}`, {}, {timeout: 5000})).toBeTruthy();
+  }, 15_000);
+
   it('rings again every 4 s, and never longer than 5 minutes from its first ring', async () => {
     expect(BELL_EVERY_MS).toBe(4000);
     expect(BELL_MAX_MS).toBe(300_000);
@@ -372,4 +474,35 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     expect(FakeAudioContext.rings).toHaveLength(2);
     vi.restoreAllMocks();
   }, 15_000);
+
+  it('the roast rings although nobody has answered the pasta from six minutes ago', async () => {
+    const roast = {id: 'steg', name: 'Steg', seconds_left: 700, state: 'active', duration_seconds: 900};
+    running = [{id: 'pasta', name: 'Pasta', seconds_left: 3, state: 'active', duration_seconds: 300}, roast];
+    finished = [];
+    mount();
+    await waitFor(() => {
+      expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const pasta = {id: 'pasta', name: 'Pasta', alert_state: 'requested', physical_stopped: false};
+    running = [roast];
+    finished = [pasta];
+    act(() => { fake.pushAll('podvoice/timer_subscribe'); });
+    transport.resync();
+    await waitFor(() => { expect(FakeAudioContext.rings).toHaveLength(1); });
+    // The pasta rang its five minutes out; the wall is still awake.
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + BELL_MAX_MS + 60_000);
+    await new Promise(resolve => setTimeout(resolve, BELL_EVERY_MS + 300));
+    const before = FakeAudioContext.rings.length;
+    running = [];
+    finished = [pasta, {...pasta, id: 'steg', name: 'Steg'}];
+    act(() => { fake.pushAll('podvoice/timer_subscribe'); });
+    transport.resync();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const after = {rings: FakeAudioContext.rings.length > before, claims: claims.map(item => item.timer_id),
+      kicker: document.querySelector('#timer-alert-kicker')?.textContent};
+    vi.restoreAllMocks();
+    expect(after).toEqual({rings: true, claims: ['pasta', 'steg'], kicker: 'Steg'});
+  }, 30_000);
 });

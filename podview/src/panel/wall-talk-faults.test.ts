@@ -1,5 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {browserDeps, holdToTalk, resetWallTalk, START_TIMEOUT_MS, stopWallTalk, useWallTalk} from './wall-talk';
+import {
+  browserDeps, FAILURE_SHOW_MS, holdToTalk, resetWallTalk, restFailure, START_TIMEOUT_MS, stopWallTalk, useWallTalk,
+} from './wall-talk';
 import type {SocketLike, TalkDeps} from './wall-talk';
 
 const report = vi.hoisted(() => vi.fn());
@@ -29,7 +31,7 @@ function fixture() {
   };
   const send = (message: Record<string, unknown>) => { socket.onmessage?.({data: JSON.stringify(message)}); };
   const state = (name: string) => { send({type: 'state', state: name}); };
-  const close = (code: number) => { socket.onclose?.({code}); };
+  const close = (code: number, reason = '') => { socket.onclose?.({code, reason}); };
   const start = async () => {
     holdToTalk('private-room', deps);
     await vi.advanceTimersByTimeAsync(0);
@@ -139,13 +141,13 @@ describe('Wall talk outcome reporting', () => {
       expect(report.mock.calls).toEqual([['talk', result, 0]]);
     });
 
-  it('reports a dropped link without altering the existing idle UI', async () => {
+  it('says that a dropped link ended the conversation', async () => {
     const {start, listen, close} = fixture();
     await start();
     await listen();
     vi.advanceTimersByTime(180);
     close(1006);
-    expect(useWallTalk.getState().phase).toBe('idle');
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: 'Forbindelsen blev afbrudt'});
     expect(report.mock.calls).toEqual([['talk', 'offline', 180]]);
   });
 
@@ -174,5 +176,86 @@ describe('Wall talk outcome reporting', () => {
     send({type: 'error', error: 'private server text', code: 'untrusted value'});
     state('IDLE');
     expect(report.mock.calls).toEqual([['talk', 'error', 0]]);
+  });
+
+  it.each([
+    ['no_credit', 'Saldoen hos OpenAI er brugt.', true],
+    ['missing_key', 'Nøglen til OpenAI mangler. Tilføj den i PodVoice.', true],
+    ['invalid_key', 'Nøglen til OpenAI blev afvist. Ret den i PodVoice.', true],
+    ['provider_down', 'Taletjenesten er nede lige nu. Prøv om lidt.', false],
+    ['private new code', 'Samtalen kunne ikke starte', false],
+  ])('says why the talk cannot start: %s', async (code, failure, stands) => {
+    const {deps, start, send, close} = fixture();
+    await start();
+    send({type: 'hello'});
+    send({type: 'error', code, error: 'private server text'});
+    send({type: 'command_result', command_id: 'wall-private', status: 'rejected'});
+    close(1000);
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure});
+    vi.advanceTimersByTime(FAILURE_SHOW_MS);
+    expect(useWallTalk.getState().phase).toBe(stands ? 'failed' : 'idle');
+    vi.advanceTimersByTime(3_600_000);
+    expect(useWallTalk.getState().phase).toBe(stands ? 'failed' : 'idle');
+    // The next press tries again at once.
+    holdToTalk('private-room', deps);
+    expect(useWallTalk.getState()).toEqual({phase: 'starting', failure: null});
+  });
+
+  it('lets a standing reason go when the user moves on, and only that', async () => {
+    const {start, send} = fixture();
+    await start();
+    restFailure();
+    expect(useWallTalk.getState().phase).toBe('starting');
+    send({type: 'error', code: 'no_credit'});
+    restFailure();
+    expect(useWallTalk.getState()).toEqual({phase: 'idle', failure: null});
+  });
+
+  it.each([['starting', 'PodVoice starter. Vent et øjeblik'], ['', 'PodVoice svarer ikke']])(
+    'tells a PodVoice on its way up from one that is gone (%s)', async (reason, failure) => {
+      const {start, close} = fixture();
+      await start();
+      close(4503, reason);
+      expect(useWallTalk.getState()).toEqual({phase: 'failed', failure});
+    });
+
+  it.each([
+    ['no_credit', 'Saldoen hos OpenAI er brugt.'], ['provider_down', 'Taletjenesten er nede lige nu. Prøv om lidt.'],
+    [undefined, 'Samtalen blev afbrudt'],
+  ])('says so when a conversation breaks (%s), and the next press starts a new one', async (code, failure) => {
+    const {deps, start, send, state, listen} = fixture();
+    await start();
+    await listen();
+    send({type: 'mic', on: false});
+    send({type: 'error', code, error: 'private server text'});
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure});
+    state('CLOSING');
+    state('THINKING');
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure});
+    holdToTalk('private-room', deps);
+    expect(useWallTalk.getState().phase).toBe('starting');
+    expect(report.mock.calls).toEqual([['talk', 'error', 0]]);
+  });
+
+  it('keeps the reason through the engine\u2019s own close', async () => {
+    const {start, send, state, listen} = fixture();
+    await start();
+    await listen();
+    send({type: 'error'});
+    expect(useWallTalk.getState().phase).toBe('listening');
+    state('IDLE');
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: 'Samtalen blev afbrudt'});
+    vi.advanceTimersByTime(FAILURE_SHOW_MS);
+    expect(useWallTalk.getState().phase).toBe('idle');
+  });
+
+  it('forgets a fault the conversation got over', async () => {
+    const {start, send, state, listen} = fixture();
+    await start();
+    await listen();
+    send({type: 'error'});
+    state('LISTENING');
+    state('IDLE');
+    expect(useWallTalk.getState().phase).toBe('idle');
   });
 });

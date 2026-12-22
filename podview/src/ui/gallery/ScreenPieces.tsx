@@ -11,7 +11,7 @@ import {WeatherDays, WeatherHero} from '../Weather';
 import type {WeatherAdvice, WeatherHeroProps} from '../Weather';
 
 const noop = () => undefined;
-const CLOUD = 'assets/icons/cloud.svg';
+const CLOUD = 'cloud' as const;
 const AI = 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.';
 const HOURS = ([['20', '5°', '10 %', '6,2 m/s', 307], ['21', '4°', '9 %', '6,1 m/s', 300],
   ['22', '4°', '9 %', '5,6 m/s', 290], ['23', '3°', '', '5,4 m/s', 285], ['00', '2°', '', '5,1 m/s', 280]] as const)
@@ -34,7 +34,7 @@ const VEJR: Record<string, Partial<WeatherHeroProps>> = {
   raadfejl: {advice: {state: 'text', text: 'Vejrrådet er ikke tilgængeligt lige nu.', ai: false, muted: true}},
   gammel: {advice: {state: 'none'}, line: 'Skyet · Overvej en varm jakke.', fresh: 'Opdateret 11.02', state: 'stale'},
   ukendt: {advice: {state: 'none'}, big: '—', unknown: true, line: 'Vejret kunne ikke hentes', sub: 'Met.no',
-    notice: 'Home Assistant svarer ikke lige nu', state: 'empty'},
+    notice: 'Ingen forbindelse til Home Assistant', state: 'empty'},
 };
 
 const STATIONS = [
@@ -48,7 +48,7 @@ const RADIO: Record<RadioPhase, {index: number | null; status: string; title: st
   starter: {index: 2, status: 'Starter P4 Østjylland…', title: 'P4 Østjylland', sub: 'Musik og regionalt indhold'},
   spiller: {index: 4, status: 'Spiller på Køkkenalrum HomePod', title: 'P8 Jazz', sub: 'Jazz'},
   stoppet: {index: null, status: 'Ingen station valgt', title: 'Vælg station', sub: '5 stationer'},
-  ikketilg: {index: null, status: 'Ikke tilgængelig', title: 'Radio', sub: 'Home Assistant svarer ikke lige nu'},
+  ikketilg: {index: null, status: 'Ikke tilgængelig', title: 'Radio', sub: 'Ingen forbindelse til Home Assistant'},
 };
 
 const COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">' +
@@ -79,12 +79,12 @@ export function ScreenPieces() {
         })}
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles">
           {STATIONS.map((row, index) => (
-            <StationTile key={row.id} {...row} selected={index === 4} label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={index === 4} label={row.name} onPress={noop} />
           ))}
         </div>
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles-off">
           {STATIONS.map(row => (
-            <StationTile key={row.id} {...row} selected={false} disabled label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={false} disabled label={row.name} onPress={noop} />
           ))}
         </div>
       </div>

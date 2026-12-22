@@ -14,7 +14,7 @@
 // 7. The loader: HA busy (the bundle answers 503 twice) delays the panel, it never fails it.
 // 8. A reload while HA is disconnected: the cards are marked last known and a tap says »Ikke sendt«; the link
 //    coming back clears it.
-// 9. The parity screens: Find musik (one queue, AI-valgt, Stemning/Humør, search), »Afspil på« (pull down to close),
+// 9. The parity screens: Find musik (one queue, AI-valgt, Humør, search), »Afspil på« (pull down to close),
 //    Radio (P1 first, starter → needle, Stop in the player and on Ro),
 //    Robot (rooms, settings, recipes, journal), Bil (hero, history, wake warning, the integration's confirmation
 //    step), Svar from the topbar with a live answer and »1 nyt svar«, Ro with its music button and the full-screen
@@ -176,7 +176,8 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.deepEqual([fit.top,fit.player,fit.offset],[24,[784,104,372,692],0],'safe area and player stay aligned');
  // Hjem and Find musik share one set of suggestions for the current day part.
  await panel.getByRole('button',{name:/^Musik, Forslag/}).waitFor({timeout:3000});
- await panel.locator('#home-music').getByText('Rainy Jazz',{exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Åbn Rainy Jazz',exact:true}).waitFor({timeout:3000});
+ await panel.locator('#home-view').getByRole('button',{name:'Afspil Rainy Jazz',exact:true}).waitFor({timeout:3000});
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='music_picks').length),1);
  await panel.locator('#home-timers').scrollIntoViewIfNeeded();
  const lower=await homeGeometry();
@@ -370,8 +371,11 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.equal(await panel.locator('#tasks-rail [aria-current="date"]').textContent(),'I dag');
  await panel.getByRole('button',{name:'Ny pligt'}).tap();
  const sheet=panel.getByRole('dialog');
- await sheet.getByLabel('Opgave').fill('Pak sportstaske');
- await sheet.getByRole('button',{name:'Tilføj pligt'}).tap();
+ const other=sheet.getByLabel('Skriv en anden pligt');
+ await other.fill('Pak sportstaske');
+ await other.press('Enter');
+ await sheet.getByText('Tilføjet · Pak sportstaske').waitFor({timeout:2000});
+ await sheet.getByRole('button',{name:'Luk'}).tap();
  await day.getByRole('button',{name:'Åbn pligt · Pak sportstaske · Oscar'}).waitFor({timeout:2000});
  assert.deepEqual(await page.evaluate(()=>window.fakeHass.ws.filter(m=>m.type==='podvoice/tasks_change')
   .map(m=>m.op)),['update','add'],'a tap issues one write, even as HA pushes the board');
@@ -506,10 +510,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // The tile still opens Lyt nu after a direct queue visit.
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
- await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}),false,
+ await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}).locator('[data-widget-title]'),false,
   {hold:true});
  await panel.locator('#find-view').getByRole('button',{name:/^Afspil /}).first().waitFor();
- // Find musik: »AI-valgt« with its reason, Stemning/Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
+ // Find musik: »AI-valgt« with its reason, Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
  await findMusicSteps(page,{sleep,assert});
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await transition('Radio (cold)',panel.locator('#home-view').getByRole('button',{name:/^Radio, /}),false,{hold:true});
@@ -647,6 +651,18 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.locator('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]').tap();
  const ask=panel.getByRole('alertdialog',{name:'Lås bilen op?'});
  await ask.waitFor();
+ // The alarm rings over the open question: it covers all of it, its one tap stops it, and the question still stands.
+ const unlocks=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='vehicle_command').length);
+ const unlocksBefore=await unlocks();
+ await page.evaluate(()=>window.fakeHass.hass.callService('podvoice','timer_command_v2',
+  {action:'start',seconds:760,name:'Pasta'},undefined,false,true));
+ await page.evaluate(()=>window.fakeHass.finishTimers());
+ await alarm.waitFor();await sleep(500);
+ const unlock=await ask.getByRole('button',{name:'Lås op'}).boundingBox();
+ await page.touchscreen.tap(unlock.x+unlock.width/2,unlock.y+unlock.height/2);await sleep(300);
+ assert.equal(await unlocks(),unlocksBefore,'a tap on the alarm never reaches the sheet under it');
+ await alarm.getByRole('button',{name:'Stop alarm'}).tap();
+ await alarm.waitFor({state:'detached',timeout:3000});
  await ask.getByRole('button',{name:'Lås op'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='vehicle_command'&&c.data.confirmation));
  await sleep(400);
@@ -1048,7 +1064,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByRole('button',{name:/^Lamper/}).tap();
  await row(cold.getByRole('switch',{name:/Stuelampe/})).tap();
  await cold.getByText('Ikke sendt – ingen forbindelse').waitFor({timeout:300});
- assert.equal(await cold.getByText(/Udfald ukendt/).count(),0);
+ assert.equal(await cold.getByText(/Ikke bekræftet/).count(),0);
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.length),0,'nothing was sent without a link');
  await page.evaluate(()=>{window.fakeHass.setConnected(true);});
  await cold.getByText('Forbinder til Home Assistant …').waitFor({state:'detached'});

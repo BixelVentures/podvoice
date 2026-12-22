@@ -656,6 +656,84 @@ async def test_move_never_moves_another_accounts_music_and_failures_are_unknown(
     }
 
 
+def podconnect_error(key, outcome=None, domain="podconnect"):
+    """An error as PodConnect raises it (custom_components/podconnect/reasons.py); its text is never shown."""
+    error = HomeAssistantError("Køkken: timed out")
+    error.translation_domain, error.translation_key = domain, key
+    error.translation_placeholders = {"room": "Køkken", **({"outcome": outcome} if outcome else {})}
+    return error
+
+
+UNKNOWN = {"ok": False, "outcome": "unknown"}
+# What PodConnect raised, and what the wall is told: a refusal only when PodConnect says that nothing happened.
+TOLD = [
+    (podconnect_error("spotify_paused", "nothing_happened"), "spotify_paused"),
+    (podconnect_error("speaker_unreachable", "nothing_happened"), "speaker_unreachable"),
+    (podconnect_error("spotify_login_needed", "nothing_happened"), "spotify_login_needed"),
+    (podconnect_error("profile_plays_elsewhere", "nothing_happened"), "profile_plays_elsewhere"),
+    (podconnect_error("room_action_not_allowed"), "room_action_not_allowed"),
+    (podconnect_error("speaker_unreachable", "unknown"), None),
+    (podconnect_error("no_answer", "unknown"), None),
+    (podconnect_error("no_answer", "nothing_happened"), None),
+    (podconnect_error("spotify_paused"), None),
+    (podconnect_error("Et rum i huset", "nothing_happened"), None),
+    (podconnect_error("spotify_paused", "nothing_happened", domain="other"), None),
+]
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_move_carries_podconnects_own_code_and_an_unknown_outcome_stays_unknown(
+    setup, error, reason
+):
+    hass = setup(handlers={"move_playback": error})
+    result = await module.music_move(hass, "media_player.kokken", "media_player.stue")
+    assert result == ({"ok": False, "outcome": "rejected", "reason": reason} if reason else UNKNOWN)
+    assert [service for service, _ in hass.calls].count("move_playback") == 1
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_sent_queue_row_carries_podconnects_own_code_and_is_never_sent_again(
+    setup, error, reason
+):
+    hass = setup(handlers={"control_room_queue": error})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == ({"ok": False, "outcome": "rejected", "reason": reason} if reason else UNKNOWN)
+    assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+@pytest.mark.parametrize(("error", "reason"), TOLD)
+async def test_a_queue_row_that_could_not_be_prepared_says_why_and_sent_nothing(
+    setup, quick, error, reason
+):
+    hass = setup(handlers={"prepare_room_queue": error})
+    result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": reason or "unavailable"}
+    services = [service for service, _ in hass.calls]
+    # Preparing has no effect, so it is tried again as before; a no that waiting cannot change is an answer at once.
+    at_once = ("room_action_not_allowed", "spotify_login_needed", "profile_plays_elsewhere")
+    assert (services.count("prepare_room_queue") > 1) == (reason not in at_once)
+    assert "control_room_queue" not in services
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [
+        (
+            podconnect_error("speaker_unreachable", "nothing_happened"),
+            {"ok": False, "outcome": "rejected", "reason": "speaker_unreachable"},
+        ),
+        (podconnect_error("no_answer", "unknown"), UNKNOWN),
+    ],
+)
+async def test_a_resume_that_fails_carries_podconnects_own_code(setup, quick, error, told):
+    hass = setup(
+        handlers={"get_room_queue_controls": queue_value(actions=()), "media_play": error},
+        states=_paused_rows(),
+    )
+    assert await module.music_queue_play(hass, "media_player.kokken", OPTION, URI) == told
+    assert [service for service, _ in hass.calls].count("media_play") == 1
+
+
 class Response:
     def __init__(self, status, body):
         self.status = status
@@ -875,6 +953,43 @@ async def test_speaker_rooms_unreachable_podconnect_is_reported_not_guessed(monk
     assert result == {"ok": False, "speakers": [], "errors": ["podconnect_unavailable"]}
 
 
+def profile_rooms(monkeypatch, *others):
+    """The home that answers for its rooms, beside other PodConnect entries that have none."""
+    targets = [{"kind": "configured_alias", "target_id": "k", "ha_area": {"id": "k", "name": "K"}}]
+    hass = rooms_hass(monkeypatch, targets, [registry_entry("media_player.homepod", "k")])
+    answer = hass.handlers["get_targets_with_room_context"]
+
+    def only_the_home(data):
+        if data["config_entry_id"] != ENTRY:
+            raise HomeAssistantError("not active")
+        return answer
+
+    hass.handlers["get_targets_with_room_context"] = only_the_home
+    entries = [SimpleNamespace(entry_id=ENTRY, data={}, disabled_by=None), *others]
+    hass.config_entries = SimpleNamespace(async_entries=lambda domain: entries)
+    return hass
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        SimpleNamespace(entry_id="p", data={"home_entry_id": ENTRY}, disabled_by=None),
+        SimpleNamespace(entry_id="d", data={}, disabled_by="user"),
+    ],
+    ids=["a family member's profile", "a disabled account"],
+)
+async def test_an_account_without_rooms_does_not_take_the_homes_speakers_away(monkeypatch, other):
+    result = await module.speaker_rooms(profile_rooms(monkeypatch, other))
+    assert result["ok"] is True and result["errors"] == []
+    assert [row["entity_id"] for row in result["speakers"]] == ["media_player.homepod"]
+
+
+async def test_a_failing_second_home_is_still_reported(monkeypatch):
+    broken = SimpleNamespace(entry_id="b", data={}, disabled_by=None)
+    result = await module.speaker_rooms(profile_rooms(monkeypatch, broken))
+    assert (result["ok"], result["errors"]) == (False, ["podconnect_unavailable"])
+
+
 async def test_music_shelf_keeps_only_valid_tracks_and_https_artwork():
     hass = Hass(
         {
@@ -916,6 +1031,24 @@ async def test_music_shelf_while_spotify_asks_us_to_wait_keeps_the_last_rows_mar
     assert never == {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     hass.handlers["recently_played"] = HomeAssistantError("Spotify rate limited recently_played")
     assert (await module.music_shelf(hass, "recently_played"))["error"] == "rate_limited"
+
+
+async def test_a_kept_shelf_belongs_to_the_profile_it_was_read_for():
+    account = SimpleNamespace(
+        entry_id=ENTRY,
+        data={},
+        disabled_by=None,
+        runtime_data=SimpleNamespace(active=True, account_key="nora"),
+    )
+    hass = Hass({"top_tracks": {"tracks": [{"name": "Noras", "artist": "A", "uri": URI}]}}, {})
+    hass.data = {}
+    hass.config_entries = SimpleNamespace(async_entries=lambda domain: [account])
+    assert (await module.music_shelf(hass, "top_tracks"))["ok"] is True
+    hass.handlers["top_tracks"] = HomeAssistantError("Spotify rate limited top_tracks")
+    account.runtime_data = SimpleNamespace(active=True, account_key="emil")
+    assert (await module.music_shelf(hass, "top_tracks"))["error"] == "rate_limited"
+    account.runtime_data = SimpleNamespace(active=True, account_key="nora")
+    assert (await module.music_shelf(hass, "top_tracks"))["tracks"][0]["name"] == "Noras"
 
 
 def _paused_rows():
@@ -1043,3 +1176,56 @@ async def test_a_single_songs_autoplay_is_waited_for_briefly_before_answering(se
     result = await module.music_queue(hass, "media_player.kokken")
     assert result["status"] == "ready"
     assert len(reads) == 2
+
+
+class Locked(Session):
+    """Speakers with a token that the add-on's options hold."""
+
+    def __init__(self, token):
+        super().__init__(RADIO)
+        self.token = token
+
+    def request(self, method, url, json=None, headers=None, allow_redirects=True):
+        answer = super().request(method, url, json, headers, allow_redirects)
+        return answer if headers["X-PodConnect-Token"] == self.token else Response(401, {})
+
+
+async def test_the_token_is_looked_up_once_and_again_when_speakers_refuses_it(setup):
+    """fart-4: the Supervisor was asked for every add-on every 5 s, day and night."""
+    session, asked = Locked("one"), []
+
+    async def look_up(hass):
+        asked.append(session.token)
+        return "http://speakers:8080", session.token
+
+    radio = module.Radio(setup(), endpoint=look_up, session=session)
+    for _ in range(5):
+        assert (await radio.state())["available"] is True
+    assert asked == ["one"]
+    session.token = "two"
+    assert (await radio.act("start", "p3", "kitchen", None))["ok"]
+    assert asked == ["one", "two"]
+    assert [method for method, *_ in session.requests].count("POST") == 1
+
+
+async def test_a_token_that_is_never_accepted_is_said_so_and_a_refused_start_is_not_repeated(setup):
+    session = Locked("right")
+
+    async def wrong(hass):
+        return "http://speakers:8080", "wrong"
+
+    radio = module.Radio(setup(), endpoint=wrong, session=session)
+    assert (await radio.state())["reason"] == "unauthorized"
+    assert len(session.requests) == 1
+    # The token changes between the read and the start: one start was sent, none more.
+    session.token = "wrong"
+    read = radio.read
+
+    async def then_changed():
+        raw = await read()
+        session.token = "right"
+        return raw
+
+    radio.read = then_changed
+    assert await radio.act("start", "p3", "kitchen", None) == {"ok": False, "outcome": "unknown"}
+    assert [method for method, *_ in session.requests].count("POST") == 1

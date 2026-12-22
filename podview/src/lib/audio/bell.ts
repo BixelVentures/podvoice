@@ -7,6 +7,7 @@ export const BELL_URL = 'assets/audio/timer-bell.wav';
 export const BELL_GAIN = 0.35;
 
 let context: AudioContext | null = null;
+let bytes: Promise<ArrayBuffer | null> | null = null;
 let sound: Promise<AudioBuffer | null> | null = null;
 
 function audioContext(): AudioContext | null {
@@ -34,10 +35,21 @@ export function installBellUnlock(): () => void {
   };
 }
 
-function bellSound(ctx: AudioContext): Promise<AudioBuffer | null> {
-  sound ??= fetch(BELL_URL)
+/** Fetches the bell while Home Assistant is there: a timer may end when it is not (TimerAlarm.tsx). */
+export function prepareBell(): Promise<ArrayBuffer | null> {
+  bytes ??= fetch(BELL_URL)
     .then(response => (response.ok ? response.arrayBuffer() : Promise.reject(new Error('bell'))))
-    .then(data => ctx.decodeAudioData(data))
+    .catch(() => {
+      bytes = null;
+      return null;
+    });
+  return bytes;
+}
+
+function bellSound(ctx: AudioContext): Promise<AudioBuffer | null> {
+  sound ??= prepareBell()
+    // Decoding takes the bytes over: it gets its own copy.
+    .then(data => (data ? ctx.decodeAudioData(data.slice(0)) : Promise.reject(new Error('bell'))))
     .catch(() => {
       sound = null;
       return null;
@@ -72,5 +84,6 @@ export async function ringBell(gain = BELL_GAIN): Promise<AudioBufferSourceNode 
 /** Tests only: forget the context and the decoded sound. */
 export function resetBell() {
   context = null;
+  bytes = null;
   sound = null;
 }

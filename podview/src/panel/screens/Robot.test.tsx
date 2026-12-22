@@ -224,12 +224,11 @@ describe('Robot on HA', () => {
       .toBeTruthy();
   });
 
-  it('Vedligehold shows the robot’s own counters; a part nearly due is red', async () => {
+  it('Vedligehold shows the robot’s own counters; as tasks', async () => {
     mount();
     const care = await within(view()).findByRole('region', {name: 'Vedligehold'});
-    expect(within(care).getByRole('meter', {name: 'Hovedbørste: 142 t'})).toBeTruthy();
-    const sensor = within(care).getByRole('meter', {name: 'Sensorer: 2 t'});
-    expect(sensor.firstElementChild?.className).toContain('bg-pv-danger');
+    expect(within(care).getByText('Rens sensorer')).toBeTruthy();
+    expect(within(care).getByText('Om 2 timer')).toBeTruthy();
   });
 
   it('a refusal is shown honestly and never resent', async () => {
@@ -240,7 +239,7 @@ describe('Robot on HA', () => {
     const pause = await within(view()).findByRole('button', {name: 'Pause'});
     fake.mode = 'refuse';
     await user.click(pause);
-    expect(await within(view()).findByText('Home Assistant tillader ikke handlingen')).toBeTruthy();
+    expect(await within(view()).findByText('Blev afvist · Home Assistant tillader ikke handlingen')).toBeTruthy();
     expect(robotCalls()).toHaveLength(1);
     // Never locked: the next tap is its own command.
     expect(pause.hasAttribute('disabled')).toBe(false);

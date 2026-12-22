@@ -2,7 +2,7 @@
 # Production behavior follows docs/INVARIANTER.md; tunable defaults live in
 # gatekeeper/settings.py and operational constants in gatekeeper/constants.py.
 name: PodVoice
-version: "2.1.163"
+version: "2.1.164"
 slug: podvoice
 description: GPT-Live full-duplex voice assistant for custom-firmware Voice PE
 arch:
@@ -19,6 +19,13 @@ panel_admin: true  # Normal PodView reuses Supervisor authenticated administrato
 ingress_port: 8098
 panel_icon: mdi:microphone-message
 panel_title: PodVoice
+# Home Assistant restarts PodVoice when it runs but has stopped answering for two checks in
+# a row (the "Watchdog" switch on the add-on page). /health is always 200 while PodVoice
+# itself works, so a slow provider or a slow Home Assistant never restarts it.
+watchdog: "http://[HOST]:[PORT:8098]/health"
+# Sound recordings only. Settings, conversations and usage stay in every backup.
+backup_exclude:
+  - "*/podvoice-audio-traces"
 # Configuration holds the API key and explicit one-use PodView pairing authority.
 # Everything else (model, PodConnect
 # URL/token, Voice-PE PSK, rooms and tuning) is edited in the panel's

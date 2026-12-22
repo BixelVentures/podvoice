@@ -15,6 +15,7 @@
 // never guessed. Nothing here wakes the car by itself (only the user's own confirmed tap may, as in the Tesla app): the
 // screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
+import {NOT_SENT_TEXT, OUTCOME, rejectedText} from '../../lib/ha/outcome';
 import {commands as appCommands} from '../../lib/ha/commands';
 import {createPortal} from 'react-dom';
 import {motion, useReducedMotion} from 'motion/react';
@@ -23,6 +24,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import {useStore} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
 import {updatedWhen} from '../../lib/format/updated-label';
+import {failed} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useLink} from '../../lib/ha/transport';
@@ -41,7 +43,7 @@ import {
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
-import {REJECTED_TEXT} from '../ui';
+import {refusalReason} from '../ui';
 import {
   CHARGE_STATUS, CLIMATE_NOT_DONE, carState, climateAdmits, CRITICAL_BATTERY_PERCENT, DONE_MS, driving,
   LOW_BATTERY_PERCENT, SEAT_LEVELS,
@@ -105,27 +107,28 @@ function useFamilyWish(car: VehicleRow, action: VehicleAction) {
 // error), so the effect HA then writes is the car's: the ✓ comes at once. It never waits for the car's next report: a
 // parked car falls asleep after the command and reports nothing more (the owner, 6 Dec: »Låser op…« never ended). A
 // confirmation step (nothing sent yet) ends the wish without an effect.
-interface Sent {action: VehicleAction; args: VehicleArgs}
+interface Sent {action: VehicleAction; args: VehicleArgs; seq: number}
 const showsOn = (car: VehicleRow, live: Record<string, HassEntityState | null>, was: Sent) => {
   const id = car.entities[vehicleRole(was.action)];
   return vehicleConfirms(was.action, was.args)(id ? (live[id] ?? null) : null);
 };
 function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string, HassEntityState | null>) {
   const wish = useFamilyWish(car, family);
-  const sending = waiting(wish) ? (wish?.value as {action: VehicleAction; args: VehicleArgs}) : null;
+  const sending = waiting(wish) ? (wish?.value as Omit<Sent, 'seq'>) : null;
+  const seq = wish?.seq ?? 0;
   const last = useRef<Sent | null>(null);
   // The wish that ended with HA showing its effect: ✓ for DONE_MS.
   const [fed, setFed] = useState<Sent | null>(null);
   useEffect(() => {
     if (sending) {
-      last.current = sending;
+      last.current = {...sending, seq};
       return;
     }
     const was = last.current;
     last.current = null;
     if (!was || wish || !showsOn(car, live, was)) return;
     setFed(was);
-  }, [sending, wish, live, car]);
+  }, [sending, seq, wish, live, car]);
   useEffect(() => {
     if (!fed) return;
     const handle = setTimeout(() => {
@@ -137,7 +140,7 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
   }, [fed]);
   const done = fed && showsOn(car, live, fed) ? fed : null;
   // A new wish replaces the ✓ at once.
-  return {wish, sending: sending?.action ?? null, done: wish ? null : done};
+  return {wish, sending, done: wish ? null : done};
 }
 
 // ---- The car's two keys (the hero's foot and the sticky line) ----------------------------------------------------
@@ -252,13 +255,13 @@ function shownKey(car: VehicleRow, family: Family, observed: boolean | null, wor
       busy: true, state: word, alert: observed === true};
   }
   if (family.wish?.phase === 'not_sent') {
-    return {tone: 'error' as const, value: word, detail: 'Ikke sendt', open: observed === true, busy: false,
+    return {tone: 'error' as const, value: word, detail: OUTCOME.not_sent, open: observed === true, busy: false,
       state: word, alert: observed === true};
   }
   if (family.outcome) {
     return {tone: 'error' as const, value: word, open: observed === true, busy: false, state: word,
       alert: observed === true,
-      detail: family.outcome === 'unknown' ? 'Udfald ukendt' : opening ? words.notOpened : words.notClosed};
+      detail: family.outcome === 'unknown' ? OUTCOME.unknown : opening ? words.notOpened : words.notClosed};
   }
   if (family.already) {
     // The integration's fresh read found it as wished: that is its state now.
@@ -363,14 +366,23 @@ export function chargeLine(car: VehicleRow): string {
 
 export const LOW_CLIMATE_TEXT = 'Klimaet tænder måske ikke ved lavt batteri';
 
-// The hero's one notice: only a command that ended badly, said whole (the key says it short): what the car did
-// not do, the honest unknown, »Ikke sendt«. Nothing while a command runs or after it went well (the key says that).
+// A command on its way to a car that sleeps: waking it takes the time, and that is said at once.
+const wakingCar = (car: VehicleRow, wish: Wish | undefined) => waiting(wish) && car.connection?.state !== 'online' &&
+  !!(wish?.value as {waking?: boolean} | undefined)?.waking;
+const doingNotice = (wish: Wish, title: string): ShownNotice =>
+  ({id: `${wish.key}:${String(wish.seq)}:doing`, level: 'info', title});
+export const WAKING_CAR = 'Vækker bilen …';
+export const TELLING_CAR = 'Sender til bilen …';
+
+// The hero's one notice: a command that ended badly, said whole (the key says it short): what the car did not do, the
+// honest unknown, »Ikke sendt«; and »Vækker bilen …« while it does. Otherwise a running command is said by its key.
 export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>; door: Wish | undefined; trunk: Wish | undefined}): ShownNotice | null {
   const ended = [door, trunk].filter((wish): wish is Wish => !!wish).sort((a, b) => b.seq - a.seq);
   for (const wish of ended) {
     const id = `${wish.key}:${String(wish.seq)}`;
-    if (wish.phase === 'not_sent') return {id, level: 'info', title: 'Ikke sendt – ingen forbindelse'};
+    if (wakingCar(car, wish)) return doingNotice(wish, WAKING_CAR);
+    if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
     const outcome = wishOutcome(wish, wishEntity(car, wish, live), car, connected);
     if (!outcome) continue;
     const reason = wish.reason && !['rejected', 'timeout', SETUP_FAILED, PENDING_TEXT].includes(wish.reason)
@@ -398,7 +410,7 @@ export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow
 const HERO_KEY_WIDTH: Record<CarKeyId, string> = {door: 'w-[168px]', trunk: 'w-[208px]'};
 const KEY_TONE = {
   busy: 'bg-pv-ink text-pv-on-dark shadow-none',
-  done: 'bg-pv-ok text-white shadow-none',
+  done: 'bg-pv-ok text-pv-on-danger shadow-none',
   error: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
 } as const;
 
@@ -476,10 +488,18 @@ function familyNotice(wish: Wish | undefined): ShownNotice | null {
       ? {text: wish.reason} : {text: PENDING_TEXT})};
   }
   if (wish.phase === 'rejected') {
-    return {id, level: 'fejl', title: wish.reason && wish.reason !== 'rejected' ? wish.reason : REJECTED_TEXT};
+    return {id, level: 'fejl', title: rejectedText(refusalReason(wish))};
   }
-  if (wish.phase === 'not_sent') return {id, level: 'info', title: 'Ikke sendt – ingen forbindelse'};
+  if (wish.phase === 'not_sent') return {id, level: 'info', title: NOT_SENT_TEXT};
   return null;
+}
+
+// The newest climate choice on its way, when it takes time: a car being woken, or the climate itself turning on or off.
+function climateDoing(car: VehicleRow, wishes: (Wish | undefined)[], ended: Wish | undefined): ShownNotice | null {
+  const newest = wishes.filter((wish): wish is Wish => waiting(wish)).sort((a, b) => b.seq - a.seq)
+    .find(wish => wakingCar(car, wish) || ['climateOn', 'climateOff'].includes(wishedAction(wish).action ?? ''));
+  if (!newest || newest.seq < (ended?.seq ?? 0)) return null;
+  return doingNotice(newest, wakingCar(car, newest) ? WAKING_CAR : TELLING_CAR);
 }
 
 // The climate card's message: what the car did not do (with a low battery, Tesla's likely reason), the honest
@@ -512,7 +532,15 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   live: Record<string, HassEntityState | null>}) {
   const send = useVehicleCommands();
   const climate = car.data?.climate ?? {};
-  const {wish, done} = useFeedback(car, 'climateOn', live);
+  const power = useFeedback(car, 'climateOn', live);
+  const temperature = useFeedback(car, 'temperature', live);
+  const driver = useFeedback(car, 'driverSeatHeat', live);
+  const passenger = useFeedback(car, 'passengerSeatHeat', live);
+  const defrost = useFeedback(car, 'defrostOn', live);
+  // The card has one line: the newest press that failed, else the newest the car confirmed.
+  const all = [power, temperature, driver, passenger, defrost];
+  const wish = all.flatMap(item => failed(item.wish) ? [item.wish] : []).sort((a, b) => b.seq - a.seq)[0];
+  const done = all.flatMap(item => item.done ? [item.done] : []).sort((a, b) => b.seq - a.seq)[0] ?? null;
   const can = (action: VehicleAction) => car.controls.includes(action);
   // Only a car that reports now has its climate on (climateWords).
   const on = climate.status === 'heat_cool' && reportsNow(car, connected);
@@ -526,8 +554,6 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const passengerId = useId();
   const defrostId = useId();
   const temperatureId = useId();
-  const pendingAction = waiting(wish) ? (wish?.value as {action?: VehicleAction} | undefined)?.action : undefined;
-  const pendingArgs = waiting(wish) ? (wish?.value as {args?: VehicleArgs}).args : undefined;
   // −/+ is reversible and low-risk (the owner's ruling): no confirmation, and a run of taps is one command. Each tap
   // moves the shown target at once (the draft); TEMPERATURE_SETTLE_MS after the last tap the draft is sent once.
   // Leaving the screen sends a waiting draft at once.
@@ -553,7 +579,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
       clearTimeout(timer);
     };
   }, [draft]);
-  const wished = pendingAction === 'temperature' ? (pendingArgs?.temperature ?? target) : target;
+  const wished = temperature.sending?.args.temperature ?? target;
   const shownTarget = draft ?? wished;
   const step = (delta: number) => {
     if (typeof shownTarget !== 'number' || !range) return;
@@ -564,14 +590,14 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
   const battery = car.data?.batteryPercent;
   // The hero's one battery rule (the shown percent under 20, never while it charges).
   const low = batteryWarning(car, connected) !== null && typeof battery === 'number';
-  const switching = pendingAction === 'climateOn' || pendingAction === 'climateOff';
   const cabin = typeof climate.temperatureC === 'number' ? `kabine ${da(climate.temperatureC)}°` : '';
   const words = climateWords(car, connected);
   // »Slukket · kabine 9,5°«, »Tændt · kabine 9,5°«: the cabin with the state (the hero does not say it).
   const state = on ? ['Tændt', cabin].filter(Boolean).join(' · ')
     : words === 'Slukket' ? [words, cabin].filter(Boolean).join(' · ') : words;
-  const notice = climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
-    battery: low ? Math.round(battery) : null})
+  const notice = climateDoing(car, all.map(item => item.wish), wish)
+    ?? climateNotice({wish, outcome: wishOutcome(wish, wishEntity(car, wish, live), car, connected), done,
+      battery: low ? Math.round(battery) : null})
     ?? (low && can('climateOn') && !on ? {id: 'low-battery', level: 'info' as const, title: LOW_CLIMATE_TEXT} : null);
   // The card's width rule: the seats' four levels are its longest row; Fra/Til and the stepper take half of it.
   const slots = segmentSlots(SEAT_LEVELS.length, 2);
@@ -587,7 +613,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
           </div>
           {can('climateOn') && climate.status ? (
             <SwitchKey aria-label={on ? 'Sluk klima' : 'Tænd klima'} isSelected={on} isDisabled={!enabled}
-              isPending={switching} data-climate-switch=""
+              isPending={!!power.sending} data-climate-switch=""
               onChange={next => {
                 send({car, action: next ? 'climateOn' : 'climateOff'});
               }} />
@@ -600,7 +626,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
                 <SettingRow label="Temperatur" labelId={temperatureId}>
                   <Stepper size={44} slots={slots} value={typeof shownTarget === 'number' ? shownTarget : null}
                     format={value => `${da(value)}°`}
-                    isPending={draft !== null || pendingAction === 'temperature'}
+                    isPending={draft !== null || !!temperature.sending}
                     decrementLabel="Sænk temperatur" incrementLabel="Hæv temperatur"
                     canDecrement={typeof shownTarget === 'number' && shownTarget - 0.5 >= range.min}
                     canIncrement={typeof shownTarget === 'number' && shownTarget + 0.5 <= range.max}
@@ -615,7 +641,7 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
               {seats.map(seat => {
                 const action = seat === 'driver' ? 'driverSeatHeat' : 'passengerSeatHeat';
                 const value = seat === 'driver' ? climate.driverSeatHeat : climate.passengerSeatHeat;
-                const asked = pendingAction === action ? pendingArgs?.option : undefined;
+                const asked = (seat === 'driver' ? driver : passenger).sending?.args.option;
                 const labelId = seat === 'driver' ? driverId : passengerId;
                 return (
                   <SettingRow key={seat} label={seat === 'driver' ? 'Førersæde' : 'Passager'} labelId={labelId}>
@@ -631,8 +657,8 @@ function Climate({car, connected, live}: {car: VehicleRow; connected: boolean;
               {can('defrostOn') ? (
                 <SettingRow label="Afrim ruder" labelId={defrostId}>
                   <Segment aria-labelledby={defrostId} slots={slots}
-                    isPending={pendingAction === 'defrostOn' || pendingAction === 'defrostOff'}
-                    value={pendingAction === 'defrostOn' ? 'on' : pendingAction === 'defrostOff' ? 'off'
+                    isPending={!!defrost.sending}
+                    value={defrost.sending ? (defrost.sending.action === 'defrostOn' ? 'on' : 'off')
                       : typeof climate.defrost === 'boolean' ? (climate.defrost ? 'on' : 'off') : null}
                     options={[{id: 'off', label: 'Fra'}, {id: 'on', label: 'Til'}]}
                     onChange={next => {

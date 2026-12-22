@@ -43,7 +43,7 @@ const hero = tv({
     root: 'relative flex shrink-0 flex-col overflow-hidden rounded-pv-widget font-pv text-pv-ink shadow-pv-edge',
     head: 'relative flex justify-between',
     eyebrow: 'text-[15px] font-semibold text-pv-ink-3',
-    title: 'm-0 font-extrabold',
+    title: 'm-0 font-extrabold [word-spacing:.1em]',
     sub: 'm-0 font-semibold text-pv-ink-2',
   },
   variants: {
@@ -98,7 +98,9 @@ export interface StatusHeroProps {
 export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, title, titleTone = 'ink', sub,
   action, notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
   const slots = hero({variant, size});
-  const height = size === 'S' ? 221 : 458;
+  // A notice over the keys needs a little more room than the sub line it replaces, or it stands against them.
+  const crowded = variant === 'robot' && size === 'S' && !!notice && !!footer;
+  const height = crowded ? 249 : size === 'S' ? 221 : 458;
   // One line as it always was; Tesla's lines one under the other (each a line of its own).
   const lines = typeof sub === 'string' ? [] : (sub ?? []).filter(Boolean);
   const subLine = typeof sub === 'string' ? (sub ? <p className={slots.sub()} data-hero-sub="">{sub}</p> : null)
@@ -110,7 +112,7 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
       </div>
     ) : null;
   const noticeLine = notice ? (
-    <div className={cx('relative h-10', variant === 'robot' ? 'mt-1.5' : 'z-1 mt-3')}>
+    <div className={cx('relative h-10', variant === 'robot' ? 'mt-2.5' : 'z-1 mt-3')}>
       <NoticeSlot compact notice={notice} />
     </div>
   ) : null;
@@ -142,17 +144,17 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
   );
 }
 
-/** A-Tesla's big number at the hero's top right (»81 %«), in mono. `size` S (the default) sits under the tesla
+/** A-Tesla's big number at the hero's top right (»81 %«). `size` S (the default) sits under the tesla
  *  anatomy's corner; L is the robot L anatomy's (the kit's hero rules): on the title's line, its baseline on the
  *  title's (121), 32 from the right. `tone` danger is a battery that is nearly empty. */
 export function HeroBig({value, unit = ' %', tone = 'ink', size = 'S'}: {value: string; unit?: string;
   tone?: 'ink' | 'muted' | 'teslaOn' | 'danger'; size?: 'S' | 'L'}) {
   return (
-    <span className={cx('absolute font-pv-mono text-[64px] leading-[0.85] font-medium',
+    <span className={cx('absolute text-[64px] leading-[0.85] font-semibold tabular-nums',
       size === 'L' ? 'top-[70px] right-8' : 'top-[60px] right-7',
-      'tracking-[-0.07em] whitespace-nowrap', tone === 'ink' ? 'text-pv-ink' : tone === 'muted' ? 'text-pv-ink-3'
+      'tracking-[-0.05em] whitespace-nowrap', tone === 'ink' ? 'text-pv-ink' : tone === 'muted' ? 'text-pv-ink-3'
         : tone === 'danger' ? 'text-pv-danger' : 'text-pv-tesla-on')} data-hero-big={size}>
-      {value}<span className="text-[32px]">{unit}</span>
+      {value}<span className="text-[32px] tracking-normal [font-variant-numeric:proportional-nums]">{unit}</span>
     </span>
   );
 }
@@ -166,7 +168,7 @@ export interface HeroMetric {
   alert?: boolean;
 }
 
-/** A-Tesla's metrics at the hero's foot: the value in mono, its name quiet beside it. `stacked` puts them one under
+/** A-Tesla's metrics at the hero's foot: the value in bold, its name quiet beside it. `stacked` puts them one under
  *  the other (two fit the 56 of the keys beside them), so the hero's keys keep their room whatever the words. */
 export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetric[]; stacked?: boolean}) {
   if (!items.length) return null;
@@ -175,8 +177,8 @@ export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetri
       {items.map(item => (
         <div key={item.label} className="flex min-w-0 items-baseline gap-2" data-metric={item.label}
           data-value={item.value}>
-          <dd className={cx('m-0 flex items-baseline gap-2 font-pv-mono text-[22px] font-medium',
-            'tracking-[-0.04em] whitespace-nowrap', stacked && 'leading-[26px]')}>
+          <dd className={cx('m-0 flex items-baseline gap-2 text-[22px] font-semibold',
+            'tracking-[-0.02em] whitespace-nowrap', stacked && 'leading-[26px]')}>
             {item.alert ? (
               <i className="block size-2.5 flex-none self-center rounded-full bg-pv-warning" data-alert=""
                 aria-hidden="true" />
@@ -212,7 +214,7 @@ export function ProgressCells({percent, label}: {percent: number; label: string}
             index < filled ? 'bg-pv-robot-progress' : 'bg-pv-robot-progress/16')} />
         ))}
       </div>
-      <span className="font-pv-mono text-base font-medium" aria-hidden="true">{label}</span>
+      <span className="text-base font-medium" aria-hidden="true">{label}</span>
     </div>
   );
 }
@@ -236,8 +238,8 @@ export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere
     <TapButton onPress={onPress} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
       className={cx(pressable, 'inline-flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
         'text-pv-ink data-[pressed]:brightness-[.92]',
-        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]'
-          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)]',
+        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]'
+          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.2)]',
         isExpanded && size === 56 ? 'bg-pv-entry' : 'bg-transparent')}>
       {label}
       <motion.span className="inline-flex" initial={false} animate={{rotate: isExpanded ? 180 : 0}}
@@ -272,7 +274,7 @@ const drawerAction = tv({
     'data-[pressed]:brightness-[.92] data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none'],
   variants: {
     tone: {
-      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]',
+      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]',
       fare: 'bg-pv-entry text-pv-danger shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
       amber: 'bg-pv-notice-action text-pv-notice-action-ink shadow-[inset_0_0_0_2px_var(--color-pv-warning)]',
     },
@@ -403,8 +405,9 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
 
 // ---- Room chip ---------------------------------------------------------------------------------------------------
 
-/** A-Robot's room: 64 high, a dot and the name; chosen it takes the robot's tint, a 2-px ring and a red dot. Static
- * (»Denne tur«), it is the same look without a press. */
+/** A-Robot's room: 64 high, a dot and the name; chosen it is black with a check mark in the dot's place (one rule for
+ * a choice, owner 22 Dec: chosen is black, and has a check where several can be). Static (»Denne tur«), it is the
+ * same look without a press. */
 export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, isLocked = false,
   ...data}: {
   label: string;
@@ -417,12 +420,15 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   [data: `data-${string}`]: string | undefined;
 }) {
   const look = cx('flex h-16 min-w-0 items-center gap-2.5 rounded-[20px] px-[18px] text-left font-pv',
-    'text-base font-semibold text-pv-ink transition-[scale,background-color,box-shadow] duration-300',
-    isSelected ? 'bg-pv-robot shadow-[inset_0_0_0_2px_var(--color-pv-robot-dot)]' : 'bg-pv-surface');
+    'text-base font-semibold transition-[scale,background-color,color] duration-300',
+    isSelected ? 'bg-pv-ink text-pv-on-dark' : 'bg-pv-surface text-pv-ink');
   const content = (
     <>
-      <i aria-hidden="true" className={cx('block size-2.5 flex-none rounded-full transition-colors duration-300',
-        isSelected ? 'bg-pv-robot-dot' : 'bg-pv-ink/20')} />
+      {/* The mark's box is the same for both, so the name keeps its place when the room is chosen. */}
+      <span className="grid size-5 flex-none place-items-center" aria-hidden="true">
+        {isSelected ? <Glyph name="check" size={20} stroke={2.4} />
+          : <i className="block size-2.5 rounded-full bg-pv-ink/20" />}
+      </span>
       {/* A long name (»Svend's Værelse«) wraps to two lines in the 64 chip, never cut. */}
       <span className="line-clamp-2 min-w-0 leading-5 break-words">{label}</span>
     </>
@@ -518,12 +524,12 @@ export interface StepperProps {
 
 /** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions, Natskærm and Forstyr ikke's times), one
  *  look everywhere: round 48 keys on a quiet pill (the ink at
- *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
+ *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px, which rolls up or
  *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
 export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
   incrementLabel, canDecrement = true, canIncrement = true, isPending = false, size = 48, slots = 2}: StepperProps) {
   const small = size === 44;
-  const key = cx(pressable, 'rounded-full bg-pv-surface font-pv-mono font-medium text-pv-ink shadow-pv-edge',
+  const key = cx(pressable, 'rounded-full bg-pv-surface font-medium text-pv-ink shadow-pv-edge',
     small ? 'size-11 text-xl' : 'size-12 text-2xl');
   const text = value === null ? '—' : format(value);
   return (
@@ -538,7 +544,7 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
       <span aria-live="polite" className="sr-only">{text}</span>
       <span aria-hidden="true" className={cx('relative block overflow-hidden text-center', small
         ? 'h-11 font-pv text-base leading-11 font-semibold'
-        : 'h-9 font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
+        : 'h-9 text-[28px] leading-9 font-semibold tracking-[-0.03em] tabular-nums',
       muted ? 'text-pv-ink-3' : 'text-pv-ink',
       isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
@@ -549,35 +555,31 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
   );
 }
 
-// ---- Maintenance meter, event row --------------------------------------------------------------------------------
+// ---- Maintenance task, event row --------------------------------------------------------------------------------
 
-/** A-Robot's »Vedligehold«: the part, what is left in mono, and a 6-px bar; red when it is (nearly) due. */
-export function MeterRow({label, value, percent, due}: {label: string; value: string; percent: number;
-  due: boolean}) {
+/** One maintenance task (A-Robot »Vedligehold«; owner, 22 Dec): what to do, and when; red when it is due, amber when it
+ *  is near. */
+export function CareRow({title, when, due}: {title: string; when: string; due: boolean}) {
   return (
-    <div className="flex flex-col gap-1.5 font-pv">
-      <div className="flex justify-between gap-3">
-        <span className="text-base">{label}</span>
-        <span className={cx('font-pv-mono text-[15px] font-medium', due ? 'text-pv-danger' : 'text-pv-ink')}>
-          {value}
-        </span>
-      </div>
-      <div className="h-1.5 rounded-[3px] bg-pv-bg" role="meter" aria-label={`${label}: ${value}`}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
-        <div className={cx('h-1.5 rounded-[3px]', due ? 'bg-pv-danger' : 'bg-pv-ink')}
-          style={{width: `${String(Math.max(0, Math.min(100, percent)))}%`}} />
-      </div>
+    <div role="listitem" className="flex gap-3.5 font-pv" data-care={due ? 'due' : 'soon'}>
+      <i aria-hidden="true" className={cx('mt-[7px] block size-2.5 flex-none rounded-full',
+        due ? 'bg-pv-danger' : 'bg-pv-warning')} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[17px] leading-6 font-bold">{title}</span>
+        <span className="text-[15px] leading-5 text-pv-ink-3">{when}</span>
+      </span>
     </div>
   );
 }
 
-/** One event (A-Robot »Seneste hændelser«): when in mono, what in bold, the detail quiet, and an action beside. */
-export function EventRow({time, title, detail, action}: {time: string; title: string; detail?: string;
+/** One event: when (none in a list whose detail says when: the robot's trips), what in bold, the detail quiet,
+ *  and an action beside. The last row of a list has no line under it. */
+export function EventRow({time, title, detail, action}: {time?: string; title: string; detail?: string;
   action?: ReactNode}) {
   return (
-    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv">
+    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv" data-event-row="">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span>
+        {time ? <span className="text-[15px] font-medium text-pv-ink-3">{time}</span> : null}
         <span className="text-[17px] font-bold">{title}</span>
         {detail ? <span className="text-[15px] text-pv-ink-3">{detail}</span> : null}
       </div>
@@ -607,7 +609,8 @@ export function useEventPages(step = EVENT_PAGE): [number, () => void] {
 
 export interface EventItem {
   key: string;
-  time: string;
+  /** None when the detail says when. */
+  time?: string;
   title: string;
   detail?: string;
   action?: ReactNode;
@@ -623,11 +626,12 @@ export function EventList({rows, more, onMore, loading = false}: {
 }) {
   return (
     <>
-      <div className="flex flex-col gap-3.5" data-event-list="">
+      <div className="flex flex-col gap-3.5 [&>:last-child_[data-event-row]]:border-0 [&>:last-child_[data-event-row]]:pb-0"
+        data-event-list="">
         <MotionList>
           {rows.map(row => (
             <MotionRow key={row.key}>
-              <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
+              <EventRow {...(row.time ? {time: row.time} : {})} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
                 {...(row.action ? {action: row.action} : {})} />
             </MotionRow>
           ))}

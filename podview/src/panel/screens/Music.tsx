@@ -10,32 +10,33 @@
 // A tap on an item (Find musik, the idle player's rows, the queue) shows it in the player at once with a loading mark,
 // as the old wall page did (live-music-selection-view.js pendingPlayer): its cover, title and artist, until the
 // speaker plays it (then the speaker's own state, the same cover), or until it fails (the previous state again, the
-// notice »Kunne ikke starte på …«; the player stays on the speaker it shows, and the next start goes there too).
+// notice »Blev afvist på …«; the player stays on the speaker it shows, and the next start goes there too).
 import {useEffect, useLayoutEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
-import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
+import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, playerModel, playKey, roomPlayer, seekKey,
   skipKey, volumeKey, wishedPlay} from '../../lib/ha/media';
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
+import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, music, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
-import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
+import {useLastRoomCatalog, useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
 import {wishNotice} from '../ui';
 import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
 import {useQueueRead} from './music-queue';
-import {nameOf, OTHER_ACCOUNT, SpeakerChoice, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
+import {nameOf, OTHER_ACCOUNT, SpeakerChoice, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
   useSpeakerRoom, useStartFailure}
   from './music-speakers';
+import {spotifyOf, useSoundProfile, useStartProfile} from '../../lib/ha/profile';
 import {radio as radio_, RADIO_KEY} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
@@ -79,9 +80,14 @@ export const hero = tv({
 const usePlayerChoice = create<{byRoom: Record<string, string | undefined>}>(() => ({byRoom: {}}));
 
 // The room's players and the one shown (the full player on Musik, the aside and Ro show the same speaker).
+// `speaker` is the speaker in hand: its pause, skip and volume work while its room is read again after a wake or a
+// reconnect (they go to the speaker itself). `current` is the same speaker once its placement is confirmed: where new
+// music may start.
 export function useRoomPlayer() {
   const {room} = useRoom();
-  const players = room?.players ?? [];
+  const held = useLastRoomCatalog();
+  const {connected} = useLink();
+  const players = (connected ? held.rooms.find(item => item.id === room?.id)?.players : null) ?? room?.players ?? [];
   const states = useEntities(players);
   const chosen = usePlayerChoice(state => (room ? state.byRoom[room.id] : undefined));
   const own = chosen && players.includes(chosen) ? chosen : (roomPlayer(states)?.entity_id ?? players[0] ?? null);
@@ -89,21 +95,25 @@ export function useRoomPlayer() {
   const selected = useSpeakers(state => state.following ?? state.nextDestination);
   // A stored selection cannot bypass the live catalogue after a failed read or a speaker removal.
   const available = useAllSpeakers();
-  const current = selected && !available.some(row => row.id === selected) ? null : selected ?? own;
-  return {room, players, states, current, own, available};
+  const known = connected ? speakersOf(held) : available;
+  const speaker = selected && !known.some(row => row.id === selected) ? null : selected ?? own;
+  const current = available.some(row => row.id === speaker) ? speaker : null;
+  return {room, players, states, current, speaker, available};
 }
 
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
 // when HA pushes a new track, never polled. The full player's first frame then has the queue, not placeholders (H6).
 export function QueuePrefetch() {
-  useQueueRead(useStartDestination());
+  useQueueRead(useRoomPlayer().current);
   return null;
 }
 
 // Where a start goes: the speaker the player shows (the one chosen in »Afspil på«, else the screen's room's speaker).
 // Find musik, its activity results and the idle player's rows all start there.
 export function useStartDestination(): string | null {
-  return useRoomPlayer().current;
+  const {current} = useRoomPlayer();
+  // While the music moves, the next start goes where it was asked to go.
+  return useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY])) ?? current;
 }
 
 // The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
@@ -262,7 +272,6 @@ function useControls(entityId: string | null) {
   const volume = useStore(commands.store, state => (entityId ? state.wishes[volumeKey(entityId)] : undefined));
   const mute = useStore(commands.store, state => (entityId ? state.wishes[muteKey(entityId)] : undefined));
   const seek = useStore(commands.store, state => (entityId ? state.wishes[seekKey(entityId)] : undefined));
-  const remembered = useStore(mutedLevels, state => (entityId ? state.levels[entityId] : undefined));
   const pending = (wish: typeof play) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
   const wished = wishedPlay(play);
   // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
@@ -270,7 +279,7 @@ function useControls(entityId: string | null) {
   const progress = useProgress(lastKnown ? null : entity, playing);
   const shownVolume = pending(volume) ? (volume?.value as number) : model?.volume ?? null;
   const muted = pending(mute) ? mute?.value === true
-    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model, remembered);
+    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model);
   return {entity, model, lastKnown, play, skip, volume, mute, seek, playing, progress, shownVolume, muted};
 }
 
@@ -399,18 +408,20 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   // A deliberately opened idle player stays open while choosing a speaker.
   onCloseIdle?: () => void;
 } = {}) {
-  const {room, current, available} = useRoomPlayer();
+  const {room, current, speaker, available} = useRoomPlayer();
   const roomsKnown = useSpeakerRoomsKnown();
   useSharedOutput(available.map(row => row.id), current, roomsKnown);
   const [open, setOpen] = useState(false);
   const push = useNav(state => state.push);
-  const here = useControls(current);
+  const here = useControls(speaker);
   const next = useSpeakers(state => state.following ?? state.nextDestination);
   // A tap's item on its way (shown at once), and a start that failed (its notice).
   const pendingStart = useSpeakers(state => state.pending);
   const handover = useSpeakers(state => state.handover);
   const pendingRoom = useSpeakerRoom(pendingStart?.to ?? null);
   const target = useControls(pendingStart?.to ?? null);
+  const whose = spotifyOf(useSoundProfile(here.entity));
+  const startsOn = spotifyOf(useStartProfile(pendingStart));
   const failure = useStartFailure();
   const failed = failure ? {notice: <StartFailed />} : {};
   // A speaker choice queued during a warm-up or a start is made here: the player column is always mounted.
@@ -424,8 +435,8 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   // played here stays in the player (Stoppet) while nothing else plays here.
   const idleHere = !isActive(entity) && !lastKnown;
   const radio = entity?.attributes.podconnect_source === 'radio' ||
-    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === current) ||
-    (radioNow.phase === 'stoppet' && radioNow.stoppedOn === current && idleHere);
+    (radioNow.phase === 'starter' && radioNow.destination?.entity_id === speaker) ||
+    (radioNow.phase === 'stoppet' && radioNow.stoppedOn === speaker && idleHere);
   // One rule for every source (owner, 2 Dec): the light behind the player is the colour of the artwork it shows (the
   // tapped item's cover, the track's cover, the station's logo); a source without artwork has the kit's neutral.
   const artwork = pendingStart ? pendingStart.artwork : radio ? radioNow.station?.logo ?? null
@@ -442,9 +453,14 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
     return watchSpeakerSelection(next, state, () =>
       transport.connected() && transport.read(next)?.state === state);
   }, [next, state]);
+  // A move says so where the room stands, until the music plays there.
+  const moving = useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY]));
+  const movingRoom = useSpeakerRoom(moving);
+  const movingEntity = useEntity(moving);
+  const place = moving ? `Flytter til ${movingRoom ?? nameOf(movingEntity, moving)} …` : here_;
   const picker = {
-    label: here_ ?? 'Afspil på',
-    'aria-label': `Højttaler: ${here_ ?? 'ingen højttaler'} · Vælg højttaler`,
+    label: place ?? 'Afspil på',
+    'aria-label': `Højttaler: ${place ?? 'ingen højttaler'} · Vælg højttaler`,
     onPress: () => {
       setOpen(true);
     },
@@ -458,7 +474,9 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   };
   // Right after an HA restart PodConnect's speakers are not placed yet: the player says it is connecting (and resolves
   // by itself), never that the room has no speaker.
-  if ((!room || !current) && !roomsKnown) {
+  // A speaker in hand stays usable meanwhile while it has something to control; an empty one waits, since all it offers
+  // is a new start.
+  if (!roomsKnown && (!room || !speaker || (!current && !here.lastKnown && !isActive(entity)))) {
     return (
       <>
         <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Forbinder til højttalerne"
@@ -468,7 +486,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
       </>
     );
   }
-  if (!room || !current) {
+  if (!room || !speaker) {
     return (
       <>
         <ShownPlayer mode="idle" picker={picker} onFindMusic={findMusic} aria-label="Ingen højttaler i rummet"
@@ -489,12 +507,18 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
           // Its name keeps the room first, as every player state does (the room never leaves the player).
           aria-label={`${where}: ${pendingStart.title} · Starter afspilning`} aria-busy="true"
           data-player-state="starting"
-          title={pendingStart.title} artist={pendingStart.artist} cover={pendingStart.artwork} tone={tone}
+          title={pendingStart.title} artist={pendingStart.artist}
+          whose={startsOn}
+          cover={pendingStart.artwork} tone={tone}
           // In place: a small mark on the title's row, no added line (owner, 30 Nov: the card »popped«).
           // Nothing locks while it starts: the speaker's own transport stays (last tap wins), with the busy mark.
           {...transportProps(pendingStart.to, target, !target.lastKnown)}
           // The old song's timeline is not the new song's: it stays in place, empty, until the speaker plays it.
           pending busy progress={null} seek={null}
+          // The key is about the song on its way, not the old one: pause takes it back.
+          {...(target.model?.can.pause && wishedPlay(target.play) !== 'paused' ? {playing: true, onToggle: () => {
+            music.pauseStart(pendingStart.to);
+          }} : {})}
           onCover={() => {
             push('music');
           }}
@@ -506,7 +530,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   if (!model) {
     return (
       <>
-        <ShownPlayer mode="offline" picker={picker} aria-label={`${current}: Ikke tilgængelig`}
+        <ShownPlayer mode="offline" picker={picker} aria-label={`${speaker}: Ikke tilgængelig`}
           offline={{note: 'Højttaleren svarer ikke lige nu.', retryLabel: 'Prøv igen',
             onRetry: () => {
               transport.resync();
@@ -523,7 +547,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   const mode = other ? 'other' : radio ? 'radio' : !model.title ? 'idle' : 'mine';
   const station = radioNow.station;
   const destination = radioNow.destination;
-  const radioHere = radioPlaysHere(radioNow, current);
+  const radioHere = radioPlaysHere(radioNow, speaker);
   const quiet = model.state === 'playing' || model.state === 'paused';
   // Player-Tom has no status line; only a speaker that is off, last known or another login says so.
   // The article's own attributes (its name and the state the journeys read).
@@ -533,16 +557,17 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
     mode, picker,
     title: model.title,
     artist: other ? `${model.artist}${model.artist ? ' · ' : ''}en anden konto` : model.artist,
+    ...(whose && mode === 'mine' ? {whose} : {}),
     cover, tone,
     ...(lastKnown || (!quiet && !((mode === 'idle' || mode === 'radio') && model.state === 'idle'))
       ? {status: mode === 'idle' && model.state === 'off' ? 'Slukket' : status} : {}),
-    ...transportProps(current, here, live),
+    ...transportProps(speaker, here, live),
     ...(mode === 'radio' ? {
       playing: radioHere,
       busy: radioNow.stopping || radioNow.phase === 'starter',
       onToggle: radioHere ? () => {
         radio_.stop(radioNow.current);
-      } : station && destination ? () => {
+      } : station && destination && current ? () => {
         radio_.start(station.id, destination);
       } : null,
     } : {}),
@@ -557,7 +582,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   };
   return (
     <>
-      <ShownPlayer {...shown} {...dom} entityId={current} destination={current}
+      <ShownPlayer {...shown} {...dom} entityId={speaker} destination={current}
         {...(onQuiet && (!open || onCloseIdle) && !failure && roomsKnown && live && idleHere
           ? {onQuiet} : {})} />
       {sheet}
@@ -587,7 +612,8 @@ function ShownPlayer({entityId = null, destination, onQuiet, ...shown}: PlayerPr
   const idleRows = useIdleRows(destination ?? null, rows);
   const [held, setHeld] = useState<Held | null>(null);
   const plays = !!entityId && (shown.mode === 'mine' || shown.mode === 'radio');
-  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.cover, shown.radio?.station, shown.playing]);
+  const key = JSON.stringify([shown.mode, shown.title, shown.artist, shown.whose, shown.cover,
+    shown.radio?.station, shown.playing]);
   // What plays is kept while it plays (state from the previous render, as useProgress's anchor).
   if (plays && (held?.key !== key || held.entityId !== entityId)) setHeld({entityId, key, shown});
   else if (!plays && (shown.mode !== 'idle' || !!entityId && !held?.shown.playing) && held) setHeld(null);

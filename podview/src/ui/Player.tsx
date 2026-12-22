@@ -10,6 +10,7 @@ import type {MouseEvent, ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable, TapButton} from './Button';
 import {CoverArt, CoverPlaceholder, MusicArtwork, useCover} from './Cover';
+import {GlideGroup, GlideText} from './GlideText';
 import {GLYPH, Glyph} from './glyphs';
 import {PendingDots} from './SheetRows';
 import type {GlyphName} from './glyphs';
@@ -36,6 +37,8 @@ export interface PlayerProps {
   picker: {label: string; 'aria-label': string; onPress?: () => void; icon?: GlyphName};
   title?: string;
   artist?: string;
+  /** Whose Spotify it plays on (»Noras Spotify«), after the artist on the same line; none for the household's. */
+  whose?: string;
   cover?: string | null;
   /** The cover's tone (#rrggbb): the soft light behind the cover. */
   tone?: string | null;
@@ -122,6 +125,9 @@ function Placeholder({glyph}: {glyph: 'disc' | 'offline'}) {
   );
 }
 
+// Percentage points one tap on the volume's rail moves it.
+const VOLUME_TAP_STEP = 5;
+
 function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
   const muted = volume.muted === true;
   const wave = muted ? GLYPH.mute : GLYPH.volumeWave;
@@ -143,8 +149,10 @@ function Volume({volume}: {volume: NonNullable<PlayerProps['volume']>}) {
           <path d={wave} />
         </svg>
       </TapButton>
-      {/* A volume follows the finger (iOS, AirPlay, Spotify): it is heard while the drag runs, not only after it. */}
+      {/* A volume follows the finger (iOS, AirPlay, Spotify): it is heard while the drag runs, not only after it. It
+          never jumps to the finger: a stray tap on the rail moves it one small step. */}
       <Slider className={cx('flex-1 transition-opacity duration-200', muted && 'opacity-45')} variant="player" live
+        tapStep={VOLUME_TAP_STEP}
         label="Lydstyrke" value={muted ? 0 : volume.value === null ? null : Math.round(volume.value)}
         isDisabled={volume.disabled} format={value => `${String(value)} %`} onCommit={volume.onCommit} />
     </div>
@@ -182,18 +190,25 @@ function SourceLayer(props: HTMLMotionProps<'div'>) {
 
 // A start on its way (pending) is a small loading mark on the title's own row: no line is added, nothing moves
 // (owner, 30 Nov: »Starter afspilning« as a new line made the card pop).
-function Track({title, artist, status, pending = false}: {title: string; artist: string; status?: string;
-  pending?: boolean}) {
+// Title and artist share one clock, so only one of them glides at a time; a new track is a new clock, at rest.
+function Track({title, artist, whose = '', status, pending = false, resting = false}: {title: string; artist: string;
+  whose?: string; status?: string; pending?: boolean; resting?: boolean}) {
   const swap = useSwap();
+  // Whose it is can change under the same track: only the line answers, the title stands.
+  const line = <GlideText className="text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist && !whose}>
+    {[artist, whose].filter(Boolean).join(' · ')}</GlideText>;
   return (
     <div className="relative mt-7 flex min-w-0 flex-col">
       <AnimatePresence initial={false}>
         <Leaving key={`${title}\u0000${artist}`} {...swap} className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 items-center gap-2">
-            {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
-            <span className="truncate text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</span>
-          </span>
-          <span className="truncate text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist}>{artist}</span>
+          <GlideGroup resting={resting}>
+            <span className="flex min-w-0 items-center gap-2">
+              {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
+              <GlideText className="text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</GlideText>
+            </span>
+            {whose ? <motion.span key={whose} className="flex min-w-0 flex-col" initial={{opacity: 0}}
+              animate={{opacity: 1}} transition={TRANSITION.fade}>{line}</motion.span> : line}
+          </GlideGroup>
         </Leaving>
       </AnimatePresence>
       {status ? <span className="truncate text-[15px] leading-[19px] text-pv-ink-3">{status}</span> : null}
@@ -222,9 +237,9 @@ function Mark({name}: {name: 'play' | 'pause' | 'stop'}) {
 const CONTROL = 'button, a, input, select, textarea, [role="slider"], [role="button"], [role="group"], [role="dialog"]';
 
 export function Player(props: PlayerProps) {
-  const {mode, picker, title = '', artist = '', cover, tone, status, progress, playing = false, busy = false,
-    disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline, notice,
-    className, idleRows, seek, pending = false, ...data} = props;
+  const {mode, picker, title = '', artist = '', whose = '', cover, tone, status, progress, playing = false,
+    busy = false, disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline,
+    notice, className, idleRows, seek, pending = false, ...data} = props;
   const shownTone = tone && TONE.test(tone) ? tone : null;
   const mood = shownTone && (mode === 'mine' || (mode === 'radio' && radio?.live !== 'stoppet'));
   // The room key is always active when it has a press (G7 ruling: also while another account plays).
@@ -286,6 +301,7 @@ export function Player(props: PlayerProps) {
                 {status ? <span className="mt-1.5 text-[15px] text-pv-ink-3">{status}</span> : null}
                 {/* A group that arrives later (its rows read while the panel was elsewhere, often during a screen
                     change) fades in, never cuts in; what is there on first paint simply is. */}
+                <GlideGroup>
                 <AnimatePresence initial={false}>
                 {mode === 'idle' ? (idleRows ?? []).filter(group => group.rows.length).map((group, index) => (
                   <motion.div key={group.label} className={cx('flex flex-col', index ? 'mt-2.5' : 'mt-3')} role="group"
@@ -301,8 +317,8 @@ export function Player(props: PlayerProps) {
                             <MusicArtwork title={row.title} src={row.cover} />
                           </span>
                           <span className="flex min-w-0 flex-col">
-                            <span className="truncate text-base font-bold">{row.title}</span>
-                            <span className="truncate text-[15px] text-pv-ink-3">{row.sub}</span>
+                            <GlideText className="text-base font-bold">{row.title}</GlideText>
+                            <GlideText className="text-[15px] text-pv-ink-3">{row.sub}</GlideText>
                           </span>
                         </TapButton>
                       ))}
@@ -310,6 +326,7 @@ export function Player(props: PlayerProps) {
                   </motion.div>
                 )) : null}
                 </AnimatePresence>
+                </GlideGroup>
                 <div className="mt-auto flex flex-col">
                   {mode === 'offline' && offline ? (
                     <Button variant="primaer" size={56} className="w-full" onPress={offline.onRetry}>
@@ -353,7 +370,7 @@ export function Player(props: PlayerProps) {
                   <div className="mt-5 flex size-[252px] items-center justify-center self-center rounded-pv-widget
                     bg-pv-radio text-pv-ink" aria-hidden="true"><Glyph name="radio" size={88} stroke={1.3} /></div>
                 )}
-                <Track title={radio.station} artist={radio.line} />
+                <Track title={radio.station} artist={radio.line} resting={!playing} />
                 <div className="relative mt-[22px] flex h-11 items-center justify-center gap-2.5">
                   <i className={cx('block size-2.5 rounded-full', radio.live === 'stoppet' ? 'bg-pv-grey'
                     : radio.live === 'forbinder' ? 'bg-pv-starting' : 'bg-pv-live',
@@ -403,7 +420,8 @@ export function Player(props: PlayerProps) {
                     </AnimatePresence>
                   </TapButton>
                 </motion.div>
-                <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
+                <Track title={title} artist={artist} whose={whose} pending={pending} resting={!playing}
+                  {...(status ? {status} : {})} />
                 <div className="mt-[22px] flex flex-col gap-2.5"
                   style={{visibility: progress ? 'visible' : 'hidden'}}>
                   {seek && progress ? (

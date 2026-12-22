@@ -261,6 +261,30 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     expect(await within(row).findByText('Kunne ikke hente billeder. Prøv igen.')).toBeTruthy();
   });
 
+  it('a fetch that takes 20 s (the integration allows 90) is not told as failed', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const user = userEvent.setup({advanceTimers: vi.advanceTimersByTime});
+      mount();
+      const handler = fake.handlerOf('podvoice.photos_refresh');
+      fake.handle('podvoice.photos_refresh', (...args) => new Promise(resolve => {
+        setTimeout(() => { resolve(handler?.(...args)); }, 20_000);
+      }));
+      const sheet = await openSheet(user);
+      const row = await waitFor(() => {
+        const found = sheet.querySelector<HTMLElement>('[data-photo-album]');
+        if (!found?.textContent.includes('4 billeder')) throw new Error('no album yet');
+        return found;
+      });
+      photoAlbum.add('A-5');
+      await user.click(within(row).getByRole('button', {name: 'Hent nu'}));
+      await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+      expect(row.textContent).not.toContain('Kunne ikke hente billeder');
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(row.textContent).toContain('1 nyt billede');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('Fotoalbum without a link says where to set it, and has no »Hent nu«', async () => {
     const user = userEvent.setup();
     photoAlbum.configured = false;

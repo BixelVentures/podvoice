@@ -1,5 +1,5 @@
-import {act, render, waitFor, within} from '@testing-library/react';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {act, fireEvent, render, waitFor, within} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {FAKE_STATIONS} from '../../lib/ha/fixtures/music';
@@ -76,6 +76,78 @@ describe('Radio: the hero and »Spiller på« say the same thing', () => {
       expect(within(view()).getByRole('button', {name: 'Afspil på Køkkenalrum'})).toBeTruthy();
     });
   }
+
+  it('P3 plays, the switch to P1 is refused: the word stands when the speaker reports its volume', async () => {
+    const view = mount({state: 'playing', source_kind: 'radio', station_id: 'p3',
+      actions: ['start', 'stop', 'move']});
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {podconnect_source: 'radio', media_title: 'P3',
+        volume_level: 0.2});
+    });
+    fake.handle('podvoice.radio_command', () => ({response: {ok: false, outcome: 'rejected', reason: 'pending'}}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    fireEvent.click(tile);
+    const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+    await waitFor(() => { expect(hero()).toContain('P1 startede ikke'); });
+    act(() => { fake.patch('media_player.kokkenalrum', 'playing', {volume_level: 0.21}); });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(hero()).toContain('P1 startede ikke');
+  });
+
+  it('says what plays now, once another radio start succeeds after the one that failed', async () => {
+    const view = mount({});
+    fake.handle('podvoice.radio_command', () => ({response: {ok: false, outcome: 'rejected', reason: 'pending'}}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    fireEvent.click(tile);
+    const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+    await waitFor(() => { expect(hero()).toContain('P1 startede ikke'); });
+    act(() => {
+      for (const entry of fake.subscriptions.values()) {
+        if (entry.message.type === 'podvoice/radio_subscribe') {
+          entry.push(radioState({state: 'playing', source_kind: 'radio', station_id: 'p3',
+            target_id: 'stue', actions: ['start', 'stop', 'move'], targets: [
+              {id: 'kitchen', name: 'Køkkenalrum HomePod', available: true, selectable: true, default: true,
+                entity_id: 'media_player.kokkenalrum'},
+              {id: 'stue', name: 'Stue HomePod', available: true, selectable: true, default: false,
+                entity_id: 'media_player.stue'}]}));
+        }
+      }
+    });
+    await waitFor(() => { expect(hero()).toContain('P3'); });
+    expect(hero()).not.toContain('P1 startede ikke');
+  });
+
+  it.each([
+    [{ok: false, outcome: 'rejected', reason: 'pending'}, 'P1 startede ikke', 'Radioen er i gang med noget andet'],
+    [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Blev afvist'],
+    [{ok: false, outcome: 'unknown', reason: 'unreachable'}, 'P1 svarede ikke', ''],
+  ])('a start that fails is told in the hero, in Danish, until the wall is touched (%o)', async (reply, status, why) => {
+    const view = mount({});
+    fake.handle('podvoice.radio_command', () => ({response: reply}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+    try {
+      const later = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+      fireEvent.click(tile);
+      await later(200);
+      const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+      expect(hero()).toContain(status);
+      expect(hero()).toContain(why);
+      expect(view().textContent).not.toMatch(/pending|unreachable|some_new_code/);
+      await later(60_000);
+      expect(hero()).toContain(status);
+      fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      expect(hero()).toContain(status);
+      await later(1100);
+      expect(hero()).not.toContain(status);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('the radio as the source: the station in the hero and »Spiller på« beside the stations', async () => {
     const view = mount({state: 'playing', source_kind: 'radio', station_id: 'p3', actions: ['start', 'stop', 'move']});

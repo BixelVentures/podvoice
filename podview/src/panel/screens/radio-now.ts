@@ -7,7 +7,8 @@
 // cannot be reached, with the product's reason).
 import {useEffect} from 'react';
 import {create, useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {OFFLINE_TEXT} from '../../lib/ha/outcome';
+import {commands, failed} from '../../lib/ha/commands';
 import {sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {catalogueOrder, RADIO_KEY, radioPlaying, STATION_LOOK, STATION_ORDER, stationLogo, useRadio}
   from '../../lib/ha/radio';
@@ -25,7 +26,7 @@ export const UNAVAILABLE_TEXT: Record<string, string> = {
   unreachable: 'PodConnect Speakers svarer ikke.',
   unreadable: 'Radioens svar kunne ikke læses.',
 };
-export const HA_AWAY = 'Home Assistant svarer ikke lige nu';
+export const HA_AWAY = OFFLINE_TEXT;
 export const NOT_ENABLED = 'Radioen er ikke slået til i PodConnect Speakers.';
 export const READ_FAILED = 'Radioen kunne ikke hentes.';
 
@@ -54,6 +55,8 @@ export interface RadioNow {
   stoppedOn: string | null;
   /** Why it is not available (the hero's sub line), or ''. */
   reason: string;
+  /** The station whose start failed (its name), while that is told; the reason is the wish's. */
+  failed: {station: string; unknown: boolean} | null;
   /** A read that failed with nothing known: »Prøv igen« reads once. */
   retry: (() => void) | null;
 }
@@ -82,6 +85,8 @@ function rememberPlaying(id: string, target: string) {
   forget = null;
   const last = lastStation.getState().last;
   if (last?.id === id && last.target === target && last.stoppedAt === null) return;
+  // The radio plays something new, whoever started it: a start that failed before it is no longer the news.
+  if (failed(commands.store.getState().wishes[RADIO_KEY])) commands.settle(RADIO_KEY, true);
   lastStation.setState({last: {id, target, stoppedAt: null}});
 }
 
@@ -161,8 +166,12 @@ export function useRadioNow(): RadioNow {
     : live && !live.enabled ? NOT_ENABLED : isError && !data ? READ_FAILED : '';
   const phase: RadioPhase = reason ? 'ikketilg' : !station ? 'vaelg'
     : wishedStation || (preparing && !playing) ? 'starter' : playing ? 'spiller' : 'stoppet';
+  const tried = failed(wish) && typeof wish.value === 'object' && wish.value
+    ? (wish.value as {station?: string}).station : undefined;
   return {
     phase,
+    failed: tried !== undefined && !reason ? {station: stations.find(row => row.id === tried)?.name ?? 'Radioen',
+      unknown: wish?.phase === 'unknown'} : null,
     station: phase === 'ikketilg' ? null : station,
     stations,
     live,

@@ -2,12 +2,14 @@
 // ({code, message, translation_domain?, translation_key?, translation_placeholders?}); the user sees the short Danish
 // reason for it. The rule:
 //   1. No answer (the socket dropped with the call in flight, HA's own timeout, a message saying the outcome is not
-//      known, or HA's catch-all `unknown_error` for an exception it did not expect) is an unknown outcome: »Udfald
-//      ukendt«, with the reason NO_ANSWER. Nothing else is.
+//      known, or HA's catch-all `unknown_error` for an exception it did not expect) is an unknown outcome: »Ikke
+//      bekræftet«, with the reason NO_ANSWER. Nothing else is.
 //   2. Any other error HA sent is an answer: the call was refused. Its reason is the first row of RULES that matches
 //      (an integration's translation key, a known message, HA's own error code), else HA's own message, trimmed:
-//      »Home Assistant afviste: <kort besked>«. Never a stack or an id, never a reason HA did not give.
+//      »Blev afvist · <kort besked>«. Never a stack or an id, never a reason HA did not give.
 // A call the websocket library never sent (it throws a bare number) is »not sent«, not a failure of HA.
+import {rejectedText} from './outcome';
+
 export interface HaFailure {
   outcome: 'rejected' | 'unknown' | 'not_sent';
   reason: string;
@@ -22,7 +24,9 @@ export function failureCode(failure: HaFailure) {
 }
 
 export const NO_ANSWER = 'timeout';
-export const REFUSED_PREFIX = 'Home Assistant afviste';
+// A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
+export const aboutProfile = (reason: string) =>
+  / et andet sted$|profilen er ledig$|Spotify-profil$/.test(reason);
 
 interface HaError {
   code: string;
@@ -37,6 +41,7 @@ interface Rule {
   code?: string;
   domain?: string;
   key?: string;
+  outcome?: string;
   message?: RegExp;
   fault?: NonNullable<HaFailure['fault']>;
   // The reason shown; null: the outcome is unknown (no answer).
@@ -47,7 +52,53 @@ const place = (error: HaError, name: string) => error.placeholders[name] ?? '';
 // » i <rum>« when HA named the room.
 const inRoom = (error: HaError) => (place(error, 'room') ? ` i ${place(error, 'room')}` : '');
 
+// PodConnect's codes for a start, a room command or a move that did nothing (custom_components/podconnect/reasons.py).
+const PODCONNECT = {
+  spotify_paused: 'Spotify holder en pause · prøv igen om lidt',
+  spotify_unreachable: 'Spotify svarer ikke lige nu',
+  spotify_login_needed: 'Spotify skal logges ind igen i Home Assistant',
+  spotify_refused: 'Spotify sagde nej',
+  speaker_not_on_spotify: 'Spotify kan ikke se højttaleren lige nu',
+  speaker_unreachable: 'Højttaleren svarer ikke',
+  speaker_not_ready: 'Højttaleren er ikke klar',
+  other_room_busy: 'Der spilles allerede i et andet rum',
+  room_not_playing: 'Der spilles ikke noget i rummet',
+  not_for_radio: 'Det kan radioen ikke',
+  superseded: 'Et nyere tryk tog over',
+};
+
 export const RULES: readonly Rule[] = [
+  // ---- PodConnect's own codes say whether anything happened, so its message is never guessed from ------------
+  {domain: 'podconnect', outcome: 'unknown', text: null},
+
+  // ---- PodConnect: the family's speaker rules (ServiceValidationError with a translation key) -------------------
+  {fault: 'policy', domain: 'podconnect', key: 'room_action_not_allowed',
+    text: error => `Familiens højttalerregler tillader det ikke${inRoom(error)}`},
+  {fault: 'policy', domain: 'podconnect', key: 'other_account_playing',
+    text: error => `En anden Spotify-konto spiller${inRoom(error)}`},
+  {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
+
+  // ---- PodConnect: the Spotify profiles --------------------------------------------------------------------------
+  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken. The household's own
+  // profile is named »Huset«.
+  {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere', text: error => {
+    const name = place(error, 'name');
+    return name === 'Huset' ? 'Husets Spotify spiller et andet sted'
+      : `${name || 'Profilen'} hører musik et andet sted`;
+  }},
+  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Kan ikke se, om profilen er ledig'},
+  {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
+
+  // ---- PodConnect: why nothing happened -------------------------------------------------------------------------
+  {fault: 'rate_limited', domain: 'podconnect', key: 'spotify_paused', text: error => {
+    const until = new Date(place(error, 'until'));
+    return Number.isNaN(until.getTime()) ? PODCONNECT.spotify_paused
+      : `Spotify holder pause til kl. ${until.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'})}`;
+  }},
+  ...Object.entries(PODCONNECT).map(([key, text]): Rule => ({domain: 'podconnect', key, text,
+    ...(key === 'superseded' ? {fault: 'conflict'} : key === 'spotify_login_needed' ? {fault: 'login'}
+      : /_unreachable$|^speaker_not/.test(key) ? {fault: 'unavailable'} : {})})),
+
   // ---- No answer: the outcome is not known --------------------------------------------------------------------
   {code: 'timeout', text: null},
   {code: 'unknown_error', text: null},
@@ -57,13 +108,6 @@ export const RULES: readonly Rule[] = [
 
   // ---- HA's own lack of access (before any message about access from a cloud service) -----------------------
   {fault: 'policy', code: 'unauthorized', text: 'Ingen adgang i Home Assistant'},
-
-  // ---- PodConnect: the family's speaker rules (ServiceValidationError with a translation key) -------------------
-  {fault: 'policy', domain: 'podconnect', key: 'room_action_not_allowed',
-    text: error => `Familiens højttalerregler tillader det ikke${inRoom(error)}`},
-  {fault: 'policy', domain: 'podconnect', key: 'other_account_playing',
-    text: error => `En anden Spotify-konto spiller${inRoom(error)}`},
-  {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
 
   // ---- PodConnect: media_player commands (HomeAssistantError messages) -----------------------------------------
   {message: /^Spotify rejected the command/i, text: 'Spotify afviste kommandoen'},
@@ -129,6 +173,7 @@ const matches = (rule: Rule, error: HaError) =>
   (rule.code === undefined || rule.code === error.code) &&
   (rule.domain === undefined || rule.domain === error.domain) &&
   (rule.key === undefined || rule.key === error.key) &&
+  (rule.outcome === undefined || rule.outcome === place(error, 'outcome')) &&
   (rule.message === undefined || rule.message.test(error.message));
 
 // home-assistant-js-websocket's ERR_CANNOT_CONNECT and ERR_CONNECTION_LOST, thrown as bare numbers before sending.
@@ -146,7 +191,7 @@ export function readHaError(error: unknown): HaFailure {
     return rule.fault ? {outcome: 'rejected', reason, fault: rule.fault} : {outcome: 'rejected', reason};
   }
   const message = shortMessage(known.message);
-  const failure: HaFailure = {outcome: 'rejected', reason: message ? `${REFUSED_PREFIX}: ${message}` : ''};
+  const failure: HaFailure = {outcome: 'rejected', reason: message ? rejectedText(message) : ''};
   if (known.code === 'conflict') failure.fault = 'conflict';
   if (known.code === 'storage_unavailable') failure.fault = 'unavailable';
   if (known.code === 'login_required' || known.code === 'reauth_required') failure.fault = 'login';
@@ -155,6 +200,15 @@ export function readHaError(error: unknown): HaFailure {
 
 // The integration bridges' closed refusal codes (podvoice's music bridge: queue rows, moves), in the same words.
 export const REASON_CODES: Record<string, string> = {
+  ...PODCONNECT,
+  // The family's speaker rules, from a bridge that does not name the room.
+  room_action_not_allowed: 'Familiens højttalerregler tillader det ikke',
+  other_account_playing: 'En anden Spotify-konto spiller der',
+  room_unknown: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i',
+  // The family's Spotify profiles, from a bridge that does not name the person.
+  profile_plays_elsewhere: 'Kontoen er i brug på en anden enhed',
+  profile_unconfirmed: 'Kan ikke se, om profilen er ledig',
+  profile_login_failed: 'Kunne ikke skifte Spotify-profil',
   not_podconnect: 'Højttaleren styres ikke af PodConnect',
   other_account: 'En anden Spotify-konto spiller der',
   same_room: 'Musikken spiller allerede der',
@@ -165,6 +219,15 @@ export const REASON_CODES: Record<string, string> = {
   paused: 'Musikken blev sat på pause imens',
   resume_failed: 'Musikken kunne ikke genoptages',
   invalid: 'PodConnect afviste kommandoen',
+  // The radio (PodConnect Speakers' own codes, and the bridge's to it).
+  pending: 'Radioen er i gang med noget andet · prøv igen om lidt',
+  unreachable: 'PodConnect Speakers svarer ikke',
+  unreadable: 'Svaret fra PodConnect kunne ikke læses',
+  unauthorized: 'PodConnect Speakers afviste adgangen',
+  destination: 'Højttaleren kan ikke bruges til radio lige nu',
+  not_offered: 'Radioen kan ikke det lige nu',
+  not_playing: 'Radioen spiller ikke',
 };
 
-export const reasonText = (code: string) => REASON_CODES[code] ?? code;
+// A code this page does not know is never shown: the refusal is then told without a reason. Danish text passes.
+export const reasonText = (code: string) => REASON_CODES[code] ?? (/^[a-z0-9_.-]*$/.test(code) ? '' : code);

@@ -12,6 +12,7 @@
 import {useState} from 'react';
 import {createPortal} from 'react-dom';
 import {motion} from 'motion/react';
+import {NOT_SENT_TEXT, UNKNOWN_TEXT} from '../../lib/ha/outcome';
 import {useShown} from '../../lib/motion/shown';
 import {useStore} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
@@ -32,7 +33,7 @@ import {
 } from '../../ui';
 import type {HeroTitleTone, MenuGroup, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
-import {NOT_SENT_TEXT, UNKNOWN_TEXT, wishNotice} from '../ui';
+import {wishNotice} from '../ui';
 import {
   chooseRecipe, choiceSlots, EventsSection, latestRecipe, OptionsSection, restNote, RoomsSection, startOffer,
   TripRoomsSection, UNKNOWN_START, useCleaning, useDraft,
@@ -111,13 +112,33 @@ function heroModel(row: RobotRow, vacuum: HassEntityState | null, connected: boo
   }
 }
 
-// The newest unconfirmed command for this robot (transport or start), as the hero's compact notice.
+// What a command that takes its time is doing, said at once where its answer comes. Pausing is immediate: its key says it.
+function working(wish: Wish): string {
+  if (typeof wish.value !== 'string') return 'Starter robotten …';
+  switch (wish.value) {
+    case 'resume': return 'Starter robotten …';
+    case 'return': return 'Sender robotten til basen …';
+    case 'stop': return 'Afslutter rengøringen …';
+    case 'pause': return '';
+    default: return wish.value.endsWith('_stop') ? 'Stopper basen …' : 'Starter basen …';
+  }
+}
+
+// The newest command for this robot (transport, start or dock) as the hero's compact notice: on its way, or how it
+// ended when the robot did not confirm it.
 function commandNotice(wish: Wish | undefined): ShownNotice | null {
+  if (wish && pending(wish)) {
+    const doing = working(wish);
+    return doing ? {id: `${wish.key}:${String(wish.seq)}:doing`, level: 'info', title: doing} : null;
+  }
   const text = wishNotice(wish);
   if (!wish || !text) return null;
   const level = text === NOT_SENT_TEXT || text === UNKNOWN_TEXT ? 'info' : 'fejl';
   return {id: `${wish.key}:${String(wish.seq)}`, level, title: text};
 }
+
+// The rooms and settings did not answer; the read is tried again by itself.
+export const CLEANING_FAILED = 'Rum og indstillinger kunne ikke hentes. Skærmen prøver igen.';
 
 const CONFIRM = {
   return: {title: 'Kør til basen?', description: '', cancel: 'Behold turen',
@@ -258,8 +279,10 @@ function RobotView({row, vacuum, robots, link}: {
           ) : null}
           <EventsSection cleaning={cleaning} telemetry={row.telemetry} connected={connected} rest={rest} />
         </>
-      ) : view.read.isPending ? (
-        <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">Henter aktuel betjening…</p>
+      ) : view.read.isPending || view.read.isError ? (
+        <p className="m-0 px-1 text-[15px] text-pv-ink-3" role="status">
+          {view.read.isError ? CLEANING_FAILED : 'Henter aktuel betjening…'}
+        </p>
       ) : null}
       {main ? createPortal(
         <motion.div style={follow} className="pointer-events-none absolute top-0 left-0 z-[3] w-[736px]">

@@ -34,6 +34,63 @@ export const fakeSpeakers: {notReady: Set<string>; failStart: Set<string>} = {
   notReady: new Set(), failStart: new Set(),
 };
 
+// The household's Spotify profiles as PodConnect reports them on every room (podconnect_profiles) and changes them
+// (podvoice.music_choose_profile). Off until a test calls fakeProfiles.install: a home with one account has no
+// attribute, no service and no `account` in its lists. `refuse`: the next choice ends with this reason; `delayMs`: how
+// long a login takes.
+export interface FakeProfile {id: string; home: boolean; name: string; picture: string | null;
+  state: 'ready' | 'needs_phone' | 'needs_login' | 'needs_update'}
+export const FAKE_PROFILES: FakeProfile[] = [
+  {id: 'p-home', home: true, name: 'Familien', picture: null, state: 'ready'},
+  {id: 'p-nora', home: false, name: 'Nora', picture: null, state: 'ready'},
+  {id: 'p-emil', home: false, name: 'Emil', picture: null, state: 'ready'},
+];
+export const fakeProfiles = {
+  chosen: 'p-home', refuse: null as string | null, delayMs: 60, profiles: FAKE_PROFILES,
+  /** Gives every room the attribute (`more`: any part of it). */
+  put(fake: FakeHass, more: Record<string, unknown> = {}) {
+    const value = {home: 'p-home', chosen: this.chosen, playing: null, phase: 'ready', reason: null, loan_until: null,
+      profiles: FAKE_PROFILES, ...more};
+    Object.assign(this, {chosen: value.chosen, profiles: value.profiles});
+    for (const {entity_id: entityId} of ROOMS) {
+      const entity = fake.hass.states[entityId];
+      if (entity) fake.patch(entityId, entity.state, {podconnect_profiles: structuredClone(value),
+        podconnect_source: entity.attributes.podconnect_source ?? null});
+    }
+  },
+  install(fake: FakeHass, more: Record<string, unknown> = {}) {
+    Object.assign(this, {chosen: 'p-home', refuse: null, delayMs: 60});
+    this.put(fake, more);
+    // Every list says whose it is while it is not the household's, and a person's own playlists are named so.
+    for (const name of ['playlists', 'recent', 'top_artists', 'shelf', 'picks', 'search', 'collection']) {
+      const own = fake.handlerOf(`podvoice.music_${name}`);
+      fake.handle(`podvoice.music_${name}`, async (...args) => {
+        const account = this.chosen;
+        const {response} = await own?.(...args) as {response: Record<string, unknown>};
+        const who = this.profiles.find(row => row.id === account);
+        if (!who || who.home) return {response};
+        return {response: {...response, account, ...(name === 'playlists' ? {items: FAKE_OWN_PLAYLISTS.map(
+          (row, index) => ({...row, uri: row.uri.replace(/.$/, who.name[0] ?? ''),
+            name: `${who.name} liste ${String(index + 1)}`}))} : {})}};
+      });
+    }
+    const answer = (ok: boolean, phase: string, reason: string | null) =>
+      ({response: {ok, phase, reason, chosen: this.chosen, playing: null}});
+    fake.handle('podvoice.music_choose_profile', data => new Promise(resolve => {
+      const before = this.chosen, id = String(data.profile_id), refuse = this.refuse;
+      this.refuse = null;
+      this.put(fake, {...more, chosen: id, phase: 'switching'});
+      setTimeout(() => {
+        if (this.chosen !== id) resolve(answer(false, 'ready', 'superseded'));
+        else {
+          this.put(fake, {...more, chosen: refuse ? before : id, phase: refuse ? 'failed' : 'ready', reason: refuse});
+          resolve(answer(!refuse, refuse ? 'failed' : 'ready', refuse));
+        }
+      }, this.delayMs);
+    }));
+  },
+};
+
 // Find musik B (podvoice.music_search, music_moods, music_picks). `addon` is what the PodVoice add-on answers for
 // »AI-valgt«; tests set it before mounting. Every read is recorded in fake.calls like any service.
 // `contexts`: whether Spotify's recently played has contexts (podvoice.music_recent); `stale`: the integration
@@ -165,8 +222,9 @@ function installFindMusicFake(fake: FakeHass, answer: (response: Record<string, 
     if (fakeFindMusic.addon !== 'up')
       return answer({ok: false, error: fakeFindMusic.addon, shelves: []});
     return answer({ok: true, ...(fakeFindMusic.stale ? {stale: 'rate_limited'} : {}), shelves: [
-      {id: 'ai_moment', title: 'Regnvejr og torsdag aften', why: 'Fordi det regner og det er torsdag aften.',
-        line: 'Regnvejr og torsdag aften', items: FAKE_PLAYLISTS.map(playlist)},
+      {id: 'ai_moment', title: 'Hygge i regnvejret', why: 'Fordi det regner og det er torsdag aften.',
+        line: 'Regnvejr og torsdag aften',
+        items: FAKE_PLAYLISTS.map((row, index) => ({...playlist(row), idea: index % 4}))},
       {id: 'ai_artist', title: 'Fordi I hører Bon Iver', why: 'Fordi I hører meget Bon Iver.',
         items: FAKE_PLAYLISTS.slice(3, 5).map(playlist)},
       {id: 'ai_daypart', title: 'Køkkenhygge', why: 'Fordi det er aften.',

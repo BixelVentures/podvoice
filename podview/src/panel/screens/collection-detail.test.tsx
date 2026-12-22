@@ -31,24 +31,26 @@ function open() {
 
 it('opens a playlist without sending a command, then starts the chosen track just once', async () => {
   const {fake, starts, user} = open();
-  const shortcuts = await screen.findByRole('region', {name: 'Genveje'});
+  const own = await screen.findByRole('group', {name: 'Playlister'});
   expect(fake.calls.some(call => call.service === 'music_collection')).toBe(false);
-  await user.click(within(shortcuts).getByRole('button', {name: /^Åbn Fredagsbar/}));
+  await user.click(await within(own).findByRole('button', {name: /^Åbn Fredagsbar/}));
   const songs = await screen.findByRole('group', {name: 'Sange'});
   expect(starts()).toHaveLength(0);
   expect(fake.calls.filter(call => call.service === 'music_collection').map(c => c.data))
     .toEqual([{uri: FAKE_OWN_PLAYLISTS[0]?.uri, offset: 0}]);
   await user.click(within(songs).getByRole('button', {name: 'Afspil Flume · Bon Iver'}));
-  expect(starts().map(c => c.data.media_content_id)).toEqual([FAKE_TRACKS[2]?.uri]);
+  // The song starts in its playlist, so the music goes on through it.
+  expect(starts().map(c => c.data)).toEqual([{media_content_id: FAKE_TRACKS[2]?.uri, media_content_type: 'music',
+    extra: {context_uri: FAKE_OWN_PLAYLISTS[0]?.uri}}]);
   await user.click(screen.getByRole('button', {name: 'Tilbage'}));
-  expect(screen.getByRole('region', {name: 'Genveje'})).toBeTruthy();
+  expect(screen.getByRole('group', {name: 'Playlister'})).toBeTruthy();
 });
 
 it('keeps whole-playlist playback available when the provider withholds the songs', async () => {
   const {fake, starts, user} = open();
   fake.handle('podvoice.music_collection', () => ({response: {ok: false, error: 'unavailable'}}));
-  const shortcuts = await screen.findByRole('region', {name: 'Genveje'});
-  await user.click(within(shortcuts).getByRole('button', {name: /^Åbn Fredagsbar/}));
+  const own = await screen.findByRole('group', {name: 'Playlister'});
+  await user.click(await within(own).findByRole('button', {name: /^Åbn Fredagsbar/}));
   expect(await screen.findByText(/Sangene kan ikke vises/)).toBeTruthy();
   expect(starts()).toHaveLength(0);
   await user.click(screen.getByRole('button', {name: 'Afspil alle'}));

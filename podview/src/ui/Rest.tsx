@@ -11,6 +11,8 @@ import {flushSync} from 'react-dom';
 import {SPRING, TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {pageStep} from './rest-gesture';
+import {ClockTime} from './ClockTime';
+import {GlideGroup, GlideText} from './GlideText';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
 import {cx} from './tv';
@@ -314,6 +316,9 @@ export interface PreparedPhoto {
 }
 type TakeOpening = (key: string, src: string) => PreparedPhoto | undefined;
 
+// A spring still creeps for about its own length after it looks landed; the pixel read waits it out.
+export const STAND_IN_MS = 2 * SPRING.nav.duration * 1000;
+
 interface SlideProps {
   takeOpening?: TakeOpening | undefined;
   layerKey: string;
@@ -344,7 +349,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
     calls.current = {onDecoded, onGone, onFail};
   });
   // A decoded landscape covers its whole backdrop. Only make its future stand-in if the
-  // photo actually comes into view, once the move has landed. Reading two neighbours'
+  // photo actually comes into view, once the move and its spring's tail are over. Reading two neighbours'
   // pixels back from the GPU during Ro's first frame blocks WebKit. Portraits need their
   // side fill immediately, even while still neighbours.
   const source = useRef<HTMLImageElement | null>(null);
@@ -355,7 +360,7 @@ function Slide({layerKey, photo, portrait, decoded, tone, shown, dim, slideRef, 
       if (!element?.naturalWidth || element.naturalHeight > element.naturalWidth) return;
       rememberPhoto(layerKey, element);
       calls.current.onDecoded(layerKey, false, seenTone(layerKey));
-    }, SPRING.nav.duration * 1000);
+    }, STAND_IN_MS);
     return () => { window.clearTimeout(timer); };
   }, [layerKey, shown, decoded, portrait]);
   const backdrop = useRef<HTMLCanvasElement | null>(null);
@@ -751,9 +756,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
 export function RestClock({time, date, className}: {time: string; date: string; className?: string}) {
   return (
     <span className={cx('flex flex-col text-white', SHADOW, className)}>
-      <span id="photo-clock" className="text-[168px] leading-[.9] font-semibold tracking-[-0.05em] tabular-nums">
-        {time}
-      </span>
+      <ClockTime id="photo-clock" time={time} className="text-[168px] leading-[.9] font-semibold tracking-[-0.05em]" />
       <span id="photo-date" className="mt-2.5 text-[26px] leading-8 font-semibold">{date}</span>
     </span>
   );
@@ -780,13 +783,18 @@ export interface GlassCardProps {
   opens?: string;
   /** Music and radio only: the round key (pause/play or stop/play); the rest keep the arrow. */
   control?: {icon: FilledName; label: string; onPress: () => void; busy?: boolean; disabled?: boolean} | null;
+  /** The music card: words that do not fit glide (GlideText); `resting` while it is paused. */
+  glide?: 'playing' | 'resting';
   className?: string;
   [data: `data-${string}`]: string | undefined;
 }
 
+const CARD_PRIM = 'text-[20px] leading-[26px] font-extrabold tabular-nums';
+const CARD_CTX = 'text-[15px] leading-5 text-pv-ink-2';
+
 /** A glass card (340×80, radius 24): the chip, two lines, then the key or the arrow. Its backdrop blur is off while
  * an ancestor `group/rest` is `data-moving` (Ro dissolving). */
-export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, className, ...data}: GlassCardProps) {
+export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, glide, className, ...data}: GlassCardProps) {
   return (
     <div {...data} className={cx('box-border flex h-20 w-[340px] items-center gap-3 rounded-pv-widget',
       'bg-pv-surface/88 pr-4 pl-5 text-pv-ink shadow-pv-overlay backdrop-blur-[18px]',
@@ -810,8 +818,17 @@ export function GlassCard({chip, prim, ctx, label, onOpen, opens, control, class
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[20px] leading-[26px] font-extrabold tabular-nums">{prim}</span>
-          <span className="truncate text-[15px] leading-5 text-pv-ink-2">{ctx}</span>
+          {glide ? (
+            <GlideGroup key={prim} resting={glide === 'resting'}>
+              <GlideText className={CARD_PRIM}>{prim}</GlideText>
+              <GlideText className={CARD_CTX}>{ctx}</GlideText>
+            </GlideGroup>
+          ) : (
+            <>
+              <span className={cx('truncate', CARD_PRIM)}>{prim}</span>
+              <span className={cx('truncate', CARD_CTX)}>{ctx}</span>
+            </>
+          )}
         </span>
       </TapButton>
       {control ? (
@@ -880,9 +897,7 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
   return (
     <>
       <span className="absolute inset-x-0 top-[310px] flex flex-col items-center text-pv-night">
-        <span id="photo-clock" className="text-[168px] leading-[.9] font-medium tracking-[-0.05em] tabular-nums">
-          {time}
-        </span>
+        <ClockTime id="photo-clock" time={time} className="text-[168px] leading-[.9] font-medium tracking-[-0.05em]" />
         <span className="mt-3.5 text-[22px] leading-7 text-pv-night-2">{sub}</span>
       </span>
       {timer ? (
@@ -896,11 +911,12 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
   );
 }
 
-// Keep the hint level with the cards, away from the tablet's home indicator.
-export function RestHint() {
+// Keep the hint level with the cards, away from the tablet's home indicator; `raised` over the kitchen clock.
+export function RestHint({raised = false}: {raised?: boolean}) {
   return (
-    <span className="pointer-events-none absolute inset-x-0 bottom-[68px] text-center text-[17px] leading-6
-      font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]"
+    <span className={cx('pointer-events-none absolute inset-x-0 text-center text-[17px] leading-6 font-semibold',
+      'text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]',
+      raised ? 'bottom-[306px]' : 'bottom-[68px]')}
       aria-hidden="true" data-hint="">
       Tryk for at åbne
     </span>

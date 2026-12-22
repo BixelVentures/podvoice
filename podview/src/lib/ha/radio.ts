@@ -12,7 +12,7 @@ import {z} from 'zod';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
 import {bridgeCall, consumeDestination, sourceOf} from './podconnect';
-import {haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
+import {haKeys, readService, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
 const station = z.object({id: z.string().max(64), name: z.string().max(120)});
@@ -49,11 +49,7 @@ export type LiveRadio = Extract<RadioState, {available: true}>;
 export const radioKey = (generation: number) => [...haKeys.read, 'radio', generation] as const;
 
 async function readRadio(source: HaTransport = appTransport): Promise<RadioState> {
-  const result = await serviceResponse(
-    {domain: 'podvoice', service: 'radio_state', data: {}, returnResponse: true},
-    radioSchema,
-    source,
-  );
+  const result = await readService('radio_state', {}, radioSchema, source);
   if (!result.ok) throw queryFailure(result);
   return result.value;
 }
@@ -152,6 +148,7 @@ export function radioCommands(store: CommandStore = appCommands) {
         return bridgeCall({domain: 'podvoice', service: 'radio_command', data, returnResponse: true}, store.source);
       },
       timeoutMs: RADIO_WAIT_MS,
+      stands: true,
     });
   };
   return {

@@ -116,7 +116,7 @@ describe('PodView HA panel', () => {
     fake.mode = 'refuse';
     const aside = screen.getByRole('complementary', {name: 'Rummets musik'});
     await user.click(within(aside).getByRole('button', {name: 'Pause'}));
-    expect(await within(aside).findByText('Home Assistant tillader ikke handlingen')).toBeTruthy();
+    expect(await within(aside).findByText('Blev afvist · Home Assistant tillader ikke handlingen')).toBeTruthy();
     expect(fake.calls.filter(call => call.domain === 'media_player')).toHaveLength(1);
   });
 
@@ -198,6 +198,17 @@ describe('PodView HA panel', () => {
     }
     act(() => { resetWallTalk(); });
     expect(container.querySelector('#open-talk')).toBeTruthy();
+  });
+
+  it('a reason that stands leaves the screen when the user goes to another one', () => {
+    const {container} = mount();
+    act(() => { useWallTalk.setState({phase: 'failed', failure: FAILURE.noCredit}); });
+    const chad = () => container.querySelector('#chad-panel-action')?.textContent ?? '';
+    expect(chad()).toContain('Saldoen hos OpenAI er brugt.');
+    expect(chad()).toContain('Prøv igen');
+    act(() => { useNav.getState().push('recipes'); });
+    expect(useWallTalk.getState()).toEqual({phase: 'idle', failure: null});
+    expect(chad()).not.toContain('Saldoen');
   });
 
   it.each([
@@ -403,7 +414,7 @@ describe('PodView HA panel', () => {
     expect(document.querySelector('[data-link]')?.getAttribute('data-link')).toBe('offline');
     await user.click(screen.getByRole('switch', {name: /Køkkenø/}));
     expect(await screen.findByText('Ikke sendt – ingen forbindelse')).toBeTruthy();
-    expect(screen.queryByText(/Udfald ukendt/)).toBeNull();
+    expect(screen.queryByText(/Ikke bekræftet/)).toBeNull();
     expect(fake.calls.filter(call => call.domain === 'light')).toHaveLength(0);
     act(() => {
       fake.setConnected(true);

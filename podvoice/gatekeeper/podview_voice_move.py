@@ -91,7 +91,7 @@ class VoiceMove:
 
     def _session_current(self, room: str, context: object, session: object) -> bool:
         return bool(
-            self.bridge.sessions.get(room) is session
+            self.bridge.speaks_for(room, session)
             and getattr(session, "_active", False)
             and not getattr(session, "_muted", False)
             and getattr(context, "approval_mode", None) == "live"
@@ -113,7 +113,8 @@ class VoiceMove:
     ) -> dict:
         """Offer one option per other room the policy lets this account's music move to."""
         bridge = self.bridge
-        session = bridge.sessions.get(room)
+        found = bridge.voice_session(context)
+        session = found[1] if found is not None and found[0] == room else None
         rules = self.rules(account_id)
         accounts = {row["accountId"] for row in rules}
         if (

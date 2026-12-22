@@ -36,7 +36,7 @@ export const button = tv({
       // K-Btn (design canvas): the kit's seven looks.
       primaer: 'bg-pv-ink text-pv-on-dark data-[pressed]:brightness-[.92]',
       sekundaer: 'bg-pv-surface-2 text-pv-ink data-[pressed]:brightness-[.92]',
-      kant: 'bg-transparent text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)] ' +
+      kant: 'bg-transparent text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.2)] ' +
         'data-[pressed]:brightness-[.92]',
       fare: 'bg-pv-entry text-pv-danger shadow-[inset_0_0_0_2px_var(--color-pv-danger)] ' +
         'data-[pressed]:brightness-[.92]',

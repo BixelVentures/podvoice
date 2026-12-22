@@ -266,7 +266,7 @@ describe('the kit', () => {
     await userEvent.click(screen.getByRole('button', {name: 'Gå til Ro'}));
     await userEvent.click(screen.getByRole('button', {name: 'Se tidligere svar'}));
     expect([rest.mock.calls.length, svar.mock.calls.length]).toEqual([1, 1]);
-    expect(screen.getByText('14.30')).toBeTruthy();
+    expect(document.querySelector('[data-clock-time]')?.textContent).toBe('14.30');
     rerender(<Topbar heading="Lys" back={{onPress: () => undefined}} onRest={rest}
       svar={{onPress: svar, current: false}} clock="14.30" date="Man. 9. nov." />);
     expect(screen.queryByRole('button', {name: 'Gå til Ro'})).toBeNull();
@@ -306,12 +306,13 @@ describe('the kit', () => {
     const count = WIDGET_KINDS.reduce((sum, kind) => sum + WIDGET_STATES[kind].length, 0);
     // + Robot's two direct actions, + Musik's longest AI pick (48 characters: two lines as its siblings, the context
     // line »Dagens valg« with the AI tag always standing; the owner, 6 Dec).
-    expect(widgets.getAllByRole('button').length).toBe(count + 3);
+    // Musik L's seven shortcuts are two presses each: open, and start.
+    expect(widgets.getAllByRole('button').length).toBe(count + 3 + 14);
     const library = widgets.getByRole('button', {name: /^Musik, Playlister/});
     expect(library.querySelector('[data-material="notes"]')).toBeTruthy();
-    expect(library.textContent).toContain('Søndagsmorgen i køkkenet');
+    expect(library.closest('[data-widget]')?.textContent).toContain('Søndagsmorgen i køkkenet');
     const suggestions = widgets.getByRole('button', {name: /^Musik, Forslag/});
-    expect(suggestions.querySelectorAll('[data-cover="art"]')).toHaveLength(3);
+    expect(suggestions.closest('[data-widget]')?.querySelectorAll('[data-cover="art"]')).toHaveLength(3);
     const tasks = widgets.getByRole('button', {name: /^Pligter, 5 tilbage/});
     expect(tasks.querySelector('[data-material="check"]')).toBeTruthy();
     const pick = widgets.getByRole('button', {name: /^Musik, Regnvejrsjazz til en stille torsdag eftermiddag$/});

@@ -465,14 +465,10 @@ class RadioService:
         ):
             return denied("radio_voice_not_admitted")
         b = self.bridge
-        matches = [
-            (room, session)
-            for room, session in b.sessions.items()
-            if getattr(session, "_history_session", None) == context.session_id
-        ]
-        if len(matches) != 1:
+        found = b.voice_session(context)
+        if found is None:
             return denied("radio_voice_not_admitted")
-        room, session = matches[0]
+        room, session = found
         brain: Any = getattr(session, "brain", None)
         epoch = getattr(session, "_epoch", None)
         revision = getattr(session, "_live_input_revision", None)
@@ -500,7 +496,7 @@ class RadioService:
 
         def continuous():
             return bool(
-                b.sessions.get(room) is session
+                b.speaks_for(room, session)
                 and b.boot_id == boot
                 and b.tools is tools
                 and self.native is native

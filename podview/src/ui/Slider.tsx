@@ -5,6 +5,8 @@
 // is cancelled). A change without a gesture (assistive technology setting the value) sends at once. So a draft never
 // outlives its gesture; while no gesture runs the slider shows `value` (the wish, else what Home Assistant reports).
 // `null` is a level HA does not report.
+// A level with a `tapStep` (the volume) never jumps to the finger: taken hold of anywhere on its rail it moves with the
+// finger from where it stands, and a tap on the rail moves it at most that far towards the tap.
 import {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {RefObject} from 'react';
 import {
@@ -24,6 +26,8 @@ export interface SliderProps {
   onCommit: (value: number) => void;
   /** The level acts while the finger moves (sent at most every LIVE_MS during a drag, and exactly on release). */
   live?: boolean;
+  /** How far one tap on the rail may move the level; without it a tap moves the level to the finger. */
+  tapStep?: number;
   className?: string;
   /** `player`: A-Player's volume (no visible label or value; a 4-px rail, an 18-px knob ringed in the surface).
    * `kit`: Kit-Kontroller's slider (an 8-px track in the domain's `tone`, a white 28 knob, the level in mono). */
@@ -59,7 +63,7 @@ function DragProbe({draggingRef}: {draggingRef: Dragging}) {
 export const LIVE_MS = 200;
 
 // The slider's one sending rule (both looks): the draft the knob shows during a gesture, and what is sent when.
-function useLevel(onCommit: (value: number) => void, live: boolean) {
+function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: number, tapStep?: number) {
   const [draft, setDraft] = useState<number | null>(null);
   const draggingRef: Dragging = useRef(null);
   const commitRef = useRef(onCommit);
@@ -82,7 +86,28 @@ function useLevel(onCommit: (value: number) => void, live: boolean) {
     sentRef.current = {value, at: performance.now()};
     commitRef.current(value);
   };
+  // A finger landing on the rail (not on the knob): React Aria reports the level under it from the track's own
+  // pointerdown handler, which runs between these two.
+  const landingRef = useRef(false);
+  const landing = tapStep === undefined ? {} : {
+    onPointerDownCapture: (event: React.PointerEvent) => {
+      landingRef.current = !(event.target instanceof Element && event.target.closest('[data-pv-thumb]'));
+    },
+    onPointerDown: () => {
+      landingRef.current = false;
+    },
+  };
+  // With a tapStep: where the level stood and where the finger landed, until the finger moves the level.
+  const tapRef = useRef<{from: number; to: number} | null>(null);
   const onChange = (next: number) => {
+    if (landingRef.current) {
+      tapRef.current = {from: shownNow, to: next};
+      setDraft(shownNow);
+      return;
+    }
+    // A resting finger's tremble is still the tap.
+    if (tapRef.current?.from === next) return;
+    tapRef.current = null;
     if (draggingRef.current?.() === false) {
       setDraft(null);
       send(next);
@@ -108,32 +133,36 @@ function useLevel(onCommit: (value: number) => void, live: boolean) {
     }, wait)};
     waitingRef.current = waiting;
   };
-  const onChangeEnd = (next: number) => {
+  const onChangeEnd = (end: number) => {
     stopWaiting();
     setDraft(null);
+    const tap = tapRef.current;
+    tapRef.current = null;
+    const step = tapStep ?? 0;
+    const next = tap ? tap.from + Math.max(-step, Math.min(step, tap.to - tap.from)) : end;
     const sent = sentRef.current;
     gestureRef.current = false;
     sentRef.current = null;
     if (sent?.value !== next) commitRef.current(next);
   };
-  return {draft, draggingRef, onChange, onChangeEnd};
+  return {draft, draggingRef, landing, onChange, onChangeEnd};
 }
 
 type PlainProps = Omit<SliderProps, 'tone' | 'showLabel' | 'compact'>;
-type KitProps = Omit<SliderProps, 'variant'>;
+type KitProps = Omit<SliderProps, 'variant' | 'tapStep'>;
 
-export function Slider({variant, tone, showLabel, compact, ...props}: SliderProps) {
+export function Slider({variant, tone, showLabel, compact, tapStep, ...props}: SliderProps) {
   if (variant === 'kit') {
     return <KitSlider {...props} {...(tone ? {tone} : {})} {...(showLabel === undefined ? {} : {showLabel})}
       {...(compact === undefined ? {} : {compact})} />;
   }
-  return <PlainSlider {...props} {...(variant ? {variant} : {})} />;
+  return <PlainSlider {...props} {...(variant ? {variant} : {})} {...(tapStep === undefined ? {} : {tapStep})} />;
 }
 
 function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, format, onCommit, live = false,
-  className, variant = 'default', ...data}: PlainProps) {
+  tapStep, className, variant = 'default', ...data}: PlainProps) {
   const player = variant === 'player';
-  const {draft, draggingRef, onChange, onChangeEnd} = useLevel(onCommit, live);
+  const {draft, draggingRef, landing, onChange, onChangeEnd} = useLevel(onCommit, live, value ?? min, tapStep);
   const known = value !== null || draft !== null;
   const shown = draft ?? value ?? min;
   return (
@@ -156,13 +185,14 @@ function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, form
       </SliderOutput>
       {/* The thumb's centre travels between half a thumb from either end, as a native range's does. */}
       {player ? (
-        <SliderTrack className="relative col-span-2 h-11 touch-none data-[disabled]:opacity-45">
+        <SliderTrack className="relative col-span-2 h-11 touch-none data-[disabled]:opacity-45" {...landing}>
           {({state}) => (
             <>
               <span className="absolute inset-x-0 top-5 h-1 rounded-xs bg-pv-ink/12" />
               <span className="absolute top-5 left-0 h-1 rounded-xs bg-pv-ink"
                 style={{width: `${String(state.getThumbPercent(0) * 100)}%`}} hidden={!known} />
               <SliderThumb
+                data-pv-thumb=""
                 className={cx(
                   'top-[22px] size-[18px] rounded-pv-pill bg-pv-ink shadow-[0_0_0_4px_var(--color-pv-surface)]',
                   'outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-4',
@@ -173,7 +203,7 @@ function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, form
           )}
         </SliderTrack>
       ) : (
-      <SliderTrack className="relative col-span-2 mx-3 h-pv-hit touch-none">
+      <SliderTrack className="relative col-span-2 mx-3 h-pv-hit touch-none" {...landing}>
         {({state}) => (
           <>
             <span className="absolute -inset-x-3 top-1/2 h-1.5 -translate-y-1/2 rounded-pv-pill bg-pv-line" />
@@ -183,6 +213,7 @@ function PlainSlider({label, value, min = 0, max = 100, isDisabled = false, form
               hidden={!known}
             />
             <SliderThumb
+              data-pv-thumb=""
               className={cx(
                 'top-1/2 size-6 rounded-pv-pill bg-pv-ink outline-none data-[focus-visible]:outline-2',
                 'data-[focus-visible]:outline-offset-4 data-[focus-visible]:outline-pv-ink',
@@ -204,7 +235,7 @@ function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format
   className, tone = 'ink', showLabel = false, compact = false, ...data}: KitProps) {
   // A change without a gesture (a key) is sent at once; React Aria ends it with onChangeEnd for the same value,
   // which does not send it twice (useLevel).
-  const {draft, draggingRef, onChange, onChangeEnd} = useLevel(onCommit, live);
+  const {draft, draggingRef, onChange, onChangeEnd} = useLevel(onCommit, live, value ?? min);
   const reduced = useReducedMotion() ?? false;
   const known = value !== null || draft !== null;
   const shown = draft ?? value ?? min;
@@ -254,8 +285,8 @@ function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format
           style={{width: knob, height: knob}}
         />
       </SliderTrack>
-      <SliderOutput className={cx('shrink-0 text-right font-pv-mono font-medium text-pv-ink tabular-nums',
-        compact ? 'w-12 text-[15px]' : 'w-16 text-[17px]')}>
+      <SliderOutput className={cx('shrink-0 text-right font-medium text-pv-ink tabular-nums',
+        compact ? 'w-14 text-[15px]' : 'w-16 text-[17px]')}>
         {() => (known ? format(shown) : '—')}
       </SliderOutput>
     </AriaSlider>

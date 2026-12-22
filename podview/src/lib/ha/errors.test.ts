@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {UNKNOWN_TEXT, REJECTED_TEXT, wishNotice} from '../../panel/ui';
+import {shortNotice, wishNotice} from '../../panel/ui';
+import {NOT_SENT_TEXT, OUTCOME, UNKNOWN_TEXT} from './outcome';
 import type {Wish} from './commands';
 import {readHaError, reasonText, shortMessage} from './errors';
 
@@ -51,22 +52,55 @@ describe('HA errors in short Danish', () => {
 
   it('falls back to HA’s own message, trimmed, never a stack or an id', () => {
     expect(readHaError(haError('home_assistant_error', 'Robot snapshot unavailable'))).toEqual(
-      {outcome: 'rejected', reason: 'Home Assistant afviste: Robot snapshot unavailable'});
+      {outcome: 'rejected', reason: 'Blev afvist · Robot snapshot unavailable'});
     expect(readHaError(haError('service_validation_error',
       'Natskærmen skal starte og slutte på to forskellige tidspunkter')).reason)
-      .toBe('Home Assistant afviste: Natskærmen skal starte og slutte på to forskellige tidspunkter');
+      .toBe('Blev afvist · Natskærmen skal starte og slutte på to forskellige tidspunkter');
     expect(shortMessage('Device 0123456789abcdef0123 failed\n  at foo()')).toBe('Device failed');
     expect(shortMessage('Traceback (most recent call last):')).toBe('');
     expect(shortMessage('x'.repeat(200))).toHaveLength(80);
     expect(readHaError(haError('home_assistant_error', '')).reason).toBe('');
   });
 
+  // custom_components/podconnect/reasons.py: with a code there is nothing to guess from the message.
+  const podconnect = (key: string, placeholders: Record<string, string>, message = 'X timed out') =>
+    readHaError({code: 'home_assistant_error', message, translation_domain: 'podconnect', translation_key: key,
+      translation_placeholders: placeholders});
+
+  it.each([
+    ['spotify_paused', 'Spotify holder en pause · prøv igen om lidt'],
+    ['spotify_unreachable', 'Spotify svarer ikke lige nu'],
+    ['spotify_refused', 'Spotify sagde nej'],
+    ['spotify_login_needed', 'Spotify skal logges ind igen i Home Assistant'],
+    ['speaker_not_on_spotify', 'Spotify kan ikke se højttaleren lige nu'],
+    ['speaker_unreachable', 'Højttaleren svarer ikke'],
+    ['speaker_not_ready', 'Højttaleren er ikke klar'],
+    ['other_room_busy', 'Der spilles allerede i et andet rum'],
+    ['room_not_playing', 'Der spilles ikke noget i rummet'],
+    ['not_for_radio', 'Det kan radioen ikke'],
+    ['superseded', 'Et nyere tryk tog over'],
+  ])('PodConnect’s %s says that nothing happened, and why', (key, reason) => {
+    expect(podconnect(key, {outcome: 'nothing_happened'})).toMatchObject({outcome: 'rejected', reason});
+    expect(podconnect(key, {outcome: 'unknown'})).toEqual({outcome: 'unknown', reason: 'timeout'});
+  });
+
+  it('PodConnect’s pause says when Spotify takes calls again, and »no_answer« is never a refusal', () => {
+    const until = new Date(2026, 11, 22, 16, 40).toISOString();
+    expect(podconnect('spotify_paused', {outcome: 'nothing_happened', until}).reason)
+      .toBe('Spotify holder pause til kl. 16.40');
+    expect(podconnect('no_answer', {outcome: 'unknown'}, 'Not started').outcome).toBe('unknown');
+  });
+
   it('the notice says the reason; a refusal without one, and an unknown outcome, keep their plain texts', () => {
     expect(wishNotice(wish('rejected', 'PodConnect kan ikke nå højttaleren lige nu')))
-      .toBe('PodConnect kan ikke nå højttaleren lige nu');
-    expect(wishNotice(wish('rejected', ''))).toBe(REJECTED_TEXT);
-    expect(wishNotice(wish('rejected', 'rejected'))).toBe(REJECTED_TEXT);
+      .toBe('Blev afvist · PodConnect kan ikke nå højttaleren lige nu');
+    expect(wishNotice(wish('rejected', ''))).toBe(OUTCOME.rejected);
+    expect(wishNotice(wish('rejected', 'rejected'))).toBe(OUTCOME.rejected);
     expect(wishNotice(wish('unknown', 'timeout'))).toBe(UNKNOWN_TEXT);
+    expect(wishNotice(wish('not_sent', 'not_connected'))).toBe(NOT_SENT_TEXT);
+    // The same words where there is only room for two.
+    expect((['not_sent', 'rejected', 'unknown'] as const).map(phase => shortNotice(wish(phase, ''))))
+      .toEqual(['Ikke sendt', 'Blev afvist', 'Ikke bekræftet']);
   });
 
   it('the music bridge’s closed codes read in the same words', () => {
