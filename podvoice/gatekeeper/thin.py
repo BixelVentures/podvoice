@@ -103,6 +103,14 @@ LIVE_MAX_SESSION_GRACE_S = 30.0
 # Wall output (WebRTC inbound-rtp) above this mean power is the answer still playing:
 # about -60 dBFS, well under speech and over silence/comfort noise.
 WALL_TALK_OUTPUT_POWER = 1e-6
+# Speech at the wall's microphone (mean power, about -36 dBFS); a quiet room is far below it.
+WALL_TALK_SPEECH_POWER = 2.5e-4
+# Sound with no recognised word yet: the provider's first words may lag this much behind it.
+WALL_TALK_WORDS_LAG_S = 2.0
+# Sound alone never holds longer than this past the window: a fan or music is not a question.
+WALL_TALK_SOUND_CAP_S = 5.0
+# »Slå mikrofon fra« is a pause, not a slow stop.
+WALL_TALK_PAUSE_S = 60.0
 # Ring in the window: dim, decaying from 60 % to 15 % of the listening brightness.
 LIVE_WINDOW_RING = (0.6, 0.15)
 # Tools whose successful result acts on a device (media, lights, timers, robot, car):
@@ -835,6 +843,8 @@ class ThinSession:
         self._wall_quiet_from = 0.0
         self._wall_output_at = 0.0
         self._wall_output_mark: tuple | None = None
+        self._wall_sound_at = 0.0
+        self._wall_input_mark: tuple | None = None
         self._live_output_transcript_generation: int | None = None
         self._talk_output_text_revision = 0
         self._talk_text_observation_task: asyncio.Task | None = None
@@ -1817,7 +1827,8 @@ class ThinSession:
         self._live_output_bytes = 0
         self._live_last_turn_at = time.monotonic()
         self._wall_quiet_from, self._wall_output_at = self._live_last_turn_at, 0.0
-        self._wall_output_mark = None
+        self._wall_sound_at = 0.0
+        self._wall_output_mark = self._wall_input_mark = None
         self._voice_window = (
             VoiceWindow(self.voice_window_knobs)
             if LIVE_VOICE_WINDOW and self.live_alpha and not self._live_webrtc
@@ -5851,21 +5862,35 @@ class ThinSession:
         """The wall's long-press Live talk: WebRTC, speaking for a room (not the Talk tab)."""
         return self.live_alpha and self._live_webrtc and self._presentation_owner is not None
 
-    def _note_wall_output(self, observation: dict) -> None:
-        """An audible answer on the wall (browser WebRTC output energy rising) holds the window."""
+    def _note_wall_audio(self, observation: dict) -> None:
+        """What the wall's WebRTC energy says: an audible answer, or someone speaking to it."""
         if not (self._wall_talk() and self._active and self.voicepe.accepts_activity(observation)):
             return
-        out = observation.get("output") or {}
-        if out.get("status") != "observed":
-            self._wall_output_mark = None
-            return
-        mark = (out["source_generation"], out["total_audio_energy"], out["total_samples_duration"])
-        previous, self._wall_output_mark = self._wall_output_mark, mark
-        if previous is None or previous[0] != mark[0]:
-            return
-        span = mark[2] - previous[2]
-        if span > 0 and (mark[1] - previous[1]) / span > WALL_TALK_OUTPUT_POWER:
-            self._wall_output_at = time.monotonic()
+        now = time.monotonic()
+        self._wall_output_mark, power = self._wall_power(
+            observation.get("output"), self._wall_output_mark
+        )
+        if power > WALL_TALK_OUTPUT_POWER:
+            self._wall_output_at = now
+        self._wall_input_mark, power = self._wall_power(
+            observation.get("input"), self._wall_input_mark
+        )
+        if power > WALL_TALK_SPEECH_POWER:
+            self._wall_sound_at = now
+
+    @staticmethod
+    def _wall_power(audio: dict | None, previous: tuple | None) -> tuple[tuple | None, float]:
+        """The report's energy mark, and the mean power since the previous one of the same source."""
+        if not audio or audio.get("status") != "observed":
+            return None, 0.0
+        mark = (
+            audio["source_generation"],
+            audio["total_audio_energy"],
+            audio["total_samples_duration"],
+        )
+        if previous is None or previous[0] != mark[0] or mark[2] <= previous[2]:
+            return mark, 0.0
+        return mark, (mark[1] - previous[1]) / (mark[2] - previous[2])
 
     def _wall_talk_window_due(self, now: float) -> bool:
         """The wall talk's follow-up window ran out: close it as the puck's window would.
@@ -5874,7 +5899,8 @@ class ThinSession:
         without this nothing but the owner's Stop or max_session ever ended a wall talk:
         the key kept »Lytter…« and the room's music stayed ducked. Quiet means no Live
         work, a listening state, no new Live event (words either way, tools) and no
-        audible output on the wall; it is measured from the latest of those.
+        audible output on the wall; it is measured from the latest of those. Someone who
+        starts speaking just before the end is heard out, and a muted microphone pauses it.
         """
         if not self._wall_talk() or not self._active:
             return False
@@ -5896,6 +5922,13 @@ class ThinSession:
             self._wall_quiet_from = now
             return False
         since = max(self._wall_quiet_from, self._live_last_turn_at, self._wall_output_at)
+        muted_at = getattr(self.voicepe, "mic_muted_at", None)
+        if muted_at is not None:
+            if now - max(since, muted_at) < WALL_TALK_PAUSE_S:
+                return False
+            _LOG.info("wall_talk_pause_ended target_ms=%d", WALL_TALK_PAUSE_S * 1000)
+            return True
+        since = max(since, getattr(self.voicepe, "mic_unmuted_at", 0.0))
         kind = self._voice_turn_kind(now)
         window = self.voice_window_knobs.window_s(kind)
         # Chad is opened by touch. Keep the first-request window until a reply or
@@ -5908,6 +5941,11 @@ class ThinSession:
         elif kind == ANSWER and (self._wall_output_at or self._live_output_tail):
             window = min(window, 4.0)
         if now - since < window:
+            return False
+        if (
+            now - self._wall_sound_at < WALL_TALK_WORDS_LAG_S
+            and now - since < window + WALL_TALK_SOUND_CAP_S
+        ):
             return False
         _LOG.info(
             "wall_talk_idle kind=%s quiet_ms=%d target_ms=%d",
@@ -8551,7 +8589,7 @@ class ThinSession:
     def _on_activity_observation(self, observation: dict) -> None:
         """Update owned native quiet policy and optional one-shot diagnostics."""
         with contextlib.suppress(Exception):
-            self._note_wall_output(observation)
+            self._note_wall_audio(observation)
         try:
             self._observe_live_quiet(observation)
         except (Exception, asyncio.CancelledError):

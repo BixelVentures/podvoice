@@ -1,4 +1,4 @@
-"""The wall learns that PodVoice is starting, not gone, while nothing answers yet (chad-6; no HA core)."""
+"""The wall's talk relay without HA core: PodVoice starting is told apart from gone, mute gets through."""
 
 import importlib.util
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from aiohttp import ClientConnectionError, web
+from aiohttp import ClientConnectionError, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 SOURCE = Path(__file__).resolve().parents[2] / "custom_components/podvoice/wall_talk.py"
@@ -82,3 +82,20 @@ async def test_the_wall_is_told_whether_podvoice_is_starting(wall, slug, state, 
         socket = await client.ws_connect("/talk?room=stue")
         message = await socket.receive()
         assert (socket.close_code, message.extra or "") == (4503, said)
+
+
+async def test_the_walls_mute_button_reaches_the_engine(wall):
+    """chad-5: only the message types the relay knows leave the wall."""
+    sent = []
+
+    class Panel:
+        async def __aiter__(self):
+            for kind in ("mic_muted", "text"):
+                yield SimpleNamespace(type=WSMsgType.TEXT, data=f'{{"type":"{kind}","muted":true}}')
+
+    async def send_str(text):
+        sent.append(text)
+
+    talk = SimpleNamespace(panel=Panel(), addon=SimpleNamespace(send_str=send_str), user_id=None)
+    await wall.module._panel_to_addon(talk)
+    assert sent == ['{"type":"mic_muted","muted":true}']

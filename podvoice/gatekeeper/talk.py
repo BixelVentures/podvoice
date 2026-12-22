@@ -269,6 +269,9 @@ class BrowserLink:
         # Callbacks the engine wires (same names as VoicePELink).
         self.on_activity: Any = None
         self._activity_observation: dict | None = None
+        # »Slå mikrofon fra« on the wall (monotonic): a pause ThinSession holds the talk open for.
+        self.mic_muted_at: float | None = None
+        self.mic_unmuted_at = 0.0
         self.on_wake: Any = None
         self.on_media_state: Any = None
         self.on_playback_fault: Any = None
@@ -631,6 +634,16 @@ class BrowserLink:
             "source_generation": generation,
             "audio_level": level if cls._activity_number(level) and level <= 1 else None,
         }
+
+    def receive_mic_muted(self, muted: object) -> None:
+        """The wall's own mute button. Repeats never extend a pause that is already running."""
+        if type(muted) is not bool or muted == (self.mic_muted_at is not None):
+            return
+        now = time.monotonic()
+        if muted:
+            self.mic_muted_at = now
+        else:
+            self.mic_muted_at, self.mic_unmuted_at = None, now
 
     def _receive_activity(self, data: dict, handshake: _LiveHandshake) -> None:
         sequence, timestamp = data.get("observation_seq"), data.get("browser_monotonic_ms")
@@ -1428,6 +1441,8 @@ async def run_talk(ws, session, link: BrowserLink) -> None:
                         link.media_state(bool(data.get("announcing")), playback_id)
                 elif kind == "playback_stopped":
                     link.receive_playback_stop(data)
+                elif kind == "mic_muted":
+                    link.receive_mic_muted(data.get("muted"))
                 elif kind == "browser_hello":
                     link.bind_timer_peer(data.get("peer_id"))
                 elif kind == "ping":

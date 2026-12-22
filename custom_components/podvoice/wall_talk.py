@@ -60,6 +60,7 @@ PANEL_TYPES = frozenset(
         "ping",
         "playback_stopped",
         "mic_config",
+        "mic_muted",
         "navigate_result",
         # The Live WebRTC handshake and its reports (the Talk tab's; gatekeeper/talk.py run_talk).
         "live_offer",
