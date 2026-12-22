@@ -199,19 +199,28 @@ export function portionsOf(recipe: Recipe): Portions | null {
 // ---- Step timers (O3) --------------------------------------------------------------------------------------------
 
 // The first duration a step names (»hvile 30–60 min.« → 30 min, »ca. 2–3 timer« → 2 t): a range starts at its
-// shorter end, as the canvas's step timers do. None when the step names no time.
-const DURATION = /(\d{1,3}(?:[.,]\d)?)(?:\s?[–-]\s?\d{1,3}(?:[.,]\d)?)?\s?(min\b|minutter|timer|time\b|t\b)/i;
+// shorter end, as the canvas's step timers do. Hours and minutes said together are one time (»1 time og 30 minutter«),
+// and halves are read as people write them (»1½ time«, »1 1/2 time«, »en halv time«, »halvanden time«). None when the
+// step names no time.
+const MINUTES = String.raw`min\b|minut(?:ter)?\b`;
+const DURATION = new RegExp(String.raw`(?:(${AMOUNT})(?:\s?[–-]\s?${AMOUNT})?|\b(halvanden|(?:en )?halv|en|én))\s?` +
+  String.raw`(${MINUTES}|timer?\b|t\b\.?)(?:\s*(?:og\s+|,\s*)?(\d{1,2})\s?(?:${MINUTES}))?`, 'i');
+
+const wordOf = (text: string) => (/^halvanden$/i.test(text) ? 1.5 : /halv$/i.test(text) ? 0.5 : 1);
+
 export function stepMinutes(step: string): number | null {
   const match = DURATION.exec(step);
   if (!match) return null;
-  const value = Number((match[1] ?? '').replace(',', '.'));
-  const minutes = /^min/i.test(match[2] ?? '') ? value : value * 60;
+  const [, number, word = '', unit = '', more] = match;
+  const value = number ? amountValue(number) : wordOf(word);
+  const minutes = /^min/i.test(unit) ? value : value * 60 + Number(more ?? 0);
   return Number.isFinite(minutes) && minutes >= 1 && minutes <= 24 * 60 ? Math.round(minutes) : null;
 }
 
-// »30 min«, »2 t«, »1½ t«.
+// »30 min«, »2 t«, »1½ t«, »1 t 20 min«.
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${String(minutes)} min`;
+  if (minutes % 15) return `${String(Math.floor(minutes / 60))} t ${String(minutes % 60)} min`;
   return `${formatAmount(minutes / 60, 't')} t`;
 }
 
