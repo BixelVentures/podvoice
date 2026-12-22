@@ -195,7 +195,7 @@ DEFAULTS: dict = {
     "live_closing_guard_ms": 0,
     "live_closing_guard_ref": "",
     "extended_device_control": False,
-    "new_answers": False,  # »Nye svar«: the wall's new visual answers (podview_board.py)
+    "new_answers": True,  # »Nye svar«: the wall's new visual answers (podview_board.py)
     "device_control_entities": [],
     "wake_word": DEFAULT_WAKE_WORD,
     "settings_version": SETTINGS_VERSION,

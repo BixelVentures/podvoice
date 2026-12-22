@@ -1,3 +1,10 @@
+## 2.1.165
+
+- PodView er altid lys. De mørke aftenfarver er lagt væk.
+- Svar har fået et nyt udseende: ét stort billede med Chad i, trin for trin i opskrifter, og tidligere svar som billeder. Slås fra under »Nye svar« på PodVoices egen side. Opdatér integrationen, før du opdaterer tilføjelsen.
+- Pligter siger ikke fejl, når to skærme sætter det samme flueben.
+- Chad siger til, når musikvalget blev ændret undervejs, i stedet for at sige, at sangen startede. Kræver Control 0.10.68. Integration 0.1.149.
+
 ## 2.1.164
 
 - Skift Spotify-profil i søgefeltet i Find musik. Forslag og lister følger den valgte, og højttaleren skifter, når næste sang startes. Kræver Speakers 0.26.142 og Control 0.10.67.
