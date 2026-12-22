@@ -10,13 +10,9 @@ import {useShown} from '../lib/motion/shown';
 import {pressable, TapButton} from './Button';
 import {cx} from './tv';
 
-// The canvas's tint recipe: the station colour mixed toward the paper surface (#F7F6F3).
-export function stationTint(hex: string, t: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const m = 0xF7F6F3;
-  const channel = (shift: number) => Math.round(((n >> shift) & 255) * (1 - t) + ((m >> shift) & 255) * t);
-  return `rgb(${String(channel(16))},${String(channel(8))},${String(channel(0))})`;
-}
+// The canvas's tint recipe: the station colour mixed toward the paper surface (the evening's own after dark).
+export const stationTint = (hex: string, t: number) =>
+  `color-mix(in srgb, var(--color-pv-surface) ${String(Math.round(t * 100))}%, ${hex})`;
 
 const TICKS = Array.from({length: 61}, (_, index) => (index % 10 === 0 ? 96 : index % 5 === 0 ? 64 : 38));
 /** The scale position of the station at `index` of `count` (the canvas: 10 %, 30 %, … 90 % for five). */
@@ -90,7 +86,7 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
     <div
       className={cx('relative flex h-[458px] flex-none flex-col overflow-hidden rounded-pv-widget p-8',
         'shadow-pv-edge transition-[background-color] duration-500 ease-out',
-        has ? '' : off ? 'bg-[#EEEDEA]' : 'bg-pv-surface')}
+        has ? '' : off ? 'bg-pv-surface-2' : 'bg-pv-surface')}
       style={tint ? {backgroundColor: tint} : undefined}
       data-radio-phase={phase}
     >

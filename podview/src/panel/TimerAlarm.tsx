@@ -199,6 +199,7 @@ function AlarmView({
       className="fixed inset-0 z-[1000] overflow-hidden bg-pv-ink text-center text-pv-on-dark outline-none touch-pan-y"
       aria-describedby="timer-alert-kicker timer-alert-status"
       data-timer-id={timer.id}
+      data-daylight=""
       data-pulse={String(pulse && !reduced)}
       // In over 360 ms from 1.04 with a fade (Timer-Alarm), out as a quick fade.
       initial={reduced ? {opacity: 0} : {opacity: 0, scale: 1.04}}

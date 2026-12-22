@@ -236,8 +236,8 @@ export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere
     <TapButton onPress={onPress} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
       className={cx(pressable, 'inline-flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
         'text-pv-ink data-[pressed]:brightness-[.92]',
-        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]'
-          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)]',
+        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]'
+          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.2)]',
         isExpanded && size === 56 ? 'bg-pv-entry' : 'bg-transparent')}>
       {label}
       <motion.span className="inline-flex" initial={false} animate={{rotate: isExpanded ? 180 : 0}}
@@ -272,7 +272,7 @@ const drawerAction = tv({
     'data-[pressed]:brightness-[.92] data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none'],
   variants: {
     tone: {
-      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]',
+      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]',
       fare: 'bg-pv-entry text-pv-danger shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
       amber: 'bg-pv-notice-action text-pv-notice-action-ink shadow-[inset_0_0_0_2px_var(--color-pv-warning)]',
     },
