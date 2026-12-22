@@ -81,7 +81,7 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 | Ro i nattens timer | kun en prøvevisning | Skærmen står på præcis indstillingens lys, både op og ned, også mens et billede kigges på. Flytter noget lyset, sættes det tilbage. Svarer iPad'en ikke, prøves igen med voksende pauser hele natten | Ejeren, 22. dec. |
 | Ud af Ro, morgen eller Natskærm fra | – | Lyset fra før kommer tilbage, medmindre nogen har valgt et andet. Overlever genindlæsning og genstart | Ejeren, 22. dec. |
 | Om dagen på batteri (webkiosk) | – | Hjem uden berøring højst 50 %, Ro højst 30 %, aldrig op. Berøring eller strøm giver lyset tilbage; et lys valgt imens gælder til næste besøg | Som før |
-| Hvornår der sendes | – | Kun når PodView er fremme på iPad'en og har været det i 30 s. En lukket app får intet, før den er tilbage | Som før |
+| Hvornår der sendes | – | Kun når PodView er fremme på iPad'en og har været det i 30 s. Siden siger selv farvel, når den lukkes. Hver iPad har sin egen hukommelse, så en andens iPad aldrig rører væggens lys. En lukket app får intet, før den er tilbage | Som før |
 | Skærmen holdes tændt | Screen Wake Lock i siden | Screen Wake Lock kun i synlig webkiosk, også i Ro. Frigives ved appskift og navigation væk. | Separat fra native kiosk |
 | Appens egen pauseskærm | – | skal være slået fra i kiosktilstand; Ro er pauseskærmen | Opsætning |
 | Daglig genindlæsning kl. 04 | ja (kun `?kiosk=1`) | kun når HA serverer en nyere bundle, og kun når skærmen er i ro | Hul: kan sættes i kiosktilstandens planlagte genindlæsning |

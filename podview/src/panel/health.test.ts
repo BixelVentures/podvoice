@@ -77,6 +77,27 @@ describe('wall heartbeat', () => {
     }
   });
 
+  it.each([
+    ['the native kiosk', false, {}],
+    ['the web kiosk on Hjem', true, {web_client: expect.stringMatching(/^[0-9a-f]{32}$/) as string}],
+  ] as const)('tells Home Assistant when %s leaves the screen, so nothing is sent to a closed app', async (_name, webKiosk, who) => {
+    const {fake, source} = panel();
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/1');
+    const sent = vi.spyOn(fake.hass, 'callWS').mockResolvedValue({});
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => ({...info, rest: false, webKiosk})});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(sent.mock.calls.at(-1)?.[0]).toEqual({type: 'podvoice/panel_leave', ...who});
+      const calls = sent.mock.calls.length;
+      window.dispatchEvent(new Event('pagehide'));
+      expect(sent).toHaveBeenCalledTimes(calls);
+    } finally {
+      stop();
+    }
+  });
+
   it.each(['Home Assistant/1', 'Safari'])('counts only first trusted iPad return signals in %s', agent => {
     const {source} = panel();
     const log = vi.spyOn(faults, 'recordFault');

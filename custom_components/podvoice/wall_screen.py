@@ -63,7 +63,7 @@ NIGHT_FROM, NIGHT_UNTIL = "21:00", "07:00"
 CHECK = timedelta(minutes=5)
 # The pause before the first, second … command for the same level while the iPad does not answer. The first waits only
 # for the sensor: it reports up to a second after the change.
-GAPS = (3, 50, 50, 110, 290, 590, 1190)
+GAPS = (3, 50, 50, 110, 290, 290, 290, 590)
 # A level that is confirmed and moved away again and again (auto-brightness) is put back less and less eagerly.
 FIGHTS = (
     (600, 5, 120),
@@ -78,8 +78,10 @@ BATTERY_HOME, BATTERY_REST = 50, 30
 CAP_TRIES = 4
 # Without a brightness reading nothing can be confirmed.
 BLIND_TRIES = 3
-# Auto-brightness may have moved the night level this little just before Ro closed: still ours.
+# Auto-brightness, or an iPad that rounds, may have moved a level Home Assistant set this little: still ours.
 DRIFT = 5
+# Moved away from a confirmed level more often than this in ten minutes: the iPad moves by itself, and a level in Ro is nobody's choice.
+RESTLESS = 2
 # A command that was never confirmed may still land this long after the level was given back.
 LATE = timedelta(minutes=15)
 # Long enough for a command to land and the sensor to say so.
@@ -99,6 +101,7 @@ class _View(NamedTuple):
     idle: bool
     ran: int
     at: datetime
+    began: datetime  # When it came on screen, as far as Home Assistant heard.
 
 
 # Natskærm's settings; a podvoice.wall call with none of them only reads (an older panel's »sync« and »day_brightness«
@@ -297,14 +300,13 @@ def _on_battery(hass: HomeAssistant, device: dict) -> bool:
         return False
 
 
-def _new_hold(slug: str, prior: int | None) -> dict:
+def _new_hold(prior: int | None) -> dict:
     """``prior`` is the level to give back. ``level``/``at``/``tries``/``ok`` are the last command, how many times it
     went out unanswered, and whether the iPad confirmed it. ``levels`` are the ones Home Assistant itself set in this
-    hold. ``visit`` is what it holds for (None: it is giving the level back, ``since`` then).
-    ``dark`` is the night level it may still be at. ``loose``: an unconfirmed command may
+    hold, the last one last. ``visit`` is what it holds for (None: it is giving the level back, ``since`` then).
+    ``low`` is the last of them the iPad confirmed. ``loose``: an unconfirmed command may
     still land. ``done``: given back, and only watching for that."""
     return {
-        "slug": slug,
         "prior": prior,
         "level": None,
         "at": None,
@@ -313,7 +315,7 @@ def _new_hold(slug: str, prior: int | None) -> dict:
         "levels": [],
         "visit": None,
         "since": None,
-        "dark": None,
+        "low": None,
         "manual": False,
         "rounded": None,
         "loose": False,
@@ -321,34 +323,70 @@ def _new_hold(slug: str, prior: int | None) -> dict:
     }
 
 
-def _stored_hold(data: dict) -> dict | None:
-    stored = data.get("hold")
-    if isinstance(stored, dict) and isinstance(stored.get("slug"), str):
-        hold = _new_hold(stored["slug"], None)
-        hold.update({key: stored[key] for key in hold if key in stored})
-        fine = (
-            all(hold[key] is None or _level(hold[key]) for key in ("prior", "level", "dark"))
-            and all(hold[key] is None or _aware(hold[key]) for key in ("at", "since", "done"))
-            and _level(min(hold["tries"], 100) if isinstance(hold["tries"], int) else None)
-            and isinstance(hold["levels"], list)
-            and all(_level(level) for level in hold["levels"])
-        )
-        return hold if fine else None
-    # 2.1.164 and older: a dimmed web kiosk is still owed its level.
-    old, wall = data.get("web_attempt"), data.get("wall")
+def _stored_hold(stored: object) -> dict | None:
+    if not isinstance(stored, dict):
+        return None
+    hold = _new_hold(None)
+    hold.update({key: stored[key] for key in hold if key in stored})
+    fine = (
+        all(hold[key] is None or _level(hold[key]) for key in ("prior", "level", "low"))
+        and all(hold[key] is None or _aware(hold[key]) for key in ("at", "since", "done"))
+        and _level(min(hold["tries"], 100) if isinstance(hold["tries"], int) else None)
+        and isinstance(hold["levels"], list)
+        and all(_level(level) for level in hold["levels"])
+    )
+    return hold if fine else None
+
+
+class _Light:
+    """One iPad's light: what Home Assistant did to it and must undo. Kept per device, so another iPad in the home
+    never touches the wall's."""
+
+    def __init__(self) -> None:
+        self.hold: dict | None = None  # See _new_hold.
+        self.day: int | None = None  # The level before the last hold.
+        # A restored sensor looks fresh, so the first night check after a start sends without trusting it.
+        self.doubt = True
+        self.moved_at: datetime | None = None  # When the brightness sensor last changed.
+        self.ahead_at: datetime | None = None  # The last command sent ahead of its turn.
+        self.recent: deque[datetime] = deque(maxlen=32)
+        self.strays: deque[datetime] = deque(maxlen=8)  # When it left a level it had confirmed.
+
+    def data(self) -> dict | None:
+        if self.hold is None and self.day is None:
+            return None
+        hold = {**self.hold, "levels": list(self.hold["levels"])} if self.hold else None
+        return {"hold": hold, "day": self.day}
+
+
+def _stored_lights(data: dict) -> dict[str, _Light]:
+    lights: dict[str, _Light] = {}
+    stored = data.get("lights")
+    for device_id, item in stored.items() if isinstance(stored, dict) else ():
+        if isinstance(item, dict):
+            light = lights[device_id] = _Light()
+            light.hold = _stored_hold(item.get("hold"))
+            light.day = item["day"] if _level(item.get("day")) else None
+    # 2.1.165 and older: a dimmed web kiosk is still owed its level.
+    old = data.get("web_attempt")
     if (
         isinstance(old, dict)
-        and isinstance(wall, dict)
-        and isinstance(wall.get("slug"), str)
-        and wall.get("device_id") == old.get("device_id")
+        and isinstance(old.get("device_id"), str)
+        and old["device_id"] not in lights
         and _level(old.get("prior"))
         and _level(old.get("level"))
         and not old.get("overridden")
     ):
-        hold = _new_hold(wall["slug"], old["prior"])
-        hold["level"], hold["levels"] = old["level"], [old["level"]]
-        return hold
-    return None
+        light = lights[old["device_id"]] = _Light()
+        light.hold = _new_hold(old["prior"])
+        light.hold["level"], light.hold["levels"] = old["level"], [old["level"]]
+    return lights
+
+
+def _stored_wall(wall: object) -> dict | None:
+    names = ("slug", "device_id", "brightness", "kiosk_mode")
+    fine = isinstance(wall, dict) and all(isinstance(wall.get(name), str) for name in names)
+    return wall if fine and "notify" in wall else None
 
 
 class WallScreen:
@@ -365,22 +403,18 @@ class WallScreen:
         self.night_until = NIGHT_UNTIL
         self.night_brightness = NIGHT_BRIGHTNESS
         self.wall: dict | None = None
-        # What Home Assistant did to the light and must undo (see _new_hold), and the level before the last hold.
-        self.hold: dict | None = None
-        self.day: int | None = None
-        # The panel's last word. Never kept across a restart: a wall must beat again before it is sent anything.
-        self._view: _View | None = None
-        # A restored sensor looks fresh, so the first night check after a start sends without trusting it.
-        self._doubt = True
-        self._moved_at: datetime | None = None  # When the brightness sensor last changed.
-        self._ahead_at: datetime | None = None  # The last command sent ahead of its turn.
-        self._recent: deque[datetime] = deque(maxlen=32)
+        self.lights: dict[str, _Light] = {}  # By device id.
+        # Each user's panel's last word. Never kept across a restart: a wall must beat again before it is sent anything.
+        self._views: dict[str, _View] = {}
         self._saved: dict | None = None
         self._lock = asyncio.Lock()
         self._listeners: list[Callable[[], None]] = []
         self._watch: Callable[[], None] | None = None
-        self._watched: list[str] = []
+        self._watched: set[str] = set()
         self._alarm: Callable[[], None] | None = None
+        self._soon: float | None = None  # When the rule wants to run again.
+        self._said: str | None = None
+        self._closed = False
 
     def _data(self) -> dict:
         return {
@@ -389,8 +423,7 @@ class WallScreen:
             "night_until": self.night_until,
             "night_brightness": self.night_brightness,
             "wall": self.wall,
-            "hold": {**self.hold, "levels": list(self.hold["levels"])} if self.hold else None,
-            "day": self.day,
+            "lights": {key: data for key, light in self.lights.items() if (data := light.data())},
         }
 
     async def async_load(self) -> None:
@@ -407,9 +440,8 @@ class WallScreen:
             night = data.get("night_brightness")
             if _level(night):
                 self.night_brightness = night
-            self.wall = data.get("wall") if isinstance(data.get("wall"), dict) else None
-            self.day = data.get("day") if _level(data.get("day")) else None
-            self.hold = _stored_hold(data)
+            self.wall = _stored_wall(data.get("wall"))
+            self.lights = _stored_lights(data)
 
     async def _async_save(self) -> None:
         data = self._data()
@@ -477,20 +509,14 @@ class WallScreen:
 
     def _report_dim(self, state: str) -> None:
         # Report only the decision, never the identity, prior brightness or command payload.
-        health = self.hass.data.get(HEALTH_KEY)
-        if health is not None:
-            health.report_dim(state)
+        self._said = state
 
-    def _seen(self, view: _View) -> bool:
-        last, self._view = self._view, view
-        if (last is None or view.at - last.at >= LIVE) and self.hold and self.hold["done"]:
-            # A command that waited for the app to open can land now.
-            self.hold["done"] = view.at.isoformat()
-        if self.hold and self.hold["visit"] == "night":
-            if view.rest:
-                self.hold["since"] = None
-            elif self.hold["since"] is None:
-                self.hold["since"] = view.at.isoformat()
+    def _seen(
+        self, user: str, client: str | None, device: str | None, rest: bool, idle: bool, ran: int
+    ) -> bool:
+        now, last = dt_util.utcnow(), self._views.get(user)
+        began = last.began if last and now - last.at < LIVE else now
+        self._views[user] = _View(user, client, device, rest, idle, ran, now, began)
         return True
 
     @callback
@@ -507,57 +533,65 @@ class WallScreen:
         """A heartbeat from an iPad that is not in native kiosk mode. True asks for a check, never a direct send."""
         ran = min(uptime_s, visible_s)
         idle = bool(idle_home) and not rest
-        return self._seen(_View(user_id, client_id, device_id, rest, idle, ran, dt_util.utcnow()))
+        return self._seen(user_id, client_id, device_id, rest, idle, ran)
 
     @callback
     def panel_activity(self, user_id: str, rest: bool, uptime_s: int, visible_s: int) -> bool:
         """A heartbeat from the Companion app on an iPad that asks for nothing itself (the native kiosk)."""
-        return self._seen(
-            _View(user_id, None, None, rest, False, min(uptime_s, visible_s), dt_util.utcnow())
-        )
+        return self._seen(user_id, None, None, rest, False, min(uptime_s, visible_s))
 
     @callback
-    def panel_left(self, user_id: str, client_id: str, stays: bool = False) -> bool:
+    def panel_left(self, user_id: str, client_id: str | None, stays: bool = False) -> bool:
         """The page said goodbye. Only when the app stays on screen (another Home Assistant view) can the light be
         given back now; else it waits for the next visit, for the app is closing or the page is loading."""
-        view = self._view
-        if view is None or (view.user, view.client) != (user_id, client_id):
+        view = self._views.get(user_id)
+        if view is None or view.client != client_id:
             return False
         if not stays:
-            self._view = None
+            del self._views[user_id]
             return False
         ran = view.ran + int((dt_util.utcnow() - view.at).total_seconds())
-        self._view = view._replace(rest=False, idle=False, ran=ran, at=dt_util.utcnow())
+        self._views[user_id] = view._replace(rest=False, idle=False, ran=ran, at=dt_util.utcnow())
         return True
 
     def night(self) -> bool:
         """Natskærm is on and the clock is in its hours."""
         return self.auto_dim and is_night(self._now(), self.night_from, self.night_until)
 
-    @callback
-    def _wake(self, seconds: float | None) -> None:
+    def _wake(self, seconds: float) -> None:
         """The rule's own alarm: when the page has settled, or a command may go out again."""
+        self._soon = seconds if self._soon is None else min(self._soon, seconds)
+
+    @callback
+    def _set_alarm(self) -> None:
         if self._alarm is not None:
             self._alarm()
             self._alarm = None
-        if seconds is not None:
+        if self._soon is not None and not self._closed:
 
             async def ring(now: datetime) -> None:
                 self._alarm = None
                 await self.async_reconcile(now)
 
-            self._alarm = async_call_later(self.hass, seconds, ring)
+            self._alarm = async_call_later(self.hass, self._soon, ring)
 
     async def async_reconcile(self, _now: Any = None) -> None:
-        """The one rule, run by every trigger."""
+        """The one rule, run by every trigger, for each panel on screen."""
         async with self._lock:
-            self._wake(None)
-            await self._rule(dt_util.utcnow())
+            if self._closed:
+                return
+            self._soon = self._said = None
+            # The panel that asks for something has the last word in the report.
+            for view in sorted(self._views.values(), key=lambda v: (v.device is not None, v.at)):
+                await self._rule(view, dt_util.utcnow())
+            self._set_alarm()
             await self._async_save()
+            health = self.hass.data.get(HEALTH_KEY)
+            if self._said and health is not None:
+                health.report_dim(self._said)
 
-    async def _rule(self, now: datetime) -> None:
-        view = self._view
-        if view is None or not timedelta(0) <= now - view.at < LIVE:
+    async def _rule(self, view: _View, now: datetime) -> None:
+        if not timedelta(0) <= now - view.at < LIVE:
             return
         ran = view.ran + (now - view.at).total_seconds()
         if ran < SETTLED_S:
@@ -577,12 +611,18 @@ class WallScreen:
         if view.client and view.device:
             record_device_fault(self.hass, "dim_unavailable", active=False)
         self.watch(device)
-        if self.hold and self.hold["slug"] != device["slug"]:
-            self.hold = None
+        light = self.lights.setdefault(device["device_id"], _Light())
+        if hold := light.hold:
+            if hold["done"] and view.began > datetime.fromisoformat(hold["done"]):
+                hold["done"] = (
+                    view.began.isoformat()
+                )  # A command that waited for the app can land now.
+            if hold["visit"] == "night":
+                hold["since"] = None if view.rest else hold["since"] or view.at.isoformat()
         level = _brightness(self.hass, device)
-        self._moved_at = getattr(self.hass.states.get(device["brightness"]), "last_changed", None)
+        light.moved_at = getattr(self.hass.states.get(device["brightness"]), "last_changed", None)
         if asked and view.rest and self.night():
-            await self._hold_night(device, level, now, native)
+            await self._hold_night(light, device, level, now)
         elif (
             asked
             and view.client
@@ -591,9 +631,9 @@ class WallScreen:
             and (view.rest or view.idle)
             and _on_battery(self.hass, device)
         ):
-            await self._hold_battery(device, level, now, view.rest)
-        elif self.hold:
-            await self._give_back(device, level, now)
+            await self._hold_battery(light, device, level, now, view.rest)
+        elif light.hold:
+            await self._give_back(light, device, level, now)
         else:
             self._tell_idle(view)
 
@@ -602,60 +642,59 @@ class WallScreen:
             "not_in_ro" if not view.rest else "no_request" if self.night() else "outside_hours"
         )
 
-    def _entered(self, device: dict, level: int | None) -> dict | None:
+    def _entered(self, light: _Light, level: int | None) -> dict:
         """The hold to work in, its ``prior`` the level the iPad had by itself."""
-        hold = self.hold
+        hold = light.hold
         if hold is None:
-            prior = level if level is not None else self.day
-            hold = self.hold = _new_hold(device["slug"], prior)
+            hold = light.hold = _new_hold(level if level is not None else light.day)
         elif hold["done"]:
             if level is not None and level not in hold["levels"]:
                 hold["prior"] = level
             hold["done"] = None
-        elif self._theirs(hold, level):
+        elif self._theirs(light, level):
             hold["prior"] = level
         return hold
 
-    def _theirs(self, hold: dict, level: int | None) -> bool:
+    def _theirs(self, light: _Light, level: int | None) -> bool:
         """Whether the level the iPad has now is someone else's choice, to be left alone from now on."""
+        hold, now = light.hold, dt_util.utcnow()
         if level is None or level == hold["prior"] or level in hold["levels"]:
             return False
-        if hold["dark"] is not None and abs(level - hold["dark"]) <= DRIFT:
-            return False  # Auto-brightness nudged the night level. Nobody asked for a dark wall.
+        ours = [hold["low"], hold["level"] if hold["level"] != hold["prior"] else None]
+        if any(low is not None and abs(level - low) <= DRIFT for low in ours):
+            return False  # Auto-brightness nudged it. Nobody asked for a dark wall.
         if hold["visit"] in ("rest", "home"):
             return True
         since = _aware(hold["since"])
-        if since and self._moved_at is not None and self._moved_at > since:
+        if since and light.moved_at is not None and light.moved_at > since:
             return True
+        if sum(now - at < timedelta(minutes=10) for at in light.strays) > RESTLESS:
+            return False
         # A reading from before Ro closed, or one a command did not change: it had its chance to.
         return hold["at"] is None or (
-            hold["ok"]
-            or hold["tries"] > 1
-            or dt_util.utcnow() - datetime.fromisoformat(hold["at"]) >= ANSWER
+            hold["ok"] or hold["tries"] > 1 or now - datetime.fromisoformat(hold["at"]) >= ANSWER
         )
 
     async def _hold_night(
-        self, device: dict, level: int | None, now: datetime, native: bool
+        self, light: _Light, device: dict, level: int | None, now: datetime
     ) -> None:
-        hold = self.hold
+        hold = light.hold
         if hold is None or hold["visit"] != "night":
-            if level is None and hold is None and self.day is None and not native:
+            if level is None and hold is None and light.day is None:
                 # Dimming without knowing the way back would leave the iPad dark.
                 self._report_dim("sensor_unavailable")
                 record_device_fault(self.hass, "dim_unavailable")
                 return
-            hold = self._entered(device, level)
+            hold = self._entered(light, level)
             hold["visit"], hold["manual"], hold["since"] = "night", False, None
-        hold["dark"] = self.night_brightness
-        doubt = self._doubt
-        there = await self._drive(hold, self.night_brightness, device, level, now, doubt)
+        there = await self._drive(light, self.night_brightness, device, level, now, light.doubt)
         self._tell(hold, there, "at_target", "dim_requested", "dim_unconfirmed", now)
 
     async def _hold_battery(
-        self, device: dict, level: int | None, now: datetime, rest: bool
+        self, light: _Light, device: dict, level: int | None, now: datetime, rest: bool
     ) -> None:
         cap, visit = (BATTERY_REST, "rest") if rest else (BATTERY_HOME, "home")
-        hold = self.hold
+        hold = light.hold
         if level is None:
             self._report_dim("sensor_unavailable")
             return
@@ -663,49 +702,56 @@ class WallScreen:
             self._report_dim("at_target" if level == cap else "already_darker")
             return
         if hold is None or hold["visit"] != visit:
-            hold = self._entered(device, level)
+            hold = self._entered(light, level)
             hold["visit"], hold["manual"], hold["since"] = visit, False, None
-            hold["tries"], hold["dark"] = 0, None
-        elif self._theirs(hold, level) or (
+            hold["tries"] = 0
+        elif self._theirs(light, level) or (
             level == hold["prior"] and level > cap == hold["level"] and hold["ok"]
         ):  # Also when the level they chose is the one from before.
             hold["prior"], hold["manual"] = level, True
+            hold["level"] = hold["low"] = None  # It is no longer at a level of ours.
         if hold["manual"]:
             self._report_dim("manual_override")
             return
         want = min(hold["prior"] if hold["prior"] is not None else cap, cap)
+        if 0 < want - level <= DRIFT and want == hold["level"] == cap:
+            hold["ok"], hold["tries"], hold["low"] = True, 0, want  # Never raised for a nudge.
+            self._report_dim("at_target")
+            return
         # Only the dimming is a courtesy. An iPad that is darker than this is still owed its light.
         capped = level > want == hold["level"] == cap
         if capped and not hold["ok"] and hold["tries"] >= CAP_TRIES:
             self._report_dim("dim_unconfirmed")
             return
-        there = await self._drive(hold, want, device, level, now)
+        there = await self._drive(light, want, device, level, now)
         self._tell(hold, there, "at_target", "dim_requested", "dim_unconfirmed", now)
 
-    async def _give_back(self, device: dict, level: int | None, now: datetime) -> None:
-        hold = self.hold
-        if self._theirs(hold, level):
+    async def _give_back(
+        self, light: _Light, device: dict, level: int | None, now: datetime
+    ) -> None:
+        hold = light.hold
+        if self._theirs(light, level):
             hold["prior"] = level
         hold["visit"], hold["manual"] = None, False
         hold["since"] = hold["since"] or now.isoformat()
         prior = hold["prior"]
         if prior is None:
-            self.hold = None
+            light.hold = None
             return
         if hold["done"]:
             if level not in hold["levels"] or level == prior:
                 if now - datetime.fromisoformat(hold["done"]) >= LATE:
-                    self.hold = None
+                    light.hold = None
                 return
             hold["done"] = None  # A late command darkened it after all.
-        there = await self._drive(hold, prior, device, level, now)
+        there = await self._drive(light, prior, device, level, now)
         self._tell(hold, there, "restored", "restore_requested", "dim_restore_failed", now)
         if there:
-            self.day, hold["dark"] = prior, None
+            light.day, hold["low"] = prior, None
             if hold["loose"]:
                 hold["done"] = now.isoformat()
             else:
-                self.hold = None
+                light.hold = None
 
     def _tell(
         self, hold: dict, there: bool, good: str, sent: str, fault: str, now: datetime
@@ -721,7 +767,7 @@ class WallScreen:
 
     async def _drive(
         self,
-        hold: dict,
+        light: _Light,
         want: int,
         device: dict,
         level: int | None,
@@ -730,6 +776,7 @@ class WallScreen:
     ) -> bool:
         """Get the iPad to ``want``: True when it is there. A notify call that returns proves nothing; only the
         brightness sensor does."""
+        hold = light.hold
         same = hold["level"] == want
         near = level is not None and (level == want or (same and level == hold["rounded"]))
         if level is not None and not near and same and hold["tries"] > 1:
@@ -738,6 +785,7 @@ class WallScreen:
             hold["rounded"] = level if near else None
         if near and not doubt and (same or hold["ok"]):
             hold["level"], hold["ok"], hold["tries"] = want, True, 0
+            hold["low"] = want if want != hold["prior"] else None
             return True
         if not same:
             hold["rounded"] = None
@@ -747,18 +795,20 @@ class WallScreen:
             return False
         if not device["notify"]:
             return False
-        wait = self._pause(hold, want, now)
+        wait = self._pause(light, want, now)
         if wait > 0:
             self._wake(wait)
             return False
         if not hold["ok"]:
             hold["loose"] = True
+        elif same and not doubt:
+            light.strays.append(now)
         hold["level"], hold["at"], hold["ok"] = want, now.isoformat(), False
         hold["tries"] += 1
-        if want != hold["prior"] and want not in hold["levels"]:
-            hold["levels"].append(want)
-        self._recent.append(now)
-        self._doubt = False
+        if want != hold["prior"]:
+            hold["levels"] = [*(level for level in hold["levels"] if level != want), want]
+        light.recent.append(now)
+        light.doubt = False
         # What was sent must be known after a restart in the middle of it.
         await self._async_save()
         if not await self._send(want, device):
@@ -766,25 +816,26 @@ class WallScreen:
         self._wake(GAPS[min(hold["tries"], len(GAPS) - 1)])
         return False
 
-    def _pause(self, hold: dict, want: int, now: datetime) -> float:
+    def _pause(self, light: _Light, want: int, now: datetime) -> float:
         """Seconds until the next command may go out."""
+        hold = light.hold
         if hold["at"] is None:
             return 0
         gap = GAPS[min(hold["tries"], len(GAPS) - 1)]
         if hold["tries"] == 0 and hold["level"] == want:
             for within, most, pause in FIGHTS:
-                if sum((now - at).total_seconds() < within for at in self._recent) > most:
+                if sum((now - at).total_seconds() < within for at in light.recent) > most:
                     gap = max(gap, pause)
         sent = datetime.fromisoformat(hold["at"])
         since = (now - sent).total_seconds()
         if (
             hold["tries"] > 1
             and GAPS[1] <= since < gap
-            and self._moved_at is not None
-            and self._moved_at - sent > ANSWER
-            and (self._ahead_at is None or now - self._ahead_at >= AHEAD)
+            and light.moved_at is not None
+            and light.moved_at - sent > ANSWER
+            and (light.ahead_at is None or now - light.ahead_at >= AHEAD)
         ):
-            self._ahead_at = now
+            light.ahead_at = now
             return 0
         return gap - since if 0 <= since < gap else 0
 
@@ -795,18 +846,17 @@ class WallScreen:
     def _sensor_changed(self, _event: Any) -> None:
         self.hass.async_create_task(self.async_reconcile())
 
-    def watch(self, device: dict | None = None) -> None:
+    def watch(self, device: dict) -> None:
         """Holds the level: the iPad's brightness or battery changing runs the rule."""
-        device = device or self.wall
-        wanted = [device["brightness"], f"sensor.{device['slug']}_battery_state"] if device else []
+        wanted = {device["brightness"], f"sensor.{device['slug']}_battery_state"}
+        if self._closed or wanted <= self._watched:
+            return
+        self._watched |= wanted
         if self._watch is not None:
-            if wanted == self._watched:
-                return
             self._watch()
-            self._watch = None
-        self._watched = wanted
-        if wanted:
-            self._watch = async_track_state_change_event(self.hass, wanted, self._sensor_changed)
+        self._watch = async_track_state_change_event(
+            self.hass, sorted(self._watched), self._sensor_changed
+        )
 
     def schedule(self) -> None:
         """The time listeners at the night's two ends; registered again whenever the hours change."""
@@ -818,16 +868,22 @@ class WallScreen:
                     self.hass, self.async_reconcile, hour=hour, minute=minute, second=0
                 )
             )
-        self.watch()
+        if self.wall:
+            self.watch(self.wall)
 
     def cancel_schedule(self) -> None:
         for remove in self._listeners:
             remove()
         self._listeners = []
+
+    def close(self) -> None:
+        """For good: a command that is still on its way starts nothing new."""
+        self._closed, self._soon = True, None
+        self.cancel_schedule()
+        self._set_alarm()
         if self._watch is not None:
             self._watch()
             self._watch = None
-        self._wake(None)
 
     async def async_update(self, data: dict) -> None:
         """Takes Natskærm's settings a call carries, then runs the rule; a call with none of them only reads."""
@@ -873,7 +929,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     hass.data[DATA_KEY] = screen
     screen.schedule()
     unsubscribe = [
-        screen.cancel_schedule,
+        screen.close,
         async_track_time_interval(hass, screen.async_reconcile, CHECK, name="PodView wall dimming"),
         async_call_later(hass, 30, screen.async_sync),
     ]
@@ -891,7 +947,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             if not bound or bound["slug"] == device["slug"] or not _kiosk_on(hass, bound):
                 if screen.wall != device:
                     screen.wall = device
-                    screen.watch()
+                    screen.watch(device)
         await screen.async_update(dict(call.data))
         return screen.answer(device, user.id)
 

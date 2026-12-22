@@ -154,11 +154,14 @@ export function installHeartbeat({
     } catch { return null; }
   }
   let owns = false;
+  // Home Assistant has been told that this iPad is on screen: it must hear when it no longer is.
+  let told: {web_client?: string} | null = null;
   // `stays`: PodView closes while the app stays on screen (another Home Assistant view), so the light can come back now.
   function leave(stays = false) {
-    if (!owns || !clientId) return;
+    if (!told) return;
+    const message = {type: 'podvoice/panel_leave', ...told, ...(stays && {stays})};
     owns = false;
-    const message = {type: 'podvoice/panel_leave', web_client: clientId, ...(stays && {stays})};
+    told = null;
     try {
       if (source.connected()) {
         void source.current()?.callWS(message).catch(() => {
@@ -189,7 +192,7 @@ export function installHeartbeat({
     const check = source.heartbeat();
     if (!check) return;
     const {bundle, room, screen, rest, webDimDeviceId, webKiosk, webIdleHome} = info();
-    if (ipadApp && !webKiosk) leave();
+    if (owns && !webKiosk) leave();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
       type: 'podvoice/panel_heartbeat',
@@ -215,6 +218,7 @@ export function installHeartbeat({
     } else if (ipadApp && !webKiosk && rest && webDimDeviceId) {
       message.web_dim_device_id = webDimDeviceId;
     }
+    if (ipadApp) told = message.web_client && clientId ? {web_client: clientId} : {};
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;

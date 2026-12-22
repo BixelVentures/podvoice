@@ -16,6 +16,7 @@ again when the app opens and then every 15 minutes, and only the foreground app 
 
 from __future__ import annotations
 
+import asyncio
 import heapq
 import importlib
 import json
@@ -40,9 +41,9 @@ MINUTE, HOUR, DAY = 60, 3600, 86400
 # The owner's bounds. A repeat waits up to 2 minutes and then for a beat (60 s), plus the push itself.
 BOUND = 200
 # After several lost pushes in a row the next try may be this far off (R4 asks for the back-off).
-BACKOFF_MAX = 20 * MINUTE
+BACKOFF_MAX = 10 * MINUTE + 30
 LIVE, SETTLED = 150, 30
-NIGHT_MAX_UNANSWERED = 50
+NIGHT_MAX_UNANSWERED = 80
 CAP_HOME, CAP_REST = 50, 30
 DRIFT = 5
 TRACE = 16  # Events shown when a rule breaks.
@@ -405,7 +406,7 @@ class Sim:
         self.client = f"{seed + 1:032x}"
         self.page: float | None = None
         self.visible = 0.0
-        self.rest = self.idle = self.eligible = self.owns = False
+        self.rest = self.idle = self.eligible = self.beaten = False
         self.connected = True
         self.answer: dict | None = None
         self._beat: Callable | None = None
@@ -680,8 +681,9 @@ class Sim:
         )
         self.past.append(level)
         in_ro = self.rest and self.is_night()  # Also while the app is closed.
-        if abs(level - self.night_level) <= DRIFT:
-            who = "auto-brightness"  # This close to the night level no one can tell who it was.
+        ours = {self.night_level, *(self._reserved() if self.holding or self._capped() else ())}
+        if any(abs(level - low) <= DRIFT for low in ours):
+            who = "auto-brightness"  # This close to one of its levels no one can tell who it was.
         if (self.holding or in_ro) and not released:
             # The level from before stays a right answer.
             if who == "person" or not in_ro or not self.holding:
@@ -762,12 +764,11 @@ class Sim:
         return self.page is not None and self.foreground
 
     async def _hide(self, leave: bool) -> None:
-        if self.owns and leave and self.connected and self.hass.up:
+        if self.beaten and leave and self.connected and self.hass.up:
             self.told = None
-            self._websocket(
-                panel_ws.ws_panel_leave, {"type": "podvoice/panel_leave", "web_client": self.client}
-            )
-        self.owns = self.idle = self.eligible = False
+            client = {"web_client": self.client} if self.mode == "web" else {}
+            self._websocket(panel_ws.ws_panel_leave, {"type": "podvoice/panel_leave", **client})
+        self.beaten = self.idle = self.eligible = False
         for timer in (self._beat, self._idle):
             if timer:
                 timer()
@@ -780,6 +781,9 @@ class Sim:
         async def beat():
             await self._beat_now()
             self._beat = self.after(MINUTE, beat)
+            if self.connected and self.hass.up:  # Natskærm's settings are read again every minute.
+                self.answer = await self.wall(FAM)
+                await self._idle_sync()
 
         self._beat = self.after(MINUTE, beat)
 
@@ -798,12 +802,13 @@ class Sim:
         }
         if self.mode == "web":
             message["web_client"] = self.client
-            self.owns = self._device() is not None and (self.rest or self.idle)
-            if self.owns:
-                message["web_dim_device_id"] = self._device()
+            if self.rest or self.idle:
+                # In Ro it asks whatever it last heard about Natskærm.
+                message["web_dim_device_id"] = "dev-ipad"
                 message["web_idle_home"] = self.idle
+        self.beaten = True
         self.told = SimpleNamespace(
-            at=CLOCK.t, ran=min(uptime, visible), rest=self.rest, idle=self.idle and self.owns
+            at=CLOCK.t, ran=min(uptime, visible), rest=self.rest, idle=self.idle
         )
         self._websocket(panel_ws.ws_panel_heartbeat, message)
         await self._do()
@@ -849,6 +854,23 @@ class Sim:
         )
         await self._do()
 
+    async def other_ipad(self, rest: bool = False) -> None:
+        """Someone else in the home opens PodView on their own iPad for a moment."""
+        self.event(f"Another person's iPad beats, Ro {rest}")
+        if "mobile_app_mads_ipad" not in self.notify:
+            self.registry.add("madspad", OTHER, "Mads iPad", "iPad14,1")
+            self.notify.add("mobile_app_mads_ipad")
+        self.hass.set_state("sensor.mads_ipad_kiosk_brightness", "80")
+        self.hass.set_state("binary_sensor.mads_ipad_kiosk_mode", "off")
+        message = {"uptime_s": 40, "visible_s": 40, "rest": rest, "screen": "home"}
+        message |= {"ipad_app": True, "web_client": "e" * 32}
+        self._websocket(
+            panel_ws.ws_panel_heartbeat,
+            {"type": "podvoice/panel_heartbeat", "bundle": "b", **message},
+            OTHER,
+        )
+        await self._do()
+
     def network(self, connected: bool) -> None:
         self.event("The wall's network is " + ("back" if connected else "gone"))
         self.connected = connected
@@ -870,12 +892,7 @@ class Sim:
 
     def _hold(self) -> bool:
         """The iPad must be at the night level now."""
-        return (
-            self._shown()
-            and self.rest
-            and self.is_night()
-            and (self.mode == "native" or self._device() is not None)
-        )
+        return self._shown() and self.rest and self.is_night()
 
     def _capped(self) -> bool:
         return (
@@ -935,7 +952,7 @@ class Sim:
         elif level == self.level:
             self.needless += 1
         self.unanswered.append(now)
-        allowed = 6 + (now - self.unanswered[0]) / (15 * MINUTE) + 2 * self.stirs
+        allowed = 7 + (now - self.unanswered[0]) / (4.8 * MINUTE) + 2 * self.stirs
         if len(self.unanswered) > allowed:
             raise Broken(self, "R4 flood", f"{len(self.unanswered)} commands with no answer")
 
@@ -1005,6 +1022,7 @@ class Sim:
         return [level for when, level in self.sent if when >= since]
 
 
+OTHER = "user-mads-ipad"  # A person with an iPad of their own.
 BOTH = pytest.mark.parametrize("mode", ["native", "web"])
 SETTLE = BOUND + 40
 
@@ -1667,6 +1685,174 @@ async def test_r5_a_new_client_undoes_the_cap():
     assert sim.level == 70
 
 
+# --- What an independent attack found (22 Dec 2026) ------------------------------------------------------------------
+
+
+@BOTH
+@pytest.mark.parametrize("rest", [False, True])
+async def test_another_persons_ipad_never_touches_the_walls_light(mode, rest):
+    sim = await _in_ro(mode)
+    await sim.other_ipad(rest)
+    await sim.run(5 * MINUTE)
+    assert sim.level == 10
+    await sim.until("08:00", 1)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    assert sim.level == 70
+
+
+async def test_another_persons_ipad_does_not_keep_the_battery_cap():
+    sim = await _by_day()
+    assert sim.level == 50
+    await sim.other_ipad()
+    await sim.touch()
+    await sim.run(50)
+    assert sim.level == 70
+
+
+@BOTH
+async def test_natskaerm_off_at_the_wall_and_on_again_from_a_phone(mode):
+    sim = await Sim(mode).begin()
+    await sim.change(FAM, auto_dim=False)
+    await sim.until("12:00", 1)
+    await sim.change("user-mads", auto_dim=True)
+    await sim.until("22:00", 1)
+    await sim.ro()
+    await sim.run(SETTLE)
+    assert sim.level == 10
+
+
+async def test_a_page_that_never_heard_the_settings_still_gets_the_night_level():
+    sim = await _in_ro("web")
+    sim.answer = None
+    await sim._beat_now()
+    await sim.run(20)
+    assert sim.level == 10
+
+
+async def test_a_nudge_from_auto_brightness_by_day_is_not_the_owners_level():
+    sim = await _by_day()
+    for nudge, rest in ((46, False), (26, True)):
+        await sim.ro(rest)
+        await sim.run(5 * MINUTE)
+        await sim.move(nudge, "auto-brightness")
+        await sim.run(5 * MINUTE)
+        assert sim.level == nudge  # Never raised for it.
+    await sim.power("Charging")
+    await sim.run(SETTLE)
+    assert sim.level == 70
+
+
+@BOTH
+async def test_a_lamp_in_the_night_does_not_become_the_owners_level(mode):
+    sim = await _in_ro(mode)
+    for level in (14, 17, 20, 24, 22, 19, 27, 40):
+        await sim.move(level, "auto-brightness")
+        await sim.run(20)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    assert sim.level == 70
+
+
+@BOTH
+async def test_a_goodbye_right_after_a_touch_stops_every_command(mode):
+    sim = await _in_ro(mode)
+    await sim.ro(False)
+    await sim.home_screen()
+    sent = len(sim.sent)
+    await sim.run(20 * MINUTE)
+    assert len(sim.sent) == sent
+    await sim.app_back()
+    await sim.run(SETTLE)
+    assert sim.level == 70
+
+
+@BOTH
+async def test_the_night_begins_seconds_after_the_app_closed(mode):
+    sim = await Sim(mode).begin()
+    await sim.ro()
+    await sim.until("20:59")
+    await sim.run(55)
+    await sim.home_screen()
+    await sim.run(20 * MINUTE)
+    assert sim.sent == []
+
+
+@BOTH
+@pytest.mark.parametrize("minutes", [5, 20, 45, 120])
+async def test_dark_within_ten_minutes_after_pushes_work_again(mode, minutes):
+    sim = await Sim(mode).begin()
+    await sim.until("21:30")
+    sim.pushes("lost")
+    await sim.ro()
+    await sim.run(minutes * MINUTE)
+    sim.pushes("ok")
+    await sim.run(min(2 * minutes, 10) * MINUTE)
+    assert sim.level == 10
+
+
+async def test_updated_while_the_web_wall_was_dim():
+    """2.1.165 and older kept no wall for a web kiosk, only what it had done."""
+    sim = Sim("web", level=10, start=at("23:00"))
+    sim.rest, sim.own, sim.mover = True, {70}, "ha"
+    attempt = {"device_id": "dev-ipad", "user": FAM, "level": 10, "prior": 70, "confirmed": True}
+    sim.disk[wall_screen.STORE_KEY] = json.dumps({"wall": None, "web_attempt": attempt})
+    await sim.begin()
+    await sim.until("08:00", 1)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    assert sim.level == 70
+
+
+@BOTH
+async def test_never_dimmed_without_knowing_the_way_back(mode):
+    sim = await Sim(mode).begin()
+    del sim.hass.kept[LEVEL_ID]
+    await sim.until("20:59")
+    sim._periodic()
+    del sim.hass.kept[LEVEL_ID]
+    sim.ambiguous = True
+    await sim.ro()
+    await sim.run(10 * MINUTE)
+    assert sim.sent == []
+
+
+async def test_reloaded_while_a_command_is_on_its_way():
+    sim = await Sim("web").begin()
+    await sim.until("22:00")
+    old = sim.hass.data[wall_screen.DATA_KEY]
+    gate, call = asyncio.Event(), sim.hass.services.async_call
+
+    async def slow(*args, **kwargs):
+        await gate.wait()
+        await call(*args, **kwargs)
+
+    sim.hass.services.async_call = slow
+    old.web_dim_activity(FAM, "dev-ipad", True, 999, 999, sim.client)
+    sending = asyncio.ensure_future(old.async_reconcile())
+    await asyncio.sleep(0.01)
+    wall_screen.async_unload(sim.hass)
+    sim.told = SimpleNamespace(at=CLOCK.t, ran=999, rest=True, idle=False)
+    gate.set()
+    await sending
+    assert old._alarm is None and old._watch is None
+    await old.async_reconcile()
+    assert len(sim.sent) == 1
+
+
+@pytest.mark.parametrize("wall", [{"slug": "fam_ipad"}, {"a": 1}, [], "x"])
+async def test_a_damaged_store_does_not_stop_the_wall(wall):
+    sim = Sim("web")
+    sim.disk[wall_screen.STORE_KEY] = json.dumps(
+        {"wall": wall, "lights": {"dev-ipad": {"hold": wall}}}
+    )
+    await sim.begin()
+    await sim.until("22:00")
+    await sim.ro()
+    await sim.run(SETTLE)
+    assert sim.level == 10
+
+
 # --- A random walk ----------------------------------------------------------------------------------------------------
 
 SEEDS = 120
@@ -1757,6 +1943,7 @@ async def _walk(mode: str, seed: int) -> Sim:
         (1, natskaerm),
         (2, lambda: sim.power(rng.choice(("Charging", "Not Charging", "Full")))),
         (1, lambda: sim.other_browser(rng.random() < 0.5)),
+        (2, lambda: sim.other_ipad(rng.random() < 0.5)),
     ]
     await sim.begin()
     end = CLOCK.t + (length + 2) * HOUR

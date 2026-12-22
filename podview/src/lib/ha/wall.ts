@@ -107,8 +107,8 @@ async function readWall(data: WallSettings & {sync?: boolean}, source: HaTranspo
   return result.value;
 }
 
-/** The integration's wall (read once a session and when the sheet opens); null without it (an older integration). */
-export function useWallScreen(fresh = false) {
+/** The integration's wall (read when the page opens, when the sheet does, and `every` so many ms); null without it (an older integration). */
+export function useWallScreen(fresh = false, every: number | false = false) {
   return useQuery({
     queryKey: wallKey,
     staleTime: fresh ? 0 : 5 * 60_000,
@@ -116,6 +116,7 @@ export function useWallScreen(fresh = false) {
     gcTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
+    refetchInterval: every,
     queryFn: () => readWall({}, appTransport),
   });
 }
@@ -124,7 +125,9 @@ export function useWallScreen(fresh = false) {
 export async function saveWall(client: QueryClient, data: WallSettings,
   source: HaTransport = appTransport): Promise<boolean> {
   try {
-    client.setQueryData(wallKey, await readWall(data, source));
+    const saved = await readWall(data, source);
+    await client.cancelQueries({queryKey: wallKey});  // A read on its way may hold the old answer.
+    client.setQueryData(wallKey, saved);
     return true;
   } catch {
     return false;

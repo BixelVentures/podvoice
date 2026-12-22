@@ -341,7 +341,7 @@ async def test_switching_to_native_kiosk_keeps_the_one_hold():
     screen.panel_activity("user-fam", True, 50, 50)
     await screen.async_reconcile()
     assert _levels(hass) == [10]
-    assert screen.hold["prior"] == 70
+    assert screen.lights["dev-ipad"].hold["prior"] == 70
 
 
 @pytest.mark.parametrize(
@@ -518,13 +518,13 @@ async def test_an_old_store_with_day_fields_loads():
     }
     screen = wall_screen.WallScreen(hass, store, now=clock)
     await screen.async_load()
-    assert screen.night_brightness == 1 and screen.hold is None
+    assert screen.night_brightness == 1 and not screen.lights
     # An iPad that 2.1.164 dimmed before the update is still owed its level.
-    store.data["wall"] = {"slug": "fam_ipad", "device_id": "dev-ipad"}
     store.data["web_attempt"] = {"device_id": "dev-ipad", "prior": 64, "level": 10}
     screen = wall_screen.WallScreen(hass, store, now=clock)
     await screen.async_load()
-    assert (screen.hold["prior"], screen.hold["levels"]) == (64, [10])
+    hold = screen.lights["dev-ipad"].hold
+    assert (hold["prior"], hold["levels"]) == (64, [10])
 
 
 async def test_every_integer_level_reaches_companion_including_one_percent():

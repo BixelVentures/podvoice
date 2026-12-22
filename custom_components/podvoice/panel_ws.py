@@ -277,7 +277,7 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "podvoice/panel_leave",
-        vol.Required("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
+        vol.Optional("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
         # The app stays on screen, on another Home Assistant view.
         vol.Optional("stays"): bool,
     }
@@ -286,7 +286,7 @@ def ws_panel_report(hass: HomeAssistant, connection: Any, msg: dict) -> None:
 def ws_panel_leave(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     # A release must never count as a new heartbeat from a visible wall.
     wall = hass.data.get("podvoice_wall_screen")
-    if wall and wall.panel_left(connection.user.id, msg["web_client"], msg.get("stays", False)):
+    if wall and wall.panel_left(connection.user.id, msg.get("web_client"), msg.get("stays", False)):
         hass.async_create_task(wall.async_reconcile())
     connection.send_result(msg["id"])
 
