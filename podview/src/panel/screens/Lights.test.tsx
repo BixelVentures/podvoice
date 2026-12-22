@@ -19,7 +19,7 @@ import {useLightSession} from './Lights';
 
 let fake: FakeHass;
 
-function mount(confirmMs = 30) {
+function mount(prepare?: (own: FakeHass) => void, confirmMs = 30) {
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs, onChange: hass => {
     if (!own || fake !== own) return;
@@ -28,6 +28,7 @@ function mount(confirmMs = 30) {
     });
   }});
   fake = own;
+  prepare?.(own);
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   transport.resync();
@@ -48,7 +49,7 @@ describe('Lys with Philips Hue', () => {
   beforeEach(() => {
     resetNav();
     resetTapGuard();
-    commands.store.setState({wishes: {}});
+    commands.store.setState({wishes: {}, outcomes: {}});
     useLightSession.setState({selected: null, restore: null});
   });
 
@@ -134,7 +135,7 @@ describe('Lys with Philips Hue', () => {
 
   it('scenes: the select’s scene is chosen; a tap runs scene.turn_on and shows it chosen before HA confirms', async () => {
     const user = userEvent.setup();
-    mount(400);
+    mount(undefined, 400);
     const panel = await openLights(user);
     const scenes = within(panel).getByRole('group', {name: 'Scener i Køkkenalrum'});
     expect(within(scenes).getByRole('button', {name: /Natlys/}).getAttribute('aria-pressed')).toBe('true');
@@ -202,6 +203,64 @@ describe('Lys with Philips Hue', () => {
     expect(lightCalls().map(call => [call.service, call.entityId, call.data.brightness_pct])).toEqual([
       ['turn_on', 'light.kokken_loft', 50], ['turn_on', 'light.stue_lampe', 100]]);
     await screen.findByRole('button', {name: 'Sluk alle lys i hjemmet'});
+  });
+
+  const card = (id: string) => within(screen.getByRole('region', {name: 'Rum'}))
+    .getByText(id === 'stue' ? 'Stue' : 'Køkkenalrum').closest<HTMLElement>('[data-room-id]') ?? document.body;
+  const roomSwitch = (id: string) => within(card(id)).getByRole<HTMLInputElement>('switch');
+
+  it('a room that is not the chosen one says on its own card that it refused', async () => {
+    const user = userEvent.setup();
+    mount();
+    await openLights(user, {lamps: false});
+    fake.mode = 'refuse';
+    await user.click(roomSwitch('stue'));
+    expect(await within(card('stue')).findByText('Blev afvist')).toBeTruthy();
+    expect(roomSwitch('stue').checked).toBe(true);
+    expect(within(card('kokken')).queryByText('Blev afvist')).toBeNull();
+    // Another change in the room leaves it standing; the room turning off after all ends it.
+    act(() => {
+      fake.patch(HUE.stueGroup, 'on', {brightness: 91});
+    });
+    expect(within(card('stue')).getByText('Blev afvist')).toBeTruthy();
+    act(() => {
+      fake.patch(HUE.stueGroup, 'off', {brightness: null});
+      fake.patch('light.stue_lampe', 'off', {brightness: null});
+    });
+    expect(within(card('stue')).getByText('Slukket')).toBeTruthy();
+  });
+
+  it('»Sluk alt« with one room that refuses: that room’s card says so, the other is off', async () => {
+    const user = userEvent.setup();
+    mount(own => {
+      own.handle('light.turn_off', (_, entityId) => {
+        if (entityId === HUE.stueGroup) throw Object.assign(new Error('no'), {code: 'home_assistant_error'});
+        return undefined;
+      });
+    });
+    await openLights(user, {lamps: false});
+    await user.click(screen.getByRole('button', {name: 'Sluk alle lys i hjemmet'}));
+    expect(await within(card('stue')).findByText('Blev afvist')).toBeTruthy();
+    expect(roomSwitch('stue').checked).toBe(true);
+    expect(within(card('kokken')).getByText('Slukket')).toBeTruthy();
+  });
+
+  it('a lamp turned on right after its room was turned off stays on: the newest press wins', async () => {
+    const user = userEvent.setup();
+    mount(undefined, 300);
+    await openLights(user);
+    await user.click(roomSwitch('kokken'));
+    const off = screen.getByRole<HTMLInputElement>('switch', {name: 'Tænd Køkken loft'});
+    expect(off.checked).toBe(false);
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    await user.click(off);
+    // The room's »off« lands, then the lamp's own »on«: its switch never leaves »on« meanwhile.
+    for (let step = 0; step < 30; step += 1) {
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.getByRole<HTMLInputElement>('switch', {name: 'Sluk Køkken loft'}).checked).toBe(true);
+    }
+    expect(fake.hass.states['light.kokken_loft']?.state).toBe('on');
+    expect(roomSwitch('kokken').checked).toBe(true);
   });
 
   it('the room’s brightness sets its group; a lamp’s own slider sets that lamp', async () => {
