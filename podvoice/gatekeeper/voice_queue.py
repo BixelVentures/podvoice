@@ -135,9 +135,10 @@ async def run(bridge: Any, args: dict, current: Callable[[], bool]) -> dict:
                 }
             chosen = _match(items, args["item"])
             if len(chosen) != 1:
-                rows = [_row(item) for item in (chosen or items)[:6]]
+                rows = [_row(item) for item in chosen or items]
                 if chosen:
-                    return _refused("ambiguous", "Flere sange passer. Spørg hvilken.", next=rows)
+                    text = "Flere sange passer. Spørg hvilken."
+                    return _refused("ambiguous", text, next=rows[:6])
                 gone = missed("unknown_song", "Sangen er ikke i køen.", "next", rows)
                 return {**gone, "possible_send": False}
             service, told = "music_queue_play", _row(chosen[0])

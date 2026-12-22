@@ -95,7 +95,7 @@ def day(text: str, today: date, *, this_week: bool = False) -> date | None:
 
 
 def _person(people: list[str], text: str) -> int | None:
-    folded = text.strip().casefold()
+    folded = re.sub(r"['\u2019]s?$", "", text.strip().casefold())
     forms = _variants(folded) | {folded.removesuffix("s")}
     found = [i for i, name in enumerate(people) if name.casefold() in forms]
     return found[0] if len(found) == 1 else None
@@ -177,9 +177,10 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
     # The same chore twice on a day: the one the request can change is the one it means.
     found = [job for job in found if job["done"] != done] or found
     if len(found) != 1:
-        rows = [_row(job, people) for job in (found or jobs)[:8]]
+        rows = [_row(job, people) for job in found or jobs]
         if found:
-            return None, refused("ambiguous", "Flere pligter passer. Spørg hvilken.", tasks=rows)
+            text = "Flere pligter passer. Spørg hvilken."
+            return None, refused("ambiguous", text, tasks=rows[:8])
         text = "Den pligt er ikke på dagens liste. Intet blev ændret."
         return None, missed("unknown_task", text, "tasks", rows)
     job = found[0]

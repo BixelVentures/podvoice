@@ -194,6 +194,35 @@ async def test_unlocking_and_the_climate_still_ask(rig):
     assert sent(home) == []
 
 
+async def test_an_unlock_waits_for_the_very_next_clear_yes_and_nothing_between(rig):
+    """A child's chatter, or another wish to the robot, never becomes the car's yes."""
+    home = rig()
+
+    def turn(number):
+        context = ExecutionContext(TURN.session_id, f"turn-{number}")
+        home.router.begin_execution_turn(context)
+        return context
+
+    async def approve(asked, context):
+        return await home.router.approve_action(
+            asked["approval"]["challenge_id"], confirmation_context=context
+        )
+
+    first = turn(1)
+    asked = await speak(home, "HassTurnOff", {"name": "Bilen"}, turn=first)
+    assert (await approve(asked, first))["ok"] is False  # The wish itself is not its yes.
+    asked = await speak(home, "HassTurnOff", {"name": "Bilen"}, turn=turn(2))
+    assert (await speak(home, "podview_robot", {"op": "pause"}, turn=turn(3)))["ok"] is True
+    late = await approve(asked, turn(4))
+    assert late["ok"] is False
+    assert sent(home) == [("vacuum", "pause", {"entity_id": "vacuum.qrevo"})]
+    asked = await speak(home, "HassTurnOff", {"name": "Bilen"}, turn=turn(5))
+    yes = turn(6)
+    assert (await approve(asked, yes))["ok"] is True
+    assert (await approve(asked, yes))["ok"] is False  # One yes opens the car once.
+    assert sent(home)[1:] == [("lock", "unlock", {"entity_id": "lock.model_y_lock"})]
+
+
 async def test_the_keys_are_offered_only_where_the_integration_has_them(rig, make):  # noqa: F811
     names = {row["name"] for row in rig().router.voice_panel.declarations()}
     assert {"podview_robot", "podview_car"} <= names
