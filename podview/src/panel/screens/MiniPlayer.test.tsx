@@ -82,7 +82,8 @@ describe('Topbar mini player', () => {
     update('paused');
     expect(mini()).toBeNull();
     expect(weather()).toBeTruthy();
-    expect(document.querySelector('[data-clock-time]')?.textContent).toBe('18.34');
+    // The running timer is written like a clock too; the time of day stands beside it.
+    expect([...document.querySelectorAll('[data-clock-time]')].map(time => time.textContent)).toContain('18.34');
     expect(fake.calls.filter(call => call.service !== 'speaker_rooms')).toHaveLength(0);
   });
 
