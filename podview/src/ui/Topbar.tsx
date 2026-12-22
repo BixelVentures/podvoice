@@ -351,7 +351,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
               'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
               aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
               <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
-                font-extrabold text-white">!</span>
+                font-extrabold text-pv-on-danger">!</span>
               <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
             </TapButton>
           </motion.span>

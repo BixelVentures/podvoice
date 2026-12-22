@@ -107,9 +107,10 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
     <motion.article
       {...data}
       ref={ref}
+      data-daylight=""
       className={cx('relative grid h-[458px] shrink-0 grid-cols-[340px_minmax(0,1fr)] items-center gap-10',
         'overflow-hidden rounded-[24px] bg-pv-dark p-8 font-pv text-pv-on-dark',
-        'shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)] group-data-[link=offline]/host:opacity-55', className)}
+        'shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)] group-data-[link=offline]/host:opacity-55', className)}
       data-tone={tone}
     >
       <Material tone={tone} />
@@ -203,9 +204,10 @@ export function TimerDraft({time, unit, long = false, presets, onMinus, onPlus, 
   return (
     <form
       ref={ref}
+      data-daylight=""
       className={cx('relative flex h-[458px] shrink-0 flex-col gap-6 rounded-[24px] bg-pv-dark p-8 font-pv',
         'text-pv-on-dark',
-        'shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)] group-data-[link=offline]/host:opacity-55', className)}
+        'shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)] group-data-[link=offline]/host:opacity-55', className)}
       aria-label="Ny timer"
       aria-busy={busy}
       onSubmit={event => {
@@ -260,7 +262,7 @@ export interface RecentTimersProps {
 export function RecentTimers({choices, isDisabled = false, onChoose, className}: RecentTimersProps) {
   return (
     <section className={cx('flex shrink-0 flex-col gap-3.5 rounded-[24px] bg-pv-surface p-6 font-pv',
-      'text-pv-ink shadow-[inset_0_0_0_1px_rgba(23,23,26,.06)]', className)} aria-labelledby="timer-recent-title">
+      'text-pv-ink shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)]', className)} aria-labelledby="timer-recent-title">
       <h2 id="timer-recent-title" className="text-2xl font-extrabold">Tidligere timere</h2>
       <div className="flex flex-wrap gap-2.5" role="group" aria-label="Tidligere timere">
         {choices.map(choice => (

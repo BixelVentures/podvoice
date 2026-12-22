@@ -356,6 +356,36 @@ describe('Musik on the HA panel', () => {
     expect(called('play_media').map(call => call.data.media_content_id)).toEqual([flume, HOLOCENE]);
   });
 
+  it('pause while a song is on its way takes that song back, also in a silent room; a refused pause leaves it', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_artist: undefined}); });
+    await showRoomPlayer();
+    fake.mode = 'silent';
+    let refuse = true;
+    fake.handle('media_player.play_media', () => ({context: {id: 'play'}}));
+    fake.handle('media_player.media_pause', () => {
+      if (refuse) throw Object.assign(new Error('no'), {code: 'home_assistant_error', translation_domain: 'podconnect',
+        translation_key: 'speaker_unreachable', translation_placeholders: {outcome: 'nothing_happened'}});
+      return {context: {id: 'pause'}};
+    });
+    act(() => {
+      startMusic('media_player.kokkenalrum', {uri: HOLOCENE, kind: 'music', title: 'Holocene', artist: 'Bon Iver',
+        artwork: null}, 'test');
+    });
+    const player = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+    await user.click(await player.findByRole('button', {name: 'Pause'}));
+    await waitFor(() => { expect(player.getByText('Blev afvist · Højttaleren svarer ikke')).toBeTruthy(); });
+    expect(useSpeakers.getState().pending?.uri).toBe(HOLOCENE);
+    refuse = false;
+    await user.click(player.getByRole('button', {name: 'Pause'}));
+    await waitFor(() => { expect(useSpeakers.getState().pending).toBeNull(); });
+    expect(useSpeakers.getState().failed).toBeNull();
+    expect(commands.store.getState().wishes[START_KEY]).toBeUndefined();
+    expect(called('media_pause')).toHaveLength(2);
+    expect(called('media_play')).toHaveLength(0);
+  });
+
   it.each(['paused', 'idle'])('the song that is %s starts when it is tapped again', state => {
     mount();
     act(() => { fake.patch('media_player.kokkenalrum', state, {media_content_id: HOLOCENE}); });
