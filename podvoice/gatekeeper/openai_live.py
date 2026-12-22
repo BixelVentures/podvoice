@@ -635,7 +635,8 @@ class OpenAILiveSession:
         if NAVIGATION_TOOL in names:
             instructions += (
                 "\nKun hvis brugeren nu udtrykkeligt beder om at se en side på denne PodView-skærm "
-                "eller gå tilbage, delegér straks til podview_navigate. At åbne Kø, Lys eller Timere "
+                "(også én opskrift eller et trin i den, en pligtdag, et lysrum eller et tidligere "
+                "svar) eller gå tilbage, delegér straks til podview_navigate. At åbne Kø, Lys eller Timere "
                 "ændrer intet på enhederne. Spørgsmål om indhold skal besvares uden sideskift. "
                 "Bekræft kun åbning efter opened. Gentag aldrig forsøget ved manglende bekræftelse."
             )

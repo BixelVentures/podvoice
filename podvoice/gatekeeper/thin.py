@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from . import __version__, runtime_artifact_identity, voice_rooms
+from . import __version__, runtime_artifact_identity, voice_rooms, voice_views
 from . import audio as audio_mod
 from . import constants as C
 from .data_result import MAX_TOOL_RESULT_BYTES, tool_result_size
@@ -4331,11 +4331,13 @@ class ThinSession:
                             self._voice_window.wait_for_user(time.monotonic())
                     elif call.name == NAVIGATION_TOOL:
                         destination = call.args.get("destination")
+                        # Looked up before the freshness check below, which still decides.
+                        view = await self._wall_view(call.args)
                         if (
                             not self._wall_talk()
                             or not isinstance(self.voicepe, BrowserLink)
                             or not self.voicepe.can_navigate()
-                            or set(call.args) != {"destination"}
+                            or view is None
                             or not isinstance(destination, str)
                             or revision is None
                             or (self._wall_thread is not None and revision == 0)
@@ -4354,15 +4356,23 @@ class ThinSession:
                             result = failure(
                                 "navigation_rejected", "No current request. Do not retry."
                             )
+                        elif isinstance(view, dict):
+                            result = view  # Nothing was sent: the wall has no such thing to open.
                         else:
                             # Consume before sending. Even a lost receipt cannot cause a second back.
                             self._wall_navigation_revision = revision
                             self._wall_navigation_delegations.add(batch.delegation_id)
-                            status = await self.voicepe.navigate(destination)
+                            moved = await self.voicepe.navigate(destination, view.wire)
+                            status = moved["status"]
                             if status == "opened":
+                                owner = self.tools.voice_panel.bridge if view.wire else None
                                 result = {
                                     "ok": True,
-                                    "data": {"navigation": status, "destination": destination},
+                                    "data": {
+                                        "navigation": status,
+                                        "destination": destination,
+                                        **await voice_views.shown(owner, view, moved),
+                                    },
                                 }
                             else:
                                 result = failure(
@@ -6176,6 +6186,17 @@ class ThinSession:
         else:
             self.heartbeat.start(self.room, self.duck_level, C.TTL_LISTENING_MS)
         self._live_duck_on = True
+
+    async def _wall_view(self, args: dict) -> voice_views.View | dict | None:
+        """The exact thing to show, a refusal for the model, or None for an invalid request."""
+        if not voice_views.valid(args):
+            return None
+        if not {"item", "step"} & set(args):
+            return voice_views.View()
+        bridge = getattr(getattr(self.tools, "voice_panel", None), "bridge", None)
+        if bridge is None:
+            return voice_views.refused("item_unavailable", "Kun selve siden kan åbnes her.")
+        return await voice_views.resolve(bridge, self._presentation_room, args)
 
     async def _dispatch_live_tool(self, name: str, args: dict, **kwargs: Any) -> dict:
         """Scope a duck release to the tool that requested it, including confirmed calls."""

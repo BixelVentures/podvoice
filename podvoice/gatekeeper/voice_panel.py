@@ -14,6 +14,7 @@ from typing import Any
 from . import podview_room_player, voice_queue, voice_recipes, voice_tasks
 from .execution_policy import Risk
 from .integration_rules import MUSIC_SERVICES
+from .talk import NAVIGATION_TOOL
 
 NAMES = frozenset({voice_recipes.NAME, voice_tasks.NAME, voice_queue.NAME})
 # What the backend must know beyond a tool's own description, only for the tools a session has.
@@ -34,6 +35,12 @@ _GUIDANCE = {
 def guidance(names: list[str]) -> str:
     """The backend's short rules for the panel tools this session declares."""
     rows = [f"- {text}" for name, text in _GUIDANCE.items() if name in names]
+    if voice_recipes.NAME in names and NAVIGATION_TOOL in names:
+        rows.append(
+            "- Laver de mad ved skærmen, er »næste trin«, »forrige« og »gå til trin 3« "
+            "podview_navigate med recipes og step: skærmen følger med, og resultatet er trinnets "
+            "tekst, som du læser op."
+        )
     if not rows:
         return ""
     return "\n\n# SKÆRMENS FUNKTIONER\n" + "\n".join(

@@ -25,7 +25,7 @@ interface View {
   person: number | null;
 }
 const useView = create<View>(() => ({mode: 'day', date: null, person: null}));
-const openDay = (date: string | null, person: number | null = null) => {
+export const openDay = (date: string | null, person: number | null = null) => {
   useView.setState({mode: 'day', date, person});
 };
 
@@ -354,7 +354,8 @@ function TaskBoard({board}: {board: Board}) {
   const list = week[day] ?? [];
   const problem = !connected ? 'Offline. Forbind til Home Assistant for at gemme ændringer.' : error;
   return (
-    <section id="tasks-view" aria-label="Pligter" className="flex min-h-0 flex-1 flex-col gap-4">
+    <section id="tasks-view" data-day={mode === 'day' ? dates[day] : undefined} aria-label="Pligter"
+      className="flex min-h-0 flex-1 flex-col gap-4">
       <div id="tasks-rail" className={cx(taskGrid, 'h-[52px] shrink-0 items-center')}>
         <div className="min-w-0">
           {mode === 'day' ? (
