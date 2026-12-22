@@ -119,15 +119,38 @@ export const seekKey = (entityId: string) => `${entityId}:seek`;
 
 // The level a speaker had when it was muted from here, per player: unmuting brings it back. A speaker HA can mute
 // (VOLUME_MUTE) keeps its own level; one that cannot (PodConnect's rooms) is muted as volume 0 and the level before
-// it is remembered here (A-Player, comment 1117fa77: »the level is remembered«).
-export const mutedLevels = create<{levels: Record<string, number | undefined>}>(() => ({levels: {}}));
-const DEFAULT_UNMUTE_LEVEL = 0.3;
+// it is remembered here (A-Player, comment 1117fa77: »the level is remembered«), also across a reload of the page
+// (localStorage), but not for so long that yesterday's party level comes back.
+export const MUTED_LEVELS_KEY = 'podview-panel:muted-levels';
+export const MUTED_LEVEL_MS = 12 * 60 * 60_000;
+export const DEFAULT_UNMUTE_LEVEL = 0.3;
 
-/** Whether the player is muted as the speaker reports it (or a mute from here holds its level at 0). */
-export function isMuted(model: PlayerModel | null, remembered: number | undefined): boolean {
-  if (!model) return false;
-  if (typeof model.muted === 'boolean') return model.muted;
-  return remembered !== undefined && model.volume === 0;
+function mutedLevels(): Record<string, {level: number; at: number}> {
+  try {
+    const saved: unknown = JSON.parse(storage()?.getItem(MUTED_LEVELS_KEY) ?? 'null');
+    return Object.fromEntries(Object.entries(saved && typeof saved === 'object' ? saved : {})
+      .filter((entry): entry is [string, {level: number; at: number}] => {
+        const item = entry[1] as {level?: unknown; at?: unknown} | null;
+        return typeof item?.level === 'number' && item.level > 0 && item.level <= 1 && typeof item.at === 'number' &&
+          Math.abs(Date.now() - item.at) < MUTED_LEVEL_MS;
+      }));
+  } catch {
+    return {};
+  }
+}
+
+function rememberLevel(entityId: string, level: number) {
+  try {
+    storage()?.setItem(MUTED_LEVELS_KEY,
+      JSON.stringify({...mutedLevels(), [entityId]: {level, at: Date.now()}}));
+  } catch {
+    // Full or blocked storage: unmuting uses the ordinary level.
+  }
+}
+
+/** Whether nothing is heard: the speaker says it is muted, or its level is 0, whoever turned it down. */
+export function isMuted(model: PlayerModel | null): boolean {
+  return model?.muted === true || model?.volume === 0;
 }
 
 // A transient empty room or a metadata refresh is not proof of a skip.
@@ -212,8 +235,6 @@ export function mediaCommands(store: CommandStore = appCommands) {
         observed: () => store.source.read(entityId),
         call: () => callService({domain: 'media_player', service: 'volume_set', entityId, data: {volume_level: value}}, store.source),
       });
-      // A level chosen by hand ends a mute from here.
-      if (value > 0) mutedLevels.setState(state => ({levels: {...state.levels, [entityId]: undefined}}));
     },
     // The timeline (A5): one seek on release; HA's next position (within a couple of seconds of the wish) confirms it.
     seek(entityId: string, seconds: number) {
@@ -236,7 +257,8 @@ export function mediaCommands(store: CommandStore = appCommands) {
     mute(entityId: string, mute: boolean) {
       const entity = store.source.read(entityId);
       const model = entity ? playerModel(entity) : null;
-      if (model?.can.mute) {
+      // A speaker that is only turned down to 0 is not muted: its level brings the sound back.
+      if (model?.can.mute && (mute || model.volume !== 0 || model.muted === true)) {
         store.send({
           key: muteKey(entityId),
           entityId,
@@ -249,15 +271,12 @@ export function mediaCommands(store: CommandStore = appCommands) {
         });
         return;
       }
-      const remembered = mutedLevels.getState().levels[entityId];
       if (mute) {
-        const level = model?.volume ?? null;
+        if (model?.volume) rememberLevel(entityId, model.volume);
         api.volume(entityId, 0);
-        mutedLevels.setState(state => ({levels: {...state.levels,
-          [entityId]: level !== null && level > 0 ? level : DEFAULT_UNMUTE_LEVEL}}));
         return;
       }
-      api.volume(entityId, remembered ?? DEFAULT_UNMUTE_LEVEL);
+      api.volume(entityId, mutedLevels()[entityId]?.level ?? DEFAULT_UNMUTE_LEVEL);
     },
   };
   return api;

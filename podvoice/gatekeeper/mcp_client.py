@@ -40,9 +40,13 @@ PROTOCOL_VERSION = "2025-06-18"  # current MCP spec revision (streamable HTTP)
 class McpError(RuntimeError):
     """A JSON-RPC error reply, an unreachable server, or an unusable response."""
 
-    def __init__(self, message: str, *, connection_shaped: bool = False) -> None:
+    def __init__(
+        self, message: str, *, connection_shaped: bool = False, slow_call: bool = False
+    ) -> None:
         super().__init__(message)
         self.connection_shaped = connection_shaped
+        # The server took the call but has not answered: that says nothing about its functions.
+        self.slow_call = slow_call
 
 
 def _sse_payload(text: str, want_id: int) -> dict:
@@ -102,7 +106,9 @@ class HomeAssistantMCP:
             )
         except httpx.HTTPError as exc:
             raise McpError(
-                f"MCP {method}: transport failure: {exc}", connection_shaped=True
+                f"MCP {method}: transport failure: {exc}",
+                connection_shaped=True,
+                slow_call=method == "tools/call" and isinstance(exc, httpx.ReadTimeout),
             ) from exc
         if r.status_code >= 400:
             raise McpError(

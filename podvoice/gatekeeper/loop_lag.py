@@ -14,7 +14,7 @@ import time
 _LOG = logging.getLogger("podvoice.loop")
 
 TICK_S = 0.25
-THRESHOLD_S = 1.0
+THRESHOLD_S = 0.2  # From here a voice is heard to stutter.
 LOG_INTERVAL_S = 30.0
 
 

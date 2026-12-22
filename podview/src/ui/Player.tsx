@@ -10,6 +10,7 @@ import type {MouseEvent, ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, pressable, TapButton} from './Button';
 import {CoverArt, CoverPlaceholder, MusicArtwork, useCover} from './Cover';
+import {GlideGroup, GlideText} from './GlideText';
 import {GLYPH, Glyph} from './glyphs';
 import {PendingDots} from './SheetRows';
 import type {GlyphName} from './glyphs';
@@ -187,18 +188,21 @@ function SourceLayer(props: HTMLMotionProps<'div'>) {
 
 // A start on its way (pending) is a small loading mark on the title's own row: no line is added, nothing moves
 // (owner, 30 Nov: »Starter afspilning« as a new line made the card pop).
-function Track({title, artist, status, pending = false}: {title: string; artist: string; status?: string;
-  pending?: boolean}) {
+// Title and artist share one clock, so only one of them glides at a time; a new track is a new clock, at rest.
+function Track({title, artist, status, pending = false, resting = false}: {title: string; artist: string;
+  status?: string; pending?: boolean; resting?: boolean}) {
   const swap = useSwap();
   return (
     <div className="relative mt-7 flex min-w-0 flex-col">
       <AnimatePresence initial={false}>
         <Leaving key={`${title}\u0000${artist}`} {...swap} className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 items-center gap-2">
-            {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
-            <span className="truncate text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</span>
-          </span>
-          <span className="truncate text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist}>{artist}</span>
+          <GlideGroup resting={resting}>
+            <span className="flex min-w-0 items-center gap-2">
+              {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
+              <GlideText className="text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</GlideText>
+            </span>
+            <GlideText className="text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist}>{artist}</GlideText>
+          </GlideGroup>
         </Leaving>
       </AnimatePresence>
       {status ? <span className="truncate text-[15px] leading-[19px] text-pv-ink-3">{status}</span> : null}
@@ -291,6 +295,7 @@ export function Player(props: PlayerProps) {
                 {status ? <span className="mt-1.5 text-[15px] text-pv-ink-3">{status}</span> : null}
                 {/* A group that arrives later (its rows read while the panel was elsewhere, often during a screen
                     change) fades in, never cuts in; what is there on first paint simply is. */}
+                <GlideGroup>
                 <AnimatePresence initial={false}>
                 {mode === 'idle' ? (idleRows ?? []).filter(group => group.rows.length).map((group, index) => (
                   <motion.div key={group.label} className={cx('flex flex-col', index ? 'mt-2.5' : 'mt-3')} role="group"
@@ -306,8 +311,8 @@ export function Player(props: PlayerProps) {
                             <MusicArtwork title={row.title} src={row.cover} />
                           </span>
                           <span className="flex min-w-0 flex-col">
-                            <span className="truncate text-base font-bold">{row.title}</span>
-                            <span className="truncate text-[15px] text-pv-ink-3">{row.sub}</span>
+                            <GlideText className="text-base font-bold">{row.title}</GlideText>
+                            <GlideText className="text-[15px] text-pv-ink-3">{row.sub}</GlideText>
                           </span>
                         </TapButton>
                       ))}
@@ -315,6 +320,7 @@ export function Player(props: PlayerProps) {
                   </motion.div>
                 )) : null}
                 </AnimatePresence>
+                </GlideGroup>
                 <div className="mt-auto flex flex-col">
                   {mode === 'offline' && offline ? (
                     <Button variant="primaer" size={56} className="w-full" onPress={offline.onRetry}>
@@ -358,7 +364,7 @@ export function Player(props: PlayerProps) {
                   <div className="mt-5 flex size-[252px] items-center justify-center self-center rounded-pv-widget
                     bg-pv-radio text-pv-ink" aria-hidden="true"><Glyph name="radio" size={88} stroke={1.3} /></div>
                 )}
-                <Track title={radio.station} artist={radio.line} />
+                <Track title={radio.station} artist={radio.line} resting={!playing} />
                 <div className="relative mt-[22px] flex h-11 items-center justify-center gap-2.5">
                   <i className={cx('block size-2.5 rounded-full', radio.live === 'stoppet' ? 'bg-pv-grey'
                     : radio.live === 'forbinder' ? 'bg-pv-starting' : 'bg-pv-live',
@@ -408,7 +414,8 @@ export function Player(props: PlayerProps) {
                     </AnimatePresence>
                   </TapButton>
                 </motion.div>
-                <Track title={title} artist={artist} pending={pending} {...(status ? {status} : {})} />
+                <Track title={title} artist={artist} pending={pending} resting={!playing}
+                  {...(status ? {status} : {})} />
                 <div className="mt-[22px] flex flex-col gap-2.5"
                   style={{visibility: progress ? 'visible' : 'hidden'}}>
                   {seek && progress ? (

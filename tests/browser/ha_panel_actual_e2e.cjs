@@ -371,8 +371,11 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  assert.equal(await panel.locator('#tasks-rail [aria-current="date"]').textContent(),'I dag');
  await panel.getByRole('button',{name:'Ny pligt'}).tap();
  const sheet=panel.getByRole('dialog');
- await sheet.getByLabel('Opgave').fill('Pak sportstaske');
- await sheet.getByRole('button',{name:'Tilføj pligt'}).tap();
+ const other=sheet.getByLabel('Skriv en anden pligt');
+ await other.fill('Pak sportstaske');
+ await other.press('Enter');
+ await sheet.getByText('Tilføjet · Pak sportstaske').waitFor({timeout:2000});
+ await sheet.getByRole('button',{name:'Luk'}).tap();
  await day.getByRole('button',{name:'Åbn pligt · Pak sportstaske · Oscar'}).waitFor({timeout:2000});
  assert.deepEqual(await page.evaluate(()=>window.fakeHass.ws.filter(m=>m.type==='podvoice/tasks_change')
   .map(m=>m.op)),['update','add'],'a tap issues one write, even as HA pushes the board');

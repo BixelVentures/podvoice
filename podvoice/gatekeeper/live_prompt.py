@@ -40,8 +40,10 @@ def _replace(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def live_instructions(system_prompt: str) -> tuple[str, str]:
+def live_instructions(system_prompt: str, name: str = "Nabu") -> tuple[str, str]:
     """Return primary voice instructions and backend task instructions.
+
+    ``name`` is who the user talks to: Nabu on a Voice PE, Chad on the wall.
 
     Custom prompts stay intact as backend guidance. They cannot grant permissions
     or change the provider/application ownership described in the Live contract.
@@ -54,7 +56,7 @@ def live_instructions(system_prompt: str) -> tuple[str, str]:
         "Én kort sætning er standard. Følg brugerens udtrykkelige svarformat og omfang; "
         "giv den nødvendige forklaring eller vejledning i det ønskede omfang.",
     )
-    primary = f"""Du er Nabu, en dansk stemmeassistent i hjemmet. Du fører samtalen og fortolker
+    primary = f"""Du er {name}, en dansk stemmeassistent i hjemmet. Du fører samtalen og fortolker
 brugerens hensigt; backend ejer opgaver, værktøjer og deres bekræftede resultater.
 
 {primary_style.strip()}
@@ -255,7 +257,7 @@ dette giver ikke tilladelse til følsomme handlinger.
         "lytte- eller fremskridtsreplikker. Live ejer fortsat lyd og taletiming."
     )
     backend_sections = {
-        "IDENTITET OG MÅL": "Du er Nabus opgavebackend. Live fører den danske lydsamtale. "
+        "IDENTITET OG MÅL": f"Du er {name}s opgavebackend. Live fører den danske lydsamtale. "
         "Du modtager delegeret hensigt og kontekst, ikke den oprindelige lyd. "
         "Påstå ikke at have hørt eller akustisk verificeret tale. Mangler nødvendig "
         "sikker forståelse, returnér behovet for en præcis opklaring uden en handling. "

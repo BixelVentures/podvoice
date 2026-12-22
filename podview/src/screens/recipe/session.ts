@@ -27,6 +27,9 @@ export interface RecipeState {
   // The catalogue's view and the cover Udforsk opens on.
   mode: 'katalog' | 'udforsk';
   cover: number;
+  // The compact page's list (while Chad talks). Not kept: it opens on the steps.
+  pane: 'steps' | 'ingredients';
+  setPane: (pane: 'steps' | 'ingredients') => void;
   show: (id: string) => void;
   setCategory: (category: string | null) => void;
   setMode: (mode: 'katalog' | 'udforsk') => void;
@@ -62,6 +65,10 @@ export const useRecipeSession = create<RecipeState>()(
       portions: {},
       mode: 'katalog',
       cover: 0,
+      pane: 'steps',
+      setPane: pane => {
+        set({pane});
+      },
       show: id => {
         set({open: id});
       },
@@ -112,3 +119,22 @@ export const useRecipeSession = create<RecipeState>()(
     },
   ),
 );
+
+export type StepWish = number | 'next' | 'previous';
+
+/** Chad goes to a step of the recipe: the steps before it are ticked, exactly as the finger does it. The number now
+ *  current, »finished« when none is left, or null when another recipe is in progress (only its dialog ends that). */
+export function goToStep(id: string, wish: StepWish, total: number): number | 'finished' | null {
+  const {session, start} = useRecipeSession.getState();
+  if (session && session.id !== id) return null;
+  start(id);
+  const done = new Set(session?.steps);
+  const first = Array.from({length: total}, (_, index) => index).find(index => !done.has(index)) ?? total;
+  const target = wish === 'next' ? Math.min(total, first + 1) : wish === 'previous' ? Math.max(0, first - 1)
+    : Math.min(total, wish) - 1;
+  for (let index = 0; index < target; index++) done.add(index);
+  done.delete(target);
+  useRecipeSession.setState(state => (state.session ? {session: {...state.session, steps: [...done]}} : state));
+  const now = Array.from({length: total}, (_, index) => index).find(index => !done.has(index));
+  return now === undefined ? 'finished' : now + 1;
+}

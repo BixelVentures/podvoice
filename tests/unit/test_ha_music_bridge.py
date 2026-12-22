@@ -1043,3 +1043,56 @@ async def test_a_single_songs_autoplay_is_waited_for_briefly_before_answering(se
     result = await module.music_queue(hass, "media_player.kokken")
     assert result["status"] == "ready"
     assert len(reads) == 2
+
+
+class Locked(Session):
+    """Speakers with a token that the add-on's options hold."""
+
+    def __init__(self, token):
+        super().__init__(RADIO)
+        self.token = token
+
+    def request(self, method, url, json=None, headers=None, allow_redirects=True):
+        answer = super().request(method, url, json, headers, allow_redirects)
+        return answer if headers["X-PodConnect-Token"] == self.token else Response(401, {})
+
+
+async def test_the_token_is_looked_up_once_and_again_when_speakers_refuses_it(setup):
+    """fart-4: the Supervisor was asked for every add-on every 5 s, day and night."""
+    session, asked = Locked("one"), []
+
+    async def look_up(hass):
+        asked.append(session.token)
+        return "http://speakers:8080", session.token
+
+    radio = module.Radio(setup(), endpoint=look_up, session=session)
+    for _ in range(5):
+        assert (await radio.state())["available"] is True
+    assert asked == ["one"]
+    session.token = "two"
+    assert (await radio.act("start", "p3", "kitchen", None))["ok"]
+    assert asked == ["one", "two"]
+    assert [method for method, *_ in session.requests].count("POST") == 1
+
+
+async def test_a_token_that_is_never_accepted_is_said_so_and_a_refused_start_is_not_repeated(setup):
+    session = Locked("right")
+
+    async def wrong(hass):
+        return "http://speakers:8080", "wrong"
+
+    radio = module.Radio(setup(), endpoint=wrong, session=session)
+    assert (await radio.state())["reason"] == "unauthorized"
+    assert len(session.requests) == 1
+    # The token changes between the read and the start: one start was sent, none more.
+    session.token = "wrong"
+    read = radio.read
+
+    async def then_changed():
+        raw = await read()
+        session.token = "right"
+        return raw
+
+    radio.read = then_changed
+    assert await radio.act("start", "p3", "kitchen", None) == {"ok": False, "outcome": "unknown"}
+    assert [method for method, *_ in session.requests].count("POST") == 1

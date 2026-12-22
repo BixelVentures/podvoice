@@ -1,11 +1,12 @@
 // Find musik. One sticky toolbar, one navigation history, and the same queue and room as the player.
 import {memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
+import {useQueryClient} from '@tanstack/react-query';
 import {useSpeakerFault} from '../../lib/diagnostics/speaker';
 import type {AiShelf, DayPart, FindItem, LibraryTab, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
-  KIND_LABEL, mixedCount, orderByDayPart, playedWhen, SHELVES, useFindChoices,
+  KIND_LABEL, mixedCount, orderByDayPart, playedWhen, searchAgain, SHELVES, useFindChoices,
   useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
   isCollection, useCollectionTracks, useTopArtists,
 } from '../../lib/ha/find-music';
@@ -34,6 +35,7 @@ const SHELF_ITEMS = 12;
 // The AI's shelf (or the day part's own): a row that scrolls, 8-10 playlists.
 const MOMENT_ITEMS = 10;
 const EMPTY = 'Ingen forslag matcher. Prøv en anden retning.';
+export const SEARCHING = 'Søger …';
 export const SEARCH_EMPTY = 'Ingen resultater. Prøv et andet søgeord.';
 
 // ---- Cards and shelves ------------------------------------------------------------------------------------------
@@ -330,6 +332,7 @@ function SearchField() {
   const [text, setText] = useState(() => useFindChoices.getState().query ?? '');
   const submit = useFindChoices(state => state.submit);
   const clear = useFindChoices(state => state.clear);
+  const client = useQueryClient();
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { clearTimeout(pause.current); }, []);
   useLayoutEffect(() => {
@@ -357,6 +360,7 @@ function SearchField() {
   const search = () => {
     clearTimeout(pause.current);
     submit(text);
+    searchAgain(client, text);
     input.current?.blur();
   };
   return (
@@ -375,7 +379,9 @@ function SearchField() {
 
 function Search({query, destination}: {query: string; destination: string | null}) {
   const {data, error, isError, isFetching} = useSearch(query);
-  const status = isError ? failureText(error) : data && !mixedCount(data) && !isFetching ? SEARCH_EMPTY : '';
+  // Nothing to show yet: the first search, or one asked again after it failed.
+  const status = isFetching && (isError || !data) ? SEARCHING
+    : isError ? failureText(error) : data && !mixedCount(data) && !isFetching ? SEARCH_EMPTY : '';
   return <SearchResults key={query} results={isError ? undefined : data} destination={destination}
     busy={isFetching} status={status} />;
 }

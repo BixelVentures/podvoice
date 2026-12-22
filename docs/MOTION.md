@@ -31,6 +31,10 @@ Grundregler:
   `box-shadow`, `left/top/width/height`, `background-size`, filtre eller custom properties, der arves af et træ.
 - Rumlig bevægelse er en fjeder; opacity og farve er korte tweens. Ambiente løkker (puls, ånding, vejrkunst) er tweens
   med `TRANSITION.ambient()` og står stille ved reduceret bevægelse og uden for syne.
+- **Lange tekster** (`ui/GlideText.tsx`): en linje, der ikke kan være der, hviler 3 s, glider med 30 px/s, til slutningen
+  ses, hviler 2 s, glider tilbage og hviler 8 s. Én `transform`-animation ad gangen i en `GlideGroup` (titel og kunstner
+  skiftes). Den holder stille under skærmskift og en finger (`lib/motion/still.ts`), uden for syne og om natten; reduceret
+  bevægelse og tekst, der passer, er en almindelig linje.
 - Logik venter aldrig på en animation (`onAnimationComplete`, `transitionend`): fjederhalen er lang, og et tryk
   skal virke med det samme.
 - Ingen blink: indhold, der ikke har ændret sig, tegnes ikke om, og en skærm viser sine data i første billede

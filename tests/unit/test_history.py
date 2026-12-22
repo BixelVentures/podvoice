@@ -125,10 +125,9 @@ def test_limit_caps_returned_conversations(tmp_path):
 
 def test_trim_caps_file(tmp_path):
     h = _h(tmp_path, max_turns=10)
-    # 500 appends lands exactly on the _TRIM_EVERY=250 boundary, so the file is
-    # trimmed to the last max_turns turns on the final append.
     for i in range(500):
         h.append("talk", "in", f"m{i}", ts=float(i))
+    h.tidy()  # Between talks, never by an append.
     turns = [t for c in h.conversations(limit=9999) for t in c["turns"]]
     assert len(turns) == 10  # rolling cap enforced
     assert turns[-1]["text"] == "m499"  # newest survives
@@ -144,6 +143,7 @@ def test_live_fragments_compact_before_retention_and_survive_restart(tmp_path):
     h.append("r0", "in", "legacy", ts=0, session="a")
     for i in range(499):
         h.append_fragment("r0", "out", "a", ts=1 + i / 100, session="a", generation=1)
+    h.tidy()
     restored = _h(tmp_path, max_turns=3)
     turns = restored.conversations()[0]["turns"]
     assert len(turns) == 2
@@ -206,6 +206,7 @@ def test_live_retention_counts_segments_not_tokens(tmp_path):
             h.append_fragment(
                 "r0", "out", "x", ts=generation * 10 + i / 100, session="a", generation=generation
             )
+    h.tidy()
     turns = _h(tmp_path).conversations()[0]["turns"]
     assert [t["generation"] for t in turns] == [1, 2]
     assert [t["fragment_count"] for t in turns] == [250, 250]
@@ -259,8 +260,8 @@ def test_typed_visual_snapshot_restart_dedupe_and_legacy_reader(tmp_path):
     assert restarted.session_text(room="kitchen", session="s1") == (("user", "question"),)
     assert restarted.rooms() == ["kitchen"]
     # Existing trim must keep snapshots while compacting/capping ordinary records.
-    history._since_trim = 249
     history.append("kitchen", "out", "answer", ts=11, session="s1")
+    history.tidy()
     assert _h(tmp_path).visual_snapshots("kitchen")[0]["display"] == display
 
 

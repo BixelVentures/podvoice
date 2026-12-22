@@ -814,6 +814,34 @@ describe('Find musik on the HA panel', () => {
     expect(searches()).toHaveLength(2);
   });
 
+  it('the first search says that it searches, and Enter tries a failed one again', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    await find.findByRole('group', {name: 'Fortsæt'});
+    let answer: (response: unknown) => void = () => undefined;
+    fake.handle('podvoice.music_search', () => new Promise(resolve => {
+      answer = response => { resolve({response}); };
+    }));
+    const field = find.getByRole('searchbox', {name: 'Søg efter musik'});
+    await user.type(field, 'flume{Enter}');
+    const results = await find.findByRole('group', {name: 'Søgeresultater'});
+    expect(within(results).getByText('Søger …')).toBeTruthy();
+    // Enter while it is on its way never asks twice.
+    await user.type(field, '{Enter}');
+    expect(searches()).toHaveLength(1);
+    act(() => { answer({ok: false, error: 'podconnect_unavailable'}); });
+    expect(await within(results).findByText('PodConnect svarer ikke. Prøv igen om lidt.')).toBeTruthy();
+    await user.type(field, '{Enter}');
+    await waitFor(() => { expect(searches()).toHaveLength(2); });
+    expect(await within(results).findByText('Søger …')).toBeTruthy();
+    act(() => { answer({ok: true, kind: 'all', query: 'flume', top: null, tracks: [], playlists: [], albums: [],
+      artists: [], shows: []}); });
+    expect(await within(results).findByText(SEARCH_EMPTY)).toBeTruthy();
+    // An answered search is not asked again.
+    await user.type(field, '{Enter}');
+    expect(searches()).toHaveLength(2);
+  });
+
   it('a playlist plays as a context on the next destination; the speaker confirms; taps are never locked', async () => {
     const user = userEvent.setup();
     const find = mount();

@@ -266,7 +266,7 @@ describe('the kit', () => {
     await userEvent.click(screen.getByRole('button', {name: 'Gå til Ro'}));
     await userEvent.click(screen.getByRole('button', {name: 'Se tidligere svar'}));
     expect([rest.mock.calls.length, svar.mock.calls.length]).toEqual([1, 1]);
-    expect(screen.getByText('14.30')).toBeTruthy();
+    expect(document.querySelector('[data-clock-time]')?.textContent).toBe('14.30');
     rerender(<Topbar heading="Lys" back={{onPress: () => undefined}} onRest={rest}
       svar={{onPress: svar, current: false}} clock="14.30" date="Man. 9. nov." />);
     expect(screen.queryByRole('button', {name: 'Gå til Ro'})).toBeNull();

@@ -1853,3 +1853,40 @@ def test_an_unlocked_car_the_coordinator_reports_is_still_the_open_car(car):
     car.hass.states["lock.model_y_lock"] = state("lock.model_y_lock", "unlocked", age=5)
     row = vehicle.read(car.hass, found, None, {"locked": {"value": True, "observedAt": 1.0}})
     assert row["data"]["locked"] is False
+
+
+def test_a_sleeping_cars_week_of_history_is_read_once_until_it_reports_again(monkeypatch):
+    """fart-7: the same week was read every minute for as long as the car slept."""
+    hass, found, changes, _ = green_after_restart(monkeypatch)
+    clock, looked = [0.0], []
+
+    async def look_up(_hass, car):
+        looked.append(clock[0])
+        return vehicle.last_known_fields(changes, car.entities, now().timestamp())
+
+    held = vehicle.LastKnown(look_up, lambda: clock[0])
+    first = run(held.read(hass, found))
+    assert first["batteryPercent"]["value"] == 28
+    for clock[0] in range(60, 3600, 60):
+        assert run(held.read(hass, found)) == first
+    assert looked == [0.0]
+    clock[0] = 3600
+    run(held.read(hass, found))
+    assert looked == [0.0, 3600]
+    # The car reports: looked up at once.
+    hass.states["sensor.model_y_battery"] = state("sensor.model_y_battery", "31", age=0)
+    run(held.read(hass, found))
+    assert len(looked) == 3
+
+
+def test_a_recorder_that_is_not_ready_is_asked_again_soon(monkeypatch):
+    hass, found, *_ = green_after_restart(monkeypatch)
+    clock, answers = [0.0], [{}, {"locked": {"value": True, "observedAt": 1.0}}]
+
+    async def look_up(_hass, _car):
+        return answers.pop(0)
+
+    held = vehicle.LastKnown(look_up, lambda: clock[0])
+    assert run(held.read(hass, found)) == {}
+    clock[0] = 300
+    assert "locked" in run(held.read(hass, found))

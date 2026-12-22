@@ -10,6 +10,7 @@ import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {useLast} from '../query/kept';
 import {create} from 'zustand';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
@@ -17,7 +18,7 @@ import type {HaFailure} from './errors';
 import type {HassEntityState} from './hass';
 import {usePushedState} from './pushed';
 import type {PushedState} from './pushed';
-import {haKeys, serviceResponse, watchDomains} from './transport';
+import {haKeys, READ_RETRY_MS, readService, serviceResponse, watchDomains} from './transport';
 
 watchDomains('lock', 'climate', 'cover');
 
@@ -139,24 +140,21 @@ const historySchema = z.looseObject({
 export type VehicleHistory = z.infer<typeof historySchema>;
 
 export function useVehicleHistory(deviceId: string | null, generation: number, limit = HISTORY_PAGE) {
-  return useQuery({
+  const read = useQuery({
     queryKey: [...haKeys.read, 'vehicle-history', deviceId ?? '', generation, limit],
     enabled: !!deviceId,
     // A longer page keeps the rows already shown until it arrives (no empty moment, no blink).
     placeholderData: keepPreviousData,
     staleTime: 2000,
     gcTime: 60_000,
-    refetchInterval: 60_000,
+    refetchInterval: ({state}) => state.status === 'error' ? READ_RETRY_MS : 60_000,
     queryFn: async (): Promise<VehicleHistory> => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'vehicle_history', data: {device_id: deviceId ?? '', limit},
-          returnResponse: true},
-        historySchema,
-      );
+      const result = await readService('vehicle_history', {device_id: deviceId ?? '', limit}, historySchema);
       if (!result.ok) throw queryFailure(result);
       return result.value;
     },
   });
+  return {...read, data: useLast(`vehicle-history:${deviceId ?? ''}`, read.data)};
 }
 
 // ---- The confirmation the integration asks for ------------------------------------------------------------------
@@ -337,6 +335,7 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
       entityId,
       value: {action, args, waking, preparing},
       timeoutMs: 60_000,
+      stands: true,
       confirm,
       ...(entityId ? {observed: () => store.source.read(entityId)} : {}),
       call: async () => {

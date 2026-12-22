@@ -172,7 +172,10 @@ async def test_mcp_rechecks_guard_after_real_initialize_before_tools_call():
 
 
 @pytest.mark.parametrize("reason", ["stop", "authorization_revision"])
-async def test_multi_target_revocation_keeps_first_result_but_sends_no_remaining_targets(reason):
+async def test_multi_target_revocation_keeps_first_result_but_sends_no_remaining_targets(
+    reason, monkeypatch
+):
+    monkeypatch.setattr("gatekeeper.tools._ROOM_PARALLEL", 1)  # The rest are still unsent.
     async with stack() as (ha, _, router):
         authorization = Authorization()
         ha.block = "first_action_sent"
@@ -192,9 +195,8 @@ async def test_multi_target_revocation_keeps_first_result_but_sends_no_remaining
         assert result["error_kind"] == "partial_failure"
         results = result["data"]["results"]
         assert results[0]["target"] == "light.first" and results[0]["result"]["ok"]
-        assert results[1]["target"] == "light.second"
-        assert results[1]["result"]["error_kind"] == "stale_execution"
-        assert not any(item["target"] == "light.third" for item in results)
+        assert [item["target"] for item in results[1:]] == ["light.second", "light.third"]
+        assert all(item["result"]["error_kind"] == "stale_execution" for item in results[1:])
 
 
 async def test_unchanged_guard_allows_real_canonical_batch_dispatch():

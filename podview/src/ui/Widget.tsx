@@ -1,12 +1,17 @@
 // K-Widget, the kit's one widget (design canvas »PodView Retninger«, K-Widget and W-*): every domain in every state
 // has the same anatomy: the head (22-px glyph, the name, a »+N« chip; owner 30 Nov: no chevron), one primary line,
 // one context line, the domain's material in the middle, and for Vejr the big temperature and the hours. Sizes
-// S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The domain colour is the
-// surface. Musik L shows suggestions or library rows. The whole widget is one press target (React Aria Button).
+// S 172×220, M 360×220 and L 360×456 (the grid gives the size; `size` sets the type). The primary line is the card's
+// one large answer (answer.ts: a number at 40 px, words at about 30; owner, 22 Dec), and the material stands above or
+// beside it, never behind it. The domain colour is the surface. Musik L shows suggestions or library rows. The whole
+// widget is one press target (React Aria Button).
 import {AiTag} from './AiTag';
+import {answer, contextWidth, headWidth} from './answer';
+import type {Answer} from './answer';
 import {pressable, TapButton} from './Button';
 import {ArcsMaterial, BulbMaterial, CarMaterial, CloudMaterial} from './DotMaterial';
 import type {CarTone} from './DotMaterial';
+import {ClockTime} from './ClockTime';
 import {MusicArtwork} from './Cover';
 import {Fresh} from './Fresh';
 import {CheckMaterial, NotesMaterial} from './NotesMaterial';
@@ -213,7 +218,7 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
   if (ring !== undefined) {
     const length = 2 * Math.PI * 26;
     return (
-      <svg className="absolute top-[66px] right-[22px]" width={64} height={64} viewBox="0 0 64 64" aria-hidden="true">
+      <svg className="absolute top-[62px] right-5" width={52} height={52} viewBox="0 0 64 64" aria-hidden="true">
         <circle cx={32} cy={32} r={26} fill="none" className="stroke-pv-timer-track" strokeWidth={7} />
         <circle cx={32} cy={32} r={26} fill="none" strokeWidth={7} strokeLinecap="round" transform="rotate(-90 32 32)"
           className={cx('stroke-pv-timer-accent', state === 'faerdig' && 'animate-pv-pulse motion-reduce:animate-none')}
@@ -221,22 +226,24 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
       </svg>
     );
   }
+  // Above the large answer; Musik keeps its 64.
+  const box = kind === 'musik' ? 'absolute top-[66px] right-5 size-16' : 'absolute top-[58px] right-5 size-12';
   if (cover) {
     // The kit's lift only once the picture is there: a cover still loading (or one that fails) lies flat.
-    return <img className="absolute top-[66px] right-5 size-16 rounded-xl object-cover data-[loaded]:shadow-pv-lift"
+    return <img className={cx(box, 'rounded-xl object-cover data-[loaded]:shadow-pv-lift')}
       src={cover} alt="" decoding="async" draggable={false} ref={markLoaded} onLoad={event => {
         event.currentTarget.dataset.loaded = '';
       }} />;
   }
   if (logo) {
-    return <img className="absolute top-[66px] right-5 size-16 rounded-pv-s" src={logo} alt="" draggable={false} />;
+    return <img className={cx(box, 'rounded-xl')} src={logo} alt="" draggable={false} />;
   }
   if (tile) {
     const muted = (kind === 'radio' && state === 'ikketilg') || (kind === 'opskrift' && state === 'tom');
     return (
-      <span className={cx('absolute top-[66px] right-5 grid size-16 place-items-center rounded-pv-s text-pv-ink',
+      <span className={cx(box, 'grid place-items-center rounded-xl text-pv-ink',
         muted ? 'bg-pv-placeholder opacity-60' : TILE[kind] ?? 'bg-pv-music')} aria-hidden="true">
-        <Glyph name={tile} size={30} stroke={1.7} />
+        <Glyph name={tile} size={kind === 'musik' ? 30 : 24} stroke={1.7} />
       </span>
     );
   }
@@ -299,6 +306,15 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const rows = kind === 'musik' && size === 'L' ? props.musicRows : undefined;
   const name = [`${label}, ${prim}${moreLabel}`, description, fresh, ...(rows ? [ctx] : [])].filter(Boolean).join(' · ');
   const materialClass = cx(look.fill, look.opacity);
+  // The text's width at the foot: the card less its padding, less the direct action's reserved place.
+  const room = (small ? 132 : 320) - (action ? headWidth(action.label, 17) + 64 : 0);
+  const said = kind === 'musik' ? null : answer(prim, room, small ? 30 : 32);
+  const under = contextWidth(ctx) + (alert ? 14 : 0);
+  const near = under <= room;
+  // Where the words end (from the card's left edge): the material's dots start fading in there.
+  const titleEnd = 50 + headWidth(label, small ? 16 : 17);
+  const clear = Math.max(titleEnd, 20 + Math.max(said?.width ?? 0, Math.min(under, room), big ? headWidth(big, 114)
+    : 0));
   const widget = (
     <TapButton
       {...(id ? {id} : {})}
@@ -311,9 +327,10 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       {...(action || rows ? {} : {'data-widget': ''})}
       {...(onPress ? {onPress} : {})}
     >
-      {look.material === 'cloud' ? <CloudMaterial className={materialClass} /> : null}
+      {look.material === 'cloud' ? <CloudMaterial className={materialClass} clear={clear} /> : null}
       {look.material === 'arcs' || look.material === 'arcsBroken' ? (
-        <ArcsMaterial className={materialClass} broken={look.material === 'arcsBroken'}
+        <ArcsMaterial className={materialClass} broken={look.material === 'arcsBroken'} lifted={small}
+          clear={small ? titleEnd : clear}
           {...(look.animate ? {animate: look.animate} : {})} />
       ) : null}
       {look.material === 'bulb' ? <BulbMaterial className={materialClass} /> : null}
@@ -340,11 +357,11 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       <span className="mt-auto flex flex-col">
         <span className="flex items-end gap-4">
         <span className="relative z-2 flex min-w-0 flex-1 flex-col">
-          <span className={cx('font-extrabold tracking-[-0.015em]',
-            wrap ? 'max-h-[60px] overflow-hidden text-base leading-5 break-words'
+          {said ? <LargeAnswer said={said} text={prim} className={look.prim} /> : <span className={cx(
+            'font-extrabold tracking-[-0.015em]', wrap ? 'max-h-[60px] overflow-hidden text-base leading-5 break-words'
               : two ? 'line-clamp-2 text-[17px] leading-5 break-words'
                 : cx('h-[26px] truncate leading-[26px]', small ? 'text-lg' : 'text-xl'), look.prim)}
-            data-widget-prim={wrap ? 'wrap' : two ? 'two' : ''}>{prim}</span>
+            data-widget-prim={wrap ? 'wrap' : two ? 'two' : ''}>{prim}</span>}
           {steps ? (
             // A recipe in progress (owner, 30 Nov): its steps as a thin bar at the end of the »Trin 2 af 5« line, so
             // nothing is jammed under the tile at S; done steps ink, the current one orange, the rest pale.
@@ -360,10 +377,11 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
               </span>
             </span>
           ) : (
-            <span className={ctxLines === 2
+            <span className={ctxLines === 2 && !near
               ? cx('mt-1 line-clamp-2 max-h-10 text-[15px] leading-5 text-balance break-words',
                 look.ctx ?? 'text-pv-ink-3')
-              : cx('mt-1 h-5 truncate text-[15px] leading-5', look.ctx ?? 'text-pv-ink-3')}
+              : cx('mt-1 truncate', said && near ? 'h-[22px] text-[17px] leading-[22px]' : 'h-5 text-[15px] leading-5',
+                look.ctx ?? 'text-pv-ink-3')}
               data-widget-ctx={ctxLines === 2 ? 'wrap' : ''} hidden={wrap}>
               {alert ? (
                 <i className={cx('mr-1.5 inline-block size-2 rounded-full align-[1px]',
@@ -408,6 +426,27 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
         {action.label}
       </TapButton>
     </div>
+  );
+}
+
+// The card's one large answer. The words are the caller's, whole: only their size and lines are chosen here.
+function LargeAnswer({said, text, className}: {said: Answer; text: string; className?: string | undefined}) {
+  return (
+    <span className={cx('font-extrabold tracking-[-0.015em] [word-spacing:.1em]',
+      said.lines === 2 ? '-mb-[.12em] line-clamp-2 pb-[.12em] leading-[1.06] text-balance'
+        : 'h-10 truncate leading-10', className)}
+      style={{fontSize: said.size}} data-widget-prim="">
+      {said.parts ? said.parts.map((part, index) => (
+        <span key={part.unit}>
+          {index ? ' ' : ''}{part.unit ? part.value : <ClockTime time={part.value} />}
+          {part.unit ? (
+            <span className="font-semibold tracking-normal" style={{fontSize: said.unitSize}}>
+              {part.space ? ' ' : ''}{part.unit}
+            </span>
+          ) : null}
+        </span>
+      )) : text}
+    </span>
   );
 }
 

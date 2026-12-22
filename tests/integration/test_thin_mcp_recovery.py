@@ -793,18 +793,19 @@ async def test_mcp_router_deadline_recovers_without_replaying_accepted_action(ro
             assert result["data"]["results"][1]["result"]["error_kind"] == "timeout"
         accepted = ["light.one", "light.two"] if room else ["light.one"]
         assert server.effects == accepted
-        assert not router.healthy and not router._mcp.initialized
-        assert router.discovery_status()["retry_state"] == "retrying"
+        # One slow call says nothing about the others: the functions stay, and Home
+        # Assistant itself is asked soon.
+        assert router.declarations() == session_schema
+        assert router.discovery_status()["retry_attempt"] == 1
         assert router.discovery_status()["retry_delay_s"] == 1
         assert router._recovery_wakeup.is_set()
-        assert "HassTurnOn" not in {item["name"] for item in router.declarations()}
         assert router.declaration_hashes(session_schema) == session_hashes
         # No restart, schema replacement in the active session, or action replay:
         # the actual shipped owner performs fresh discovery plus a read-only probe.
         try:
             loop = asyncio.create_task(actual_probe_loop(router))
-            await eventually(lambda: router.healthy)
-            assert server.count("initialize") == 2
+            await eventually(lambda: router.discovery_status()["retry_attempt"] == 0)
+            assert router.healthy and server.count("tools/list") == 2
             assert router.discovery_status()["retry_state"] == "ready"
             next_schema = router.declarations()
             read = await router.dispatch(
@@ -911,7 +912,7 @@ async def test_retired_mcp_deadline_cannot_invalidate_fresh_discovery(new_owner,
     async with httpx.AsyncClient(transport=httpx.MockTransport(server.handle)) as client:
         router = await deadline_router(server, client)
         old_generation = router.discovery_status()["generation"]
-        # Public dispatch normally serializes this through _fetch_lock. Exercise
+        # Public dispatch normally serializes this with discovery. Exercise
         # the retired inner operation explicitly so fresh discovery can publish
         # before its deadline callback; the callback must not gain fresh custody.
         dispatch = asyncio.create_task(router._dispatch_locked("HassTurnOn", {"name": "light.one"}))

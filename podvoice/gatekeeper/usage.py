@@ -24,6 +24,7 @@ import logging
 import math
 import os
 import pathlib
+import tempfile
 
 from . import constants as C
 from .voice import Usage
@@ -53,6 +54,10 @@ PRICES: dict[str, dict[str, float]] = {
 }
 
 _KEEP_DAYS = 92  # ~3 months of daily rows is plenty for a home dashboard
+# A late or repeated count can only belong to a talk from today or yesterday. Older talks are
+# kept as one sum per day, so the file stays small and every total stays the same.
+_DETAIL_DAYS = 2
+_WRITE_DELAY_S = 2.0  # One talk gives a burst of counts: one write.
 GPT_LIVE_TRANSCRIBE_USD_PER_MINUTE = 0.017
 # Voice seconds and Responses billing
 # are separate. Never send these models through the Realtime price fallback.
@@ -121,6 +126,19 @@ def _live_backend_cost(model: str, usage: dict | None) -> tuple[float | None, st
     )
 
 
+def _live_sum(voices: list[dict], responses: list[dict]) -> dict:
+    """What the status needs to know about talks, whether they are kept one by one or as a day."""
+    return {
+        "records": len(voices) + len(responses),
+        "unpriced": sum(r["usd"] is None or r.get("conflict", False) for r in voices + responses),
+        "unfinalized": sum(not r["final"] for r in voices),
+        "backend_incomplete": sum(not r.get("backend_complete", True) for r in voices),
+        "seconds": sum(r["seconds"] or 0 for r in voices),
+        "units_unknown": sum(r["seconds"] is None for r in voices),
+        "tokens": sum((r["usage"] or {}).get("total_tokens", 0) for r in responses),
+    }
+
+
 def _valid_live_identity(session_id: str, generation: int, model: str) -> bool:
     return (
         isinstance(session_id, str)
@@ -184,6 +202,9 @@ class UsageMeter:
         self._live_sessions: dict[str, dict] = {}
         self._live_responses: dict[str, dict] = {}
         self._push_task: asyncio.Task | None = None
+        self._write_task: asyncio.Task | None = None
+        self._closing = asyncio.Event()
+        self._unsaved = False
         try:
             if self._path.exists():
                 data = json.loads(self._path.read_text())
@@ -195,6 +216,9 @@ class UsageMeter:
                     self._live_responses = data["live_responses"]
         except Exception as e:  # corrupt file must not stop the add-on
             _LOG.warning("could not read %s: %s — starting fresh", self._path, e)
+            # Set aside, never written over: it holds what the home has spent.
+            with contextlib.suppress(OSError):
+                os.replace(self._path, self._path.with_name(self._path.name + ".damaged"))
 
     # ------------------------------------------------------------------ record
     def add(self, model: str, u: Usage, *, room: str = "?") -> float:
@@ -209,7 +233,6 @@ class UsageMeter:
         day["audio_out"] += u.output_audio_tokens
         day["text_in"] += u.input_text_tokens
         day["text_out"] += u.output_text_tokens
-        self._prune()
         self._save()
         _LOG.info(
             "usage [%s %s]: +%d audio-in +%d audio-out tokens (~$%.4f) — today ~$%.2f",
@@ -238,7 +261,6 @@ class UsageMeter:
             float(day.get("transcription_seconds", 0.0)) + seconds, 3
         )
         day["transcription_usd"] = round(float(day.get("transcription_usd", 0.0)) + usd, 6)
-        self._prune()
         self._save()
         _LOG.info(
             "usage [%s gpt-live-transcribe]: +%.3fs (~$%.6f) — today ~$%.2f",
@@ -309,7 +331,6 @@ class UsageMeter:
                     "backend_complete": backend_complete,
                 }
                 self._live_day(self._live_sessions[key]["day"])
-                self._prune()
                 self._save()
                 self._schedule_push()
             return None
@@ -352,7 +373,6 @@ class UsageMeter:
         if delta is not None:
             day["live_voice_usd"] = float(day.get("live_voice_usd", 0)) + delta
             day["usd"] = round(float(day["usd"]) + delta, 9)
-        self._prune()
         self._save()
         self._schedule_push()
         return delta
@@ -436,7 +456,6 @@ class UsageMeter:
         if usd is not None:
             day["live_backend_usd"] = float(day.get("live_backend_usd", 0)) + usd
             day["usd"] = round(float(day["usd"]) + usd, 9)
-        self._prune()
         self._save()
         self._schedule_push()
         return usd
@@ -446,22 +465,24 @@ class UsageMeter:
             raise ValueError("period must be today or month")
         date = datetime.date.today().isoformat()
         prefix = date if period == "today" else date[:7]
-        voices = [r for r in self._live_sessions.values() if r["day"].startswith(prefix)]
-        responses = [r for r in self._live_responses.values() if r["day"].startswith(prefix)]
-        unknown = sum(r["usd"] is None or r.get("conflict", False) for r in voices + responses)
-        unfinalized = sum(not r["final"] for r in voices)
-        backend_incomplete = sum(not r.get("backend_complete", True) for r in voices)
+        live = _live_sum(
+            [r for r in self._live_sessions.values() if r["day"].startswith(prefix)],
+            [r for r in self._live_responses.values() if r["day"].startswith(prefix)],
+        )
+        for name, day in self._days.items():
+            if name.startswith(prefix) and "live" in day:
+                live = {field: live[field] + day["live"][field] for field in live}
         return {
-            "has_live_usage": bool(voices or responses),
-            "cost_complete": not unknown and not unfinalized and not backend_incomplete,
-            "live_backend_sessions_incomplete": backend_incomplete,
-            "unpriced_live_records": unknown,
-            "live_sessions_unfinalized": unfinalized,
-            "live_voice_seconds": sum(r["seconds"] or 0 for r in voices),
-            "live_voice_units_unknown": sum(r["seconds"] is None for r in voices),
-            "live_backend_tokens": sum(
-                (r["usage"] or {}).get("total_tokens", 0) for r in responses
+            "has_live_usage": bool(live["records"]),
+            "cost_complete": not (
+                live["unpriced"] or live["unfinalized"] or live["backend_incomplete"]
             ),
+            "live_backend_sessions_incomplete": live["backend_incomplete"],
+            "unpriced_live_records": live["unpriced"],
+            "live_sessions_unfinalized": live["unfinalized"],
+            "live_voice_seconds": live["seconds"],
+            "live_voice_units_unknown": live["units_unknown"],
+            "live_backend_tokens": live["tokens"],
             "known_cost_usd": self.today_usd() if period == "today" else self.month_usd(),
         }
 
@@ -474,30 +495,76 @@ class UsageMeter:
 
     # ------------------------------------------------------------------ plumbing
     def _prune(self) -> None:
-        if len(self._days) <= _KEEP_DAYS:
-            return
-        for k in sorted(self._days)[: len(self._days) - _KEEP_DAYS]:
+        detail_from = (
+            datetime.date.today() - datetime.timedelta(days=_DETAIL_DAYS - 1)
+        ).isoformat()
+        old: dict[str, tuple[list[dict], list[dict]]] = {}
+        for kind, ledger in enumerate((self._live_sessions, self._live_responses)):
+            for key in [k for k, r in ledger.items() if r["day"] < detail_from]:
+                record = ledger.pop(key)
+                old.setdefault(record["day"], ([], []))[kind].append(record)
+        for date, records in old.items():
+            day, live = self._live_day(date), _live_sum(*records)
+            kept = day.get("live", {})
+            day["live"] = {field: live[field] + kept.get(field, 0) for field in live}
+        for k in sorted(self._days)[:-_KEEP_DAYS]:
             del self._days[k]
-        for ledger in (self._live_sessions, self._live_responses):
-            for key in list(ledger):
-                if ledger[key]["day"] not in self._days:
-                    del ledger[key]
 
     def _save(self) -> None:
+        """Save soon, away from the talk. Without a running loop (startup, tools) save at once."""
+        self._unsaved = True
+        if self._write_task is not None and not self._write_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._write(self._take_unsaved())
+        else:
+            self._write_task = loop.create_task(self._write_soon())
+
+    def _take_unsaved(self) -> str:
+        self._unsaved = False
+        self._prune()
+        return json.dumps(
+            {
+                "days": self._days,
+                "live_sessions": self._live_sessions,
+                "live_responses": self._live_responses,
+            }
+        )
+
+    async def _write_soon(self) -> None:
+        while self._unsaved:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._closing.wait(), _WRITE_DELAY_S)
+            await asyncio.to_thread(self._write, self._take_unsaved())
+
+    async def aclose(self) -> None:
+        """The last talk's counts are on disk before the add-on stops."""
+        self._closing.set()
+        if self._write_task is not None:
+            await self._write_task
+
+    def _write(self, text: str) -> None:
+        """The whole new file takes the old one's place, or the old one stays."""
+        temporary = None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(
-                json.dumps(
-                    {
-                        "days": self._days,
-                        "live_sessions": self._live_sessions,
-                        "live_responses": self._live_responses,
-                    },
-                    indent=1,
-                )
-            )
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self._path.parent, delete=False
+            ) as stream:
+                temporary = pathlib.Path(stream.name)
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self._path)
+            temporary = None
         except Exception as e:
-            _LOG.debug("usage save failed: %s", e)
+            _LOG.warning("usage not saved: %s", type(e).__name__)
+        finally:
+            if temporary is not None:
+                with contextlib.suppress(OSError):
+                    temporary.unlink(missing_ok=True)
 
     def _schedule_push(self) -> None:
         """Debounced HA-sensor push (a burst of responses = one POST pair)."""

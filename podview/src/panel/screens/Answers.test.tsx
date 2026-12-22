@@ -743,6 +743,19 @@ describe('Svar: reading the add-on history', () => {
     expect(applyPush(second, {ok: false, error: 'addon_unavailable'})).toBe(second);
   });
 
+  it('a live answer stands without the saved ones when those could not be read, and says they are missing', () => {
+    addonAnswers.state = 'ready';
+    addonAnswers.live = true;
+    const push = {...(liveAnswerPush() as object), history: null};
+    const alone = applyPush(undefined, push as never);
+    expect(alone.ok && [alone.answers.length, alone.live?.length, alone.missing]).toEqual([0, 1, 'unreadable']);
+    // Without a read there is still nothing to keep; the history that comes later is whole again.
+    expect(applyPush(alone, push as never)).toHaveProperty('missing', 'unreadable');
+    const whole = applyPush(alone, liveAnswerPush() as never);
+    addonAnswers.live = false;
+    expect(whole.ok && [whole.answers.length, whole.missing]).toEqual([2, undefined]);
+  });
+
   it('validates every saved answer with the wall page’s owner model', () => {
     const history = addonHistory();
     const read = readAnswers({ok: true, history});

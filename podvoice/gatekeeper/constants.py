@@ -9,9 +9,9 @@ from __future__ import annotations
 LIVE_VOICE_MODEL = "gpt-live-1.2"
 
 # --- Attention / ducking levels (HomePod volume %) ---
-DUCK_LEVEL = 0  # LISTENING / AI_SPEAKING — 0 = mute. Under half-duplex the mic is gated
-# while the assistant speaks, so it never needs to hear over the music; a clean mute reads
-# unambiguously as "it's my turn / its turn" and avoids a 5% bleed the far-field mic hears.
+# Owner, 22 Dec 2026: the music stays faintly in the background during a talk instead of
+# falling silent. Speakers holds it as a ceiling, so music already quieter is never raised.
+DUCK_LEVEL = 6  # LISTENING / AI_SPEAKING; 0 = mute
 LOUNGE_LEVEL = 35  # LOUNGE_WINDOW
 OWNER = "voice"  # Attention owner string
 
@@ -128,6 +128,8 @@ ERROR_PHRASES = {
     "connection": FALLBACK_CONNECTION,
     "capacity": FALLBACK_CAPACITY,
     "timeout": FALLBACK_TIMEOUT,
-    "account": FALLBACK_ACCOUNT,
+    "credit": FALLBACK_ACCOUNT,
+    "key": FALLBACK_ACCOUNT,
+    "provider": FALLBACK_CONNECTION,
     "diagnostic": FALLBACK_DIAGNOSTIC_BUSY,
 }
