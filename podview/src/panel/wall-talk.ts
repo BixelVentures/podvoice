@@ -89,6 +89,9 @@ export const ICE_TIMEOUT_MS = 2000;
 const SIGN_DELAYS_MS = [150, 300, 600];
 /** How often the Live peer's measured audio is reported (the Talk tab's cadence). */
 export const ACTIVITY_MS = 250;
+/** Measured output from this level (RMS, 0..1) is Chad speaking; quiet this long, he has finished. */
+const VOICE_LEVEL = 0.01;
+const VOICE_QUIET_MS = 1000;
 export const TALK_PATH = '/api/podvoice/wall_talk';
 const RATE = 24000;
 const FRAME = 480; // 20 ms at 24 kHz
@@ -795,6 +798,9 @@ class Talk {
   readonly #startedAt: number;
   #establishedMs = 0;
   #replyFailed = false;
+  /** When his voice was last measured (null: not since he last fell quiet), and whether the engine says it works. */
+  #heardAt: number | null = null;
+  #working = false;
   /** Why the engine is closing this conversation on its own (null: it is not). */
   #broken: string | null = null;
   #ended = false;
@@ -1167,8 +1173,11 @@ class Talk {
     const phase = STATES[state];
     // The engine can already be LISTENING while a browser track is still silent or an AudioWorklet loads.
     if (!phase || !this.#engaged || useWallTalk.getState().phase === 'failed') return;
+    this.#working = phase === 'thinking';
     // Listening again, the conversation got over the fault it reported.
     if (phase === 'listening' || phase === 'followup') this.#broken = null;
+    // While he is heard, that is what stands; the engine's state follows when he is quiet (#voice).
+    if (this.#heardAt !== null && useWallTalk.getState().phase === 'speaking') return;
     if (this.#interruptedPhase) {
       this.#interruptedPhase = phase;
       return;
@@ -1610,6 +1619,21 @@ class Talk {
     peer.activityEpoch += 1;
   }
 
+  // Over Live the engine stays in LISTENING through a whole answer (the microphone is open, so he can be interrupted).
+  // What is heard is measured here: his voice is »Jeg svarer«, and once it is quiet the engine's own state stands
+  // again, listening as after any answer. Without a measurement he is not said to begin, nor to speak on.
+  #voice(level: number | null) {
+    const {phase} = useWallTalk.getState();
+    if (!['listening', 'followup', 'thinking', 'speaking'].includes(phase)) return;
+    if (level !== null && level >= VOICE_LEVEL) {
+      this.#heardAt = this.deps.now();
+      if (phase !== 'speaking') useWallTalk.setState({phase: 'speaking'});
+    } else if (phase === 'speaking' && this.#heardAt !== null && this.deps.now() - this.#heardAt >= VOICE_QUIET_MS) {
+      this.#heardAt = null;
+      useWallTalk.setState({phase: this.#working ? 'thinking' : 'followup'});
+    }
+  }
+
   async #sampleActivity(peer: Peer) {
     const epoch = peer.activityEpoch;
     // Read anew after the await (a function, so nothing narrowed before it is trusted after it).
@@ -1648,6 +1672,7 @@ class Talk {
       useWallOutputLevel.setState(!expired && playing && peer.pc.connectionState !== 'disconnected'
         ? measuredLevel(outStats, peer.outputStats) : null);
       if (outStats.mark) peer.outputStats = outStats.mark;
+      this.#voice(useWallOutputLevel.getState());
       const render = audio && Number.isFinite(audio.currentTime) && Number.isFinite(audio.volume)
         && Number.isInteger(audio.readyState)
         ? {status: 'observed', current_time_s: audio.currentTime, paused: audio.paused, muted: audio.muted,
