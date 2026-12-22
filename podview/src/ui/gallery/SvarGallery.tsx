@@ -135,7 +135,7 @@ const BOARDS: {name: string; mini: Mini; card: React.JSX.Element; newer?: boolea
   {name: 'hjem', mini: byKey('home-lys'), card: (
     <SvarCard {...head(byKey('home-lys'))} title="Lys tændt" time="11.32" actions={<SvarAction label="Fortryd" onPress={noop} />}>
       <SvarHome glyph="bulb" device="Lys · Køkkenalrum" state="Tændt" detail="Pendler og Bordlys · 60 %"
-        disc="bg-[#F6C94E]" />
+        disc="bg-pv-light-disc" />
     </SvarCard>
   )},
   {name: 'hjem-robot', mini: byKey('home-robot'), card: (

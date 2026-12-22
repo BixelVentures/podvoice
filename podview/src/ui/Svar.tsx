@@ -348,7 +348,7 @@ export function SvarChoices({items, selected}: {items: readonly SvarChoice[]; se
         <li key={item.id} aria-current={item.id === selected ? 'true' : undefined}
           className={cx('flex min-h-[168px] flex-col gap-1.5 rounded-[20px] p-5', item.id === selected
             ? 'bg-pv-entry shadow-[inset_0_0_0_3px_var(--color-pv-ink)]'
-            : 'bg-[rgba(255,255,255,.55)] shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)]')}>
+            : 'bg-pv-entry/55 shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)]')}>
           <span className="text-[22px] font-extrabold wrap-break-word">{item.title}</span>
           {item.detail ? <span className="text-[15px] leading-[1.35] text-pv-ink-2">{item.detail}</span> : null}
           {item.meta ? <span className="mt-auto text-base font-medium">{item.meta}</span> : null}

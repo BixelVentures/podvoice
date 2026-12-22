@@ -77,6 +77,7 @@
   --color-pv-light-dot-off: #6B5F45;
   --color-pv-light-on: #E9C879;
   --color-pv-light-track: #C79A3E;
+  --color-pv-light-disc: #6A5320;
   --color-pv-tesla-on: #A9DBC0;
   --color-pv-tesla-line: #A3BFAF;
   --color-pv-tesla-known: #B5CCBF;
@@ -166,6 +167,7 @@
   --color-pv-light-dot-off: #B9AE93;
   --color-pv-light-on: #7A5205;
   --color-pv-light-track: #E2B04A;
+  --color-pv-light-disc: #F6C94E;
   --color-pv-tesla-on: #17442F;
   --color-pv-tesla-line: #2E5A43;
   --color-pv-tesla-known: #2E4A3B;
@@ -196,6 +198,10 @@
 @layer base {
   [data-daylight] {
     color: var(--color-pv-ink);
+  }
+  /* The weather's dots are pictures in the day's deep blue: on the dark card they take the widget's lighter one. */
+  :root[data-evening] [data-weather-art] {
+    filter: brightness(1.7) saturate(.6);
   }
   /* Photos and covers step back a little; Ro has its own night. */
   :root[data-evening] img {

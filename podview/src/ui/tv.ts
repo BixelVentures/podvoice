@@ -14,7 +14,7 @@ const COLORS = [
   'pv-tesla', 'pv-tesla-strong', 'pv-tesla-ink', 'pv-scrim', 'pv-ai-tint', 'pv-ai-ink',
   'pv-entry', 'pv-placeholder', 'pv-grey', 'pv-muted', 'pv-alert', 'pv-weather-dot', 'pv-weather-line',
   'pv-weather-hour', 'pv-robot-dot', 'pv-robot-line', 'pv-light-dot', 'pv-light-dot-off', 'pv-light-on',
-  'pv-light-track', 'pv-light-lit', 'pv-tesla-on',
+  'pv-light-track', 'pv-light-lit', 'pv-light-disc', 'pv-tesla-on',
   'pv-tesla-line', 'pv-tesla-known', 'pv-car-parked', 'pv-car-unknown', 'pv-timer-track', 'pv-recipe-ahead',
   'pv-notice-action', 'pv-notice-action-ink', 'pv-notice-error-ink', 'pv-notice-info', 'pv-notice-info-icon',
   'pv-attention-icon', 'pv-switch-off', 'pv-live', 'pv-starting', 'pv-listen', 'pv-listen-ring',

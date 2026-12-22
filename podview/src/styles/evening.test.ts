@@ -1,7 +1,7 @@
 // @vitest-environment node
 // The evening colours, read from the stylesheets: every text stays readable on every surface it stands on, the parts
 // that keep the day's look get exactly the day's values back, and nothing is left behind when a token is added.
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
 import {GROUND} from '../panel/evening';
@@ -40,7 +40,7 @@ describe('the evening look', () => {
     ['notice-action-ink', 'notice-action'], ['weather-hour', 'weather'], ['weather-ink', 'weather'],
     ['robot-ink', 'robot'], ['light-ink', 'light'], ['light-on', 'light'], ['tesla-ink', 'tesla'],
     ['tesla-line', 'tesla'], ['music-meta', 'music'], ['recipe-ink', 'recipe'], ['recipe-meta', 'recipe'],
-    ['recipe-scaled', 'surface'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'],
+    ['recipe-scaled', 'surface'], ['ink', 'light-disc'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'],
     ['muted', 'surface']])(
     '%s is readable on %s', (text, ground) => {
       expect(contrast(`pv-${text}`, `pv-${ground}`)).toBeGreaterThanOrEqual(4.5);
@@ -64,6 +64,17 @@ describe('the evening look', () => {
     expect([...day.keys()].filter(name => !evening?.has(name))).toEqual(['pv-warning', 'pv-recipe-now',
       'pv-listen-ring', 'pv-timer-accent', 'pv-light-lit', 'pv-today', 'pv-starting', 'pv-night', 'pv-night-2',
       'pv-night-3']);
+  });
+
+  // A surface written as a colour of its own stays light in the evening under words that turn light. Kept on purpose:
+  // the parts with their own picture (data-daylight) and Ro.
+  it('no screen or kit part paints a surface past the tokens', () => {
+    const own = ['Rest.tsx', 'SvarArt.tsx', 'rest-offline.tsx'];
+    const files = ['../ui', '../panel', '../panel/screens'].flatMap(dir => readdirSync(fileURLToPath(new URL(
+      dir, import.meta.url))).filter(name => /(?<!\.test)\.tsx$/.test(name) && !own.includes(name))
+      .map(name => `${dir}/${name}`));
+    expect(files.length).toBeGreaterThan(40);
+    expect(files.filter(name => /\bbg-(\[(#|rgba?\(\d)|white\b(?!\/1\d\b)|black\b)/.test(read(name)))).toEqual([]);
   });
 
   it('the layer that carries the change has the two grounds\' own colours', () => {
