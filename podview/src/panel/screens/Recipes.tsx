@@ -15,7 +15,7 @@
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
-import type {ReactNode} from 'react';
+import type {ReactNode, RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {TRANSITION} from '../../lib/motion/tokens';
 import {deleteRecipe, recipesKey, useRecipeUploads} from '../../lib/ha/recipes';
@@ -24,7 +24,7 @@ import {useTimerCommands} from '../../lib/ha/timers';
 import type {TimerAction} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
 import {
-  catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, phaseAt, portionLabel, portionsOf, progressOf,
+  catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, nextStep, phaseAt, portionLabel, portionsOf, progressOf,
   quantityOf, rankCategories, recipeCount, recipeId, scaledAmount, stepMinutes, timeOf, yieldOf,
 } from '../../screens/recipe/model';
 import {useRecipeSession} from '../../screens/recipe/session';
@@ -379,6 +379,8 @@ function Ingredients({recipe, factor, scaled, interactive, onTouch}: {recipe: Re
   );
 }
 
+const DOUBLE_TAP_MS = 350;
+
 function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
   recipe: Recipe; cooking: boolean; compact: boolean; interactive: boolean; onTouch: () => void; footer?: ReactNode;
 }) {
@@ -386,7 +388,10 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
   const done = useRecipeSession(state => (state.session?.id === id ? state.session.steps : null)) ?? [];
   const toggle = useRecipeSession(state => state.toggleStep);
   const timers = useStepTimers(recipe);
-  const current = cooking ? recipe.steps.findIndex((_, index) => !done.includes(index)) : -1;
+  const current = cooking ? nextStep(recipe, done) : -1;
+  const large = !compact;
+  // The next step's key often lands under the finger that pressed this one: a double tap is one step.
+  const advanced = useRef(-Infinity);
   return (
     <Card tone="kit" inset="none" aria-labelledby="recipe-steps-title"
       className={cx('flex flex-col gap-2.5 py-6', compact ? 'px-[34px]' : 'px-6')}>
@@ -405,8 +410,16 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
                   onTouch();
                   toggle(index);
                 }}
+                next={state === 'current' && large ? {label: recipe.steps.length - done.length === 1 ? 'Færdig'
+                  : 'Næste trin', last: recipe.steps.length - done.length === 1, onPress: () => {
+                  const now = performance.now();
+                  if (now - advanced.current < DOUBLE_TAP_MS) return;
+                  advanced.current = now;
+                  toggle(index);
+                }} : null}
                 timer={minutes && timers.available && (state !== 'done' || live) ? (
                   <StepTimer duration={minutesLabel(minutes)} current={state === 'current'}
+                    large={state === 'current' && large}
                     running={live ? {count: clock(left), left: live.duration ? left / live.duration : 1} : null}
                     onStart={() => {
                       timers.start(index, minutes);
@@ -448,6 +461,31 @@ function useRecipePane(id: string | null) {
   return {root, compact, pane, select};
 }
 
+// The current step stands whole on the page: a recipe in progress opens at it, and a step that comes next scrolls
+// calmly into place, only when it is not already there. Under the sticky line (72 px), or beside Chad under its field.
+const STICKY = 88;
+const FOOT = 32;
+function useCurrentStep(root: RefObject<HTMLElement | null>, id: string | null, current: number, compact: boolean) {
+  const reduced = useReducedMotion() ?? false;
+  const seen = useRef<{id: string | null; current: number} | null>(null);
+  useLayoutEffect(() => {
+    const last = seen.current;
+    seen.current = {id, current};
+    const opened = last?.id !== id;
+    if (current < 0 || (!opened && last.current === current)) return;
+    const port = root.current?.closest<HTMLElement>('[data-screen="recipe"]');
+    const step = port?.querySelector('li[data-current]')?.getBoundingClientRect();
+    if (!port || !step?.height) return;
+    const area = port.getBoundingClientRect();
+    // The stage may be drawn scaled: client px to the page's own.
+    const k = port.offsetHeight > 0 ? area.height / port.offsetHeight : 1;
+    const top = (step.top - area.top) / k, bottom = (step.bottom - area.top) / k;
+    const cover = compact ? (port.querySelector<HTMLElement>('#recipe-hero')?.offsetHeight ?? 0) + 32 : STICKY;
+    if (top >= cover && bottom <= port.clientHeight - FOOT) return;
+    port.scrollTo({top: port.scrollTop + top - cover, behavior: opened || reduced ? 'instant' : 'smooth'});
+  }, [root, id, current, compact, reduced]);
+}
+
 export function RecipeScreen() {
   const {read, recipes, session, active} = useRecipeCatalog();
   const client = useQueryClient();
@@ -470,6 +508,8 @@ export function RecipeScreen() {
   if (found && found !== last) setLast(found);
   const recipe = found ?? (!shown && last && recipeId(last) === openId ? last : null);
   const {root, compact, pane, select} = useRecipePane(recipe ? openId : null);
+  useCurrentStep(root, recipe ? openId : null, recipe && session?.id === openId ? nextStep(recipe, session.steps) : -1,
+    compact);
   const follow = useStickyFollow();
   const {heroRef, past, main} = useStickyHero();
   useScreenTitle('recipe', recipe?.title ?? null);
@@ -517,7 +557,7 @@ export function RecipeScreen() {
       finish();
     }}>Afslut opskrift</Button>
   );
-  const size = compact ? 44 : 56;
+  const size = compact || cooking ? 44 : 56;
   const action = cooking ? (allDone ? finishKey(size) : null) : startKey(size);
   const reset = cooking ? (
     <RecipeTextKey id="recipe-reset" onPress={() => {
@@ -564,6 +604,7 @@ export function RecipeScreen() {
         <RecipeHero id="recipe-hero" title={recipe.title} label={label} publisher={recipe.publisher}
           description={recipe.description} facts={compact && cooking ? locked ?? '' : facts}
           compact={compact ? {pane, select, ...progress, done: cooking ? session.steps : NO_STEPS} : null}
+          cooking={cooking ? {...progress, done: session.steps} : null}
           image={imageOf(recipe)} action={action}>
           {portions && count && !cooking ? (
             <PortionStepper value={count} unit={portions.unit} min={portions.min} max={portions.max}
