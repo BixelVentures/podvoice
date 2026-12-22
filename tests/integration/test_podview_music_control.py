@@ -288,6 +288,22 @@ async def test_validated_unknown_receipt_retains_trace_without_claiming_effect(r
     assert "state=unknown" in caplog.text
 
 
+async def test_a_start_refused_for_its_profile_keeps_its_reason(rig):
+    content_owner(rig)
+    offer = await rig.facade.setup_track("account", "device", "native-room", "42", lambda: True)
+    rig.mutate_receipt = lambda value: value.update(
+        ok=False,
+        outcome="rejected",
+        accepted_selected_content=False,
+        start_operation_id=None,
+        start_volume_percent=None,
+        error_kind="profile_changed",
+    )
+    uri = "spotify:track:" + "A" * 22
+    result = await rig.facade.execute_track(offer["data"], uri, 40, lambda: True)
+    assert (result["outcome"], result["error_kind"]) == ("rejected", "profile_changed")
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -409,6 +425,7 @@ async def test_mismatched_owner_receipt_never_becomes_acceptance(rig, field, val
     [
         ("stale_command", "stale_command"),
         ("native_account_claim_required", "native_account_claim_required"),
+        ("profile_changed", "profile_changed"),
         ("private_detail", "unavailable"),
     ],
 )
