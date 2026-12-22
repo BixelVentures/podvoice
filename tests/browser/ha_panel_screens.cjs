@@ -216,7 +216,7 @@ async function compare(page, actual, expected) {
     await close.waitFor({state: 'detached'});
     await back();
     await home();
-    await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
+    await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).locator('[data-widget-title]').tap();
     const find = panel.locator('[data-screen=find]');
     // Opening the music widget after a direct visit to Kø restores Lyt nu and the first collection.
     await find.getByRole('radio', {name: 'Lyt nu', exact: true, checked: true}).waitFor();
@@ -668,7 +668,7 @@ async function compare(page, actual, expected) {
     await page.evaluate(() => {
       window.fakeFindMusic.addon = 'down';
     });
-    await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).tap();
+    await panel.locator('#home-view').getByRole('button', {name: /^Musik, /}).locator('[data-widget-title]').tap();
     const plain = panel.locator('[data-screen=find]');
     await plain.getByRole('group', {name: 'Til torsdag eftermiddag'}).getByRole('button').first().waitFor();
     await plain.getByRole('group', {name: 'Fortsæt', exact: true})

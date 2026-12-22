@@ -583,7 +583,8 @@ async function findRoute(check) {
   await check.home();
   if (await check.count(CHAD_FIND)) return [CHAD_FIND];
   const opens = await check.frame.locator('#home-music').getAttribute('data-opens', {timeout: 3000}).catch(() => null);
-  if (opens === 'find') return ['#home-music'];
+  // Its title: the middle of the tile holds the three shortcuts, which are presses of their own.
+  if (opens === 'find') return ['#home-music [data-widget-title]'];
   if (await check.count(`${PLAYER} [data-opens="find"]`)) return [`${PLAYER} [data-opens="find"]`];
   return null;
 }

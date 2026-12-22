@@ -507,7 +507,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // The tile still opens Lyt nu after a direct queue visit.
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
- await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}),false,
+ await transition('Find musik (cold)',panel.locator('#home-view').getByRole('button',{name:/^Musik, /}).locator('[data-widget-title]'),false,
   {hold:true});
  await panel.locator('#find-view').getByRole('button',{name:/^Afspil /}).first().waitFor();
  // Find musik: »AI-valgt« with its reason, Humør, search (tests/browser/ha_panel/find-music-steps.cjs).
