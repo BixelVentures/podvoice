@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 import pytest
+from unit.test_ha_tasks import Family
 
 from gatekeeper import voice_tasks
 from gatekeeper.data_result import tool_result_size
@@ -131,6 +132,67 @@ async def test_a_chore_is_added_to_a_person_and_day():
     assert (await home.ask(op="add", what="Handle ind"))["error_kind"] == "missing_detail"
     assert (await home.ask(op="add", what="Leg", person="Egon"))["people"] == PEOPLE
     assert len(home.changes) == 1
+
+
+class RealBoard:
+    """The integration's own handlers (custom_components/podvoice/tasks.py) behind one socket."""
+
+    def __init__(self, family):
+        self.family = family
+
+    @asynccontextmanager
+    async def connect(self):
+        self.out = [{"type": "auth_required"}]
+        yield self
+
+    async def receive_json(self):
+        return self.out.pop(0)
+
+    async def send_json(self, message):
+        if message["type"] == "auth":
+            self.out.append({"type": "auth_ok"})
+        elif message["type"] == "podvoice/tasks_subscribe":
+            self.out.append({"id": 1, "type": "result", "success": True, "result": None})
+            for event in await self.family.screen(message["week"]):
+                self.out.append({"id": 1, "type": "event", "event": event})
+        else:
+            sent = {k: v for k, v in message.items() if k not in ("id", "type", "week", "revision")}
+            reply = await self.family.change(sent, message["week"], message["revision"])
+            error = {"error": {"code": reply["error"]}} if "error" in reply else {}
+            self.out.append({"id": message["id"], "type": "result", "success": not error, **error})
+
+    async def ask(self, **args):
+        return await voice_tasks.run(self.connect, "t", args, lambda: True, NOW)
+
+
+async def test_every_thursday_and_every_day_live_on_the_real_board(monkeypatch):
+    board = RealBoard(Family(monkeypatch))
+    skrald = {"op": "add", "what": "Skrald", "person": "Voksen 2", "day": "torsdag"}
+    added = await board.ask(**skrald, repeat="weekly")
+    assert added["ok"] and added["data"]["added"]["repeat"] == "weekly"
+    assert (await board.ask(**skrald, repeat="weekly"))["data"]["already"] is True
+    next_week = await board.ask(op="read", day="2026-12-31")
+    assert [(row["what"], row["repeat"]) for row in next_week["data"]["tasks"]] == [
+        ("Skrald", "weekly")
+    ]
+    assert (await board.ask(op="add", what="Opvask", person="Barn 1", repeat="daily"))["ok"]
+    assert (await board.ask(op="read", day="i morgen"))["data"]["count"] == 1
+
+    # A repeating chore is ticked, and unticked, for that day alone.
+    assert (await board.ask(op="done", task="skrald", day="torsdag"))["data"]["task"]["done"]
+    assert (await board.ask(op="read", day="torsdag"))["data"]["left"] == 1
+    assert (await board.ask(op="read", day="2026-12-31"))["data"]["left"] == 2
+    assert (await board.ask(op="undo", task="skrald", day="torsdag"))["ok"]
+    assert (await board.ask(op="read", day="torsdag"))["data"]["left"] == 2
+    plain = await board.ask(op="add", what="Pak tasker", person="Barn 2", day="torsdag")
+    assert plain["ok"] and "repeat" not in plain["data"]["added"]
+    assert (await board.ask(op="read", day="2026-12-31"))["data"]["count"] == 2
+
+
+async def test_an_integration_without_repeats_says_nothing_was_saved():
+    home = Home([], ["invalid_format"])
+    result = await home.ask(op="add", what="Skrald", person="Bo", repeat="weekly")
+    assert result["error_kind"] == "rejected" and len(home.changes) == 1
 
 
 async def test_a_conflict_is_worked_out_again_on_the_newer_week_but_only_once():

@@ -25,12 +25,16 @@ _WEEKDAYS = ("mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "sø
 # The panel's own names until the household has given its own (podview/src/lib/ha/tasks.ts).
 _UNNAMED = ["Barn 1", "Barn 2", "Voksen 1", "Voksen 2"]
 _ANY_TIME = "I løbet af dagen"
+# The answers that prove nothing was written. invalid_format: an older integration without repeats.
+_NOT_WRITTEN = frozenset(
+    {"conflict", "invalid_task", "storage_unavailable", "unauthorized", "invalid_format"}
+)
 
 DECLARATION = {
     "name": NAME,
     "description": (
         "Familiens pligter. op read læser en dag; done krydser af, undo fjerner krydset (task = id "
-        "eller titel); add tilføjer what til person. day er dato, ugedag, »i dag« eller »i morgen« "
+        "eller titel); add tilføjer what til person, med repeat hver uge eller hver dag. day er dato, ugedag, »i dag« eller »i morgen« "
         "(udeladt = i dag). Kan ikke slette."
     ),
     "parameters": {
@@ -42,6 +46,7 @@ DECLARATION = {
             "task": {"type": "string", "maxLength": 60},
             "what": {"type": "string", "minLength": 1, "maxLength": 50},
             "time": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+            "repeat": {"type": "string", "enum": ["weekly", "daily"]},
             "from": {"type": "integer", "minimum": 0},
         },
         "required": ["op"],
@@ -96,6 +101,8 @@ def _row(job: dict, people: list[str]) -> dict:
     row = {"id": job["id"][:8], "what": job["what"], "person": people[job["who"]]}
     if job["when"] != _ANY_TIME:
         row["time"] = job["when"].removeprefix("Kl. ")
+    if job.get("repeat"):
+        row["repeat"] = job["repeat"]
     return {**row, "done": job["done"]}
 
 
@@ -139,9 +146,17 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
             text = "Spørg, hvem pligten er til." if what else "Spørg, hvad pligten er."
             return None, _refused("missing_detail", text, people=people)
         clock = args.get("time")
+        repeat = args.get("repeat")
         at = "Kl. " + clock.replace(":", ".") if clock else _ANY_TIME
         same = next(
-            (j for j in jobs if j["what"].casefold() == what.casefold() and j["when"] == at), None
+            (
+                j
+                for j in jobs
+                if j["what"].casefold() == what.casefold()
+                and j["when"] == at
+                and (not repeat or j.get("repeat") == repeat)
+            ),
+            None,
         )
         if same is not None:
             row = {**base, "already": True, "task": _row(same, people)}
@@ -150,6 +165,8 @@ def _plan(board: _Board, when: date, args: dict) -> tuple[dict | None, dict]:
         task = {"what": what, "person": people[who], "done": False}
         if clock:
             task["time"] = at.removeprefix("Kl. ")
+        if repeat:
+            change["repeat"] = task["repeat"] = repeat
         return change, {"ok": True, "data": {**base, "added": task}}
     done = op == "done"
     found = _match(jobs, args.get("task") or "")
@@ -254,7 +271,7 @@ async def run(
                 code = await view.change(identifier, change)
                 if code == "ok":
                     return answer
-                if code not in ("conflict", "invalid_task", "storage_unavailable", "unauthorized"):
+                if code not in _NOT_WRITTEN:
                     return dict(_UNKNOWN)
                 sent = False  # The integration says nothing was written.
                 if code != "conflict":
