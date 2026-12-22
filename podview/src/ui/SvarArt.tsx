@@ -501,7 +501,7 @@ function Bars({items, unit}: Extract<Interaction, {kind: 'bars'}>) {
 
 export function AnswerArt({art}: {art: Interaction}) {
   return (
-    <div data-answer-art={art.kind}>
+    <div data-answer-art={art.kind} data-daylight="">
       {art.kind === 'orbit' && <Orbit off={!art.gravity} />}
       {art.kind === 'clock' && <LearnClock time={art.hour * 60 + art.minute} />}
       {art.kind === 'quantity' && <Quantity {...art} />}

@@ -308,7 +308,9 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
           'text-[17px] leading-5 font-semibold text-pv-ink-2',
           alone ? 'bg-pv-line px-[17px]' : 'w-20',
           svar.current && 'bg-pv-ink text-pv-on-dark',
-          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
+          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
+          // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
+          state === 'offline' && 'max-w-[168px] text-balance')}>
         {alone && !status ? <Glyph name="answer" size={20} /> : null}
         {label}
       </TapButton>
@@ -348,7 +350,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
               'text-pv-notice-error-ink shadow-[inset_0_0_0_1.5px_rgba(176,38,42,.35)]')}
               aria-label={`${alert.text}. Gå til ${alert.domain}`} onPress={alert.onPress}>
               <span className="flex size-[22px] items-center justify-center rounded-full bg-pv-danger text-[13px]
-                font-extrabold text-white">!</span>
+                font-extrabold text-pv-on-danger">!</span>
               <span className="text-[15px] font-bold whitespace-nowrap">{alert.text}</span>
             </TapButton>
           </motion.span>

@@ -18,7 +18,7 @@ import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
 import {itemSchema} from './find-music';
-import {enginePlaying, revisionOf} from './media';
+import {enginePlaying, playKey, revisionOf} from './media';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
 
@@ -323,6 +323,22 @@ export function musicCommands(store: CommandStore = appCommands) {
         endsOnChange: kind === 'music' ? trackChange(before, previous) : true,
       });
     },
+    // »Pause« while a song is on its way means that song: PodConnect takes the start back, or pauses it once when it
+    // begins (room_player.py). The room may be silent already, so its answer is the proof.
+    pauseStart(entityId: string) {
+      const start = store.store.getState().wishes[START_KEY];
+      return store.send({
+        key: playKey(entityId),
+        entityId,
+        value: 'paused',
+        confirm: entity => !enginePlaying(entity?.state),
+        call: async () => {
+          const answer = await callService({domain: 'media_player', service: 'media_pause', entityId}, store.source);
+          if (answer.ok && start) store.withdraw(START_KEY, start.seq);
+          return answer;
+        },
+      });
+    },
   };
 }
 
@@ -376,7 +392,7 @@ interface Speakers {
   queued: QueuedChoice | null;
   pending: PendingStart | null;
   failed: StartFailure | null;
-  // Speakers whose last start failed this session (»Kunne ikke starte · Prøv igen« on their row).
+  // Speakers whose last start failed this session (»Blev afvist · Prøv igen« on their row).
   failedSpeakers: readonly string[];
   // The cover a confirmed track was tapped with: kept while that speaker plays that track, so the hand-over from the
   // pending item to the speaker's own state shows the same picture (HA's proxy URL for the same art is another URL).

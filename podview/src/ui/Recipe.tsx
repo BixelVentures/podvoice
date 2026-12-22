@@ -585,12 +585,15 @@ export function RecipeHero({title, label, publisher, description, facts, image, 
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-[15px] leading-5 font-semibold text-pv-recipe-ink" role="status">{label}</span>
         <h2 id={id ? `${id}-title` : undefined}
-          className="m-0 line-clamp-2 text-[40px] leading-[1.05] font-extrabold tracking-[-0.025em]">{title}</h2>
+          className="m-0 -mb-[.14em] line-clamp-2 pb-[.14em] text-[40px] leading-[1.05] font-extrabold
+            tracking-[-0.025em]">{title}</h2>
         {description ? (
           <span className="line-clamp-2 text-base leading-[22px] text-pv-recipe-meta">{description}</span>
         ) : null}
       </div>
-      <div className="flex h-40 flex-col justify-end gap-3" data-hero="column">
+      {/* Alone (while cooking) the facts stand at the hero's edge, on the title's height, not loose at its foot. */}
+      <div className={cx('flex h-40 flex-col gap-3', children || action ? 'justify-end' : 'items-end justify-center')}
+        data-hero="column">
         {facts ? <span className="text-[17px] leading-[22px] font-semibold text-pv-recipe-meta">{facts}</span> : null}
         {children}
         {action}
@@ -624,7 +627,7 @@ export function CheckRow({amount, text, isSelected, onChange, scaled = false, is
         'not-data-[pv-moved]:data-[pressed]:bg-pv-surface-2', isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
       <i className={cx('block size-5 rounded-md transition-colors duration-(--duration-pv-tap)',
         isSelected ? 'bg-pv-recipe-ink shadow-[inset_0_0_0_1.8px_var(--color-pv-recipe-ink)]'
-          : 'shadow-[inset_0_0_0_1.8px_rgba(23,23,26,.35)]')} aria-hidden="true" />
+          : 'shadow-[inset_0_0_0_1.8px_rgb(var(--pv-rgb)/.35)]')} aria-hidden="true" />
       {/* The amount's colour follows the portions on the token tween (a colour, never a move). */}
       <span className={cx('truncate font-pv-mono text-base font-medium transition-colors',
         'duration-(--duration-pv-quick) ease-pv-out',

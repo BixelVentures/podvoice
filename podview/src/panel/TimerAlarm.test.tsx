@@ -10,7 +10,6 @@ import {transport} from '../lib/ha/transport';
 import {Dialog, Sheet} from '../ui';
 import {resetNav} from './nav';
 import {Shell} from './Shell';
-import {useRest} from './Rest';
 import {resetBell} from '../lib/audio/bell';
 import {alarmKicker, alarmRinging, BELL_EVERY_MS, BELL_MAX_MS, resetTimerBell, RINGS_ALONE, SOUND_FAILED} from './TimerAlarm';
 

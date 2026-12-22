@@ -85,6 +85,8 @@ function rememberPlaying(id: string, target: string) {
   forget = null;
   const last = lastStation.getState().last;
   if (last?.id === id && last.target === target && last.stoppedAt === null) return;
+  // The radio plays something new, whoever started it: a start that failed before it is no longer the news.
+  if (failed(commands.store.getState().wishes[RADIO_KEY])) commands.settle(RADIO_KEY, true);
   lastStation.setState({last: {id, target, stoppedAt: null}});
 }
 
