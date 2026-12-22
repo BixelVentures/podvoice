@@ -10,7 +10,7 @@ const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.m
 const values = (css: string) => new Map([...css.matchAll(/^\s*--color-(pv-[\w-]+):\s*([^;]+);/gm)]
   .map(match => [match[1] ?? '', match[2] ?? ''] as const));
 const day = values(read('tokens.css'));
-const [evening, kept] = read('evening.css').split(':root[data-evening] [data-daylight] {').map(values);
+const [evening, kept, darkest] = read('evening.css').split(/^:root\[data-evening\] \[data-\w+\] \{$/m).map(values);
 
 function luminance(hex: string) {
   const channel = (at: number) => {
@@ -19,8 +19,8 @@ function luminance(hex: string) {
   };
   return .2126 * channel(1) + .7152 * channel(3) + .0722 * channel(5);
 }
-const contrast = (text: string, ground: string) => {
-  const a = luminance(evening?.get(text) ?? day.get(text) ?? ''), b = luminance(evening?.get(ground) ?? '');
+const contrast = (text: string, ground: string, look = evening) => {
+  const a = luminance(look?.get(text) ?? day.get(text) ?? ''), b = luminance(look?.get(ground) ?? '');
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 };
 
@@ -40,10 +40,21 @@ describe('the evening look', () => {
     ['notice-action-ink', 'notice-action'], ['weather-hour', 'weather'], ['weather-ink', 'weather'],
     ['robot-ink', 'robot'], ['light-ink', 'light'], ['light-on', 'light'], ['tesla-ink', 'tesla'],
     ['tesla-line', 'tesla'], ['music-meta', 'music'], ['recipe-ink', 'recipe'], ['recipe-meta', 'recipe'],
-    ['recipe-scaled', 'surface'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'], ['muted', 'surface']])(
+    ['recipe-scaled', 'surface'], ['voice-ink', 'voice-open'], ['ai-ink', 'ai-tint'],
+    ['muted', 'surface']])(
     '%s is readable on %s', (text, ground) => {
       expect(contrast(`pv-${text}`, `pv-${ground}`)).toBeGreaterThanOrEqual(4.5);
     });
+
+  it('the timer, its alarm and the score are warm and still the darkest surface, by their own values', () => {
+    expect(luminance(darkest?.get('pv-dark') ?? '')).toBeLessThan(luminance(evening?.get('pv-bg') ?? ''));
+    for (const [text, ground] of [['on-dark', 'dark'], ['on-dark-2', 'dark'], ['on-dark-3', 'dark'],
+      ['on-dark', 'dark-2'], ['on-dark', 'ink'], ['on-dark', 'ink-2'], ['ink', 'surface'],
+      ['ink', 'on-dark'], ['ink-2', 'surface-2'], ['timer-accent', 'dark']] as const)
+      expect(contrast(`pv-${text}`, `pv-${ground}`, darkest), `${text} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    for (const name of ['../ui/Timer.tsx', '../ui/KitchenTimer.tsx', '../ui/Widget.tsx', '../panel/TimerAlarm.tsx'])
+      expect(read(name), name).toContain('data-darkest');
+  });
 
   it('what keeps the day\'s look gets every colour of the day back', () => {
     expect([...kept ?? []]).toEqual([...evening ?? []].map(([name]) => [name, day.get(name)]));

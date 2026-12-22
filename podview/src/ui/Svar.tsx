@@ -187,7 +187,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
 export function SvarMedia({children, className, dark = false}: {children: ReactNode; className?: string;
   dark?: boolean}) {
   return (
-    <ScrollArea gutter={false} {...(dark ? {'data-daylight': ''} : {})}
+    <ScrollArea gutter={false} {...(dark ? {'data-darkest': ''} : {})}
       className={cx('min-h-0 flex-1 rounded-[20px] p-8', dark ? 'bg-pv-dark text-pv-on-dark'
       : 'bg-pv-entry shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)]', className)}>
       {children}
@@ -238,12 +238,12 @@ export function SvarScore({home, away, compact = false}: {
       <span className="flex size-24 items-center justify-center rounded-full bg-pv-on-dark text-[22px] font-extrabold
         text-pv-ink" aria-hidden="true">{side.tag}</span>
       <span className="text-center text-[22px] font-bold wrap-break-word">{side.name}</span>
-      {side.scorers ? <span className="text-center text-[15px] text-[rgba(247,246,243,.7)]">{side.scorers}</span>
+      {side.scorers ? <span className="text-center text-[15px] text-pv-on-dark/70">{side.scorers}</span>
         : null}
     </div>
   );
   return (
-    <div data-daylight=""
+    <div data-darkest=""
       className="grid min-h-[320px] grid-cols-[1fr_auto_1fr] items-center rounded-[20px] bg-pv-dark px-8 py-8
       text-pv-on-dark" role="group" aria-label={known ? `${home.name} ${String(home.score)}, ${away.name} `
         + String(away.score) : `${home.name} mod ${away.name}`}>
@@ -251,7 +251,7 @@ export function SvarScore({home, away, compact = false}: {
       <span className={cx('leading-[.85] font-semibold tracking-[-0.05em] whitespace-nowrap',
         compact ? 'text-[120px]' : 'text-[144px]', '@max-[540px]/session:text-[72px]')} aria-hidden="true">
         {known ? <>{String(home.score)}<span
-          className="mx-[.08em] tracking-normal text-[rgba(247,246,243,.35)]">–</span>{String(away.score)}</>
+          className="mx-[.08em] tracking-normal text-pv-on-dark/35">–</span>{String(away.score)}</>
           : <span className="text-[64px] tracking-[-0.04em]">mod</span>}
       </span>
       {team(away)}
