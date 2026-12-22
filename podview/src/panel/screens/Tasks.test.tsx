@@ -11,9 +11,9 @@ import {TasksScreen, TaskWidget} from './Tasks';
 
 const job = {id: 'a'.repeat(32), what: 'Dæk bord', who: 2, day: 1, when: 'Kl. 17.15', done: false};
 
-function mount(empty = false) {
+function mount(empty = false, given = [job]) {
   const fake = createFakeHass();
-  let jobs = empty ? [] : [job];
+  let jobs = empty ? [] : given;
   let revision = 0;
   const snapshot = (msg: Record<string, unknown>) => ({
     week: msg.week, revision, jobs, people: ['Alma', 'Oscar', 'Ida', 'Emil'],
@@ -40,7 +40,14 @@ function mount(empty = false) {
   transport.setHass(fake.hass);
   transport.resync();
   render(<Providers><TaskWidget /><TasksScreen /></Providers>);
-  return {save, removeElsewhere: () => {
+  const push = (message: unknown) => {
+    act(() => {
+      for (const entry of fake.subscriptions.values()) {
+        if (entry.message.type === 'podvoice/tasks_subscribe') entry.push(message);
+      }
+    });
+  };
+  return {save, push, removeElsewhere: () => {
     jobs = [];
     revision++;
     act(() => { fake.pushAll('podvoice/tasks_subscribe'); });
@@ -101,6 +108,32 @@ describe('Pligter on the shared household board', () => {
     expect(current()?.closest('button')?.hasAttribute('data-selected')).toBe(true);
     expect(await screen.findByRole('button', {name: 'Klar · Dæk bord'})).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('shows six chores for a person in a week cell, what is left first, and counts the rest', async () => {
+    const user = userEvent.setup();
+    const chores = (names: string[], day: number, done: string[] = []) => names.map((what, i) => ({
+      ...job, id: String(day) + i.toString(16).padStart(31, '0'), what, day, done: done.includes(what),
+    }));
+    const long = 'Tøm opvaskemaskinen og sæt det hele på plads bagefter'.slice(0, 50).trim();
+    const {push} = mount(false, [
+      ...chores(['Skrald', 'Opvask', 'Støvsug', 'Ryd op', 'Køb ind', 'Vasketøj'], 1, ['Skrald']),
+      ...chores(['Et', 'To', 'Tre', 'Fire', 'Fem', 'Seks', 'Syv', 'Otte'], 2, ['Et']),
+      ...chores([long, 'Skrald'], 3),
+    ]);
+    await user.click(await screen.findByRole('button', {name: /^Pligter, 5 tilbage/}));
+    await user.click(screen.getByText('Uge'));
+    const cell = (day: string) => screen.getByRole('button', {name: new RegExp('^Ida · ' + day)});
+    const lines = (day: string) => [...cell(day).children].map(node => node.textContent);
+    expect(lines('Tirsdag')).toEqual(['Opvask', 'Støvsug', 'Ryd op', 'Køb ind', 'Vasketøj', 'Skrald']);
+    expect(cell('Tirsdag').lastElementChild?.className).toContain('line-through');
+    expect(lines('Onsdag')).toEqual(['To', 'Tre', 'Fire', 'Fem', 'Seks', '+3 flere']);
+    expect(cell('Onsdag').getAttribute('aria-label')).toContain('To, Tre, Fire, Fem, Seks, Syv, Otte, Et');
+    expect(cell('Torsdag').getAttribute('aria-label')).toContain(long);
+    // A notice makes every row lower: fewer are shown, and the count says so.
+    push({broken: true});
+    await screen.findByText(/Kunne ikke hente pligterne/);
+    expect(lines('Tirsdag')).toEqual(['Opvask', 'Støvsug', 'Ryd op', 'Køb ind', '+2 flere']);
   });
 
   it('opens a person from the week and assigns several dates in one save', async () => {
