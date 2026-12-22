@@ -69,6 +69,9 @@ async def test_what_the_wall_cannot_show_is_refused_before_anything_is_sent():
     several = await look(destination="recipes", item="boller")
     assert [row["title"] for row in several["recipes"]] == ["Burgerboller", "Teboller"]
     assert (await look(destination="recipes", item="Granola", step="9"))["error_kind"] == "no_step"
+    unheard = await look(destination="recipes", item="mysli")
+    assert [row["title"] for row in unheard["recipes"]] == ["Burgerboller", "Teboller", "Granola"]
+    assert unheard["retry_allowed"] is True and several["retry_allowed"] is False
     assert "denne uge" in (await look(destination="tasks", item="mandag"))["error"]
     assert (await look(destination="lights", item="garagen"))["rooms"] == ["Køkkenalrum", "Stue"]
     assert (await look(destination="answers", item="fodbold"))["error_kind"] == "unknown_item"

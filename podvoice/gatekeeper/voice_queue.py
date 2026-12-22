@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import podview_room_player, podview_voice_music, voice_rooms
-from .data_result import fitted
+from .data_result import fitted, missed, refused
 from .integration_rules import ServiceError
 from .voice_rooms import _variants
 
@@ -54,14 +54,7 @@ _HELD = frozenset({"unavailable", "not_prepared", "read_only", "unobserved", "pe
 
 
 def _refused(kind: str, text: str, **extra: Any) -> dict:
-    return {
-        "ok": False,
-        "error_kind": kind,
-        "error": text,
-        "retry_allowed": False,
-        "possible_send": False,
-        **extra,
-    }
+    return refused(kind, text, **{"possible_send": False, **extra})
 
 
 def _rejected(reason: Any) -> dict:
@@ -142,9 +135,11 @@ async def run(bridge: Any, args: dict, current: Callable[[], bool]) -> dict:
                 }
             chosen = _match(items, args["item"])
             if len(chosen) != 1:
-                text = "Flere sange passer. Spørg hvilken." if chosen else "Sangen er ikke i køen."
                 rows = [_row(item) for item in (chosen or items)[:6]]
-                return _refused("ambiguous" if chosen else "unknown_song", text, next=rows)
+                if chosen:
+                    return _refused("ambiguous", "Flere sange passer. Spørg hvilken.", next=rows)
+                gone = missed("unknown_song", "Sangen er ikke i køen.", "next", rows)
+                return {**gone, "possible_send": False}
             service, told = "music_queue_play", _row(chosen[0])
             data = {"entity_id": player, "option_id": chosen[0]["id"], "uri": chosen[0]["uri"]}
         if own and op == "play":

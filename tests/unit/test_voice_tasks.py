@@ -113,6 +113,32 @@ async def test_a_chore_is_ticked_off_once_and_a_done_one_is_left_alone():
     assert len(home.changes) == 1
 
 
+async def test_a_weekday_in_the_past_of_this_week_is_the_one_ticked_off():
+    # Tuesday: »kryds skraldet af for mandag« is yesterday's, never the coming Monday's.
+    home = Home([job(1, "Skrald ud", 0, day=0)])
+    result = await home.ask(op="done", task="skrald", day="mandag")
+    assert result["ok"] and result["data"]["date"] == "2026-12-21"
+    assert home.weeks == ["2026-12-21"]
+    await home.ask(op="undo", task="skrald", day="i mandags")
+    assert home.weeks == ["2026-12-21"] * 2
+    assert (await home.ask(op="read", day="i aften"))["data"]["date"] == "2026-12-22"
+    assert (await home.ask(op="read", day="i torsdags"))["data"]["date"] == "2026-12-17"
+    assert (await home.ask(op="read", day="til jul"))["error_kind"] == "bad_args"
+
+
+async def test_a_chore_said_in_other_words_can_be_chosen_from_the_days_list():
+    home = Home([job(1, "Skrald ud", 0), job(2, "Støvsug", 1)])
+    missed = await home.ask(op="done", task="skraldespanden")
+    assert [row["what"] for row in missed["tasks"]] == ["Skrald ud", "Støvsug"]
+    # The backend may only try again when the result says so; two rows are never both changed.
+    assert missed["retry_allowed"] is True and "prøv igen" in missed["error"] and home.changes == []
+    home.jobs = [job(0x1234567890ABCDEF << 64, "Skrald ud", 0), job(2, "Støvsug", 1)]
+    found = (await home.ask(op="read"))["data"]["tasks"][0]["id"]
+    assert (await home.ask(op="done", task=found))["ok"] and len(home.changes) == 1
+    empty = await home.ask(op="done", task="skraldespanden", day="torsdag")
+    assert empty["tasks"] == [] and empty["retry_allowed"] is False
+
+
 async def test_two_matching_chores_are_asked_about_and_nothing_is_written():
     home = Home([job(1, "Støvsug stuen", 0), job(2, "Støvsug gangen", 1)])
     result = await home.ask(op="done", task="støvsug")
