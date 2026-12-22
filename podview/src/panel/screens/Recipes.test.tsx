@@ -1,6 +1,6 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {recipesState, uploadsState, UPLOADS_SAMPLE} from '../../lib/ha/fixtures/recipes';
@@ -214,6 +214,80 @@ describe('Opskrifter on HA', () => {
       });
       expect(await tile()).toBeTruthy();
     }, 20_000);
+
+  it('the current step has one large key: »Næste trin«, on the last one »Færdig«; a double tap is one step', async () => {
+    const user = userEvent.setup();
+    mount();
+    const page = await openBurger(user);
+    const next = () => within(page).getByRole('button', {name: /^(Næste trin|Færdig)$/});
+    const current = () => page.querySelector('li[data-current]');
+    // Not started: »Start opskrift« is the page's one key.
+    expect(within(page).queryByRole('button', {name: 'Næste trin'})).toBeNull();
+    await user.click(within(page).getByRole('button', {name: 'Start opskrift'}));
+    // The low field stands where the hero was, and the recipe still has its heading.
+    expect(within(page).getByRole('heading', {level: 2, name: 'Burgerboller'}).className).toContain('sr-only');
+    expect(page.querySelector('#recipe-hero img')).toBeNull();
+    expect(current()?.contains(next())).toBe(true);
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      fireEvent.click(next());
+      now += 150;
+      fireEvent.click(next());
+      expect(within(page).getByText('Trin 2 af 5')).toBeTruthy();
+      for (const step of [3, 4, 5]) {
+        expect(next().textContent).toBe('Næste trin');
+        now += 1000;
+        fireEvent.click(next());
+        expect(current()?.getAttribute('data-step')).toBe(String(step));
+      }
+      expect(next().textContent).toBe('Færdig');
+      now += 1000;
+      fireEvent.click(next());
+    } finally {
+      clock.mockRestore();
+    }
+    expect(within(page).getByText('Alle trin er gjort')).toBeTruthy();
+    expect(within(page).queryByRole('button', {name: /^(Næste trin|Færdig)$/})).toBeNull();
+    expect(within(page).getByRole('button', {name: 'Afslut opskrift'})).toBeTruthy();
+  });
+
+  it('»Færdig« stands on the one step left, also when a later step was done first', async () => {
+    const user = userEvent.setup();
+    mount();
+    const page = await openBurger(user);
+    for (const step of [2, 3, 4, 5]) {
+      await user.click(within(page).getByRole('button', {name: `Markér trin ${String(step)} færdigt`}));
+    }
+    expect(page.querySelector('li[data-current]')?.getAttribute('data-step')).toBe('1');
+    await user.click(within(page).getByRole('button', {name: 'Færdig'}));
+    expect(within(page).getByText('Alle trin er gjort')).toBeTruthy();
+  });
+
+  it('the current step scrolls into view calmly, and only when it is not already whole on the page', async () => {
+    const user = userEvent.setup();
+    mount();
+    const page = await openBurger(user);
+    const port = page.closest<HTMLElement>('[data-screen="recipe"]');
+    if (!port) throw Error('no scroll area');
+    const scrollTo = vi.fn();
+    port.scrollTo = scrollTo as typeof port.scrollTo;
+    vi.spyOn(port, 'clientHeight', 'get').mockReturnValue(700);
+    // Step 1 stands at 200, every later one 300 further down.
+    const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const step = Number(this.matches('li[data-step]') ? this.getAttribute('data-step') : 0);
+      return step ? new DOMRect(0, 200 + (step - 1) * 300, 600, 250) : new DOMRect(0, 0, 736, 700);
+    });
+    try {
+      await user.click(within(page).getByRole('button', {name: 'Start opskrift'}));
+      expect(scrollTo).not.toHaveBeenCalled();
+      await user.click(within(page).getByRole('button', {name: 'Markér trin 1 færdigt'}));
+      // 500–750 of 700: under the sticky line (88) it goes.
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({top: 500 - 88, behavior: 'smooth'});
+    } finally {
+      rects.mockRestore();
+    }
+  });
 
   it('a tap on a step of a recipe not started starts it; »Nulstil opskrift« asks first, then ends it', async () => {
     const user = userEvent.setup();

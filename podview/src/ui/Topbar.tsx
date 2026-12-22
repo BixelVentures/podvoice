@@ -308,7 +308,9 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
           'text-[17px] leading-5 font-semibold text-pv-ink-2',
           alone ? 'bg-pv-line px-[17px]' : 'w-20',
           svar.current && 'bg-pv-ink text-pv-on-dark',
-          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
+          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
+          // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
+          state === 'offline' && 'max-w-[168px] text-balance')}>
         {alone && !status ? <Glyph name="answer" size={20} /> : null}
         {label}
       </TapButton>
