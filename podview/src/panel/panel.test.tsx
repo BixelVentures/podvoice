@@ -200,6 +200,17 @@ describe('PodView HA panel', () => {
     expect(container.querySelector('#open-talk')).toBeTruthy();
   });
 
+  it('a reason that stands leaves the screen when the user goes to another one', () => {
+    const {container} = mount();
+    act(() => { useWallTalk.setState({phase: 'failed', failure: FAILURE.noCredit}); });
+    const chad = () => container.querySelector('#chad-panel-action')?.textContent ?? '';
+    expect(chad()).toContain('Saldoen hos OpenAI er brugt.');
+    expect(chad()).toContain('Prøv igen');
+    act(() => { useNav.getState().push('recipes'); });
+    expect(useWallTalk.getState()).toEqual({phase: 'idle', failure: null});
+    expect(chad()).not.toContain('Saldoen');
+  });
+
   it.each([
     {secure: true, failure: FAILURE.micUnavailable},
     {secure: false, failure: FAILURE.micHttps},

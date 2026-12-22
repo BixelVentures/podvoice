@@ -564,10 +564,10 @@ describe('the wall talk', () => {
     expect(phase()).toBe('idle');
   });
 
-  it('a lost link mid-conversation simply ends it', async () => {
+  it('a lost link mid-conversation ends it and says so', async () => {
     const fake = await listening();
     fake.socket().drop(1006);
-    expect(phase()).toBe('idle');
+    expect(useWallTalk.getState()).toEqual({phase: 'failed', failure: FAILURE.lost});
     expect(fake.track.stop).toHaveBeenCalled();
   });
 

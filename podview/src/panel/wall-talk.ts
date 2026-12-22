@@ -58,7 +58,21 @@ export const FAILURE = {
   context: 'Kan ikke fortsætte fra dette svar',
   refused: 'Samtalen kunne ikke starte',
   lost: 'Forbindelsen blev afbrudt',
+  noCredit: 'Saldoen hos OpenAI er brugt.',
+  missingKey: 'Nøglen til OpenAI mangler. Tilføj den i PodVoice.',
+  invalidKey: 'Nøglen til OpenAI blev afvist. Ret den i PodVoice.',
+  providerDown: 'Taletjenesten er nede lige nu. Prøv om lidt.',
+  waking: 'PodVoice starter. Vent et øjeblik',
+  broken: 'Samtalen blev afbrudt',
 } as const;
+
+/** The engine's own reasons (gatekeeper/talk.py TalkUnavailable, _ACTIONABLE); any other code is unknown here. */
+const REASON = new Map<unknown, string>([
+  ['unknown_room', FAILURE.unknownRoom], ['no_credit', FAILURE.noCredit], ['missing_key', FAILURE.missingKey],
+  ['invalid_key', FAILURE.invalidKey], ['provider_down', FAILURE.providerDown],
+]);
+/** These do not pass by themselves: they stand until the user acts. */
+const STANDING: ReadonlySet<string | null> = new Set([FAILURE.noCredit, FAILURE.missingKey, FAILURE.invalidKey]);
 
 /** How long a failure stands on the key before it rests again. */
 export const FAILURE_SHOW_MS = 4000;
@@ -131,7 +145,7 @@ export interface SocketLike {
   readyState: number;
   onopen: (() => void) | null;
   onmessage: ((event: {data: unknown}) => void) | null;
-  onclose: ((event: {code: number}) => void) | null;
+  onclose: ((event: {code: number; reason?: string}) => void) | null;
   onerror: (() => void) | null;
   send(data: string | ArrayBuffer): void;
   close(code?: number): void;
@@ -537,7 +551,12 @@ function failureCode(failure: string): TalkOutcome {
     case FAILURE.micBusy: return 'conflict';
     case FAILURE.micMissing:
     case FAILURE.micUnavailable:
+    case FAILURE.providerDown:
+    case FAILURE.waking:
     case FAILURE.unavailable: return 'unavailable';
+    case FAILURE.noCredit:
+    case FAILURE.missingKey:
+    case FAILURE.invalidKey:
     case FAILURE.unknownRoom:
     case FAILURE.refused: return 'rejected';
     default: return 'error';
@@ -776,6 +795,8 @@ class Talk {
   readonly #startedAt: number;
   #establishedMs = 0;
   #replyFailed = false;
+  /** Why the engine is closing this conversation on its own (null: it is not). */
+  #broken: string | null = null;
   #ended = false;
   #woke = false;
   #wakeAccepted = false;
@@ -827,7 +848,8 @@ class Talk {
   /** The owner's stop (a new hold, leaving the page): the engine closes the conversation as for »stop«. */
   stop() {
     if (this.#ended) return;
-    this.#end(null, undefined, true);
+    // A press on a broken talk's message is not a stop of a good one: the fault is still reported.
+    this.#end(null, useWallTalk.getState().phase === 'failed' ? 'error' : undefined, true);
   }
 
   /** The user's gate only restricts the engine's. A toggle never opens a pending, held or disconnected peer. */
@@ -993,13 +1015,15 @@ class Talk {
     };
     socket.onclose = event => {
       if (this.#ended) return;
-      const failure = CLOSE_FAILURE[event.code];
+      // custom_components/podvoice/wall_talk.py says with 4503 whether PodVoice is on its way up or gone.
+      const failure = event.code === 4503 && event.reason === 'starting' ? FAILURE.waking : CLOSE_FAILURE[event.code];
       if (event.code === 4409) this.#end(null); // a newer talk took over: it shows its own state
       else if (failure) {
         const code = event.code === 4408 ? 'timeout' : event.code === 1009 ? 'unreadable' : failureCode(failure);
         this.#fail(failure, code);
-      } else if (this.#engaged) this.#end(null, event.code === 1000 ? 'ok' : 'offline');
-      else this.#fail(FAILURE.unavailable);
+      } else if (!this.#engaged) this.#fail(FAILURE.unavailable);
+      else if (event.code === 1000) this.#finish();
+      else this.#fail(FAILURE.lost, 'offline');
     };
     socket.onerror = () => {
       // onclose follows and says what happened.
@@ -1106,8 +1130,13 @@ class Talk {
         if (this.#peer && this.#matches(this.#peer, message)) this.#peer.finalized = true;
         return;
       case 'error':
-        if (!this.#engaged) this.#fail(message.code === 'unknown_room' ? FAILURE.unknownRoom : FAILURE.refused);
-        else this.#replyFailed = true;
+        if (!this.#engaged) {
+          this.#fail(REASON.get(message.code) ?? FAILURE.refused);
+          return;
+        }
+        this.#replyFailed = true;
+        this.#broken = REASON.get(message.code) ?? FAILURE.broken;
+        if (!this.#peer && !this.#micOn) this.#showBroken();
         return;
       default:
         return;
@@ -1131,13 +1160,15 @@ class Talk {
   #state(state: string) {
     if (state === 'IDLE') {
       // A conversation the engine opened and closed again before it listened did not start.
-      if (this.#engaged) this.#end(null, 'ok');
+      if (this.#engaged) this.#finish();
       else if (this.#wakeAccepted) this.#fail(FAILURE.refused);
       return;
     }
     const phase = STATES[state];
     // The engine can already be LISTENING while a browser track is still silent or an AudioWorklet loads.
-    if (!phase || !this.#engaged) return;
+    if (!phase || !this.#engaged || useWallTalk.getState().phase === 'failed') return;
+    // Listening again, the conversation got over the fault it reported.
+    if (phase === 'listening' || phase === 'followup') this.#broken = null;
     if (this.#interruptedPhase) {
       this.#interruptedPhase = phase;
       return;
@@ -1145,6 +1176,17 @@ class Talk {
     if (useWallTalk.getState().phase === 'starting') return;
     if ((phase === 'listening' || phase === 'followup') && !this.#captureAvailable()) return;
     useWallTalk.setState({phase});
+  }
+
+  // The engine closes a broken conversation for up to four seconds more. The microphone is already closed, so the
+  // wall says at once what happened; a press meanwhile starts a new talk (holdToTalk).
+  #showBroken() {
+    if (this.#broken && !this.#ended) useWallTalk.setState({phase: 'failed', failure: this.#broken}, true);
+  }
+
+  #finish() {
+    if (this.#broken) this.#fail(this.#broken, 'error');
+    else this.#end(null, 'ok');
   }
 
   #deadline(ms: number, failure: string) {
@@ -1495,6 +1537,7 @@ class Talk {
     if (peer?.attemptId === attemptId && peer.connectionId === message.connection_id) {
       this.#closePeer();
       this.#closeMic();
+      this.#showBroken();
       // The final IDLE normally follows immediately. A half-open socket must not leave the
       // wall thinking indefinitely after capture ended. Never repeat the user's command.
       this.#deadline(START_TIMEOUT_MS, FAILURE.lost);
@@ -1724,7 +1767,8 @@ class Talk {
   }
 
   #fail(failure: string, code = failureCode(failure)) {
-    this.#end(failure, code);
+    // What the engine said comes before what its closing looks like from here.
+    this.#end(this.#broken ?? failure, code);
   }
 
   // One verdict at the terminal transition. An explicit stop or takeover has none. For a successful talk
@@ -1884,8 +1928,10 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
   answerContext?: AnswerContext) {
   const running = current;
   if (running) {
+    // A broken talk that is still closing shows its message and »Prøv igen«: the press means a new one.
+    const broken = useWallTalk.getState().phase === 'failed';
     running.stop();
-    return;
+    if (!broken) return;
   }
   const clock = source;
   clock.clearTimeout(failureTimer);
@@ -1910,10 +1956,11 @@ export function holdToTalk(room: string | null, source: TalkDeps = deps ?? (deps
   talk.start();
 }
 
-// Only a failure lingers, and only for a moment: every end comes to rest.
+// Only a failure lingers, and only for a moment (STANDING: until the user acts): every end comes to rest.
 function showFailure(failure: string, clock: TalkDeps) {
   useWallTalk.setState({phase: 'failed', failure}, true);
   clock.clearTimeout(failureTimer);
+  if (STANDING.has(failure)) return;
   failureTimer = clock.setTimeout(() => {
     if (useWallTalk.getState().phase === 'failed') useWallTalk.setState({phase: 'idle', failure: null}, true);
   }, failure === FAILURE.micHttps ? 12000 : FAILURE_SHOW_MS);
@@ -1926,6 +1973,14 @@ export function dismissInsecurePage() {
   deps?.clearTimeout(failureTimer);
   failureTimer = null;
   useWallTalk.setState({phase: 'idle', failure: null}, true);
+}
+
+/** The user moved on (another screen, Ro): a reason that stands has been read. */
+export function restFailure() {
+  const state = useWallTalk.getState();
+  if (!current && state.phase === 'failed' && STANDING.has(state.failure)) {
+    useWallTalk.setState({phase: 'idle', failure: null}, true);
+  }
 }
 
 /** Local microphone only. Never starts a new session or affects the remote voice. */
