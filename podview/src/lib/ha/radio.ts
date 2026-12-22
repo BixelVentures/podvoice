@@ -148,6 +148,7 @@ export function radioCommands(store: CommandStore = appCommands) {
         return bridgeCall({domain: 'podvoice', service: 'radio_command', data, returnResponse: true}, store.source);
       },
       timeoutMs: RADIO_WAIT_MS,
+      stands: true,
     });
   };
   return {

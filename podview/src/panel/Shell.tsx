@@ -458,6 +458,19 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   }, [connected, generation, covered, voice.phase, voice.room]);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
+  // A failure that stands until someone is at the wall has been read when it is touched; the touch that opens Ro only
+  // uncovers it.
+  useEffect(() => {
+    let uncovering = false;
+    const down = () => { uncovering = useRest.getState().active; };
+    const up = () => { if (!uncovering) commands.touched(); };
+    window.addEventListener('pointerdown', down, {capture: true, passive: true});
+    window.addEventListener('pointerup', up, {capture: true, passive: true});
+    return () => {
+      window.removeEventListener('pointerdown', down, {capture: true});
+      window.removeEventListener('pointerup', up, {capture: true});
+    };
+  }, []);
   // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
   useEffect(() => {
     installScrollGuard();

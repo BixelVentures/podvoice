@@ -165,6 +165,15 @@ export const REASON_CODES: Record<string, string> = {
   paused: 'Musikken blev sat på pause imens',
   resume_failed: 'Musikken kunne ikke genoptages',
   invalid: 'PodConnect afviste kommandoen',
+  // The radio (PodConnect Speakers' own codes, and the bridge's to it).
+  pending: 'Radioen er i gang med noget andet · prøv igen om lidt',
+  unreachable: 'PodConnect Speakers svarer ikke',
+  unreadable: 'Svaret fra PodConnect kunne ikke læses',
+  unauthorized: 'PodConnect Speakers afviste adgangen',
+  destination: 'Højttaleren kan ikke bruges til radio lige nu',
+  not_offered: 'Radioen kan ikke det lige nu',
+  not_playing: 'Radioen spiller ikke',
 };
 
-export const reasonText = (code: string) => REASON_CODES[code] ?? code;
+// A code this page does not know is never shown: the refusal is then told without a reason. Danish text passes.
+export const reasonText = (code: string) => REASON_CODES[code] ?? (/^[a-z0-9_.-]*$/.test(code) ? '' : code);
