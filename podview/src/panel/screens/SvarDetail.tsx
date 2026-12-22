@@ -104,6 +104,7 @@ function VoiceLine({voice, dark, corner}: {voice: AnswerVoiceControl; dark: bool
   const live = phase !== 'ready' && phase !== 'error';
   const open = !microphone.muted && (phase === 'listening' || phase === 'interrupted' || phase === 'followup');
   const status = voiceStatus(voice);
+  const hint = phase === 'error' ? voice.hint ?? (voice.onDismiss ? null : 'Tryk på Chad for at prøve igen') : null;
   return (
     <div className={cx('flex min-w-0 flex-1 items-center gap-4', corner && 'pl-[132px]')}>
       {live ? (
@@ -123,8 +124,8 @@ function VoiceLine({voice, dark, corner}: {voice: AnswerVoiceControl; dark: bool
               phase === 'error' && (dark ? 'text-pv-danger-tint' : 'text-pv-danger'),
               phase === 'ready' && (dark ? 'text-pv-on-dark-2' : 'text-pv-ink-2'))}>
             {status}
-            {phase === 'error' && voice.hint ? <span className="block text-[18px] leading-6 font-medium">{voice.hint}</span>
-              : null}
+            {hint ? <span className={cx('block text-[18px] leading-6 font-medium', dark ? 'text-pv-on-dark-2'
+              : 'text-pv-ink-2')}>{hint}</span> : null}
           </motion.p>
         </AnimatePresence>
       </div>

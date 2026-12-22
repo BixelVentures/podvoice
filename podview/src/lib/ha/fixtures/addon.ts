@@ -177,8 +177,9 @@ export function addonHistory(now = Date.now(), state: AddonState = 'ready') {
         scope: 'tool_result'}]}}] : [];
   // `rows`: whole saved answers a test or the browser journey brings (svar-boards.json, answers from before the board),
   // the newest first and alone in the history.
-  const rows = addonAnswers.rows.map(({receiptId, family, title, content, provenance}, index) =>
-    structuredClone({receiptId, family, title, content, provenance, observedAt: seconds - 60 * index}));
+  const rows = addonAnswers.rows.map(({receiptId, sessionId, family, title, content, provenance}, index) =>
+    structuredClone({receiptId, ...(sessionId ? {sessionId} : {}), family, title, content, provenance,
+      observedAt: seconds - 60 * index}));
   const items = state === 'empty' ? [] : rows.length ? rows : [...saved, ...session, ...follow, ...base, ...forms];
   return {
     schema: 'podview.answer-history.v1' as const,
