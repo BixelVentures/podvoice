@@ -171,7 +171,7 @@ describe('choosing', () => {
     await act(() => new Promise(resolve => setTimeout(resolve, 6000)));
     const find = openFind();
     expect(await find.findByText('Kunne ikke skifte til Emil')).toBeTruthy();
-  });
+  }, 20_000);
 
   it('lets the newest press win and says nothing about the one it replaced', async () => {
     mount(with_());
