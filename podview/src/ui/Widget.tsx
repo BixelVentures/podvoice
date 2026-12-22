@@ -16,6 +16,7 @@ import {MusicArtwork} from './Cover';
 import {Fresh} from './Fresh';
 import {CheckMaterial, NotesMaterial} from './NotesMaterial';
 import {Glyph} from './glyphs';
+import {PlayKey} from './PlayKey';
 import type {GlyphName} from './glyphs';
 import {cx, tv} from './tv';
 
@@ -132,6 +133,14 @@ interface MusicRow {
   uri: string;
   name: string;
   artwork: string | null;
+  /** Its start is on its way. */
+  busy?: boolean;
+  /** Nothing to play it on. */
+  disabled?: boolean;
+  /** Opens its page. */
+  onOpen?: () => void;
+  /** Starts it. */
+  onPlay?: () => void;
 }
 
 export interface WidgetProps<K extends WidgetKind = WidgetKind> {
@@ -147,7 +156,7 @@ export interface WidgetProps<K extends WidgetKind = WidgetKind> {
   more?: number;
   prim: string;
   ctx?: string;
-  /** Music L: library previews only. The whole widget opens Find musik. */
+  /** Music L: up to three shortcuts at its foot, each its own press; the rest of the widget opens Find musik. */
   musicRows?: readonly MusicRow[];
   /** A coloured dot before the context line (an alert is a dot, never coloured text): a fill-* or bg-* class. */
   alert?: 'warning' | 'error';
@@ -241,7 +250,7 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
   return null;
 }
 
-function MusicPreview({rows, prim, ctx}: {rows: readonly MusicRow[]; prim: string; ctx: string}) {
+function MusicHead({prim, ctx, empty}: {prim: string; ctx: string; empty: boolean}) {
   return (
     <>
       <span className="relative mt-9 flex w-[188px] flex-col">
@@ -250,22 +259,34 @@ function MusicPreview({rows, prim, ctx}: {rows: readonly MusicRow[]; prim: strin
         </span>
         <span className="mt-1 line-clamp-2 text-base font-medium text-pv-music-meta" data-widget-ctx="">{ctx}</span>
       </span>
-      <span className="relative mt-auto flex flex-col">
-        {rows.length ? <span className="mb-2 text-[15px] font-semibold text-pv-music-meta">Find musik</span> : null}
-        {rows.map(row => (
-          <span key={row.uri} className="flex h-16 items-center gap-3 border-t border-pv-ink/10">
-            <span className={cx('relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg',
-              'bg-pv-surface/60')}>
+      {empty ? <span className="relative mt-auto border-t border-pv-ink/10 pt-4 text-[17px] font-semibold">
+        Søg i musik
+      </span> : null}
+    </>
+  );
+}
+
+// The shortcuts lie over the widget's foot: siblings of its press. A row opens its page, its round key starts it.
+function MusicShortcuts({rows, opens}: {rows: readonly MusicRow[]; opens: string | undefined}) {
+  return (
+    <div className="pointer-events-none z-3 col-start-1 row-start-1 flex flex-col gap-2 self-end p-5">
+      {rows.map(row => (
+        <div key={row.uri} className="pointer-events-auto relative">
+          <TapButton aria-label={`Åbn ${row.name}`} data-opens={opens} {...(row.onOpen ? {onPress: row.onOpen} : {})}
+            className={cx(pressable, 'flex h-[72px] w-full items-center gap-3 rounded-[18px] bg-pv-surface pr-[70px]',
+              'pl-2.5 text-left text-pv-ink shadow-pv-edge')}>
+            <span className="relative size-[52px] shrink-0 overflow-hidden rounded-xl bg-pv-surface-2">
               <MusicArtwork title={row.name} src={row.artwork} />
             </span>
-            <span className="truncate text-[17px] leading-[22px] font-bold tracking-[-.018em]">{row.name}</span>
-          </span>
-        ))}
-        {!rows.length ? <span className="border-t border-pv-ink/10 pt-4 text-[17px] font-semibold">
-          Søg i musik
-        </span> : null}
-      </span>
-    </>
+            <span className="line-clamp-2 text-[17px] leading-5 font-bold tracking-[-.018em] break-words">
+              {row.name}
+            </span>
+          </TapButton>
+          <PlayKey name={row.name} size={48} busy={row.busy} isDisabled={row.disabled} data-widget-action=""
+            onPress={() => { row.onPlay?.(); }} className="absolute top-3 right-2.5" />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -283,8 +304,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const unit = kind === 'robot' ? ['robot', 'robotter'] : kind === 'lys' ? ['rum', 'rum'] : ['enhed', 'enheder'];
   const moreLabel = more ? `, ${String(more)} ${more === 1 ? (unit[0] ?? '') : (unit[1] ?? '')} mere` : '';
   const rows = kind === 'musik' && size === 'L' ? props.musicRows : undefined;
-  const name = [`${label}, ${prim}${moreLabel}`, description, fresh,
-    ...(rows ? [ctx, ...rows.map(row => row.name)] : [])].filter(Boolean).join(' · ');
+  const name = [`${label}, ${prim}${moreLabel}`, description, fresh, ...(rows ? [ctx] : [])].filter(Boolean).join(' · ');
   const materialClass = cx(look.fill, look.opacity);
   // The text's width at the foot: the card less its padding, less the direct action's reserved place.
   const room = (small ? 132 : 320) - (action ? headWidth(action.label, 17) + 64 : 0);
@@ -304,7 +324,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       data-kind={kind}
       data-state={state}
       data-opens={opens}
-      {...(action ? {} : {'data-widget': ''})}
+      {...(action || rows ? {} : {'data-widget': ''})}
       {...(onPress ? {onPress} : {})}
     >
       {look.material === 'cloud' ? <CloudMaterial className={materialClass} clear={clear} /> : null}
@@ -327,7 +347,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
             bg-pv-ink/8 px-2 text-[15px] font-bold tabular-nums">{`+${String(more)}`}</b>
         ) : null}
       </span>
-      {rows ? <MusicPreview rows={rows} prim={prim} ctx={ctx} /> : <>
+      {rows ? <MusicHead prim={prim} ctx={ctx} empty={!rows.length} /> : <>
       {big ? (
         <span className={cx('relative z-2 mt-[22px] text-[120px] leading-[.85] font-medium tracking-[-0.06em]',
           look.big ?? 'text-pv-ink')}>{big}</span>
@@ -388,6 +408,13 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       ) : null}
       </>}
     </TapButton>
+  );
+  // The same frame with and without shortcuts: a press begun while they arrive is not lost.
+  if (rows) return (
+    <div className="grid size-full" data-widget="">
+      <div className="col-start-1 row-start-1 min-h-0 min-w-0">{widget}</div>
+      <MusicShortcuts rows={rows} opens={opens} />
+    </div>
   );
   if (!action) return widget;
   // The action lies over the reserved place at the bottom right: a sibling of the widget's press, not inside it.

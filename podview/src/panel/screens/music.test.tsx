@@ -383,14 +383,13 @@ describe('Musik on the HA panel', () => {
       useNav.getState().push('find');
     });
     const find = within(mounted('#find-view'));
-    expect(await find.findByRole('group', {name: 'For dig'})).toBeTruthy();
-    expect(find.getByRole('group', {name: 'Fortsæt med at lytte'})).toBeTruthy();
-    // »For dig« shows its own tracks, »Fortsæt med at lytte« what was listened to as contexts (the quick picks at the
-    // top reuse them; no extra read).
+    expect(await find.findByRole('group', {name: 'Fortsæt'})).toBeTruthy();
+    // »Topsange« shows its own tracks, »Fortsæt« what was listened to.
+    await user.click(find.getByRole('radio', {name: 'Topsange'}));
     await waitFor(() => {
-      expect(within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button', {name: /Afspil Holocene/}))
+      expect(within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button', {name: /Afspil Holocene/}))
         .toHaveLength(1);
-      expect(within(find.getByRole('group', {name: 'Fortsæt med at lytte'}))
+      expect(within(find.getByRole('group', {name: 'Fortsæt'}))
         .getAllByRole('button', {name: /^Åbn Kind of Blue · Album/})).toHaveLength(1);
     });
     await user.click(screen.getByRole('button', {name: 'Tilbage'}));
@@ -629,6 +628,7 @@ describe('Musik on the HA panel', () => {
     expect(called('media_pause')[0]?.entityId).toBe('media_player.kokkenalrum');
     // New music still waits for the confirmed room: a tap in Find musik sends nothing.
     act(() => { useNav.getState().push('find'); });
+    await user.click(within(musicView()).getByRole('radio', {name: 'Kunstnere'}));
     const [artist] = await within(musicView()).findAllByRole('button', {name: /^Afspil .*Kunstner$/});
     expect(artist).toBeDefined();
     await user.click(artist ?? document.body);
@@ -931,7 +931,7 @@ describe('Musik on the HA panel', () => {
     act(() => {
       useNav.getState().push('find');
     });
-    await within(musicView()).findByText('Regnvejr og torsdag aften');
+    await within(musicView()).findByText('Hygge i regnvejret');
     expect(called('music_picks')).toHaveLength(1);
     act(() => {
       useNav.getState().back();
@@ -955,7 +955,7 @@ describe('Musik on the HA panel', () => {
     act(() => {
       useNav.getState().push('find');
     });
-    await within(mounted('#find-view')).findByRole('group', {name: 'Fortsæt med at lytte'});
+    await within(mounted('#find-view')).findByRole('group', {name: 'Fortsæt'});
     expect(shelf('recently_played')).toHaveLength(1);
     expect(shelf('top_tracks')).toHaveLength(1);
     expect(called('music_picks')).toHaveLength(1);
@@ -985,7 +985,7 @@ describe('Musik on the HA panel', () => {
       expect(aside.queryByRole('group', {name: discoveryPeriodLabel(Date.now())})).toBeNull();
       expect(aside.getByRole('button', {name: 'Find musik'})).toBeTruthy();
       act(() => { useNav.getState().back(); });
-      await screen.findByRole('button', {name: /^Musik, Playlister/});
+      await screen.findByRole('button', {name: /^Musik, Hør igen/});
     } finally {
       fakeFindMusic.addon = 'up';
     }
@@ -1505,7 +1505,7 @@ describe('G7: music entries and routes', () => {
     const home = await screen.findByRole('button', {name: /^Musik, Forslag/});
     expect(called('music_picks')).toHaveLength(1);
     await user.click(home);
-    expect(await within(musicView()).findByText('Regnvejr og torsdag aften')).toBeTruthy();
+    expect(await within(musicView()).findByText('Hygge i regnvejret')).toBeTruthy();
     await waitFor(() => {
       expect(called('music_playlists')).toHaveLength(1);
     });
@@ -2305,7 +2305,8 @@ describe('starts that wait, confirm or fail', () => {
       useNav.getState().push('find');
     });
     const find = within(mounted('#find-view'));
-    await find.findByRole('group', {name: 'For dig'});
+    await userEvent.click(find.getByRole('radio', {name: 'Topsange'}));
+    await find.findByRole('group', {name: 'Topsange'});
     return find;
   };
 
@@ -2360,7 +2361,7 @@ describe('starts that wait, confirm or fail', () => {
     mount();
     await quiet();
     const find = await openFind();
-    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (!card) throw new Error('no card');
     fake.mode = 'silent';
     vi.useFakeTimers({shouldAdvanceTime: true});
@@ -2398,7 +2399,7 @@ describe('starts that wait, confirm or fail', () => {
     expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
     fakeSpeakers.failStart.add('media_player.stue');
     const find = await openFind();
-    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (card) await user.click(card);
     expect(called('play_media').map(call => call.entityId)).toEqual(['media_player.stue']);
     await waitFor(() => {
@@ -2456,7 +2457,7 @@ describe('starts that wait, confirm or fail', () => {
     mount();
     const find = await openFind();
     fake.mode = 'silent';
-    const shelf = within(find.getByRole('group', {name: 'For dig'}));
+    const shelf = within(find.getByRole('group', {name: 'Topsange'}));
     const [first, second] = shelf.getAllByRole('button');
     if (first) await user.click(first);
     if (second) await user.click(second);
@@ -2490,7 +2491,7 @@ describe('starts that wait, confirm or fail', () => {
     // Only this test says what the rooms play: the fake's own »playing« 60 ms later could undo the pause below.
     fake.handle('media_player.play_media', () => ({context: {id: 'play-media'}}));
     const find = await openFind();
-    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (!card) throw new Error('no card');
     await user.click(card);
     const [first] = called('play_media');
@@ -2518,7 +2519,7 @@ describe('starts that wait, confirm or fail', () => {
     });
     expect(useSpeakers.getState().nextDestination).toBeNull();
     // The next tap goes where the player shows: Køkkenalrum, never the room that reported for a moment.
-    const [again] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [again] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (!again) throw new Error('missing card');
     await user.click(again);
     expect(again.isConnected).toBe(true);
@@ -2537,7 +2538,7 @@ describe('starts that wait, confirm or fail', () => {
       expect(player().getByRole('button', {name: 'Højttaler: Stue · Vælg højttaler'})).toBeTruthy();
     });
     const find = await openFind();
-    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (card) await user.click(card);
     expect(called('play_media').map(call => call.entityId)).toEqual(['media_player.stue']);
   });
@@ -2548,7 +2549,7 @@ describe('starts that wait, confirm or fail', () => {
     await quiet();
     fakeSpeakers.failStart.add('media_player.kokkenalrum');
     const find = await openFind();
-    const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [card] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (card) await user.click(card);
     await waitFor(() => {
       expect(player().getByText(/^Blev afvist på Køkkenalrum/)).toBeTruthy();
@@ -2556,7 +2557,7 @@ describe('starts that wait, confirm or fail', () => {
     expect(useSpeakers.getState().nextDestination).toBeNull();
     expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     fakeSpeakers.failStart.clear();
-    const [again] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
+    const [again] = within(find.getByRole('group', {name: 'Topsange'})).getAllByRole('button');
     if (again) await user.click(again);
     expect(called('play_media').map(call => call.entityId))
       .toEqual(['media_player.kokkenalrum', 'media_player.kokkenalrum']);
