@@ -468,6 +468,9 @@ def _make_talk_session(
             else {}
         ),
     )
+    wall_opened = getattr(tools, "wall_talk_opened", None)
+    if wall_room is not None and callable(wall_opened):
+        wall_opened(session)
     return session, link
 
 

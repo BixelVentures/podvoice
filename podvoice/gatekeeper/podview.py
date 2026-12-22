@@ -17,8 +17,10 @@ import math
 import re
 import secrets
 import time
+import weakref
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any
 
 import httpx
 from aiohttp import web
@@ -125,6 +127,8 @@ class PodViewBridge:
         recipe_catalog_path: Path | None = None,
     ) -> None:
         self.sessions, self.tools = sessions, tools
+        # The wall's own conversations (Chad). They speak for a configured room beside its Voice PE.
+        self._wall_talks: weakref.WeakSet = weakref.WeakSet()
         self.history = history
         self.boot_id = secrets.token_hex(16)
         self.recipe_upload_token = recipe_upload_token
@@ -537,16 +541,38 @@ class PodViewBridge:
 
         return await podview_voice_music.start(self, plan, query, media_class, current)
 
+    def wall_talk_opened(self, session: object) -> None:
+        self._wall_talks.add(session)
+
+    def speaks_for(self, room: str, session: object) -> bool:
+        """``session`` is the room's Voice PE conversation or the wall's own talk for that room."""
+        owner = self.sessions.get(room)
+        if owner is None:
+            return False
+        return owner is session or (
+            any(row is session for row in self._wall_talks)
+            and getattr(session, "_presentation_room", None) == room
+            and getattr(session, "_presentation_owner", None) is owner
+        )
+
+    def voice_session(self, context: object) -> tuple[str, Any] | None:
+        """The one conversation behind this voice context, with the room it speaks for."""
+        spoken = getattr(context, "session_id", None)
+        walls = [(getattr(row, "_presentation_room", ""), row) for row in self._wall_talks]
+        matches = [
+            (room, session)
+            for room, session in [*self.sessions.items(), *walls]
+            if spoken is not None
+            and getattr(session, "_history_session", None) == spoken
+            and self.speaks_for(room, session)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
     def voice_music_room(self, context: object) -> str | None:
         if getattr(context, "approval_mode", None) != "live":
             return None
-        matches = [
-            room
-            for room, session in self.sessions.items()
-            if getattr(session, "_active", False)
-            and getattr(context, "session_id", None) == getattr(session, "_history_session", None)
-        ]
-        return matches[0] if len(matches) == 1 else None
+        found = self.voice_session(context)
+        return found[0] if found is not None and getattr(found[1], "_active", False) else None
 
     @staticmethod
     def _timer_metadata(row: dict) -> dict:

@@ -521,6 +521,12 @@ class ToolRouter:
         """Register the existing display bridge; no second source or speech owner."""
         self._podview_music_owner = owner
 
+    def wall_talk_opened(self, session: object) -> None:
+        """The wall's own conversation may use the music tools of the room it speaks for."""
+        opened = getattr(self._podview_music_owner, "wall_talk_opened", None)
+        if callable(opened):
+            opened(session)
+
     # ------------------------------------------------------------------ startup
     healthy: bool = True  # last REAL-probe outcome; wake speaks up when False
 
