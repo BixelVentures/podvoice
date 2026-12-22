@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -727,8 +728,9 @@ async def test_wall_preparation_only_accepts_local_ha_and_never_opens_talk():
 @pytest.mark.virtual_time
 @pytest.mark.parametrize("scenario", ["hit", "wrong-owner", "bad-replay"])
 async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
-    browser, monkeypatch, scenario
+    browser, monkeypatch, scenario, caplog
 ):
+    caplog.set_level(logging.INFO)
     import time
 
     from test_talk_webrtc import finish
@@ -796,6 +798,9 @@ async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
         else:
             assert browser.result("instant")["status"] == "accepted"
             assert link._streaming and session._active
+            # chad-10: the wait for »Tal nu« is logged with the way the talk was opened.
+            start = "prepared" if scenario == "hit" else "fresh"
+            assert re.search(rf"wall_talk_ready start={start} wait_ms=\d+", caplog.text)
             assert "podview_navigate" in session.brain._validators
             assert sum(x["type"] == "live_ready" for x in browser.outgoing) == 1
     finally:

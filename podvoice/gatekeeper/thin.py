@@ -2218,6 +2218,17 @@ class ThinSession:
                     self.sm.state = State.LISTENING
                     self._hub_state("LISTENING", "Live-browseren er klar")
                     self._trace_event("live_browser_primary_started")
+                    if self._wall_talk():
+                        # How long people wait for »Tal nu«, by the way the talk was opened.
+                        start = (
+                            "answer"
+                            if wall_answer is not None
+                            else "prepared"
+                            if opening_brain.started_prepared
+                            else "fresh"
+                        )
+                        waited_ms = round((time.monotonic() - self._conv_started) * 1000)
+                        _LOG.info("wall_talk_ready start=%s wait_ms=%d", start, waited_ms)
         except asyncio.CancelledError:
             if self.live_alpha:
                 self._observe_private_contract_stage("thin_opening_cancelled", opening_brain)

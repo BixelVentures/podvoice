@@ -458,6 +458,7 @@ class OpenAILiveSession:
         self._continuation_inflight = False
         self._text_continuation_id: str | None = None
         self._terminal_receipt: _TerminalReceipt | None = None
+        self.started_prepared = False  # This connection used an answer prepared before the tap.
         self._validators: dict[str, Draft202012Validator] = {}
         self._resampler = StreamResampler(input_rate, 24000)
         self.final_usage_seconds: float | None = None
@@ -842,6 +843,7 @@ class OpenAILiveSession:
                         session_id, answer, receipt = await self._open_webrtc(
                             configuration, generation
                         )
+                        self.started_prepared = receipt is not None
                         if not isinstance(session_id, str) or not session_id:
                             raise LiveProtocolError("invalid_live_webrtc_session")
                         self._observe_private_contract("talk_create_return", generation)
