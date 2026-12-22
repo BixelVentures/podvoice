@@ -16,6 +16,7 @@ export type {EventItem, HeroMetric, HeroSurface, HeroTitleTone, MenuAction, Menu
   StickyLineProps} from './Domain';
 export type {CarTone} from './DotMaterial';
 export {Fresh, freshAgo, freshText, freshWhen} from './Fresh';
+export {GlideGroup, GlideText} from './GlideText';
 export {FILLED, GLYPH, Glyph} from './glyphs';
 export type {FilledName, GlyphName} from './glyphs';
 export {Icon, iconUrl} from './Icon';

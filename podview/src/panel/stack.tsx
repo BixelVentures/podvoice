@@ -27,6 +27,7 @@ import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useR
 import {create} from 'zustand';
 import {holdMeter} from '../lib/diagnostics/frame-meter';
 import {resumeMotionFrame} from '../lib/motion/panel-frame';
+import {holdStill} from '../lib/motion/still';
 import {Shown, useShown} from '../lib/motion/shown';
 import {EASE, TRANSITION} from '../lib/motion/tokens';
 import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../ui';
@@ -428,7 +429,12 @@ function ScreenLayer({id, role, shown, upper, grow: pair, growOf, z, wide, reduc
       const spring = pair === 'find' && state.grow ? TRANSITION.quick : TRANSITION.nav;
       const transition = playerFade ? TRANSITION.fade : {...spring, ...REST};
       move = animate(p, target, reduced ? TRANSITION.reduced : transition);
-      const held = holdMeter();
+      const metered = holdMeter();
+      const quiet = holdStill();
+      const held = () => {
+        metered();
+        quiet();
+      };
       done = held;
       void move.finished.then(() => {
         if (!cancelled && p.get() === target) settle();
