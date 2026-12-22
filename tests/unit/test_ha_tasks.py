@@ -27,6 +27,7 @@ class Family:
         self.disk: dict[str, str] = {}
         self.writes: list[str] = []
         self.lose_writes = False
+        self.dies = ""
         family = self
 
         class Store:
@@ -41,8 +42,10 @@ class Family:
             async def async_save(self, data):
                 await asyncio.sleep(0)
                 family.writes.append(self.key)
-                if not family.lose_writes:
+                if not family.lose_writes and family.dies != "before":
                     family.disk[self.key] = json.dumps(data)
+                if family.dies:
+                    raise OSError("stopping")
 
         namespace = "podvoice_tasks_under_test"
         package = ModuleType(namespace)
@@ -290,3 +293,61 @@ async def test_suggestions_are_the_familys_most_used_and_a_removed_one_stays_rem
     assert (await family.suggestions())["result"]["hidden"] == ["skrald", "Opvask"]
     assert (await family.suggestions(show="Skrald"))["result"]["hidden"] == ["Opvask"]
     assert (await family.suggestions(hide=" "))["error"] == "invalid_task"
+
+
+async def test_repeating_chores_never_fill_a_coming_week_beyond_what_a_screen_can_show(family):
+    """Added on a Sunday, a daily chore is one row now and seven from Monday on."""
+    for number in range(40):
+        await family.change(
+            {**TRASH, "what": f"Pligt {number}", "days": [6], "repeat": "daily"}, revision=number
+        )
+    coming = await family.week(NEXT)
+    assert len(coming["jobs"]) == 189
+    refused = await family.change({**TRASH, "days": [6], "repeat": "daily"})
+    assert refused["error"] == "invalid_task"
+    # The week still has room for its own, and an ended series gives its room back.
+    assert "error" not in await family.change({**TRASH, "days": [1]}, week=NEXT)
+    first = coming["jobs"][0]["id"]
+    await family.change({"op": "delete", "taskId": first, "repeat": "future"}, week=NEXT)
+    assert "error" not in await family.change({**TRASH, "days": [6], "repeat": "daily"})
+
+
+async def test_ending_a_series_keeps_the_days_already_ticked_and_drops_later_ticks(family):
+    added = (await family.change({**TRASH, "days": [0], "repeat": "daily"}))["result"]
+    for day in (0, 1, 5):
+        await family.change(
+            {"op": "update", "taskId": added["jobs"][day]["id"], "changes": {"done": True}}
+        )
+    ended = await family.change(
+        {"op": "delete", "taskId": added["jobs"][2]["id"], "repeat": "future"}
+    )
+    assert [(job["day"], job["done"]) for job in ended["result"]["jobs"]] == [(0, True), (1, True)]
+    # The same chore again is a new series: no old tick or removal follows it.
+    again = await family.change({**TRASH, "days": [2], "repeat": "daily"})
+    assert [job["done"] for job in again["result"]["jobs"]] == [True, True] + [False] * 5
+
+
+@pytest.mark.parametrize("written", [False, True])
+async def test_a_restart_in_the_middle_of_a_write_leaves_the_old_or_the_new_board(family, written):
+    before = (await family.change({**TRASH, "days": [3], "repeat": "weekly"}))["result"]
+    msg = {"op": "delete", "taskId": before["jobs"][0]["id"], "repeat": "future"}
+    family.dies = "after" if written else "before"
+    assert (await family.change(msg))["error"] == "unknown_error"
+    family.dies = ""
+    family.restart()
+    assert days(await family.week()) == ([] if written else [3])
+    assert days(await family.week(NEXT)) == ([] if written else [3])
+
+
+async def test_an_edit_across_the_week_border_splits_the_series_on_that_date(family):
+    sunday = (await family.change({**TRASH, "days": [6], "repeat": "daily"}))["result"]["jobs"][0]
+    monday = (await family.week(NEXT))["jobs"][0]
+    assert (sunday["day"], monday["day"]) == (6, 0)
+    changed = {"op": "update", "taskId": monday["id"], "changes": {"who": 1}, "repeat": "future"}
+    await family.change(changed, week=NEXT)
+    assert [job["who"] for job in (await family.week())["jobs"]] == [3]
+    assert {job["who"] for job in (await family.week(NEXT))["jobs"]} == {1}
+    # From Sunday on again: both parts of the series go.
+    await family.change({"op": "delete", "taskId": sunday["id"], "repeat": "future"})
+    for week in (WEEK, NEXT, NEW_YEAR):
+        assert (await family.week(week))["jobs"] == []
