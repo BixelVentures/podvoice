@@ -77,6 +77,24 @@ describe('Radio: the hero and »Spiller på« say the same thing', () => {
     });
   }
 
+  it('P3 plays, the switch to P1 is refused: the word stands when the speaker reports its volume', async () => {
+    const view = mount({state: 'playing', source_kind: 'radio', station_id: 'p3',
+      actions: ['start', 'stop', 'move']});
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'playing', {podconnect_source: 'radio', media_title: 'P3',
+        volume_level: 0.2});
+    });
+    fake.handle('podvoice.radio_command', () => ({response: {ok: false, outcome: 'rejected', reason: 'pending'}}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    fireEvent.click(tile);
+    const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+    await waitFor(() => { expect(hero()).toContain('P1 startede ikke'); });
+    act(() => { fake.patch('media_player.kokkenalrum', 'playing', {volume_level: 0.21}); });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(hero()).toContain('P1 startede ikke');
+  });
+
   it.each([
     [{ok: false, outcome: 'rejected', reason: 'pending'}, 'P1 startede ikke', 'Radioen er i gang med noget andet'],
     [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Blev afvist'],

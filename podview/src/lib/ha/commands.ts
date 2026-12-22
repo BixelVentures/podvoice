@@ -215,6 +215,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
       return;
     }
     conclude(wish, phase);
+    // Shown already when it failed (another station played there): it can prove nothing afterwards.
+    if (wish.entityId && effects.get(key)?.(source.read(wish.entityId))) effects.delete(key);
     confirms.delete(key);
     moved.delete(key);
     observers.delete(key);

@@ -10,6 +10,7 @@ import {transport} from '../lib/ha/transport';
 import {Dialog, Sheet} from '../ui';
 import {resetNav} from './nav';
 import {Shell} from './Shell';
+import {useRest} from './Rest';
 import {resetBell} from '../lib/audio/bell';
 import {alarmKicker, alarmRinging, BELL_EVERY_MS, BELL_MAX_MS, resetTimerBell, RINGS_ALONE, SOUND_FAILED} from './TimerAlarm';
 
@@ -474,4 +475,35 @@ describe('the wall’s own timer bell (the old wall’s timer-bell.wav)', () => 
     expect(FakeAudioContext.rings).toHaveLength(2);
     vi.restoreAllMocks();
   }, 15_000);
+
+  it('the roast rings although nobody has answered the pasta from six minutes ago', async () => {
+    const roast = {id: 'steg', name: 'Steg', seconds_left: 700, state: 'active', duration_seconds: 900};
+    running = [{id: 'pasta', name: 'Pasta', seconds_left: 3, state: 'active', duration_seconds: 300}, roast];
+    finished = [];
+    mount();
+    await waitFor(() => {
+      expect(fake.ws.some(message => message.type === 'podvoice/timer_subscribe')).toBe(true);
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const pasta = {id: 'pasta', name: 'Pasta', alert_state: 'requested', physical_stopped: false};
+    running = [roast];
+    finished = [pasta];
+    act(() => { fake.pushAll('podvoice/timer_subscribe'); });
+    transport.resync();
+    await waitFor(() => { expect(FakeAudioContext.rings).toHaveLength(1); });
+    // The pasta rang its five minutes out; the wall is still awake.
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + BELL_MAX_MS + 60_000);
+    await new Promise(resolve => setTimeout(resolve, BELL_EVERY_MS + 300));
+    const before = FakeAudioContext.rings.length;
+    running = [];
+    finished = [pasta, {...pasta, id: 'steg', name: 'Steg'}];
+    act(() => { fake.pushAll('podvoice/timer_subscribe'); });
+    transport.resync();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const after = {rings: FakeAudioContext.rings.length > before, claims: claims.map(item => item.timer_id),
+      kicker: document.querySelector('#timer-alert-kicker')?.textContent};
+    vi.restoreAllMocks();
+    expect(after).toEqual({rings: true, claims: ['pasta', 'steg'], kicker: 'Steg'});
+  }, 30_000);
 });
