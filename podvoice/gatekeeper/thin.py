@@ -80,6 +80,7 @@ from .voicepe import NativeMicFrame
 LIVE_ACTIVITY_FRESHNESS_S = 0.2
 # With no timer and HA's timer push up, the timer read waits for the push, or this long at most.
 TIMER_IDLE_POLL_S = 30.0
+TIMER_RUNNING_POLL_S = 10.0  # Within the 15 s a snapshot is trusted (ha_timers.available).
 LIVE_CLOSE_GRACE_S = 6.0
 LIVE_IDLE_PRECLOSE_S = 2.0
 # Native Voice PE Live conversations end by the follow-up window (voice_window.py,
@@ -1125,8 +1126,8 @@ class ThinSession:
     async def _poll_timers(self) -> None:
         """Read HA delivery state, never derive an expiry from a local clock.
 
-        Every 2 s while a timer runs, a finished one waits or HA's push is down; with no timer at all only every
-        TIMER_IDLE_POLL_S. HA's push (``podvoice/timer_subscribe``: a start, a finish, any command) reads at once.
+        Every 2 s while a finished one waits or HA's push is down, every TIMER_RUNNING_POLL_S while a timer runs and
+        every TIMER_IDLE_POLL_S with none at all. HA's push (``podvoice/timer_subscribe``: a start, a finish, any command) reads at once.
         """
         timers = self.tools.timers
         wake, push = asyncio.Event(), {"live": False}
@@ -1302,9 +1303,8 @@ class ThinSession:
                     timers.snapshots.pop(self.room, None)
                     if self._timer_alarm_task is not None and not self._timer_alarm_task.done():
                         self._timer_interrupt.set()
-                idle = bool(
+                calm = bool(
                     state.get("ok")
-                    and not state.get("timers")
                     and not state.get("finished")
                     and self._timer_alarm_task is None
                     and (self._timer_report_task is None or self._timer_report_task.done())
@@ -1314,7 +1314,8 @@ class ThinSession:
                     continue
                 try:
                     # HA's push reads a start or a finish at once (coalesced over a moment).
-                    await asyncio.wait_for(wake.wait(), TIMER_IDLE_POLL_S if idle else 2.0)
+                    wait = TIMER_RUNNING_POLL_S if state.get("timers") else TIMER_IDLE_POLL_S
+                    await asyncio.wait_for(wake.wait(), wait if calm else 2.0)
                     await asyncio.sleep(0.2)
                 except TimeoutError:
                     pass

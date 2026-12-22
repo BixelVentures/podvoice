@@ -84,7 +84,9 @@ def _setup_logging(cfg: Config) -> None:
         handler.addFilter(redactor)
     # Quiet the per-request access spam (the panel polls /api/status every 3s) so the
     # add-on Log tab shows meaningful events (settings saved, tool calls, errors).
+    # The same for each request PodVoice itself sends (a running timer gives thousands).
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _host_ip_for(target_host: str) -> str:

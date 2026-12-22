@@ -33,3 +33,22 @@ def test_quiet_loop_logs_nothing(caplog):
     monitor = loop_lag.LoopLagMonitor()
     monitor.observe(0.15)
     assert [r.getMessage() for r in caplog.records] == []
+
+
+def test_the_log_is_not_filled_with_one_line_per_request():
+    """fart-5: a running timer wrote thousands of lines on the Green's slow storage."""
+    from gatekeeper.__main__ import _setup_logging
+    from gatekeeper.config import Config
+
+    root, httpx, access = map(logging.getLogger, (None, "httpx", "aiohttp.access"))
+    levels, handlers = [(log, log.level) for log in (root, httpx, access)], root.handlers
+    root.handlers = []
+    httpx.setLevel(logging.NOTSET)
+    try:
+        _setup_logging(Config("", "", "", ()))
+        assert not httpx.isEnabledFor(logging.INFO) and httpx.isEnabledFor(logging.WARNING)
+        assert logging.getLogger("podvoice.x").isEnabledFor(logging.INFO)
+    finally:
+        root.handlers = handlers
+        for log, level in levels:
+            log.setLevel(level)
