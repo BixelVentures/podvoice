@@ -8,7 +8,7 @@ import {useNow} from '../../lib/hooks/clock';
 import {robotLabel} from '../../lib/robot/observation';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
-import {cleaningQuery, transportActions, useRobotCommands, useRobotState} from '../../lib/ha/robot';
+import {cleaningQuery, transportActions, useRobotCleaning, useRobotCommands, useRobotState} from '../../lib/ha/robot';
 import type {RobotRow} from '../../lib/ha/robot';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Widget} from '../../ui';
@@ -76,6 +76,7 @@ export function RobotPrefetch() {
   const robots = read.data?.robots ?? [];
   const entityId = (robots.find(robot => robot.entityId === chosen) ?? robots[0] ?? null)?.entityId ?? null;
   const state = useEntity(entityId)?.state ?? null;
+  useRobotCleaning(entityId, generation, false);
   useEffect(() => {
     if (entityId) void client.query(cleaningQuery(entityId, generation)).catch(() => undefined);
   }, [client, entityId, generation, state]);

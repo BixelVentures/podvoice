@@ -320,6 +320,40 @@ export async function serviceResponse<T>(
   return parsed.success ? {ok: true, value: parsed.data} : {ok: false, outcome: 'unknown', reason: 'unreadable'};
 }
 
+// One limit for every read. Home Assistant can be linked and still never answer one call, and a silent webview socket
+// never settles at all; a screen then says so and the read is tried again, instead of »Henter« for ever. The bridges
+// give the add-on and PodConnect at most 10 s. Only for reads: a command's wait is its wish's (commands.ts).
+export const READ_TIMEOUT_MS = 15_000;
+// How soon a read that failed is tried again while something on the wall still shows it.
+export const READ_RETRY_MS = 20_000;
+type Read<T> = {ok: true; value: T} | ({ok: false} & HaFailure);
+
+async function inTime<T>(read: Promise<Read<T>>): Promise<Read<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Read<T>>(resolve => {
+    timer = setTimeout(() => {
+      resolve(withCause({ok: false as const, ...readFailure({code: 'timeout'})}, {code: 'timeout'}));
+    }, READ_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A service that only reads (its response), within READ_TIMEOUT_MS. */
+export function readService<T>(service: string, data: ServiceCall['data'], schema: z.ZodType<T>,
+  source: HaTransport = transport): Promise<Read<T>> {
+  return inTime(serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, schema, source));
+}
+
+/** A websocket command that only reads, within READ_TIMEOUT_MS. */
+export function readWs<T>(message: Record<string, unknown>, schema: z.ZodType<T>,
+  source: HaTransport = transport): Promise<Read<T>> {
+  return inTime(callWs(message, schema, source));
+}
+
 // Several entities at once (a room's players or lights); each still re-renders only when its own data changes.
 export function useEntities(entityIds: readonly string[]): (HassEntityState | null)[] {
   useWatch(entityIds);
@@ -352,7 +386,8 @@ export async function callWs<T>(
 // A websocket subscription HA pushes on (hass.connection.subscribeMessage; the library resubscribes by itself after
 // a reconnect). Returns the stop function at once. A subscription that could not start (no connection yet, or HA
 // refused it: the integration's bridge is not ready) is tried again with backoff (1 s doubling to 60 s) until it
-// starts or is stopped; onError hears the first failure only, so a fallback read runs once, not on every retry.
+// starts or is stopped; onError hears the first failure only, so a fallback read runs once, not on every retry. One
+// that HA never answers has failed after READ_TIMEOUT_MS; started late, it is stopped again (the retry has taken over).
 // A command HA does not know is reported and not retried.
 export const SUBSCRIBE_RETRY_MS = {first: 1000, max: 60_000};
 
@@ -384,14 +419,23 @@ export function subscribeHa(
       failed('no_connection');
       return;
     }
+    let late = false;
+    const limit = setTimeout(() => {
+      late = true;
+      failed('timeout');
+    }, READ_TIMEOUT_MS);
     connection.subscribeMessage(pushed => {
-      if (!stopped) onMessage(pushed);
+      clearTimeout(limit);
+      if (!stopped && !late) onMessage(pushed);
     }, message).then(
       unsubscribe => {
-        if (stopped) void Promise.resolve(unsubscribe()).catch(() => undefined);
+        clearTimeout(limit);
+        if (stopped || late) void Promise.resolve(unsubscribe()).catch(() => undefined);
         else stop = unsubscribe;
       },
       (error: unknown) => {
+        clearTimeout(limit);
+        if (late) return;
         // A command this HA does not know (an older integration) is not retried; the next generation tries again.
         const unknown = (error as {code?: unknown} | null)?.code === 'unknown_command';
         if (unknown && !stopped) onError('unknown_command');

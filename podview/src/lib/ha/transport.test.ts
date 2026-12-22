@@ -144,6 +144,41 @@ describe('HA transport', () => {
     }
   });
 
+  it('a subscription Home Assistant never answers has failed after 15 s and is tried again; its late start is stopped',
+    async () => {
+      vi.useFakeTimers();
+      try {
+        const transport = createHaTransport(createQueryClient());
+        const pushed: unknown[] = [];
+        const errors: string[] = [];
+        const starts: ((stop: () => void) => void)[] = [];
+        const pushes: ((message: unknown) => void)[] = [];
+        const subscribeMessage = (push: (message: unknown) => void) => {
+          pushes.push(push);
+          return new Promise(resolve => { starts.push(resolve); });
+        };
+        transport.setHass({states: {}, connected: true, connection: {subscribeMessage}} as unknown as Hass);
+        const stop = subscribeHa({type: 'podvoice/timer_subscribe'}, message => pushed.push(message), reason => {
+          errors.push(reason);
+        }, transport);
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect([starts.length, errors.length]).toEqual([1, 0]);
+        await vi.advanceTimersByTimeAsync(1001);
+        expect([starts.length, errors.length]).toEqual([2, 1]);
+        const lateStop = vi.fn();
+        starts[0]?.(lateStop);
+        pushes[0]?.('old');
+        starts[1]?.(vi.fn());
+        pushes[1]?.('new');
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lateStop).toHaveBeenCalledOnce();
+        expect([pushed, starts.length]).toEqual([['new'], 2]);
+        stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
   it('a stopped subscription is not tried again', async () => {
     vi.useFakeTimers();
     try {
