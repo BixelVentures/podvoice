@@ -161,7 +161,6 @@ export function RadioScreen() {
               id={row.id}
               name={row.name}
               logo={row.logo}
-              colour={row.colour}
               selected={!off && station?.id === row.id}
               disabled={off || !live || !destination || !live.actions.includes('start')}
               label={`${row.name}${destination ? ` · Afspil på ${destinationRoom}` : ''}`}

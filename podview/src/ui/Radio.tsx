@@ -129,7 +129,6 @@ export function RadioHero({phase, station, status, title, sub, marks, index}: Ra
 export interface StationTileProps {
   name: string;
   logo: string;
-  colour: string;
   selected: boolean;
   disabled?: boolean;
   /** The accessible name (the station and where it plays). */
@@ -138,14 +137,15 @@ export interface StationTileProps {
   id?: string;
 }
 
-/** One station on the canvas's grid: the 56-px logo and the name; the chosen one is ringed in its colour. */
-export function StationTile({name, logo, colour, selected, disabled = false, label, onPress, id}: StationTileProps) {
+/** One station on the canvas's grid: the 56-px logo and the name; the chosen one is black (owner, 22 Dec: chosen
+ *  looks the same on every page; its colour stands in the logo). */
+export function StationTile({name, logo, selected, disabled = false, label, onPress, id}: StationTileProps) {
   return (
     <TapButton
       className={cx(pressable, 'flex min-w-0 flex-col items-start gap-2 rounded-pv-widget bg-pv-surface p-4',
         'text-left font-pv text-pv-ink data-[pressed]:scale-[.97] data-[pressed]:brightness-[.92]',
-        'data-[disabled]:opacity-45 transition-[box-shadow] duration-300')}
-      style={{boxShadow: selected && !disabled ? `inset 0 0 0 3px ${colour}` : 'inset 0 0 0 1px rgba(23,23,26,.06)'}}
+        'data-[disabled]:opacity-45 transition-[scale,background-color,color,filter] duration-300',
+        selected && !disabled ? 'bg-pv-ink text-pv-on-dark' : 'shadow-pv-edge')}
       aria-pressed={selected}
       aria-label={label}
       isDisabled={disabled}

@@ -79,12 +79,12 @@ export function ScreenPieces() {
         })}
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles">
           {STATIONS.map((row, index) => (
-            <StationTile key={row.id} {...row} selected={index === 4} label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={index === 4} label={row.name} onPress={noop} />
           ))}
         </div>
         <div className="grid h-[160px] w-[736px] grid-cols-5 gap-4" data-gallery="radio-tiles-off">
           {STATIONS.map(row => (
-            <StationTile key={row.id} {...row} selected={false} disabled label={row.name} onPress={noop} />
+            <StationTile key={row.id} id={row.id} name={row.name} logo={row.logo} selected={false} disabled label={row.name} onPress={noop} />
           ))}
         </div>
       </div>
