@@ -10,7 +10,7 @@
 // - A tap's item shows in the player at once with its loading mark (pending), then the speaker's own state
 //   (confirmed, the same cover); a start PodConnect refuses brings the previous state back with »Blev afvist
 //   på …« in the player and where it was tapped (failed).
-// Nothing is inert (but the stack's hidden screens and Ro waiting unseen) or modal afterwards, and no tap waits for an earlier one.
+// Nothing is inert (but the stack's hidden screens, Ro and Chad's panel waiting unseen) or modal afterwards, and no tap waits for an earlier one.
 
 async function findMusicSteps(page, {sleep, assert}) {
   const panel = page.frameLocator('iframe');
@@ -33,7 +33,8 @@ async function findMusicSteps(page, {sleep, assert}) {
   await selected('Lyt nu');
 
   const latest = find.getByRole('group', {name: 'Fortsæt', exact: true});
-  const picks = latest.getByRole('button', {name: /^(Åbn|Afspil) /});
+  // The six themselves (»Åbn Kind of Blue · Album · i går«); a cover's own play key (»Afspil Kind of Blue«) is beside.
+  const picks = latest.getByRole('button', {name: /^(Åbn|Afspil) .+ · /});
   await picks.nth(5).waitFor();
   assert.equal(await picks.count(), 6);
   assert.equal(await picks.first().getAttribute('aria-label'), 'Åbn Kind of Blue · Album · i går');
@@ -210,7 +211,7 @@ async function findMusicSteps(page, {sleep, assert}) {
   assert.equal((await calls('music_playlists')).length, 1, 'the playlists are read once');
 
   await sleep(200);
-  assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]),dialog[open]')]
+  assert.deepEqual(await frame.evaluate(() => [...document.querySelectorAll('[inert]:not([data-screen]:not([data-place=center])):not([data-rest][data-place=waiting]):not(:has(>[data-voice-panel])),dialog[open]')]
     .map(node => `${node.tagName}#${node.id}`)), [],
   'nothing inert after Find musik');
 }
