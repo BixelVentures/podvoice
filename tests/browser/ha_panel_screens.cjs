@@ -269,8 +269,9 @@ async function compare(page, actual, expected) {
     assert.deepEqual(await page.evaluate(() => window.fakeHass.calls.filter(call => call.service === 'weather_advice')
       .map(call => call.data)), [{start: true}]);
     // At the top, the hairline under the topbar is not there (owner, 30 Nov: only while content scrolls under it).
-    assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('[data-scroll-divider]')).opacity),
-      '0', 'no hairline while the screen is at its top');
+    // Hjem, scrolled, had one: it fades with the move to this screen.
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.querySelector('[data-scroll-divider]')).opacity === '0', null, {timeout: 1000});
     // Owner, 30 Nov: no hour is ever cut (»21.«): every hour the row shows lies whole inside the hero's content box.
     const hours = await frame.evaluate(() => {
       const row = document.querySelector('[data-screen=weather] [role=list]');
@@ -521,17 +522,26 @@ async function compare(page, actual, expected) {
       await page.evaluate(change, arg);
       await check();
     };
+    const moon = answers.getByRole('button', {name: /Hvor langt er der til Månen/});
     const phase = value => window.fakeHass.patch('sensor.podvoice_voice_phase', value, {rooms: {kokken: value}});
     await addon(() => {
       window.addonAnswers.followUp = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.locator('[data-answer-session="2"]').waitFor());
+    }, async () => {
+      // An answer from another conversation never opens by itself: its row says »2 svar«, and a tap opens it.
+      await answers.getByRole('button', {name: /^Vis nyeste svar/}).waitFor();
+      await moon.tap();
+      await answers.locator('[data-answer-session="2"]').waitFor();
+    });
     await shoot('svar-opfoelg');
     // A session of three visual answers (text, weather, music): three whole cards, the newest on top.
     await addon(() => {
       window.addonAnswers.session = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.locator('[data-answer-session="3"]').waitFor());
+    }, async () => {
+      await answers.getByRole('button', {name: /^Vis nyeste svar/}).tap();
+      await answers.locator('[data-answer-session="3"]').waitFor();
+    });
     await sleep(300);
     await shoot('svar-samtale');
     await addon(() => {
@@ -544,8 +554,10 @@ async function compare(page, actual, expected) {
       window.addonAnswers.pending = true;
       window.fakeHass.patch('sensor.podvoice_voice_phase', 'thinking', {rooms: {kokken: 'thinking'}});
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.getByRole('status', {name: 'Svaret bygges'}).waitFor());
+    }, () => answers.getByText('Svarer…').waitFor());
     await shoot('svar-bygger');
+    await moon.tap();
+    await answers.locator('[data-answer-session="2"]').waitFor();
     await addon(() => {
       window.addonAnswers.pending = false;
       window.addonAnswers.followUp = false;
@@ -557,12 +569,11 @@ async function compare(page, actual, expected) {
       window.fakeHass.patch('sensor.podvoice_voice_phase', 'rest', {rooms: {kokken: 'rest'}});
       window.addonAnswers.forms = true;
       window.fakeHass.pushAll('podvoice/answers_subscribe');
-    }, () => answers.getByRole('button', {name: /^El Clásico · /}).waitFor());
+    }, () => answers.getByRole('button', {name: /El Clásico/}).waitFor());
     for (const [name, title] of [['resultat', 'El Clásico'], ['billede', 'En pause ved vandet'],
       ['diagram', 'Gear ændrer'], ['trin', 'Fold et papirfly'], ['tjekliste', 'Klar til at lave et kort'],
       ['tekst', 'Skal jeg tage en jakke med']]) {
-      // The example's own row: the earlier voice session's row (»… · 3 svar · …«) can start with the same question.
-      await answers.getByRole('button', {name: new RegExp(`^${title}(?!.* svar · )`)}).tap();
+      await answers.getByRole('button', {name: new RegExp(title)}).tap();
       await answers.locator('[data-answer-card]').filter({hasText: title}).waitFor();
       await shoot(`svar-${name}`);
     }
@@ -742,9 +753,9 @@ async function compare(page, actual, expected) {
       await list.getByRole('button', {name: 'Tilføj opskrift'}).tap();
       await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
       await addShoot('opskrift-tilfoej');
-      await send('https://www.valdemarsro.dk/ikke-opskrift', 'Der blev ikke fundet en opskrift på siden.');
+      await send('https://www.valdemarsro.dk/ikke-opskrift', 'Jeg kunne ikke læse opskriften.');
       await addShoot('opskrift-fejl');
-      await send('https://www.valdemarsro.dk/afvist', 'Siden afviste at blive hentet af PodView.');
+      await send('https://www.valdemarsro.dk/afvist', 'Siden lader mig ikke hente opskriften.');
       await addShoot('opskrift-fejl-proev-igen');
       await addPage.evaluate(() => {
         window.fakeRecipes.addState.title = 'Æblekage';
@@ -806,7 +817,8 @@ async function compare(page, actual, expected) {
     const cutLines = await kitFrame.evaluate(() => [...document.querySelectorAll(
       '[data-kind=musik] [data-widget-prim], [data-kind=musik] [data-widget-ctx], ' +
       '[data-kind=tesla] [data-widget-prim], [data-kind=tesla] [data-widget-ctx]')]
-      .filter(node => node.scrollWidth > node.clientWidth + 0.5).map(node => node.textContent));
+      // The large Musik card's words are never clipped: »Find musik« may reach 1 px past its own column.
+      .filter(node => node.scrollWidth > node.clientWidth + (getComputedStyle(node).overflowX === 'visible' ? 2 : 0.5)).map(node => node.textContent));
     assert.deepEqual(cutLines, [], 'Musik and Tesla widget lines are not ellipsised');
     const teslaStates = await kitFrame.evaluate(() => [...document.querySelectorAll('[data-gallery-kind=tesla] [data-kind=tesla]')]
       .map(node => node.getAttribute('data-state')));
