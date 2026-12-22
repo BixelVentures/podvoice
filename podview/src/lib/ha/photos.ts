@@ -13,7 +13,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useRef} from 'react';
 import {z} from 'zod';
-import {haKeys, readService, useEntity} from './transport';
+import {haKeys, readService, serviceResponse, useEntity} from './transport';
 import type {HaTransport} from './transport';
 import {transport as appTransport} from './transport';
 
@@ -70,7 +70,9 @@ export const ALBUM_SENSOR = 'sensor.podview_fotoalbum';
 
 async function read(service: 'photos' | 'photos_refresh', source: HaTransport,
   data: Record<string, unknown> = {}): Promise<PhotoAlbum> {
-  const result = await readService(service, data, albumSchema, source);
+  // »Hent nu« waits for iCloud: the integration answers within its own 90 s (photos.py REFRESH_WAIT_S).
+  const result = service === 'photos' ? await readService(service, data, albumSchema, source)
+    : await serviceResponse({domain: 'podvoice', service, data, returnResponse: true}, albumSchema, source);
   if (!result.ok) throw queryFailure(result);
   return result.value;
 }

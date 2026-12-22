@@ -287,6 +287,26 @@ describe('Musik on the HA panel', () => {
     await waitFor(() => { expect(roomKey(/^Højttaler: Stue/)).toBeTruthy(); }, {timeout: AFSPIL_DONE_MS + 1500});
   });
 
+  it.each(['old', 'new'])('the song ends while the music moves: the player still follows it (%s room first)', async order => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('accepted');
+    act(() => {
+      const quiet = () => { fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined}); };
+      if (order === 'old') quiet();
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+      if (order === 'new') quiet();
+    });
+    await new Promise(resolve => setTimeout(resolve, 16_000));
+    const row = speakers.queryByRole('button', {name: /^Stue/})?.textContent ?? '';
+    expect({shown: useSpeakers.getState().nextDestination, told: /ikke bekræftet/.test(row)})
+      .toEqual({shown: 'media_player.stue', told: false});
+  }, 30_000);
+
   it('a move that is not confirmed is told on the speaker that was tapped, until the next tap; the player stays',
     async () => {
       const user = userEvent.setup();

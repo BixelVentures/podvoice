@@ -306,7 +306,7 @@ export function TimerAlarm() {
   const resting = useRest(state => state.active);
   const silentAt = (item: Timer) => doneAt(item, now) + BELL_MAX_MS;
   const open = finished.filter(item => !dismissed.has(item.id));
-  const timer = open.find(item => !resting || now < silentAt(item)) ?? null;
+  const timer = open.find(item => now < silentAt(item)) ?? (resting ? null : open[0]) ?? null;
   const ringing = !!timer && now < silentAt(timer);
   useRefreshAt(ringing ? silentAt(timer) : null);
   useEffect(() => {
