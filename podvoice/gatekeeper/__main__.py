@@ -945,6 +945,7 @@ async def run(cfg: Config) -> None:
         # present) unless the owner explicitly re-opened LAN access in Settings.
         locked=bool(cfg.supervisor_token) and not cfg.panel_lan_open,
     )
+    history_tidy = asyncio.create_task(_tidy_history(history), name="history-tidy")
     lag_monitor = LoopLagMonitor()
     lag_monitor.start()
     runner = await start_web(app)
@@ -985,7 +986,7 @@ async def run(cfg: Config) -> None:
     finally:
         await lag_monitor.aclose()
         _LOG.info("PodVoice shutting down — restoring music")
-        for task in (probe, prewarm, probe_task, phase_refresh):
+        for task in (probe, prewarm, probe_task, phase_refresh, history_tidy):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -997,10 +998,19 @@ async def run(cfg: Config) -> None:
         await audio_trace.wait_pending(timeout_s=3.0)
         await audio_trace.shutdown(timeout_s=1.0)
         await runner.cleanup()
+        await usage.aclose()
         if attention is not None:
             await attention.aclose()
         if ha_client is not None:
             await ha_client.aclose()
+
+
+async def _tidy_history(history: History) -> None:
+    """Keep the saved conversations within their cap, between talks and off the event loop."""
+    while True:
+        await asyncio.sleep(60)
+        if history.tidy_due():
+            await asyncio.to_thread(history.tidy)
 
 
 def main() -> None:

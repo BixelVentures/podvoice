@@ -19,7 +19,8 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 
 _LOG = logging.getLogger("podvoice.history")
 
@@ -27,6 +28,7 @@ HISTORY_PATH = pathlib.Path("/data/history.jsonl")
 MAX_TURNS = 4000  # rolling cap on complete turns or explicit Live segments
 GAP_S = 300.0  # a > 5 min idle gap (or a room change) starts a new conversation
 _TRIM_EVERY = 250  # only rewrite the file to enforce the cap every N appends
+_TRIM_QUIET_S = 60.0  # ... and only once nobody has said anything for a while
 
 TALK_ROOM = "talk"  # pseudo-room id for the Talk console
 MAX_VISUAL_BYTES = 4 * 1024 * 1024
@@ -93,9 +95,11 @@ class History:
         self._max = max_turns
         self._gap = gap_s
         self._since_trim = 0
+        self._last_append = 0.0
         self._segments = TranscriptSegments()
         self._io_lock = threading.RLock()
         self._append_lock = threading.Lock()
+        self._worker_lock = threading.Lock()
         self._card_appends: list[dict] | None = None
         self.clear_revision = 0
         self._room_cleared: dict[str, int] = {}
@@ -358,36 +362,58 @@ class History:
 
     def persist_cards(self, revision: int, removals: list, saves: list) -> bool:
         """Worker only. A transcript fragment must never wait for the card file's fsync."""
-        # Card jobs run one at a time. Announce the handoff *before* taking the file
-        # lock, so a concurrent writer cannot race from checking the queue into fsync.
-        with self._append_lock:
-            self._card_appends = []
-        with self._io_lock:
-            try:
-                for room, binding in removals:
-                    if not self.remove_visual_snapshots(room, **binding):
-                        return False
-                for room, session, epoch, display, turn, thread in saves:
-                    if self.cleared_since(room, revision):
-                        continue  # This room was cleared after the save was offered.
-                    if not self.save_visual_snapshot(
-                        room, session, epoch, display, turn=turn, thread=thread
-                    ):
-                        return False
-                return True
-            finally:
-                # The short lock guards only the handoff, never file I/O. Preserve fragment order.
-                while True:
-                    with self._append_lock:
-                        batch = self._card_appends
-                        if not batch:
-                            self._card_appends = None
-                            break
-                        self._card_appends = []
-                    for rec in batch:
-                        self._write_unlocked(rec)
+        with self._rewriting():
+            for room, binding in removals:
+                if not self.remove_visual_snapshots(room, **binding):
+                    return False
+            for room, session, epoch, display, turn, thread in saves:
+                if self.cleared_since(room, revision):
+                    continue  # This room was cleared after the save was offered.
+                if not self.save_visual_snapshot(
+                    room, session, epoch, display, turn=turn, thread=thread
+                ):
+                    return False
+            return True
+
+    def tidy(self) -> None:
+        """Worker only. Enforce the cap, never in the middle of a talk."""
+        with self._rewriting():
+            self._since_trim = 0
+            self._trim()
+
+    def tidy_due(self) -> bool:
+        return (
+            self._since_trim >= _TRIM_EVERY and time.monotonic() - self._last_append > _TRIM_QUIET_S
+        )
+
+    @contextmanager
+    def _rewriting(self) -> Iterator[None]:
+        """Own the file in a worker, while new lines wait in memory and never for the disk."""
+        with self._worker_lock:
+            # Announce the handoff *before* taking the file lock, so a concurrent writer
+            # cannot race from checking the queue into fsync.
+            with self._append_lock:
+                self._card_appends = []
+            with self._io_lock:
+                try:
+                    yield
+                finally:
+                    self._write_waiting()
+
+    def _write_waiting(self) -> None:
+        # The short lock guards only the handoff, never file I/O. Preserve fragment order.
+        while True:
+            with self._append_lock:
+                batch = self._card_appends
+                if not batch:
+                    self._card_appends = None
+                    break
+                self._card_appends = []
+            for rec in batch:
+                self._write_unlocked(rec)
 
     def _write(self, rec: dict) -> None:
+        self._last_append = time.monotonic()
         with self._append_lock:
             if self._card_appends is not None:
                 self._card_appends.append(rec)
@@ -405,14 +431,13 @@ class History:
             return
         self.revision += 1
         self._since_trim += 1
-        if self._since_trim >= _TRIM_EVERY:
-            self._trim()
-            self._since_trim = 0
 
     def _trim(self) -> None:
         # Compact adjacent fragments before retention: a token is not a turn.
-        if self._storage_lines() is None:
+        lines = self._storage_lines()
+        if lines is None:
             return
+        self._read_cache = (self.revision, lines)
         records = self._records(sort=False)
         self._rewrite(
             [json.dumps(row, ensure_ascii=False) for row in self._visual_records()]
@@ -439,9 +464,11 @@ class History:
             self.visual_saved = False
             return None
 
-    def _records(self, *, sort: bool = True) -> list[dict]:
+    def _records(self, *, sort: bool = True, mentioning: str = "") -> list[dict]:
         out: list[dict] = []
         for ln in self._lines():
+            if mentioning not in ln:
+                continue  # Another conversation: not worth reading in the middle of a talk.
             ln = ln.strip()
             if not ln:
                 continue
@@ -534,7 +561,7 @@ class History:
         roles = {"in": "user", "out": "assistant"}
         return tuple(
             (roles[rec["dir"]], fragment)
-            for rec in self._records()
+            for rec in self._records(mentioning=json.dumps(session, ensure_ascii=False))
             if rec.get("room") == room
             and rec.get("session") == session
             and rec.get("dir") in roles

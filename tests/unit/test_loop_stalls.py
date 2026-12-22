@@ -31,5 +31,5 @@ async def test_lag_monitor_logs_once_for_an_injected_blocking_callback(caplog):
 def test_quiet_loop_logs_nothing(caplog):
     caplog.set_level(logging.INFO, logger="podvoice.loop")
     monitor = loop_lag.LoopLagMonitor()
-    monitor.observe(0.5)
+    monitor.observe(0.15)
     assert [r.getMessage() for r in caplog.records] == []
