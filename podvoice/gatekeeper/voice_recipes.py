@@ -18,9 +18,15 @@ from .voice_rooms import _variants
 NAME = "podview_recipes"
 STEP_CHARS = 700
 _FILLERS = frozenset({"opskrift", "opskriften", "opskrifter", "med", "og", "på", "til", "for"})
-# The first duration a step names, as the wall's own step timer reads it (screens/recipe/model.ts).
+# The first duration a step names, read exactly as the wall's step timer reads it
+# (screens/recipe/model.ts); tests/fixtures/recipe_step_minutes.json holds for both.
+_FRACTIONS = {"¼": 0.25, "½": 0.5, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
+_AMOUNT = r"(?:\d+(?:[.,]\d+)?(?: ?[¼½¾⅓⅔]| \d/\d)?|[¼½¾⅓⅔]|\d/\d)"
+_WORDS = {"halvanden": 1.5, "halv": 0.5, "en halv": 0.5}
+_MINUTES = r"min\b|minut(?:ter)?\b"
 _DURATION = re.compile(
-    r"(\d{1,3}(?:[.,]\d)?)(?:\s?[\u2013-]\s?\d{1,3}(?:[.,]\d)?)?\s?(min\b|minutter|timer|time\b|t\b)",
+    rf"(?:({_AMOUNT})(?:\s?[\u2013-]\s?{_AMOUNT})?|(?:^|[^\wæøåé])(halvanden|(?:en )?halv|en|én))\s?"
+    rf"({_MINUTES}|timer?\b|t\b\.?)(?:\s*(?:og\s+|,\s*)?(\d{{1,2}})\s?(?:{_MINUTES}))?",
     re.IGNORECASE,
 )
 
@@ -98,13 +104,23 @@ def one(recipes: list[dict], hint: str) -> dict | None:
     return found[0] if len(found) == 1 else None
 
 
+def _amount(text: str) -> float:
+    """»1½«, »1 1/2«, »½«, »1/2« and »0,5« as a number."""
+    total = 0.0
+    for part in re.findall(r"\d+/\d+|[¼½¾⅓⅔]|\d+(?:[.,]\d+)?", text):
+        above, _, below = part.partition("/")
+        total += _FRACTIONS.get(part) or float(above.replace(",", ".")) / int(below or 1)
+    return total
+
+
 def timer(recipe: dict, index: int) -> dict | None:
     """The step's timer, named as the wall names it, so the wall's step shows it running."""
     match = _DURATION.search(recipe["steps"][index])
     if match is None:
         return None
-    value = float(match[1].replace(",", "."))
-    minutes = value if match[2].lower().startswith("min") else value * 60
+    number, word, unit, more = match.groups()
+    value = _amount(number) if number else _WORDS.get(word.lower(), 1.0)
+    minutes = value if unit.lower().startswith("min") else value * 60 + int(more or 0)
     if not 1 <= minutes <= 24 * 60:
         return None
     name = _phase(recipe, index) or f"{recipe['title']}, trin {index + 1}"
