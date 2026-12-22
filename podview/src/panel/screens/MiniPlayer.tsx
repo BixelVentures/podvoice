@@ -7,7 +7,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import {commands} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying, isMuted, media, playKey, wishedPlay} from '../../lib/ha/media';
-import {accountOf, hasTrack, isActive, MOVE_KEY, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
+import {accountOf, hasTrack, isActive, MOVE_KEY, movingTo, ownMusic, sourceOf, useSpeakers} from '../../lib/ha/podconnect';
 import {radio, RADIO_KEY} from '../../lib/ha/radio';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {Button, cx, GlideGroup, GlideText, Glyph, pressable, TapButton} from '../../ui';
@@ -38,7 +38,8 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const play = useStore(commands.store, state => target ? state.wishes[playKey(target)] : undefined);
   const move = useStore(commands.store, state => state.wishes[MOVE_KEY]);
   const radioWish = useStore(commands.store, state => state.wishes[RADIO_KEY]);
-  const moving = move?.entityId === target && waiting(move);
+  const moving = movingTo(move);
+  const movingRoom = useRoomName(moving);
   const playing = enginePlaying(wishedPlay(play) ?? model?.state);
   const other = accountOf(entity) === 'other' && isActive(entity);
   const offline = !speaker || !connected || lastKnown || !model?.available || model.state === 'unavailable';
@@ -63,7 +64,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const title = track || (activeOnly ? 'Musik' : '');
   const picture = pending ? pending.artwork : radioHere ? station?.logo : model?.artwork;
 
-  const error = failed?.to === target ? failed.outcome : move?.entityId === target ? move.phase
+  const error = failed?.to === target ? failed.outcome : move ? move.phase
     : radioHere && radioWish?.entityId === target ? radioWish.phase : play?.phase;
   const notice = error === 'unknown' ? 'Ikke bekræftet' : error === 'not_sent' ? 'Ikke sendt'
     : error === 'rejected' ? 'Afvist' : '';
@@ -76,7 +77,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   else if (offline) status = 'Offline';
   else if (other) status = 'Anden konto';
   else if (pending) status = 'Starter…';
-  else if (moving) status = 'Flytter…';
+  else if (moving) status = `Flytter til ${movingRoom} …`;
   else if (queued) status = 'Skifter rum…';
   else if (starting) status = 'Starter radio…';
   else if (radioBusy) status = live.stopping ? 'Stopper…' : 'Skifter…';
@@ -87,9 +88,9 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   else if (isActive(entity)) status = sound;
   else if (model.state === 'off') status = 'Slukket';
 
-  const line = [status, room].filter(Boolean).join(' · ');
+  const line = [status, moving ? '' : room].filter(Boolean).join(' · ');
   const subtitle = !inPanel || status || radioHere ? line : title ? model?.artist || room : '';
-  const allowed = target && target === speaker && !offline && !other && !pending && !moving && !queued &&
+  const allowed = target && target === speaker && !offline && !other && !pending && !queued &&
     !radioBusy && (!notice || playing) &&
     (radioHere ? canStop : ownMusic(entity) && (playing ? model.can.pause : model.can.play));
   const showPlayer = !title && inPanel ? openPlayer : undefined;

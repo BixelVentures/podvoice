@@ -12,8 +12,8 @@ import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
-import type {CommandStore} from './commands';
-import {commands as appCommands} from './commands';
+import type {CommandStore, Wish} from './commands';
+import {commands as appCommands, inFlight} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
@@ -203,6 +203,9 @@ export const START_WAIT_MS = 30_000;
 const isNotice = (phase: string): phase is FailedOutcome =>
   phase === 'rejected' || phase === 'unknown' || phase === 'not_sent';
 const watched = new WeakSet<CommandStore>();
+const movesWatched = new WeakSet<CommandStore>();
+// The speaker a move takes the music to, which the player follows once it plays there (watchMoves).
+let following: string | null = null;
 
 // A playlist's start is seen when the speaker plays another track than before, or a track that began after the tap
 // (the old page's rule: its position is within the time since the tap, plus 2 s).
@@ -256,7 +259,9 @@ function queueChange(before: HassEntityState | null, uri: string) {
 
 export function musicCommands(store: CommandStore = appCommands) {
   watchStarts(store);
+  watchMoves(store);
   return {
+    source: store.source,
     // Play one queue row: the room's queue jumps to that occurrence (music_queue_play: prepare + commit, never a new
     // start with the queue's songs). The speaker playing that track confirms it, within a start's wait.
     playQueueItem(entityId: string, item: QueueItem): number {
@@ -274,6 +279,7 @@ export function musicCommands(store: CommandStore = appCommands) {
     // Move the music from one room to another; the destination playing it confirms it.
     move(from: string, to: string) {
       const before = contentOf(store.source.read(from));
+      following = to;
       store.send({
         key: MOVE_KEY,
         entityId: to,
@@ -400,6 +406,7 @@ export const useSpeakers = create<Speakers>(() => ({following: null, nextDestina
 // playing, paused or stopped). Once nothing has played on it for SELECTED_IDLE_MS the player goes back to the
 // wall's own room (RoomPlayer's reset), so a pause in a child's room never lingers on the wall for long.
 export function chooseDestination(to: string | null) {
+  following = null;
   useSpeakers.setState({nextDestination: to, following: null});
   saveDestination(to);
 }
@@ -437,6 +444,22 @@ export function watchSpeakerSelection(to: string, state: string, confirmed: () =
   }, Math.max(0, SELECTED_IDLE_MS - elapsed));
   return () => { clearTimeout(timer); };
 }
+
+// The player follows a move once the music plays on the new speaker (owner's rule H1: the song and the room stay
+// while the move is on its way; a move that fails leaves everything as it was). Any newer choice ends the following.
+function watchMoves(store: CommandStore) {
+  if (movesWatched.has(store)) return;
+  movesWatched.add(store);
+  store.store.subscribe((state, before) => {
+    const moved = state.outcomes[MOVE_KEY];
+    if (moved === before.outcomes[MOVE_KEY] || moved?.as !== 'confirmed' || moved.value !== following) return;
+    chooseDestination(following);
+  });
+}
+
+// The speaker a move is taking the music to, while it is on its way.
+export const movingTo = (wish: Wish | undefined): string | null =>
+  inFlight(wish) ? wish.value as string : null;
 
 // A start was sent: the chosen speaker stays the player's (kept for the existing callers; nothing to spend).
 export function consumeDestination() {
@@ -499,6 +522,10 @@ function watchStarts(store: CommandStore) {
 // One tap on an item: the start is sent and the player shows the item at once (last tap wins).
 export function startMusic(to: string | null, item: StartItem, source: string, commands = music) {
   if (!to) return;
+  // The same song again while it starts, or while it plays, is a double tap: it never starts from the beginning.
+  const {pending} = useSpeakers.getState();
+  if (pending ? pending.key === START_KEY && pending.to === to && pending.uri === item.uri
+    : item.kind === 'music' && playsNow(commands.source.read(to), item.uri)) return;
   const seq = commands.start(to, item.uri, item.kind, item.resumeId);
   if (seq === null) return;
   useSpeakers.setState(current => ({
@@ -560,8 +587,6 @@ export function speakerPicker(store: CommandStore = appCommands, commands = musi
       return 'here' as const;
     }
     if (context.from && context.from !== to && ownMusic(context.entity)) {
-      // The music moves, and the player follows it to the speaker it moves to.
-      chooseDestination(to);
       commands.move(context.from, to);
       return 'move' as const;
     }
