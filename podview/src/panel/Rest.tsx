@@ -1,8 +1,9 @@
 // Ro (Foto-Ro, the design canvas's A-FotoRo, FotoRo-Aktiv and Foto-Nat) on the panel: after three minutes without a
 // touch, key or scroll the panel rests in Ro: the photo carousel (the shared iCloud album) with the 168-px clock and
 // the date over it, the weather at the top right, »Tryk for at åbne«, and the glass cards: what is
-// going on at the left, at most three, one card each (Activities: the timers, the robot at work, paused or busy at its
-// base, the car charging; the arrow opens its page) and the music always on the right
+// going on at the left, at most three, one card each (useActivities: the timers, the robot at work, paused or busy at
+// its base, the car charging; the arrow opens its page) and the music always on the right. A timer under an hour is
+// the kitchen clock (ui/KitchenTimer.tsx: read from the stove), and the other cards stand beside it, over the music
 // (rest-music.tsx: a pause/play or stop key for music and radio only).
 // Tap the photo to open Hjem. A sideways swipe pages the photos. An upward swipe still lifts Ro with the finger
 // and scales Hjem in under it. Ro waits while the timer alarm is up, while a text field has focus or while the
@@ -41,13 +42,17 @@ import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
 import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
-import {timerPresentation} from '../screens/timer/presentation';
+import type {Timer} from '../screens/timer/model';
+import {clockTime, timerName, timerPresentation} from '../screens/timer/presentation';
+import {timerLeft, timerProgress} from '../screens/timer/timer-model';
 import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers, useTimerWidget} from './screens/Timers';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
+import {useLinkState} from './link';
 import {RestOffline} from './rest-offline';
 import {TapButton} from '../ui';
+import {KitchenTimer} from '../ui/KitchenTimer';
 
 export const IDLE_MS = 180_000;
 // On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
@@ -199,6 +204,8 @@ interface RestState {
   awake: boolean;
   leave: RestLeave;
   arrival: RestArrival;
+  /** The alarm of a finished timer is on the wall while its bell may ring (TimerAlarm.tsx): the wall does not rest. */
+  ringing: boolean;
   /** Counts what the wall did by itself that is as good as a touch (a voice answer shown, Svar going back): the
    *  wait for Ro starts again from each. */
   stirred: number;
@@ -230,6 +237,7 @@ export const useRest = create<RestState>(set => ({
   awake: false,
   leave: {by: 'fade'},
   arrival: {by: 'nav'},
+  ringing: false,
   stirred: 0,
   enter: () => {
     const ticket = ++opens;
@@ -268,7 +276,8 @@ export const useRest = create<RestState>(set => ({
   },
   wake: (leave = {by: 'fade'}) => {
     opens += 1;
-    set({active: false, awake: false, leave});
+    // `awake` stands until Ro opens again: what is on the wall fades out as it is, never by way of the night screen.
+    set({active: false, leave});
   },
   stir: () => {
     set(state => ({stirred: state.stirred + 1}));
@@ -372,36 +381,46 @@ export const ACTIVITY_CAP = 3;
 const DOCK_WORK: ReadonlySet<string> = new Set(['Vasker moppe', 'På vej til moppevask', 'Tømmer støvbeholder',
   'Tørrer moppe']);
 const ROBOT_BUSY: ReadonlySet<string> = new Set(['rengoer', 'tilbasen', 'pause', 'fejl']);
-const clockOf = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
-function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
-  const timer = useTimerWidget();
+// The timer the kitchen follows from the stove. Without the link the countdown is only the last known, and says so.
+function KitchenClock({timer, live, onOpen}: {timer: Timer; live: boolean; onOpen: () => void}) {
+  const done = timer.status === 'done';
+  const time = done ? null : timerLeft(timer.remaining);
+  const until = timer.status === 'running' && timer.deadline ? `Færdig kl. ${clockTime(timer.deadline)}` : 'På pause';
+  const line = done ? 'Tiden er gået' : live ? until : `Ikke opdateret · ${until}`;
+  const share = timerProgress(timer);
+  return (
+    <KitchenTimer data-rest-activity="timer" name={timerName(timer)} time={time} line={line} stale={!live}
+      share={done ? 1 : share === null ? null : share / 100} onOpen={onOpen}
+      label={['Åbn Timer', timerName(timer), time, line].filter(Boolean).join(' · ')} />
+  );
+}
+
+/** What Ro shows is going on: `clock`, a timer under an hour as the kitchen clock (or null), and the glass cards. */
+function useActivities(onOpen: (screen: ScreenId) => void): {clock: ReactElement | null; cards: ReactElement[]} {
   const {timers} = useBridgeTimers();
+  const {state: link} = useLinkState();
   const robot = useRobotWidget();
   const car = useVehicleWidget();
   const cards: ReactElement[] = [];
-  if (timer.state === 'koerer' || timer.state === 'pause' || timer.state === 'faerdig') {
+  let clock: ReactElement | null = null;
+  // The timers in order: an alarm first, then the one ending first; at most two.
+  const first = timerPresentation(timers).current;
+  const next = first ? timerPresentation(timers.filter(item => item.id !== first.id)).current : null;
+  const openTimer = () => { onOpen('timers'); };
+  if (first && first.remaining < 3600) clock = <KitchenClock timer={first} live={link === 'live'} onOpen={openTimer} />;
+  for (const timer of [first, next]) {
+    if (!timer || (clock && timer === first)) continue;
+    const done = timer.status === 'done';
+    const prim = done ? 'Tiden er gået' : timerLeft(timer.remaining);
+    const id = timer === first ? 'timer' : 'timer-2';
     cards.push(
-      <GlassCard key="timer" data-rest-activity="timer"
-        chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}}
+      <GlassCard key={id} data-rest-activity={id}
+        chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}} prim={prim}
         // Done, the primary line already says »Tiden er gået« (Timer-faerdig): the context is only the timer's name.
-        prim={timer.prim} ctx={timer.state === 'faerdig' ? timer.name ?? 'Timer'
-          : `${timer.name ?? 'Timer'} · ${timer.state === 'pause' ? 'på pause' : 'tæller ned'}`}
-        label={`Åbn Timer · ${timer.prim}`} opens="timers" onOpen={() => { onOpen('timers'); }} />,
+        ctx={done ? timerName(timer) : `${timerName(timer)} · ${timer.status === 'paused' ? 'på pause' : 'tæller ned'}`}
+        label={`Åbn Timer · ${prim}`} opens="timers" onOpen={openTimer} />,
     );
-    // A second timer: the next one in the same order (an alarm first, then the one ending first).
-    const first = timerPresentation(timers).current;
-    const next = timerPresentation(timers.filter(item => item.id !== first?.id)).current;
-    if (next && (next.status === 'running' || next.status === 'paused' || next.status === 'done')) {
-      const prim = next.status === 'done' ? 'Tiden er gået' : clockOf(next.remaining);
-      cards.push(
-        <GlassCard key="timer-2" data-rest-activity="timer-2"
-          chip={{glyph: 'timer', surface: 'bg-pv-ink', ink: 'text-pv-timer-accent'}} prim={prim}
-          ctx={next.status === 'done' ? next.name ?? 'Timer'
-            : `${next.name ?? 'Timer'} · ${next.status === 'paused' ? 'på pause' : 'tæller ned'}`}
-          label={`Åbn Timer · ${prim}`} opens="timers" onOpen={() => { onOpen('timers'); }} />,
-      );
-    }
   }
   // Offline the robot's look is »ukendt«: its last activity is not a fact about now.
   if (robot && (ROBOT_BUSY.has(robot.state) || (robot.state !== 'ukendt' && DOCK_WORK.has(robot.prim)))) {
@@ -418,7 +437,7 @@ function Activities({onOpen}: {onOpen: (screen: ScreenId) => void}) {
         opens="vehicle" onOpen={() => { onOpen('vehicle'); }} />,
     );
   }
-  return <>{cards.slice(0, ACTIVITY_CAP)}</>;
+  return {clock, cards: cards.slice(0, ACTIVITY_CAP - (clock ? 1 : 0))};
 }
 
 // Hjem under Ro (iOS's lock screen → home): it scales in from .96 as Ro is lifted away.
@@ -446,6 +465,7 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
   const {time, date} = restClock(now);
   const {model} = useHaWeather();
   const {ripples, pressed} = useRipples();
+  const {clock, cards} = useActivities(onOpen);
   // One drift step per minute.
   const [x, y] = DRIFT[Math.floor(now.getTime() / 60_000) % DRIFT.length] ?? [0, 0];
   const current = model.current;
@@ -467,15 +487,15 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
           <RestWeather temperature={degrees(current.temperature)} condition={current.condition} />
         </span>
       ) : null}
-      <RestHint />
-      <div className="absolute bottom-10 left-10 flex flex-col gap-3">
-        <Activities onOpen={onOpen} />
-      </div>
-      <div className="absolute right-10 bottom-10">
+      {/* The kitchen clock takes the cards' place; they stand beside it, over the music, and the two lines above it. */}
+      <RestHint raised={!!clock} />
+      <div className="absolute bottom-10 left-10 flex flex-col gap-3">{clock ?? cards}</div>
+      <div className="absolute right-10 bottom-10 flex flex-col gap-3">
+        {clock ? cards : null}
         {/* In the dark hours nothing moves by itself. */}
         <Shown value={!dimPhoto}><RestMusic /></Shown>
       </div>
-      <RestOffline />
+      <RestOffline raised={!!clock} />
       <Ripples ripples={ripples} />
     </div>
   );
@@ -837,8 +857,7 @@ export function Rest({background}: Background) {
   const active = useRest(state => state.active);
   const wake = useRest(state => state.wake);
   const cooking = useNav(state => currentScreen(state) === 'recipe');
-  const {timers} = useBridgeTimers();
-  const ringing = timers.some(timer => timer.status === 'done');
+  const ringing = useRest(state => state.ringing);
   useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   return (

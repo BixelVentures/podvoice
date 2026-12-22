@@ -202,14 +202,16 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     expect((calls('robot_start')[0]?.data.settings as Record<string, string>).suction).toBe('turbo');
   });
 
-  it('Seneste hændelser lists the starts; Vælg igen and Start repeat the latest recipe as it was', async () => {
+  it('Seneste ture has one line per trip; Vælg igen and Start repeat the latest recipe as it was', async () => {
     const user = userEvent.setup();
     mount();
     await rooms();
-    const events = within(view()).getByRole('region', {name: 'Seneste hændelser'});
-    expect(within(events).getByText('Stueplan · Køkkenalrum, Stue · 2 gange')).toBeTruthy();
-    expect(within(events).getByText('Robotten bekræftede start')).toBeTruthy();
-    expect(within(events).getByText('Senest afsluttet')).toBeTruthy();
+    const events = within(view()).getByRole('region', {name: 'Seneste ture'});
+    // The panel's start, and the robot's own trip that finished later: only that one says its area and its time.
+    expect(within(events).getByText('Køkkenalrum og Stue')).toBeTruthy();
+    expect(within(events).getByText(/^I (dag|går) \d\d\.\d\d · 2 gange$/)).toBeTruthy();
+    expect(within(events).getAllByText(/m²/)).toHaveLength(1);
+    expect(events.querySelectorAll('[data-event-row]')).toHaveLength(2);
     await user.click(within(events).getByRole('button', {name: 'Vælg igen'}));
     await user.click(within(view()).getByRole('button', {name: 'Start · 2 rum'}));
     expect(calls('robot_start')).toHaveLength(1);
@@ -225,23 +227,24 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
     mount(hass => {
       hass.patch('select.qrevo_selected_map', '1. sal');
     });
-    const journal = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
-    expect(within(journal).getByText('Stueplan · Valgte rum er ikke oplyst · 2 gange')).toBeTruthy();
+    const journal = await within(view()).findByRole('region', {name: 'Seneste ture'});
+    expect(within(journal).getByText('Rummene er ikke oplyst')).toBeTruthy();
+    expect(within(journal).getByText(/ · Stueplan · 2 gange$/)).toBeTruthy();
     expect(within(view()).queryByRole('button', {name: 'Vælg igen'})).toBeNull();
     expect(within(await rooms()).getAllByRole('button').map(button => button.textContent)).toEqual(['Kontor']);
   });
 
-  it('Seneste hændelser shows 5 at first; »Vis flere« adds 5 and hides when there is no more', async () => {
+  it('Seneste ture shows 5 at first; »Vis flere« adds 5 and hides when there is no more', async () => {
     const user = userEvent.setup();
     mount(hass => {
       const fake = robotVehicleFake(hass);
-      for (let index = 2; index <= 6; index++) {
-        fake.journal.push({id: String(index).repeat(32), source: 'panel',
+      for (let index = 2; index <= 11; index++) {
+        fake.journal.push({id: index.toString(16).repeat(32), source: 'panel',
           recordedAt: Date.now() / 1000 - 3600 * index, outcome: 'accepted', mapName: 'Stueplan',
           areaIds: ['stue'], repeat: 1, settings: {}});
       }
     });
-    const journal = await within(view()).findByRole('region', {name: 'Seneste hændelser'});
+    const journal = await within(view()).findByRole('region', {name: 'Seneste ture'});
     const rows = () => journal.querySelectorAll('[data-event-list] > div').length;
     await waitFor(() => {
       expect(rows()).toBe(5);
@@ -287,7 +290,9 @@ describe('Robot on HA: rooms, settings, recipes and the journal', () => {
       });
     });
     await rooms();
-    expect(within(view()).getAllByText('Tidligere start er uvis; kontrollér robotten, gentag ikke').length).toBe(2);
+    // The hero says why, and the trip itself says that its outcome is unknown.
+    expect(within(view()).getByText('Tidligere start er uvis; kontrollér robotten, gentag ikke')).toBeTruthy();
+    expect(within(view()).getByText(/ · Udfald ukendt$/)).toBeTruthy();
     expect(within(view()).getByRole('button', {name: 'Start · alle rum'}).hasAttribute('disabled')).toBe(true);
   });
 

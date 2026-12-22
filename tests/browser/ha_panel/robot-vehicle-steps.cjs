@@ -3,7 +3,7 @@
 // open). Drives every new interaction against the fake hass (podview/src/lib/ha/fixtures/robot-vehicle.ts):
 // - Robot, while it cleans: a setting rail is one podvoice.robot_setting, shown at once, confirmed by HA.
 // - Robot, at rest: rooms, Antal gange and the hero's Start are one podvoice.robot_start from the offer the user
-//   saw; »Vælg igen« in »Seneste hændelser« fills the draft from the journal and the next start names that recipe.
+//   saw; »Vælg igen« in »Seneste ture« fills the draft from the journal and the next start names that recipe.
 // - Tesla: the hero's dot car filled to the battery (its tone), the hero's lock key sent at once, Klima »Til«
 //   through the dialog, then −/+ without one (a quick run of taps is one temperature command).
 // Nothing is inert (but the stack's hidden screens and Ro waiting unseen) or modal afterwards, and no tap waits for an earlier one.
@@ -60,7 +60,7 @@ async function robotSteps(page, {sleep, assert}) {
   await page.evaluate(() => {
     window.fakeHass.patch('vacuum.qrevo', 'docked');
   });
-  await robot.getByRole('region', {name: 'Seneste hændelser'}).getByRole('button', {name: 'Vælg igen'}).first().tap();
+  await robot.getByRole('region', {name: 'Seneste ture'}).getByRole('button', {name: 'Vælg igen'}).first().tap();
   await robot.getByRole('button', {name: 'Valgt'}).waitFor();
   await robot.getByRole('button', {name: 'Start i Køkkenalrum'}).tap();
   await page.waitForFunction(() => window.fakeHass.calls.filter(c => c.service === 'robot_start').length === 2);
@@ -69,7 +69,7 @@ async function robotSteps(page, {sleep, assert}) {
   const second = (await calls(page, 'robot_start'))[1];
   assert.match(second.recipe_id, /^[0-9a-f]{32}$/);
   assert.deepEqual([second.area_ids, second.repeat], [['kokken'], 2]);
-  await robot.getByRole('region', {name: 'Seneste hændelser'}).waitFor();
+  await robot.getByRole('region', {name: 'Seneste ture'}).waitFor();
 
   // Basen (in Mere, docked): one tap is one robot_dock; HA's dock switch turning on is its proof, then only the stop.
   await page.evaluate(() => {

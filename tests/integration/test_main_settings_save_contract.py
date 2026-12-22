@@ -215,6 +215,7 @@ async def _actual_main_app(monkeypatch, folder, options, *, supervisor_token="in
         stop_callbacks={},
         configure_calls=[],
         requests=[],
+        attention_levels=[],
         forbidden=[],
         restart_status=204,
         restart_calls=[],
@@ -341,6 +342,7 @@ async def _actual_main_app(monkeypatch, folder, options, *, supervisor_token="in
                     return httpx.Response(
                         200, json={"contract": "native_attention_v1", "outcome": "released"}
                     )
+                state.attention_levels.append((body["room"], body.get("level")))
                 if (
                     set(body)
                     != {

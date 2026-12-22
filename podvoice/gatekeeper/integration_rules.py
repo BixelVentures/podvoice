@@ -31,6 +31,10 @@ from . import constants as C
 
 ROBOT_SERVICES = frozenset({"robot_panel_state", "robot_command"})
 VEHICLE_SERVICES = frozenset({"vehicle_panel_state", "vehicle_command"})
+# What the wall's own voice tools use (voice_queue.py, voice_devices.py).
+MUSIC_SERVICES = frozenset({"music_queue", "music_queue_add", "music_queue_play"})
+ROBOT_DOCK = "robot_dock"
+_VOICE_SERVICES = ROBOT_SERVICES | VEHICLE_SERVICES | MUSIC_SERVICES | {ROBOT_DOCK}
 # HA intents that can reach a car control entity through Assist.
 VEHICLE_INTENTS = frozenset({"HassTurnOn", "HassTurnOff", "HassClimateSetTemperature"})
 VEHICLE_DOMAINS = frozenset({"lock", "climate", "switch", "cover"})
@@ -47,6 +51,8 @@ _VEHICLE_LABELS = {
     "temperature": "Indstil temperatur",
     "defrostOn": "Tænd afrimning",
     "defrostOff": "Sluk afrimning",
+    "driverSeatHeat": "Indstil førersæde",
+    "passengerSeatHeat": "Indstil passagersæde",
 }
 _VEHICLE_REFUSALS = {
     "vehicle_unavailable": "Bilen er ikke tilgængelig i Home Assistant. Intet blev sendt.",
@@ -74,6 +80,14 @@ _VEHICLE_ERRORS = {
 _ROBOT_DONE = {
     "return": "Robotten kører hjem til docken.",
     "resume": "Robotten fortsætter rengøringen.",
+    "pause": "Robotten holder pause.",
+    "stop": "Rengøringen er afsluttet.",
+}
+_ROBOT_VERBS = {
+    "return": "køre hjem",
+    "resume": "fortsætte",
+    "pause": "holde pause",
+    "stop": "afslutte",
 }
 _ROBOT_REFUSALS = {
     "state_unavailable": "Robottens tilstand kan ikke læses i Home Assistant. Intet blev sendt.",
@@ -194,7 +208,7 @@ def vehicle_reply(intent: VehicleIntent, response: dict) -> dict:
 def robot_refusal(target: RobotTarget, action: str) -> dict:
     """The integration's offer (``actions``) does not include this action in this state."""
     where = _ROBOT_STATES.get(target.state, "er ikke klar")
-    verb = "køre hjem" if action == "return" else "fortsætte"
+    verb = _ROBOT_VERBS[action]
     return {
         "ok": False,
         "error_kind": "robot_refused",
@@ -250,9 +264,7 @@ class IntegrationRules:
             services = row.get("services") if isinstance(row, dict) else None
             names = list(services) if isinstance(services, (dict, list)) else []
             found = frozenset(
-                name
-                for name in names
-                if isinstance(name, str) and name in ROBOT_SERVICES | VEHICLE_SERVICES
+                name for name in names if isinstance(name, str) and name in _VOICE_SERVICES
             )
         self.services = found
 

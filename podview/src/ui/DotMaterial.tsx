@@ -112,24 +112,39 @@ const Squares = memo(function Squares({dots, width, height, animate}: {
   );
 });
 
-/** Vejr's cloud: 270×290 in the widget's top right, fading in from the left over 110 px. */
-export function CloudMaterial({className}: {className?: string}) {
+// A widget's dots never lie behind its words: they fade in from `clear` (where the words end, from the card's left
+// edge) or from the material's own edge, and out again above the foot's text.
+function clearMask(width: number, card: number, clear: number, foot?: readonly [number, number], ease = 110) {
+  const start = Math.round(Math.min(width - 24, Math.max(0, clear - (card - width) - 12)));
+  const across = `linear-gradient(90deg,transparent ${String(start)}px,#000 ${String(Math.min(width, start + ease))}px)`;
+  const mask = foot ? `${across},linear-gradient(180deg,#000 ${String(foot[0])}px,transparent ${String(foot[1])}px)`
+    : across;
+  return {maskImage: mask, WebkitMaskImage: mask, ...(foot
+    ? {maskComposite: 'intersect', WebkitMaskComposite: 'source-in'} : {})};
+}
+
+/** Vejr's cloud: 270×290 in the widget's top right, fading in from the left over 110 px and out above the
+ *  condition. */
+export function CloudMaterial({className, clear = 0}: {className?: string; clear?: number}) {
   return (
-    <div className={cx('pointer-events-none absolute top-0 right-0 h-[290px] w-[270px]',
-      '[mask-image:linear-gradient(90deg,transparent_0,#000_110px)]', className)} aria-hidden="true">
+    <div className={cx('pointer-events-none absolute top-0 right-0 h-[290px] w-[270px]', className)}
+      style={clearMask(270, 360, clear, [196, 246], 70)} aria-hidden="true">
       <Squares dots={CLOUD} width={270} height={290} />
     </div>
   );
 }
 
-/** Robot's and Timer's arcs: 250×221 in the top right; `broken` leaves gaps (a robot fault). */
-export function ArcsMaterial({broken = false, animate, className}: {broken?: boolean; animate?: string;
-  className?: string}) {
+/** Robot's and Timer's arcs: 250×221 in the top right; `broken` leaves gaps (a robot fault); `lifted` stands the
+ *  whole pattern above the small card's answer. */
+export function ArcsMaterial({broken = false, animate, className, lifted = false, clear = 0}: {broken?: boolean;
+  animate?: string; className?: string; lifted?: boolean; clear?: number}) {
   const shown = useShown();
   const reduced = useReducedMotion();
   return (
-    <div className={cx('pointer-events-none absolute top-0 right-0 h-[221px] w-[250px]',
-      '[mask-image:linear-gradient(90deg,transparent_0,#000_110px)]', className)} aria-hidden="true">
+    <div className={cx('pointer-events-none absolute right-0 h-[221px] w-[250px]', lifted ? '-top-[104px]' : 'top-0',
+      !lifted && !clear && '[mask-image:linear-gradient(90deg,transparent_0,#000_110px)]', className)}
+      style={lifted ? clearMask(250, 172, clear, [190, 221]) : clear ? clearMask(250, 360, clear) : undefined}
+      aria-hidden="true">
       {animate === 'animate-pv-inward' && !broken
         ? <HeroBands bands={WIDGET_BANDS} width={250} height={221} running={shown && !reduced} />
         : <Squares dots={broken ? ARCS_BROKEN : ARCS} width={250} height={221} {...(animate ? {animate} : {})} />}
@@ -137,11 +152,11 @@ export function ArcsMaterial({broken = false, animate, className}: {broken?: boo
   );
 }
 
-/** Lys's bulb: 150×110 scaled to .74 at right 12 / top 62, fading in from the top over 50 px. */
+/** Lys's bulb: 150×110 scaled to .53 at right 14 / top 60, above the answer, fading in from the top over 50 px. */
 export function BulbMaterial({className}: {className?: string}) {
   return (
-    <div className={cx('pointer-events-none absolute top-[62px] right-3 h-[110px] w-[150px] origin-top-right',
-      'scale-[.74] [mask-image:linear-gradient(180deg,transparent_0,#000_50px)]', className)} aria-hidden="true">
+    <div className={cx('pointer-events-none absolute top-[60px] right-3.5 h-[110px] w-[150px] origin-top-right',
+      'scale-[.53] [mask-image:linear-gradient(180deg,transparent_0,#000_50px)]', className)} aria-hidden="true">
       <Squares dots={BULB} width={150} height={110} />
     </div>
   );
@@ -221,7 +236,7 @@ const CAR_FILL: Record<CarTone, string> = {
 };
 
 /**
- * Tesla's dot car at left 20 / top 80 (151×52 at .88): tires in ink, the body filled to the battery level in the
+ * Tesla's dot car at right 16 / top 72 (151×52 at .7), above the answer: tires in ink, the body filled to the battery level in the
  * tone's colour over a faint empty body; charging makes the charge flow, the climate warms the cabin.
  */
 export const CarMaterial = memo(function CarMaterial({level, tone, className}: {
@@ -253,7 +268,7 @@ export const CarMaterial = memo(function CarMaterial({level, tone, className}: {
     }
   }
   return (
-    <div className={cx('pointer-events-none absolute top-20 left-5 h-[52px] w-[151px] origin-top-left scale-[.88]',
+    <div className={cx('pointer-events-none absolute top-[72px] right-4 h-[52px] w-[151px] origin-top-right scale-[.7]',
       className)} aria-hidden="true">
       <svg width={151} height={52} viewBox="0 0 151 52" className="block overflow-visible">
         {[...groups].map(([color, paths]) => <path key={color} className={color} d={paths.join('')} />)}

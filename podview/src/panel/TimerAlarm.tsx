@@ -20,12 +20,13 @@ import {FocusScope} from 'react-aria';
 import {installBellUnlock, ringBell} from '../lib/audio/bell';
 import type {Wish} from '../lib/ha/commands';
 import {claimTimerBell, useTimerCommands} from '../lib/ha/timers';
-import {useNow} from '../lib/hooks/clock';
+import {useNow, useRefreshAt} from '../lib/hooks/clock';
 import {TRANSITION} from '../lib/motion/tokens';
 import {Button, Glyph} from '../ui';
 import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName} from '../screens/timer/presentation';
 import {timerDurationLabel} from '../screens/timer/timer-model';
+import {useRest} from './Rest';
 import {doneAt, useBridgeTimers} from './screens/Timers';
 import {wishNotice} from './ui';
 
@@ -291,7 +292,17 @@ export function TimerAlarm() {
   const status = read.data?.status;
   const epoch = status?.ok ? status.epoch : null;
   const finished = timers.filter(timer => timer.status === 'done');
-  const timer = finished.find(item => !dismissed.has(item.id)) ?? null;
+  // While its bell may ring, an alarm holds the wall lit. One nobody answered gives way to Ro after that (Ro's small
+  // card says it), and is there again when someone wakes the wall.
+  const resting = useRest(state => state.active);
+  const silentAt = (item: Timer) => doneAt(item, now) + BELL_MAX_MS;
+  const open = finished.filter(item => !dismissed.has(item.id));
+  const timer = open.find(item => !resting || now < silentAt(item)) ?? null;
+  const ringing = !!timer && now < silentAt(timer);
+  useRefreshAt(ringing ? silentAt(timer) : null);
+  useEffect(() => {
+    useRest.setState({ringing});
+  }, [ringing]);
   const id = timer?.id ?? null;
   // The alarm's own timer: its wish and access (one wish per timer).
   const target = `id:${id ?? ''}`;

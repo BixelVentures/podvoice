@@ -7,7 +7,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {keep, useKept} from '../query/kept';
 import type {Catalog, Room} from './catalog';
-import {haKeys, serviceResponse, useCatalog, useLink} from './transport';
+import {haKeys, READ_TIMEOUT_MS, readService, useCatalog, useLink} from './transport';
 
 export const speakerRoomsSchema = z.looseObject({
   ok: z.boolean(),
@@ -58,28 +58,14 @@ export const speakerRoomsKey = (generation: number) => [...haKeys.read, 'speaker
 export const SPEAKER_ROOMS_RETRY_MS = 3000;
 
 const REFRESH_MS = 5 * 60_000;
-// The bridge gives PodConnect 10 s per account. A silent webview socket may never settle at all.
-const READ_TIMEOUT_MS = 15_000;
 async function readSpeakerRooms() {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const result = await Promise.race([
-      serviceResponse(
-        {domain: 'podvoice', service: 'speaker_rooms', data: {}, returnResponse: true}, speakerRoomsSchema,
-      ),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => { reject(new Error('timeout')); }, READ_TIMEOUT_MS);
-      }),
-    ]);
-    if (!result.ok) throw queryFailure(result);
-    if (!result.value.ok || result.value.errors?.length) {
-      const reason = result.value.errors?.includes('unreadable') ? 'unreadable' : 'podconnect_unavailable';
-      throw queryFailure({outcome: 'unknown', reason});
-    }
-    return result.value.speakers;
-  } finally {
-    clearTimeout(timer);
+  const result = await readService('speaker_rooms', {}, speakerRoomsSchema);
+  if (!result.ok) throw queryFailure(result);
+  if (!result.value.ok || result.value.errors?.length) {
+    const reason = result.value.errors?.includes('unreadable') ? 'unreadable' : 'podconnect_unavailable';
+    throw queryFailure({outcome: 'unknown', reason});
   }
+  return result.value.speakers;
 }
 
 const KEPT = 'speaker-rooms';

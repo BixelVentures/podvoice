@@ -54,7 +54,12 @@ interface Line {
   distance: number;
   // Scrolled out of its list.
   offscreen: boolean;
+  order: number;
 }
+
+// Lower `order` first, then as they are read.
+const later = (a: Line, b: Line) => a.order === b.order
+  ? !!(a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING) : b.order > a.order;
 
 // The turns of one group. `held`: frozen where it is (a screen moves, a finger is down). `away`: not seen; it freezes,
 // and starts over when it is back. `resting`: the glide under way finishes, and none starts.
@@ -119,15 +124,14 @@ class Turns {
   }
 
   #waiting() {
-    return [...this.#lines].filter(line => line.distance > 0 && !line.offscreen).sort((a, b) =>
-      a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    return [...this.#lines].filter(line => line.distance > 0 && !line.offscreen)
+      .sort((a, b) => later(a, b) ? -1 : 1);
   }
 
   #next = () => {
     const lines = this.#waiting();
     const last = this.#last;
-    const line = last ? lines.find(item =>
-      last.node.compareDocumentPosition(item.node) & Node.DOCUMENT_POSITION_FOLLOWING) : lines[0];
+    const line = last ? lines.find(item => later(last, item)) : lines[0];
     if (!line) {
       // The round is over (or the line it stopped at was the last one left).
       this.#last = null;
@@ -142,8 +146,7 @@ class Turns {
       line.node.style.transform = '';
       this.#moving = null;
       this.#last = line;
-      const more = this.#waiting().some(item =>
-        line.node.compareDocumentPosition(item.node) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const more = this.#waiting().some(item => later(line, item));
       if (!more) this.#last = null;
       this.#wait(more ? GLIDE.turnMs : GLIDE.restMs, this.#next);
     });
@@ -246,9 +249,11 @@ interface GlideTextProps {
   /** The line's own type, as on the plain truncated line it replaces. */
   className?: string;
   hidden?: boolean;
+  /** In a GlideGroup: a lower one takes its turn first (today's column in the week); 0 unless told. */
+  order?: number;
 }
 
-function GlideLine({turns, children: text, className, hidden}: GlideTextProps & {turns: Turns}) {
+function GlideLine({turns, children: text, className, hidden, order = 0}: GlideTextProps & {turns: Turns}) {
   const reduced = useReducedMotion() ?? false;
   const box = useRef<HTMLSpanElement>(null);
   const line = useRef<HTMLSpanElement>(null);
@@ -256,7 +261,7 @@ function GlideLine({turns, children: text, className, hidden}: GlideTextProps & 
     const frame = box.current;
     const node = line.current;
     if (!frame || !node || reduced) return;
-    const entry: Line = {node, distance: 0, offscreen: false};
+    const entry: Line = {node, distance: 0, offscreen: false, order};
     turns.add(entry);
     let seen: IntersectionObserver | null = null;
     const measure = (width: number) => {
@@ -298,7 +303,7 @@ function GlideLine({turns, children: text, className, hidden}: GlideTextProps & 
       node.style.transform = '';
       turns.remove(entry);
     };
-  }, [turns, text, reduced]);
+  }, [turns, text, reduced, order]);
   return (
     <span ref={box} hidden={hidden} className={cx('group/glide block min-w-0 truncate', GLIDING, className)}>
       <span ref={line} className="group-data-[glide]/glide:inline-block">{text}</span>

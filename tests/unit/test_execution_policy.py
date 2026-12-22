@@ -564,6 +564,94 @@ async def test_router_uses_actual_cover_and_lock_inverse_semantics() -> None:
     ]
 
 
+async def test_turning_off_a_light_never_asks_because_ha_describes_locks_too() -> None:
+    """HA's own TurnOff description names "unlock"; the resolved target decides, not the prose."""
+    mcp = _RecordingMCP()
+    client = _StatesClient(
+        [
+            _state("light.table", "Bordlampen"),
+            _state("light.ceiling", "Loftlys"),
+            _state("lock.front", "Hoveddør"),
+            _state("cover.trunk", "Bagagerum", device_class="door"),
+            _state("climate.car", "Bilens klima"),
+        ]
+    )
+    client.area_payload = ["light.table", "light.ceiling"]
+    router = _ha_router(mcp, client, "HassTurnOn", "HassTurnOff")
+    descriptions = {
+        "HassTurnOn": "Turns on/opens/presses a device or entity. For locks, this performs a "
+        "'lock' action. Use for requests like 'turn on', 'activate', 'enable', or 'lock'.",
+        "HassTurnOff": "Turns off/closes a device or entity. For locks, this performs an "
+        "'unlock' action. Use for requests like 'turn off', 'deactivate', 'disable', or 'unlock'.",
+    }
+    router._discovery = replace(
+        router._discovery,
+        mcp_tools=tuple(
+            {**tool, "description": descriptions[tool["name"]]}
+            for tool in router._discovery.mcp_tools
+        ),
+    )
+
+    assert (await router.dispatch("HassTurnOff", {"name": "Bordlampen"}))["ok"] is True
+    room = await router.dispatch("HassTurnOff", {"area": "Stuen", "domain": ["light"]})
+    assert room["ok"] is True
+    sent = len(mcp.calls)
+
+    for tool, target in (
+        ("HassTurnOff", "Hoveddør"),  # unlock
+        ("HassTurnOn", "Bagagerum"),  # open the trunk
+        ("HassTurnOn", "Bilens klima"),
+    ):
+        denied = await router.dispatch(tool, {"name": target})
+        assert denied["error_kind"] == "needs_confirmation", target
+    assert len(mcp.calls) == sent == 3
+
+
+def _scene(entity_id: str, name: str, members: list[str]) -> dict:
+    """HA's own scene: its state lists the entities it sets."""
+    state = _state(entity_id, name)
+    state["attributes"]["entity_id"] = members
+    return state
+
+
+async def test_mute_a_bit_louder_and_light_scenes_run_without_a_yes() -> None:
+    mcp = _RecordingMCP()
+    client = _StatesClient(
+        [
+            _state("scene.hue", "Stue Aftenlys", group_name="Stue", group_type="room"),
+            _scene("scene.own", "Hyggelys", ["light.table", "media_player.stue"]),
+            _scene("scene.home", "Vi er hjemme", ["light.table", "lock.front"]),
+            _scene("scene.empty", "Tom", []),
+            _state("scene.other", "Fremmed scene"),
+        ]
+    )
+    louder, mute = "HassSetVolumeRelative", "HassMediaPlayerMute"
+    unmute = "HassMediaPlayerUnmute"
+    router = _ha_router(mcp, client, louder, mute, unmute, "HassTurnOn")
+
+    calls = [
+        (louder, {"volume_step": "up", "area": "Stuen"}),
+        (louder, {"volume_step": "down"}),
+        (mute, {"name": "Stuen"}),
+        (unmute, {"name": "Stuen"}),
+        ("HassTurnOn", {"name": "Stue Aftenlys"}),
+        ("HassTurnOn", {"name": "Hyggelys"}),
+    ]
+    for tool, args in calls:
+        assert (await router.dispatch(tool, args))["ok"] is True, (tool, args)
+    assert mcp.calls == [
+        *calls[:4],
+        ("HassTurnOn", {"name": "scene.hue"}),
+        ("HassTurnOn", {"name": "scene.own"}),
+    ]
+
+    # A scene that can unlock a door, or whose contents HA does not say, still asks.
+    for scene in ("Vi er hjemme", "Tom", "Fremmed scene"):
+        denied = await router.dispatch("HassTurnOn", {"name": scene})
+        assert denied["error_kind"] == "needs_confirmation", scene
+    assert len(mcp.calls) == 6
+
+
 async def test_alarm_turn_semantics_are_not_inferred_from_unsupported_ha_intent() -> None:
     mcp = _RecordingMCP()
     client = _StatesClient([_state("alarm_control_panel.home", "Alarm")])

@@ -18,6 +18,7 @@ import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HJEM_LANDS, hjemScale, ID
   useRest} from './Rest';
 import {PREFETCH_TIMING} from './prefetch';
 import {Shell} from './Shell';
+import {BELL_MAX_MS} from './TimerAlarm';
 
 function mount(finished: Record<string, unknown>[] = [], timers: Record<string, unknown>[] = []) {
   let fake: ReturnType<typeof createFakeHass> | null = null;
@@ -657,6 +658,40 @@ describe('Ro on the panel', () => {
     expect(photo()).toBeNull();
   });
 
+  const cardOnRo = async () => {
+    await calmIn();
+    advance(2000);
+    await flush();
+    return document.querySelector('.group\\/rest[data-place=center] [data-rest-activity=timer]')?.textContent;
+  };
+  it('»Luk visning« on a finished timer lets the wall rest again, with »Tiden er gået« as Ro\'s small card', async () => {
+    mount([{id: 'closed', name: 'Pasta'}]);
+    advance(10);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole('button', {name: 'Luk visning'}));
+    advance(IDLE_MS + 100);
+    expect(await cardOnRo()).toContain('Tiden er gået');
+  });
+
+  it('an alarm nobody answered holds the wall lit while the bell may ring, not all night; touched, it is there again',
+    async () => {
+      mount([{id: 'unheard', name: 'Pasta'}]);
+      advance(10);
+      await flush();
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+      advance(BELL_MAX_MS);
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+      advance(IDLE_MS + 100);
+      expect(await cardOnRo()).toContain('Tiden er gået');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      fireEvent.click(openKey());
+      await flush();
+      expect(screen.getByRole('alertdialog', {name: 'Tiden er gået'})).toBeTruthy();
+    });
+
   it('an open Svar never holds Ro back: Ro comes over it after three minutes, at night the night screen', async () => {
     mount();
     await flush();
@@ -756,6 +791,22 @@ describe('Ro on the panel', () => {
     expect(useRest.getState().active).toBe(false);
   });
 
+  it('at night, Foto-Ro leaves as the photo: no night screen while Hjem opens', async () => {
+    vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+    mount();
+    await flush();
+    openRest();
+    tap(600, 400);
+    expect(restLayer().dataset.rest).toBe('day');
+    tap(600, 400);
+    expect(useRest.getState().active).toBe(false);
+    const leaving = document.querySelector<HTMLElement>('.group\\/rest[data-place=leaving]');
+    expect(leaving?.dataset.rest).toBe('day');
+    // Opened again, it is the night screen.
+    openRest();
+    expect(restLayer().dataset.rest).toBe('night');
+  });
+
   it('Foto-Ro: the 168-px clock »12.04«, the date and the weather at the top right', async () => {
     mount();
     await flush();
@@ -766,7 +817,7 @@ describe('Ro on the panel', () => {
     expect(weather?.textContent).toBe('7°Let skyet');
   });
 
-  it('a running timer is the activity card on the left, with the arrow (no key), and opens Timer', async () => {
+  it('a running timer under an hour is the kitchen clock: its name, large digits and when it is done; it opens Timer', async () => {
     mount([], [{id: 'pasta', name: 'Pasta', seconds_left: 222, state: 'active', duration_seconds: 300}]);
     advance(10);
     await flush();
@@ -775,12 +826,51 @@ describe('Ro on the panel', () => {
     await flush();
     const card = document.querySelector<HTMLElement>('[data-rest-activity=timer]');
     if (!card) throw new Error('no activity card');
-    expect(card.textContent).toContain('tæller ned');
+    expect(card.getAttribute('data-kitchen-timer')).toBe('fresh');
+    expect(card.textContent).toContain('Pasta');
+    const time = card.querySelector('[data-clock-time]');
+    expect(time?.textContent).toMatch(/^3:4\d$/);
+    expect(time?.className).toContain('text-[150px]');
+    expect(card.textContent).toMatch(/Færdig kl\. \d\d\.0[78]/);
+    // Its words and a screen reader's are the same.
+    expect(within(card).getByRole('button').getAttribute('aria-label')).toMatch(
+      /^Åbn Timer · Pasta · 3:4\d · Færdig kl\. \d\d\.0[78]$/);
     // Only music and radio have a key; the activity card is one press that opens its page.
     expect(within(card).getAllByRole('button')).toHaveLength(1);
     fireEvent.click(within(card).getByRole('button'));
     expect(useRest.getState().active).toBe(false);
     expect(currentScreen(useNav.getState())).toBe('timers');
+  });
+
+  it('without the link the kitchen clock says that its time is not current', async () => {
+    mount([], [{id: 'pasta', name: 'Pasta', seconds_left: 222, state: 'active', duration_seconds: 300}]);
+    advance(10);
+    await flush();
+    await flush();
+    openRest();
+    await flush();
+    act(() => { lastFake?.setConnected(false); });
+    await flush();
+    const clock = document.querySelector('[data-kitchen-timer]');
+    expect(clock?.getAttribute('data-kitchen-timer')).toBe('stale');
+    expect(clock?.textContent).toContain('Ikke opdateret · Færdig kl.');
+  });
+
+  it('a paused timer says so, and a timer of more than an hour stays a small card', async () => {
+    mount([], [
+      {id: 'pasta', name: 'Pasta', seconds_left: 222, state: 'paused', duration_seconds: 300},
+      {id: 'steg', name: 'Steg', seconds_left: 5400, state: 'active', duration_seconds: 5400},
+    ]);
+    advance(10);
+    await flush();
+    await flush();
+    openRest();
+    await flush();
+    // The roast runs, so it is the first; nothing is shown large while the first has more than an hour left.
+    expect(document.querySelector('[data-kitchen-timer]')).toBeNull();
+    expect(card('timer').textContent).toContain('1 t 30 min');
+    expect(card('timer').textContent).toContain('Steg · tæller ned');
+    expect(card('timer-2').textContent).toContain('Pasta · på pause');
   });
 
   it('a finished timer on Ro says »Tiden er gået« once (G7 #16)', async () => {
@@ -825,7 +915,9 @@ describe('Ro on the panel', () => {
       await settle();
       // The timers first, then the robot (the room's lights are no card on Ro).
       expect(activities()).toEqual(['timer', 'timer-2', 'robot']);
-      expect(card('timer').textContent).toContain('Pasta · tæller ned');
+      expect(card('timer').querySelector('[data-clock-time]')?.textContent).toMatch(/^3:4\d$/);
+      // The others stand beside the kitchen clock, over the music.
+      expect(card('timer-2').parentElement?.querySelector('[data-rest-player]')).toBeTruthy();
       expect(card('timer-2').textContent).toContain('6:40');
       expect(card('timer-2').textContent).toContain('Æg · tæller ned');
       expect(card('robot').textContent).toContain('Rengøring på pause');

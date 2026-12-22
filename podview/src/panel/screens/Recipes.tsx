@@ -21,6 +21,7 @@ import {TRANSITION} from '../../lib/motion/tokens';
 import {deleteRecipe, recipesKey, useRecipeUploads} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
+import type {TimerAction} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
 import {
   catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, phaseAt, portionLabel, portionsOf, progressOf,
@@ -324,7 +325,11 @@ function useStepTimers(recipe: Recipe) {
   const epoch = status?.ok ? status.epoch : null;
   return {
     available: !!endpoint && !!epoch,
-    notice: wishNotice(startWish),
+    // Said at the step whose key was tapped: under the last step nobody sees it.
+    notice: (step: number) => {
+      const request = startWish?.value as TimerAction | undefined;
+      return request?.action === 'start' && request.name === stepTimerName(recipe, step) ? wishNotice(startWish) : '';
+    },
     running: (step: number) =>
       timers.find(timer => isRunning(timer) && timer.name === stepTimerName(recipe, step)) ?? null,
     start: (step: number, minutes: number) => {
@@ -407,11 +412,11 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
                       timers.start(index, minutes);
                     }} onOpen={timers.open} />
                 ) : null} />
+              <Notice text={timers.notice(index)} />
             </li>
           );
         })}
       </ol>
-      <Notice text={timers.notice} />
       {footer ? <div className="mt-1 flex border-t border-pv-ink/7 pt-3">{footer}</div> : null}
     </Card>
   );
@@ -425,8 +430,9 @@ export const DELETE_UNKNOWN_TEXT = 'Det er uvist, om opskriften blev slettet. Se
 // Keep the full page and each compact list at their own position in the stack's single scroll area.
 function useRecipePane(id: string | null) {
   const compact = useWallTalk(talking);
-  const [pane, select] = useState<'steps' | 'ingredients'>('steps');
-  if (!compact && pane !== 'steps') select('steps');
+  const pane = useRecipeSession(state => state.pane);
+  const select = useRecipeSession(state => state.setPane);
+  useEffect(() => { if (!compact) select('steps'); }, [compact, select]);
   const root = useRef<HTMLElement>(null);
   const positions = useRef({id, wide: 0, steps: 0, ingredients: 0});
   const layout = compact ? pane : 'wide';

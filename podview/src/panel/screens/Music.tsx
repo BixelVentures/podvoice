@@ -15,13 +15,13 @@ import {useEffect, useLayoutEffect, useState} from 'react';
 import {create, useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
-import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, mutedLevels, playerModel, playKey, roomPlayer, seekKey,
+import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, playerModel, playKey, roomPlayer, seekKey,
   skipKey, volumeKey, wishedPlay} from '../../lib/ha/media';
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
-import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
+import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, sharedSpotify, START_KEY, startMusic, watchSpeakerSelection,
   useSpeakers} from '../../lib/ha/podconnect';
 import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
@@ -103,14 +103,16 @@ export function useRoomPlayer() {
 // The page keeps the room player's queue warm from its start, as it does Robot's: read when the page starts and
 // when HA pushes a new track, never polled. The full player's first frame then has the queue, not placeholders (H6).
 export function QueuePrefetch() {
-  useQueueRead(useStartDestination());
+  useQueueRead(useRoomPlayer().current);
   return null;
 }
 
 // Where a start goes: the speaker the player shows (the one chosen in »Afspil på«, else the screen's room's speaker).
 // Find musik, its activity results and the idle player's rows all start there.
 export function useStartDestination(): string | null {
-  return useRoomPlayer().current;
+  const {current} = useRoomPlayer();
+  // While the music moves, the next start goes where it was asked to go.
+  return useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY])) ?? current;
 }
 
 // The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
@@ -269,7 +271,6 @@ function useControls(entityId: string | null) {
   const volume = useStore(commands.store, state => (entityId ? state.wishes[volumeKey(entityId)] : undefined));
   const mute = useStore(commands.store, state => (entityId ? state.wishes[muteKey(entityId)] : undefined));
   const seek = useStore(commands.store, state => (entityId ? state.wishes[seekKey(entityId)] : undefined));
-  const remembered = useStore(mutedLevels, state => (entityId ? state.levels[entityId] : undefined));
   const pending = (wish: typeof play) => wish?.phase === 'sending' || wish?.phase === 'awaiting';
   const wished = wishedPlay(play);
   // The engine's own state (as the Spotify app shows it): buffering is the engine playing.
@@ -277,7 +278,7 @@ function useControls(entityId: string | null) {
   const progress = useProgress(lastKnown ? null : entity, playing);
   const shownVolume = pending(volume) ? (volume?.value as number) : model?.volume ?? null;
   const muted = pending(mute) ? mute?.value === true
-    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model, remembered);
+    : isMuted(model && shownVolume !== model.volume ? {...model, volume: shownVolume} : model);
   return {entity, model, lastKnown, play, skip, volume, mute, seek, playing, progress, shownVolume, muted};
 }
 
@@ -449,9 +450,14 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
     return watchSpeakerSelection(next, state, () =>
       transport.connected() && transport.read(next)?.state === state);
   }, [next, state]);
+  // A move says so where the room stands, until the music plays there.
+  const moving = useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY]));
+  const movingRoom = useSpeakerRoom(moving);
+  const movingEntity = useEntity(moving);
+  const place = moving ? `Flytter til ${movingRoom ?? nameOf(movingEntity, moving)} …` : here_;
   const picker = {
-    label: here_ ?? 'Afspil på',
-    'aria-label': `Højttaler: ${here_ ?? 'ingen højttaler'} · Vælg højttaler`,
+    label: place ?? 'Afspil på',
+    'aria-label': `Højttaler: ${place ?? 'ingen højttaler'} · Vælg højttaler`,
     onPress: () => {
       setOpen(true);
     },

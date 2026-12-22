@@ -11,6 +11,7 @@ import {flushSync} from 'react-dom';
 import {SPRING, TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {pageStep} from './rest-gesture';
+import {ClockTime} from './ClockTime';
 import {GlideGroup, GlideText} from './GlideText';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
@@ -755,9 +756,7 @@ export function PhotoCarousel({photos, dim = false, still = false, resume, onRou
 export function RestClock({time, date, className}: {time: string; date: string; className?: string}) {
   return (
     <span className={cx('flex flex-col text-white', SHADOW, className)}>
-      <span id="photo-clock" className="text-[168px] leading-[.9] font-semibold tracking-[-0.05em] tabular-nums">
-        {time}
-      </span>
+      <ClockTime id="photo-clock" time={time} className="text-[168px] leading-[.9] font-semibold tracking-[-0.05em]" />
       <span id="photo-date" className="mt-2.5 text-[26px] leading-8 font-semibold">{date}</span>
     </span>
   );
@@ -898,9 +897,7 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
   return (
     <>
       <span className="absolute inset-x-0 top-[310px] flex flex-col items-center text-pv-night">
-        <span id="photo-clock" className="text-[168px] leading-[.9] font-medium tracking-[-0.05em] tabular-nums">
-          {time}
-        </span>
+        <ClockTime id="photo-clock" time={time} className="text-[168px] leading-[.9] font-medium tracking-[-0.05em]" />
         <span className="mt-3.5 text-[22px] leading-7 text-pv-night-2">{sub}</span>
       </span>
       {timer ? (
@@ -914,11 +911,12 @@ export function NightFace({time, sub, timer, children}: {time: string; sub: stri
   );
 }
 
-// Keep the hint level with the cards, away from the tablet's home indicator.
-export function RestHint() {
+// Keep the hint level with the cards, away from the tablet's home indicator; `raised` over the kitchen clock.
+export function RestHint({raised = false}: {raised?: boolean}) {
   return (
-    <span className="pointer-events-none absolute inset-x-0 bottom-[68px] text-center text-[17px] leading-6
-      font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]"
+    <span className={cx('pointer-events-none absolute inset-x-0 text-center text-[17px] leading-6 font-semibold',
+      'text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8),0_1px_10px_rgba(0,0,0,.45)]',
+      raised ? 'bottom-[306px]' : 'bottom-[68px]')}
       aria-hidden="true" data-hint="">
       Tryk for at åbne
     </span>
