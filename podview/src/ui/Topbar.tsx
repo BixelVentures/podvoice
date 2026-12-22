@@ -9,6 +9,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Chad} from './Chad';
 import type {ChadPhase} from './Chad';
+import {ClockTime} from './ClockTime';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
 import {cx} from './tv';
@@ -452,12 +453,12 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
             <TapButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
               'leading-[1.1] whitespace-nowrap')}
               aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
-              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <ClockTime time={clock} className={BAR_VALUE} />
               <span className="text-[15px] text-pv-ink-3">{date}</span>
             </TapButton>
           ) : (
             <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
-              <span className="font-pv-mono text-xl font-medium tracking-[-0.02em]">{clock}</span>
+              <ClockTime time={clock} className={BAR_VALUE} />
               <span className="text-[15px] text-pv-ink-3">{date}</span>
             </div>
           )}
@@ -466,6 +467,10 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
     </nav>
   );
 }
+
+// The bar's weather and clock are twins: the same value line over the same 15-px line, so the date and the condition
+// stand on one baseline.
+const BAR_VALUE = 'text-[21px] font-semibold tracking-[-0.01em]';
 
 // The bar's weather: its mark, the temperature and the condition; a key to Vejr when `onPress` is given (the old
 // wall page's shortcut), plain on Vejr itself.
@@ -483,7 +488,7 @@ function TopbarWeather({weather, onPress}: {
         </svg>
       )}
       <span className="flex min-w-0 flex-col text-left leading-[1.1]">
-        <span className="text-[19px] font-semibold tabular-nums">{weather.temperature}</span>
+        <span className={cx(BAR_VALUE, 'tabular-nums')}>{weather.temperature}</span>
         <span className="text-[15px] whitespace-nowrap text-pv-ink-3">{weather.condition}</span>
       </span>
     </>
