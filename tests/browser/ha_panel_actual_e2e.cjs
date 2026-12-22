@@ -647,6 +647,18 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.locator('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]').tap();
  const ask=panel.getByRole('alertdialog',{name:'Lås bilen op?'});
  await ask.waitFor();
+ // The alarm rings over the open question: it covers all of it, its one tap stops it, and the question still stands.
+ const unlocks=()=>page.evaluate(()=>window.fakeHass.calls.filter(c=>c.service==='vehicle_command').length);
+ const unlocksBefore=await unlocks();
+ await page.evaluate(()=>window.fakeHass.hass.callService('podvoice','timer_command_v2',
+  {action:'start',seconds:760,name:'Pasta'},undefined,false,true));
+ await page.evaluate(()=>window.fakeHass.finishTimers());
+ await alarm.waitFor();await sleep(500);
+ const unlock=await ask.getByRole('button',{name:'Lås op'}).boundingBox();
+ await page.touchscreen.tap(unlock.x+unlock.width/2,unlock.y+unlock.height/2);await sleep(300);
+ assert.equal(await unlocks(),unlocksBefore,'a tap on the alarm never reaches the sheet under it');
+ await alarm.getByRole('button',{name:'Stop alarm'}).tap();
+ await alarm.waitFor({state:'detached',timeout:3000});
  await ask.getByRole('button',{name:'Lås op'}).tap();
  await page.waitForFunction(()=>window.fakeHass.calls.some(c=>c.service==='vehicle_command'&&c.data.confirmation));
  await sleep(400);
