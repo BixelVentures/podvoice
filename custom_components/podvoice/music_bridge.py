@@ -32,6 +32,8 @@ from homeassistant.helpers import entity_registry as er
 
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
+# PodConnect's mark on a family member's Spotify profile: it belongs to the home with this entry id and has no rooms.
+_PROFILE_OF = "home_entry_id"
 _LOGGER = logging.getLogger(__name__)
 
 QUEUE_ACTION = "play_queue_occurrence"
@@ -923,6 +925,8 @@ async def speaker_rooms(hass: HomeAssistant) -> dict:
     for account in hass.config_entries.async_entries(PODCONNECT):
         if not isinstance(account.entry_id, str):
             continue
+        if getattr(account, "disabled_by", None) or _PROFILE_OF in getattr(account, "data", {}):
+            continue  # Turned off, or a profile: the home answers for the rooms.
         try:
             response = await podconnect(
                 hass, "get_targets_with_room_context", {"config_entry_id": account.entry_id}

@@ -875,6 +875,43 @@ async def test_speaker_rooms_unreachable_podconnect_is_reported_not_guessed(monk
     assert result == {"ok": False, "speakers": [], "errors": ["podconnect_unavailable"]}
 
 
+def profile_rooms(monkeypatch, *others):
+    """The home that answers for its rooms, beside other PodConnect entries that have none."""
+    targets = [{"kind": "configured_alias", "target_id": "k", "ha_area": {"id": "k", "name": "K"}}]
+    hass = rooms_hass(monkeypatch, targets, [registry_entry("media_player.homepod", "k")])
+    answer = hass.handlers["get_targets_with_room_context"]
+
+    def only_the_home(data):
+        if data["config_entry_id"] != ENTRY:
+            raise HomeAssistantError("not active")
+        return answer
+
+    hass.handlers["get_targets_with_room_context"] = only_the_home
+    entries = [SimpleNamespace(entry_id=ENTRY, data={}, disabled_by=None), *others]
+    hass.config_entries = SimpleNamespace(async_entries=lambda domain: entries)
+    return hass
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        SimpleNamespace(entry_id="p", data={"home_entry_id": ENTRY}, disabled_by=None),
+        SimpleNamespace(entry_id="d", data={}, disabled_by="user"),
+    ],
+    ids=["a family member's profile", "a disabled account"],
+)
+async def test_an_account_without_rooms_does_not_take_the_homes_speakers_away(monkeypatch, other):
+    result = await module.speaker_rooms(profile_rooms(monkeypatch, other))
+    assert result["ok"] is True and result["errors"] == []
+    assert [row["entity_id"] for row in result["speakers"]] == ["media_player.homepod"]
+
+
+async def test_a_failing_second_home_is_still_reported(monkeypatch):
+    broken = SimpleNamespace(entry_id="b", data={}, disabled_by=None)
+    result = await module.speaker_rooms(profile_rooms(monkeypatch, broken))
+    assert (result["ok"], result["errors"]) == (False, ["podconnect_unavailable"])
+
+
 async def test_music_shelf_keeps_only_valid_tracks_and_https_artwork():
     hass = Hass(
         {
