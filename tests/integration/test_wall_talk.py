@@ -7,7 +7,9 @@ an engine is built."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -676,6 +678,55 @@ async def test_wall_navigation_never_replays_previous_input_or_targets_a_replace
 
 
 @pytest.mark.virtual_time
+async def test_a_spoken_next_step_moves_the_wall_once_and_answers_with_the_step_it_shows(browser):
+    from test_talk_webrtc import finish
+    from test_thin_live import emit, until
+    from unit.test_openai_live import call, created, terminal
+
+    from gatekeeper.talk import run_talk
+
+    url = "https://example.test/groed"
+    recipe = {"title": "Grød", "steps": ["Kog vand", "Hvil 10 min"], "source": {"url": url}}
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    session.tools.voice_panel = SimpleNamespace(
+        bridge=SimpleNamespace(recipe_catalog=lambda: [recipe])
+    )
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("wake", command_id="wall", navigation=True)
+        await until(lambda: browser.result("wall") is not None)
+        said = {"type": "session.input_transcript.delta", "start_ms": 1, "end_ms": 200}
+        arguments = json.dumps({"destination": "recipes", "item": "grøden", "step": "next"})
+        await emit(
+            browser.sdk,
+            {**said, "delta": "Næste trin"},
+            created(),
+            call(name="podview_navigate", arguments=arguments),
+            terminal(),
+        )
+
+        def moves():
+            return [event for event in browser.outgoing if event["type"] == "navigate"]
+
+        await until(lambda: bool(moves()))
+        [move] = moves()
+        assert (move["destination"], move["item"], move["step"]) == ("recipes", url, "next")
+        shown = {"request_id": move["request_id"], "destination": "recipes", "status": "opened"}
+        browser.send("navigate_result", **shown, item=url, step=2, note="uventet")
+        await asyncio.sleep(0)
+        assert browser.sdk.response.item.create.await_count == 0
+        browser.send("navigate_result", **shown, item=url, step=2)
+        await until(lambda: browser.sdk.response.item.create.await_count == 1)
+        output = browser.sdk.response.item.create.await_args.kwargs["item"]["output"]
+        data = json.loads(output)["data"]
+        assert (data["step"], data["steps"], data["text"]) == (2, 2, "Hvil 10 min")
+        assert data["timer"]["seconds"] == 600 and url not in output
+        assert moves() == [move]
+    finally:
+        await finish(browser, task)
+
+
+@pytest.mark.virtual_time
 async def test_wall_stop_does_not_confirm_release_after_missing_peer_ack(browser):
     from test_talk_webrtc import finish
     from test_thin_live import until
@@ -727,8 +778,9 @@ async def test_wall_preparation_only_accepts_local_ha_and_never_opens_talk():
 @pytest.mark.virtual_time
 @pytest.mark.parametrize("scenario", ["hit", "wrong-owner", "bad-replay"])
 async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
-    browser, monkeypatch, scenario
+    browser, monkeypatch, scenario, caplog
 ):
+    caplog.set_level(logging.INFO)
     import time
 
     from test_talk_webrtc import finish
@@ -796,7 +848,27 @@ async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(
         else:
             assert browser.result("instant")["status"] == "accepted"
             assert link._streaming and session._active
+            # chad-10: the wait for »Tal nu« is logged with the way the talk was opened.
+            start = "prepared" if scenario == "hit" else "fresh"
+            assert re.search(rf"wall_talk_ready start={start} wait_ms=\d+", caplog.text)
             assert "podview_navigate" in session.brain._validators
             assert sum(x["type"] == "live_ready" for x in browser.outgoing) == 1
     finally:
         await finish(browser, task)
+
+
+def test_he_is_chad_on_the_wall_and_nabu_on_a_voice_pe():
+    """chad-11: »Hvad hedder du?« The prepared answer and the tap agree on it, too."""
+    from gatekeeper import __main__ as main_mod
+    from gatekeeper.prompt import SYSTEM_PROMPT_DA
+
+    cfg = SimpleNamespace(openai_api_key="sk-test", system_prompt=SYSTEM_PROMPT_DA)
+    cfg.settings_path = None
+    prepared = main_mod._wall_preparation(cfg, FakeTools(), "kokken")
+    session, _ = _wall_talk(_Wire(), attention=FakeAttention())
+    assert session.live_brain.instructions.startswith("Du er Chad, en dansk stemmeassistent")
+    assert prepared["instructions"].startswith("Du er Chad, en dansk stemmeassistent")
+    backend = prepared["delegation"]["responses"]["instructions"]
+    assert "Nabu" not in prepared["instructions"] + backend
+    puck = main_mod._make_live_brain(cfg, [])
+    assert puck.instructions.startswith("Du er Nabu, en dansk stemmeassistent")

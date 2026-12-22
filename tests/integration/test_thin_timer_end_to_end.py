@@ -758,7 +758,13 @@ async def test_idle_timer_read_waits_for_push_and_a_panel_started_timer_still_al
             assert made["ok"]
             await until(lambda: tools.timers.snapshots.get("kitchen", {}).get("timers"))
             assert loop.time() - started < 1
-            # The finish is read at once too (a timer runs, so the read is fast), and the alarm is admitted.
+            # A running timer is read calmly, and still often enough for its state to be trusted.
+            before = reads()
+            for _ in range(60):
+                await asyncio.sleep(1)
+                assert tools.timers.available("kitchen")
+            assert 4 <= reads() - before <= 7
+            # HA pushes the finish: it is read at once, and the alarm is admitted.
             finished = loop.time()
             manager.finish(made["id"])
             await until(lambda: session._timer_alarm_task is not None)

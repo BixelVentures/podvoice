@@ -12,7 +12,7 @@ import {z} from 'zod';
 import type {Timer} from '../../screens/timer/model';
 import type {CommandStore} from './commands';
 import {commands as appCommands} from './commands';
-import {callWs, haKeys, serviceResponse, subscribeHa, transport as appTransport} from './transport';
+import {haKeys, readWs, serviceResponse, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
 export const endpointSchema = z.object({
@@ -77,7 +77,7 @@ export const timerKey = (endpoint: string) => [...haKeys.read, 'timers', endpoin
 const readOf = (status: TimerStatus, at = Date.now()): TimerRead => ({status, readAt: at});
 
 export async function readTimers(endpoint: string, source: HaTransport = appTransport): Promise<TimerRead> {
-  const result = await callWs({type: 'podvoice/timer_read', endpoint}, timerStatusSchema, source);
+  const result = await readWs({type: 'podvoice/timer_read', endpoint}, timerStatusSchema, source);
   if (!result.ok) throw queryFailure(result);
   return readOf(result.value);
 }

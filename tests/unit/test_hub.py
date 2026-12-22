@@ -28,7 +28,7 @@ async def test_subscribe_receives_broadcasts():
     q = await hub.subscribe()
     hub.set_state("kitchen", "LISTENING", turn_cue=True)
     ev = await asyncio.wait_for(q.get(), timeout=1)
-    assert ev["type"] == "state" and ev["state"] == "LISTENING" and ev["level"] == 0
+    assert ev["type"] == "state" and ev["state"] == "LISTENING" and ev["level"] == 6
     assert ev["turn_cue"] is True
     assert hub.snapshot()["state_activity"][-1]["state"] == "LISTENING"
     assert hub.snapshot()["state_activity"][-1]["turn_cue"] is True

@@ -367,6 +367,7 @@ async def test_actual_main_talk_persists_private_only_metadata_without_adopting_
     from test_thin_live_ten_cycles import CycleWireSDK, close_fixture, retain_aclose_observers
     from unit.test_openai_live import call, created, terminal
 
+    from gatekeeper import settings
     from gatekeeper.provider_budget import ProviderBudgetCoordinator
     from gatekeeper.talk import run_talk
     from gatekeeper.web import TALK
@@ -375,6 +376,7 @@ async def test_actual_main_talk_persists_private_only_metadata_without_adopting_
     options.write_text(json.dumps({"openai_api_key": "inert-diagnostic-contract"}))
     monkeypatch.setenv("PODVOICE_SETTINGS", str(path))
     _preferences(path, True)
+    settings.save_settings({"record_talks": True}, path)  # The owner is hunting a fault.
     async with _actual_main_app(monkeypatch, tmp_path / "boot", options) as actual:
         peers = [CycleWireSDK(webrtc=True) for _ in range(2)]
 

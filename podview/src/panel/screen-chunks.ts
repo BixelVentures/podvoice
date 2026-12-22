@@ -2,6 +2,7 @@
 // (prefetch.tsx) or when the screen is first built. Hjem, its tiles (the *-tile modules) and the screens Hjem's tiles
 // read from stay in the first chunk.
 import {lazyScreen} from './lazy-screen';
+import type {LazyScreen} from './lazy-screen';
 
 export const FindMusicChunk = lazyScreen(() => import('./screens/FindMusic').then(module => module.FindMusicScreen));
 export const RadioChunk = lazyScreen(() => import('./screens/Radio').then(module => module.RadioScreen));
@@ -14,7 +15,7 @@ export const RecipeChunk = lazyScreen(() => import('./screens/Recipes').then(mod
 const CHUNKS = [FindMusicChunk, RadioChunk, RobotChunk, VehicleChunk, RecipesChunk, RecipeChunk];
 export const preloadScreens = () => Promise.all(CHUNKS.map(chunk => chunk.preload()));
 
-/** The warm-up's way: one chunk after the other, never a burst of requests. */
-export async function preloadScreensInTurn() {
-  for (const chunk of CHUNKS) await chunk.preload();
+/** The warm-up's way: one chunk after the other, never a burst of requests; one that fails does not stop the rest. */
+export async function preloadScreensInTurn(chunks: readonly LazyScreen[] = CHUNKS) {
+  for (const chunk of chunks) await chunk.preload().catch(() => undefined);
 }

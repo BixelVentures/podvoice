@@ -84,7 +84,9 @@ def _setup_logging(cfg: Config) -> None:
         handler.addFilter(redactor)
     # Quiet the per-request access spam (the panel polls /api/status every 3s) so the
     # add-on Log tab shows meaningful events (settings saved, tool calls, errors).
+    # The same for each request PodVoice itself sends (a running timer gives thousands).
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _host_ip_for(target_host: str) -> str:
@@ -150,11 +152,24 @@ class _WallRoomAttention:
 
 
 _ROOM_NAMES: dict[str, str] = {}  # PodConnect room id -> friendly speaker name
+ROOM_NAMES_RETRY_S = 5  # until Speakers has named the rooms (it may start after PodVoice)
 
 
 def _room_speaker_name(room_id: str) -> str:
-    """The friendly speaker name for a PodConnect room (filled once at boot)."""
+    """The friendly speaker name for a PodConnect room (kept fresh by the health probe)."""
     return _ROOM_NAMES.get(room_id, "")
+
+
+async def _refresh_room_names(attention: Any) -> None:
+    """Take Speakers' current room names. No answer keeps the names already known."""
+    names = {}
+    for r in await attention.rooms():
+        if rid := str(r.get("id") or r.get("room") or ""):
+            names[rid] = str(r.get("name") or rid)
+    if names and names != _ROOM_NAMES:
+        _ROOM_NAMES.clear()
+        _ROOM_NAMES.update(names)
+        _LOG.info("podconnect rooms: %s", _ROOM_NAMES)
 
 
 def _room_context(room_id: str) -> str:
@@ -207,13 +222,18 @@ async def _prepare_saved_live_alpha(enabled: bool) -> None:
 
 
 def _make_live_brain(
-    cfg: Config, declarations: list[dict], *, room_context="", input_rate=C.INPUT_RATE
+    cfg: Config,
+    declarations: list[dict],
+    *,
+    room_context="",
+    input_rate=C.INPUT_RATE,
+    name="Nabu",
 ):
     from .live_prompt import live_instructions
     from .openai_live import OpenAILiveSession
 
     # Construction does not import the SDK or open a provider connection.
-    instructions, backend_instructions = live_instructions(cfg.system_prompt)
+    instructions, backend_instructions = live_instructions(cfg.system_prompt, name)
     return OpenAILiveSession(
         api_key=cfg.openai_api_key,
         instructions=instructions,
@@ -262,8 +282,9 @@ def _build_session(
     declarations = tools.declarations() if tools is not None else []
     # WHERE this puck stands, in the model's own words. Without it, every media
     # command hits HA's "multiple targets" error because the model has no default
-    # speaker to name (field log 14:36: HassMediaSearchAndPlay FAILED).
-    brain = _make_live_brain(cfg, declarations, room_context=_room_context(room.room))
+    # speaker to name (field log 14:36: HassMediaSearchAndPlay FAILED). Looked up per
+    # conversation: Speakers may start after this session is built.
+    brain = _make_live_brain(cfg, declarations, room_context=lambda: _room_context(room.room))
     voicepe = VoicePELink(room.voicepe_host, psk, room=room.room)
     voicepe.mic_channel = cfg.mic_channel
     voicepe.mic_gain = cfg.mic_gain
@@ -334,14 +355,23 @@ def _saved_live_closing_guard(path: Path | None = None) -> tuple[float | None, s
     return milliseconds / 1000, reference
 
 
+def _wall_brain(cfg: Config, declarations: list[dict], room: str):
+    """The wall's own brain. Preparation and tap share it: their setup must be identical."""
+    return _make_live_brain(
+        cfg,
+        declarations,
+        input_rate=OPENAI_RATE,
+        room_context=_room_context(room),
+        name="Chad",
+    )
+
+
 def _wall_preparation(cfg: Config, tools: Any, room: str) -> dict:
-    from .talk import TALK_ROOM
+    from .ha_timers import WALL_TIMERS
     from .thin import session_declarations
 
-    _, declarations = session_declarations(tools, TALK_ROOM, live=True, navigate=True)
-    brain = _make_live_brain(
-        cfg, declarations, input_rate=OPENAI_RATE, room_context=_room_context(room)
-    )
+    _, declarations = session_declarations(tools, WALL_TIMERS, live=True, navigate=True)
+    brain = _wall_brain(cfg, declarations, room)
     brain.confirmation_enabled = hasattr(tools, "execution_policy")
     return brain.webrtc_configuration()
 
@@ -376,21 +406,20 @@ def _make_talk_session(
     over the relayed socket (live_offer_request / live_offer / live_answer); without Live, PCM
     over the socket. A BrowserLink has no Voice PE firmware, so the PCM/Live-WAV path cannot
     pass the Live gate (``live-firmware-unavailable``): the wall must speak WebRTC under Live."""
-    from .talk import TALK_ROOM, BrowserLink, TalkHub, wall_talk_room
+    from .talk import TALK_ROOM, BrowserLink, TalkHub, TalkUnavailable, wall_talk_room
 
     wall_room = wall_talk_room(room, sessions)
     if not cfg.openai_api_key:
-        raise RuntimeError("OpenAI API-nøgle mangler")
+        raise TalkUnavailable("missing_key", "Nøglen til OpenAI mangler. Tilføj den i PodVoice.")
     if attention is None:  # no PodConnect client — no ducking to run
         raise RuntimeError("talk session needs the attention client")
     # Browser I/O uses the same Live provider, with its existing 24 kHz boundary.
     # Legacy model/voice query parameters cannot select another runtime.
-    brain = _make_live_brain(
-        cfg,
-        tools.declarations() if tools is not None else [],
-        input_rate=OPENAI_RATE,
-        room_context=_room_context(wall_room) if wall_room is not None else "",
-    )
+    declarations = tools.declarations() if tools is not None else []
+    if wall_room is None:
+        brain = _make_live_brain(cfg, declarations, input_rate=OPENAI_RATE)
+    else:
+        brain = _wall_brain(cfg, declarations, wall_room)
     link = BrowserLink(send_json, send_bytes)
     if wall_room is not None:
         wall_owner = sessions[wall_room]
@@ -439,6 +468,9 @@ def _make_talk_session(
             else {}
         ),
     )
+    wall_opened = getattr(tools, "wall_talk_opened", None)
+    if wall_room is not None and callable(wall_opened):
+        wall_opened(session)
     return session, link
 
 
@@ -466,6 +498,8 @@ async def _health_probe(cfg: Config, hub: StatusHub, attention: AttentionClient)
             _LOG.debug("podconnect health probe failed: %s", e)
             state = None
         if state is not None:
+            with contextlib.suppress(Exception):
+                await _refresh_room_names(attention)
             hub.set_service(
                 "podconnect", "up", reason="Attention API svarede", source="aktiv probe"
             )
@@ -494,7 +528,7 @@ async def _health_probe(cfg: Config, hub: StatusHub, attention: AttentionClient)
                 reason="API-nøgle fundet; afventer rigtig GPT-Live-forbindelse",
                 source="konfiguration",
             )
-        await asyncio.sleep(30)
+        await asyncio.sleep(30 if _ROOM_NAMES else ROOM_NAMES_RETRY_S)
 
 
 async def _restart_addon(token: str) -> bool:
@@ -535,9 +569,9 @@ async def run(cfg: Config) -> None:
         hub.set_service("voicepe", "down", reason=reason, source="settings")
         if cfg.settings_source_untrusted:
             hub.set_service("openai", "down", reason=reason, source="settings")
-    # Physical GPT-Live conversations keep bounded local diagnostic evidence by default.
-    # Thin admits capture only after wake; Talk retains explicit manual capture.
-    audio_trace = AudioTraceRecorder(automatic=True)
+    # Events without sound are always kept, bounded and local. Sound is recorded only when the
+    # owner asks for it in Settings, or for the one next talk.
+    audio_trace = AudioTraceRecorder(automatic=cfg.record_talks, diagnostics=True)
     live_audio = LiveAudioStreams()
     reply_bus = ReplyBus()  # AI-reply audio -> /reply/<room>.flac -> device media_player announce
     # Per-boot token protecting /reply/* (the one route exempt from the ingress lock,
@@ -668,17 +702,17 @@ async def run(cfg: Config) -> None:
     def save_runtime_settings(values: dict) -> dict:
         saved = save_settings(values, settings_path, provider_api_key=cfg.openai_api_key)
         tools.configure_device_control(saved)
+        audio_trace.automatic = saved["record_talks"]  # From the next talk, without a restart.
         return saved
 
     if attention is not None:
         # Room names power the model's default speaker (see _build_session): without
         # them every media call fails with HA's "multiple targets".
+        # The health probe keeps asking when Speakers is not up yet.
         with contextlib.suppress(Exception):
-            for r in await attention.rooms():
-                rid = str(r.get("id") or r.get("room") or "")
-                if rid:
-                    _ROOM_NAMES[rid] = str(r.get("name") or rid)
-            _LOG.info("podconnect rooms: %s", _ROOM_NAMES or "none")
+            await _refresh_room_names(attention)
+        if not _ROOM_NAMES:
+            _LOG.info("podconnect rooms: none yet")
     await tools.start()  # fetch the MCP tool list BEFORE sessions copy declarations
     artifact_kind, artifact_sha = runtime_artifact_identity()
     discovery = tools.discovery_status()
@@ -771,6 +805,7 @@ async def run(cfg: Config) -> None:
     async def _prepare_talk(room, owner, sdp):
         if not cfg.openai_api_key or room not in sessions or attention is None:
             raise ValueError("unavailable")
+        await tools.prepare_wall_timers()
         return await tickets.prepare(
             room, owner, cfg.openai_api_key, _wall_preparation(cfg, tools, room), sdp
         )
@@ -916,6 +951,7 @@ async def run(cfg: Config) -> None:
         # present) unless the owner explicitly re-opened LAN access in Settings.
         locked=bool(cfg.supervisor_token) and not cfg.panel_lan_open,
     )
+    history_tidy = asyncio.create_task(_tidy_history(history), name="history-tidy")
     lag_monitor = LoopLagMonitor()
     lag_monitor.start()
     runner = await start_web(app)
@@ -956,7 +992,7 @@ async def run(cfg: Config) -> None:
     finally:
         await lag_monitor.aclose()
         _LOG.info("PodVoice shutting down — restoring music")
-        for task in (probe, prewarm, probe_task, phase_refresh):
+        for task in (probe, prewarm, probe_task, phase_refresh, history_tidy):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -968,10 +1004,19 @@ async def run(cfg: Config) -> None:
         await audio_trace.wait_pending(timeout_s=3.0)
         await audio_trace.shutdown(timeout_s=1.0)
         await runner.cleanup()
+        await usage.aclose()
         if attention is not None:
             await attention.aclose()
         if ha_client is not None:
             await ha_client.aclose()
+
+
+async def _tidy_history(history: History) -> None:
+    """Keep the saved conversations within their cap, between talks and off the event loop."""
+    while True:
+        await asyncio.sleep(60)
+        if history.tidy_due():
+            await asyncio.to_thread(history.tidy)
 
 
 def main() -> None:

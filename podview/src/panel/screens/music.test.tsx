@@ -9,7 +9,7 @@ import {resetFindChoices} from '../../lib/ha/find-music';
 import {queryClient} from '../../lib/query/client';
 import {createFakeHass, entity, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
-import {lastKnownPlayers, playerModel} from '../../lib/ha/media';
+import {lastKnownPlayers, MUTED_LEVELS_KEY, playerModel} from '../../lib/ha/media';
 import {consumeDestination, SELECTED_IDLE_MS, SELECTED_KEY, ownMusic, QUEUED_MS, resetSpeakers, speakerPicker,
   START_KEY, START_WAIT_MS, QUEUE_REFRESH_MS, startMusic, storedSelection, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
@@ -253,6 +253,89 @@ describe('Musik on the HA panel', () => {
     expect(document.querySelector('dialog[open]')).toBeNull();
   });
 
+  // What the fake room plays (ha-fixture.ts).
+  const HOLOCENE = 'spotify:track:0';
+  // A move that is on its way until `answer` is called.
+  const heldMove = () => {
+    let answer: (outcome: string) => void = () => undefined;
+    fake.handle('podvoice.music_move', () => new Promise(resolve => {
+      answer = outcome => { resolve({response: {ok: outcome === 'accepted', outcome}}); };
+    }));
+    return (outcome: string) => { answer(outcome); };
+  };
+  const roomKey = (name: string | RegExp) => within(screen.getByRole('complementary', {name: 'Rummets musik'}))
+    .getByRole('button', {name});
+
+  it('while the music moves the player keeps the song and its keys, and says where it is going', async () => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    const aside = within(screen.getByRole('complementary', {name: 'Rummets musik', hidden: true}));
+    expect(aside.getByRole('button', {name: /^Højttaler: Flytter til Stue …/, hidden: true})).toBeTruthy();
+    expect(aside.getAllByText('Holocene').length).toBeGreaterThan(0);
+    expect(aside.getByRole('button', {name: 'Pause', hidden: true})).toBeTruthy();
+    expect(aside.queryByText('Vælg musik')).toBeNull();
+    answer('accepted');
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+      fake.patch('media_player.stue', 'playing', {media_title: 'Holocene', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: HOLOCENE});
+    });
+    await waitFor(() => { expect(useSpeakers.getState().nextDestination).toBe('media_player.stue'); });
+    await waitFor(() => { expect(roomKey(/^Højttaler: Stue/)).toBeTruthy(); }, {timeout: AFSPIL_DONE_MS + 1500});
+  });
+
+  it('a move that is not confirmed is told on the speaker that was tapped, until the next tap; the player stays',
+    async () => {
+      const user = userEvent.setup();
+      mount();
+      const answer = heldMove();
+      const {sheet, speakers} = await openSheet(user);
+      await user.click(speakers.getByRole('button', {name: 'Stue'}));
+      answer('unknown');
+      const row = await speakers.findByRole('button', {name: /^Stue/});
+      await waitFor(() => { expect(row.textContent).toContain('Flytningen er ikke bekræftet'); });
+      expect(useSpeakers.getState().nextDestination).toBeNull();
+      // The wish's own notice is over; the row still says it.
+      act(() => { commands.store.setState({wishes: {}}); });
+      expect(row.textContent).toContain('Flytningen er ikke bekræftet');
+      expect(within(sheet).getAllByText(/ikke bekræftet/)).toHaveLength(1);
+      await user.click(row);
+      expect(row.textContent).not.toContain('ikke bekræftet');
+      answer('rejected');
+      await waitFor(() => { expect(row.textContent).toContain('Kunne ikke flytte hertil'); });
+    });
+
+  it('a busy room locks its own speaker only: a free one can be chosen for the next start', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', null, {podconnect_account: 'other'}); });
+    const {speakers} = await openSheet(user);
+    const button = (name: RegExp) => speakers.getByRole<HTMLButtonElement>('button', {name});
+    expect(button(/^Køkkenalrum/).disabled).toBe(true);
+    expect(button(/^Stue/).disabled).toBe(false);
+    await user.click(button(/^Stue/));
+    expect(called('music_move')).toHaveLength(0);
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+  });
+
+  it('a double tap on a song starts it once, and a tap on the song that plays never starts it over', () => {
+    mount();
+    const item = (uri: string) => ({uri, kind: 'music' as const, title: 'Sang', artist: '', artwork: null});
+    const flume = `spotify:track:${'3'.padStart(22, '0')}`;
+    act(() => {
+      startMusic('media_player.kokkenalrum', item(HOLOCENE), 'test');
+      startMusic('media_player.kokkenalrum', item(flume), 'test');
+      startMusic('media_player.kokkenalrum', item(flume), 'test');
+    });
+    expect(called('play_media').map(call => call.data.media_content_id)).toEqual([flume]);
+    // Another song still wins, also the one that played before.
+    act(() => { startMusic('media_player.kokkenalrum', item(HOLOCENE), 'test'); });
+    expect(called('play_media').map(call => call.data.media_content_id)).toEqual([flume, HOLOCENE]);
+  });
+
   it('while nothing plays a speaker tap is the next start’s destination, and Find musik starts there', async () => {
     const user = userEvent.setup();
     mount();
@@ -348,6 +431,31 @@ describe('Musik on the HA panel', () => {
       expect(aside.getByRole('button', {name: 'Slå lyd fra'}).getAttribute('aria-pressed')).toBe('false');
     });
   });
+
+  it.each([[1 | 4 | 16 | 32 | 16384, 'none'], [1 | 4 | 8 | 16 | 32 | 16384, 'a VOLUME_MUTE'], [0, 'a remembered level']])(
+    'volume 0 is shown as muted, whoever turned it down, and one tap brings the sound back (%s, %s)',
+    async (features, kind) => {
+      const user = userEvent.setup();
+      localStorage.removeItem(MUTED_LEVELS_KEY);
+      if (kind === 'a remembered level') {
+        // Muted before the page was loaded again (the night's reload).
+        localStorage.setItem(MUTED_LEVELS_KEY,
+          JSON.stringify({'media_player.kokkenalrum': {level: 0.44, at: Date.now() - 60_000}}));
+      }
+      mount();
+      act(() => {
+        fake.patch('media_player.kokkenalrum', null, {volume_level: 0,
+          ...(features ? {supported_features: features} : {}), ...(features & 8 ? {is_volume_muted: false} : {})});
+      });
+      const aside = within(screen.getByRole('complementary', {name: 'Rummets musik'}));
+      const key = aside.getByRole('button', {name: 'Slå lyd til'});
+      expect(key.getAttribute('aria-pressed')).toBe('true');
+      await user.click(key);
+      expect(called('volume_set').map(call => call.data.volume_level)).toEqual([features ? 0.3 : 0.44]);
+      await waitFor(() => {
+        expect(aside.getByRole('button', {name: 'Slå lyd fra'}).getAttribute('aria-pressed')).toBe('false');
+      });
+    });
 
   it('the speaker key is media_player.volume_mute where HA can mute the speaker', async () => {
     const user = userEvent.setup();
@@ -841,6 +949,8 @@ describe('Musik on the HA panel', () => {
     expect(called('music_picks')).toHaveLength(1);
     await user.click(await screen.findByRole('button', {name: 'Åbn afspiller'}));
     // A tap starts it on the room’s speaker; a newer tap (here on Find musik) replaces it (last tap wins).
+    // The speaker does not answer yet: the playlist's first song is the one tapped next, which it would play already.
+    fake.mode = 'silent';
     await user.click(await aside.findByRole('button', {name: 'Afspil Rainy Jazz'}));
     const [track] = await within(mounted('#find-view')).findAllByRole('button', {name: /^Afspil .* · Bon Iver$/});
     if (track) await user.click(track);

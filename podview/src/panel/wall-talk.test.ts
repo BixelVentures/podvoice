@@ -1226,6 +1226,34 @@ describe('muting only the microphone of this wall talk', () => {
     expect(muted()).toBe(false);
   });
 
+  it('tells the engine of the pause, so the conversation waits: right after the start, and at every press', async () => {
+    const fake = setup({webrtc: false});
+    const told = () => fake.socket().json().filter(message => message.type === 'mic_muted').map(message => message.muted);
+    holdToTalk('kokken', fake.deps);
+    toggleWallMicMute();
+    await settle();
+    fake.socket().open();
+    // The engine has not opened the conversation yet.
+    expect(told()).toEqual([]);
+    fake.socket().server({type: 'hello'});
+    await settle();
+    const kinds = fake.socket().json().map(message => message.type);
+    expect(kinds.indexOf('mic_muted')).toBe(kinds.indexOf('wake') + 1);
+    toggleWallMicMute();
+    toggleWallMicMute();
+    expect(told()).toEqual([true, false, true]);
+    // A new conversation starts unmuted, and says nothing about it.
+    stopWallTalk();
+    fake.socket().drop(1000);
+    const next = setup({webrtc: false});
+    holdToTalk('kokken', next.deps);
+    await settle();
+    next.socket().open();
+    next.socket().server({type: 'hello'});
+    await settle();
+    expect(next.socket().json().map(message => message.type)).not.toContain('mic_muted');
+  });
+
   it('does not open a pending sender, give a misleading cue or let a PCM gate override Live', async () => {
     const fake = await offered();
     toggleWallMicMute();

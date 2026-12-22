@@ -46,7 +46,7 @@ function Playing({entityId}: {entityId: string}) {
     const station = radioNow.station;
     return (
       <GlassCard data-rest-player="radio" data-player-state={radioNow.stopping ? 'stopping' : 'playing'}
-        chip={{picture: station.logo}} prim={station.name} ctx={`Direkte · ${radioNow.current?.name ?? ''}`}
+        glide="playing" chip={{picture: station.logo}} prim={station.name} ctx={`Direkte · ${radioNow.current?.name ?? ''}`}
         label={`Åbn Radio · ${station.name}`} opens="radio" onOpen={() => { open('radio'); }}
         control={{icon: 'stop', label: 'Stop radio', busy: radioNow.stopping, onPress: () => {
           radio.stop(radioNow.current);
@@ -61,6 +61,7 @@ function Playing({entityId}: {entityId: string}) {
   const can = playing ? model.can.pause : model.can.play;
   return (
     <GlassCard data-rest-player="playing" data-player-state={lastKnown ? 'last-known' : model.state}
+      glide={playing ? 'playing' : 'resting'}
       chip={model.artwork ? {picture: model.artwork} : {glyph: 'music', surface: 'bg-pv-music'}}
       prim={model.title} ctx={[model.artist, other ? 'en anden konto' : ''].filter(Boolean).join(' · ')}
       label={`Åbn Musik · ${model.title}${model.artist ? ` · ${model.artist}` : ''}`} opens="music"

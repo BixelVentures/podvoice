@@ -20,7 +20,7 @@ import math
 import re
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -40,6 +40,7 @@ from . import (
     podview_music,
     podview_vehicle,
     podview_voice_faults,
+    voice_panel,
     voice_rooms,
 )
 from . import podconnect_targets as playback_targets
@@ -54,7 +55,7 @@ from .device_control import (
 )
 from .execution_policy import ExecutionContext, ExecutionPolicy, Risk, normalize_arguments
 from .ha_timers import TOOLS as TIMER_TOOLS
-from .ha_timers import HomeAssistantTimers
+from .ha_timers import WALL_TIMERS, HomeAssistantTimers, WallTimers
 from .integration_rules import IntegrationRules
 from .mcp_client import HomeAssistantMCP, McpError
 from .podview_locality import LocalityOwner
@@ -107,6 +108,7 @@ _NO_MUSIC_CARD = (
     "Valget er ikke længere aktuelt. Start ny musik med podview_play_music "
     "(query, og room, hvis brugeren nævner et rum)."
 )
+_ROOM_PARALLEL = 4  # Commands sent side by side to the targets of one room.
 _RECOVERY_BACKOFF_S = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
 # Realtime receives these declarations in every new session.  These caps leave bounded
 # room for Prompt V6, conversation audio/text and tool results while comfortably
@@ -279,6 +281,18 @@ _ACCESS_OPEN_COVER_CLASSES = {"door", "garage", "gate", "window"}
 _TEMPERATURE_KEYS = ("temperature", "target_temperature", "target_temp", "temp")
 
 
+def _harmless_scene(entity: _CanonicalEntity) -> bool:
+    """Only lights and players: HA lists its own scene's entities; a Hue room scene is light only."""
+    members = entity.attributes.get("entity_id")
+    if members is None:
+        return entity.attributes.get("group_type") in {"room", "zone"}
+    return (
+        isinstance(members, (list, tuple))
+        and bool(members)
+        and all(str(row).split(".", 1)[0] in {"light", "media_player"} for row in members)
+    )
+
+
 def _mcp_result_to_contract(result: dict, *, tool_name: str | None = None) -> dict:
     """Fold an MCP tools/call result into the one flat contract the prompt teaches:
     ``{ok, summary?, data?}`` on success, ``{ok: False, error_kind, error}`` on
@@ -395,6 +409,45 @@ async def supervisor_home_event_socket():
             yield socket
 
 
+class _ToolGate:
+    """Calls run side by side; the function list is only replaced while none of them runs.
+
+    A discovery waiting its turn never holds a call up, and a call that arrives during one
+    waits for it, so it is checked against the newest list.
+    """
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self._running = 0
+        self._none = asyncio.Event()
+        self._none.set()
+
+    @asynccontextmanager
+    async def call(self) -> AsyncIterator[None]:
+        async with self.lock:
+            self._running += 1
+            self._none.clear()
+        try:
+            yield
+        finally:
+            self._running -= 1
+            if not self._running:
+                self._none.set()
+
+    @asynccontextmanager
+    async def discovery(self) -> AsyncIterator[None]:
+        while True:
+            await self._none.wait()
+            await self.lock.acquire()
+            if not self._running:
+                break
+            self.lock.release()
+        try:
+            yield
+        finally:
+            self.lock.release()
+
+
 class ToolRouter:
     """Local tools + HA-MCP tools behind the ToolBridgeLike surface
     (``declarations()`` / ``dispatch()``) the engines and console already use."""
@@ -462,7 +515,7 @@ class ToolRouter:
             retry_delay_s=None,
             next_retry_at=None,
         )
-        self._fetch_lock = asyncio.Lock()
+        self._gate = _ToolGate()
         self._recovery_wakeup = asyncio.Event()
         self._mcp_epoch = 0
         self._services_epoch = 0
@@ -472,13 +525,21 @@ class ToolRouter:
         self._entity_index_at = 0.0
         self._entity_lock = asyncio.Lock()
         self.timers = HomeAssistantTimers(client, supervisor_token)
+        self.wall_timers = WallTimers(client, supervisor_token)
         # The integration's robot and car rules, shared with the PodView panel.
         self.integration_rules = IntegrationRules(client, supervisor_token)
         self._podview_music_owner = None
+        self.voice_panel = voice_panel.VoicePanel(self)
 
     def attach_podview_music_owner(self, owner: Any) -> None:
         """Register the existing display bridge; no second source or speech owner."""
         self._podview_music_owner = owner
+
+    def wall_talk_opened(self, session: object) -> None:
+        """The wall's own conversation may use the music tools of the room it speaks for."""
+        opened = getattr(self._podview_music_owner, "wall_talk_opened", None)
+        if callable(opened):
+            opened(session)
 
     # ------------------------------------------------------------------ startup
     healthy: bool = True  # last REAL-probe outcome; wake speaks up when False
@@ -834,6 +895,7 @@ class ToolRouter:
                 else None
             )
             self.timers.discover(domains)
+            self.wall_timers.discover(domains)
             self.integration_rules.discover(domains)
             self._services_retry = None
             snap = self._discovery
@@ -876,6 +938,7 @@ class ToolRouter:
             )
             self._recovery_wakeup.set()
             self.timers.discover([])
+            self.wall_timers.discover([])
             self.integration_rules.discover([])
             snap = self._discovery
             self._discovery = _DiscoverySnapshot(
@@ -902,7 +965,7 @@ class ToolRouter:
     async def _refresh(self, *, force: bool = False) -> None:
         if self._mcp is None:
             return
-        async with self._fetch_lock:
+        async with self._gate.discovery():
             snap = self._discovery
             if self._mcp_api_id(self._mcp) != "assist":
                 self._record_discovery_failure(
@@ -1129,6 +1192,24 @@ class ToolRouter:
             self._hub.set_service("mcp", "down")
         self._recovery_wakeup.set()
 
+    def _record_slow_call(self, error: Exception | str) -> None:
+        """One call got no answer in time. The known functions stay for everyone else.
+
+        The next probe comes soon and asks Home Assistant itself: if it is gone, that empties
+        the list; if only this one call was slow, nothing is lost.
+        """
+        snap = self._discovery
+        attempt = snap.retry_attempt + 1
+        delay = _RECOVERY_BACKOFF_S[min(attempt - 1, len(_RECOVERY_BACKOFF_S) - 1)]
+        self._discovery = replace(
+            snap,
+            last_error=str(error)[:500],
+            retry_attempt=attempt,
+            retry_delay_s=delay,
+            next_retry_at=time.time() + delay,
+        )
+        self._recovery_wakeup.set()
+
     def next_probe_delay(self) -> float:
         snap = self._discovery
         delay = _TOOLS_TTL_S
@@ -1325,10 +1406,18 @@ class ToolRouter:
                     },
                 ]
             )
+        # Declarations are handed out detached: a session may not change the shared contract.
+        declarations.extend(json.loads(json.dumps(self.voice_panel.declarations())))
         return declarations
 
     def timer_declarations(self, endpoint: str) -> list[dict]:
-        return self.timers.declarations(endpoint)
+        return self._timer_owner(endpoint).declarations(endpoint)
+
+    def _timer_owner(self, endpoint: str) -> HomeAssistantTimers:
+        return self.wall_timers if endpoint == WALL_TIMERS else self.timers
+
+    async def prepare_wall_timers(self) -> None:
+        await self.wall_timers.prepare()
 
     @staticmethod
     def _compose_declarations(
@@ -1365,6 +1454,7 @@ class ToolRouter:
             | set(playback_targets.TOOLS)
             | _PODVIEW_MUSIC_TOOLS
             | {_PODVIEW_PLAY_MUSIC}
+            | voice_panel.NAMES
         )
         decls += [json.loads(json.dumps(t)) for t in mcp_tools if t["name"] not in local_names]
         return decls
@@ -1494,13 +1584,13 @@ class ToolRouter:
     ) -> dict:
         # One lease spans schema verification, target resolution, policy and the
         # physical MCP send. Discovery cannot replace a same-name contract between
-        # those steps.
+        # those steps. Calls share it: a slow one never holds up another room.
         logged: list[str] = []
         token = _TOOL_LOGGED.set(logged)
         observed = podview_voice_faults.music_reported.set(False)
         action = "voice_music_start" if name == _PODVIEW_PLAY_MUSIC else "voice_tool"
         try:
-            async with self._fetch_lock:
+            async with self._gate.call():
                 result = await self._dispatch_locked(
                     name,
                     args,
@@ -1623,6 +1713,10 @@ class ToolRouter:
                 result = {**result, "error": _NO_MUSIC_CARD}
             self._log_tool(name, result, dispatch_args)
             return result
+        if name in voice_panel.NAMES:
+            return await self._dispatch_voice_panel(
+                name, dispatch_args, declaration, execution_context, execution_guard
+            )
         if name in DEVICE_TOOL_NAMES:
             return await self._dispatch_device(
                 name,
@@ -1646,7 +1740,7 @@ class ToolRouter:
                 return self._stale_execution()
             try:
                 result = await asyncio.wait_for(
-                    self.timers.dispatch(
+                    self._timer_owner(timer_endpoint).dispatch(
                         name,
                         dispatch_args,
                         timer_endpoint,
@@ -1759,6 +1853,29 @@ class ToolRouter:
             )
         self._log_tool(name, result, dispatch_args)
         return result
+
+    async def _dispatch_voice_panel(
+        self,
+        name: str,
+        args: dict,
+        declaration: dict,
+        context: ExecutionContext | None,
+        execution_guard: Callable[[], bool] | None,
+    ) -> dict:
+        """The wall's own functions: validated, policed here, sent at most once by their owner."""
+        try:
+            Draft202012Validator(declaration["parameters"]).validate(args)
+        except Exception:
+            return {"ok": False, "error_kind": "bad_args", "error": "invalid arguments"}
+        denied = self.execution_policy.authorize(
+            name, args, context=context, trusted_risk=self.voice_panel.risk(name, args)
+        )
+        if denied is not None:
+            return denied
+        current = execution_guard or (lambda: True)
+        if not current():
+            return self._stale_execution()
+        return await self.voice_panel.dispatch(name, args, current)
 
     async def _dispatch_podview_music(
         self,
@@ -2198,37 +2315,49 @@ class ToolRouter:
         execution_guard: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Execute a bounded room request as individually pinned HA intent calls."""
-        results: list[dict[str, Any]] = []
-        active_args: dict[str, Any] | None = None
         deadline_owner = (self._mcp, self._mcp_epoch, self._discovery.generation)
+        guard_kwargs: _DispatchKwargs = (
+            {"execution_guard": execution_guard} if execution_guard is not None else {}
+        )
+        gate = asyncio.Semaphore(_ROOM_PARALLEL)
+        sent: set[str] = set()
+
+        async def one(call_args: dict[str, Any]) -> dict[str, Any]:
+            async with gate:
+                if execution_guard is not None and not execution_guard():
+                    return self._stale_execution()
+                sent.add(call_args["name"])
+                return await self._dispatch(name, call_args, **guard_kwargs)
+
+        # The room answers as one: every target gets its own single command, side by side.
+        # One user tool-call gets one deadline, however many lights the room has.
+        tasks = [asyncio.create_task(one(call_args), name="room-target") for call_args in calls]
         try:
-            # One user tool-call gets one deadline. Never multiply the conversational
-            # timeout by the number of lights in a room.
-            async with asyncio.timeout(C.TOOL_TIMEOUT_S):
-                for call_args in calls:
-                    active_args = call_args
-                    if execution_guard is not None and not execution_guard():
-                        result = self._stale_execution()
-                        results.append({"target": call_args["name"], "result": result})
-                        break
-                    guard_kwargs: _DispatchKwargs = (
-                        {"execution_guard": execution_guard} if execution_guard is not None else {}
-                    )
-                    result = await self._dispatch(name, call_args, **guard_kwargs)
-                    self._log_tool(name, result, call_args)
-                    results.append({"target": call_args["name"], "result": result})
-                    active_args = None
-        except TimeoutError:
-            if active_args is not None:
-                self._recover_mcp_deadline(name, deadline_owner, execution_guard)
-            result = {
-                "ok": False,
-                "error_kind": "timeout",
-                "error": "the room action exceeded the single tool deadline",
-            }
-            target = active_args["name"] if active_args else "remaining_targets"
-            self._log_tool(name, result, active_args or {})
-            results.append({"target": target, "result": result})
+            _, late = await asyncio.wait(tasks, timeout=C.TOOL_TIMEOUT_S)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if late:
+            self._recover_mcp_deadline(name, deadline_owner, execution_guard)
+        results: list[dict[str, Any]] = []
+        for call_args, task in zip(calls, tasks, strict=True):
+            if task not in late:
+                result = task.result()
+            elif call_args["name"] in sent:
+                result = {
+                    "ok": False,
+                    "error_kind": "timeout",
+                    "error": "the room action exceeded the single tool deadline",
+                }
+            else:
+                result = {
+                    "ok": False,
+                    "error_kind": "not_sent",
+                    "error": "the deadline passed before this command was sent",
+                }
+            self._log_tool(name, result, call_args)
+            results.append({"target": call_args["name"], "result": result})
         failed = [item for item in results if not item["result"].get("ok")]
         if failed:
             return {
@@ -2249,9 +2378,8 @@ class ToolRouter:
         owner: tuple[HomeAssistantMCP | None, int, int],
         execution_guard: Callable[[], bool] | None,
     ) -> None:
-        # The router deadline can cancel an HTTP exchange before httpx reports a
-        # connection-shaped error. Hand only that MCP owner to existing recovery;
-        # never replay the timed-out action or disturb a newer discovery/session.
+        # Have the existing recovery check that MCP owner soon; never replay the
+        # timed-out action or disturb a newer discovery/session.
         mcp, epoch, generation = owner
         if (
             mcp is None
@@ -2263,9 +2391,7 @@ class ToolRouter:
             or (execution_guard is not None and not execution_guard())
         ):
             return
-        self._record_discovery_failure(
-            McpError(f"MCP {name}: tool dispatch deadline exceeded", connection_shaped=True)
-        )
+        self._record_slow_call(f"MCP {name}: tool dispatch deadline exceeded")
 
     async def approve_action(
         self,
@@ -2493,6 +2619,8 @@ class ToolRouter:
             # HA core maps TurnOn -> open and TurnOff -> close.  Opening an unknown
             # valve is not generally reversible/safe; closing is conservative.
             return None if turning_on else Risk.LOW_RISK
+        if domain == "scene":
+            return Risk.LOW_RISK if turning_on and _harmless_scene(entity) else None
         # Alarm panels are not part of HA core's HassTurnOn/Off handler.  Without an
         # exact declared arm/disarm tool contract, neither direction is granted here.
         return None
@@ -2716,8 +2844,6 @@ class ToolRouter:
                     "error": "home control is not connected",
                 }
             if name not in self._discovery.mcp_names:
-                await self._refresh(force=True)  # a reload may have added the tool
-            if name not in self._discovery.mcp_names:
                 return {"ok": False, "error_kind": "bad_args", "error": f"unknown tool {name}"}
             if execution_guard is not None and not execution_guard():
                 return self._stale_execution()
@@ -2728,7 +2854,9 @@ class ToolRouter:
             )
             return compact_weather_result(name, _mcp_result_to_contract(result, tool_name=name))
         except McpError as e:
-            if e.connection_shaped:
+            if e.slow_call:
+                self._record_slow_call(e)
+            elif e.connection_shaped:
                 self._record_discovery_failure(e)
             return {
                 "ok": False,
@@ -3587,6 +3715,9 @@ class ToolRouter:
         logged = _TOOL_LOGGED.get()
         if logged is not None:
             logged.append(name)
+        if name in voice_panel.NAMES:  # Household names and chores never reach the log.
+            log.info("tool %s -> %s", name, "ok" if result.get("ok") else result.get("error_kind"))
+            return
         if name == _PODVIEW_PLAY_MUSIC:
             if result.get("ok"):
                 log.info("tool podview_play_music -> ok")

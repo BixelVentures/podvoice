@@ -324,6 +324,17 @@ describe('Opskrifter on HA', () => {
     expect(useNav.getState().stack.at(-1)?.screen).toBe('timers');
   });
 
+  it('a step timer that did not start says so at the step that was tapped, not under the whole list', async () => {
+    const user = userEvent.setup();
+    mount();
+    fake.handle('podvoice.timer_command_v2', () => ({response: {ok: false, error: 'too_many_timers'}}));
+    const page = await openBurger(user);
+    await user.click(await within(page).findByRole('button', {name: 'Start timer på 30 min'}));
+    const said = await within(page).findByText(/for mange timere/);
+    expect(said.closest('li')?.getAttribute('data-step')).toBe('2');
+    expect(within(page).getAllByText(/for mange timere/)).toHaveLength(1);
+  });
+
   it('another recipe in progress is a line with »Gå til«; its »Start« asks to end the active one first', async () => {
     const user = userEvent.setup();
     mount();

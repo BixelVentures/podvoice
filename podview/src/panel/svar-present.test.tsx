@@ -17,7 +17,7 @@ import {AUTO_RETURN_MS, PRESENT_FRESH_MS, PRESENT_QUIET_MS, resetSvarPresent} fr
 
 let fake: FakeHass;
 
-function mount() {
+function mount(setup?: (own: FakeHass) => void) {
   // Only this test's fake feeds the transport (an earlier test's fake may still publish late effects).
   let own: FakeHass | null = null;
   own = createFakeHass({confirmMs: 20, onChange: hass => {
@@ -27,6 +27,7 @@ function mount() {
     });
   }});
   fake = own;
+  setup?.(own);
   transport.setPanel(FAKE_PANEL);
   transport.setHass(fake.hass);
   transport.resync();
@@ -206,6 +207,34 @@ describe('a voice answer on the wall', () => {
     advance(AUTO_RETURN_MS + 100);
     expect(shown()).toBe('home');
     await answer();
+    expect(shown()).toBe('home');
+  });
+
+  it('opens a new answer although the saved ones cannot be read; those never open by themselves when they come', async () => {
+    let missing = true;
+    let own: FakeHass | null = null;
+    const push = () => missing ? {...(liveAnswerPush() as object), history: null} : liveAnswerPush();
+    mount(created => {
+      own = created;
+      created.subscribers.set('podvoice/answers_subscribe', push);
+    });
+    advance(10);
+    await flush();
+    advance(PRESENT_QUIET_MS * 2);
+    await flush();
+    expect(own).toBeTruthy();
+    expect(shown()).toBe('home');
+    await answer();
+    expect(shown()).toBe('answers');
+    expect(document.querySelector('[data-answer-card]')?.getAttribute('data-answer-id')).toContain('e'.repeat(32));
+    advance(AUTO_RETURN_MS + 100);
+    expect(shown()).toBe('home');
+    missing = false;
+    addonAnswers.live = false;
+    act(() => { fake.pushAll('podvoice/answers_subscribe'); });
+    await flush();
+    advance(PRESENT_QUIET_MS * 2);
+    await flush();
     expect(shown()).toBe('home');
   });
 

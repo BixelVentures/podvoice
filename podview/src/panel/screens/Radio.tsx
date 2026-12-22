@@ -18,7 +18,14 @@ import {useSpeakerRoom} from './music-speakers';
 import {useRadioNow} from './radio-now';
 import type {RadioNow} from './radio-now';
 
-function heroLines(now: RadioNow): {status: string; title: string; sub: string} {
+// A start that failed is told where the eye is, over what stands in the hero otherwise; `notice` is the wish's words.
+function heroLines(now: RadioNow, notice: string): {status: string; title: string; sub: string} {
+  const lines = standingLines(now);
+  if (!now.failed || now.phase === 'starter') return lines;
+  return {...lines, status: `${now.failed.station} ${now.failed.unknown ? 'svarede ikke' : 'startede ikke'}`, sub: notice};
+}
+
+function standingLines(now: RadioNow): {status: string; title: string; sub: string} {
   const {phase, station, current, stations, stopping, reason} = now;
   if (phase === 'ikketilg') return {status: 'Ikke tilgængelig', title: 'Radio', sub: reason};
   if (!station) return {status: 'Ingen station valgt', title: 'Vælg station', sub: `${String(stations.length)} stationer`};
@@ -114,7 +121,7 @@ export function RadioScreen() {
   }, []);
   const {phase, station, stations, live, destination, retry} = now;
   const off = phase === 'ikketilg';
-  const lines = heroLines(now);
+  const lines = heroLines(now, wishNotice(wish));
   // »Spiller på« only beside a station the hero shows playing (the radio is the source); else »Afspil på«.
   const radioLive = phase === 'spiller' && !!station;
   const where = now.current && radioLive ? now.current : destination;
@@ -164,7 +171,7 @@ export function RadioScreen() {
           ))}
         </div>
       </section>
-      <Notice text={wishNotice(wish)} />
+      <Notice text={now.failed ? '' : wishNotice(wish)} />
       <TargetSheet now={now} isOpen={sheet} onClose={closeSheet} />
     </section>
   );

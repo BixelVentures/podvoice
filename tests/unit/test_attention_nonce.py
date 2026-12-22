@@ -117,3 +117,30 @@ async def test_invalid_challenge_cannot_emit_begin(process, revision):
         with pytest.raises(AttentionDown):
             await att.challenge("kitchen")
     assert sent == ["GET"]
+
+
+@pytest.mark.parametrize("first", ["lost", "refused"])
+async def test_only_a_begin_with_no_missing_answer_gives_up_its_release_identity(first):
+    """A refusal proves nothing about an earlier BEGIN whose answer was lost."""
+    answers = [first, "refused"]
+    held = {"process": PROCESS, "revision": "4"}
+
+    async def wire(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"rooms": {"kitchen": {"challenge": held}}})
+        if answers.pop(0) == "lost":
+            raise httpx.ReadTimeout("inert response lost", request=request)
+        return httpx.Response(409)
+
+    async with httpx.AsyncClient(
+        base_url="http://inert", transport=httpx.MockTransport(wire)
+    ) as http:
+        hb = Heartbeat(AttentionClient("http://inert", client=http), period_ms=10000, jitter_ms=0)
+        hb.start("kitchen", 5, 2000)
+        try:
+            assert await hb._beat_once(hb._target) is False
+            assert (hb.lease is not None) is (first == "lost")
+            assert await hb._beat_once(hb._target) is False
+            assert (hb.lease is not None) is (first == "lost")
+        finally:
+            await hb.stop()

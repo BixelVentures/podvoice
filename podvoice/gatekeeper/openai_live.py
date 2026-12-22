@@ -20,7 +20,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from importlib import import_module
 from typing import Any
 
@@ -41,6 +41,7 @@ from .provider_budget import (
 from .talk import NAVIGATION_TOOL
 from .tool_wire import realtime_function_tool
 from .voice import ToolCall
+from .voice_panel import guidance as voice_panel_guidance
 
 _LOG = logging.getLogger(__name__)
 
@@ -233,6 +234,8 @@ class LiveBackendComplete:
     generation: int
     tool_call_count: int = 0
     final_message: str | None = None
+    partial_text: str | None = None  # What an unfinished answer reached before it was cut.
+    error_code: str | None = None  # The provider's own known code for an unfinished answer.
 
 
 @dataclass(frozen=True)
@@ -275,6 +278,48 @@ LiveEvent = (
 class LiveProtocolError(ConnectionError):
     """Bounded static diagnostics, never server text, tool arguments or credentials."""
 
+    def __init__(self, message: str, *, code: object = None) -> None:
+        super().__init__(message)
+        # The provider's own error code, when it is one of the known ones.
+        self.code = code if isinstance(code, str) and code in _DIAGNOSTIC_ERROR_CODES else None
+
+
+@lru_cache(maxsize=256)
+def _check_schema(text: str) -> None:
+    """Refuse a function whose schema is invalid. Its exact text is checked once, not per talk."""
+    schema = json.loads(text)
+    Draft202012Validator.check_schema(schema)
+    nodes = [schema]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, dict):
+            for keyword in ("$ref", "$dynamicRef"):
+                if keyword in node and not str(node[keyword]).startswith("#"):
+                    raise LiveProtocolError("external_tool_schema_reference")
+            nodes.extend(node.values())
+        elif isinstance(node, list):
+            nodes.extend(node)
+
+
+def _partial_text(parts: object) -> str | None:
+    """The text a cut-off answer reached, bounded like any other result."""
+    if not isinstance(parts, list):
+        return None
+    texts = [
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and part.get("type") == "output_text"
+        and isinstance(part.get("text"), str)
+    ]
+    text = "\n".join(texts).strip()
+    return text if text and len(text.encode()) <= MAX_TOOL_RESULT_BYTES else None
+
+
+def _error_code(event: dict) -> object:
+    error = event.get("error")
+    return error.get("code") if isinstance(error, dict) else None
+
 
 @dataclass
 class _Response:
@@ -282,6 +327,7 @@ class _Response:
     calls: list[dict[str, Any]]
     input_index: int
     final_message: str | None = None
+    partial_text: str | None = None
     message_rejected: bool = False
 
 
@@ -338,7 +384,7 @@ class OpenAILiveSession:
         instructions: str = "",
         backend_instructions: str = "",
         confirmation_enabled: bool = False,
-        room_context: str = "",
+        room_context: str | Callable[[], str] = "",
         input_rate: int = 16000,
         voice: str = "marin",
         backend_model: str = "gpt-6-sol",
@@ -383,7 +429,7 @@ class OpenAILiveSession:
         self.backend_instructions = backend_instructions
         # Thin enables this only after its complete capture/rotation capability check.
         self.confirmation_enabled = confirmation_enabled
-        self.room_context = room_context
+        self._room_context = room_context
         self._next_confirmation: PendingAction | None = None
         self._next_confirmation_text: tuple[tuple[str, str], ...] = ()
         self.input_rate = input_rate
@@ -430,6 +476,7 @@ class OpenAILiveSession:
         self._continuation_inflight = False
         self._text_continuation_id: str | None = None
         self._terminal_receipt: _TerminalReceipt | None = None
+        self.started_prepared = False  # This connection used an answer prepared before the tap.
         self._validators: dict[str, Draft202012Validator] = {}
         self._resampler = StreamResampler(input_rate, 24000)
         self.final_usage_seconds: float | None = None
@@ -438,6 +485,11 @@ class OpenAILiveSession:
         self._usage_session_id: str | None = None
         self._usage_voice_seconds: float | None = None
         self._usage_backend: dict[str, dict | None] = {}
+
+    @property
+    def room_context(self) -> str:
+        """Where this conversation stands, as it is known now."""
+        return self._room_context() if callable(self._room_context) else self._room_context
 
     @property
     def webrtc_offer(self) -> str | None:
@@ -556,17 +608,7 @@ class OpenAILiveSession:
                 or not isinstance(schema, dict)
             ):
                 raise LiveProtocolError("invalid_tool_declaration")
-            Draft202012Validator.check_schema(schema)
-            nodes = [schema]
-            while nodes:
-                node = nodes.pop()
-                if isinstance(node, dict):
-                    for keyword in ("$ref", "$dynamicRef"):
-                        if keyword in node and not str(node[keyword]).startswith("#"):
-                            raise LiveProtocolError("external_tool_schema_reference")
-                    nodes.extend(node.values())
-                elif isinstance(node, list):
-                    nodes.extend(node)
+            _check_schema(json.dumps(schema, sort_keys=True))
             validators[name] = Draft202012Validator(schema, format_checker=FormatChecker())
             wire.append({**realtime_function_tool(declaration), "strict": False})
         self._validators = validators
@@ -593,10 +635,12 @@ class OpenAILiveSession:
         if NAVIGATION_TOOL in names:
             instructions += (
                 "\nKun hvis brugeren nu udtrykkeligt beder om at se en side på denne PodView-skærm "
-                "eller gå tilbage, delegér straks til podview_navigate. At åbne Kø, Lys eller Timere "
+                "(også én opskrift eller et trin i den, en pligtdag, et lysrum eller et tidligere "
+                "svar) eller gå tilbage, delegér straks til podview_navigate. At åbne Kø, Lys eller Timere "
                 "ændrer intet på enhederne. Spørgsmål om indhold skal besvares uden sideskift. "
                 "Bekræft kun åbning efter opened. Gentag aldrig forsøget ved manglende bekræftelse."
             )
+        backend_instructions += voice_panel_guidance(names)
         instructions = _primary_tool_inventory(instructions, names)
         configuration: dict[str, Any] = {
             "model": self.model,
@@ -809,6 +853,7 @@ class OpenAILiveSession:
                         session_id, answer, receipt = await self._open_webrtc(
                             configuration, generation
                         )
+                        self.started_prepared = receipt is not None
                         if not isinstance(session_id, str) or not session_id:
                             raise LiveProtocolError("invalid_live_webrtc_session")
                         self._observe_private_contract("talk_create_return", generation)
@@ -1182,7 +1227,7 @@ class OpenAILiveSession:
         if kind == "error":
             self._observe_provider_error(event, generation, stage="session")
             self._cancel_terminal_receipt()
-            raise LiveProtocolError("live_provider_error")
+            raise LiveProtocolError("live_provider_error", code=_error_code(event))
         if kind == "session.started":
             session_id = event["session"]["id"]
             if self.transport == "webrtc":
@@ -1397,7 +1442,7 @@ class OpenAILiveSession:
                 delegation_id=delegation,
                 response_id=state.id if state is not None else None,
             )
-            raise LiveProtocolError("live_backend_error")
+            raise LiveProtocolError("live_backend_error", code=_error_code(event))
         # Unknown nested informational/delta events require no task correlation.
         if kind not in {
             "response.created",
@@ -1495,6 +1540,8 @@ class OpenAILiveSession:
                     and len(parts[0]["text"].encode()) <= MAX_TOOL_RESULT_BYTES
                     and not parts[0].get("annotations")
                 )
+                if not valid and item.get("status") == "incomplete":
+                    state.partial_text = _partial_text(parts)
                 if not valid or state.final_message is not None:
                     state.message_rejected = True
                 elif not state.message_rejected:
@@ -1522,6 +1569,8 @@ class OpenAILiveSession:
             self.provider_budget.account_usage(
                 self.api_key, self.backend_model, usage["total_tokens"], lease=self._lease
             )
+        details = response.get("status_details")
+        details = details if status != "completed" and isinstance(details, dict) else None
         self._emit(
             LiveBackendComplete(
                 delegation,
@@ -1533,11 +1582,12 @@ class OpenAILiveSession:
                 state.final_message
                 if status == "completed" and not state.calls and not state.message_rejected
                 else None,
+                state.partial_text or state.final_message if status != "completed" else None,
+                LiveProtocolError("", code=_error_code(details or {})).code,
             )
         )
         if status != "completed":
-            details = response.get("status_details")
-            if isinstance(details, dict):
+            if details is not None:
                 self._observe_provider_error(
                     details,
                     generation,
@@ -1545,7 +1595,10 @@ class OpenAILiveSession:
                     delegation_id=delegation,
                     response_id=state.id,
                 )
-            raise LiveProtocolError("live_backend_not_completed")
+            # One answer failed, not the conversation: its calls are never released, and
+            # ThinSession tells the user. Only a real connection fault ends the talk.
+            self._cancel_terminal_receipt()
+            return
         receipt = self._terminal_receipt
         if (
             receipt is not None
