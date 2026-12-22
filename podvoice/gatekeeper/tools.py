@@ -20,7 +20,7 @@ import math
 import re
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -107,6 +107,7 @@ _NO_MUSIC_CARD = (
     "Valget er ikke længere aktuelt. Start ny musik med podview_play_music "
     "(query, og room, hvis brugeren nævner et rum)."
 )
+_ROOM_PARALLEL = 4  # Commands sent side by side to the targets of one room.
 _RECOVERY_BACKOFF_S = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
 # Realtime receives these declarations in every new session.  These caps leave bounded
 # room for Prompt V6, conversation audio/text and tool results while comfortably
@@ -395,6 +396,45 @@ async def supervisor_home_event_socket():
             yield socket
 
 
+class _ToolGate:
+    """Calls run side by side; the function list is only replaced while none of them runs.
+
+    A discovery waiting its turn never holds a call up, and a call that arrives during one
+    waits for it, so it is checked against the newest list.
+    """
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self._running = 0
+        self._none = asyncio.Event()
+        self._none.set()
+
+    @asynccontextmanager
+    async def call(self) -> AsyncIterator[None]:
+        async with self.lock:
+            self._running += 1
+            self._none.clear()
+        try:
+            yield
+        finally:
+            self._running -= 1
+            if not self._running:
+                self._none.set()
+
+    @asynccontextmanager
+    async def discovery(self) -> AsyncIterator[None]:
+        while True:
+            await self._none.wait()
+            await self.lock.acquire()
+            if not self._running:
+                break
+            self.lock.release()
+        try:
+            yield
+        finally:
+            self.lock.release()
+
+
 class ToolRouter:
     """Local tools + HA-MCP tools behind the ToolBridgeLike surface
     (``declarations()`` / ``dispatch()``) the engines and console already use."""
@@ -462,7 +502,7 @@ class ToolRouter:
             retry_delay_s=None,
             next_retry_at=None,
         )
-        self._fetch_lock = asyncio.Lock()
+        self._gate = _ToolGate()
         self._recovery_wakeup = asyncio.Event()
         self._mcp_epoch = 0
         self._services_epoch = 0
@@ -905,7 +945,7 @@ class ToolRouter:
     async def _refresh(self, *, force: bool = False) -> None:
         if self._mcp is None:
             return
-        async with self._fetch_lock:
+        async with self._gate.discovery():
             snap = self._discovery
             if self._mcp_api_id(self._mcp) != "assist":
                 self._record_discovery_failure(
@@ -1130,6 +1170,24 @@ class ToolRouter:
         self.healthy = False
         if self._hub is not None:
             self._hub.set_service("mcp", "down")
+        self._recovery_wakeup.set()
+
+    def _record_slow_call(self, error: Exception | str) -> None:
+        """One call got no answer in time. The known functions stay for everyone else.
+
+        The next probe comes soon and asks Home Assistant itself: if it is gone, that empties
+        the list; if only this one call was slow, nothing is lost.
+        """
+        snap = self._discovery
+        attempt = snap.retry_attempt + 1
+        delay = _RECOVERY_BACKOFF_S[min(attempt - 1, len(_RECOVERY_BACKOFF_S) - 1)]
+        self._discovery = replace(
+            snap,
+            last_error=str(error)[:500],
+            retry_attempt=attempt,
+            retry_delay_s=delay,
+            next_retry_at=time.time() + delay,
+        )
         self._recovery_wakeup.set()
 
     def next_probe_delay(self) -> float:
@@ -1503,13 +1561,13 @@ class ToolRouter:
     ) -> dict:
         # One lease spans schema verification, target resolution, policy and the
         # physical MCP send. Discovery cannot replace a same-name contract between
-        # those steps.
+        # those steps. Calls share it: a slow one never holds up another room.
         logged: list[str] = []
         token = _TOOL_LOGGED.set(logged)
         observed = podview_voice_faults.music_reported.set(False)
         action = "voice_music_start" if name == _PODVIEW_PLAY_MUSIC else "voice_tool"
         try:
-            async with self._fetch_lock:
+            async with self._gate.call():
                 result = await self._dispatch_locked(
                     name,
                     args,
@@ -2207,37 +2265,49 @@ class ToolRouter:
         execution_guard: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Execute a bounded room request as individually pinned HA intent calls."""
-        results: list[dict[str, Any]] = []
-        active_args: dict[str, Any] | None = None
         deadline_owner = (self._mcp, self._mcp_epoch, self._discovery.generation)
+        guard_kwargs: _DispatchKwargs = (
+            {"execution_guard": execution_guard} if execution_guard is not None else {}
+        )
+        gate = asyncio.Semaphore(_ROOM_PARALLEL)
+        sent: set[str] = set()
+
+        async def one(call_args: dict[str, Any]) -> dict[str, Any]:
+            async with gate:
+                if execution_guard is not None and not execution_guard():
+                    return self._stale_execution()
+                sent.add(call_args["name"])
+                return await self._dispatch(name, call_args, **guard_kwargs)
+
+        # The room answers as one: every target gets its own single command, side by side.
+        # One user tool-call gets one deadline, however many lights the room has.
+        tasks = [asyncio.create_task(one(call_args), name="room-target") for call_args in calls]
         try:
-            # One user tool-call gets one deadline. Never multiply the conversational
-            # timeout by the number of lights in a room.
-            async with asyncio.timeout(C.TOOL_TIMEOUT_S):
-                for call_args in calls:
-                    active_args = call_args
-                    if execution_guard is not None and not execution_guard():
-                        result = self._stale_execution()
-                        results.append({"target": call_args["name"], "result": result})
-                        break
-                    guard_kwargs: _DispatchKwargs = (
-                        {"execution_guard": execution_guard} if execution_guard is not None else {}
-                    )
-                    result = await self._dispatch(name, call_args, **guard_kwargs)
-                    self._log_tool(name, result, call_args)
-                    results.append({"target": call_args["name"], "result": result})
-                    active_args = None
-        except TimeoutError:
-            if active_args is not None:
-                self._recover_mcp_deadline(name, deadline_owner, execution_guard)
-            result = {
-                "ok": False,
-                "error_kind": "timeout",
-                "error": "the room action exceeded the single tool deadline",
-            }
-            target = active_args["name"] if active_args else "remaining_targets"
-            self._log_tool(name, result, active_args or {})
-            results.append({"target": target, "result": result})
+            _, late = await asyncio.wait(tasks, timeout=C.TOOL_TIMEOUT_S)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if late:
+            self._recover_mcp_deadline(name, deadline_owner, execution_guard)
+        results: list[dict[str, Any]] = []
+        for call_args, task in zip(calls, tasks, strict=True):
+            if task not in late:
+                result = task.result()
+            elif call_args["name"] in sent:
+                result = {
+                    "ok": False,
+                    "error_kind": "timeout",
+                    "error": "the room action exceeded the single tool deadline",
+                }
+            else:
+                result = {
+                    "ok": False,
+                    "error_kind": "not_sent",
+                    "error": "the deadline passed before this command was sent",
+                }
+            self._log_tool(name, result, call_args)
+            results.append({"target": call_args["name"], "result": result})
         failed = [item for item in results if not item["result"].get("ok")]
         if failed:
             return {
@@ -2258,9 +2328,8 @@ class ToolRouter:
         owner: tuple[HomeAssistantMCP | None, int, int],
         execution_guard: Callable[[], bool] | None,
     ) -> None:
-        # The router deadline can cancel an HTTP exchange before httpx reports a
-        # connection-shaped error. Hand only that MCP owner to existing recovery;
-        # never replay the timed-out action or disturb a newer discovery/session.
+        # Have the existing recovery check that MCP owner soon; never replay the
+        # timed-out action or disturb a newer discovery/session.
         mcp, epoch, generation = owner
         if (
             mcp is None
@@ -2272,9 +2341,7 @@ class ToolRouter:
             or (execution_guard is not None and not execution_guard())
         ):
             return
-        self._record_discovery_failure(
-            McpError(f"MCP {name}: tool dispatch deadline exceeded", connection_shaped=True)
-        )
+        self._record_slow_call(f"MCP {name}: tool dispatch deadline exceeded")
 
     async def approve_action(
         self,
@@ -2725,8 +2792,6 @@ class ToolRouter:
                     "error": "home control is not connected",
                 }
             if name not in self._discovery.mcp_names:
-                await self._refresh(force=True)  # a reload may have added the tool
-            if name not in self._discovery.mcp_names:
                 return {"ok": False, "error_kind": "bad_args", "error": f"unknown tool {name}"}
             if execution_guard is not None and not execution_guard():
                 return self._stale_execution()
@@ -2737,7 +2802,9 @@ class ToolRouter:
             )
             return compact_weather_result(name, _mcp_result_to_contract(result, tool_name=name))
         except McpError as e:
-            if e.connection_shaped:
+            if e.slow_call:
+                self._record_slow_call(e)
+            elif e.connection_shaped:
                 self._record_discovery_failure(e)
             return {
                 "ok": False,

@@ -522,7 +522,8 @@ async def test_room_batch_has_one_total_tool_deadline(monkeypatch) -> None:
 
     assert result["error_kind"] == "partial_failure"
     assert elapsed < 0.1
-    assert len(mcp.calls) == 1
+    # Side by side, so both were sent within it; each exactly once.
+    assert [args["name"] for _, args in mcp.calls] == ["light.one", "light.two"]
 
 
 async def test_router_uses_actual_cover_and_lock_inverse_semantics() -> None:
