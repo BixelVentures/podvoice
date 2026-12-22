@@ -1,7 +1,8 @@
 import {EMPTY_CATALOG} from '../../lib/ha/catalog';
 import {
-  dayPartOf, dayPartTitle, homeShortcuts, useFindWaiting, usePicks, usePlaylists, useRecentContexts,
+  dayPartOf, dayPartTitle, homeShortcuts, usePicks, usePlaylists, useRecentContexts, useWaitingReads,
 } from '../../lib/ha/find-music';
+import {genitive, useStartProfile} from '../../lib/ha/profile';
 import {useCatalog, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
@@ -36,7 +37,7 @@ export function MusicLarge() {
   const history = useRecentContexts(false);
   const own = library.data?.items ?? [];
   const recent = history.data?.items ?? [];
-  const waiting = useFindWaiting(state => state.reads);
+  const waiting = useWaitingReads();
   const push = useNav(state => state.push);
   const destination = useStartDestination();
   const starting = useStarting();
@@ -47,9 +48,13 @@ export function MusicLarge() {
   const items = moment?.length ? homeShortcuts(moment, recent, own) : settled ? homeShortcuts(undefined, recent, own)
     : [];
   const state = !items.length ? 'soeg' : moment?.length ? 'forslag' : heard.length ? 'seneste' : 'playlister';
-  const stale = moment?.length ? picks.data?.stale : waiting[heard.length ? 'recent' : 'playlists'];
+  const stale = moment?.length ? picks.data?.stale : waiting(heard.length ? 'recent' : 'playlists');
+  const borrowed = useStartProfile();
+  // A borrowed profile's lists are that person's, never »jeres«.
+  const whose = borrowed ? `Fra ${genitive(borrowed.name)} bibliotek` : null;
   const ctx = state === 'forslag' ? dayPartTitle(now, part)
-    : state === 'seneste' && heard.length < items.length ? 'Fra jeres musik' : TEXT[state].ctx;
+    : state === 'seneste' && heard.length < items.length ? whose ?? 'Fra jeres musik'
+      : state === 'playlister' && whose ? whose : TEXT[state].ctx;
   return (
     <Widget id="home-music" kind="musik" size="L" state={state} prim={TEXT[state].prim}
       ctx={items.length && stale ? 'Sidst hentet' : ctx} opens="find" description="Åbn Find musik"

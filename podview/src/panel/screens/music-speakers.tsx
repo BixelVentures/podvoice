@@ -7,6 +7,7 @@
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
+import {aboutProfile} from '../../lib/ha/errors';
 import {NOT_SENT_TEXT, OUTCOME, rejectedText, UNKNOWN_TEXT} from '../../lib/ha/outcome';
 import {commands, failed as failedWish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
@@ -81,7 +82,7 @@ export function useStartFailure(source?: string) {
   if (!failed || (source !== undefined && failed.source !== source)) return null;
   if (failed.outcome === 'unknown') return {level: 'handling' as const, title: UNKNOWN_TEXT};
   const title = failed.outcome === 'not_sent' ? NOT_SENT_TEXT
-    : rejectedText(failed.reason, failed.name);
+    : aboutProfile(failed.reason) ? failed.reason : rejectedText(failed.reason, failed.name);
   return {level: 'fejl' as const, title};
 }
 

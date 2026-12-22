@@ -1,3 +1,18 @@
+## 2.1.164
+
+- Skift Spotify-profil i søgefeltet i Find musik. Forslag og lister følger den valgte, og højttaleren skifter, når næste sang startes. Kræver Speakers 0.26.142 og Control 0.10.67.
+- PodView har mørke, varme farver fra Natskærms start og er lys igen om morgenen. Slås fra sammen med Natskærm.
+- En timer under en time er stor som et køkkenur på Ro. Timer nummer to ringer også, når den første ikke er besvaret, og er forbindelsen væk, ringer skærmen selv.
+- Pligter er enklere at tilføje og kan komme igen hver dag eller uge. Forslag kan fjernes for altid, og ugen viser op til seks pligter pr. person om dagen.
+- Find musik har genveje og store covers med egen afspil-knap. En sang fra en playliste fortsætter listen, og en sang på vej kan fortrydes.
+- Opskriften viser det aktuelle trin stort med én knap til det næste.
+- Robotten viser sine seneste ture og de dele, der snart skal skiftes.
+- Chad kan vise en bestemt opskrift, dag, lampe eller et svar, og styrer kø, pligter, robot og bil. Han spørger stadig, før bilen låses op.
+- Mikrofonen kan slås fra i op til et minut, uden at samtalen slutter. Chad lukker ikke, mens nogen taler.
+- Alle tal står i samme skrift, og lange titler glider roligt.
+- En boks bliver ikke længere usynlig, når skærmen er travl. Fejl siges med de samme fire sætninger på alle sider.
+- Et stille Wi-Fi-udfald ses på sekunder. Skærm og server bruger færre opslag. Integration 0.1.148.
+
 ## 2.1.163
 
 - Robot giver moppen tid til forvask efter en accepteret start ved basen. Integration 0.1.147.

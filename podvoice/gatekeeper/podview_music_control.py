@@ -92,7 +92,9 @@ _CONTENT_SOURCE_ACTIONS = frozenset({"play_track", "play_context", "play_episode
 _ACTIONS = frozenset(
     {"pause", "resume", "next", "previous", "seek", "volume", "play_track", "play_context"}
 )
-_ERRORS = frozenset(
+# PodConnect's own no to a start because of whose Spotify it is. Nothing was sent.
+PROFILE_ERRORS = frozenset({"profile_changed", "profile_plays_elsewhere", "profile_unconfirmed"})
+_ERRORS = PROFILE_ERRORS | frozenset(
     {
         "unavailable",
         "stale",

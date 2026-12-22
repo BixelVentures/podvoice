@@ -341,10 +341,11 @@ async function compare(page, actual, expected) {
     await shoot('timer-faerdig');
     await timers.getByRole('button', {name: /^Start igen/}).tap();
     await timers.getByText(/5:00|4:59/).first().waitFor();
-    // G7 #15: the running time is in mono, as the draft's; ±1 min is one stepper, − before + (owner, 6 Dec).
+    // G7 #15: the running time is in PodView's own type, in figures of one width; ±1 min is one
+    // stepper, − before + (owner, 6 Dec).
     const face = timers.locator('article[data-status=running]');
-    assert.match(await face.locator('[data-pv-digit]').first().evaluate(node => getComputedStyle(node).fontFamily),
-      /Plex Mono/);
+    assert.match(await face.locator('[data-pv-digit]').first().evaluate(node => getComputedStyle(node)
+      .fontVariantNumeric), /tabular-nums/);
     assert.deepEqual(await face.getByRole('button', {name: /^1 minut m/})
       .evaluateAll(keys => keys.map(key => key.getAttribute('aria-label'))), ['1 minut mindre', '1 minut mere']);
     await shoot('timer');

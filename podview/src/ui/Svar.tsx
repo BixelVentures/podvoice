@@ -10,6 +10,7 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useCallback, useId, useLayoutEffect, useRef} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
+import {ClockTime} from './ClockTime';
 import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {MotionList, MotionRow} from './MotionList';
@@ -137,7 +138,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
       <header className="relative flex h-8 flex-none items-center gap-2">
         <Glyph name={building ? 'answer' : icon} size={20} />
         <span className="truncate text-[15px] font-semibold text-pv-ink-2">{building ? 'Svarer…' : kind}</span>
-        <time className="flex-none font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</time>
+        <time className="flex-none text-[15px] font-medium text-pv-ink-3">{time}</time>
         {reading ? (
           <Button size="round" variant="lys" className="ml-auto" icon={reading.expanded ? 'collapse' : 'expand'}
             aria-label={reading.expanded ? reading.collapseLabel : 'Fuld skærm'}
@@ -153,7 +154,7 @@ export function SvarCard({tone = 'svar', icon, kind, time, title, question, long
               className="flex flex-col gap-2 border-b border-[rgb(var(--pv-rgb)/.12)] pt-6 pb-6">
               <span className="text-[15px] font-semibold text-pv-ink-2">
                 {`»${item.question}« `}
-                <time className="font-pv-mono font-medium text-pv-ink-3">{item.time}</time>
+                <time className="font-medium text-pv-ink-3">{item.time}</time>
               </span>
               <span className="text-[32px] leading-9 font-extrabold tracking-[-0.025em] wrap-break-word">
                 {item.answer}
@@ -203,7 +204,7 @@ export interface SvarFact {
   detail?: string;
 }
 
-/** Fakta: tiles side by side (16 apart, padding 24), the value in Plex Mono 56. */
+/** Fakta: tiles side by side (16 apart, padding 24), the value in 56. */
 export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
   const cols = Math.min(3, Math.max(1, facts.length));
   return (
@@ -213,8 +214,8 @@ export function SvarFacts({facts}: {facts: readonly SvarFact[]}) {
         <div key={fact.id} className={cx(MD, 'flex min-h-[200px] flex-col justify-between gap-4 p-6',
           '@max-[540px]/session:min-h-0 @max-[540px]/session:gap-2 @max-[540px]/session:p-4')}>
           <dt className="text-[15px] font-semibold text-pv-ink-3">{fact.label}</dt>
-          <dd className={cx('font-pv-mono font-medium wrap-anywhere', fact.value.length > 9
-            ? 'text-[36px] leading-[1.05] tracking-[-0.04em]' : 'text-[56px] leading-[.95] tracking-[-0.06em]')}>
+          <dd className={cx('font-semibold wrap-anywhere', fact.value.length > 9
+            ? 'text-[36px] leading-[1.05] tracking-[-0.03em]' : 'text-[56px] leading-[.95] tracking-[-0.045em]')}>
             {fact.value}
           </dd>
           {fact.detail ? <dd className="text-[15px] leading-5 text-pv-ink-2">{fact.detail}</dd> : <dd />}
@@ -247,9 +248,10 @@ export function SvarScore({home, away, compact = false}: {
       text-pv-on-dark" role="group" aria-label={known ? `${home.name} ${String(home.score)}, ${away.name} `
         + String(away.score) : `${home.name} mod ${away.name}`}>
       {team(home)}
-      <span className={cx('font-pv-mono leading-[.85] font-medium tracking-[-0.08em] whitespace-nowrap',
+      <span className={cx('leading-[.85] font-semibold tracking-[-0.05em] whitespace-nowrap',
         compact ? 'text-[120px]' : 'text-[144px]', '@max-[540px]/session:text-[72px]')} aria-hidden="true">
-        {known ? <>{String(home.score)}<span className="text-[rgba(247,246,243,.35)]">–</span>{String(away.score)}</>
+        {known ? <>{String(home.score)}<span
+          className="mx-[.08em] tracking-normal text-[rgba(247,246,243,.35)]">–</span>{String(away.score)}</>
           : <span className="text-[64px] tracking-[-0.04em]">mod</span>}
       </span>
       {team(away)}
@@ -278,13 +280,14 @@ export interface SvarEvent {
   detail?: string;
 }
 
-/** Tidslinje: the time in Plex Mono, a ring on a line, the event and its detail. */
+/** Tidslinje: the time, a ring on a line, the event and its detail. */
 export function SvarTimeline({events}: {events: readonly SvarEvent[]}) {
   return (
     <ScrollArea as="ol" className="flex min-h-0 flex-col">
       {events.map((event, index) => (
         <li key={event.id} className="grid min-h-[84px] grid-cols-[96px_24px_1fr] gap-4">
-          <span className="pt-0.5 font-pv-mono text-[22px] font-medium">{event.time}</span>
+          <span className="pt-0.5 text-[22px] font-semibold">
+            {typeof event.time === 'string' ? <ClockTime time={event.time} /> : event.time}</span>
           <span className="relative block" aria-hidden="true">
             <i className="absolute top-2 left-[7px] block size-2.5 rounded-full
               shadow-[inset_0_0_0_2px_var(--color-pv-ink)]" />
@@ -317,7 +320,7 @@ export function SvarNodes({nodes, image}: {nodes: readonly SvarNode[]; image?: R
       <ScrollArea as="ol" className="flex min-w-0 flex-1 flex-col gap-3">
         {nodes.map((node, index) => (
           <li key={node.id} className="flex items-start gap-3.5">
-            <span className="flex size-8 flex-none items-center justify-center rounded-full bg-pv-dark font-pv-mono
+            <span className="flex size-8 flex-none items-center justify-center rounded-full bg-pv-dark
               text-[15px] font-semibold text-pv-on-dark">{String(index + 1)}</span>
             <span className="flex min-w-0 flex-col">
               <span className="text-[19px] font-extrabold wrap-break-word">{node.label}</span>
@@ -348,14 +351,14 @@ export function SvarChoices({items, selected}: {items: readonly SvarChoice[]; se
             : 'bg-[rgba(255,255,255,.55)] shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.06)]')}>
           <span className="text-[22px] font-extrabold wrap-break-word">{item.title}</span>
           {item.detail ? <span className="text-[15px] leading-[1.35] text-pv-ink-2">{item.detail}</span> : null}
-          {item.meta ? <span className="mt-auto font-pv-mono text-base font-medium">{item.meta}</span> : null}
+          {item.meta ? <span className="mt-auto text-base font-medium">{item.meta}</span> : null}
         </li>
       ))}
     </ScrollArea>
   );
 }
 
-/** Sammenligning: a table; each row the thing compared, its values in Plex Mono under the columns. */
+/** Sammenligning: a table; each row the thing compared, its values in fixed-width figures under the columns. */
 export function SvarComparison({columns, rows}: {columns: readonly {id: string; label: string}[];
   rows: readonly {id: string; label: string; values: readonly string[]}[]}) {
   const template = {gridTemplateColumns: `1.6fr repeat(${String(Math.max(1, columns.length))}, 1fr)`};
@@ -371,7 +374,7 @@ export function SvarComparison({columns, rows}: {columns: readonly {id: string; 
           style={template}>
           <span role="rowheader" className="text-[20px] font-extrabold wrap-break-word">{row.label}</span>
           {row.values.map((value, index) => (
-            <span key={columns[index]?.id ?? index} role="cell" className="font-pv-mono text-[20px] font-medium">
+            <span key={columns[index]?.id ?? index} role="cell" className="text-[20px] font-medium tabular-nums">
               {value}
             </span>
           ))}
@@ -397,7 +400,7 @@ export function SvarChart({items, unit}: {items: readonly {id: string; label: st
               <i className="absolute inset-y-0 left-0 block rounded-xl bg-pv-dark"
                 style={{width: `${String(Math.round((Math.abs(item.value) / max) * 100))}%`}} />
             </span>
-            <span className="text-right font-pv-mono text-[20px] font-medium whitespace-nowrap">{item.text}</span>
+            <span className="text-right text-[20px] font-medium tabular-nums whitespace-nowrap">{item.text}</span>
           </li>
         ))}
       </ul>
@@ -507,7 +510,7 @@ export function SvarMini({id, title, time, current, live, count = 1, turn, onPre
       className={cx(pressable, 'flex min-h-[84px] w-full shrink-0 flex-col items-start justify-center gap-1',
         'rounded-[16px] px-4 py-3 text-left font-pv text-pv-ink',
         current && 'bg-pv-dark text-pv-on-dark')}>
-      <span className={cx('flex w-full justify-between text-[15px] leading-5 font-medium tabular-nums',
+      <span className={cx('flex w-full justify-between text-[15px] leading-5 font-medium',
         current ? 'text-pv-on-dark-2' : 'text-pv-ink-3')}>
         <span>{count === 1 ? '1 svar' : `${String(count)} svar`}</span>
         {time ? <time>{time}</time> : null}
@@ -538,7 +541,7 @@ export function SvarMini({id, title, time, current, live, count = 1, turn, onPre
           data-answer-live="">
           Nu<PendingDots className="text-pv-ink-3" />
         </span>
-      ) : <time className="flex-none text-[15px] font-medium text-pv-ink-3 tabular-nums">{time}</time>}
+      ) : <time className="flex-none text-[15px] font-medium text-pv-ink-3">{time}</time>}
     </TapButton>
   );
 }
@@ -711,7 +714,7 @@ export function SvarHistoryRow({id, title, time, topic, count, icon, tone, illus
         <span className="truncate text-base leading-5 font-medium text-pv-ink-3">{meta}</span>
       </span>
       {time ? (
-        <time className="shrink-0 text-base leading-5 font-medium text-pv-ink-3 tabular-nums">{time}</time>
+        <time className="shrink-0 text-base leading-5 font-medium text-pv-ink-3">{time}</time>
       ) : null}
       <Glyph name="chevron" size={20} className="shrink-0 text-pv-ink-3" />
     </TapButton>

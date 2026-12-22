@@ -11,6 +11,9 @@ export function keep(client: QueryClient, name: string, value: unknown) {
   client.setQueryData(keptKey(name), value);
 }
 
+/** What was kept, outside a component. */
+export const kept = (client: QueryClient, name: string): unknown => client.getQueryData(keptKey(name));
+
 const never = () => Promise.reject(new Error('written by keep()'));
 
 export function useKept(name: string): unknown {

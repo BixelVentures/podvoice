@@ -7,11 +7,12 @@ import type {AiShelf, DayPart, FindItem, LibraryTab, MixedResults, MoodGroup} fr
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
   KIND_LABEL, mixedCount, orderByDayPart, playedWhen, searchAgain, SHELVES, useFindChoices,
-  useFindWaiting, useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
-  isCollection, useCollectionTracks, useTopArtists,
+  useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
+  isCollection, useCollectionTracks, useTopArtists, useWaitingReads,
 } from '../../lib/ha/find-music';
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
+import {useProfile, useProfileAccount} from '../../lib/ha/profile';
 import {playsNow} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
@@ -21,6 +22,7 @@ import {directQueue, useNav} from '../nav';
 import type {FindPage} from '../nav';
 import {Queue} from './music-queue';
 import {useFavorites} from './find-favorites';
+import {ProfileKey, ProfileNotice} from './Profiles';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
   CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf,
@@ -335,6 +337,8 @@ function SearchField() {
   const submit = useFindChoices(state => state.submit);
   const clear = useFindChoices(state => state.clear);
   const client = useQueryClient();
+  const account = useProfileAccount();
+  const profile = useProfile();
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { clearTimeout(pause.current); }, []);
   useLayoutEffect(() => {
@@ -362,7 +366,7 @@ function SearchField() {
   const search = () => {
     clearTimeout(pause.current);
     submit(text);
-    searchAgain(client, text);
+    searchAgain(client, text, account);
     input.current?.blur();
   };
   return (
@@ -375,6 +379,7 @@ function SearchField() {
         change('');
         input.current?.focus();
       }}
+      {...(profile ? {lead: <ProfileKey now={profile} />} : {})}
       label="Søg efter musik" placeholder="Søg efter sang, kunstner eller album" />
   );
 }
@@ -739,6 +744,7 @@ export function FindMusicScreen() {
             }} />
         </div>
         <QueueAddNotice destination={destination} />
+        <ProfileNotice />
         <ScrollFades at="start" />
       </div>
       {!destination ? <p className={STATUS} role="status">{speakerStatus(roomsKnown)}</p> : null}
@@ -771,7 +777,7 @@ function Listen({destination}: {destination: string | null}) {
   const stale = !!picks.data?.stale;
   const title = moment && stale ? 'Seneste forslag' : dayPartTitle(now, part);
   // Spotify asks us to wait: the shelves shown are the last that got through (said once, quietly).
-  const waiting = useFindWaiting(state => Object.keys(state.reads).length > 0);
+  const waiting = useWaitingReads()();
   // Nothing got through yet: the page says once that Spotify asks us to wait (no shelf repeats it).
   const limited = !waiting && [picks, top, recent, contexts, playlists, artists].some(read =>
     read.error instanceof FindFailure && read.error.code === 'rate_limited');
