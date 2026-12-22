@@ -24,6 +24,9 @@ export function failureCode(failure: HaFailure) {
 }
 
 export const NO_ANSWER = 'timeout';
+// A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
+export const aboutProfile = (reason: string) =>
+  / et andet sted$|profilen er ledig$|Spotify-profil$/.test(reason);
 
 interface HaError {
   code: string;
@@ -82,7 +85,7 @@ export const RULES: readonly Rule[] = [
     return name === 'Huset' ? 'Husets Spotify spiller et andet sted'
       : `${name || 'Profilen'} hører musik et andet sted`;
   }},
-  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Vi kan ikke se, om profilen er ledig · prøv igen'},
+  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Kan ikke se, om profilen er ledig'},
   {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
 
   // ---- PodConnect: why nothing happened -------------------------------------------------------------------------

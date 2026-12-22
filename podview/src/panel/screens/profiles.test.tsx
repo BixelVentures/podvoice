@@ -221,7 +221,8 @@ describe('a start on another profile', () => {
     expect(player()).toContain('Noras valg');
     release();
     act(() => {
-      fake.patch(KITCHEN, 'playing', {podconnect_account: 'own', podconnect_source: 'spotify', media_title: 'Noras valg',
+      fake.patch(KITCHEN, 'playing', {
+        podconnect_account: 'own', podconnect_source: 'spotify', media_title: 'Noras valg',
         media_artist: 'Agnes Obel', media_content_id: kind === 'music' ? uri : FAKE_TRACKS[3]?.uri});
     });
     await waitFor(() => { expect(commands.store.getState().wishes).toEqual({}); });
@@ -239,7 +240,8 @@ describe('a start on another profile', () => {
     });
     openFind();
     act(() => { startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', ...CHOICE}, 'find'); });
-    await waitFor(() => { expect(document.body.textContent).toContain('Nora hører musik et andet sted'); });
+    // The reason alone: with »Blev afvist på Køkkenalrum« before it, the line has no room for it.
+    expect((await screen.findAllByText('Nora hører musik et andet sted')).length).toBeGreaterThan(0);
     expect(player()).toContain('Holocene');
   });
 

@@ -74,8 +74,9 @@ function failure(wish: Wish, now: ProfileView, connected: boolean): ShownNotice 
   if (!asked || (now.chosen.id === asked.id && now.phase !== 'switching')) return null;
   const id = `profile-${String(wish.seq)}`;
   // PodConnect says who is chosen, so it is only unknown while PodConnect cannot be heard or is still at it.
-  if (wish.phase === 'unknown' && (!connected || now.phase === 'switching')) return {id, level: 'info', title: 'Vi kan ikke se det lige nu',
-    text: 'Se her igen om lidt, før I prøver igen.'};
+  if (wish.phase === 'unknown' && (!connected || now.phase === 'switching')) {
+    return {id, level: 'info', title: 'Vi kan ikke se det lige nu', text: 'Se her igen om lidt, før I prøver igen.'};
+  }
   const why = Object.hasOwn(MISSING, wish.reason) ? missing({...asked, state: wish.reason as Profile['state']}, id)
     : null;
   if (why) return why;

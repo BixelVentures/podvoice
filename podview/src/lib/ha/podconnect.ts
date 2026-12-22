@@ -324,8 +324,8 @@ export function musicCommands(store: CommandStore = appCommands) {
         key: START_KEY,
         entityId,
         value: uri,
-        confirm: entity => kind === 'music'
-          ? playsNow(entity, uri) && (!same || profilesOf(entity)?.playing?.id === login) : startedSince(entity, contentOf(before), at),
+        confirm: entity => kind !== 'music' ? startedSince(entity, contentOf(before), at)
+          : playsNow(entity, uri) && (!same || profilesOf(entity)?.playing?.id === login),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: content, media_content_type: kind,
             ...(list ? {extra: {context_uri: list}} : {})}}, store.source),
