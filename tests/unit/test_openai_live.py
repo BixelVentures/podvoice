@@ -3417,3 +3417,32 @@ async def test_mic_peer_close_during_unmute_ack_retires_the_offer_and_ignores_la
     session.on_webrtc_answer.assert_awaited_once()
     sdk.session.close.assert_awaited_once()
     assert not budget.snapshot(session.api_key, session.backend_model)["production_sessions"]
+
+
+def test_an_unchanged_function_is_checked_once_and_a_changed_one_again(monkeypatch):
+    """server-7: the wall waited for the same schemas to be checked anew at every tap."""
+    from gatekeeper import openai_live
+
+    checked = []
+    real = openai_live.Draft202012Validator.check_schema
+    monkeypatch.setattr(
+        openai_live.Draft202012Validator,
+        "check_schema",
+        lambda schema: checked.append(schema["title"]) or real(schema),
+    )
+
+    def tool(title, **extra):
+        schema = {"type": "object", "title": title, **extra}
+        return {"name": "server_7", "description": "d", "parameters": schema}
+
+    session, _, _ = provider()
+    for title in ("server-7 a", "server-7 a", "server-7 b", "server-7 a"):
+        session.tool_declarations = [tool(title)]
+        assert session.webrtc_configuration()["delegation"]["responses"]["tools"]
+        assert session._validators["server_7"].schema["title"] == title
+    assert checked == ["server-7 a", "server-7 b"]
+    # A refused schema is refused every time.
+    for _ in range(2):
+        session.tool_declarations = [tool("bad", properties={"x": {"$ref": "https://e.invalid"}})]
+        with pytest.raises(LiveProtocolError, match="external_tool_schema_reference"):
+            session.webrtc_configuration()

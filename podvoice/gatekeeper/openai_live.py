@@ -20,7 +20,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from importlib import import_module
 from typing import Any
 
@@ -281,6 +281,23 @@ class LiveProtocolError(ConnectionError):
         super().__init__(message)
         # The provider's own error code, when it is one of the known ones.
         self.code = code if isinstance(code, str) and code in _DIAGNOSTIC_ERROR_CODES else None
+
+
+@lru_cache(maxsize=256)
+def _check_schema(text: str) -> None:
+    """Refuse a function whose schema is invalid. Its exact text is checked once, not per talk."""
+    schema = json.loads(text)
+    Draft202012Validator.check_schema(schema)
+    nodes = [schema]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, dict):
+            for keyword in ("$ref", "$dynamicRef"):
+                if keyword in node and not str(node[keyword]).startswith("#"):
+                    raise LiveProtocolError("external_tool_schema_reference")
+            nodes.extend(node.values())
+        elif isinstance(node, list):
+            nodes.extend(node)
 
 
 def _partial_text(parts: object) -> str | None:
@@ -590,17 +607,7 @@ class OpenAILiveSession:
                 or not isinstance(schema, dict)
             ):
                 raise LiveProtocolError("invalid_tool_declaration")
-            Draft202012Validator.check_schema(schema)
-            nodes = [schema]
-            while nodes:
-                node = nodes.pop()
-                if isinstance(node, dict):
-                    for keyword in ("$ref", "$dynamicRef"):
-                        if keyword in node and not str(node[keyword]).startswith("#"):
-                            raise LiveProtocolError("external_tool_schema_reference")
-                    nodes.extend(node.values())
-                elif isinstance(node, list):
-                    nodes.extend(node)
+            _check_schema(json.dumps(schema, sort_keys=True))
             validators[name] = Draft202012Validator(schema, format_checker=FormatChecker())
             wire.append({**realtime_function_tool(declaration), "strict": False})
         self._validators = validators
