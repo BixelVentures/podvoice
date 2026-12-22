@@ -19,7 +19,13 @@ from typing import cast
 
 from . import constants as C
 from .interfaces import AttentionLike
-from .podconnect import AttentionDown, AttentionLeaseRetired, UnknownRoom, Unsupervised
+from .podconnect import (
+    AttentionDown,
+    AttentionLeaseRetired,
+    AttentionRefused,
+    UnknownRoom,
+    Unsupervised,
+)
 from .podview_voice_faults import record_voice_event
 
 log = logging.getLogger(__name__)
@@ -64,6 +70,7 @@ class Heartbeat:
         self._lease: dict | None = None
         self._begin_expected: dict | None = None
         self._admitted = False
+        self._begin_unanswered = False  # a BEGIN whose answer never came back
         self._reported_engagement: bool | None = None
         self._on_lease_retired: Callable[[dict], None] | None = None
 
@@ -72,6 +79,7 @@ class Heartbeat:
         self._lease = None
         self._begin_expected = None
         self._admitted = False
+        self._begin_unanswered = False
         self._reported_engagement = None
         self._on_lease_retired = None
         self._target = HBTarget(room, level, ttl_ms, self._gen, str(uuid.uuid4()))
@@ -197,9 +205,14 @@ class Heartbeat:
                         self._begin_expected if begin else cast(dict, self._lease)["expected"]
                     ),
                 }
-                result = await self._att.engage(
-                    tgt.room, tgt.level, tgt.ttl_ms, lease=outgoing, begin=begin
-                )
+                unanswered, self._begin_unanswered = self._begin_unanswered, begin
+                try:
+                    result = await self._att.engage(
+                        tgt.room, tgt.level, tgt.ttl_ms, lease=outgoing, begin=begin
+                    )
+                except (AttentionRefused, Unsupervised, UnknownRoom):
+                    self._begin_unanswered = unanswered  # Answered: this BEGIN holds nothing.
+                    raise
                 if tgt.generation != self._gen:
                     return True
                 if (
@@ -231,6 +244,14 @@ class Heartbeat:
                 if self._on_lease_retired is not None:
                     self._on_lease_retired(exc.lease)
                 return None
+            except AttentionRefused:
+                self._note_engagement(tgt, False)
+                if begin and not self._begin_unanswered and tgt.generation == self._gen:
+                    # Someone else holds the room (the wall talks there too) and our BEGIN never
+                    # held it: nothing to release, and the next beat asks from the room's new state.
+                    self._lease = None
+                    self._begin_expected = None
+                return False
             except (AttentionDown, Unsupervised):
                 self._note_engagement(tgt, False)
                 return False

@@ -35,6 +35,7 @@ from .execution_policy import ExecutionContext, PendingAction, Risk, assess_tool
 from .ha_timers import TOOLS as TIMER_TOOLS
 from .led import led_command_for
 from .playout import PlayoutClock
+from .podconnect import AttentionRefused
 from .podview_voice_faults import record_voice_event
 from .prompt import PROMPT_VERSION, SYSTEM_PROMPT_DA
 from .talk import NAVIGATION_DECLARATION, NAVIGATION_TOOL, BrowserLink
@@ -931,6 +932,7 @@ class ThinSession:
         self._teardown_retry_wakeup = asyncio.Event()
         self._rearm_retry_attempt = 0
         self._teardown_incomplete = False
+        self._music_settling: set[asyncio.Task] = set()  # closed talks whose duck is not yet ended
         self._device_stream_fault = False
         self._physical_link_lost = False
         self._muted = False
@@ -1657,6 +1659,8 @@ class ThinSession:
         if self._teardown_retry_task is not None:
             self._teardown_retry_task.cancel()
             self._teardown_retry_task = None
+        for task in self._music_settling:
+            task.cancel()
         self._trace_reason = "shutdown"
         close_task = self._request_close("shutdown")
         if close_task is not None:
@@ -2605,6 +2609,8 @@ class ThinSession:
             self._hub_state("CLOSING", "⚠️ Oprydning afventer — næste wake er blokeret")
         elif error_kind is not None:
             self._hub_state("IDLE", None)
+        elif self._music_settling:
+            self._hub_state("IDLE", "💤 Samtale slut — musikken skrues op igen")
         else:
             self._hub_state("IDLE", "💤 Samtale slut — musikken er tilbage")
         self._log_voice_end(reason)
@@ -3007,10 +3013,12 @@ class ThinSession:
             and rotation_io_complete
             and idle_preclose_complete
             and stop_context_complete
-            and heartbeat_complete
-            and attention_complete
         )
         self._teardown_incomplete = not teardown_complete
+        if teardown_complete and not (heartbeat_complete and attention_complete):
+            # Ducking is best effort. The conversation is closed, so the puck may wake
+            # again while the room's volume is still on its way back.
+            self._settle_music_later()
         if teardown_complete:
             # A physical puck is not safely ready until its correlated rearm ACK.
             # Avoid a false-dark gap between teardown and a later failed rearm.
@@ -3080,6 +3088,41 @@ class ThinSession:
                 _LOG.warning("thin: could not save audio trace: %s", exc)
         self._stop_sent_t = None
         self._stop_sent_epoch = None
+
+    def _settle_music_later(self) -> None:
+        """Keep asking for exactly the closed conversation's own duck to end, never a newer one's."""
+        if self._closing:
+            return  # Shutdown: Speakers' own TTL ends the duck.
+        epoch, lease = self._epoch, self.heartbeat.lease
+
+        async def _settle() -> None:
+            nonlocal lease
+            attempt = 0
+            while not self._closing:
+                delay = REARM_RETRY_DELAYS_S[min(attempt, len(REARM_RETRY_DELAYS_S) - 1)]
+                attempt += 1
+                await asyncio.sleep(delay)
+                try:
+                    if self._epoch == epoch:  # A newer conversation owns the beats itself.
+                        await self.heartbeat.stop()
+                    if self._epoch == epoch:
+                        lease = self.heartbeat.lease
+                    if lease is not None:
+                        async with asyncio.timeout(TEARDOWN_STEP_TIMEOUT_S):
+                            await self.attention.release(self.room, lease=lease)
+                except AttentionRefused:
+                    pass  # Speakers answered: this duck is no longer held.
+                except Exception as exc:
+                    self._trace_event("music_restore_pending", cause=type(exc).__name__)
+                    continue
+                if self._epoch == epoch and self.hub is not None:
+                    self.hub.incr("attention_releases")
+                    self.hub.set_level(self.room, 100)
+                return
+
+        task = self._spawn(_settle(), "thin-music-restore")
+        self._music_settling.add(task)
+        task.add_done_callback(self._music_settling.discard)
 
     def _schedule_teardown_retry(
         self, *, release_music: bool, silence_complete: bool, timer_retirement: tuple | None = None

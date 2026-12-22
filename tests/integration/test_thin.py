@@ -7095,7 +7095,7 @@ def _manager_custody_handler_bytes():
 
 
 @pytest.mark.parametrize("surface", ["voicepe", "talk"])
-async def test_actual_manager_custody_receipt_blocks_then_allows_next_wake(monkeypatch, surface):
+async def test_actual_manager_custody_receipt_settles_in_background_of_next_wake(monkeypatch, surface):
     import hashlib
 
     import httpx
@@ -7190,24 +7190,22 @@ async def test_actual_manager_custody_receipt_blocks_then_allows_next_wake(monke
         assert brain.connect_count == 1
         crashed = True
         await session.stop(reason="native-custody-crash-proof")
-        assert session._teardown_incomplete
+        assert session._music_settling and not session._teardown_incomplete
         assert session.heartbeat.lease == receipt["old_lease"]
         assert releases
         assert len(challenges) == 1
         assert challenges[0]["process"] == receipt["old_lease"]["expected"]["process"]
         if surface == "voicepe":
-            assert device.rearm_calls == 0
+            assert device.rearm_calls == 1
             assert not device.streaming
         else:
             assert not device._streaming
             assert any(row.get("type") == "stop_playback" for row in sent)
-        await session.wake()
-        assert brain.connect_count == 1
+        await _wait_until(lambda: len(releases) > 2)
         assert len(begins) == 1
-        assert session._teardown_incomplete
         assert len(challenges) == 1  # Cleanup never re-challenges/adopts fresh manager.
         retired = True
-        await _wait_until(lambda: not session._teardown_incomplete)
+        await _wait_until(lambda: not session._music_settling)
         if surface == "voicepe":
             assert device.rearm_calls == 1
         assert session.heartbeat.lease == receipt["old_lease"]

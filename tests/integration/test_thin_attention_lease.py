@@ -507,30 +507,31 @@ async def test_original_release_settles_inline_before_rearm(adapter, boundary, m
                 # Real unchanged two-second Thin step cancels/joins the held GET.
                 await asyncio.wait_for(asyncio.shield(owner), 3)
                 assert joined.is_set() and pending_owner[0].done()
-                assert session._teardown_incomplete
+                assert session._music_settling and not session._teardown_incomplete
                 assert ("teardown_step_timeout", {"step": "attention-release"}) in events
             else:
                 allow.set()
                 await asyncio.wait_for(asyncio.shield(owner), 2)
                 assert joined.is_set() and pending_owner[0].done()
-                assert session._teardown_incomplete == (boundary == "manager_changed")
+                assert not session._teardown_incomplete
+                assert bool(session._music_settling) == (boundary == "manager_changed")
             releases = [body for path, body in requests if path.endswith("/release")]
             assert releases == [{"room": session.room, **first_lease}]
             if boundary in ("deadline", "permanent_pending", "manager_changed"):
                 assert session.hub.snapshot()["metrics"]["attention_releases"] == 0
                 observed_status = session.hub.snapshot()
-                assert observed_status["rooms"][0]["state"] == "CLOSING"
+                # The volume is still pending, and says so; the puck is ready regardless.
+                assert observed_status["rooms"][0]["state"] == "IDLE"
                 assert not any(
-                    "Samtale slut" in row["text"] or "musikken er tilbage" in row["text"]
-                    for row in observed_status["activity"]
+                    "musikken er tilbage" in row["text"] for row in observed_status["activity"]
                 )
                 if adapter == "native":
-                    assert session.voicepe.rearm_calls == 0
-                # Existing full retry, not a second POST from the polling client.
+                    assert session.voicepe.rearm_calls == 1
+                # The background owner asks again for exactly the closed lease.
                 settlement[0] = False
                 allow.set()
-                await until(lambda: not session._teardown_incomplete)
-                await until(lambda: session.hub.snapshot()["rooms"][0]["state"] == "IDLE")
+                await until(lambda: not session._music_settling)
+                assert session.hub.snapshot()["metrics"]["attention_releases"] == 1
             else:
                 assert not any(
                     kind == "teardown_step_failed" and data.get("step") == "attention-release"
@@ -584,12 +585,12 @@ async def test_original_release_settles_inline_before_rearm(adapter, boundary, m
                 assert hb.lease != first_lease
                 allow.set()
                 await asyncio.wait_for(asyncio.shield(owner2), 2)
-                assert session._teardown_incomplete
+                assert session._music_settling and not session._teardown_incomplete
                 assert session.hub.snapshot()["metrics"]["attention_releases"] == 1
                 if adapter == "native":
-                    assert session.voicepe.rearm_calls == 1
+                    assert session.voicepe.rearm_calls == 2
                 settlement[0] = False
-                await until(lambda: not session._teardown_incomplete)
+                await until(lambda: not session._music_settling)
         finally:
             settlement[0] = False
             allow.set()
@@ -814,11 +815,10 @@ async def test_native_quiescent_close_preserves_attention_budget_and_joins_owner
             releases = [body for path, body in requests if path.endswith("/release")]
             assert releases == [{"room": session.room, **original_lease}]
             if boundary == "attention_failed":
-                assert session._teardown_incomplete
+                # Speakers could not restore the volume: the puck is rearmed all the same.
+                assert session._music_settling and not session._teardown_incomplete
                 if native is not None:
-                    assert not any(
-                        name == "podvoice_rearm_wake_word" for name, _ in native_commands
-                    )
+                    assert any(name == "podvoice_rearm_wake_word" for name, _ in native_commands)
             else:
                 assert not session._teardown_incomplete and sdks[0].released
                 assert not any(
