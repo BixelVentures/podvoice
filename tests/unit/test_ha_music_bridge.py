@@ -669,6 +669,8 @@ UNKNOWN = {"ok": False, "outcome": "unknown"}
 TOLD = [
     (podconnect_error("spotify_paused", "nothing_happened"), "spotify_paused"),
     (podconnect_error("speaker_unreachable", "nothing_happened"), "speaker_unreachable"),
+    (podconnect_error("spotify_login_needed", "nothing_happened"), "spotify_login_needed"),
+    (podconnect_error("profile_plays_elsewhere", "nothing_happened"), "profile_plays_elsewhere"),
     (podconnect_error("room_action_not_allowed"), "room_action_not_allowed"),
     (podconnect_error("speaker_unreachable", "unknown"), None),
     (podconnect_error("no_answer", "unknown"), None),
@@ -707,8 +709,9 @@ async def test_a_queue_row_that_could_not_be_prepared_says_why_and_sent_nothing(
     result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
     assert result == {"ok": False, "outcome": "rejected", "reason": reason or "unavailable"}
     services = [service for service, _ in hass.calls]
-    # Preparing has no effect, so it is tried again as before; the family's own no is an answer at once.
-    assert (services.count("prepare_room_queue") > 1) == (reason != "room_action_not_allowed")
+    # Preparing has no effect, so it is tried again as before; a no that waiting cannot change is an answer at once.
+    at_once = ("room_action_not_allowed", "spotify_login_needed", "profile_plays_elsewhere")
+    assert (services.count("prepare_room_queue") > 1) == (reason not in at_once)
     assert "control_room_queue" not in services
 
 

@@ -201,6 +201,15 @@ _CAUSES = frozenset(
         "superseded",
     }
 )
+# The same, but waiting does not help: somebody must log in, or the account is in use.
+_LASTING = frozenset(
+    {
+        "spotify_login_needed",
+        "profile_plays_elsewhere",
+        "profile_unconfirmed",
+        "profile_login_failed",
+    }
+)
 # The family's speaker rules; these always mean that nothing happened.
 _RULES = frozenset({"room_action_not_allowed", "other_account_playing", "room_unknown"})
 
@@ -215,7 +224,7 @@ def _told(err: Exception) -> dict | None:
         return None
     code = getattr(err, "translation_key", None)
     outcome = (getattr(err, "translation_placeholders", None) or {}).get("outcome")
-    if code in _RULES or (code in _CAUSES and outcome == "nothing_happened"):
+    if code in _RULES or (code in _CAUSES | _LASTING and outcome == "nothing_happened"):
         return {"ok": False, "outcome": "rejected", "reason": code}
     return {"ok": False, "outcome": "unknown"} if outcome == "unknown" else None
 
