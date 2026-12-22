@@ -130,6 +130,11 @@ describe('Pligter on the shared household board', () => {
     expect(lines('Onsdag')).toEqual(['To', 'Tre', 'Fire', 'Fem', 'Seks', '+3 flere']);
     expect(cell('Onsdag').getAttribute('aria-label')).toContain('To, Tre, Fire, Fem, Seks, Syv, Otte, Et');
     expect(cell('Torsdag').getAttribute('aria-label')).toContain(long);
+    // Too long even for two lines: it may glide. What is done never does, and what fits two lines stands on two.
+    const glides = (day: string) => [...cell(day).querySelectorAll('[class*="group/glide"]')].map(el => el.textContent);
+    expect(glides('Torsdag')).toEqual([long]);
+    expect(glides('Tirsdag')).not.toContain('Skrald');
+    expect(glides('Tirsdag')).toContain('Opvask');
     // A notice makes every row lower: fewer are shown, and the count says so.
     push({broken: true});
     await screen.findByText(/Kunne ikke hente pligterne/);
