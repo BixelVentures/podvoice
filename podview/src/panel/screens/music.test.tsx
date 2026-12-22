@@ -336,6 +336,16 @@ describe('Musik on the HA panel', () => {
     expect(called('play_media').map(call => call.data.media_content_id)).toEqual([flume, HOLOCENE]);
   });
 
+  it.each(['paused', 'idle'])('the song that is %s starts when it is tapped again', state => {
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', state, {media_content_id: HOLOCENE}); });
+    act(() => {
+      startMusic('media_player.kokkenalrum', {uri: HOLOCENE, kind: 'music', title: 'Holocene', artist: '',
+        artwork: null}, 'test');
+    });
+    expect(called('play_media').map(call => call.data.media_content_id)).toEqual([HOLOCENE]);
+  });
+
   it('while nothing plays a speaker tap is the next start’s destination, and Find musik starts there', async () => {
     const user = userEvent.setup();
     mount();
@@ -2475,6 +2485,8 @@ describe('starts that wait, confirm or fail', () => {
     await waitFor(() => {
       expect(player().getByRole('button', {name: 'Højttaler: Køkkenalrum · Vælg højttaler'})).toBeTruthy();
     });
+    // Only this test says what the rooms play: the fake's own »playing« 60 ms later could undo the pause below.
+    fake.handle('media_player.play_media', () => ({context: {id: 'play-media'}}));
     const find = await openFind();
     const [card] = within(find.getByRole('group', {name: 'For dig'})).getAllByRole('button');
     if (!card) throw new Error('no card');
