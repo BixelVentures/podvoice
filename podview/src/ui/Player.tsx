@@ -37,6 +37,8 @@ export interface PlayerProps {
   picker: {label: string; 'aria-label': string; onPress?: () => void; icon?: GlyphName};
   title?: string;
   artist?: string;
+  /** Whose Spotify it plays on (»Noras Spotify«), after the artist on the same line; none for the household's. */
+  whose?: string;
   cover?: string | null;
   /** The cover's tone (#rrggbb): the soft light behind the cover. */
   tone?: string | null;
@@ -189,9 +191,12 @@ function SourceLayer(props: HTMLMotionProps<'div'>) {
 // A start on its way (pending) is a small loading mark on the title's own row: no line is added, nothing moves
 // (owner, 30 Nov: »Starter afspilning« as a new line made the card pop).
 // Title and artist share one clock, so only one of them glides at a time; a new track is a new clock, at rest.
-function Track({title, artist, status, pending = false, resting = false}: {title: string; artist: string;
-  status?: string; pending?: boolean; resting?: boolean}) {
+function Track({title, artist, whose = '', status, pending = false, resting = false}: {title: string; artist: string;
+  whose?: string; status?: string; pending?: boolean; resting?: boolean}) {
   const swap = useSwap();
+  // Whose it is can change under the same track: only the line answers, the title stands.
+  const line = <GlideText className="text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist && !whose}>
+    {[artist, whose].filter(Boolean).join(' · ')}</GlideText>;
   return (
     <div className="relative mt-7 flex min-w-0 flex-col">
       <AnimatePresence initial={false}>
@@ -201,7 +206,8 @@ function Track({title, artist, status, pending = false, resting = false}: {title
               {pending ? <PendingDots className="text-pv-ink-3" data-pending="true" /> : null}
               <GlideText className="text-2xl leading-[1.15] font-extrabold tracking-[-0.02em]">{title}</GlideText>
             </span>
-            <GlideText className="text-[17px] leading-[21px] text-pv-ink-3" hidden={!artist}>{artist}</GlideText>
+            {whose ? <motion.span key={whose} className="flex min-w-0 flex-col" initial={{opacity: 0}}
+              animate={{opacity: 1}} transition={TRANSITION.fade}>{line}</motion.span> : line}
           </GlideGroup>
         </Leaving>
       </AnimatePresence>
@@ -231,7 +237,7 @@ function Mark({name}: {name: 'play' | 'pause' | 'stop'}) {
 const CONTROL = 'button, a, input, select, textarea, [role="slider"], [role="button"], [role="group"], [role="dialog"]';
 
 export function Player(props: PlayerProps) {
-  const {mode, picker, title = '', artist = '', cover, tone, status, progress, playing = false, busy = false,
+  const {mode, picker, title = '', artist = '', whose = '', cover, tone, status, progress, playing = false, busy = false,
     disabled = false, onToggle, onPrevious, onNext, onCover, volume, radio, onFindMusic, offline, notice,
     className, idleRows, seek, pending = false, ...data} = props;
   const shownTone = tone && TONE.test(tone) ? tone : null;
@@ -414,7 +420,7 @@ export function Player(props: PlayerProps) {
                     </AnimatePresence>
                   </TapButton>
                 </motion.div>
-                <Track title={title} artist={artist} pending={pending} resting={!playing}
+                <Track title={title} artist={artist} whose={whose} pending={pending} resting={!playing}
                   {...(status ? {status} : {})} />
                 <div className="mt-[22px] flex flex-col gap-2.5"
                   style={{visibility: progress ? 'visible' : 'hidden'}}>
