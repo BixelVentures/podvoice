@@ -10,7 +10,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
 import {EMPTY_CATALOG} from '../lib/ha/catalog';
 import {useCatalog, useLink, usePanelConfig} from '../lib/ha/transport';
-import {cx, installScrollGuard, Topbar} from '../ui';
+import {cx, installScrollGuard, Topbar, weatherGlyph} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
 import {installIdleHome, modalOpen} from './health';
@@ -44,7 +44,7 @@ import type {ChadPhase} from '../ui/Chad';
 import {QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
 import {useHaWeather, WeatherScreen} from './screens/Weather';
-import {degrees, HomeScreen, weatherGlyph} from './screens/Home';
+import {degrees, HomeScreen} from './screens/Home';
 import type {Report} from './report';
 import {installHitGuard} from '../lib/diagnostics/hit-guard';
 

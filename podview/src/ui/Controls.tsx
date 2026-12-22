@@ -134,7 +134,7 @@ export function SegmentLinks<K extends Key>({options, onChange, 'aria-label': la
 export function SectionTitle({as: Tag = 'h2', className, ...props}: ComponentPropsWithoutRef<'h2'> &
   {as?: 'h2' | 'h3' | 'span'}) {
   return <Tag {...props} className={cx('m-0 font-pv text-2xl leading-[30px] font-extrabold tracking-[-0.015em]',
-    'text-pv-ink', className)} />;
+    '[word-spacing:.08em] text-pv-ink', className)} />;
 }
 
 /** A section's quiet label above its content (A-Lys »Scener«, A-Skaerm »Om skærmen«): 15/600 grey. */
