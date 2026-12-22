@@ -186,6 +186,49 @@ async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
         )
 
 
+# Why PodConnect did nothing: its closed codes (custom_components/podconnect/reasons.py), which the wall says in Danish.
+_CAUSES = frozenset(
+    {
+        "spotify_paused",
+        "spotify_unreachable",
+        "spotify_refused",
+        "speaker_not_on_spotify",
+        "speaker_unreachable",
+        "speaker_not_ready",
+        "other_room_busy",
+        "room_not_playing",
+        "not_for_radio",
+        "superseded",
+    }
+)
+# The same, but waiting does not help: somebody must log in, or the account is in use.
+_LASTING = frozenset(
+    {
+        "spotify_login_needed",
+        "profile_plays_elsewhere",
+        "profile_unconfirmed",
+        "profile_login_failed",
+    }
+)
+# The family's speaker rules; these always mean that nothing happened.
+_RULES = frozenset({"room_action_not_allowed", "other_account_playing", "room_unknown"})
+
+
+def _told(err: Exception) -> dict | None:
+    """What PodConnect itself says about a call that failed; None when it says nothing the wall may pass on.
+
+    Only a code from the closed lists goes further, never the message or its placeholders (they name rooms). It is a
+    refusal only when PodConnect says that nothing happened.
+    """
+    if getattr(err, "translation_domain", None) != PODCONNECT:
+        return None
+    code = getattr(err, "translation_key", None)
+    outcome = (getattr(err, "translation_placeholders", None) or {}).get("outcome")
+    if code in _RULES or (code in _CAUSES | _LASTING and outcome == "nothing_happened"):
+        return {"ok": False, "outcome": "rejected", "reason": code}
+    return {"ok": False, "outcome": "unknown"} if outcome == "unknown" else None
+
+
 def _text(value: object, limit: int = 256) -> str:
     return value[:limit] if isinstance(value, str) else ""
 
@@ -595,8 +638,16 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
     while True:
         try:
             kind, detail = await _choose_once(hass, room, option_id, uri)
-        except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
-            kind, detail = "rejected", {"reason": "unavailable"}
+        except (
+            LookupError,
+            KeyError,
+            TypeError,
+            HomeAssistantError,
+            TimeoutError,
+            vol.Invalid,
+        ) as err:
+            # Nothing is sent before the commit, so an unknown outcome here is still a choice that was not made.
+            kind, detail = "rejected", {"reason": (_told(err) or {}).get("reason", "unavailable")}
         if kind == "sent":
             break
         reason = detail["reason"]
@@ -618,17 +669,18 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
                 await hass.services.async_call(
                     "media_player", "media_play", {"entity_id": entity_id}, blocking=True
                 )
-            except (HomeAssistantError, TimeoutError, vol.Invalid):
-                return {**rejected, "reason": "resume_failed"}
+            except (HomeAssistantError, TimeoutError, vol.Invalid) as err:
+                return _told(err) or {**rejected, "reason": "resume_failed"}
             deadline = loop.time() + _RESUMED_BUDGET
             continue
-        if reason not in TRANSIENT or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
+        passing = reason in TRANSIENT or reason in _CAUSES
+        if not passing or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
             return {**rejected, "reason": reason}
         await asyncio.sleep(_CHOICE_RETRY)
     try:
         receipt = await podconnect(hass, "control_room_queue", detail)
-    except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid):
-        return {"ok": False, "outcome": "unknown"}
+    except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid) as err:
+        return _told(err) or {"ok": False, "outcome": "unknown"}
     outcome = receipt.get("outcome") if isinstance(receipt, dict) else None
     if outcome not in ("accepted", "rejected", "unknown"):
         outcome = "unknown"
@@ -664,9 +716,10 @@ async def music_move(hass: HomeAssistant, entity_id: str, target_entity_id: str)
             )
     except vol.Invalid:
         return {**rejected, "reason": "invalid"}
-    except (HomeAssistantError, TimeoutError):
-        # PodConnect may have moved part of the way: the rooms' own states tell; nothing is sent again.
-        return {"ok": False, "outcome": "unknown"}
+    except (HomeAssistantError, TimeoutError) as err:
+        # PodConnect may have moved part of the way unless it says that nothing happened: the rooms' own states tell;
+        # nothing is sent again.
+        return _told(err) or {"ok": False, "outcome": "unknown"}
     return {"ok": True, "outcome": "accepted"}
 
 

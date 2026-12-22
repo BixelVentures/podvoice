@@ -142,7 +142,7 @@ export function ChoiceTile({tone, title, meta = null, isSelected, isPending = fa
       ) : null}
       <span className="max-w-full truncate text-[19px] leading-6 font-extrabold">{title}</span>
       {meta ? (
-        <span className={cx('font-pv-mono text-[15px] leading-5 font-medium opacity-75',
+        <span className={cx('text-[15px] leading-5 font-medium opacity-75',
           isPending && 'animate-pv-pulse motion-reduce:animate-none')}>{meta}</span>
       ) : null}
     </TapButton>
@@ -218,7 +218,7 @@ export function FoldRow({title, icon, count, isExpanded, onExpandedChange, child
           aria-expanded={isExpanded} {...(isExpanded ? {'aria-controls': panel} : {})} onPress={toggle}>
           {icon ? <Glyph name={icon} size={22} stroke={1.6} /> : null}
           <span className="flex-1">{title}</span>
-          {count ? <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{count}</span> : null}
+          {count ? <span className="text-[15px] font-medium text-pv-ink-3">{count}</span> : null}
           <motion.span className="inline-flex" initial={false} animate={{rotate: isExpanded ? 180 : 0}}
             transition={reduced ? {duration: 0} : {type: 'tween', duration: 0.2, ease: 'easeOut'}}>
             <Glyph name="chevronDown" size={20} stroke={2} />

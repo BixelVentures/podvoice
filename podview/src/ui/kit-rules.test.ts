@@ -32,6 +32,14 @@ function elevations(text: string): string[] {
   return found;
 }
 
+describe('one typeface (owner, 22 Dec)', () => {
+  it('no number, time or word is set in another family than PodView\'s', () => {
+    const tokens = readFileSync(join(SRC, 'styles/tokens.css'), 'utf8');
+    expect([...tokens.matchAll(/^\s*--font-(pv[a-z-]*):/gm)].map(match => match[1])).toEqual(['pv']);
+    expect(FILES.filter(({text}) => /\bfont-(pv-)?(mono|serif)\b/.test(text)).map(({file}) => file)).toEqual([]);
+  });
+});
+
 describe('the kit\'s shadows', () => {
   it('exactly three elevations (lift, float, overlay) as tokens; no screen or kit part draws its own', () => {
     const tokens = readFileSync(join(SRC, 'styles/tokens.css'), 'utf8');

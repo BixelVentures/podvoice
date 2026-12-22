@@ -2235,6 +2235,25 @@ describe('the queue follows the room’s engine', () => {
       expect(called('music_queue_play')).toHaveLength(1);
     });
 
+  // PodConnect's own codes, as podvoice's music bridge passes them on (custom_components/podvoice/music_bridge.py).
+  it('a queue row and a move say PodConnect’s own reason in Danish on the row that was tapped', async () => {
+    const user = userEvent.setup();
+    mount();
+    const refused = (reason: string) => () => ({response: {ok: false, outcome: 'rejected', reason}});
+    fake.handle('podvoice.music_queue_play', refused('spotify_paused'));
+    const view = await openMusic(user);
+    await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
+    expect(await view.findByRole('button',
+      {name: /^Blev afvist · Spotify holder en pause · prøv igen om lidt: 3 · Skinny Love/})).toBeTruthy();
+    fake.handle('podvoice.music_move', refused('room_action_not_allowed'));
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    await waitFor(() => {
+      expect(speakers.getByRole('button', {name: /^Stue/}).textContent)
+        .toContain('Blev afvist · Familiens højttalerregler tillader det ikke');
+    });
+  });
+
   it('the play key follows the engine: buffering (the HomePod catching up) shows Pause, as the Spotify app does',
     () => {
       mount();

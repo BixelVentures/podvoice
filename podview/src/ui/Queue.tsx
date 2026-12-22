@@ -110,7 +110,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
       <span className="flex h-8 items-center justify-center">
         {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={20} />
           : starting ? <Spinner /> : (
-            <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{index}</span>
+            <span className="text-[15px] font-medium text-pv-ink-3 tabular-nums">{index}</span>
           )}
       </span>
       <motion.span className="relative size-14 overflow-hidden rounded-lg bg-pv-placeholder"

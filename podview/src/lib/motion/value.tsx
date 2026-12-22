@@ -73,8 +73,10 @@ export function RollingDigits({text, still = 0}: {text: string; still?: number})
       {chars.map((char, index) => {
         // Keyed from the right, so a longer value keeps its columns.
         const slot = chars.length - index;
+        // The figures keep one width; the mark between them has its own (as in ui/ClockTime).
+        const mark = /\d/.test(char) ? '' : ' [font-variant-numeric:proportional-nums]';
         return (
-          <span key={slot} className="relative inline-block" data-pv-digit="">
+          <span key={slot} className={`relative inline-block${mark}`} data-pv-digit="">
             <AnimatePresence initial={false} mode="popLayout" custom={roll.sign}>
               <motion.span
                 key={roll.turns[slot] ?? 0}
