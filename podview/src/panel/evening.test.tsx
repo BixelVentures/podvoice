@@ -41,6 +41,25 @@ it('is dark from the first paint in the evening, with no layer', () => {
   expect(layer()).toBeNull();
 });
 
+// The tiles fade between their own colours (CSS transitions): left on, the day's light tiles came back for a blink as
+// the layer went away.
+it('every colour is the evening\'s own before the layer lifts, and the parts\' own fades are back afterwards', () => {
+  const still = () => document.documentElement.hasAttribute('data-evening-swap');
+  const drawn: [boolean, boolean][] = [];
+  const read = vi.spyOn(document.body, 'getBoundingClientRect').mockImplementation(() => {
+    drawn.push([dark(), still()]);
+    return new DOMRect();
+  });
+  at('20:59:30');
+  render(<Evening covered={false} />);
+  drawn.length = 0;
+  pass(31_000);
+  pass(DUSK_MS);
+  read.mockRestore();
+  expect(drawn).toContainEqual([true, true]);
+  expect(still()).toBe(false);
+});
+
 it('changes at once under Ro', () => {
   at('20:59:30');
   render(<Evening covered />);

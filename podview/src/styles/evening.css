@@ -200,6 +200,10 @@
   --color-pv-dark-2: #332C26;
 }
 @layer base {
+  /* The moment the values change (panel/evening.tsx): no part fades from the old colour. */
+  :root[data-evening-swap] *, :root[data-evening-swap] *::before, :root[data-evening-swap] *::after {
+    transition: none !important;
+  }
   [data-daylight] {
     color: var(--color-pv-ink);
   }

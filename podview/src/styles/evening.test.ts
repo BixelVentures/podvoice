@@ -85,6 +85,10 @@ describe('the evening look', () => {
     expect(files.filter(name => /\bbg-(\[(#|rgba?\(\d)|white\b(?!\/1\d\b)|black\b)/.test(read(name)))).toEqual([]);
   });
 
+  it('no part fades from the old colour while the values change', () => {
+    expect(read('evening.css')).toMatch(/:root\[data-evening-swap\] \*[^{]*\{\s*transition: none !important;/);
+  });
+
   it('the layer that carries the change has the two grounds\' own colours', () => {
     expect(GROUND).toEqual({evening: evening?.get('pv-bg'), day: day.get('pv-bg')});
   });
