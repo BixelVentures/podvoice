@@ -19,11 +19,11 @@ function first(board: ReturnType<typeof useTasks>, day = 0) {
   return found;
 }
 
-async function setup() {
+async function setup(board: () => {revision: number; jobs: object[]} = () => ({revision: 3, jobs: [task]})) {
   touchClock();
   const fake = createFakeHass({onChange: transport.setHass});
   transport.setHass(fake.hass);
-  const read = vi.fn((message: Record<string, unknown>) => ({week: message.week, revision: 3, jobs: [task]}));
+  const read = vi.fn((message: Record<string, unknown>) => ({week: message.week, ...board()}));
   fake.subscribers.set(subscribe, read);
   const hook = renderHook(() => useTasks(), {wrapper: Providers});
   await waitFor(() => { expect(hook.result.current.ready).toBe(true); });
@@ -92,6 +92,54 @@ describe('household tasks', () => {
     expect(first(result.current)).toMatchObject({who: 3, done: false});
     expect(writes()).toHaveLength(1);
   });
+
+  it('keeps every tick on a chore nobody else touched when another screen changes the board in between', async () => {
+    const chores = ['a', 'b', 'c', 'd'].map((letter, n) => ({...task, id: letter.repeat(32), what: `Pligt ${String(n)}`}));
+    let board = {revision: 3, jobs: chores};
+    const {fake, result, writes} = await setup(() => board);
+    // The first tick is saved. Then a phone gives the third chore to another, just before the next tick arrives.
+    fake.commands.set(change, message => {
+      if (message.revision !== board.revision) throw Object.assign(new Error('Changed'), {code: 'conflict'});
+      board = {revision: board.revision + 1, jobs: board.jobs.map(job => job.id === message.taskId
+        ? {...job, ...message.changes as object} : job)};
+      const reply = {week: message.week, ...board};
+      if (board.revision === 4) {
+        board = {revision: 5, jobs: board.jobs.map(job => job.what === 'Pligt 2' ? {...job, who: 3} : job)};
+        fake.pushAll(subscribe);
+      }
+      return reply;
+    });
+    act(() => {
+      for (const job of result.current.week[0] ?? []) result.current.update(job, {done: true});
+    });
+    await waitFor(() => { expect(result.current.pending).toBe(false); });
+    expect(board.jobs.map(job => job.done)).toEqual([true, true, false, true]);
+    expect(result.current.week[0]?.map(job => job.done)).toEqual([true, true, false, true]);
+    // Only the chore that changed is said, and its tick was never sent.
+    expect(result.current.error).toBe('Pligterne er ændret. Tjek listen igen.');
+    expect(writes().map(item => item.taskId)).not.toContain('c'.repeat(32));
+  });
+
+  it('sends a tick refused as a conflict once more on the new board, and says nothing when its chore is the same',
+    async () => {
+      const other = {...task, id: 'b'.repeat(32), what: 'Pak taske'};
+      let board = {revision: 3, jobs: [task, other]};
+      const {fake, result, writes} = await setup(() => board);
+      fake.commands.set(change, message => {
+        if (message.revision === 3) {
+          board = {revision: 4, jobs: [task]};
+          fake.pushAll(subscribe);
+          throw Object.assign(new Error('Changed'), {code: 'conflict'});
+        }
+        board = {revision: 5, jobs: [{...task, done: true}]};
+        return {week: message.week, ...board};
+      });
+      act(() => { result.current.update(first(result.current), {done: true}); });
+      await waitFor(() => { expect(result.current.pending).toBe(false); });
+      expect(result.current.week[0]).toMatchObject([{id: task.id, done: true}]);
+      expect(result.current.error).toBe('');
+      expect(writes().map(item => item.revision)).toEqual([3, 4]);
+    });
 
   it('queues rapid taps, displaying the latest choice until both revisions are acknowledged', async () => {
     const {fake, result, writes} = await setup();

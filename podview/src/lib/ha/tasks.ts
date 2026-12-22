@@ -113,6 +113,9 @@ function matches(job: Job, current: Row | undefined) {
     current.previous === job.previous && current.original === job.original && current.moved === job.moved;
 }
 
+// What a person sees of a chore; the days it has moved are HA's own notes.
+const stands = ['day', 'who', 'what', 'when', 'done', 'repeat'] as const;
+
 function session(client: QueryClient, week: string, generation: number) {
   const queryKey = key(week);
   let confirmed: Board | undefined;
@@ -128,7 +131,8 @@ function session(client: QueryClient, week: string, generation: number) {
   let closed = false;
   let stop: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const queue: {change: Change; ids: string[]; at: number}[] = [];
+  // `seen`: the chore as it stood when it was pressed.
+  const queue: {change: Change; ids: string[]; at: number; seen: Row | undefined}[] = [];
   const live = () => transport.connected() && client.getQueryData<Link>(haKeys.link)?.generation === generation;
   function show() {
     client.setQueryData<View>(queryKey, {
@@ -225,6 +229,33 @@ function session(client: QueryClient, week: string, generation: number) {
     }, () => { failed('unavailable'); });
   }
 
+  // Another screen changed the board first, so HA did nothing with the first press and has not seen the rest. A press
+  // on a chore that still stands as it was pressed counts on the new board; one on a changed or removed chore is
+  // dropped and said. A chore to add, and a repeating one, is asked for again on the board they can see.
+  function rebase(): boolean {
+    if (!confirmed || !pushed || pushed.revision <= confirmed.revision ||
+      queue.some(({change}) => change.op === 'add' || change.repeat)) return false;
+    let next = pushed.jobs;
+    const kept = queue.filter(({change, seen, at}) => {
+      if (change.op === 'add') return false;
+      const now = next.find(item => item.id === change.taskId);
+      if (!now || !seen || !stands.every(field => now[field] === seen[field])) {
+        recordFault('task_write', 'conflict', Date.now() - at);
+        error = conflict;
+        return false;
+      }
+      next = change.op === 'delete' ? next.filter(item => item !== now)
+        : next.map(item => item === now ? {...item, ...change.changes} as Row : item);
+      return true;
+    });
+    queue.splice(0, queue.length, ...kept);
+    confirmed = pushed;
+    rows = next;
+    show();
+    if (queue.length) void send();
+    return true;
+  }
+
   async function send() {
     const current = queue[0];
     if (!current || !confirmed) return;
@@ -239,6 +270,7 @@ function session(client: QueryClient, week: string, generation: number) {
     clearTimeout(timer);
     if (!result.ok) {
       const code = failureCode(result);
+      if (code === 'conflict' && rebase()) return;
       read(result.outcome === 'unknown' ? unknown : result.outcome === 'not_sent' ? offline :
         code === 'conflict' ? conflict : 'Ændringen blev afvist. Tjek listen igen.', code, commandTrace(result));
       return;
@@ -288,7 +320,7 @@ function session(client: QueryClient, week: string, generation: number) {
     confirmed = next;
     if (pushed && pushed.revision > next.revision) {
       if (queue.length) {
-        read(conflict, 'conflict');
+        if (!rebase()) read(conflict, 'conflict');
         return;
       }
       confirmed = pushed;
@@ -320,6 +352,7 @@ function session(client: QueryClient, week: string, generation: number) {
       error = 'Fjern fluebenet, før du ændrer pligten.';
     } else {
       const ids: string[] = [];
+      const seen = change.op === 'add' ? undefined : rows.find(item => item.id === change.taskId);
       if (change.op === 'add') {
         const [first = 0] = change.days;
         const days = change.repeat === 'daily'
@@ -347,7 +380,7 @@ function session(client: QueryClient, week: string, generation: number) {
         const changes = reaches(change);
         rows = rows.map(item => changes(item) ? {...item, ...change.changes} as Row : item);
       }
-      queue.push({change, ids, at: Date.now()});
+      queue.push({change, ids, at: Date.now(), seen});
       error = '';
       if (queue.length === 1) void send();
     }

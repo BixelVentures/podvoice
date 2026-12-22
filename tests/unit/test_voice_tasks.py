@@ -127,6 +127,18 @@ async def test_a_weekday_in_the_past_of_this_week_is_the_one_ticked_off():
     assert (await home.ask(op="read", day="til jul"))["error_kind"] == "bad_args"
 
 
+async def test_a_day_that_has_not_come_is_asked_about_before_a_chore_is_ticked_off():
+    # Tuesday: »skraldet er taget, søndag« may be the Sunday that was; the coming one is never ticked in silence.
+    home = Home([job(1, "Skrald ud", 0, day=6)])
+    asked = await home.ask(op="done", task="skrald", day="søndag")
+    assert (asked["error_kind"], asked["date"]) == ("coming_day", "2026-12-27")
+    assert "Spørg" in asked["error"] and home.weeks == home.changes == []
+    # The answer is a date, ahead or back.
+    assert (await home.ask(op="done", task="skrald", day="2026-12-27"))["ok"]
+    past = await home.ask(op="done", task="skrald", day="i søndags")
+    assert past["data"]["date"] == "2026-12-20" and len(home.changes) == 2
+
+
 async def test_a_chore_said_in_other_words_can_be_chosen_from_the_days_list():
     home = Home([job(1, "Skrald ud", 0), job(2, "Støvsug", 1)])
     missed = await home.ask(op="done", task="skraldespanden")
@@ -136,7 +148,7 @@ async def test_a_chore_said_in_other_words_can_be_chosen_from_the_days_list():
     home.jobs = [job(0x1234567890ABCDEF << 64, "Skrald ud", 0), job(2, "Støvsug", 1)]
     found = (await home.ask(op="read"))["data"]["tasks"][0]["id"]
     assert (await home.ask(op="done", task=found))["ok"] and len(home.changes) == 1
-    empty = await home.ask(op="done", task="skraldespanden", day="torsdag")
+    empty = await home.ask(op="done", task="skraldespanden", day="mandag")
     assert empty["tasks"] == [] and empty["retry_allowed"] is False
 
 
@@ -231,7 +243,7 @@ async def test_every_thursday_and_every_day_live_on_the_real_board(monkeypatch):
     assert (await board.ask(op="read", day="i morgen"))["data"]["count"] == 1
 
     # A repeating chore is ticked, and unticked, for that day alone.
-    assert (await board.ask(op="done", task="skrald", day="torsdag"))["data"]["task"]["done"]
+    assert (await board.ask(op="done", task="skrald", day="2026-12-24"))["data"]["task"]["done"]
     assert (await board.ask(op="read", day="torsdag"))["data"]["left"] == 1
     assert (await board.ask(op="read", day="2026-12-31"))["data"]["left"] == 2
     assert (await board.ask(op="undo", task="skrald", day="torsdag"))["ok"]

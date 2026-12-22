@@ -12,6 +12,7 @@ import type {ChadPhase} from './Chad';
 import {ClockTime} from './ClockTime';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
+import {TimerCount} from './TimerCount';
 import {cx} from './tv';
 
 // Svar's grille: three calm rows of seven dots, the edge columns a little smaller (a speaker grille).
@@ -308,7 +309,9 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
           'text-[17px] leading-5 font-semibold text-pv-ink-2',
           alone ? 'bg-pv-line px-[17px]' : 'w-20',
           svar.current && 'bg-pv-ink text-pv-on-dark',
-          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status)}>
+          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
+          // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
+          state === 'offline' && 'max-w-[168px] text-balance')}>
         {alone && !status ? <Glyph name="answer" size={20} /> : null}
         {label}
       </TapButton>
@@ -364,9 +367,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                   strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
                     ring.toFixed(1)} />
               </svg>
-              {/* »12:34« in the clock's figures; »1 t 29 min« in words, no wider than the pill's place. */}
-              <ClockTime time={timer.count} className={cx('font-semibold', timer.count.includes(':') ? 'text-lg'
-                : 'text-base')} />
+              <TimerCount count={timer.count} />
             </TapButton>
           </motion.span>
         ) : null}

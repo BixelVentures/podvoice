@@ -37,7 +37,7 @@ const check = dots(16, 10, (x, y) => {
 export function NotesMaterial() {
   return <svg data-material="notes" viewBox="0 0 243 243" aria-hidden="true"
     className="pointer-events-none absolute -top-5 -right-7 size-[242px] fill-pv-music-dot
-      [mask-image:linear-gradient(90deg,transparent_36px,#0006_64px,#000_96px)]">{notes}</svg>;
+      [mask-image:linear-gradient(90deg,transparent_48px,#0006_76px,#000_104px)]">{notes}</svg>;
 }
 
 export function CheckMaterial() {
