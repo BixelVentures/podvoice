@@ -17,8 +17,14 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from . import podview_room_media, podview_room_player, podview_speakers, voice_rooms
-from .podview_music_control import setup_reason
+from . import (
+    podview_room_media,
+    podview_room_player,
+    podview_speakers,
+    voice_profile_start,
+    voice_rooms,
+)
+from .podview_music_control import PROFILE_ERRORS, setup_reason
 from .podview_voice_faults import record_voice_event
 
 _LOGGER = logging.getLogger("podvoice.voice_music_start")
@@ -261,6 +267,58 @@ def _rule(rules: list[dict], account: str, target: str, pair: tuple, action: str
     return matches[0] if len(matches) == 1 else None
 
 
+def _started(bridge: Any, plan: dict, action: str, choice: dict, path: str) -> dict:
+    record_voice_event("voice_music_start", "ok", stage="execute", cause="accepted")
+    bridge._music_cache.clear()
+    return {
+        "ok": True,
+        "data": {
+            "room": plan["name"] or None,
+            "title": choice.get("name"),
+            "artist": choice.get("artist"),
+            "kind": "playlist" if action == "play_context" else "track",
+            "account_id": plan["account"],
+            **({"artwork": choice["artwork"]} if isinstance(choice.get("artwork"), dict) else {}),
+            "path": path,
+            "physical_result_verified": False,
+        },
+    }
+
+
+async def _start_after_login(
+    bridge: Any,
+    room: str,
+    plan: dict,
+    action: str,
+    choice: dict,
+    player: str,
+    where: str,
+    current: Callable[[], bool],
+) -> dict:
+    """The chosen profile's music through the wall's own start, which logs in first. Sent once."""
+    if bridge.music_selection.busy(room) or ("music",) in bridge.controls.busy:
+        return _failure("music_busy", "Der er allerede en musikhandling i gang.")
+    bridge.controls.busy.add(("music",))
+    try:
+        outcome, text = await voice_profile_start.play(
+            bridge.tools, player, choice["uri"], where, current
+        )
+    finally:
+        bridge.controls.busy.discard(("music",))
+    _LOGGER.info("voice_music_start action=%s outcome=%s path=profile", action, outcome)
+    if outcome == "accepted":
+        return _started(bridge, plan, action, choice, "podview_profile_start")
+    if outcome == "stale":
+        return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
+    if outcome == "rejected":
+        return _failure("rejected", text)
+    return _failure(
+        "unknown_outcome",
+        f"Jeg ved ikke, om musikken startede i {where}; jeg prøver ikke igen.",
+        possible_send=True,
+    )
+
+
 async def start(
     bridge: Any,
     plan: dict,
@@ -322,13 +380,19 @@ async def start(
         if destination is None:
             return _failure("target_unavailable", f"Højttaleren i {where} svarer ikke lige nu.")
     kind = "playlist_search" if action == "play_context" else "search"
-    try:
-        found = await tools.podview_read(kind, account, query)
-    except Exception as exc:
-        found = {
-            "ok": False,
-            "error_kind": "timeout" if isinstance(exc, TimeoutError) else "unavailable",
-        }
+
+    async def search() -> dict:
+        try:
+            return await tools.podview_read(kind, account, query)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error_kind": "timeout" if isinstance(exc, TimeoutError) else "unavailable",
+            }
+
+    found, other_login = await asyncio.gather(
+        search(), voice_profile_start.player(bridge, account, pair[0])
+    )
     if not started_current():
         return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     if found.get("ok") is not True:
@@ -342,13 +406,18 @@ async def start(
     if not isinstance(rows, list) or not rows:
         return _failure("no_results", f"Jeg fandt ingen musik for '{query}'.")
     choice = rows[0]
-    if destination is None:
+    if destination is None or other_login is not None:
         # The room's own speaker: the conversation ducking it lets go first. PodConnect
         # holds a ducked room, and even the start descriptor reads "not ready" under it
         # (Green 10 Dec 2026: content_read_failed stage=c_output_read reason=not_ready).
+        # A change of login is the whole speaker engine's and waits for every held room.
         await voice_rooms.unduck_for_music_start(room)
         if not started_current():
             return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
+    if other_login is not None:
+        return await _start_after_login(
+            bridge, room, plan, action, choice, other_login, where, started_current
+        )
     setup = facade.setup_context if action == "play_context" else facade.setup_track
     # Control takes a playback snapshot on both sides of the descriptor read.
     # A poll between snapshots invalidates only that read, even for another room.
@@ -424,27 +493,14 @@ async def start(
         trace_ref,
     )
     if outcome == "accepted":
-        record_voice_event("voice_music_start", "ok", stage="execute", cause="accepted")
-        bridge._music_cache.clear()
-        return {
-            "ok": True,
-            "data": {
-                "room": plan["name"] or None,
-                "title": choice.get("name"),
-                "artist": choice.get("artist"),
-                "kind": "playlist" if action == "play_context" else "track",
-                "account_id": account,
-                **(
-                    {"artwork": choice["artwork"]}
-                    if isinstance(choice.get("artwork"), dict)
-                    else {}
-                ),
-                "path": "podview_room_start",
-                "physical_result_verified": False,
-            },
-        }
+        return _started(bridge, plan, action, choice, "podview_room_start")
     if outcome == "rejected":
-        return _failure("rejected", f"Musikken kunne ikke startes i {where}.")
+        code = result.get("error_kind")
+        text = f"Musikken kunne ikke startes i {where}."
+        return _failure(
+            "rejected",
+            voice_profile_start.refusal(code, where) if code in PROFILE_ERRORS else text,
+        )
     return _failure(
         "unknown_outcome",
         f"Jeg ved ikke, om musikken startede i {where}; jeg prøver ikke igen.",
