@@ -11,10 +11,11 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from . import voice_recipes, voice_tasks
+from . import podview_room_player, voice_queue, voice_recipes, voice_tasks
 from .execution_policy import Risk
+from .integration_rules import MUSIC_SERVICES
 
-NAMES = frozenset({voice_recipes.NAME, voice_tasks.NAME})
+NAMES = frozenset({voice_recipes.NAME, voice_tasks.NAME, voice_queue.NAME})
 # What the backend must know beyond a tool's own description, only for the tools a session has.
 _GUIDANCE = {
     voice_recipes.NAME: (
@@ -58,11 +59,17 @@ class VoicePanel:
         tools = self.router
         if tools.integration_rules.services and tools.home_event_connect is not None:
             rows.append(voice_tasks.DECLARATION)
+        if (
+            callable(getattr(self.bridge, "voice_music_start_target", None))
+            and MUSIC_SERVICES <= tools.integration_rules.services
+            and podview_room_player.available(tools)
+        ):
+            rows.append(voice_queue.DECLARATION)
         return rows
 
     @staticmethod
     def risk(name: str, args: dict) -> Risk:
-        if name == voice_tasks.NAME and args.get("op") != "read":
+        if name in (voice_tasks.NAME, voice_queue.NAME) and args.get("op") != "read":
             return Risk.LOW_RISK
         return Risk.READ_ONLY
 
@@ -70,4 +77,6 @@ class VoicePanel:
         if name == voice_tasks.NAME:
             tools = self.router
             return await voice_tasks.run(tools.home_event_connect, tools._token, args, current)
+        if name == voice_queue.NAME:
+            return await voice_queue.run(self.bridge, args, current)
         return await asyncio.to_thread(voice_recipes.read, self.bridge.recipe_catalog, args)
