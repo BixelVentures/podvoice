@@ -19,12 +19,12 @@ const tile = tv({
   },
   variants: {
     tone: {
-      calm: {root: 'bg-pv-surface text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.10)]',
+      calm: {root: 'bg-pv-surface text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.10)]',
         icon: 'bg-pv-surface-2 text-pv-ink'},
       attention: {root: 'bg-pv-warning-tint text-pv-notice-action-ink shadow-[inset_0_0_0_2px_var(--color-pv-warning)]',
         icon: 'bg-pv-notice-action text-pv-attention-icon'},
       busy: {root: 'bg-pv-ink text-pv-on-dark', icon: 'bg-white/12 text-pv-on-dark'},
-      done: {root: 'bg-pv-ok text-white', icon: 'bg-white/18 text-white'},
+      done: {root: 'bg-pv-ok text-pv-on-danger', icon: 'bg-white/18 text-pv-on-danger'},
       error: {root: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
         icon: 'bg-pv-entry text-pv-danger'},
     },
@@ -144,12 +144,12 @@ const row = tv({
   },
   variants: {
     tone: {
-      calm: {root: 'bg-pv-surface text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.10)]',
+      calm: {root: 'bg-pv-surface text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.10)]',
         icon: 'bg-pv-surface-2 text-pv-ink', key: 'bg-pv-ink text-pv-on-dark'},
       attention: {root: 'bg-pv-warning-tint text-pv-notice-action-ink shadow-[inset_0_0_0_2px_var(--color-pv-warning)]',
-        icon: 'bg-pv-notice-action text-pv-attention-icon', key: 'bg-pv-notice-action-ink text-white'},
+        icon: 'bg-pv-notice-action text-pv-attention-icon', key: 'bg-pv-notice-action-ink text-pv-on-danger'},
       busy: {root: 'bg-pv-ink text-pv-on-dark', icon: 'bg-white/12 text-pv-on-dark', key: 'px-2'},
-      done: {root: 'bg-pv-ok text-white', icon: 'bg-white/18 text-white', key: ''},
+      done: {root: 'bg-pv-ok text-pv-on-danger', icon: 'bg-white/18 text-pv-on-danger', key: ''},
       error: {root: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
         icon: 'bg-pv-entry text-pv-danger', key: 'bg-pv-danger text-pv-on-danger'},
     },
@@ -165,7 +165,7 @@ const row = tv({
   },
   compoundVariants: [
     {tone: 'calm', keyVariant: 'kant',
-      class: {key: 'bg-transparent text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)]'}},
+      class: {key: 'bg-transparent text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.2)]'}},
   ],
   defaultVariants: {keyVariant: 'primaer', size: 'regular'},
 });

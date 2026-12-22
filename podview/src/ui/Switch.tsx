@@ -42,7 +42,7 @@ export function SwitchMark({on, dim = false, className}: {on: boolean; dim?: boo
     <span className={cx('inline-flex h-11 w-14 shrink-0 items-center justify-center', className)} aria-hidden="true">
       <span className={cx('relative block h-[34px] w-14 rounded-[17px] transition-colors duration-300',
         on ? dim ? 'bg-pv-ink/45' : 'bg-pv-ink'
-          : cx('bg-pv-switch-off shadow-[inset_0_0_0_1px_rgba(23,23,26,.12)]', dim && 'opacity-60'))}>
+          : cx('bg-pv-switch-off shadow-[inset_0_0_0_1px_rgb(var(--pv-rgb)/.12)]', dim && 'opacity-60'))}>
         {/* The knob travels on the quick spring (canvas .25 s); first paint stands where it is. */}
         <motion.i className="absolute top-[3px] left-[3px] block size-7 rounded-full bg-pv-entry
           shadow-pv-lift" initial={false} animate={{x: on ? 22 : 0}}

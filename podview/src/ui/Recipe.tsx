@@ -627,7 +627,7 @@ export function CheckRow({amount, text, isSelected, onChange, scaled = false, is
         'not-data-[pv-moved]:data-[pressed]:bg-pv-surface-2', isSelected ? 'text-pv-ink-3' : 'text-pv-ink')}>
       <i className={cx('block size-5 rounded-md transition-colors duration-(--duration-pv-tap)',
         isSelected ? 'bg-pv-recipe-ink shadow-[inset_0_0_0_1.8px_var(--color-pv-recipe-ink)]'
-          : 'shadow-[inset_0_0_0_1.8px_rgba(23,23,26,.35)]')} aria-hidden="true" />
+          : 'shadow-[inset_0_0_0_1.8px_rgb(var(--pv-rgb)/.35)]')} aria-hidden="true" />
       {/* The amount's colour follows the portions on the token tween (a colour, never a move). */}
       <span className={cx('truncate font-pv-mono text-base font-medium transition-colors',
         'duration-(--duration-pv-quick) ease-pv-out',
