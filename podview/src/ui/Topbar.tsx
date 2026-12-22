@@ -12,6 +12,7 @@ import type {ChadPhase} from './Chad';
 import {ClockTime} from './ClockTime';
 import {Glyph} from './glyphs';
 import type {GlyphName} from './glyphs';
+import {TimerCount} from './TimerCount';
 import {cx} from './tv';
 
 // Svar's grille: three calm rows of seven dots, the edge columns a little smaller (a speaker grille).
@@ -366,9 +367,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
                   strokeDasharray={`${(ring * Math.max(0, Math.min(1, timer.left))).toFixed(1)} ` +
                     ring.toFixed(1)} />
               </svg>
-              {/* »12:34« in the clock's figures; »1 t 29 min« in words, no wider than the pill's place. */}
-              <span className={cx('whitespace-nowrap', timer.count.includes(':') ? 'font-pv-mono text-lg font-medium'
-                + ' tracking-[-0.03em]' : 'text-base font-semibold tabular-nums')}>{timer.count}</span>
+              <TimerCount count={timer.count} />
             </TapButton>
           </motion.span>
         ) : null}

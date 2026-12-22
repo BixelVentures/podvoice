@@ -14,6 +14,7 @@ import {Segment, ViewSelector} from './Controls';
 import {pressable, TapButton, TapToggle} from './Button';
 import {Stepper} from './Domain';
 import {Glyph} from './glyphs';
+import {TimerCount} from './TimerCount';
 import {cx} from './tv';
 
 // ---- Photo -------------------------------------------------------------------------------------------------------
@@ -723,7 +724,7 @@ export function StepTimer({duration, current, running, onStart, onOpen, isDisabl
             strokeLinecap="round" transform="rotate(-90 12 12)"
             strokeDasharray={`${(ring * Math.max(0, Math.min(1, running.left))).toFixed(1)} ${ring.toFixed(1)}`} />
         </svg>
-        <span className="font-pv-mono text-lg font-medium tracking-[-0.03em]">{running.count}</span>
+        <TimerCount count={running.count} />
       </TapButton>
     );
   }

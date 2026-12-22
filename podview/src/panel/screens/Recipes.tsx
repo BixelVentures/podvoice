@@ -24,6 +24,7 @@ import type {Recipe} from '../../lib/ha/recipes';
 import {useTimerCommands} from '../../lib/ha/timers';
 import type {TimerAction} from '../../lib/ha/timers';
 import type {Timer} from '../../screens/timer/model';
+import {timerLeft} from '../../screens/timer/timer-model';
 import {
   catalog, categoriesOf, factsLine, factsOf, groupsOf, minutesLabel, phaseAt, portionLabel, portionsOf, progressOf,
   quantityOf, rankCategories, recipeCount, recipeId, scaledAmount, stepMinutes, timeOf, yieldOf,
@@ -311,7 +312,6 @@ export function RecipesScreen() {
 // ---- One recipe -----------------------------------------------------------------------------------------------------
 
 const isRunning = (timer: Timer) => timer.status === 'running' || timer.status === 'paused';
-const clock = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
 
 // The name a step's timer gets on the bridge: the step's phase, else the recipe and the step.
 export function stepTimerName(recipe: Recipe, step: number) {
@@ -408,7 +408,7 @@ function Steps({recipe, cooking, compact, interactive, onTouch, footer}: {
                 }}
                 timer={minutes && timers.available && (state !== 'done' || live) ? (
                   <StepTimer duration={minutesLabel(minutes)} current={state === 'current'}
-                    running={live ? {count: clock(left), left: live.duration ? left / live.duration : 1} : null}
+                    running={live ? {count: timerLeft(left), left: live.duration ? left / live.duration : 1} : null}
                     onStart={() => {
                       timers.start(index, minutes);
                     }} onOpen={timers.open} />
