@@ -1,6 +1,7 @@
 """Find musik's panel services (search, Stemning/Humør, AI picks) in a real HA core, for a non-admin user."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ha_fixture as fixture
@@ -8,6 +9,7 @@ import voluptuous as vol
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from custom_components.podvoice import find_music
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 
@@ -921,3 +923,24 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_home_with_one_account_asks_the_addon_exactly_as_before(self):
         await self.call("music_picks", {"weather_entity": "weather.hjem"})
         self.assertEqual(set(self.addon_requests[0][1]), {"date", "hour", "weather", "artists"})
+
+
+class PodConnectAccountTests(unittest.TestCase):
+    def test_a_waiting_profile_is_never_taken_for_the_home(self):
+        """The home's own entry reloads: the one entry left loaded is a profile that only keeps a login."""
+
+        def entry(entry_id, state, active):
+            return SimpleNamespace(
+                entry_id=entry_id, state=state, runtime_data=SimpleNamespace(active=active)
+            )
+
+        entries = [
+            entry("home", ConfigEntryState.SETUP_IN_PROGRESS, False),
+            entry("nora", ConfigEntryState.LOADED, False),
+        ]
+        hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_entries=lambda domain: list(entries))
+        )
+        self.assertIsNone(find_music.podconnect_account(hass))
+        entries[0] = entry("home", ConfigEntryState.LOADED, True)
+        self.assertEqual(find_music.podconnect_account(hass), "home")

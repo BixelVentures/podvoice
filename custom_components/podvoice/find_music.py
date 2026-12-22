@@ -207,18 +207,14 @@ class _Unavailable(Exception):
 
 
 def podconnect_account(hass: HomeAssistant) -> str | None:
-    """The one loaded PodConnect account (its search services require it), or None."""
+    """The one loaded and active PodConnect account (its search services require it), or None."""
     loaded = [
         entry
         for entry in hass.config_entries.async_entries(PODCONNECT)
-        if entry.state is ConfigEntryState.LOADED and isinstance(entry.entry_id, str)
+        if entry.state is ConfigEntryState.LOADED
+        and isinstance(entry.entry_id, str)
+        and getattr(getattr(entry, "runtime_data", None), "active", False)
     ]
-    if len(loaded) > 1:
-        loaded = [
-            entry
-            for entry in loaded
-            if getattr(getattr(entry, "runtime_data", None), "active", False)
-        ]
     return loaded[0].entry_id if len(loaded) == 1 else None
 
 
