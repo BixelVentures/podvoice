@@ -253,8 +253,9 @@ function Picture({kind, state, cover, logo, tile, ring}: Pick<WidgetProps, 'kind
 function MusicHead({prim, ctx, empty}: {prim: string; ctx: string; empty: boolean}) {
   return (
     <>
-      <span className="relative mt-9 flex w-[188px] flex-col">
-        <span className="text-[31px] leading-[34px] font-extrabold tracking-[-.035em]" data-widget-prim="">
+      {/* 156 wide: the words end where the note's dots begin; »Til torsdag eftermiddag« takes two lines. */}
+      <span className="relative mt-9 flex w-[156px] flex-col">
+        <span className="whitespace-nowrap text-[31px] leading-[34px] font-extrabold tracking-[-.035em]" data-widget-prim="">
           {prim}
         </span>
         <span className="mt-1 line-clamp-2 text-base font-medium text-pv-music-meta" data-widget-ctx="">{ctx}</span>
@@ -323,6 +324,7 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
       aria-label={name}
       data-kind={kind}
       data-state={state}
+      {...(kind === 'timer' ? {'data-daylight': ''} : {})}
       data-opens={opens}
       {...(action || rows ? {} : {'data-widget': ''})}
       {...(onPress ? {onPress} : {})}

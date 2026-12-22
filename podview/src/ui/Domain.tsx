@@ -98,7 +98,9 @@ export interface StatusHeroProps {
 export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, title, titleTone = 'ink', sub,
   action, notice = null, big, footer, ref, ...rest}: StatusHeroProps) {
   const slots = hero({variant, size});
-  const height = size === 'S' ? 221 : 458;
+  // A notice over the keys needs a little more room than the sub line it replaces, or it stands against them.
+  const crowded = variant === 'robot' && size === 'S' && !!notice && !!footer;
+  const height = crowded ? 249 : size === 'S' ? 221 : 458;
   // One line as it always was; Tesla's lines one under the other (each a line of its own).
   const lines = typeof sub === 'string' ? [] : (sub ?? []).filter(Boolean);
   const subLine = typeof sub === 'string' ? (sub ? <p className={slots.sub()} data-hero-sub="">{sub}</p> : null)
@@ -110,7 +112,7 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
       </div>
     ) : null;
   const noticeLine = notice ? (
-    <div className={cx('relative h-10', variant === 'robot' ? 'mt-1.5' : 'z-1 mt-3')}>
+    <div className={cx('relative h-10', variant === 'robot' ? 'mt-2.5' : 'z-1 mt-3')}>
       <NoticeSlot compact notice={notice} />
     </div>
   ) : null;
@@ -236,8 +238,8 @@ export function MoreKey({isExpanded, onPress, size = 56, controls, label = 'Mere
     <TapButton onPress={onPress} aria-expanded={isExpanded} {...(controls ? {'aria-controls': controls} : {})}
       className={cx(pressable, 'inline-flex shrink-0 items-center gap-2 rounded-pv-pill font-pv font-semibold',
         'text-pv-ink data-[pressed]:brightness-[.92]',
-        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]'
-          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.2)]',
+        size === 56 ? 'h-14 pr-[18px] pl-[22px] text-[17px] shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]'
+          : 'h-11 pr-3.5 pl-[18px] text-base shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.2)]',
         isExpanded && size === 56 ? 'bg-pv-entry' : 'bg-transparent')}>
       {label}
       <motion.span className="inline-flex" initial={false} animate={{rotate: isExpanded ? 180 : 0}}
@@ -272,7 +274,7 @@ const drawerAction = tv({
     'data-[pressed]:brightness-[.92] data-[busy]:animate-pv-pulse motion-reduce:data-[busy]:animate-none'],
   variants: {
     tone: {
-      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgba(23,23,26,.14)]',
+      plain: 'bg-pv-entry text-pv-ink shadow-[inset_0_0_0_1.5px_rgb(var(--pv-rgb)/.14)]',
       fare: 'bg-pv-entry text-pv-danger shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
       amber: 'bg-pv-notice-action text-pv-notice-action-ink shadow-[inset_0_0_0_2px_var(--color-pv-warning)]',
     },

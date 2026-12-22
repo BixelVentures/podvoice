@@ -39,7 +39,9 @@ it('opens a playlist without sending a command, then starts the chosen track jus
   expect(fake.calls.filter(call => call.service === 'music_collection').map(c => c.data))
     .toEqual([{uri: FAKE_OWN_PLAYLISTS[0]?.uri, offset: 0}]);
   await user.click(within(songs).getByRole('button', {name: 'Afspil Flume · Bon Iver'}));
-  expect(starts().map(c => c.data.media_content_id)).toEqual([FAKE_TRACKS[2]?.uri]);
+  // The song starts in its playlist, so the music goes on through it.
+  expect(starts().map(c => c.data)).toEqual([{media_content_id: FAKE_TRACKS[2]?.uri, media_content_type: 'music',
+    extra: {context_uri: FAKE_OWN_PLAYLISTS[0]?.uri}}]);
   await user.click(screen.getByRole('button', {name: 'Tilbage'}));
   expect(screen.getByRole('group', {name: 'Playlister'})).toBeTruthy();
 });

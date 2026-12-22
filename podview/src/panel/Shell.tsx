@@ -16,6 +16,7 @@ import {commands} from '../lib/ha/commands';
 import {PROFILE_KEY} from '../lib/ha/profile';
 import {installIdleHome, modalOpen} from './health';
 import {CONNECTING_TEXT, useLinkState} from './link';
+import {Evening} from './evening';
 import {currentScreen, directQueue, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
@@ -584,6 +585,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       {/* The moon key is usable from first paint. Start its single cached album read independently. */}
       {connected ? <PhotosPrefetch /> : null}
       <WarmUp />
+      <Evening covered={covered} />
       <Rest background={background} />
       <TimerAlarm />
     </div>

@@ -60,6 +60,10 @@ export function RecipeGallery() {
         </RecipeHero>
         <RecipeTextKey onPress={noop}>Nulstil opskrift</RecipeTextKey>
       </div>
+      <div data-gallery="recipe-hero-cooking">
+        <RecipeHero title="Burgerboller" label="Trin 2 af 5" facts="15 stk. · 2–3 t hævning"
+          cooking={{done: [0], total: 5, step: 2}} />
+      </div>
       <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4">
         <div data-gallery="recipe-checks">
           <Card tone="kit" inset="none" className="flex flex-col gap-1.5 p-6">
@@ -77,7 +81,8 @@ export function RecipeGallery() {
               text="Ælt dejen i hånden eller på maskine, til den er glat og slipper skålen." />
             <StepRow number={2} heading="Hvile og hævning" state="current" onToggle={noop}
               text="Dæk dejen til, og lad den hvile 30–60 min. på bordet eller natten over på køl."
-              timer={<StepTimer duration="30 min" current onStart={noop} />} />
+              next={{label: 'Næste trin', last: false, onPress: noop}}
+              timer={<StepTimer duration="30 min" current large onStart={noop} />} />
             <StepRow number={3} heading="Efterhævning" state="todo" onToggle={noop}
               text="Dæk bollerne til, og lad dem hæve 2–3 timer."
               timer={<StepTimer duration="2 t" current={false} onStart={noop} />} />

@@ -50,6 +50,8 @@
   --color-current: currentColor;
   --color-white: #fff;
   --color-black: #000;
+  /* The ink of hairlines and tracks, as rgb(var(--pv-rgb)/.06). */
+  --pv-rgb: 23 23 26;
   --color-pv-bg: #E9E7E2;
   --color-pv-surface: #F7F6F3;
   --color-pv-surface-2: #EFEDE8;

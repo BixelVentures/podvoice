@@ -259,7 +259,7 @@ describe('Find musik on the HA panel', () => {
     expect(tileLabels(artists)).toEqual(FAKE_PLAYLISTS.slice(3, 5).map(row => `Åbn ${row.name} · Playliste`));
     for (const card of within(artists).getAllByRole('button')) {
       expect(within(card).getByText('Playliste')).toBeTruthy();
-      expect(description(card)).toBe('AI Fordi I hører meget Bon Iver.');
+      expect(description(card)).toBe('AI');
     }
     expect(find.queryByRole('group', {name: 'Vinterro'})).toBeNull();
     // Asked once, with the panel's own weather entity (the Vejr screen's), and kept.
@@ -1098,7 +1098,9 @@ describe('Find musik on the HA panel', () => {
     expect(headings.map(node => node.firstChild?.textContent)).toEqual([
       'Fortsæt', dayPartTitle(Date.now()), 'Humør', 'Fordi I hører Bon Iver', 'Jeres musik']);
     expect(headings.map(node => node.parentElement?.nextElementSibling?.textContent ?? null)).toEqual([
-      null, AI_TITLE, null, 'Fordi I hører meget Bon Iver.', null]);
+      null, AI_TITLE, null, null, null]);
+    // The artist shelf's title is its reason; it is never said twice.
+    expect(find.queryByText('Fordi I hører meget Bon Iver.')).toBeNull();
     expect(find.queryByRole('button', {name: 'Andre forslag'})).toBeNull();
   });
 });

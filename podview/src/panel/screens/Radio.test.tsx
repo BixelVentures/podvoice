@@ -95,6 +95,30 @@ describe('Radio: the hero and »Spiller på« say the same thing', () => {
     expect(hero()).toContain('P1 startede ikke');
   });
 
+  it('says what plays now, once another radio start succeeds after the one that failed', async () => {
+    const view = mount({});
+    fake.handle('podvoice.radio_command', () => ({response: {ok: false, outcome: 'rejected', reason: 'pending'}}));
+    const tile = await within(view()).findByRole('button', {name: /^P1/});
+    await waitFor(() => { expect(tile.hasAttribute('data-disabled')).toBe(false); });
+    fireEvent.click(tile);
+    const hero = () => view().querySelector('[data-radio-phase]')?.textContent ?? '';
+    await waitFor(() => { expect(hero()).toContain('P1 startede ikke'); });
+    act(() => {
+      for (const entry of fake.subscriptions.values()) {
+        if (entry.message.type === 'podvoice/radio_subscribe') {
+          entry.push(radioState({state: 'playing', source_kind: 'radio', station_id: 'p3',
+            target_id: 'stue', actions: ['start', 'stop', 'move'], targets: [
+              {id: 'kitchen', name: 'Køkkenalrum HomePod', available: true, selectable: true, default: true,
+                entity_id: 'media_player.kokkenalrum'},
+              {id: 'stue', name: 'Stue HomePod', available: true, selectable: true, default: false,
+                entity_id: 'media_player.stue'}]}));
+        }
+      }
+    });
+    await waitFor(() => { expect(hero()).toContain('P3'); });
+    expect(hero()).not.toContain('P1 startede ikke');
+  });
+
   it.each([
     [{ok: false, outcome: 'rejected', reason: 'pending'}, 'P1 startede ikke', 'Radioen er i gang med noget andet'],
     [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Blev afvist'],

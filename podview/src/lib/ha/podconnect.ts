@@ -18,7 +18,7 @@ import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {reasonText} from './errors';
 import {itemSchema} from './find-music';
-import {enginePlaying, revisionOf} from './media';
+import {enginePlaying, playKey, revisionOf} from './media';
 import {profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
@@ -299,7 +299,9 @@ export function musicCommands(store: CommandStore = appCommands) {
     },
     // Start Spotify content in a room (PodConnect's play_media selects the room, then plays). A track is confirmed
     // when the speaker plays it; a playlist when the speaker plays a track that started after the tap.
-    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string) {
+    // A song with `list` starts its playlist or album at that song and goes on from there; a PodConnect that does not
+    // know the field plays the song alone.
+    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string, list?: string) {
       if (resumeId !== undefined) {
         // A row may have gone stale between paint and tap. Never redirect it or start the URI from zero.
         const offer = interruptedTrack(store.source.read(entityId));
@@ -322,9 +324,26 @@ export function musicCommands(store: CommandStore = appCommands) {
         value: uri,
         confirm: entity => kind === 'music' ? playsNow(entity, uri) : startedSince(entity, contentOf(before), at),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
-          data: {media_content_id: content, media_content_type: kind}}, store.source),
+          data: {media_content_id: content, media_content_type: kind,
+            ...(list ? {extra: {context_uri: list}} : {})}}, store.source),
         timeoutMs: START_WAIT_MS,
         endsOnChange: kind === 'music' || login ? trackChange(before, previous, login) : true,
+      });
+    },
+    // »Pause« while a song is on its way means that song: PodConnect takes the start back, or pauses it once when it
+    // begins (room_player.py). The room may be silent already, so its answer is the proof.
+    pauseStart(entityId: string) {
+      const start = store.store.getState().wishes[START_KEY];
+      return store.send({
+        key: playKey(entityId),
+        entityId,
+        value: 'paused',
+        confirm: entity => !enginePlaying(entity?.state),
+        call: async () => {
+          const answer = await callService({domain: 'media_player', service: 'media_pause', entityId}, store.source);
+          if (answer.ok && start) store.withdraw(START_KEY, start.seq);
+          return answer;
+        },
       });
     },
   };
@@ -347,6 +366,8 @@ export interface StartItem {
   resumeId?: string;
   uri: string;
   kind: 'music' | 'playlist';
+  /** The playlist or album the song was chosen in: the music goes on through it. */
+  list?: string;
   title: string;
   artist: string;
   artwork: string | null;
@@ -378,7 +399,7 @@ interface Speakers {
   queued: QueuedChoice | null;
   pending: PendingStart | null;
   failed: StartFailure | null;
-  // Speakers whose last start failed this session (»Kunne ikke starte · Prøv igen« on their row).
+  // Speakers whose last start failed this session (»Blev afvist · Prøv igen« on their row).
   failedSpeakers: readonly string[];
   // The cover a confirmed track was tapped with: kept while that speaker plays that track, so the hand-over from the
   // pending item to the speaker's own state shows the same picture (HA's proxy URL for the same art is another URL).
@@ -535,7 +556,7 @@ export function startMusic(to: string | null, item: StartItem, source: string, c
   const {pending} = useSpeakers.getState();
   if (pending ? pending.key === START_KEY && pending.to === to && pending.uri === item.uri
     : item.kind === 'music' && playsNow(commands.source.read(to), item.uri)) return;
-  const seq = commands.start(to, item.uri, item.kind, item.resumeId);
+  const seq = commands.start(to, item.uri, item.kind, item.resumeId, item.list);
   if (seq === null) return;
   useSpeakers.setState(current => ({
     pending: {...item, key: START_KEY, seq, to, source},

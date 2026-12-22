@@ -410,7 +410,7 @@ export function heroNotice({car, connected, live, door, trunk}: {car: VehicleRow
 const HERO_KEY_WIDTH: Record<CarKeyId, string> = {door: 'w-[168px]', trunk: 'w-[208px]'};
 const KEY_TONE = {
   busy: 'bg-pv-ink text-pv-on-dark shadow-none',
-  done: 'bg-pv-ok text-white shadow-none',
+  done: 'bg-pv-ok text-pv-on-danger shadow-none',
   error: 'bg-pv-danger-tint text-pv-notice-error-ink shadow-[inset_0_0_0_2px_var(--color-pv-danger)]',
 } as const;
 

@@ -25,13 +25,14 @@ import {useFavorites} from './find-favorites';
 import {ProfileKey, ProfileNotice} from './Profiles';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
-  CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton,
+  CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf,
+  SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton,
   ShelfTileSpace, MixCover, MixStrip, ShelfCover, TopResult,
 } from '../../ui/Shelf';
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {ScreenHeading, speakerStatus, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
-import {openMix, playItem, startItem, useStarting} from './start-music';
+import {openMix, startItem, useStarting} from './start-music';
 
 const SHELF_ITEMS = 12;
 // The AI's shelf (or the day part's own): a row that scrolls, 8-10 playlists.
@@ -53,11 +54,11 @@ const bylineOf = (item: FindItem, detail?: string) =>
   item.kind === 'track' ? (item.byline ?? detail ?? '')
     : [KIND_LABEL[item.kind], playedWhen(item.played_at)].filter(Boolean).join(' · ');
 const kindOf = (item: FindItem) => item.kind === 'track' ? item.byline ?? '' : KIND_LABEL[item.kind];
-function choose(destination: string | null, item: FindItem, source: string) {
+function choose(destination: string | null, item: FindItem, source: string, list?: string) {
   if (isCollection(item)) {
     openMix(item);
   } else {
-    startItem(destination, item, source);
+    startItem(destination, item, source, list);
   }
 }
 
@@ -141,27 +142,28 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   );
 }
 
-const TrackCard = memo(function TrackCard({item, destination, busy, playing, cover}: CardProps & {
-  cover: string | null;
+const TrackCard = memo(function TrackCard({item, destination, busy, playing, cover, list}: CardProps & {
+  cover: string | null; list: string | undefined;
 }) {
   return (
     <QuickPick title={item.name} line={busy ? 'Starter…' : bylineOf(item)} cover={cover} roomy
       label={labelOf(item)} busy={busy} playing={playing}
-      disabled={!destination && !isCollection(item)} onPress={() => { choose(destination, item, 'quick'); }}
+      disabled={!destination && !isCollection(item)} onPress={() => { choose(destination, item, 'quick', list); }}
       action={<QueueAdd item={item} destination={destination} />} />
   );
 });
 
-// A collection's songs, or all of »Fortsæt«. Actions are siblings of the play target.
-function TrackGrid({items, destination, title, cover}: {items: readonly FindItem[];
-  destination: string | null; title: string; cover?: string | null}) {
+// A collection's songs (`list`: a song starts it there and the music goes on), or all of »Fortsæt«. Actions are
+// siblings of the play target.
+function TrackGrid({items, destination, title, cover, list}: {items: readonly FindItem[];
+  destination: string | null; title: string; cover?: string | null; list?: string}) {
   const starting = useStarting();
   const playing = usePlaying(destination);
   return (
     <div className="flex flex-col gap-pv-s2" role="group" aria-label={title}>
       {items.map((item, index) => (
         <TrackCard key={`${item.uri}:${String(index)}`} item={item} destination={destination}
-          cover={item.artwork ?? cover ?? null} busy={starting === item.uri} playing={playing(item)} />
+          cover={item.artwork ?? cover ?? null} list={list} busy={starting === item.uri} playing={playing(item)} />
       ))}
     </div>
   );
@@ -178,7 +180,7 @@ const LatestCard = memo(function LatestCard({item, destination, busy, playing}: 
       properName={item.kind === 'artist'} label={labelOf(item)} busy={busy} playing={playing}
       disabled={!destination && !isCollection(item)}
       play={isCollection(item) ? {busy, isDisabled: !destination, onPress: () => {
-        playItem(destination, item, 'continue');
+        startItem(destination, item, 'continue');
       }} : null}
       onPress={() => { choose(destination, item, 'continue'); }} />
   );
@@ -557,7 +559,7 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
             <MixCover key={item.uri} title={item.name} cover={item.artwork} line={item.byline ?? ''}
               playing={playing(item) && !paused} paused={playing(item) && paused}
               play={{busy: starting === item.uri, isDisabled: !destination, onPress: () => {
-                playItem(destination, item, 'moment');
+                startItem(destination, item, 'moment');
               }}}
               onPress={() => { openMix(item); }} />
           ))}
@@ -654,7 +656,7 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
       {read.isPending ? <p role="status" className={STATUS}>Henter sange…</p> : null}
       {tracks.length ? (
         <div className="flex flex-col gap-pv-s2">
-          <TrackGrid items={tracks} title="Sange" destination={destination}
+          <TrackGrid items={tracks} title="Sange" destination={destination} list={item.uri}
             cover={item.kind === 'album' ? item.artwork : null} />
           <StartFailed source="quick" />
         </div>
@@ -813,8 +815,8 @@ function Listen({destination}: {destination: string | null}) {
             // The day part decides the order and the default.
             <Moods key={part} {...row} destination={destination} />
           ) : null}
-          {artist ? <ShelfView id={artist.id} title={stale ? 'Flere forslag' : artist.title}
-            why={stale ? undefined : artist.line ?? artist.why} ai
+          {/* Its title (»Fordi I hører …«) is its reason: no line that says it again. */}
+          {artist ? <ShelfView id={artist.id} title={stale ? 'Flere forslag' : artist.title} ai
             items={artist.items} destination={destination} /> : null}
           <Library destination={destination}
             reads={{playlists, artists, top, favorites: {data: {items: favorites}}}} />

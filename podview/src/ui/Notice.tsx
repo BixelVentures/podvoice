@@ -17,7 +17,7 @@ export type NoticeLevel = 'fejl' | 'handling' | 'info' | 'ok';
 const notice = tv({
   slots: {
     box: 'flex items-center font-pv',
-    mark: 'flex flex-none items-center justify-center rounded-full font-extrabold text-white',
+    mark: 'flex flex-none items-center justify-center rounded-full font-extrabold text-pv-on-danger',
   },
   variants: {
     level: {
