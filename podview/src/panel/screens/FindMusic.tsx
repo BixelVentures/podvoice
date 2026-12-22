@@ -22,13 +22,13 @@ import {Queue} from './music-queue';
 import {useFavorites} from './find-favorites';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
-  MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton,
+  CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf, SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton,
   ShelfTileSpace, MixCover, MixStrip, ShelfCover, TopResult,
 } from '../../ui/Shelf';
 import {useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
 import {ScreenHeading, speakerStatus, useStartDestination} from './Music';
 import {nameOf, StartFailed} from './music-speakers';
-import {openMix, startItem, useStarting} from './start-music';
+import {openMix, playItem, startItem, useStarting} from './start-music';
 
 const SHELF_ITEMS = 12;
 // The AI's shelf (or the day part's own): a row that scrolls, 8-10 playlists.
@@ -170,9 +170,13 @@ export const CONTINUE = 'Fortsæt';
 
 const LatestCard = memo(function LatestCard({item, destination, busy, playing}: CardProps) {
   return (
-    <QuickPick title={item.name} line={busy ? 'Starter…' : bylineOf(item)} cover={item.artwork} roomy
+    <CoverPick title={item.name} line={busy ? 'Starter…' : bylineOf(item)} cover={item.artwork}
       properName={item.kind === 'artist'} label={labelOf(item)} busy={busy} playing={playing}
-      disabled={!destination && !isCollection(item)} onPress={() => { choose(destination, item, 'continue'); }} />
+      disabled={!destination && !isCollection(item)}
+      play={isCollection(item) ? {busy, isDisabled: !destination, onPress: () => {
+        playItem(destination, item, 'continue');
+      }} : null}
+      onPress={() => { choose(destination, item, 'continue'); }} />
   );
 });
 
@@ -525,6 +529,7 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
 }) {
   const playing = usePlaying(destination);
   const paused = useEntity(destination)?.state === 'paused';
+  const starting = useStarting();
   const fallback = useTheme(shelf ? null : theme?.id ?? null);
   const items = shelf?.items ?? fallback.data;
   if (!shelf && !theme && !waiting) return null;
@@ -540,6 +545,9 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
           {items.slice(0, MOMENT_ITEMS).map(item => (
             <MixCover key={item.uri} title={item.name} cover={item.artwork} line={item.byline ?? ''}
               playing={playing(item) && !paused} paused={playing(item) && paused}
+              play={{busy: starting === item.uri, isDisabled: !destination, onPress: () => {
+                playItem(destination, item, 'moment');
+              }}}
               onPress={() => { openMix(item); }} />
           ))}
         </MixStrip>
@@ -550,6 +558,7 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
           {fallback.isError ? failureText(fallback.error) : EMPTY}
         </MixMessage>
       )}
+      <StartFailed source="moment" />
     </section>
   );
 }

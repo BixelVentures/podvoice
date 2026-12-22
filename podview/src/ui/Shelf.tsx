@@ -13,6 +13,7 @@ import {Button, pressable, TapButton} from './Button';
 import {IconKey} from './Controls';
 import {MusicArtwork} from './Cover';
 import {Glyph} from './glyphs';
+import {PlayKey} from './PlayKey';
 import {TAP_SLOP} from './tap';
 import {QueueBars} from './Queue';
 import {ScrollArea} from './ScrollArea';
@@ -281,7 +282,43 @@ function Breathing({className}: {className: string}) {
     {...(reduced ? {} : {animate: {opacity: [0.6, 1, 0.6]}, transition: TRANSITION.ambient()})} />;
 }
 
-/** A roomy quick pick's place (88 high). */
+/** What a round play key on a cover starts; the cover itself still opens its page. */
+export interface CoverPlay {
+  busy: boolean;
+  isDisabled: boolean;
+  onPress: () => void;
+}
+
+/** A shortcut (88 high) whose cover fills its left end, so the round play key has room on the picture and the name
+ *  keeps its width. Without `play` the whole card starts what it shows (a song, an artist, a podcast). */
+export function CoverPick({title, line, cover, label, busy = false, playing = false, disabled = false,
+  properName = false, play, onPress}: Omit<QuickPickProps, 'roomy' | 'action'> & {play?: CoverPlay | null}) {
+  return (
+    <div className="relative min-w-0">
+      <TapButton data-busy={busy ? 'true' : undefined} data-playing={playing ? 'true' : undefined} aria-label={label}
+        isDisabled={disabled} onPress={onPress}
+        className={cx(pressable, 'group/tile flex h-[88px] w-full min-w-0 items-center gap-3 overflow-hidden',
+          'rounded-[18px] bg-pv-surface pr-2.5 text-left text-pv-ink')}>
+        <span className="relative flex-none">
+          <ShelfCover title={title} src={cover} size={64}
+            className={cx('size-[88px]', !play && 'group-data-[busy]/tile:opacity-60')} />
+          {playing ? <PlayingMark size={64} /> : null}
+        </span>
+        <span className="flex min-w-0 flex-col gap-1">
+          <span lang="da" className={cx('line-clamp-2 text-[16px] leading-[21px] font-bold break-words',
+            properName ? 'hyphens-none' : 'hyphens-auto')}>{title}</span>
+          <span className={cx('truncate text-[13px] leading-4', playing ? 'font-bold' : 'text-pv-ink-3')}>
+            {playing ? 'Spiller' : line}</span>
+        </span>
+      </TapButton>
+      {play && !playing ? (
+        <PlayKey name={title} size={44} tone="light" {...play} className="absolute bottom-1.5 left-[38px]" />
+      ) : null}
+    </div>
+  );
+}
+
+/** A shortcut's place (88 high). */
 export const QuickPickSkeleton = () => <Breathing className="h-[88px] rounded-[18px]" />;
 
 /** The search's top result (Spotify's own page leads with it): one card, the cover large, the name and what it is. */
@@ -438,38 +475,48 @@ interface MixCoverProps {
   count?: number;
   playing?: boolean;
   paused?: boolean;
+  /** Its round play key; away while the cover says it plays. */
+  play?: CoverPlay | null;
   onPress: () => void;
 }
 
 /** Covers open a collection. Only the supplied session can show a play or pause marker. */
-export function MixCover({title, line, cover, count, playing, paused, onPress}: MixCoverProps) {
+export function MixCover({title, line, cover, count, playing, paused, play, onPress}: MixCoverProps) {
   // Keep the title inside the dark part of the artwork, even when it needs extra lines.
   const titleSize = title.length > 30 ? 'text-[3.1cqw] line-clamp-5'
     : title.length > 16 ? 'text-[4cqw] line-clamp-4' : 'text-[4.3cqw] line-clamp-3';
   const state = playing ? 'Spiller' : paused ? 'På pause'
     : count == null ? null : count === 1 ? '1 sang' : String(count) + ' sange';
   return (
-    <TapButton aria-label={'Åbn ' + title} aria-description={state ?? undefined} onPress={onPress}
-      className={cx(pressable, MIX_WIDTH, 'block snap-start text-left')}>
-      <span className="relative isolate block aspect-[4/5] overflow-hidden rounded-[20px] bg-pv-surface-2">
-        <ShelfCover title={title} src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
-        <span className="block bg-linear-to-b from-black/90 via-black/65 via-[calc(100%-12cqw)] to-transparent
-          px-[7%] pt-[7%] pb-[12cqw]">
-          <span className={cx(titleSize, 'leading-[1.1] font-bold tracking-[-.02em] text-balance break-words text-white')}>
-            {title}
+    <div className={cx(MIX_WIDTH, 'relative snap-start')}>
+      <TapButton aria-label={'Åbn ' + title} aria-description={state ?? undefined} onPress={onPress}
+        className={cx(pressable, 'block w-full text-left')}>
+        <span className="relative isolate block aspect-[4/5] overflow-hidden rounded-[20px] bg-pv-surface-2">
+          <ShelfCover title={title} src={cover} className="absolute inset-0 -z-20 size-full rounded-none" />
+          <span className="block bg-linear-to-b from-black/90 via-black/65 via-[calc(100%-12cqw)] to-transparent
+            px-[7%] pt-[7%] pb-[12cqw]">
+            <span className={cx(titleSize, 'leading-[1.1] font-bold tracking-[-.02em] text-balance break-words text-white')}>
+              {title}
+            </span>
           </span>
+          {state ? (
+            <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-pv-pill bg-pv-surface px-3 py-1.5
+              text-[13px] font-bold text-pv-ink">
+              {playing || paused ? <QueueBars still={paused ?? false} /> : null}
+              {state}
+            </span>
+          ) : null}
         </span>
-        {state ? (
-          <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-pv-pill bg-pv-surface px-3 py-1.5
-            text-[13px] font-bold text-pv-ink">
-            {playing || paused ? <QueueBars still={paused ?? false} /> : null}
-            {state}
-          </span>
+        {line ? (
+          <span className="mt-3 line-clamp-2 text-[15px] leading-5 font-medium text-pv-ink-2">{line}</span>
         ) : null}
-      </span>
-      {line ? (
-        <span className="mt-3 line-clamp-2 text-[15px] leading-5 font-medium text-pv-ink-2">{line}</span>
+      </TapButton>
+      {play && !playing ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[4/5]">
+          <PlayKey name={title} size={64} tone="light" {...play}
+            className="pointer-events-auto absolute right-3 bottom-3" />
+        </div>
       ) : null}
-    </TapButton>
+    </div>
   );
 }

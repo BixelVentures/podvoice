@@ -75,8 +75,11 @@ function expectView(find: ReturnType<typeof openFind>, label: 'Lyt nu' | 'Kø') 
   expect(views.getByRole('radio', {name: label, checked: true})).toBeTruthy();
 }
 
+// The tiles themselves, without the round play keys that lie on some of them.
+const tilesOf = (group: HTMLElement) => within(group).getAllByRole('button', {name: /^(?:Afspil|Åbn) /})
+  .filter(tile => !tile.hasAttribute('data-play-key'));
 function tileLabels(group: HTMLElement) {
-  return within(group).getAllByRole('button', {name: /^(?:Afspil|Åbn) /}).map(tile => tile.getAttribute('aria-label'));
+  return tilesOf(group).map(tile => tile.getAttribute('aria-label'));
 }
 
 function expectThreePlaylists(group: HTMLElement) {
@@ -248,7 +251,7 @@ describe('Find musik on the HA panel', () => {
     // The kit's one AI tag (Vejr's), after the title's last word; the add-on's short line under the title.
     expect(section.querySelector('h2 [data-badge="ai"]')?.textContent).toBe('AI');
     expect(section.querySelector('p')?.textContent).toBe(AI_TITLE);
-    const cards = within(moment).getAllByRole('button');
+    const cards = tilesOf(moment);
     expect(cards.map(card => card.getAttribute('aria-label'))).toEqual(
       FAKE_PLAYLISTS.map(row => `Åbn ${row.name}`));
     // Playlists on the second AI shelf open the same details as in the library.
@@ -302,12 +305,60 @@ describe('Find musik on the HA panel', () => {
       expect(find.queryByText(/AI-valgte|brugt op|ikke slået til|Resten af siden/)).toBeNull();
     });
 
+  it('the round key on a large cover starts it once and shows it at once; the picture still opens it', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    fake.mode = 'silent';
+    const moment = await find.findByRole('group', {name: dayPartTitle(Date.now())});
+    const key = await within(moment).findByRole('button', {name: 'Afspil Rainy Jazz'});
+    // Beside the press that opens, never inside it.
+    expect(key.parentElement?.closest('button')).toBeNull();
+    await user.click(key);
+    expect(key.dataset.busy).toBe('true');
+    await user.click(key);
+    expect(called('play_media').map(call => [call.entityId, call.data])).toEqual([
+      ['media_player.kokkenalrum', {media_content_id: FAKE_PLAYLISTS[0]?.uri, media_content_type: 'playlist'}],
+    ]);
+    expect(key.hasAttribute('disabled')).toBe(false);
+    expect(useNav.getState().findPages).toEqual([]);
+    await user.click(within(moment).getByRole('button', {name: 'Åbn Rainy Jazz'}));
+    expect(await find.findByRole('button', {name: 'Starter…'})).toBeTruthy();
+    expect(called('play_media')).toHaveLength(1);
+  });
+
+  it('a shortcut that opens a page has a play key; one that starts at a tap has none', async () => {
+    const user = userEvent.setup();
+    const find = mount();
+    const latest = await find.findByRole('group', {name: 'Fortsæt'});
+    await within(latest).findByRole('button', {name: 'Åbn Kind of Blue · Album · i går'});
+    const keys = [...latest.querySelectorAll('[data-play-key]')].map(key => key.getAttribute('aria-label'));
+    expect(keys).toEqual(['Afspil Kind of Blue', 'Afspil Søndagsmorgen']);
+    await user.click(within(latest).getByRole('button', {name: 'Afspil Kind of Blue'}));
+    const [kindOfBlue] = fakeRecentContexts();
+    expect(called('play_media').map(call => call.data)).toEqual([
+      {media_content_id: kindOfBlue?.uri, media_content_type: 'playlist'}]);
+    expect(useNav.getState().findPages).toEqual([]);
+  });
+
+  it('a refused start from a large cover is said under the covers', async () => {
+    const user = userEvent.setup();
+    const find = mount(hass => {
+      hass.handle('media_player.play_media', () => {
+        throw Object.assign(new Error('Start failed'), {code: 'home_assistant_error'});
+      });
+    });
+    await user.click(await find.findByRole('button', {name: 'Afspil Rainy Jazz'}));
+    const section = find.getByRole('region', {name: new RegExp(`^${dayPartTitle(Date.now())}`)});
+    expect(await within(section).findByText(/Kunne ikke starte på Køkkenalrum/)).toBeTruthy();
+    expect(called('play_media')).toHaveLength(1);
+  });
+
   it('keeps three tall covers without AI and opens a playlist without playing it', async () => {
     fakeFindMusic.addon = 'ai_failed';
     const find = mount();
     const strip = await find.findByRole('group', {name: dayPartTitle(Date.now())});
     expect(strip.closest('section')?.querySelector('[data-badge="ai"]')).toBeNull();
-    const cards = within(strip).getAllByRole('button');
+    const cards = tilesOf(strip);
     expect(cards).toHaveLength(3);
     for (const card of cards) expect(card.firstElementChild?.classList.contains('aspect-[4/5]')).toBe(true);
     const first = cards[0];
@@ -350,8 +401,7 @@ describe('Find musik on the HA panel', () => {
     expect(called('music_picks').map(call => call.data)).toEqual([{weather_entity: 'weather.forecast_hjem'}]);
     const find = openFind();
     const shelf = await find.findByRole('group', {name: dayPartTitle(Date.now())});
-    expect(within(shelf).getAllByRole('button').map(card => card.getAttribute('aria-label')))
-      .toEqual(items.map(item => `Åbn ${item.name}`));
+    expect(tileLabels(shelf)).toEqual(items.map(item => `Åbn ${item.name}`));
     act(() => { useNav.getState().back(); });
     await screen.findByRole('button', {name: /^Musik, Forslag/});
     await openFind().findByRole('group', {name: dayPartTitle(Date.now())});
@@ -704,7 +754,7 @@ describe('Find musik on the HA panel', () => {
 
   it('a song choice and position updates do not redraw unrelated shelf and recent cards', async () => {
     const tiles = vi.spyOn(shelf, 'ShelfTile');
-    const picks = vi.spyOn(shelf, 'QuickPick');
+    const picks = vi.spyOn(shelf, 'CoverPick');
     const user = userEvent.setup();
     const find = mount();
     await library(find, 'Kunstnere');
@@ -713,7 +763,7 @@ describe('Find musik on the HA panel', () => {
     const results = await find.findByRole('group', {name: 'Søgeresultater'});
     const flume = await within(results).findByRole('button', {name: 'Afspil Flume · Bon Iver'});
     const unrelated = () => tiles.mock.calls.filter(([props]) => props.kind === 'artist' || props.kind === 'playlist');
-    const recent = () => picks.mock.calls.filter(([props]) => props.roomy && props.title === 'Kind of Blue');
+    const recent = () => picks.mock.calls.filter(([props]) => props.title === 'Kind of Blue');
     expect(unrelated().length).toBeGreaterThan(0);
     expect(recent().length).toBeGreaterThan(0);
     tiles.mockClear();
@@ -974,7 +1024,7 @@ describe('Find musik on the HA panel', () => {
     // The small line keeps its place when the AI's own title comes instead: here it names the theme.
     expect(shelf.closest('section')?.querySelector('p')?.textContent).toBe(anchor?.title);
     await waitFor(() => {
-      expect(within(shelf).getAllByRole('button')).toHaveLength(3);
+      expect(tilesOf(shelf)).toHaveLength(3);
     });
     expect(called('music_search').map(call => call.data.theme).sort()).toEqual([anchor?.id]);
   });
@@ -999,7 +1049,7 @@ describe('Find musik on the HA panel', () => {
     // The first frame, before anything else runs.
     const view = document.querySelector('#find-view');
     const shelf = find.getByRole('group', {name: dayPartTitle(Date.now(), part)});
-    expect(within(shelf).getAllByRole('button')).toHaveLength(3);
+    expect(tilesOf(shelf)).toHaveLength(3);
     for (const name of ['Fortsæt', 'Playlister'])
       expect(within(find.getByRole('group', {name})).getAllByRole('button').length).toBeGreaterThan(0);
     expect(view?.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
