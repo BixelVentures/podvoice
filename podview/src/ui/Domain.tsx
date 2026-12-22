@@ -144,17 +144,17 @@ export function StatusHero({variant, surface, size = 'S', art, eyebrow, corner, 
   );
 }
 
-/** A-Tesla's big number at the hero's top right (»81 %«), in mono. `size` S (the default) sits under the tesla
+/** A-Tesla's big number at the hero's top right (»81 %«). `size` S (the default) sits under the tesla
  *  anatomy's corner; L is the robot L anatomy's (the kit's hero rules): on the title's line, its baseline on the
  *  title's (121), 32 from the right. `tone` danger is a battery that is nearly empty. */
 export function HeroBig({value, unit = ' %', tone = 'ink', size = 'S'}: {value: string; unit?: string;
   tone?: 'ink' | 'muted' | 'teslaOn' | 'danger'; size?: 'S' | 'L'}) {
   return (
-    <span className={cx('absolute font-pv-mono text-[64px] leading-[0.85] font-medium',
+    <span className={cx('absolute text-[64px] leading-[0.85] font-semibold tabular-nums',
       size === 'L' ? 'top-[70px] right-8' : 'top-[60px] right-7',
-      'tracking-[-0.07em] whitespace-nowrap', tone === 'ink' ? 'text-pv-ink' : tone === 'muted' ? 'text-pv-ink-3'
+      'tracking-[-0.05em] whitespace-nowrap', tone === 'ink' ? 'text-pv-ink' : tone === 'muted' ? 'text-pv-ink-3'
         : tone === 'danger' ? 'text-pv-danger' : 'text-pv-tesla-on')} data-hero-big={size}>
-      {value}<span className="text-[32px]">{unit}</span>
+      {value}<span className="text-[32px] tracking-normal [font-variant-numeric:proportional-nums]">{unit}</span>
     </span>
   );
 }
@@ -168,7 +168,7 @@ export interface HeroMetric {
   alert?: boolean;
 }
 
-/** A-Tesla's metrics at the hero's foot: the value in mono, its name quiet beside it. `stacked` puts them one under
+/** A-Tesla's metrics at the hero's foot: the value in bold, its name quiet beside it. `stacked` puts them one under
  *  the other (two fit the 56 of the keys beside them), so the hero's keys keep their room whatever the words. */
 export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetric[]; stacked?: boolean}) {
   if (!items.length) return null;
@@ -177,8 +177,8 @@ export function HeroMetrics({items, stacked = false}: {items: readonly HeroMetri
       {items.map(item => (
         <div key={item.label} className="flex min-w-0 items-baseline gap-2" data-metric={item.label}
           data-value={item.value}>
-          <dd className={cx('m-0 flex items-baseline gap-2 font-pv-mono text-[22px] font-medium',
-            'tracking-[-0.04em] whitespace-nowrap', stacked && 'leading-[26px]')}>
+          <dd className={cx('m-0 flex items-baseline gap-2 text-[22px] font-semibold',
+            'tracking-[-0.02em] whitespace-nowrap', stacked && 'leading-[26px]')}>
             {item.alert ? (
               <i className="block size-2.5 flex-none self-center rounded-full bg-pv-warning" data-alert=""
                 aria-hidden="true" />
@@ -214,7 +214,7 @@ export function ProgressCells({percent, label}: {percent: number; label: string}
             index < filled ? 'bg-pv-robot-progress' : 'bg-pv-robot-progress/16')} />
         ))}
       </div>
-      <span className="font-pv-mono text-base font-medium" aria-hidden="true">{label}</span>
+      <span className="text-base font-medium" aria-hidden="true">{label}</span>
     </div>
   );
 }
@@ -524,12 +524,12 @@ export interface StepperProps {
 
 /** The kit's one −/value/+ (A-Tesla »Temperatur«, A-Opskrift's portions, Natskærm and Forstyr ikke's times), one
  *  look everywhere: round 48 keys on a quiet pill (the ink at
- *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px mono, which rolls up or
+ *  6 %, so it reads on a white card and on the recipe tint alike) around the value in 28 px, which rolls up or
  *  down with each change. Every key is a 48 hit area with the kit's press look; at the min/max it dims. */
 export function Stepper({value, format = String, muted = false, onDecrement, onIncrement, decrementLabel,
   incrementLabel, canDecrement = true, canIncrement = true, isPending = false, size = 48, slots = 2}: StepperProps) {
   const small = size === 44;
-  const key = cx(pressable, 'rounded-full bg-pv-surface font-pv-mono font-medium text-pv-ink shadow-pv-edge',
+  const key = cx(pressable, 'rounded-full bg-pv-surface font-medium text-pv-ink shadow-pv-edge',
     small ? 'size-11 text-xl' : 'size-12 text-2xl');
   const text = value === null ? '—' : format(value);
   return (
@@ -544,7 +544,7 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
       <span aria-live="polite" className="sr-only">{text}</span>
       <span aria-hidden="true" className={cx('relative block overflow-hidden text-center', small
         ? 'h-11 font-pv text-base leading-11 font-semibold'
-        : 'h-9 font-pv-mono text-[28px] leading-9 font-medium tracking-[-0.05em]',
+        : 'h-9 text-[28px] leading-9 font-semibold tracking-[-0.03em] tabular-nums',
       muted ? 'text-pv-ink-3' : 'text-pv-ink',
       isPending && 'animate-pv-pulse motion-reduce:animate-none')}>
         <RollingValue value={value} text={text} />
@@ -572,14 +572,14 @@ export function CareRow({title, when, due}: {title: string; when: string; due: b
   );
 }
 
-/** One event: when in mono (none in a list whose detail says when: the robot's trips), what in bold, the detail quiet,
+/** One event: when (none in a list whose detail says when: the robot's trips), what in bold, the detail quiet,
  *  and an action beside. The last row of a list has no line under it. */
 export function EventRow({time, title, detail, action}: {time?: string; title: string; detail?: string;
   action?: ReactNode}) {
   return (
     <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv" data-event-row="">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {time ? <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span> : null}
+        {time ? <span className="text-[15px] font-medium text-pv-ink-3">{time}</span> : null}
         <span className="text-[17px] font-bold">{title}</span>
         {detail ? <span className="text-[15px] text-pv-ink-3">{detail}</span> : null}
       </div>

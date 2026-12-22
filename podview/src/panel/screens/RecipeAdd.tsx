@@ -356,7 +356,7 @@ function HistoryView({uploads, onRetry}: {uploads: RecipeUploadsRead | undefined
                       <span className="truncate text-[17px] leading-6 font-semibold text-pv-ink">
                         {upload.title || upload.url || 'Opskriftslink'}</span>
                       {typeof at === 'number' ? (
-                        <time className="shrink-0 font-pv-mono text-[15px] text-pv-ink-3"
+                        <time className="shrink-0 text-[15px] text-pv-ink-3"
                           dateTime={new Date(at).toISOString()}>{historyDate.format(at)}</time>
                       ) : null}
                     </span>

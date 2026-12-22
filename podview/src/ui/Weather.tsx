@@ -9,6 +9,7 @@ import {motion, useReducedMotion} from 'motion/react';
 import type {TargetAndTransition, Transition} from 'motion/react';
 import {useShown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
+import {ClockTime} from './ClockTime';
 import {SectionTitle} from './Controls';
 import {Fresh} from './Fresh';
 import {Notice} from './Notice';
@@ -128,7 +129,7 @@ function HourCell({hour}: {hour: WeatherHourCell}) {
     'text-pv-weather-ink';
   return (
     <div role="listitem" aria-label={hour.label} className="flex snap-start flex-col items-center gap-2">
-      <span className="font-pv-mono text-[16px] leading-5 font-medium text-pv-weather-line">{hour.time}</span>
+      <ClockTime time={hour.time} className="text-[16px] leading-5 font-medium text-pv-weather-line" />
       {/* The icon and the temperature side by side on one line (owner, 30 Nov): the row stands 36 px lower. The
           temperature in tabular figures, so the hours' numbers keep one width. */}
       <span className="flex h-7 items-center gap-2">
