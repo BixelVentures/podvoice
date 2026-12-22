@@ -24,7 +24,7 @@ import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
 import {RootBoundary} from './boundary';
 import {runningBundleId, setRunningBundle} from './build';
-import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBundle} from './health';
+import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBundle, watchUnanswered} from './health';
 import type {Upkeep} from './health';
 import {currentScreen, routeArea, useNav} from './nav';
 import {useRest} from './Rest';
@@ -306,6 +306,7 @@ export class PodViewPanel extends HTMLElement {
       installHeartbeat({
         win,
         seconds: () => numberOption('heartbeat_seconds', 60),
+        subscribeDoubt: doubt => watchUnanswered(commands, doubt),
         subscribeRest: beat => {
           const idle = installIdleHome(win, transport, () =>
             !useRest.getState().active && currentScreen(useNav.getState()) === 'home' ? dimming().device : null, beat);

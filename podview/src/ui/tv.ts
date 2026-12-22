@@ -17,7 +17,7 @@ const COLORS = [
   'pv-light-track', 'pv-light-lit', 'pv-tesla-on',
   'pv-tesla-line', 'pv-tesla-known', 'pv-car-parked', 'pv-car-unknown', 'pv-timer-track', 'pv-recipe-ahead',
   'pv-notice-action', 'pv-notice-action-ink', 'pv-notice-error-ink', 'pv-notice-info', 'pv-notice-info-icon',
-  'pv-attention-icon', 'pv-live', 'pv-starting', 'pv-listen', 'pv-listen-ring',
+  'pv-attention-icon', 'pv-switch-off', 'pv-live', 'pv-starting', 'pv-listen', 'pv-listen-ring',
 ];
 const theme = {
   color: COLORS,

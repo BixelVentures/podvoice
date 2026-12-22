@@ -21,7 +21,7 @@ export type TileTone = 'lys' | 'robot' | 'tesla';
 const TONE: Record<TileTone, {surface: string; on: string; ring: string; mark: string; lit: string}> = {
   lys: {surface: 'bg-pv-light', on: 'text-pv-light-on', ring: 'shadow-[inset_0_0_0_1px_rgba(122,82,5,.12)]',
     mark: 'text-pv-light-dot-off', lit: 'bg-pv-light-lit'},
-  robot: {surface: 'bg-pv-robot', on: 'text-pv-robot-line', ring: 'shadow-[inset_0_0_0_2px_var(--color-pv-robot-dot)]',
+  robot: {surface: 'bg-pv-robot', on: 'text-pv-robot-line', ring: 'shadow-pv-edge',
     mark: 'text-pv-grey', lit: 'bg-pv-robot-dot'},
   tesla: {surface: 'bg-pv-tesla', on: 'text-pv-tesla-line', ring: 'shadow-[inset_0_0_0_1px_rgba(23,23,26,.08)]',
     mark: 'text-pv-car-unknown', lit: 'bg-pv-ok'},
@@ -52,7 +52,8 @@ export function Hero({tone, eyebrow, title, text, action, size = 'S', className,
       'shadow-pv-edge', TONE[tone].surface, small ? 'p-6' : 'p-8', className)} style={{height}}>
       <GlowMaterial height={height} className={TONE[tone].mark} />
       {eyebrow ? <span className="relative text-[17px] leading-6 font-semibold text-pv-muted">{eyebrow}</span> : null}
-      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] text-pv-muted',
+      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
+        'text-pv-muted',
         small ? 'text-[40px]' : 'text-[56px]')}>{title}</h2>
       {text ? <p className="relative m-0 mt-3 max-w-[460px] text-[17px] leading-6 text-pv-ink-3">{text}</p> : null}
       {action ? <div className="relative mt-auto self-start">{action}</div> : null}

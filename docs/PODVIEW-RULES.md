@@ -41,6 +41,7 @@ andet spor.
 | Regel | Gammel UI | PodView nu | Status |
 |---|---|---|---|
 | Hvad Ro viser til venstre | alt, der er i gang: timer, robot (rengør, på vej hjem, pause, fejl, basearbejde), eget rums lys tændt, bil der lader | samme rækkefølge: timeren der slutter først (en alarm først), en timer til, robotten i gang, på vej hjem, på pause, i fejl eller i gang i basen (tømmer støvbeholder, vasker eller tørrer moppe), lyset tændt i rummet (aldrig rummets navn; samme fakta som Hjems Lys-kort), Teslaen der lader | Rettet (2.1.72): før kun ét kort |
+| Køkkenuret | – | en timer med under en time tilbage (også på pause og færdig) står som én stor mørk flade med ring, navn, store tal og »Færdig kl.«; de andre kort står til højre over musikken. Uden forbindelse er tallene grå med »Ikke opdateret«. En time og derover er et almindeligt kort. Om natten gælder natskærmen | Ny (22. dec.) |
 | Højst | ingen grænse (én timer) | 3 kort; det fjerde venter | Ny: Ro skal være rolig |
 | Kun sande fakta | – | intet robot-basearbejde uden forbindelse, intet lyskort før rummets lamper er kendt eller uden forbindelse | Som før |
 | »Netop færdig« (robot) | 5 min efter `complete` | ikke porteret: HA's vacuum melder aldrig `complete` | Ikke porteret |

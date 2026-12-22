@@ -20,6 +20,7 @@ from collections import deque
 from typing import TYPE_CHECKING
 
 from . import __version__, runtime_artifact_identity
+from . import constants as C
 from .history import History, TranscriptSegments
 
 if TYPE_CHECKING:
@@ -28,7 +29,13 @@ if TYPE_CHECKING:
 _LOG = logging.getLogger("podvoice.hub")
 
 # Music level implied by each state (HomePod volume %), for the panel's duck meter.
-_STATE_LEVEL = {"IDLE": 100, "LISTENING": 0, "THINKING": 0, "AI_SPEAKING": 0, "LOUNGE_WINDOW": 35}
+_STATE_LEVEL = {
+    "IDLE": 100,
+    "LISTENING": C.DUCK_LEVEL,
+    "THINKING": C.DUCK_LEVEL,
+    "AI_SPEAKING": C.DUCK_LEVEL,
+    "LOUNGE_WINDOW": C.LOUNGE_LEVEL,
+}
 
 _METRIC_KEYS = (
     "sessions",

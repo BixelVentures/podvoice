@@ -9,7 +9,7 @@ import {useEffect, useState} from 'react';
 import {z} from 'zod';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import {haKeys, serviceResponse, subscribeHa} from './transport';
+import {haKeys, readService, serviceResponse, subscribeHa} from './transport';
 
 export type ForecastType = 'daily' | 'hourly';
 // HA's WeatherEntityFeature bits.
@@ -189,8 +189,7 @@ export function useWeatherPlace(enabled = true) {
     gcTime: Infinity,
     retry: false,
     queryFn: async () => {
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'weather_place', data: {}, returnResponse: true}, placeSchema);
+      const result = await readService('weather_place', {}, placeSchema);
       if (!result.ok) throw queryFailure(result);
       return result.value.name;
     },

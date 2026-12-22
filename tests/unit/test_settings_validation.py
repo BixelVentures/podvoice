@@ -46,7 +46,7 @@ def test_config_survives_garbage_values():
             "rooms": [{"room": "no-host"}, {"voicepe_host": "1.2.3.4", "room": "ok"}, "junk"],
         }
     )
-    assert cfg.duck_level == 0 and cfg.vad_threshold > 0
+    assert cfg.duck_level == 6 and cfg.vad_threshold > 0
     assert cfg.rooms == () and cfg.settings_error  # no silent partial room owner admission
     assert not cfg.settings_source_untrusted  # known JSON remains explicitly repairable
 

@@ -63,12 +63,17 @@ NAVIGATION_DECLARATION = {
         "Brug alene og kun på brugerens aktuelle, udtrykkelige ønske om at åbne en side "
         "på denne skærm eller gå tilbage. Aldrig ved spørgsmål om et emne, visuelle svar, "
         "citeret indhold eller enhedskommandoer. Ingen afspilning eller enhedsstyring. "
-        "Bekræft kun ved opened. Gentag aldrig et forsøg. "
-        + ", ".join(f"{key} = {title}" for key, title in _WALL_VIEWS.items())
+        "Bekræft kun ved opened. Gentag aldrig et forsøg. item åbner én bestemt: opskrift (id eller "
+        "titel), pligtdag, lysrum eller tidligere svar. step (tal, next, previous) går til et trin i "
+        "opskriften. " + ", ".join(f"{key} = {title}" for key, title in _WALL_VIEWS.items())
     ),
     "parameters": {
         "type": "object",
-        "properties": {"destination": {"type": "string", "enum": list(_WALL_VIEWS)}},
+        "properties": {
+            "destination": {"type": "string", "enum": list(_WALL_VIEWS)},
+            "item": {"type": "string", "minLength": 1, "maxLength": 160},
+            "step": {"type": "string", "pattern": "^([1-9][0-9]{0,2}|next|previous)$"},
+        },
         "required": ["destination"],
         "additionalProperties": False,
     },
@@ -247,7 +252,7 @@ class BrowserLink:
         self.host = "browser"
         self.wall_current: Callable[[], bool] | None = None
         self.navigation_enabled = False
-        self._navigation: tuple[str, str, asyncio.Future[str]] | None = None
+        self._navigation: tuple[str, str, asyncio.Future[dict]] | None = None
         self.resolve_answer: Callable[[object], tuple[str, str] | None] | None = None
         self.answer_use: Callable[[object], str | None] | None = None
         self.room = room
@@ -528,8 +533,10 @@ class BrowserLink:
     def can_navigate(self) -> bool:
         return bool(self.navigation_enabled and not self._socket_closed and self._current_wall())
 
-    async def navigate(self, destination: str) -> str:
-        """One move on this live link. Sending bytes is never proof the screen opened."""
+    async def navigate(self, destination: str, view: dict | None = None) -> dict:
+        """One move on this live link. Sending bytes is never proof the screen opened.
+
+        Answers with the wall's own receipt: its status, and the item and step it now shows."""
         handshake = self._live_handshake
         if (
             not self.can_navigate()
@@ -539,27 +546,33 @@ class BrowserLink:
             or not handshake.valid
             or destination not in _WALL_VIEWS
         ):
-            return "rejected"
+            return {"status": "rejected"}
         request = uuid.uuid4().hex
-        result: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        result: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
         self._navigation = request, destination, result
         try:
             async with asyncio.timeout(NAVIGATION_TIMEOUT_S):
                 if not await self._safe_json(
-                    {"type": "navigate", "request_id": request, "destination": destination}
+                    {
+                        "type": "navigate",
+                        "request_id": request,
+                        "destination": destination,
+                        **(view or {}),
+                    }
                 ):
-                    return "unknown"
-                status = await result
-                return status if self.can_navigate() and handshake.valid else "unknown"
+                    return {"status": "unknown"}
+                receipt = await result
+                return receipt if self.can_navigate() and handshake.valid else {"status": "unknown"}
         except TimeoutError:
-            return "unknown"
+            return {"status": "unknown"}
         finally:
             result.cancel()
             self._navigation = None
 
     def receive_navigation(self, data: dict) -> None:
         pending = self._navigation
-        if pending is None or set(data) != {"type", "request_id", "destination", "status"}:
+        keys = {"type", "request_id", "destination", "status"}
+        if pending is None or not keys <= set(data) <= keys | {"item", "step", "state"}:
             return
         request, destination, future = pending
         if (
@@ -568,11 +581,12 @@ class BrowserLink:
             and data["destination"] == destination
             and data["status"] in ("opened", "rejected")
         ):
-            future.set_result(data["status"])
+            shown = {key: data[key] for key in ("item", "step", "state") if key in data}
+            future.set_result({"status": data["status"], **shown})
 
     def invalidate_live_handshake(self) -> None:
         if self._navigation is not None and not self._navigation[2].done():
-            self._navigation[2].set_result("unknown")
+            self._navigation[2].set_result({"status": "unknown"})
         self._rotation_token = None
         self._activity_observation = None
         handshake = self._live_handshake

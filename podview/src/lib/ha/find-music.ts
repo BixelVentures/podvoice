@@ -188,9 +188,11 @@ async function search(data: Record<string, string>) {
   return value.items;
 }
 
+const searchKey = (query: string) => findKey('search', 'all', query.toLocaleLowerCase('da'));
+
 const searchOptions = (query: string) => ({
   ...options,
-  queryKey: findKey('search', 'all', query.toLocaleLowerCase('da')),
+  queryKey: searchKey(query),
   queryFn: async (): Promise<MixedResults> => {
     const data = {query, kind: 'all'};
     const value = await read('music_search', data, mixedSchema);
@@ -203,6 +205,12 @@ const searchOptions = (query: string) => ({
       shows: rest(shows)};
   },
 });
+
+/** Enter on a search that failed asks again; one that is answered (or on its way) is never asked twice. */
+export function searchAgain(client: QueryClient, query: string) {
+  void client.refetchQueries({queryKey: searchKey(query.trim()), exact: true, type: 'active',
+    predicate: item => item.state.status === 'error'}, {cancelRefetch: false});
+}
 
 export function useSearch(query: string | null) {
   return useQuery({

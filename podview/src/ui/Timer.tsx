@@ -31,7 +31,7 @@ export interface TimerFaceProps {
   title: string;
   /** The line under the title (»Færdig kl. 14.39«); hidden but kept when it repeats the title. */
   sub?: string;
-  /** Over an hour: the time is smaller (60). */
+  /** From an hour up: »1 t 29 min«, its numbers large (64) and its units small. */
   long?: boolean;
   /** The card's K-Btn 56 actions. */
   actions?: ReactNode;
@@ -46,7 +46,7 @@ export interface TimerFaceProps {
 }
 
 // The dotted material at the right: coral cells radiating from the right edge (asset drawn from the canvas's own
-// loop), masked in from 200 px.
+// loop), masked in where the title and its lines end, so the cells stand beside the words, never behind them.
 function Material({tone}: {tone: TimerTone}) {
   const reduced = useReducedMotion() ?? false;
   const shown = useShown();
@@ -56,7 +56,8 @@ function Material({tone}: {tone: TimerTone}) {
       key={breathes ? 'breathes' : 'still'}
       aria-hidden="true"
       className="pointer-events-none absolute top-0 right-0 h-[458px] w-[520px] bg-[url(/assets/timer/timer-material.svg)]
-        bg-size-[520px_458px] bg-right bg-no-repeat [mask-image:linear-gradient(90deg,transparent_0,#000_200px)]"
+        bg-size-[520px_458px] bg-right bg-no-repeat 
+        [mask-image:linear-gradient(90deg,transparent_400px,#0004_452px,#0009_486px,#000_518px)]"
       initial={{opacity: tone === 'pause' ? 0.3 : tone === 'faerdig' ? 0.9 : 0.55}}
       animate={breathes ? {opacity: [0.4, 0.6, 0.4]} : {opacity: tone === 'pause' ? 0.3 : tone === 'faerdig' ? 0.9
         : 0.55}}
@@ -86,6 +87,19 @@ function Ring({progress, done}: {progress: TimerFaceProps['progress']; done: boo
   );
 }
 
+// »1 t 29 min« inside the ring: the numbers in the clock's own figures, the units quiet beside them.
+function LongTime({time}: {time: string}) {
+  return (
+    <span className="flex h-[88px] items-center">
+      <span className="flex items-baseline gap-1.5">
+        {time.split(' ').map((part, index) => /\d/.test(part)
+          ? <span key={index} className={cx('text-[64px]', index > 0 && 'ml-1.5')}>{part}</span>
+          : <span key={index} className="font-pv text-[24px] font-semibold tracking-normal">{part}</span>)}
+      </span>
+    </span>
+  );
+}
+
 export function TimerFace({tone, time, total = '', progress, kicker, title, sub = '', long = false, actions, note,
   stepper, className, ref, ...data}: TimerFaceProps) {
   const done = tone === 'faerdig';
@@ -102,9 +116,8 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       <div className="relative z-[1] size-[340px]">
         <Ring progress={progress} done={done} />
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5" aria-hidden="true">
-          <span className={cx('font-pv-mono leading-none font-medium tracking-[-0.06em]',
-            long ? 'text-[60px]' : 'text-[88px]')}>
-            <RollingDigits text={time} still={2} />
+          <span className="font-pv-mono text-[88px] leading-none font-medium tracking-[-0.06em] whitespace-nowrap">
+            {long ? <LongTime time={time} /> : <RollingDigits text={time} still={2} />}
           </span>
           {total && !stepper ? <span className="text-[17px] text-pv-on-dark-3">{total}</span> : null}
           {/* With the stepper the total stands between its keys (below), at the same place. */}
@@ -114,8 +127,8 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       </div>
       <div className="relative z-[1] flex min-w-0 flex-col gap-3">
         <span className="text-[17px] font-semibold wrap-anywhere text-pv-on-dark-3">{kicker}</span>
-        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] whitespace-nowrap
-          text-pv-on-dark">{title}</span>
+        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] [word-spacing:.1em]
+          whitespace-nowrap text-pv-on-dark">{title}</span>
         {sub ? <span className={cx('text-[18px] text-pv-on-dark-2', sub === title && 'invisible')}>{sub}</span>
           : null}
         {actions ? <div className="mt-5 flex flex-wrap gap-2.5" role="group" aria-label="Betjen timer">{actions}</div>
@@ -148,8 +161,9 @@ export interface TimerStepperProps {
 function TimerStepper({onMinus, onPlus, minusDisabled = false, plusDisabled = false, minusBusy = false,
   plusBusy = false, total}: TimerStepperProps & {total: string}) {
   return (
-    <div className="absolute inset-x-0 top-[232px] flex items-center justify-center gap-3" role="group"
-      aria-label="Justér tid">
+    // A long total (»af 12 t 39 min«) stands closer to its keys, so they stay inside the ring.
+    <div className={cx('absolute inset-x-0 top-[232px] flex items-center justify-center',
+      total.length > 12 ? 'gap-1' : 'gap-3')} role="group" aria-label="Justér tid">
       <TapButton className={STEP} aria-label="1 minut mindre" isDisabled={minusDisabled}
         data-busy={minusBusy ? 'true' : undefined} onPress={onMinus}>
         <Glyph name="minus" size={20} stroke={1.9} />

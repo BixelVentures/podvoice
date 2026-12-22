@@ -117,19 +117,23 @@ function useTouches() {
 
 // A wall answer may already be archived when its push arrives. Only a receipt bound to this
 // exact Talk socket is eligible from history. A shared thread or a second screen is not enough.
-function useNewAnswer(room: string | null, answers: readonly Answer[] | null, live: readonly Answer[]) {
+// While the saved answers cannot be read (`missing`) the live one still opens; once they come, they are old history.
+function useNewAnswer(room: string | null, answers: readonly Answer[] | null, live: readonly Answer[],
+  missing: boolean) {
   const binding = useAnswerSession();
   const seen = useRef<string[] | null>(null);
+  const read = useRef(false);
   const [fresh, setFresh] = useState<{answer: string; since: number; local?: string} | null>(null);
   useEffect(() => {
     if (!answers) return;
     const now = Date.now();
     const session = binding?.room === room && binding.until >= now ? binding.sessionId : null;
     const local = session ? answers.filter(answer => answer.sessionId === session) : [];
-    if (!seen.current) {
+    if (!seen.current || (!read.current && !missing)) {
       // Ignore old history at boot. This wall may have started talking before its first read returned.
-      const prior = [...answers, ...live].filter(item => item.sessionId !== session);
-      seen.current = [...new Set(prior.map(keyOf))].slice(-SEEN_LIMIT);
+      const prior = [...answers, ...(seen.current ? [] : live)].filter(item => item.sessionId !== session);
+      seen.current = [...new Set([...prior.map(keyOf), ...(seen.current ?? [])])].slice(-SEEN_LIMIT);
+      read.current = !missing;
     }
     const known = new Set(seen.current);
     const unseen = [...live, ...local].filter(answer => !known.has(keyOf(answer)) &&
@@ -141,7 +145,7 @@ function useNewAnswer(room: string | null, answers: readonly Answer[] | null, li
     seen.current = [...seen.current, ...received].slice(-SEEN_LIMIT);
     const since = next.observedAt === undefined ? now : Math.min(now, next.observedAt * 1000);
     setFresh({answer: keyOf(next), since, ...(session && next.sessionId === session ? {local: session} : {})});
-  }, [answers, binding, live, room]);
+  }, [answers, binding, live, missing, room]);
   return [fresh, setFresh, binding] as const;
 }
 
@@ -177,7 +181,7 @@ export function SvarPresenter() {
   const read = useAnswers(room, link.generation, link.connected);
   const data = read.data?.ok ? read.data : null;
   useTouches();
-  const [fresh, setFresh, binding] = useNewAnswer(room, data?.answers ?? null, data?.live ?? NONE);
+  const [fresh, setFresh, binding] = useNewAnswer(room, data?.answers ?? null, data?.live ?? NONE, !!data?.missing);
   // A held receipt may pass from live to saved. Never open an empty history in the gap or after removal.
   const offered = !!fresh && !!data && ((data.live ?? NONE).some(item => keyOf(item) === fresh.answer) ||
     data.answers.some(item => keyOf(item) === fresh.answer));

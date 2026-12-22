@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from . import __version__, runtime_artifact_identity, voice_rooms
+from . import __version__, runtime_artifact_identity, voice_rooms, voice_views
 from . import audio as audio_mod
 from . import constants as C
 from .data_result import MAX_TOOL_RESULT_BYTES, tool_result_size
@@ -110,6 +110,9 @@ WALL_TALK_SPEECH_POWER = 2.5e-4
 WALL_TALK_WORDS_LAG_S = 2.0
 # Sound alone never holds longer than this past the window: a fan or music is not a question.
 WALL_TALK_SOUND_CAP_S = 5.0
+# Words with no speech-level sound at the wall may be a song in the room: they hold the talk no
+# longer than the puck's own ceiling beside a television.
+WALL_TALK_FAINT_WORDS_CAP_S = 30.0
 # »Slå mikrofon fra« is a pause, not a slow stop.
 WALL_TALK_PAUSE_S = 60.0
 # Ring in the window: dim, decaying from 60 % to 15 % of the listening brightness.
@@ -860,6 +863,7 @@ class ThinSession:
         self._wall_output_at = 0.0
         self._wall_output_mark: tuple | None = None
         self._wall_sound_at = 0.0
+        self._wall_present_at = 0.0
         self._wall_input_mark: tuple | None = None
         self._live_output_transcript_generation: int | None = None
         self._talk_output_text_revision = 0
@@ -1843,6 +1847,7 @@ class ThinSession:
         self._live_output_bytes = 0
         self._live_last_turn_at = time.monotonic()
         self._wall_quiet_from, self._wall_output_at = self._live_last_turn_at, 0.0
+        self._wall_present_at = self._live_last_turn_at
         self._wall_sound_at = 0.0
         self._wall_output_mark = self._wall_input_mark = None
         self._voice_window = (
@@ -3621,7 +3626,18 @@ class ThinSession:
         if not isinstance(ev, (LiveSessionReady, LiveTransportReady, LiveUsage)) and not (
             isinstance(ev, LiveAudioChunk) and not any(ev.pcm)
         ):
-            self._live_last_turn_at = time.monotonic()
+            now = time.monotonic()
+            if not (
+                isinstance(ev, LiveTranscript)
+                and ev.direction == "input"
+                and self._wall_words_faint(now)
+            ):
+                self._live_last_turn_at = self._wall_present_at = now
+            elif (
+                now - max(self._wall_present_at, self._wall_output_at, self._wall_quiet_from)
+                < WALL_TALK_FAINT_WORDS_CAP_S
+            ):
+                self._live_last_turn_at = now
         if isinstance(ev, LiveSessionReady):
             if self._live_output_transcript_generation != ev.generation:
                 self._live_output_transcript_generation = None
@@ -4337,11 +4353,13 @@ class ThinSession:
                             self._voice_window.wait_for_user(time.monotonic())
                     elif call.name == NAVIGATION_TOOL:
                         destination = call.args.get("destination")
+                        # Looked up before the freshness check below, which still decides.
+                        view = await self._wall_view(call.args)
                         if (
                             not self._wall_talk()
                             or not isinstance(self.voicepe, BrowserLink)
                             or not self.voicepe.can_navigate()
-                            or set(call.args) != {"destination"}
+                            or view is None
                             or not isinstance(destination, str)
                             or revision is None
                             or (self._wall_thread is not None and revision == 0)
@@ -4360,15 +4378,23 @@ class ThinSession:
                             result = failure(
                                 "navigation_rejected", "No current request. Do not retry."
                             )
+                        elif isinstance(view, dict):
+                            result = view  # Nothing was sent: the wall has no such thing to open.
                         else:
                             # Consume before sending. Even a lost receipt cannot cause a second back.
                             self._wall_navigation_revision = revision
                             self._wall_navigation_delegations.add(batch.delegation_id)
-                            status = await self.voicepe.navigate(destination)
+                            moved = await self.voicepe.navigate(destination, view.wire)
+                            status = moved["status"]
                             if status == "opened":
+                                owner = self.tools.voice_panel.bridge if view.wire else None
                                 result = {
                                     "ok": True,
-                                    "data": {"navigation": status, "destination": destination},
+                                    "data": {
+                                        "navigation": status,
+                                        "destination": destination,
+                                        **await voice_views.shown(owner, view, moved),
+                                    },
                                 }
                             else:
                                 result = failure(
@@ -5977,6 +6003,14 @@ class ThinSession:
             return mark, 0.0
         return mark, (mark[1] - previous[1]) / (mark[2] - previous[2])
 
+    def _wall_words_faint(self, now: float) -> bool:
+        """The wall reports its microphone, and nobody is speaking up at it."""
+        return (
+            self._wall_talk()
+            and self._wall_input_mark is not None
+            and now - self._wall_sound_at >= WALL_TALK_WORDS_LAG_S
+        )
+
     def _wall_talk_window_due(self, now: float) -> bool:
         """The wall talk's follow-up window ran out: close it as the puck's window would.
 
@@ -6174,6 +6208,17 @@ class ThinSession:
         else:
             self.heartbeat.start(self.room, self.duck_level, C.TTL_LISTENING_MS)
         self._live_duck_on = True
+
+    async def _wall_view(self, args: dict) -> voice_views.View | dict | None:
+        """The exact thing to show, a refusal for the model, or None for an invalid request."""
+        if not voice_views.valid(args):
+            return None
+        if not {"item", "step"} & set(args):
+            return voice_views.View()
+        bridge = getattr(getattr(self.tools, "voice_panel", None), "bridge", None)
+        if bridge is None:
+            return voice_views.refused("item_unavailable", "Kun selve siden kan åbnes her.")
+        return await voice_views.resolve(bridge, self._presentation_room, args)
 
     async def _dispatch_live_tool(self, name: str, args: dict, **kwargs: Any) -> dict:
         """Scope a duck release to the tool that requested it, including confirmed calls."""

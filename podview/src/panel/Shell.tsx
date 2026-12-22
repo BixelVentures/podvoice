@@ -12,7 +12,7 @@ import {TRANSITION} from '../lib/motion/tokens';
 import {useShallow} from 'zustand/react/shallow';
 import {EMPTY_CATALOG} from '../lib/ha/catalog';
 import {useCatalog, useLink, usePanelConfig} from '../lib/ha/transport';
-import {cx, installScrollGuard, Topbar} from '../ui';
+import {cx, installScrollGuard, Topbar, weatherGlyph} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
 import {installIdleHome, modalOpen} from './health';
@@ -21,7 +21,7 @@ import {currentScreen, directQueue, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
 import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
-import {ScreenStack, useScrolled} from './stack';
+import {ScreenStack, useOnStage, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
 import {
   dismissInsecurePage, FAILURE, holdToTalk, prepareWallTalk, restFailure, stopWallTalk, talking, toggleWallMicMute,
@@ -46,7 +46,7 @@ import type {ChadPhase} from '../ui/Chad';
 import {QueuePrefetch, RoomPlayer} from './screens/Music';
 import {TimersScreen, useTimerWidget} from './screens/Timers';
 import {useHaWeather, WeatherScreen} from './screens/Weather';
-import {degrees, HomeScreen, weatherGlyph} from './screens/Home';
+import {degrees, HomeScreen} from './screens/Home';
 import type {Report} from './report';
 import {installHitGuard} from '../lib/diagnostics/hit-guard';
 
@@ -124,7 +124,8 @@ interface VoiceControl {
 }
 
 function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boolean}) {
-  const screen = useNav(currentScreen);
+  // What the bar shows moves with the screens (stack.tsx useOnStage); its keys act on where nav already is.
+  const screen = useOnStage(currentScreen);
   const title = useScreenTitles(state => state.titles[screen]);
   // Skærm og enhed (A-Skaerm) opens from the clock.
   const [settings, setSettings] = useState(false);
@@ -132,13 +133,13 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   useEffect(() => useRest.subscribe(state => {
     if (state.active) setSettings(false);
   }), []);
-  const depth = useNav(level);
-  const answer = useNav(state => state.stack.at(-1)?.answer);
-  const detail = useNav(state => screen === 'find' ? state.findPages.at(-1) : undefined);
-  const under = useNav(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
+  const depth = useOnStage(level);
+  const answer = useOnStage(state => state.stack.at(-1)?.answer);
+  const detail = useOnStage(state => screen === 'find' ? state.findPages.at(-1) : undefined);
+  const under = useOnStage(state => detail && !directQueue(detail) ? 'find' : state.stack.at(-2)?.screen);
   const back = useNav(state => state.back);
   const home = useNav(state => state.home);
-  const direction = useNav(state => state.direction);
+  const direction = useOnStage(state => state.direction);
   const push = useNav(state => state.push);
   const {model} = useHaWeather();
   const {time, date} = useClock();
@@ -166,7 +167,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
       chad={chad}
       svar={{current: screen === 'answers' && !answer, onPress: () => {
         stopWallTalk();
-        if (screen === 'answers') useNav.getState().openAnswer(null);
+        if (currentScreen(useNav.getState()) === 'answers') useNav.getState().openAnswer(null);
         else push('answers');
       }}}
       svarState={pill.state}
@@ -270,6 +271,8 @@ function PlayerColumn({shown, chad, error, children}: {
   shown: boolean; chad: VoiceControl; error: string | null; children: ReactNode;
 }) {
   const reduced = useReducedMotion() ?? false;
+  const [covered, setCovered] = useState(chad.inPanel);
+  if (covered && !chad.inPanel) setCovered(false);
   return (
     <motion.aside
       className="absolute top-4 right-0 bottom-6 z-[2] flex w-[372px] min-w-0 flex-col"
@@ -281,13 +284,17 @@ function PlayerColumn({shown, chad, error, children}: {
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
-      <div className="absolute inset-0 flex flex-col" hidden={chad.inPanel || !shown}
-        style={{display: chad.inPanel || !shown ? 'none' : undefined}}>
+      {/* The player leaves with the column's fade, and stays drawn under Chad until his panel has covered it: its
+          place never stands empty. */}
+      <div className="absolute inset-0 flex flex-col" inert={chad.inPanel}
+        aria-hidden={chad.inPanel ? true : undefined}
+        style={{visibility: chad.inPanel && covered ? 'hidden' : undefined}}>
         {children}
       </div>
       {chad.inPanel && shown ? (
-        <motion.div className="flex min-h-0 flex-1 flex-col bg-pv-bg"
+        <motion.div className="relative flex min-h-0 flex-1 flex-col bg-pv-bg"
           initial={reduced ? false : {opacity: 0, x: 16}} animate={{opacity: 1, x: 0}}
+          onAnimationComplete={() => { setCovered(true); }}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
           <WallVoice chad={chad} error={error} />
         </motion.div>
@@ -309,6 +316,10 @@ function ScrollHairline() {
         'transition-opacity duration-(--duration-pv-tap) ease-pv-out', scrolled ? 'opacity-100' : 'opacity-0')} />
   );
 }
+
+// The screen that tells how a slow command ended (commands.ts `stands`).
+const toldOn = (key: string): ScreenId => key.startsWith('vehicle:') ? 'vehicle'
+  : key.startsWith('vacuum.') ? 'robot' : 'radio';
 
 // How long the previous screen stays mounted without a visit, and a prewarmed one without its push.
 export const PREVIOUS_KEEP_MS = 60_000;
@@ -429,26 +440,31 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const mounted = useNav(useShallow(state => mountedScreens(state, ORDER)));
   const detail = useNav(state => state.stack.findLast(entry => entry.screen === 'answers')?.answer);
   const screen = useNav(currentScreen);
+  // The screen the column beside the stack belongs to: it changes as the screens start to move.
+  const beside = useOnStage(currentScreen);
   const [quiet, setQuiet] = useState(false);
   const voice = useConversation();
-  const board = voice.board && (screen === 'recipes' || screen === 'tasks');
   // A picture has Chad in it (screens/SvarDetail.tsx): the voice needs no column beside it.
-  const inAnswer = screen === 'answers' && !!detail?.board;
-  const requested = !inAnswer && ((voice.active && !board) || voice.phase === 'error');
+  const pictured = (id: ScreenId) => id === 'answers' && !!detail?.board;
+  const inAnswer = pictured(screen);
+  const wants = (id: ScreenId) => !pictured(id) && ((voice.active &&
+    !(voice.board && (id === 'recipes' || id === 'tasks'))) || voice.phase === 'error');
+  const requested = wants(screen);
+  const asked = wants(beside);
   // Keep the detail canvas mounted while its question list slides away. A new automatic
   // answer belongs beside Chad even when it arrives just after speech has finished.
-  const companion = !!detail && !inAnswer && !detail.expanded && (detail.presented || requested);
-  const narrow = (id: ScreenId) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || requested;
-  const column = narrow(screen) || (screen === 'answers' && companion);
+  const companion = !!detail && !detail.board && !detail.expanded && (detail.presented || requested);
+  const narrow = (id: ScreenId, talk = requested) => id === 'answers' ? !detail : !FULL_WIDTH.includes(id) || talk;
+  const column = narrow(beside, asked) || (beside === 'answers' && companion);
   // Only an explicit tap can replace a quiet panel with the room picker and resume offers.
   // This choice belongs to the current music screen, never to the next visit or track.
   const [playerFor, setPlayerFor] = useState<ScreenId | null>(null);
-  const manual = playerFor === screen && quiet && !requested;
+  const manual = playerFor === beside && quiet && !asked;
   if (playerFor && !manual) setPlayerFor(null);
-  const musicScreen = screen === 'find' || screen === 'radio';
+  const musicScreen = beside === 'find' || beside === 'radio';
   const chad = {phase: voice.phase, onPress: voice.toggle, microphone: {muted: voice.muted, toggle: toggleWallMicMute},
-    ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(screen); }} : {}),
-    inPanel: inAnswer || (column && (requested || screen === 'answers' || (quiet && !manual)))};
+    ...(musicScreen && quiet ? {openPlayer: () => { setPlayerFor(beside); }} : {}),
+    inPanel: inAnswer || (column && (asked || beside === 'answers' || (quiet && !manual)))};
   const hint = voice.error ? voiceHelp[voice.error] : undefined;
   const answerVoice = {phase: voice.phase, microphone: chad.microphone, onPress: voice.toggle, error: voice.error,
     ...(hint ? {hint} : {}), ...(voice.error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})};
@@ -466,6 +482,19 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   }, [connected, generation, covered, voice.phase, voice.room]);
   // The lock watchdog (lib/diagnostics/hit-guard.ts): an invisible layer that keeps taking taps is reported.
   useEffect(() => installHitGuard(), []);
+  // A failure that stands until someone is at the wall has been read when the screen that tells it is touched; the
+  // touch that goes there, or opens Ro, only uncovers it.
+  useEffect(() => {
+    let on: ScreenId | null = null;
+    const down = () => { on = useRest.getState().active ? null : currentScreen(useNav.getState()); };
+    const up = () => { if (on) commands.touched(key => toldOn(key) === on); };
+    window.addEventListener('pointerdown', down, {capture: true, passive: true});
+    window.addEventListener('pointerup', up, {capture: true, passive: true});
+    return () => {
+      window.removeEventListener('pointerdown', down, {capture: true});
+      window.removeEventListener('pointerup', up, {capture: true});
+    };
+  }, []);
   // The stage never bounces or pulls to refresh; only a list with room scrolls (ui/scroll-guard.ts).
   useEffect(() => {
     installScrollGuard();

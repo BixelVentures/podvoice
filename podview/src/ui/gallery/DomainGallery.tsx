@@ -6,7 +6,7 @@ import {AccessGlyph, ActionRow, Spinner} from '../ActionTile';
 import {Button} from '../Button';
 import {Segment} from '../Controls';
 import {
-  ActionDrawer, ActionMenu, DotChip, EventRow, HeroBig, HeroFooter, MeterRow, MoreKey, OptionsCard,
+  ActionDrawer, ActionMenu, CareRow, DotChip, EventRow, HeroBig, HeroFooter, MoreKey, OptionsCard,
   ProgressCells, SettingRow, StatusHero, Stepper, StickyLine,
 } from '../Domain';
 import type {MenuGroup} from '../Domain';
@@ -89,8 +89,8 @@ export function DomainGallery() {
             action={<Button variant="sekundaer" size={44} className="text-[15px]">Vælg igen</Button>} />
         </div>
         <div className="flex flex-col gap-3.5 rounded-pv-widget bg-pv-surface p-6 shadow-pv-edge">
-          <MeterRow label="Hovedbørste" value="142 t" percent={47} due={false} />
-          <MeterRow label="Filter" value="12 t" percent={8} due />
+          <CareRow title="Skift dockfilter" when="Nu" due />
+          <CareRow title="Skift filter" when="Om 12 timer" due={false} />
         </div>
       </div>
       <div data-gallery="tesla-hero">

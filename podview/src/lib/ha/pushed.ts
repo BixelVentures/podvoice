@@ -8,7 +8,8 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
 import type {z} from 'zod';
-import {serviceResponse, subscribeHa, transport as appTransport} from './transport';
+import {useLast} from '../query/kept';
+import {readService, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
 export interface PushedState<T> {
@@ -22,12 +23,8 @@ export interface PushedState<T> {
 
 const live = new Map<string, {count: number; stop: () => void}>();
 
-async function readService<T>(state: PushedState<T>, source: HaTransport): Promise<T> {
-  const result = await serviceResponse(
-    {domain: 'podvoice', service: state.service, data: {}, returnResponse: true},
-    state.schema,
-    source,
-  );
+async function readOnce<T>(state: PushedState<T>, source: HaTransport): Promise<T> {
+  const result = await readService(state.service, {}, state.schema, source);
   if (!result.ok) throw queryFailure(result);
   return result.value;
 }
@@ -52,7 +49,7 @@ export function subscribePushed<T>(
       reason => {
         // Not yet subscribed: the service answers once (the subscription keeps trying, transport.ts).
         if (client.getQueryData(key) === undefined || reason === 'unknown_command')
-          void client.query({queryKey: key, queryFn: () => readService(state, source)}).catch(() => undefined);
+          void client.query({queryKey: key, queryFn: () => readOnce(state, source)}).catch(() => undefined);
       },
       source,
     );
@@ -68,15 +65,17 @@ export function subscribePushed<T>(
   };
 }
 
-// The pushed state: the last value at once, nothing fetched by the query itself.
+// The pushed state: the last value at once, nothing fetched by the query itself. A reconnect subscribes again; until
+// its first push, or while the bridge does not answer, what HA said last stands (a tile never goes for one failure).
 export function usePushedState<T>(state: PushedState<T>, generation: number) {
   const client = useQueryClient();
   useEffect(() => subscribePushed(client, state, generation), [client, state, generation]);
-  return useQuery<T>({
+  const read = useQuery<T>({
     queryKey: state.key(generation),
     enabled: false,
     staleTime: Infinity,
     gcTime: 60_000,
     queryFn: () => Promise.reject(new Error('pushed')),
   });
+  return {...read, data: useLast(state.type, read.data)};
 }

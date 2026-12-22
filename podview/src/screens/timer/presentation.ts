@@ -15,6 +15,8 @@ import {
   timerAdjustmentBounds,
   timerDurationLabel,
   timerFinishLabel,
+  timerLeft,
+  timerLength,
   timerProgress,
   timerStateLabel,
   timerTime,
@@ -74,10 +76,10 @@ export function cardContent(
 ): CardContent {
   const progress = timerProgress(t);
   const detail = slot === 'detail';
-  const time = t.status === 'done' ? (detail ? '0:00' : 'Tiden er gået') : timerTime(t.remaining);
+  const time = t.status === 'done' ? (detail ? '0:00' : 'Tiden er gået') : timerLeft(t.remaining);
   // Lærred »A-Timer«: the known total under the time (»af 10:00«), only on the timer page.
   const duration = integer(t.duration) && t.duration > 0 ? t.duration : null;
-  const total = detail && duration !== null ? `af ${timerTime(duration)}` : '';
+  const total = detail && duration !== null ? `af ${timerLength(duration)}` : '';
   // The detail title is the product's state label (»Tæller ned«, »På pause«).
   const stateLabel = detail ? timerStateLabel(t) : '';
   const completedNote =
@@ -200,7 +202,7 @@ export function recentChoices(history: unknown): RecentChoice[] {
   const unique = [...new Set(rows)].slice(0, 5);
   return unique.map((seconds, index) => ({
     seconds,
-    time: timerTime(seconds),
+    time: timerLength(seconds),
     label: index === 0 ? 'Seneste' : 'Tidligere',
   }));
 }

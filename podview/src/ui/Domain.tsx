@@ -43,7 +43,7 @@ const hero = tv({
     root: 'relative flex shrink-0 flex-col overflow-hidden rounded-pv-widget font-pv text-pv-ink shadow-pv-edge',
     head: 'relative flex justify-between',
     eyebrow: 'text-[15px] font-semibold text-pv-ink-3',
-    title: 'm-0 font-extrabold',
+    title: 'm-0 font-extrabold [word-spacing:.1em]',
     sub: 'm-0 font-semibold text-pv-ink-2',
   },
   variants: {
@@ -403,8 +403,9 @@ export function StickyLine({isShown, surface, dot, title, sub, primary, more, la
 
 // ---- Room chip ---------------------------------------------------------------------------------------------------
 
-/** A-Robot's room: 64 high, a dot and the name; chosen it takes the robot's tint, a 2-px ring and a red dot. Static
- * (»Denne tur«), it is the same look without a press. */
+/** A-Robot's room: 64 high, a dot and the name; chosen it is black with a check mark in the dot's place (one rule for
+ * a choice, owner 22 Dec: chosen is black, and has a check where several can be). Static (»Denne tur«), it is the
+ * same look without a press. */
 export function DotChip({label, isSelected, onPress, isDisabled = false, isStatic = false, isLocked = false,
   ...data}: {
   label: string;
@@ -417,12 +418,15 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
   [data: `data-${string}`]: string | undefined;
 }) {
   const look = cx('flex h-16 min-w-0 items-center gap-2.5 rounded-[20px] px-[18px] text-left font-pv',
-    'text-base font-semibold text-pv-ink transition-[scale,background-color,box-shadow] duration-300',
-    isSelected ? 'bg-pv-robot shadow-[inset_0_0_0_2px_var(--color-pv-robot-dot)]' : 'bg-pv-surface');
+    'text-base font-semibold transition-[scale,background-color,color] duration-300',
+    isSelected ? 'bg-pv-ink text-pv-on-dark' : 'bg-pv-surface text-pv-ink');
   const content = (
     <>
-      <i aria-hidden="true" className={cx('block size-2.5 flex-none rounded-full transition-colors duration-300',
-        isSelected ? 'bg-pv-robot-dot' : 'bg-pv-ink/20')} />
+      {/* The mark's box is the same for both, so the name keeps its place when the room is chosen. */}
+      <span className="grid size-5 flex-none place-items-center" aria-hidden="true">
+        {isSelected ? <Glyph name="check" size={20} stroke={2.4} />
+          : <i className="block size-2.5 rounded-full bg-pv-ink/20" />}
+      </span>
       {/* A long name (»Svend's Værelse«) wraps to two lines in the 64 chip, never cut. */}
       <span className="line-clamp-2 min-w-0 leading-5 break-words">{label}</span>
     </>
@@ -549,35 +553,31 @@ export function Stepper({value, format = String, muted = false, onDecrement, onI
   );
 }
 
-// ---- Maintenance meter, event row --------------------------------------------------------------------------------
+// ---- Maintenance task, event row --------------------------------------------------------------------------------
 
-/** A-Robot's »Vedligehold«: the part, what is left in mono, and a 6-px bar; red when it is (nearly) due. */
-export function MeterRow({label, value, percent, due}: {label: string; value: string; percent: number;
-  due: boolean}) {
+/** One maintenance task (A-Robot »Vedligehold«; owner, 22 Dec): what to do, and when; red when it is due, amber when it
+ *  is near. */
+export function CareRow({title, when, due}: {title: string; when: string; due: boolean}) {
   return (
-    <div className="flex flex-col gap-1.5 font-pv">
-      <div className="flex justify-between gap-3">
-        <span className="text-base">{label}</span>
-        <span className={cx('font-pv-mono text-[15px] font-medium', due ? 'text-pv-danger' : 'text-pv-ink')}>
-          {value}
-        </span>
-      </div>
-      <div className="h-1.5 rounded-[3px] bg-pv-bg" role="meter" aria-label={`${label}: ${value}`}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
-        <div className={cx('h-1.5 rounded-[3px]', due ? 'bg-pv-danger' : 'bg-pv-ink')}
-          style={{width: `${String(Math.max(0, Math.min(100, percent)))}%`}} />
-      </div>
+    <div role="listitem" className="flex gap-3.5 font-pv" data-care={due ? 'due' : 'soon'}>
+      <i aria-hidden="true" className={cx('mt-[7px] block size-2.5 flex-none rounded-full',
+        due ? 'bg-pv-danger' : 'bg-pv-warning')} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[17px] leading-6 font-bold">{title}</span>
+        <span className="text-[15px] leading-5 text-pv-ink-3">{when}</span>
+      </span>
     </div>
   );
 }
 
-/** One event (A-Robot »Seneste hændelser«): when in mono, what in bold, the detail quiet, and an action beside. */
-export function EventRow({time, title, detail, action}: {time: string; title: string; detail?: string;
+/** One event: when in mono (none in a list whose detail says when: the robot's trips), what in bold, the detail quiet,
+ *  and an action beside. The last row of a list has no line under it. */
+export function EventRow({time, title, detail, action}: {time?: string; title: string; detail?: string;
   action?: ReactNode}) {
   return (
-    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv">
+    <div className="flex items-center gap-3 border-b border-pv-ink/7 pb-3 font-pv" data-event-row="">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span>
+        {time ? <span className="font-pv-mono text-[15px] font-medium text-pv-ink-3">{time}</span> : null}
         <span className="text-[17px] font-bold">{title}</span>
         {detail ? <span className="text-[15px] text-pv-ink-3">{detail}</span> : null}
       </div>
@@ -607,7 +607,8 @@ export function useEventPages(step = EVENT_PAGE): [number, () => void] {
 
 export interface EventItem {
   key: string;
-  time: string;
+  /** None when the detail says when. */
+  time?: string;
   title: string;
   detail?: string;
   action?: ReactNode;
@@ -623,11 +624,12 @@ export function EventList({rows, more, onMore, loading = false}: {
 }) {
   return (
     <>
-      <div className="flex flex-col gap-3.5" data-event-list="">
+      <div className="flex flex-col gap-3.5 [&>:last-child_[data-event-row]]:border-0 [&>:last-child_[data-event-row]]:pb-0"
+        data-event-list="">
         <MotionList>
           {rows.map(row => (
             <MotionRow key={row.key}>
-              <EventRow time={row.time} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
+              <EventRow {...(row.time ? {time: row.time} : {})} title={row.title} {...(row.detail ? {detail: row.detail} : {})}
                 {...(row.action ? {action: row.action} : {})} />
             </MotionRow>
           ))}

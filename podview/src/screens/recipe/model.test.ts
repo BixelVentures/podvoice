@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {readRecipes} from '../../lib/ha/recipes';
 import catalogJson from '../../../../podvoice/gatekeeper/podview_recipes.json';
+import stepMinutesJson from '../../../../tests/fixtures/recipe_step_minutes.json';
 import {
   catalog, factsLine, factsOf, formatAmount, minutesLabel, nextStep, phaseAt, portionsOf, progressOf, quantityOf, rangeDash,
   portionLabel, rankCategories, recipeCount, scaledAmount, stepMinutes, timeOf, yieldOf,
@@ -159,6 +160,11 @@ describe('Opskrifter model', () => {
     expect(burger.steps.map(stepMinutes)).toEqual([6, 30, null, 120, 12]);
     expect(stepMinutes('Bag 25–30 min. ved 180 °C')).toBe(25);
     expect(stepMinutes('Forvarm ovnen til 200 °C varmluft.')).toBeNull();
+  });
+
+  // The same examples hold for Chad's own reader (podvoice/gatekeeper/voice_recipes.py, tests/unit).
+  it.each(stepMinutesJson as [string, number | null][])('%s → %s min', (step, minutes) => {
+    expect(stepMinutes(step)).toBe(minutes);
     expect(minutesLabel(30)).toBe('30 min');
     expect(minutesLabel(120)).toBe('2 t');
     expect(minutesLabel(90)).toBe('1½ t');

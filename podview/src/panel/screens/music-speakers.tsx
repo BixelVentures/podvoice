@@ -7,7 +7,7 @@
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
+import {commands, failed as failedWish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {lastKnownPlayers} from '../../lib/ha/media';
 import {accountOf, isActive, MOVE_KEY, ownMusic, speakers, START_KEY, useSpeakers} from '../../lib/ha/podconnect';
@@ -17,7 +17,7 @@ import {useEntities, useEntity, useLink} from '../../lib/ha/transport';
 import {useLastRoomCatalog, useRoomCatalog} from '../../lib/ha/speaker-rooms';
 import type {Catalog} from '../../lib/ha/catalog';
 import {cx, Notice as KitNotice, pressable, SheetRow} from '../../ui';
-import {NOT_SENT_TEXT, Notice, wishNotice} from '../ui';
+import {NOT_SENT_TEXT, refusalReason} from '../ui';
 
 export const OTHER_ACCOUNT = 'En anden Spotify-konto spiller her';
 
@@ -145,8 +145,14 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
   const [flight, setFlight] = useState<{to: string; moved: boolean} | null>(null);
   const other = accountOf(context.entity) === 'other' && isActive(context.entity);
   const moving = move && pending(move.phase) ? (move.value as string) : null;
-  // A refused or unknown move forgets its row's answer (the notice says what happened).
-  if (flight?.moved && move && !pending(move.phase)) setFlight(null);
+  // A move that did not come through is told on the speaker that was tapped, until the next tap or the sheet closes.
+  const [problem, setProblem] = useState<{to: string; seq: number; text: string} | null>(null);
+  if (failedWish(move) && problem?.seq !== move.seq) {
+    setFlight(null);
+    setProblem({to: move.value as string, seq: move.seq, text: move.phase === 'unknown' ? 'Flytningen er ikke bekræftet'
+      : ['Kunne ikke flytte hertil', move.phase === 'not_sent' ? NOT_SENT_TEXT : refusalReason(move)]
+        .filter(Boolean).join(' · ')});
+  }
   const done = !!flight && (!flight.moved || !move);
   useEffect(() => {
     if (!done || !onDone) return;
@@ -172,17 +178,18 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
           const status = flying ? 'Flytter…' : confirmed ? (flight.moved ? 'Flyttet' : 'Valgt') : chosen ? 'Valgt'
             : actual ? 'Spiller nu' : '';
           const title = typeof entity?.attributes.media_title === 'string' ? entity.attributes.media_title : '';
-          const state = !ready ? 'Ikke klar' : failed ? 'Kunne ikke starte · Prøv igen'
+          const state = !ready ? 'Ikke klar' : problem?.to === id ? problem.text : failed ? 'Kunne ikke starte · Prøv igen'
             : entity.state === 'playing' && title ? `Spiller · ${title}`
               : entity.state === 'paused' && title ? `På pause · ${title}` : '';
           const speaker = nameOf(entity, id);
           return (
             <SheetRow key={id} data-speaker-id={id} data-ready={ready ? 'true' : 'false'}
-              data-failed={failed ? 'true' : undefined} name={room ?? speaker}
+              data-failed={failed || problem?.to === id ? 'true' : undefined} name={room ?? speaker}
               detail={[room && room !== speaker ? speaker : '', state].filter(Boolean).join(' · ')}
               {...(status ? {status} : {})} pending={flying} done={confirmed}
-              chosen={chosen || confirmed || (!queued && !moving && !next && actual)} isDisabled={!ready || other}
+              chosen={chosen || confirmed || (!queued && !moving && !next && actual)} isDisabled={!ready || (other && accountOf(entity) === 'other' && isActive(entity))}
               onPress={() => {
+                setProblem(told => told && {...told, to: ''});
                 const result = speakers.choose(id, context);
                 onChoose?.(id);
                 if (result === 'move') setFlight({to: id, moved: true});
@@ -195,7 +202,6 @@ export function SpeakerChoice({from, onDone, onChoose}: {from: string | null; on
       <p className="text-pv-body text-pv-ink-3" role="status" hidden={!note}>
         {note}
       </p>
-      <Notice text={wishNotice(move)} />
     </div>
   );
 }

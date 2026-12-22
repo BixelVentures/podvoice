@@ -3,28 +3,39 @@
 import asyncio
 import hashlib
 import json
+import re
 
 import pytest
 
 from gatekeeper import eval_harness as ev
+from gatekeeper import voice_devices, voice_queue, voice_recipes, voice_tasks
 from gatekeeper.data_result import select_track_result, tool_result_size
 from gatekeeper.tools import ToolRouter
 
+PANEL = (
+    voice_recipes.DECLARATION,
+    voice_tasks.DECLARATION,
+    voice_queue.DECLARATION,
+    voice_devices.ROBOT_DECLARATION,
+    voice_devices.CAR_DECLARATION,
+)
+
 
 def snapshot():
-    return ToolRouter._compose_declarations([], {"recently_played", "top_tracks", "liked"})
+    music = ToolRouter._compose_declarations([], {"recently_played", "top_tracks", "liked"})
+    return [*music, *json.loads(json.dumps(PANEL))]
 
 
 def test_data_manifest_admits_exact_production_schema_without_new_tools():
     scenarios = ev.load_scenarios(ev.DATA_EVAL_PATH)
-    assert len(scenarios) == 6
-    assert sum(len(s.turns) for s in scenarios) == 7
+    assert len(scenarios) == 15
+    assert sum(len(s.turns) for s in scenarios) == 17
     admission = ev._admit_eval_tools(scenarios, snapshot(), fixture_path=ev.DATA_EVAL_PATH)
     for declaration in snapshot():
         assert declaration in admission.declarations
-    assert len(admission.contracts) == 3
+    assert len(admission.contracts) == 8
     assert not ev._capability_metadata(admission, scenarios)["profile_complete"]
-    assert not any(s.id.startswith("data-") for s in ev.load_scenarios())
+    assert not any(s.id.startswith(("data-", "panel-")) for s in ev.load_scenarios())
 
 
 async def test_fixture_dispatch_runs_shipped_selector_and_refuses_unlisted_calls():
@@ -36,6 +47,8 @@ async def test_fixture_dispatch_runs_shipped_selector_and_refuses_unlisted_calls
         fixture_contracts=admission.contracts,
     )
     for name, contract in admission.contracts.items():
+        if not name.startswith("podconnect_"):
+            continue
         for case in contract.cases:
             result = await tools.dispatch(name, case.args)
             assert result == select_track_result(case.result["data"], case.args.get("limit", 5))
@@ -45,6 +58,27 @@ async def test_fixture_dispatch_runs_shipped_selector_and_refuses_unlisted_calls
         ] == "eval_fixture_args_mismatch"
     assert (await tools.dispatch("HassMediaSearchAndPlay", {}))["error_kind"] == "eval_tool_refused"
     assert tools.fixture_side_effects == 0
+
+
+async def test_the_panels_tools_answer_from_fixtures_and_only_a_change_counts_as_one():
+    scenarios = ev.load_scenarios(ev.DATA_EVAL_PATH)
+    admission = ev._admit_eval_tools(scenarios, snapshot(), fixture_path=ev.DATA_EVAL_PATH)
+    tools = ev.SafeEvalTools(
+        admission.declarations,
+        admitted_names=set(admission.contracts),
+        fixture_contracts=admission.contracts,
+    )
+    changes = 0
+    for declaration in PANEL:
+        name = declaration["name"]
+        for case in admission.contracts[name].cases:
+            assert await tools.dispatch(name, case.args) == case.result
+            assert tool_result_size(case.result) <= 2048
+            changes += int(case.args.get("op", "read") != "read")
+            assert tools.fixture_side_effects == changes, (name, case.args)
+        # What the wall's own tool refuses is not answered here either.
+        assert not (await tools.dispatch(name, {"op": "delete"}))["ok"]
+    assert changes > 0
 
 
 async def test_data_profile_background_is_opt_in_and_cannot_approve_full_release(monkeypatch):
@@ -148,7 +182,8 @@ def test_data_answer_oracle_rejects_reviewed_false_positives(scenario_id, answer
 def test_data_manifest_does_not_put_answer_text_in_tool_forbid_field():
     for scenario in ev.load_scenarios(ev.DATA_EVAL_PATH):
         for turn in scenario.turns:
-            assert not turn.expect.forbid
+            assert all(re.fullmatch(r"\w+", name) for name in turn.expect.forbid)
+            assert scenario.id.startswith("panel-") or not turn.expect.forbid
 
 
 @pytest.mark.parametrize(

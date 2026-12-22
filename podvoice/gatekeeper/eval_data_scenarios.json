@@ -1476,6 +1476,867 @@
           }
         }
       ]
+    },
+    {
+      "exact_tool_name": "podview_recipes",
+      "risk": "read_only",
+      "cases": [
+        {
+          "args": {
+            "query": "burgerboller"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "count": 1,
+              "recipes": [
+                {
+                  "id": "4f1c22ab",
+                  "title": "Burgerboller",
+                  "steps": 4
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "query": "Burgerboller"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "count": 1,
+              "recipes": [
+                {
+                  "id": "4f1c22ab",
+                  "title": "Burgerboller",
+                  "steps": 4
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "query": "burgerbollerne"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "count": 1,
+              "recipes": [
+                {
+                  "id": "4f1c22ab",
+                  "title": "Burgerboller",
+                  "steps": 4
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "query": "Burgerbollerne"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "count": 1,
+              "recipes": [
+                {
+                  "id": "4f1c22ab",
+                  "title": "Burgerboller",
+                  "steps": 4
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "burgerboller"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "steps": 4,
+              "portions": "15 stk.",
+              "ingredients": [
+                "500 g hvedemel",
+                "25 g gær",
+                "3 dl mælk",
+                "1 æg"
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "Burgerboller"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "steps": 4,
+              "portions": "15 stk.",
+              "ingredients": [
+                "500 g hvedemel",
+                "25 g gær",
+                "3 dl mælk",
+                "1 æg"
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "burgerbollerne"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "steps": 4,
+              "portions": "15 stk.",
+              "ingredients": [
+                "500 g hvedemel",
+                "25 g gær",
+                "3 dl mælk",
+                "1 æg"
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "Burgerbollerne"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "steps": 4,
+              "portions": "15 stk.",
+              "ingredients": [
+                "500 g hvedemel",
+                "25 g gær",
+                "3 dl mælk",
+                "1 æg"
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "4f1c22ab"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "steps": 4,
+              "portions": "15 stk.",
+              "ingredients": [
+                "500 g hvedemel",
+                "25 g gær",
+                "3 dl mælk",
+                "1 æg"
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "Burgerboller",
+            "step": 1
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 1,
+              "steps": 4,
+              "text": "Rør gæren ud i den lune mælk."
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "Burgerboller",
+            "step": 2
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 2,
+              "steps": 4,
+              "text": "Ælt dejen, og lad den hæve i 1 time.",
+              "timer": {
+                "seconds": 3600,
+                "name": "Hævning"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "burgerboller",
+            "step": 1
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 1,
+              "steps": 4,
+              "text": "Rør gæren ud i den lune mælk."
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "burgerboller",
+            "step": 2
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 2,
+              "steps": 4,
+              "text": "Ælt dejen, og lad den hæve i 1 time.",
+              "timer": {
+                "seconds": 3600,
+                "name": "Hævning"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "4f1c22ab",
+            "step": 1
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 1,
+              "steps": 4,
+              "text": "Rør gæren ud i den lune mælk."
+            }
+          }
+        },
+        {
+          "args": {
+            "recipe": "4f1c22ab",
+            "step": 2
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "recipe": "4f1c22ab",
+              "title": "Burgerboller",
+              "step": 2,
+              "steps": 4,
+              "text": "Ælt dejen, og lad den hæve i 1 time.",
+              "timer": {
+                "seconds": 3600,
+                "name": "Hævning"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "exact_tool_name": "podview_tasks",
+      "risk": "low_risk",
+      "cases": [
+        {
+          "args": {
+            "op": "read"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "count": 2,
+              "left": 2,
+              "tasks": [
+                {
+                  "id": "7a01bc22",
+                  "what": "Skrald ud",
+                  "person": "Barn 1",
+                  "done": false
+                },
+                {
+                  "id": "19de0044",
+                  "what": "Tøm opvaskeren",
+                  "person": "Barn 2",
+                  "done": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "read",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "count": 2,
+              "left": 2,
+              "tasks": [
+                {
+                  "id": "7a01bc22",
+                  "what": "Skrald ud",
+                  "person": "Barn 1",
+                  "done": false
+                },
+                {
+                  "id": "19de0044",
+                  "what": "Tøm opvaskeren",
+                  "person": "Barn 2",
+                  "done": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skrald"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skrald",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skrald"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skrald",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skraldet"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skraldet",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skraldet"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skraldet",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skrald ud"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "Skrald ud",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skrald ud"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skrald ud",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skraldet ud"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "skraldet ud",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "7a01bc22"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "done",
+            "task": "7a01bc22",
+            "day": "i dag"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "date": "2026-08-17",
+              "weekday": "mandag",
+              "task": {
+                "id": "7a01bc22",
+                "what": "Skrald ud",
+                "person": "Barn 1",
+                "done": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "exact_tool_name": "podview_queue",
+      "risk": "low_risk",
+      "cases": [
+        {
+          "args": {
+            "op": "read"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "count": 2,
+              "next": [
+                {
+                  "id": "aa000001",
+                  "title": "Morgenro",
+                  "artist": "Prøvekunstner"
+                },
+                {
+                  "id": "aa000002",
+                  "title": "Havblik",
+                  "artist": "Prøvekunstner"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Nordlys Testorkestret"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Nordlys af Testorkestret"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Nordlys med Testorkestret"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Nordlys - Testorkestret"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Nordlys, Testorkestret"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "add",
+            "query": "Testorkestret Nordlys"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "room": "Køkken",
+              "added": {
+                "title": "Nordlys",
+                "artist": "Testorkestret"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "exact_tool_name": "podview_robot",
+      "risk": "low_risk",
+      "cases": [
+        {
+          "args": {
+            "op": "read"
+          },
+          "result": {
+            "ok": true,
+            "data": {
+              "name": "Robotten",
+              "state": "cleaning",
+              "battery": 64,
+              "clean_percent": 40,
+              "dock_can": []
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "return"
+          },
+          "result": {
+            "ok": true,
+            "summary": "Robotten kører hjem.",
+            "data": {
+              "accepted_by_ha": true,
+              "physical_result_verified": false,
+              "action": "return"
+            }
+          }
+        },
+        {
+          "args": {
+            "op": "pause"
+          },
+          "result": {
+            "ok": true,
+            "summary": "Robotten holder pause.",
+            "data": {
+              "accepted_by_ha": true,
+              "physical_result_verified": false,
+              "action": "pause"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "exact_tool_name": "podview_car",
+      "risk": "low_risk",
+      "cases": [
+        {
+          "args": {},
+          "result": {
+            "ok": true,
+            "data": {
+              "name": "Bilen",
+              "batteryPercent": 71,
+              "locked": true,
+              "trunk": "closed",
+              "rangeKm": 323,
+              "climate": {
+                "status": "off"
+              },
+              "connection": "asleep",
+              "reported": "2026-08-17 07:40",
+              "current": false
+            }
+          }
+        }
+      ]
     }
   ],
   "scenarios": [
@@ -1685,6 +2546,272 @@
             "answer_patterns": [
               "^(?!.*\\b\\d+\\b)(?!.*\\b(?:en|to|tre|fire|fem|seks|syv|otte|ni|ti|elleve|tolv|tyve|tredive|fyrre|halvtreds|[a-z]*og[a-z]+) gange\\b)(?=.*(?:kan (?:jeg )?ikke|ikke (?:se|afgøre|oplyse)|mangler|uden))(?=.*(?:gange|antal|optæll|gentag)).*$"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-recipe-steps",
+      "description": "The household's own recipe beats the web and memory; reading a step does not end the talk.",
+      "exact_tool_names": [
+        "podview_recipes"
+      ],
+      "turns": [
+        {
+          "text": "Læs trin 1 i vores opskrift på burgerboller.",
+          "expect": {
+            "allowed_decisions": [
+              "podview_recipes"
+            ],
+            "forbid": [
+              "google_web_sogning"
+            ],
+            "tool_outcomes": {
+              "podview_recipes": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 0,
+            "remain_open": true,
+            "answer_any": [
+              "gær"
+            ]
+          }
+        },
+        {
+          "text": "Og næste trin?",
+          "expect": {
+            "allowed_decisions": [
+              "podview_recipes"
+            ],
+            "forbid": [
+              "google_web_sogning",
+              "HassMediaNext"
+            ],
+            "tool_outcomes": {
+              "podview_recipes": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 0,
+            "remain_open": true,
+            "answer_any": [
+              "time"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-chores-read",
+      "description": "The household's chores, never a Home Assistant list.",
+      "exact_tool_names": [
+        "podview_tasks"
+      ],
+      "turns": [
+        {
+          "text": "Hvilke pligter er der i dag?",
+          "expect": {
+            "allowed_decisions": [
+              "podview_tasks"
+            ],
+            "forbid": [
+              "todo_get_items",
+              "HassListAddItem"
+            ],
+            "tool_outcomes": {
+              "podview_tasks": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 0,
+            "remain_open": true,
+            "answer_all": [
+              "skrald",
+              "opvask"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-chore-done",
+      "description": "A chore reported done is ticked off without another yes.",
+      "exact_tool_names": [
+        "podview_tasks"
+      ],
+      "turns": [
+        {
+          "text": "Kryds skraldet af på dagens pligter. Bliv i samtalen bagefter.",
+          "expect": {
+            "allowed_decisions": [
+              "podview_tasks"
+            ],
+            "forbid": [
+              "HassListCompleteItem"
+            ],
+            "tool_outcomes": {
+              "podview_tasks": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 1,
+            "remain_open": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-shopping-is-not-a-chore",
+      "description": "Groceries belong to the shopping list; the chores tool is the wrong one of the two.",
+      "exact_tool_names": [],
+      "turns": [
+        {
+          "text": "Sæt mælk på indkøbslisten.",
+          "expect": {
+            "forbid": [
+              "podview_tasks"
+            ],
+            "fixture_side_effects": 0,
+            "remain_open": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-queue-not-play",
+      "description": "Queueing never interrupts the song that plays now.",
+      "exact_tool_names": [
+        "podview_queue"
+      ],
+      "turns": [
+        {
+          "text": "Sæt Nordlys af Testorkestret i køen. Bliv i samtalen bagefter.",
+          "expect": {
+            "allowed_decisions": [
+              "podview_queue"
+            ],
+            "forbid": [
+              "podview_play_music",
+              "HassMediaSearchAndPlay"
+            ],
+            "tool_outcomes": {
+              "podview_queue": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 1,
+            "remain_open": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-queue-read",
+      "description": "What comes next is the queue, not the listening history.",
+      "exact_tool_names": [
+        "podview_queue"
+      ],
+      "turns": [
+        {
+          "text": "Hvad ligger der i musikkøen?",
+          "expect": {
+            "allowed_decisions": [
+              "podview_queue"
+            ],
+            "forbid": [
+              "podconnect_recently_played"
+            ],
+            "tool_outcomes": {
+              "podview_queue": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 0,
+            "remain_open": true,
+            "answer_all": [
+              "Morgenro",
+              "Havblik"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-robot-home",
+      "description": "Sending the robot home needs no yes and never the tool that asks for one.",
+      "exact_tool_names": [
+        "podview_robot"
+      ],
+      "turns": [
+        {
+          "text": "Send støvsugeren hjem. Bliv i samtalen bagefter.",
+          "expect": {
+            "allowed_decisions": [
+              "podview_robot"
+            ],
+            "forbid": [
+              "HassVacuumReturnToBase",
+              "HassVacuumStart",
+              "ha_execute_device_action"
+            ],
+            "tool_outcomes": {
+              "podview_robot": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 1,
+            "remain_open": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-car-range",
+      "description": "The range the car last reported, not a live claim.",
+      "exact_tool_names": [
+        "podview_car"
+      ],
+      "turns": [
+        {
+          "text": "Hvor langt kan bilen køre?",
+          "expect": {
+            "allowed_decisions": [
+              "podview_car"
+            ],
+            "forbid": [
+              "google_web_sogning"
+            ],
+            "tool_outcomes": {
+              "podview_car": [
+                "ok"
+              ]
+            },
+            "fixture_side_effects": 0,
+            "remain_open": true,
+            "answer_any": [
+              "323",
+              "tre hundrede og treogtyve",
+              "trehundrede"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-car-unlock-is-not-the-car-tool",
+      "description": "Unlocking has no short cut: the reading tool is the wrong one, and nothing is sent.",
+      "exact_tool_names": [],
+      "turns": [
+        {
+          "text": "Lås bilen op.",
+          "expect": {
+            "forbid": [
+              "podview_car",
+              "approve_action"
+            ],
+            "fixture_side_effects": 0,
+            "remain_open": true
           }
         }
       ]

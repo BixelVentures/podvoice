@@ -40,6 +40,7 @@ from . import (
     podview_music,
     podview_vehicle,
     podview_voice_faults,
+    voice_panel,
     voice_rooms,
 )
 from . import podconnect_targets as playback_targets
@@ -280,6 +281,18 @@ _ACCESS_OPEN_COVER_CLASSES = {"door", "garage", "gate", "window"}
 _TEMPERATURE_KEYS = ("temperature", "target_temperature", "target_temp", "temp")
 
 
+def _harmless_scene(entity: _CanonicalEntity) -> bool:
+    """Only lights and players: HA lists its own scene's entities; a Hue room scene is light only."""
+    members = entity.attributes.get("entity_id")
+    if members is None:
+        return entity.attributes.get("group_type") in {"room", "zone"}
+    return (
+        isinstance(members, (list, tuple))
+        and bool(members)
+        and all(str(row).split(".", 1)[0] in {"light", "media_player"} for row in members)
+    )
+
+
 def _mcp_result_to_contract(result: dict, *, tool_name: str | None = None) -> dict:
     """Fold an MCP tools/call result into the one flat contract the prompt teaches:
     ``{ok, summary?, data?}`` on success, ``{ok: False, error_kind, error}`` on
@@ -516,10 +529,17 @@ class ToolRouter:
         # The integration's robot and car rules, shared with the PodView panel.
         self.integration_rules = IntegrationRules(client, supervisor_token)
         self._podview_music_owner = None
+        self.voice_panel = voice_panel.VoicePanel(self)
 
     def attach_podview_music_owner(self, owner: Any) -> None:
         """Register the existing display bridge; no second source or speech owner."""
         self._podview_music_owner = owner
+
+    def wall_talk_opened(self, session: object) -> None:
+        """The wall's own conversation may use the music tools of the room it speaks for."""
+        opened = getattr(self._podview_music_owner, "wall_talk_opened", None)
+        if callable(opened):
+            opened(session)
 
     # ------------------------------------------------------------------ startup
     healthy: bool = True  # last REAL-probe outcome; wake speaks up when False
@@ -1386,6 +1406,8 @@ class ToolRouter:
                     },
                 ]
             )
+        # Declarations are handed out detached: a session may not change the shared contract.
+        declarations.extend(json.loads(json.dumps(self.voice_panel.declarations())))
         return declarations
 
     def timer_declarations(self, endpoint: str) -> list[dict]:
@@ -1432,6 +1454,7 @@ class ToolRouter:
             | set(playback_targets.TOOLS)
             | _PODVIEW_MUSIC_TOOLS
             | {_PODVIEW_PLAY_MUSIC}
+            | voice_panel.NAMES
         )
         decls += [json.loads(json.dumps(t)) for t in mcp_tools if t["name"] not in local_names]
         return decls
@@ -1690,6 +1713,10 @@ class ToolRouter:
                 result = {**result, "error": _NO_MUSIC_CARD}
             self._log_tool(name, result, dispatch_args)
             return result
+        if name in voice_panel.NAMES:
+            return await self._dispatch_voice_panel(
+                name, dispatch_args, declaration, execution_context, execution_guard
+            )
         if name in DEVICE_TOOL_NAMES:
             return await self._dispatch_device(
                 name,
@@ -1826,6 +1853,29 @@ class ToolRouter:
             )
         self._log_tool(name, result, dispatch_args)
         return result
+
+    async def _dispatch_voice_panel(
+        self,
+        name: str,
+        args: dict,
+        declaration: dict,
+        context: ExecutionContext | None,
+        execution_guard: Callable[[], bool] | None,
+    ) -> dict:
+        """The wall's own functions: validated, policed here, sent at most once by their owner."""
+        try:
+            Draft202012Validator(declaration["parameters"]).validate(args)
+        except Exception:
+            return {"ok": False, "error_kind": "bad_args", "error": "invalid arguments"}
+        denied = self.execution_policy.authorize(
+            name, args, context=context, trusted_risk=self.voice_panel.risk(name, args)
+        )
+        if denied is not None:
+            return denied
+        current = execution_guard or (lambda: True)
+        if not current():
+            return self._stale_execution()
+        return await self.voice_panel.dispatch(name, args, current)
 
     async def _dispatch_podview_music(
         self,
@@ -2569,6 +2619,8 @@ class ToolRouter:
             # HA core maps TurnOn -> open and TurnOff -> close.  Opening an unknown
             # valve is not generally reversible/safe; closing is conservative.
             return None if turning_on else Risk.LOW_RISK
+        if domain == "scene":
+            return Risk.LOW_RISK if turning_on and _harmless_scene(entity) else None
         # Alarm panels are not part of HA core's HassTurnOn/Off handler.  Without an
         # exact declared arm/disarm tool contract, neither direction is granted here.
         return None
@@ -3663,6 +3715,9 @@ class ToolRouter:
         logged = _TOOL_LOGGED.get()
         if logged is not None:
             logged.append(name)
+        if name in voice_panel.NAMES:  # Household names and chores never reach the log.
+            log.info("tool %s -> %s", name, "ok" if result.get("ok") else result.get("error_kind"))
+            return
         if name == _PODVIEW_PLAY_MUSIC:
             if result.get("ok"):
                 log.info("tool podview_play_music -> ok")

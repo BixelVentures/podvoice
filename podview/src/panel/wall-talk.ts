@@ -870,7 +870,14 @@ class Talk {
     this.#inputEpoch += 1;
     useWallMicLevel.setState(null);
     if (this.#peer) this.#peer.inputStats = null;
-    if (this.#syncInput()) useWallTalk.setState({muted: this.#muted});
+    if (!this.#syncInput()) return;
+    useWallTalk.setState({muted: this.#muted});
+    if (this.#woke) this.#tellMuted();
+  }
+
+  /** »Slå mikrofon fra« is a pause: the engine holds the conversation open for up to a minute (talk.py mic_muted). */
+  #tellMuted() {
+    this.#send({type: 'mic_muted', muted: this.#muted});
   }
 
   #engineAllowsInput() {
@@ -1054,6 +1061,7 @@ class Talk {
       ...(this.answerContext ? {answer_context: this.#answerUse ? this.answerContext
         : {...this.answerContext, use: undefined}} : {}),
       command_id: this.#wakeId});
+    if (this.#muted) this.#tellMuted();
     // A Live conversation opens a WebRTC peer and the provider before it listens.
     if (!this.#engaged) this.#deadline(LIVE_START_TIMEOUT_MS, FAILURE.refused);
   }

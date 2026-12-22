@@ -7,8 +7,9 @@
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
+import {useLast} from '../query/kept';
 import {readTrace, type FaultTrace} from '../diagnostics/cause';
-import {haKeys, serviceResponse, transport} from './transport';
+import {haKeys, READ_RETRY_MS, readService, serviceResponse, transport} from './transport';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
@@ -74,10 +75,7 @@ export function readRecipes(rows: readonly unknown[]): Recipe[] {
 export const recipesKey = (generation: number) => [...haKeys.read, 'recipes', generation] as const;
 
 export async function readRecipeCatalog(source = transport): Promise<RecipesRead> {
-  const result = await serviceResponse(
-    {domain: 'podvoice', service: 'recipes_snapshot', data: {}, returnResponse: true},
-    replySchema, source,
-  );
+  const result = await readService('recipes_snapshot', {}, replySchema, source);
   if (!result.ok) {
     const trace = readTrace(result);
     const error = trace.cause === 'timeout' ? 'timeout'
@@ -90,15 +88,18 @@ export async function readRecipeCatalog(source = transport): Promise<RecipesRead
 }
 
 export function useRecipes(generation: number) {
-  return useQuery({
+  const read = useQuery({
     queryKey: recipesKey(generation),
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
-    refetchInterval: 10 * 60_000,
+    // A failed read is tried again soon; the last good catalog stands meanwhile.
+    refetchInterval: ({state}) => state.data?.ok === false ? READ_RETRY_MS : 10 * 60_000,
     // A new generation (the wall woke up) keeps the last catalog on screen while it is read again.
     placeholderData: previous => previous,
     queryFn: () => readRecipeCatalog(),
   });
+  const good = useLast('recipes', read.data?.ok ? read.data : undefined);
+  return {...read, data: good ?? read.data};
 }
 
 // »Slet opskrift« (Opskrift, after the kit's confirmation): one delete through our integration
@@ -188,10 +189,7 @@ export function useRecipeUploads(generation: number) {
     queryFn: async (): Promise<RecipeUploadsRead> => {
       const previous = client.getQueryData<RecipeUploadsRead>(queryKey) ?? client
         .getQueriesData<RecipeUploadsRead>({queryKey: recipeUploadsKey}).map(([, data]) => data).find(Boolean);
-      const result = await serviceResponse(
-        {domain: 'podvoice', service: 'recipe_uploads', data: {}, returnResponse: true},
-        uploadsReplySchema,
-      );
+      const result = await readService('recipe_uploads', {}, uploadsReplySchema);
       const value = result.ok ? result.value : null;
       if (!value?.ok) {
         return {uploads: previous?.uploads ?? null, shortcut: previous?.shortcut ?? null, failed: true};

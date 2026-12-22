@@ -28,7 +28,7 @@ interface UseState {
 }
 
 const LIMIT = 24;
-const storage = createJSONStorage(() => {
+const storage = createJSONStorage<UseState>(() => {
   try {
     return window.localStorage;
   } catch {
