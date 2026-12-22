@@ -1,6 +1,7 @@
 import {useQueryClient} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
 import {create} from 'zustand';
+import {OUTCOME} from '../../lib/ha/outcome';
 import type {FindItem} from '../../lib/ha/find-music';
 import {trackKey} from '../../lib/ha/podconnect';
 import {addToQueue, canQueue} from '../../lib/ha/queue-add';
@@ -10,11 +11,11 @@ import {IconKey, NoticeSlot} from '../../ui';
 import type {ShownNotice} from '../../ui';
 
 const feedback: Record<Exclude<QueueOutcome, 'confirmed'>, string> = {
-  unknown: 'Ikke bekræftet. Tjek køen, før du prøver igen.',
-  not_sent: 'Ikke sendt. Tjek forbindelsen og den valgte højttaler.',
+  unknown: `${OUTCOME.unknown}. Tjek køen, før du prøver igen.`,
+  not_sent: `${OUTCOME.not_sent}. Tjek forbindelsen og den valgte højttaler.`,
   no_session: 'Start Spotify på den valgte højttaler først.',
   read_only: 'Køen kan ikke ændres på denne højttaler. Vælg en anden.',
-  rejected: 'Nummeret blev ikke sat i kø. Prøv igen.',
+  rejected: `${OUTCOME.rejected}. Nummeret er ikke sat i kø.`,
 };
 
 interface Message extends ShownNotice {room: string; generation: number; expires: number}

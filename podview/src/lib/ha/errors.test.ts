@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {UNKNOWN_TEXT, REJECTED_TEXT, wishNotice} from '../../panel/ui';
+import {shortNotice, wishNotice} from '../../panel/ui';
+import {NOT_SENT_TEXT, OUTCOME, UNKNOWN_TEXT} from './outcome';
 import type {Wish} from './commands';
 import {readHaError, reasonText, shortMessage} from './errors';
 
@@ -51,10 +52,10 @@ describe('HA errors in short Danish', () => {
 
   it('falls back to HA’s own message, trimmed, never a stack or an id', () => {
     expect(readHaError(haError('home_assistant_error', 'Robot snapshot unavailable'))).toEqual(
-      {outcome: 'rejected', reason: 'Home Assistant afviste: Robot snapshot unavailable'});
+      {outcome: 'rejected', reason: 'Blev afvist · Robot snapshot unavailable'});
     expect(readHaError(haError('service_validation_error',
       'Natskærmen skal starte og slutte på to forskellige tidspunkter')).reason)
-      .toBe('Home Assistant afviste: Natskærmen skal starte og slutte på to forskellige tidspunkter');
+      .toBe('Blev afvist · Natskærmen skal starte og slutte på to forskellige tidspunkter');
     expect(shortMessage('Device 0123456789abcdef0123 failed\n  at foo()')).toBe('Device failed');
     expect(shortMessage('Traceback (most recent call last):')).toBe('');
     expect(shortMessage('x'.repeat(200))).toHaveLength(80);
@@ -63,10 +64,14 @@ describe('HA errors in short Danish', () => {
 
   it('the notice says the reason; a refusal without one, and an unknown outcome, keep their plain texts', () => {
     expect(wishNotice(wish('rejected', 'PodConnect kan ikke nå højttaleren lige nu')))
-      .toBe('PodConnect kan ikke nå højttaleren lige nu');
-    expect(wishNotice(wish('rejected', ''))).toBe(REJECTED_TEXT);
-    expect(wishNotice(wish('rejected', 'rejected'))).toBe(REJECTED_TEXT);
+      .toBe('Blev afvist · PodConnect kan ikke nå højttaleren lige nu');
+    expect(wishNotice(wish('rejected', ''))).toBe(OUTCOME.rejected);
+    expect(wishNotice(wish('rejected', 'rejected'))).toBe(OUTCOME.rejected);
     expect(wishNotice(wish('unknown', 'timeout'))).toBe(UNKNOWN_TEXT);
+    expect(wishNotice(wish('not_sent', 'not_connected'))).toBe(NOT_SENT_TEXT);
+    // The same words where there is only room for two.
+    expect((['not_sent', 'rejected', 'unknown'] as const).map(phase => shortNotice(wish(phase, ''))))
+      .toEqual(['Ikke sendt', 'Blev afvist', 'Ikke bekræftet']);
   });
 
   it('the music bridge’s closed codes read in the same words', () => {

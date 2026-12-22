@@ -13,7 +13,7 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     // Data over 30 minutes old carries K-Fresh as a badge in the head (G7 #8).
     sidstkendt: {...weather, fresh: 'Opdateret 13.58'},
     frisk: weather,
-    ukendt: {big: '—', prim: 'Vejret kunne ikke hentes', ctx: 'Home Assistant svarer ikke lige nu'},
+    ukendt: {big: '—', prim: 'Vejret kunne ikke hentes', ctx: 'Ingen forbindelse til Home Assistant'},
   },
   robot: {
     oplader: {prim: 'Oplader', ctx: 'Batteri 100 % · senest 0,2 m² · 1,1 min'},
@@ -64,7 +64,7 @@ export const WIDGET_SAMPLES: Record<WidgetKind, Record<string, Sample>> = {
     vaelg: {prim: 'Vælg station', ctx: 'P1\u2002P3\u2002P4\u2002P6\u2002P8', tile: 'radio', ctxLines: 2},
     spiller: {prim: 'P8 Jazz', ctx: 'Spiller', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
     starter: {prim: 'P8 Jazz', ctx: 'Starter P8 Jazz…', logo: 'assets/radio-p8-jazz.svg', ctxLines: 2},
-    ikketilg: {prim: 'Ikke tilgængelig', ctx: 'Home Assistant svarer ikke', tile: 'radio', ctxLines: 2},
+    ikketilg: {prim: 'Ikke tilgængelig', ctx: 'Ingen forbindelse', tile: 'radio', ctxLines: 2},
   },
   opskrift: {
     igang: {label: 'Opskrift', prim: 'Burgerboller', ctx: 'Trin 2 af 5', tile: 'recipe', steps: {total: 5, current: 2}},

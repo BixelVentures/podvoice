@@ -9,6 +9,7 @@
 // next start names that recipe. Nothing is locked or resent.
 import {useEffect, useId, useRef, useState} from 'react';
 import {create, useStore} from 'zustand';
+import {OUTCOME} from '../../lib/ha/outcome';
 import {choiceLabel, cleaningMode, irrelevantSetting, settingConcept, settingLabel, visibleSettingChoices}
   from '../../screens/robot/model';
 import {commands} from '../../lib/ha/commands';
@@ -548,7 +549,7 @@ export function robotEvents(cleaning: RobotCleaning, telemetry: readonly Telemet
     events.push({key: `${item.id}:asked`, at: item.recordedAt, title: 'Start anmodet', detail,
       ...(item.reusable ? {recipe: item} : {})});
     if (item.outcome === 'unknown') {
-      events.push({key: `${item.id}:unknown`, at: item.recordedAt, title: 'Udfald ukendt', detail: UNKNOWN_START});
+      events.push({key: `${item.id}:unknown`, at: item.recordedAt, title: OUTCOME.unknown, detail: UNKNOWN_START});
     } else if (typeof item.acceptedAt === 'number') {
       events.push({key: `${item.id}:started`, at: item.acceptedAt, title: 'Senest startet',
         detail: 'Robotten bekræftede start'});

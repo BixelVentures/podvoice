@@ -2,12 +2,14 @@
 // ({code, message, translation_domain?, translation_key?, translation_placeholders?}); the user sees the short Danish
 // reason for it. The rule:
 //   1. No answer (the socket dropped with the call in flight, HA's own timeout, a message saying the outcome is not
-//      known, or HA's catch-all `unknown_error` for an exception it did not expect) is an unknown outcome: »Udfald
-//      ukendt«, with the reason NO_ANSWER. Nothing else is.
+//      known, or HA's catch-all `unknown_error` for an exception it did not expect) is an unknown outcome: »Ikke
+//      bekræftet«, with the reason NO_ANSWER. Nothing else is.
 //   2. Any other error HA sent is an answer: the call was refused. Its reason is the first row of RULES that matches
 //      (an integration's translation key, a known message, HA's own error code), else HA's own message, trimmed:
-//      »Home Assistant afviste: <kort besked>«. Never a stack or an id, never a reason HA did not give.
+//      »Blev afvist · <kort besked>«. Never a stack or an id, never a reason HA did not give.
 // A call the websocket library never sent (it throws a bare number) is »not sent«, not a failure of HA.
+import {rejectedText} from './outcome';
+
 export interface HaFailure {
   outcome: 'rejected' | 'unknown' | 'not_sent';
   reason: string;
@@ -22,7 +24,6 @@ export function failureCode(failure: HaFailure) {
 }
 
 export const NO_ANSWER = 'timeout';
-export const REFUSED_PREFIX = 'Home Assistant afviste';
 
 interface HaError {
   code: string;
@@ -146,7 +147,7 @@ export function readHaError(error: unknown): HaFailure {
     return rule.fault ? {outcome: 'rejected', reason, fault: rule.fault} : {outcome: 'rejected', reason};
   }
   const message = shortMessage(known.message);
-  const failure: HaFailure = {outcome: 'rejected', reason: message ? `${REFUSED_PREFIX}: ${message}` : ''};
+  const failure: HaFailure = {outcome: 'rejected', reason: message ? rejectedText(message) : ''};
   if (known.code === 'conflict') failure.fault = 'conflict';
   if (known.code === 'storage_unavailable') failure.fault = 'unavailable';
   if (known.code === 'login_required' || known.code === 'reauth_required') failure.fault = 'login';

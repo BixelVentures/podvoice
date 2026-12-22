@@ -79,7 +79,7 @@ describe('Radio: the hero and »Spiller på« say the same thing', () => {
 
   it.each([
     [{ok: false, outcome: 'rejected', reason: 'pending'}, 'P1 startede ikke', 'Radioen er i gang med noget andet'],
-    [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Home Assistant afviste'],
+    [{ok: false, outcome: 'rejected', reason: 'some_new_code'}, 'P1 startede ikke', 'Blev afvist'],
     [{ok: false, outcome: 'unknown', reason: 'unreachable'}, 'P1 svarede ikke', ''],
   ])('a start that fails is told in the hero, in Danish, until the wall is touched (%o)', async (reply, status, why) => {
     const view = mount({});

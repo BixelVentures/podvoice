@@ -1060,7 +1060,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByRole('button',{name:/^Lamper/}).tap();
  await row(cold.getByRole('switch',{name:/Stuelampe/})).tap();
  await cold.getByText('Ikke sendt – ingen forbindelse').waitFor({timeout:300});
- assert.equal(await cold.getByText(/Udfald ukendt/).count(),0);
+ assert.equal(await cold.getByText(/Ikke bekræftet/).count(),0);
  assert.equal(await page.evaluate(()=>window.fakeHass.calls.length),0,'nothing was sent without a link');
  await page.evaluate(()=>{window.fakeHass.setConnected(true);});
  await cold.getByText('Forbinder til Home Assistant …').waitFor({state:'detached'});
