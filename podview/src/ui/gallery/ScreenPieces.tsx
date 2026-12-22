@@ -11,7 +11,7 @@ import {WeatherDays, WeatherHero} from '../Weather';
 import type {WeatherAdvice, WeatherHeroProps} from '../Weather';
 
 const noop = () => undefined;
-const CLOUD = 'assets/icons/cloud.svg';
+const CLOUD = 'cloud' as const;
 const AI = 'Det bliver køligere i aften, fra 5 °C kl. 20 til 2 °C ved midnat; tag en varm jakke på.';
 const HOURS = ([['20', '5°', '10 %', '6,2 m/s', 307], ['21', '4°', '9 %', '6,1 m/s', 300],
   ['22', '4°', '9 %', '5,6 m/s', 290], ['23', '3°', '', '5,4 m/s', 285], ['00', '2°', '', '5,1 m/s', 280]] as const)

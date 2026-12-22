@@ -286,7 +286,7 @@ function KitSlider({label, value, min = 0, max = 100, isDisabled = false, format
         />
       </SliderTrack>
       <SliderOutput className={cx('shrink-0 text-right font-pv-mono font-medium text-pv-ink tabular-nums',
-        compact ? 'w-12 text-[15px]' : 'w-16 text-[17px]')}>
+        compact ? 'w-14 text-[15px]' : 'w-16 text-[17px]')}>
         {() => (known ? format(shown) : '—')}
       </SliderOutput>
     </AriaSlider>

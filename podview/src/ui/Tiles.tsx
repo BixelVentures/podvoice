@@ -52,7 +52,8 @@ export function Hero({tone, eyebrow, title, text, action, size = 'S', className,
       'shadow-pv-edge', TONE[tone].surface, small ? 'p-6' : 'p-8', className)} style={{height}}>
       <GlowMaterial height={height} className={TONE[tone].mark} />
       {eyebrow ? <span className="relative text-[17px] leading-6 font-semibold text-pv-muted">{eyebrow}</span> : null}
-      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] text-pv-muted',
+      <h2 className={cx('relative m-0 mt-2 leading-none font-extrabold tracking-[-0.035em] [word-spacing:.1em]',
+        'text-pv-muted',
         small ? 'text-[40px]' : 'text-[56px]')}>{title}</h2>
       {text ? <p className="relative m-0 mt-3 max-w-[460px] text-[17px] leading-6 text-pv-ink-3">{text}</p> : null}
       {action ? <div className="relative mt-auto self-start">{action}</div> : null}
