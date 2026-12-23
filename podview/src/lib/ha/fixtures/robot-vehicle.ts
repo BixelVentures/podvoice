@@ -587,6 +587,8 @@ export function installRobotVehicleFake(fake: FakeHass): void {
     };
   });
 
+  fake.handle('podvoice.vehicle_refresh', () => ({response: {status: 'current'}}));
+
   fake.handle('podvoice.vehicle_history', data => {
     if (!state.vehicle || !['device-car', 'device-car-2'].includes(String(data.device_id)))
       return {response: {status: 'unknown', items: []}};

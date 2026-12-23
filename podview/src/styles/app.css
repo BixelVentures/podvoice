@@ -72,6 +72,8 @@
     height: var(--pv-stage-h, 820px);
     padding-inline: 24px;
     overflow: hidden;
+    /* Never a scroller: what waits outside the edge can not move the page when something is focused. */
+    overflow: clip;
     transform-origin: 0 0;
     transform: translate(var(--pv-stage-x, 0px), var(--pv-stage-y, 0px)) scale(var(--pv-stage-scale, 1));
   }

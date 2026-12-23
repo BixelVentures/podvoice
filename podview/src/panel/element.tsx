@@ -79,7 +79,10 @@ function dimming() {
   const dim = web.available && web.enabled && autoDim && wall?.auto_dim && !wall.dims_screen &&
     wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
     webDimDeviceId && webDimDeviceId === wall.device.device_id;
-  return {webKiosk: web.available && web.enabled,
+  const webKiosk = web.available && web.enabled;
+  return {webKiosk,
+    // Asked for in Ro whatever this page last heard about Natskærm: only Green knows whether it is on now.
+    ask: webKiosk ? webDimDeviceId : null,
     device: dim && wall.device ? {id: webDimDeviceId, slug: wall.device.slug} : null};
 }
 
@@ -356,10 +359,10 @@ export class PodViewPanel extends HTMLElement {
         },
         info: () => {
           const nav = useNav.getState();
-          const {webKiosk, device} = dimming();
+          const {webKiosk, ask} = dimming();
           return {webKiosk, bundle: runningBundleId() || 'dev',
             room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
-            webDimDeviceId: device?.id ?? null, rest: useRest.getState().active,
+            webDimDeviceId: ask, rest: useRest.getState().active,
             webIdleHome: this.#idleHome?.active() ?? false};
         },
       }),

@@ -127,6 +127,8 @@ async def test_the_chosen_profiles_music_starts_like_a_tap_on_the_wall(wall, pla
             "service_data": {
                 "media_content_id": "spotify:track:" + "0" * 22,
                 "media_content_type": "music",
+                # A newer press that takes the start back is told, not passed off as a start.
+                "extra": {"tell_withdrawn": True},
             },
         }
     ]
@@ -209,6 +211,21 @@ async def test_a_refusal_says_why_and_is_never_sent_again(wall, answer, says):
     assert (result["possible_send"], result["retry_allowed"]) == (False, False)
     assert says in result["error"] and "Intet blev startet" in result["error"]
     assert "never shown" not in str(result)
+    assert len(home.sent) == 1
+    untouched(bridge)
+
+
+@pytest.mark.parametrize("outcome", ["nothing_happened", "unknown"])
+async def test_a_start_somebody_took_back_is_not_said_to_play(wall, outcome):
+    """Pause, or another song, while the speaker logs in. Sent or not, that song is not what plays, and the room
+    stays free (possible_send): a conversation that holds it again would stop the newer song's login."""
+    ask, home, bridge = wall
+    home.attribute, home.answer = profiles(HOME), failed("superseded", outcome=outcome)
+    result = await ask()
+    assert (result["ok"], result["error_kind"]) == (False, "stale")
+    assert (result["possible_send"], result["retry_allowed"]) == (True, False)
+    assert "Musikvalget blev ændret undervejs" in result["error"]
+    assert "Intet" not in result["error"]
     assert len(home.sent) == 1
     untouched(bridge)
 

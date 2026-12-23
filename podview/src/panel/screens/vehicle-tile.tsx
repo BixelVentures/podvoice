@@ -7,7 +7,8 @@ import {updatedLabel} from '../../lib/format/updated-label';
 import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useEntities, useLink} from '../../lib/ha/transport';
-import {useVehicleState, vehicleConfirms, vehicleRole} from '../../lib/ha/vehicle';
+import {useShown} from '../../lib/motion/shown';
+import {useReadWhileSeen, useVehicleState, vehicleConfirms, vehicleRole} from '../../lib/ha/vehicle';
 import type {VehicleAction, VehicleArgs, VehicleData, VehicleRow} from '../../lib/ha/vehicle';
 import {freshAgo, freshText, Segment, segmentSlots, Widget} from '../../ui';
 import type {WidgetState} from '../../ui';
@@ -176,12 +177,17 @@ export function climateWords(car: VehicleRow, connected: boolean): string {
   return `Tændt${typeof target === 'number' ? ` · ${da(target)} °C` : ''}`;
 }
 
+const CHARGE_OLD_S = 5 * 60;
 // The card's one age line, its age in hours from an hour on (freshAgo, the owner 2 Dec v4: »Opdateret 16.23«,
 // »Opdateret for 2 timer siden«, »Opdateret i går 11.02«) whenever the car does not report now; a car that reports
 // now only after K-Fresh's 30 minutes. Null: nothing to say.
 export function vehicleFresh(car: VehicleRow, connected: boolean, now: number): string | null {
   const at = car.connection?.state === 'offline' ? awayAt(car, now) : lastReported(car, now);
   if (at === null) return null;
+  // The charge is reported apart from the climate and the lock: a newer change there never makes an old »ikke
+  // tilsluttet« look current (owner, 23 Dec).
+  const charge = car.fieldObservedAt['charging.status'];
+  if (reportsNow(car, connected) && charge && now / 1000 - charge > CHARGE_OLD_S) return freshAgo(charge * 1000, now);
   if (reportsNow(car, connected) && freshText(at * 1000, now) === null) return null;
   return freshAgo(at * 1000, now);
 }
@@ -331,6 +337,8 @@ export function useVehicleWidget() {
 
 export function VehicleTile() {
   const widget = useVehicleWidget();
+  const {link, car} = useVehicle();
+  useReadWhileSeen(car, useShown() && link.connected);
   const push = useNav(state => state.push);
   if (widget === null) return null;
   return (

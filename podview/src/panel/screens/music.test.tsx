@@ -1667,6 +1667,26 @@ describe('G7: music entries and routes', () => {
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
   });
 
+  it.each([
+    ['nothing plays', 'Intet i køen', {media_title: undefined, media_artist: undefined, media_content_id: undefined,
+      podconnect_source: null}, 'idle'],
+    ['the radio plays', 'Radio har ingen kø', {media_title: undefined, media_artist: undefined,
+      podconnect_source: 'radio'}, 'playing'],
+  ] as const)('Kø says what to do instead of an empty card when %s', async (_name, title, attributes, state) => {
+    const user = userEvent.setup();
+    mount();
+    await screen.findByRole('button', {name: /^Musik, Forslag/});
+    const view = await openMusic(user);
+    act(() => { fake.patch('media_player.kokkenalrum', state, attributes); });
+    const queue = within(musicView().querySelector<HTMLElement>('#queue') ?? document.createElement('i'));
+    expect(queue.getByText(title)).toBeTruthy();
+    expect(queue.getByText(/Så vises de næste sange her/)).toBeTruthy();
+    expect(musicView().querySelector('#queue [data-row]')).toBeNull();
+    await user.click(queue.getByRole('button', {name: 'Find musik'}));
+    expect(view.getByRole('radio', {name: 'Lyt nu', checked: true})).toBeTruthy();
+    expect(called('play_media')).toHaveLength(0);
+  });
+
   it('Find musik marks the tile that plays once the speaker confirms the start', async () => {
     const user = userEvent.setup();
     mount();

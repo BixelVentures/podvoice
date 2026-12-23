@@ -12,6 +12,8 @@ import {
   validateVisualContent,
 } from './content.ts';
 import type {Json, TypedContent, VisualContent} from './content.ts';
+import {validateBoard} from './board.ts';
+import type {BoardContent} from './board.ts';
 import {researchAnswer} from './research.ts';
 import type {ResearchProvenance} from './research.ts';
 
@@ -41,7 +43,7 @@ export interface OwnedAnswer {
   historical?: true;
   hidden?: boolean;
   displaySuggested?: boolean;
-  content: VisualContent | TypedContent;
+  content: VisualContent | TypedContent | BoardContent;
   ownerReceiptIds: string[];
   allowedActions?: [];
   observedAt: number;
@@ -86,8 +88,15 @@ export function answerSession(raw: unknown): string | null {
   return voice?.sessionId === id ? id : null;
 }
 
-const content = (family: string, raw: unknown, options: {ownerReceiptIds: string[]; allowConversation: boolean}) =>
-  isTypedFamily(family) ? validateTypedAnswerContent(family, raw, options) : validateVisualContent(family, raw, options);
+const content = (family: string, raw: unknown, options: {ownerReceiptIds: string[]; allowConversation: boolean}) => {
+  if (family === 'board') return validateBoard(raw, options);
+  return isTypedFamily(family) ? validateTypedAnswerContent(family, raw, options)
+    : validateVisualContent(family, raw, options);
+};
+
+// Every family an answer can be shown or saved as. A board is only ever Chad's own explanation.
+const isFamily = (family: unknown, ai: boolean): family is string =>
+  isVisualFamily(family) || isTypedFamily(family) || (family === 'board' && ai);
 
 // An AI explanation never carries measured facts, a chart, an observed event or a ticked item, and only the app's own
 // illustration.
@@ -112,7 +121,7 @@ function presentationAnswer(raw: unknown, context: Json, now: number) {
     !finite(row.observedAt) || row.observedAt * 1000 > now + 5000 || row.observedAt * 1000 < now - 120000 ||
     !finite(row.validUntil) || row.validUntil * 1000 <= now || row.validUntil > row.observedAt + 120 ||
     row.displaySuggested !== true || list(row.allowedActions)?.length !== 0 || !text(row.title, 160) ||
-    !(isVisualFamily(row.family) || isTypedFamily(row.family))) throw Error('invalid_presentation_binding');
+    !isFamily(row.family, record(row.provenance)?.kind === 'ai_explanation')) throw Error('invalid_presentation_binding');
   const {receiptId, family, title, observedAt, validUntil} = row;
   const p = record(row.provenance);
   const ai = p?.kind === 'ai_explanation';
@@ -157,7 +166,8 @@ function presentationAnswer(raw: unknown, context: Json, now: number) {
 const plainFamily = (row: Json) =>
   row.family === 'fact-card' || (row.family === 'sourced-image' && record(row.provenance)?.kind === 'tool_result');
 
-const factsOf = (answer: OwnedAnswer) => ('facts' in answer.content ? (answer.content.facts ?? []) : []);
+const factsOf = (answer: OwnedAnswer) => ('topic' in answer.content || !('facts' in answer.content) ? []
+  : answer.content.facts ?? []);
 
 export function ownedAnswers(raw: unknown, snapshotRaw: unknown, previousRevision = 0, now = Date.now()) {
   const value = record(raw);
@@ -295,7 +305,9 @@ export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date
   const items = list(value?.items);
   const receiptIds = list(value?.receiptIds);
   const known = list(snapshot?.answerHistoryReceiptIds);
-  if (value?.schema !== 'podview.answer-history.v1' || Object.keys(value).sort().join(',') !== HISTORY_KEYS ||
+  // `newAnswers`: the owner's switch »Nye svar« (lib/ha/answers.ts), the only thing the envelope may say more.
+  const keys = Object.keys(value ?? {}).filter(key => key !== 'newAnswers').sort().join(',');
+  if (value?.schema !== 'podview.answer-history.v1' || keys !== HISTORY_KEYS ||
     !snapshot || value.bootId !== snapshot.bootId || value.roomId !== snapshot.roomId ||
     record(snapshot.capabilities)?.answerRead !== true || !Number.isSafeInteger(value.revision) ||
     (value.revision as number) < 0 || value.revision !== snapshot.answerHistoryRevision ||
@@ -311,7 +323,7 @@ export function historicalAnswers(raw: unknown, snapshotRaw: unknown, now = Date
     if (!row || !ROW_KEYS.includes(Object.keys(row).sort().join(',')) ||
       ('threadId' in row && !text(row.threadId, 256)) ||
       ('sessionId' in row && !text(row.sessionId, 256)) || ('turnId' in row && !text(row.turnId, 256)) ||
-      !receipt(row.receiptId) || seen.has(row.receiptId) || !(isTypedFamily(row.family) || isVisualFamily(row.family)) ||
+      !receipt(row.receiptId) || seen.has(row.receiptId) || !isFamily(row.family, p?.kind === 'ai_explanation') ||
       !text(row.title, 160) || !finite(row.observedAt) || row.observedAt < 0 || row.observedAt * 1000 > now + 5000 ||
       !p || Object.keys(p).join(',') !== 'kind' || !PROVENANCE_KINDS.includes(p.kind as string) ||
       new TextEncoder().encode(JSON.stringify(row)).length > 65536) throw Error('invalid_historical_answer');

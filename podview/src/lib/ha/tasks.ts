@@ -231,7 +231,8 @@ function session(client: QueryClient, week: string, generation: number) {
 
   // Another screen changed the board first, so HA did nothing with the first press and has not seen the rest. A press
   // on a chore that still stands as it was pressed counts on the new board; one on a changed or removed chore is
-  // dropped and said. A chore to add, and a repeating one, is asked for again on the board they can see.
+  // dropped and said, unless the other screen did the very same. A chore to add, and a repeating one, is asked for
+  // again on the board they can see.
   function rebase(): boolean {
     if (!confirmed || !pushed || pushed.revision <= confirmed.revision ||
       queue.some(({change}) => change.op === 'add' || change.repeat)) return false;
@@ -239,6 +240,11 @@ function session(client: QueryClient, week: string, generation: number) {
     const kept = queue.filter(({change, seen, at}) => {
       if (change.op === 'add') return false;
       const now = next.find(item => item.id === change.taskId);
+      if (change.op === 'delete' ? !now
+        : now && (Object.keys(change.changes) as (keyof Edit)[]).every(field => now[field] === change.changes[field])) {
+        recordFault('task_write', 'ok', Date.now() - at);
+        return false;
+      }
       if (!now || !seen || !stands.every(field => now[field] === seen[field])) {
         recordFault('task_write', 'conflict', Date.now() - at);
         error = conflict;

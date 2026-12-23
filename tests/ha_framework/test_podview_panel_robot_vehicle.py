@@ -9,7 +9,13 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-SERVICES = ("robot_panel_state", "robot_command", "vehicle_panel_state", "vehicle_command")
+SERVICES = (
+    "robot_panel_state",
+    "robot_command",
+    "vehicle_panel_state",
+    "vehicle_command",
+    "vehicle_refresh",
+)
 FEATURES = 4 | 8 | 16 | 8192
 
 
@@ -110,5 +116,7 @@ class PodViewRobotVehicleServiceTests(unittest.IsolatedAsyncioTestCase):
         answer = await self.call("vehicle_command", viewer, device_id="car", action="lock")
         self.assertEqual(answer["outcome"], "rejected")
         self.assertEqual(answer["reason"], "vehicle_unavailable")
+        looked = await self.call("vehicle_refresh", viewer, device_id="car")
+        self.assertEqual(looked, {"status": "unknown"})
         with self.assertRaises((HomeAssistantError, vol.Invalid)):
             await self.call("vehicle_command", viewer, device_id="car", action="honk")

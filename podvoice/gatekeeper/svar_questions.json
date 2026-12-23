@@ -1,0 +1,1027 @@
+[
+ {
+  "id": "creme-fraiche",
+  "question": "Hvad kan jeg bruge i stedet for creme fraiche i en varm sovs?",
+  "answer": "Tag græsk yoghurt, samme mængde, men rør den i til sidst, så den ikke skiller. Piskefløde tåler at koge, og flødeost gør sovsen tykkere.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "list"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "I stedet for creme fraiche",
+   "summary": "Græsk yoghurt er det nemmeste bytte",
+   "topic": "mad",
+   "hero": {
+    "kind": "list",
+    "check": false,
+    "items": [
+     {
+      "label": "Græsk yoghurt",
+      "detail": "Samme mængde. Rør den i til sidst."
+     },
+     {
+      "label": "Piskefløde",
+      "detail": "Tåler at koge."
+     },
+     {
+      "label": "Flødeost",
+      "detail": "Gør sovsen tykkere."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "pandekager",
+  "question": "Hvor meget skal jeg bruge til pandekager til fire?",
+  "answer": "Til fire personer skal du bruge 250 gram mel, fem deciliter mælk, tre æg og en halv teskefuld salt. Lad dejen hvile i 30 minutter.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "quantity"
+   ],
+   "actions": [
+    "timer"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Pandekager",
+   "summary": "Lad dejen hvile, før du bager",
+   "topic": "mad",
+   "hero": {
+    "kind": "quantity",
+    "portions": 4,
+    "of": "personer",
+    "items": [
+     {
+      "label": "mel",
+      "amount": 250,
+      "unit": "g"
+     },
+     {
+      "label": "mælk",
+      "amount": 5,
+      "unit": "dl"
+     },
+     {
+      "label": "æg",
+      "amount": 3,
+      "unit": null
+     },
+     {
+      "label": "salt",
+      "amount": 0.5,
+      "unit": "tsk"
+     },
+     {
+      "label": "sukker",
+      "amount": 2,
+      "unit": "spsk"
+     }
+    ]
+   },
+   "facts": [
+    {
+     "label": "Hviletid",
+     "value": "30 min"
+    }
+   ],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 1800,
+     "label": "Dejen hviler"
+    },
+    {
+     "kind": "page",
+     "page": "opskrifter"
+    }
+   ]
+  },
+  "left_out": [
+   "quantity.item"
+  ]
+ },
+ {
+  "id": "blodkogt-aeg",
+  "question": "Hvor længe skal et æg koge for at være blødkogt?",
+  "answer": "Et mellemstort æg skal koge i seks minutter, hvis det kommer direkte fra køleskabet. Vil du have det smilende, så giv det otte minutter.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": [
+    "timer"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Blødkogt æg",
+   "summary": "Læg ægget i, når vandet koger",
+   "topic": "mad",
+   "hero": {
+    "kind": "number",
+    "value": "6",
+    "unit": "min",
+    "label": "direkte fra køleskabet",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Smilende",
+     "value": "8 min"
+    },
+    {
+     "label": "Hårdkogt",
+     "value": "12 min"
+    }
+   ],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 360,
+     "label": "Æg"
+    }
+   ]
+  },
+  "left_out": [
+   "facts.value"
+  ]
+ },
+ {
+  "id": "risengrod",
+  "question": "Hvordan laver jeg risengrød?",
+  "answer": "Kog først 3 deciliter grødris i 2 deciliter vand i to minutter. Tilsæt en liter mælk, og rør, til det koger. Lad grøden simre under låg i 35 minutter, og rør en gang imellem. Smag til med salt.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "steps"
+   ],
+   "actions": [
+    "timer"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Risengrød",
+   "summary": "Den passer næsten sig selv under låg",
+   "topic": "mad",
+   "hero": {
+    "kind": "steps",
+    "steps": [
+     "Kog 3 dl grødris i 2 dl vand i 2 min",
+     "Tilsæt 1 liter mælk, og rør, til det koger",
+     "Lad den simre under låg i 35 min. Rør en gang imellem",
+     "Smag til med salt"
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 2100,
+     "label": "Risengrød"
+    }
+   ]
+  },
+  "left_out": []
+ },
+ {
+  "id": "maanen",
+  "question": "Hvor langt er der til Månen?",
+  "answer": "Der er i gennemsnit 384.400 kilometer til Månen. Det tog Apollo 11 cirka tre dage at komme derop, og lyset klarer turen på 1,3 sekunder.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Månen",
+   "summary": "Lidt længere væk hver gang, du kigger op",
+   "topic": "rum",
+   "hero": {
+    "kind": "number",
+    "value": "384.400",
+    "unit": "km",
+    "label": "i gennemsnit",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Apollo 11",
+     "value": "3 dage"
+    },
+    {
+     "label": "Lyset",
+     "value": "1,3 sek"
+    }
+   ],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "vinter",
+  "question": "Hvorfor er der vinter?",
+  "answer": "Fordi Jorden hælder. Om vinteren hælder vores halvdel væk fra Solen, så lyset kommer skråt ind, og dagene bliver korte. Et halvt år senere er det omvendt.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "picture"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Hvorfor er der vinter?",
+   "summary": "Fordi Jorden hælder væk fra Solen",
+   "topic": "rum",
+   "hero": {
+    "kind": "picture",
+    "picture": "orbit",
+    "parts": [
+     {
+      "label": "Vinter",
+      "detail": "Vi hælder væk fra Solen."
+     },
+     {
+      "label": "Sommer",
+      "detail": "Vi hælder ind mod Solen."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "solnedgang",
+  "question": "Hvornår går solen ned i dag?",
+  "answer": "Solen går ned klokken 15.38 i dag. I morgen er dagen et minut længere.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Solnedgang",
+   "summary": "Så er det mørkt til aftensmaden",
+   "topic": "vejr",
+   "hero": {
+    "kind": "number",
+    "value": "15.38",
+    "unit": null,
+    "label": "går solen ned",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "skitur",
+  "question": "Hvad skal vi huske til skituren?",
+  "answer": "Husk pas, sygesikringskort, solcreme, skibriller, uldtøj og hjelme til børnene. Og download billetterne, inden I kører.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "list"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Skitur",
+   "summary": "Billetterne skal hentes, inden I kører",
+   "topic": "natur",
+   "hero": {
+    "kind": "list",
+    "check": true,
+    "items": [
+     {
+      "label": "Pas",
+      "detail": null
+     },
+     {
+      "label": "Sygesikringskort",
+      "detail": null
+     },
+     {
+      "label": "Solcreme",
+      "detail": null
+     },
+     {
+      "label": "Skibriller",
+      "detail": null
+     },
+     {
+      "label": "Uldtøj",
+      "detail": null
+     },
+     {
+      "label": "Hjelme til børnene",
+      "detail": null
+     },
+     {
+      "label": "Hent billetterne",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "aftensmad",
+  "question": "Hvad skal vi have til aftensmad?",
+  "answer": "Laks i ovnen tager 45 minutter, rød linsesuppe tager 35, og pasta med svampe er hurtigst med 25 minutter.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "list"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Aftensmad",
+   "summary": "Pasta med svampe er hurtigst",
+   "topic": "mad",
+   "hero": {
+    "kind": "list",
+    "check": false,
+    "items": [
+     {
+      "label": "Laks i ovnen",
+      "detail": "45 min"
+     },
+     {
+      "label": "Rød linsesuppe",
+      "detail": "35 min"
+     },
+     {
+      "label": "Pasta med svampe",
+      "detail": "25 min"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "page",
+     "page": "opskrifter"
+    }
+   ]
+  },
+  "left_out": []
+ },
+ {
+  "id": "varmepumpe",
+  "question": "Skal vi vælge varmepumpe eller oliefyr?",
+  "answer": "En varmepumpe koster omkring 100.000 kroner og bruger omkring 5.000 kroner om året på varme. Et oliefyr koster omkring 40.000 kroner, men bruger omkring 25.000 kroner om året. Så varmepumpen er billigst i længden.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "comparison"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Varmepumpe eller oliefyr",
+   "summary": "Varmepumpen er billigst i længden",
+   "topic": "hjem",
+   "hero": {
+    "kind": "comparison",
+    "columns": [
+     "At købe",
+     "Om året"
+    ],
+    "rows": [
+     {
+      "label": "Varmepumpe",
+      "values": [
+       "100.000 kr.",
+       "5.000 kr."
+      ]
+     },
+     {
+      "label": "Oliefyr",
+      "values": [
+       "40.000 kr.",
+       "25.000 kr."
+      ]
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "bjerge",
+  "question": "Hvad er de højeste bjerge i verden?",
+  "answer": "Mount Everest er højest med 8.849 meter. K2 er 8.611 meter, og Kangchenjunga er 8.586 meter. Til sammenligning er Møllehøj 171 meter.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "comparison"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Verdens højeste bjerge",
+   "summary": "Everest er 238 meter højere end K2",
+   "topic": "natur",
+   "hero": {
+    "kind": "comparison",
+    "columns": [
+     "Højde"
+    ],
+    "rows": [
+     {
+      "label": "Mount Everest",
+      "values": [
+       "8.849 m"
+      ]
+     },
+     {
+      "label": "K2",
+      "values": [
+       "8.611 m"
+      ]
+     },
+     {
+      "label": "Kangchenjunga",
+      "values": [
+       "8.586 m"
+      ]
+     },
+     {
+      "label": "Møllehøj",
+      "values": [
+       "171 m"
+      ]
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": [
+   "summary"
+  ]
+ },
+ {
+  "id": "fodselsdag",
+  "question": "Lav en plan for børnefødselsdagen på lørdag",
+  "answer": "Start klokken 14.00 med velkomst og gaver. Klokken 14.30 er der kage. Klokken 15.15 er der skattejagt i haven, og klokken 17.00 bliver børnene hentet.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "timeline"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Børnefødselsdag",
+   "summary": "Kagen kommer, før de bliver trætte",
+   "topic": "tid",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "14.00",
+      "label": "Velkomst og gaver",
+      "detail": null
+     },
+     {
+      "time": "14.30",
+      "label": "Kage",
+      "detail": null
+     },
+     {
+      "time": "15.15",
+      "label": "Skattejagt",
+      "detail": "I haven"
+     },
+     {
+      "time": "17.00",
+      "label": "Børnene bliver hentet",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "real-madrid",
+  "question": "Hvordan gik Real Madrids kamp i går?",
+  "answer": "Real Madrid vandt 2-1 over Girona i går. Vinícius Júnior scorede i det 23. minut, Miguel udlignede, og Bellingham afgjorde det i det 77. minut.",
+  "sources": [
+   "REA 2 - 1 GIR · LaLiga · Slut. Mål: Vinícius Júnior 23', Bellingham 77'; Miguel 64'."
+  ],
+  "expect": {
+   "hero": [
+    "match"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Real Madrid mod Girona",
+   "summary": "Bellingham afgjorde det sent",
+   "topic": "sport",
+   "hero": {
+    "kind": "match",
+    "home": "Real Madrid",
+    "away": "Girona",
+    "homeScore": 2,
+    "awayScore": 1,
+    "date": "I går",
+    "scorers": [
+     {
+      "team": "home",
+      "name": "Vinícius Júnior",
+      "minute": "23"
+     },
+     {
+      "team": "away",
+      "name": "Miguel",
+      "minute": "65"
+     },
+     {
+      "team": "home",
+      "name": "Bellingham",
+      "minute": "77"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": [
+   "match.minute"
+  ]
+ },
+ {
+  "id": "cykelgear",
+  "question": "Hvordan virker gearene og kæden på en cykel?",
+  "answer": "Når du træder på pedalerne, trækker kæden rundt om et tandhjul på baghjulet. Et stort tandhjul bagpå gør det let at træde op ad bakke, og et lille giver fart.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "picture"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Cyklens gear",
+   "summary": "Stort tandhjul til bakken, lille til fart",
+   "topic": "viden",
+   "hero": {
+    "kind": "picture",
+    "picture": "bicycle_drivetrain",
+    "parts": [
+     {
+      "label": "Pedaler",
+      "detail": "Du træder kæden rundt."
+     },
+     {
+      "label": "Kæde",
+      "detail": "Den trækker baghjulet."
+     },
+     {
+      "label": "Tandhjul",
+      "detail": "Stort er let. Lille giver fart."
+     }
+    ]
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "vand",
+  "question": "Hvor meget af Jorden er dækket af vand?",
+  "answer": "Cirka 71 procent af Jordens overflade er dækket af vand, og næsten alt sammen er saltvand.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Vand på Jorden",
+   "summary": "Næsten alt sammen er saltvand",
+   "topic": "natur",
+   "hero": {
+    "kind": "number",
+    "value": "71",
+    "unit": "%",
+    "label": "af overfladen er vand",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "jul",
+  "question": "Hvor mange dage er der til jul?",
+  "answer": "Der er to dage til juleaften. Den falder på en torsdag i år.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Til jul",
+   "summary": "Juleaften er på en torsdag",
+   "topic": "tid",
+   "hero": {
+    "kind": "number",
+    "value": "2",
+    "unit": "dage",
+    "label": "til juleaften",
+    "total": null
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "filmaften",
+  "question": "Hvordan gør vi stuen klar til filmaften?",
+  "answer": "Dæmp lyset i stuen til 20 procent, og sæt noget stille jazz på, mens I finder snacks. Popcorn tager fire minutter i en gryde.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "list"
+   ],
+   "actions": [
+    "light",
+    "music"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Filmaften",
+   "summary": "Dæmp lyset, og find popcorn frem",
+   "topic": "hjem",
+   "hero": {
+    "kind": "list",
+    "check": true,
+    "items": [
+     {
+      "label": "Dæmp lyset i stuen",
+      "detail": null
+     },
+     {
+      "label": "Stille jazz",
+      "detail": null
+     },
+     {
+      "label": "Popcorn",
+      "detail": "4 min i en gryde"
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "light",
+     "room": "Stuen",
+     "percent": 20
+    },
+    {
+     "kind": "music",
+     "query": "stille jazz"
+    },
+    {
+     "kind": "light",
+     "room": "Garagen",
+     "percent": 100
+    }
+   ]
+  },
+  "left_out": [
+   "action.light"
+  ]
+ },
+ {
+  "id": "druer",
+  "question": "Må hunden spise druer?",
+  "answer": "Nej. Druer og rosiner er giftige for hunde, også i små mængder. Har den spist nogen, så ring til dyrlægen med det samme.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "text"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Druer til hunden",
+   "summary": "Nej. Druer og rosiner er giftige for hunde",
+   "topic": "krop",
+   "hero": null,
+   "facts": [
+    {
+     "label": "Har den spist nogen?",
+     "value": "Ring til dyrlægen"
+    }
+   ],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "rodvin",
+  "question": "Hvordan fjerner jeg en rødvinsplet på dugen?",
+  "answer": "Dup pletten med køkkenrulle, og gnid ikke. Hæld danskvand på, og dup igen. Drys med salt, og lad det trække i ti minutter. Vask dugen ved 40 grader.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "steps"
+   ],
+   "actions": [
+    "timer"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Rødvinsplet",
+   "summary": "Dup, og gnid ikke",
+   "topic": "hjem",
+   "hero": {
+    "kind": "steps",
+    "steps": [
+     "Dup pletten med køkkenrulle. Gnid ikke",
+     "Hæld danskvand på, og dup igen",
+     "Drys med salt, og lad det trække i 10 min",
+     "Vask dugen ved 40 grader"
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 600,
+     "label": "Salt på pletten"
+    }
+   ]
+  },
+  "left_out": []
+ },
+ {
+  "id": "trekvart",
+  "question": "Hvad er tre fjerdedele af 240?",
+  "answer": "Tre fjerdedele af 240 er 180. Du deler 240 med fire og ganger med tre.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Tre fjerdedele af 240",
+   "summary": "Del med fire, og gang med tre",
+   "topic": "viden",
+   "hero": {
+    "kind": "number",
+    "value": "180",
+    "unit": null,
+    "label": "er tre fjerdedele",
+    "total": "240"
+   },
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "laks",
+  "question": "Hvor varm skal laksen være indeni?",
+  "answer": "Laksen er perfekt ved 50 til 55 grader i midten. Tag den ud ved 48 grader, for den stiger lidt, mens den hviler.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Laks",
+   "summary": "Tag den ud lidt før",
+   "topic": "mad",
+   "hero": {
+    "kind": "number",
+    "value": "50-55",
+    "unit": "°",
+    "label": "i midten",
+    "total": null
+   },
+   "facts": [
+    {
+     "label": "Tag den ud ved",
+     "value": "48 °"
+    },
+    {
+     "label": "Hvil",
+     "value": "5 min"
+    }
+   ],
+   "actions": []
+  },
+  "left_out": [
+   "facts.value"
+  ]
+ },
+ {
+  "id": "hygge",
+  "question": "Hvad hedder hygge på engelsk?",
+  "answer": "Der er ikke ét ord, der dækker det hele. Cosiness er det tætteste, men mange englændere siger bare hygge.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "text"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "Hygge på engelsk",
+   "summary": "Cosiness er det tætteste",
+   "topic": "viden",
+   "hero": null,
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ },
+ {
+  "id": "andersen",
+  "question": "Hvem var H.C. Andersen?",
+  "answer": "H.C. Andersen var en dansk forfatter, født i Odense i 1805. Han skrev over 150 eventyr, blandt andet Den grimme ælling og Den lille havfrue, og døde i 1875.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "timeline",
+    "text",
+    "list",
+    "number"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": true,
+   "title": "H.C. Andersen",
+   "summary": "Forfatteren bag Den grimme ælling og Den lille havfrue",
+   "topic": "viden",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "1805",
+      "label": "Født i Odense",
+      "detail": null
+     },
+     {
+      "time": "1835",
+      "label": "De første eventyr",
+      "detail": null
+     },
+     {
+      "time": "1875",
+      "label": "Han dør",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [
+    {
+     "label": "Eventyr",
+     "value": "over 150"
+    }
+   ],
+   "actions": []
+  },
+  "left_out": [
+   "timeline.time"
+  ]
+ },
+ {
+  "id": "boller",
+  "question": "Hvornår skal vi i gang, hvis bollerne skal være klar klokken otte?",
+  "answer": "Så skal du røre dejen klokken 6.30, lade den hæve til klokken 7.15, forme bollerne og sætte dem i ovnen klokken 7.40. De skal bage i 12 minutter.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "timeline"
+   ],
+   "actions": [
+    "timer"
+   ]
+  },
+  "card": {
+   "show": true,
+   "title": "Boller klokken otte",
+   "summary": "Du begynder klokken 6.30",
+   "topic": "mad",
+   "hero": {
+    "kind": "timeline",
+    "events": [
+     {
+      "time": "6.30",
+      "label": "Rør dejen",
+      "detail": "Den hæver i fred"
+     },
+     {
+      "time": "7.15",
+      "label": "Form bollerne",
+      "detail": null
+     },
+     {
+      "time": "7.40",
+      "label": "I ovnen",
+      "detail": "12 min"
+     },
+     {
+      "time": "8.00",
+      "label": "Spis",
+      "detail": null
+     }
+    ]
+   },
+   "facts": [],
+   "actions": [
+    {
+     "kind": "timer",
+     "seconds": 720,
+     "label": "Boller i ovnen"
+    }
+   ]
+  },
+  "left_out": []
+ },
+ {
+  "id": "tak",
+  "question": "Tak, det var alt",
+  "answer": "Selv tak. Vi snakkes ved.",
+  "sources": [],
+  "expect": {
+   "hero": [
+    "none"
+   ],
+   "actions": []
+  },
+  "card": {
+   "show": false,
+   "title": "Tak",
+   "summary": "Selv tak",
+   "topic": "viden",
+   "hero": null,
+   "facts": [],
+   "actions": []
+  },
+  "left_out": []
+ }
+]

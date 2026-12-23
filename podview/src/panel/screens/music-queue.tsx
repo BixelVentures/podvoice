@@ -9,8 +9,9 @@ import {accountOf, isActive, playQueueRow, queueKeyOf, sourceOf, trackKey, TRANS
 import type {QueueItem, QueueRead} from '../../lib/ha/podconnect';
 import {useEntity, useLink} from '../../lib/ha/transport';
 import {itemSchema} from '../../lib/ha/find-music';
-import {MotionList, MotionRow, QueueCard, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
+import {Button, MotionList, MotionRow, QueueCard, QueueEmpty, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
   SheetRow} from '../../ui';
+import {useNav} from '../nav';
 import {FavoriteAction} from './find-favorites';
 import {wishNotice} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
@@ -45,6 +46,8 @@ const STATUS_TEXT: Partial<Record<QueueRead['status'], string>> = {
 };
 // No Spotify session in the room: a quiet fact, not an error.
 export const QUEUE_NONE_TEXT = 'Intet i køen';
+export const QUEUE_RADIO_TEXT = 'Radio har ingen kø';
+const QUEUE_EMPTY_HELP = 'Vælg en sang, et album eller en playliste. Så vises de næste sange her.';
 // A read that truly does not get through (never while the room's queue is known): short, and it recovers itself.
 export const QUEUE_FAILED_TEXT = 'Køen svarer ikke lige nu · prøver igen';
 // While Spotify asks PodConnect to wait (rate limit) and Speakers has no queue for the room either: calm, not failed.
@@ -85,6 +88,7 @@ function rowKeys(rows: readonly {uri: string}[]): string[] {
 export function Queue({entityId}: {entityId: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
   const {entity, readable, data, isError, isFetching, naming} = useQueueRead(entityId, true);
+  const push = useNav(state => state.push);
   const [menu, setMenu] = useState<{room: string; track: string; id: string; uri: string} | null>(null);
   const play = useStore(commands.store, state => state.wishes[playKey(entityId)]);
   const wish = useStore(commands.store, state => state.wishes[queueKeyOf(entityId)]);
@@ -128,7 +132,7 @@ export function Queue({entityId}: {entityId: string}) {
   const starting = wish && (wish.phase === 'sending' || wish.phase === 'awaiting') ? (wish.value as string) : null;
   const later = gaveUp && data?.wait === 'rate_limited';
   const reason = !entity ? '' : other ? OTHER_ACCOUNT : !active ? QUEUE_NONE_TEXT
-    : radio ? 'Radio har ingen kø' : later ? '' : gaveUp ? QUEUE_FAILED_TEXT
+    : radio ? QUEUE_RADIO_TEXT : later ? '' : gaveUp ? QUEUE_FAILED_TEXT
       : data && !transient ? STATUS_TEXT[data.status] ?? '' : '';
   // Only a read that does not get through is an error; no session, radio or another login are quiet facts.
   const failing = reason === QUEUE_FAILED_TEXT;
@@ -176,6 +180,12 @@ export function Queue({entityId}: {entityId: string}) {
     }, CHOSEN_LANDS_MS);
     playQueueRow(entityId, item);
   };
+  if (!showCurrent && !items.length && !loading && !unnamed && (reason === QUEUE_NONE_TEXT || radio)) {
+    return (
+      <QueueEmpty title={reason} text={QUEUE_EMPTY_HELP} action={
+        <Button variant="primaer" size={56} icon="music" onPress={() => { push('find'); }}>Find musik</Button>} />
+    );
+  }
   // The stack owns the page transition. Only confirmed changes animate inside the list.
   return (
     <div className="flex shrink-0 flex-col">

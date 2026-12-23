@@ -31,7 +31,7 @@ import {useLink} from '../../lib/ha/transport';
 import {
   CONFIRM_WINDOW_MS, ERROR_TEXTS, HISTORY_PAGE, PENDING_TEXT, SETUP_FAILED, UNKNOWN_OUTCOME, useVehicleAlready,
   useVehicleCommands,
-  useVehicleConfirm, useVehicleHistory, vehicleConfirms, vehicleRole, vehicleWishKey,
+  useReadWhileSeen, useVehicleConfirm, useVehicleHistory, vehicleConfirms, vehicleRole, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {
   PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow,
@@ -840,6 +840,7 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
   const follow = useStickyFollow();
   const shown = useShown();
   const {heroRef, past, main} = useStickyHero();
+  useReadWhileSeen(car, shown && connected, true);
   const now = useNow();
   const door = useFeedback(car, 'lock', live);
   const trunk = useFeedback(car, 'rearTrunkToggle', live);

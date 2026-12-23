@@ -310,6 +310,13 @@ async def _start_after_login(
         return _started(bridge, plan, action, choice, "podview_profile_start")
     if outcome == "stale":
         return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
+    if outcome == "withdrawn":
+        # The newer song may be on its way: a conversation must not hold the room again under it.
+        return _failure(
+            "stale",
+            "Musikvalget blev ændret undervejs, så den musik spiller ikke.",
+            possible_send=True,
+        )
     if outcome == "rejected":
         return _failure("rejected", text)
     return _failure(

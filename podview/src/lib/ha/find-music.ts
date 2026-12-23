@@ -233,6 +233,23 @@ async function search(data: Record<string, string>, account: string) {
 
 const searchKey = (query: string, account: string) => ownKey(account, 'search', 'all', query.toLocaleLowerCase('da'));
 
+const searchOptions = (query: string, account: string) => ({
+  ...options,
+  queryKey: searchKey(query, account),
+  retry: again(account),
+  queryFn: async (): Promise<MixedResults> => {
+    const data = {query, kind: 'all'};
+    const value = await read('music_search', data, mixedSchema, account);
+    noteWaiting(`search:${JSON.stringify(data)}`, value, account);
+    if (!value.ok) throw new FindFailure(value.error);
+    const {top, tracks, playlists, albums, artists, shows} = value;
+    // The top result stands once: not again in its own row.
+    const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
+    return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists),
+      shows: rest(shows)};
+  },
+});
+
 /** Enter on a search that failed asks again; one that is answered (or on its way) is never asked twice. */
 export function searchAgain(client: QueryClient, query: string, account: string) {
   void client.refetchQueries({queryKey: searchKey(query.trim(), account), exact: true, type: 'active',
@@ -242,25 +259,24 @@ export function searchAgain(client: QueryClient, query: string, account: string)
 export function useSearch(query: string | null) {
   const account = useProfileAccount();
   return useQuery({
-    ...options,
-    queryKey: searchKey(query ?? '', account),
+    ...searchOptions(query ?? '', account),
     enabled: !!query,
-    retry: again(account),
     // The rows shown stay while a new search runs: no empty intermediate state. Never another profile's.
     placeholderData: (previous: MixedResults | undefined, query) =>
       query && accountIn(query.queryKey) === account ? previous : undefined,
-    queryFn: async (): Promise<MixedResults> => {
-      const data = {query: query ?? '', kind: 'all'};
-      const value = await read('music_search', data, mixedSchema, account);
-      noteWaiting(`search:${JSON.stringify(data)}`, value, account);
-      if (!value.ok) throw new FindFailure(value.error);
-      const {top, tracks, playlists, albums, artists, shows} = value;
-      // The top result stands once: not again in its own row.
-      const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
-      return {top, tracks: rest(tracks), playlists: rest(playlists), albums: rest(albums), artists: rest(artists),
-        shows: rest(shows)};
-    },
   });
+}
+
+/** One search for one press (an answer's »Spil …«); Find musik shows the same answer if it is opened after it. The
+ *  music starts on whoever is chosen, so a profile chosen while it was read is asked for instead. */
+export async function searchMusic(client: QueryClient, query: string): Promise<MixedResults> {
+  const account = chosenAccount() ?? '';
+  try {
+    return await client.query(searchOptions(query, account));
+  } catch (error) {
+    if ((chosenAccount() ?? '') === account) throw error;
+    return searchMusic(client, query);
+  }
 }
 
 // A theme's playlists are read once per session (the old page's rule): kept until the page is reloaded.

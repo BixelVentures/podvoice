@@ -7,7 +7,8 @@
 // (rest-music.tsx: a pause/play or stop key for music and radio only).
 // Tap the photo to open Hjem. A sideways swipe pages the photos. An upward swipe still lifts Ro with the finger
 // and scales Hjem in under it. Ro waits while the timer alarm is up, while a text field has focus or while the
-// page is hidden; on an open recipe it waits 30 minutes. An open Svar never holds it back (svar-present.ts: a voice
+// page is hidden; on an open recipe it waits 30 minutes, and an answer someone works with holds it back as long as it
+// stays itself (svar-stay.ts). Any other open Svar never does (svar-present.ts: a voice
 // answer opens Svar by itself, also over Ro, and goes back 30 s after the conversation; stir() starts the wait again
 // then). The rules
 // are listed in docs/PODVIEW-RULES.md. At night (Natskærm's hours, 21–07 unless set otherwise, Copenhagen) Ro is the
@@ -47,6 +48,7 @@ import {clockTime, timerName, timerPresentation} from '../screens/timer/presenta
 import {timerLeft, timerProgress} from '../screens/timer/timer-model';
 import {useRobotWidget} from './screens/robot-tile';
 import {useBridgeTimers} from './screens/Timers';
+import {useAnswerStays} from './svar-stay';
 import {useVehicleWidget} from './screens/vehicle-tile';
 import {useHaWeather} from './screens/Weather';
 import {useLinkState} from './link';
@@ -175,7 +177,8 @@ export function PhotosPrefetch() {
 // The wall's Natskærm lives in the integration (it dims the screen at night); the panel's own copy
 // (screen-settings.ts, for Ro's night screen and its hours) follows it.
 function useWallSettingsSync() {
-  const {data} = useWallScreen();
+  // Read again every minute: Natskærm is also changed from a phone.
+  const {data} = useWallScreen(false, 60_000);
   const serverDim = data?.auto_dim;
   const from = data?.night_from, until = data?.night_until;
   useEffect(() => {
@@ -865,7 +868,8 @@ export function Rest({background}: Background) {
   const wake = useRest(state => state.wake);
   const cooking = useNav(state => currentScreen(state) === 'recipe');
   const ringing = useRest(state => state.ringing);
-  useIdle(ringing, cooking ? RECIPE_IDLE_MS : IDLE_MS);
+  const answering = useAnswerStays();
+  useIdle(ringing || answering, cooking ? RECIPE_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   return (
     <AnimatePresence>

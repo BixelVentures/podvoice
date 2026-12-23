@@ -430,7 +430,14 @@ def _make_talk_session(
                 return None
             return cards.wall_answer(wall_room, wall_owner, ref)
 
+        def answer_use(ref: object) -> str | None:
+            cards = getattr(tools, "podview_receipts", None)
+            if cards is None or sessions.get(wall_room) is not wall_owner:
+                return None
+            return cards.wall_use(wall_room, wall_owner, ref)
+
         link.resolve_answer = resolve_answer
+        link.answer_use = answer_use
         link.wall_current = lambda: sessions.get(wall_room) is wall_owner
     # RELATIVE url: the browser resolves it against the panel page, so it works
     # through HA Ingress (direct :8098 stays closed); the token still gates it.
@@ -696,6 +703,7 @@ async def run(cfg: Config) -> None:
         )
     _LOG.info("podview card summarizer=%s", "on" if cfg.openai_api_key else "off_no_api_key")
     tools.configure_device_control(load_settings(settings_path))
+    tools.podview_receipts.switch_new_answers(bool(load_settings(settings_path)["new_answers"]))
     tools.configure_podview_robot_reads(cfg.podview_robot_read_policy)
     tools.configure_podview_vehicle_read(cfg.podview_vehicle_read_policy)
 
@@ -703,6 +711,7 @@ async def run(cfg: Config) -> None:
         saved = save_settings(values, settings_path, provider_api_key=cfg.openai_api_key)
         tools.configure_device_control(saved)
         audio_trace.automatic = saved["record_talks"]  # From the next talk, without a restart.
+        tools.podview_receipts.switch_new_answers(bool(saved["new_answers"]))
         return saved
 
     if attention is not None:
@@ -834,6 +843,19 @@ async def run(cfg: Config) -> None:
             session.live_brain.instant_wall = (tickets, room)
         return session, link
 
+    # The 25 questions for the new answers, run only by a press on PodVoice's own page.
+    from .answer_trial import AnswerTrial
+    from .live_prompt import live_instructions
+
+    answer_trial = (
+        AnswerTrial(
+            ha_client,
+            cfg.openai_api_key,
+            lambda: live_instructions(cfg.system_prompt, "Chad")[1],
+        )
+        if ha_client is not None and not cfg.settings_source_untrusted
+        else None
+    )
     live_eval = None
     live_eval_service = None
     if cfg.openai_api_key and not cfg.settings_source_untrusted:
@@ -939,6 +961,7 @@ async def run(cfg: Config) -> None:
         audio_trace=audio_trace,
         audio_analysis=audio_analysis,
         live_eval=live_eval,
+        answer_trial=answer_trial,
         diagnostic_status=(
             (lambda: live_eval_service.diagnostic_active(cfg.openai_api_key))
             if live_eval_service is not None
@@ -997,6 +1020,8 @@ async def run(cfg: Config) -> None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+        if answer_trial is not None:
+            await answer_trial.aclose()
         if live_eval_service is not None:
             await live_eval_service.aclose()
         for s in sessions.values():

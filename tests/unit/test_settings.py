@@ -280,3 +280,10 @@ def test_saved_stock_prompt_migrates_but_custom_prompt_survives(tmp_path, versio
         assert {key: persisted[key] for key in values} == values
         assert json.loads(path.read_text())["system_prompt"] == expected
         assert path.with_name(path.name + ".bak").read_bytes() == before
+
+
+def test_new_answers_are_on_until_the_owner_turns_them_off(tmp_path):
+    path = tmp_path / "settings.json"
+    assert S.load_settings(path)["new_answers"] is True
+    S.save_settings({"new_answers": False}, path)
+    assert S.load_settings(path)["new_answers"] is False

@@ -203,7 +203,7 @@ function AlarmView({
       className="fixed inset-0 z-[1000] overflow-hidden bg-pv-ink text-center text-pv-on-dark outline-none touch-pan-y"
       aria-describedby="timer-alert-kicker timer-alert-status"
       data-timer-id={timer.id}
-      data-daylight=""
+      data-darkest=""
       data-pulse={String(pulse && !reduced)}
       // In over 360 ms from 1.04 with a fade (Timer-Alarm), out as a quick fade.
       initial={reduced ? {opacity: 0} : {opacity: 0, scale: 1.04}}
@@ -220,8 +220,10 @@ function AlarmView({
         transition={pulse && !reduced ? TRANSITION.ambient() : {duration: 0}}
       />
       <span
-        className="pointer-events-none absolute inset-0
-          bg-[radial-gradient(60%_70%_at_50%_46%,rgba(23,23,26,0.92)_30%,rgba(23,23,26,0.2)_100%)]"
+        className="pointer-events-none absolute inset-0"
+        style={{background: 'radial-gradient(60% 70% at 50% 46%,'
+          + 'color-mix(in srgb,var(--color-pv-ink) 92%,transparent) 30%,'
+          + 'color-mix(in srgb,var(--color-pv-ink) 20%,transparent) 100%)'}}
         aria-hidden="true"
       />
       <div className="absolute inset-x-0 top-[150px] flex flex-col items-center gap-3 [overflow-wrap:anywhere]">
@@ -238,7 +240,7 @@ function AlarmView({
       </div>
       <p
         id="timer-alert-status"
-        className="absolute inset-x-0 top-[420px] mx-auto max-w-[640px] text-[18px] leading-[1.4] text-[#BDBBB5]"
+        className="absolute inset-x-0 top-[420px] mx-auto max-w-[640px] text-[18px] leading-[1.4] text-pv-on-dark-3"
         role="status"
         hidden={!message}
       >
@@ -273,7 +275,7 @@ function AlarmView({
         id="timer-alert-open"
         variant="quiet"
         className="absolute bottom-12 left-1/2 h-11 min-h-11 -translate-x-1/2 px-5 text-[16px] leading-none
-          text-[#BDBBB5]"
+          text-pv-on-dark-3"
         onPress={silence(onClose)}
       >
         Luk visning

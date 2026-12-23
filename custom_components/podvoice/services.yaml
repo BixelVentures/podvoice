@@ -369,6 +369,15 @@ robot_dnd:
     expected_end:
       selector:
         text:
+vehicle_refresh:
+  name: PodView læs bilen
+  description: The car's page was opened. Reads a car that is awake once; a sleeping car is never woken. For any signed-in user.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tesla_fleet
 vehicle_history:
   name: PodView bilens hændelser
   description: The car's lock, trunk, climate and charging changes over the last day from HA's recorder. For any signed-in user.

@@ -872,3 +872,35 @@ def test_he_is_chad_on_the_wall_and_nabu_on_a_voice_pe():
     assert "Nabu" not in prepared["instructions"] + backend
     puck = main_mod._make_live_brain(cfg, [])
     assert puck.instructions.startswith("Du er Nabu, en dansk stemmeassistent")
+
+
+@pytest.mark.virtual_time
+async def test_chad_is_told_once_what_was_changed_on_the_open_answer(browser):
+    from test_talk_webrtc import finish
+    from test_thin_live import until
+
+    from gatekeeper.talk import run_talk
+    from gatekeeper.thin import LIVE_ANSWER_USE_INSTRUCTION
+
+    session, link = _wall_talk(browser, attention=FakeAttention())
+    seen, told = [], []
+
+    async def append(text):
+        told.append(text)
+
+    link.answer_use = lambda ref: seen.append(ref) or ("{}" if ref else None)
+    task = asyncio.create_task(run_talk(browser, session, link))
+    try:
+        browser.send("answer_use", answer={"receiptId": "a"})
+        await until(lambda: len(seen) == 1)
+        assert next(m for m in browser.outgoing if m["type"] == "hello")["answer_use"]
+        assert told == []  # No talk is going on: nobody is told, and nothing starts.
+        browser.send("wake", command_id="wall-1")
+        await until(lambda: browser.result("wall-1") is not None)
+        session.brain.append_instructions = append
+        browser.send("answer_use", answer=None)
+        browser.send("answer_use", answer={"receiptId": "a"})
+        await until(lambda: told)
+        assert told == [LIVE_ANSWER_USE_INSTRUCTION + "{}"]
+    finally:
+        await finish(browser, task)

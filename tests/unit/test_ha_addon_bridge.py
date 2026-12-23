@@ -148,6 +148,17 @@ async def test_reads_saved_answers_through_the_addon_once_without_credentials(ri
     assert not lowered & {"authorization", "x-remote-user-id", "x-podview-request", "cookie"}
 
 
+async def test_the_new_answers_switch_comes_through_with_the_saved_answers(rig):
+    from gatekeeper.podview_receipts import VisualReceiptOwner
+
+    owner, sink = object(), VisualReceiptOwner()
+    sink.switch_new_answers(True)
+    envelope = {key: history()[key] for key in ("schema", "roomId", "bootId")}
+    rig.answer["body"] = {**envelope, **sink.history("kokken", owner)}
+    result = await rig.bridge.read_answers(rig.hass, "kokken")
+    assert result["ok"] is True and result["history"]["newAnswers"] is True
+
+
 async def test_without_room_the_addon_chooses_its_only_room(rig):
     handler, _ = rig.hass.services.registered["answers_snapshot"]
     assert (await handler(call("viewer")))["ok"] is True
@@ -171,6 +182,7 @@ async def test_only_an_active_signed_in_user_reads_answers(rig, user_id):
         (500, {"ok": False, "error": "boom"}, "addon_unavailable"),
         (502, "<html>Bad gateway</html>", "addon_unavailable"),
         (200, {**history(), "extra": 1}, "unreadable"),
+        (200, {**history(), "newAnswers": False}, "unreadable"),
         (200, {**history(), "schema": "podview.answers.v1"}, "unreadable"),
         (200, {**history(), "receiptIds": []}, "unreadable"),
         (200, [1, 2], "unreadable"),

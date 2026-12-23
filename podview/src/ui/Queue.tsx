@@ -42,6 +42,24 @@ export function QueueCard({heading, meta = '', status = 'ready', busy = false, c
   );
 }
 
+/** A room without a queue (nothing plays, or radio): what is so, what to do, and the key that does it. It stands in the
+ * middle of the free page, never as an empty card (owner, 23 Dec). */
+export function QueueEmpty({title, text, action}: {title: string; text: string; action: ReactNode}) {
+  return (
+    <section id="queue" className="flex flex-1 flex-col items-center justify-center gap-6 pb-16 text-center font-pv
+      text-pv-ink" role="group" aria-label="Kø" data-status="quiet">
+      <span className="grid size-24 place-items-center rounded-full bg-pv-surface text-pv-ink-3">
+        <Glyph name="queue" size={40} />
+      </span>
+      <div className="grid justify-items-center gap-2">
+        <p id="queue-meta" className="m-0 text-pv-title font-bold" role="status">{title}</p>
+        <p className="m-0 max-w-[34ch] text-balance text-pv-body text-pv-ink-2">{text}</p>
+      </div>
+      {action}
+    </section>
+  );
+}
+
 /** Three bars that move while the song plays (still with reduced motion, at their middle heights). */
 export function QueueBars({still = false}: {still?: boolean}) {
   const reduced = (useReducedMotion() ?? false) || still;
@@ -57,7 +75,7 @@ export function QueueBars({still = false}: {still?: boolean}) {
   );
 }
 
-function Spinner() {
+export function QueueSpinner() {
   const reduced = useReducedMotion() ?? false;
   return (
     <span className={cx('block size-5 rounded-full border-[2.5px] border-pv-ink/25 border-t-pv-ink',
@@ -109,7 +127,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
     >
       <span className="flex h-8 items-center justify-center">
         {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={20} />
-          : starting ? <Spinner /> : (
+          : starting ? <QueueSpinner /> : (
             <span className="text-[15px] font-medium text-pv-ink-3 tabular-nums">{index}</span>
           )}
       </span>

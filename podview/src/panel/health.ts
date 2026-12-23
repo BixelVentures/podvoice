@@ -154,12 +154,17 @@ export function installHeartbeat({
     } catch { return null; }
   }
   let owns = false;
-  function leave() {
-    if (!owns || !clientId) return;
+  // Home Assistant has been told that this iPad is on screen: it must hear when it no longer is.
+  let told: {web_client?: string} | null = null;
+  // `stays`: PodView closes while the app stays on screen (another Home Assistant view), so the light can come back now.
+  function leave(stays = false) {
+    if (!told) return;
+    const message = {type: 'podvoice/panel_leave', ...told, ...(stays && {stays})};
     owns = false;
+    told = null;
     try {
       if (source.connected()) {
-        void source.current()?.callWS({type: 'podvoice/panel_leave', web_client: clientId}).catch(() => {
+        void source.current()?.callWS(message).catch(() => {
           recordFault('dim_restore_failed', 'unconfirmed');
         });
       }
@@ -187,7 +192,7 @@ export function installHeartbeat({
     const check = source.heartbeat();
     if (!check) return;
     const {bundle, room, screen, rest, webDimDeviceId, webKiosk, webIdleHome} = info();
-    if (ipadApp && !webKiosk) leave();
+    if (owns && !webKiosk) leave();
     const now = win.performance.now();
     const message: Record<string, unknown> = {
       type: 'podvoice/panel_heartbeat',
@@ -213,6 +218,7 @@ export function installHeartbeat({
     } else if (ipadApp && !webKiosk && rest && webDimDeviceId) {
       message.web_dim_device_id = webDimDeviceId;
     }
+    if (ipadApp) told = message.web_client && clientId ? {web_client: clientId} : {};
     readMic();
     if (handleAnswer) invalidate();
     const id = sequence;
@@ -276,10 +282,11 @@ export function installHeartbeat({
   };
   win.document.addEventListener('visibilitychange', shown);
   const hidden = () => { if (win.parent.document.hidden) leave(); };
+  const gone = () => { leave(); };
   if (ipadApp) {
-    win.addEventListener('pagehide', leave);
+    win.addEventListener('pagehide', gone);
     win.parent.document.addEventListener('visibilitychange', hidden);
-    win.parent.addEventListener('pagehide', leave);
+    win.parent.addEventListener('pagehide', gone);
   }
   // Report entering and leaving Ro at once. These extra beats must not trigger a reload during the transition.
   const unsubscribe = subscribeRest?.(() => { beat(false); });
@@ -296,10 +303,10 @@ export function installHeartbeat({
     win.removeEventListener('online', online);
     stopReturns?.();
     if (ipadApp) {
-      leave();
-      win.removeEventListener('pagehide', leave);
+      leave(win.document.visibilityState === 'visible' && !win.parent.document.hidden);
+      win.removeEventListener('pagehide', gone);
       win.parent.document.removeEventListener('visibilitychange', hidden);
-      win.parent.removeEventListener('pagehide', leave);
+      win.parent.removeEventListener('pagehide', gone);
     }
     win.document.removeEventListener('visibilitychange', shown);
   };

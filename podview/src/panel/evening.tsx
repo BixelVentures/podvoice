@@ -11,6 +11,10 @@ import {paintPanelHost} from './document';
 import {darkHours, useMinute} from './Rest';
 import {useScreenSettings} from './screen-settings';
 
+// Put away for now (owner, 22 Dec: "bare vores hvide default"): PodView is light at every hour. Everything the look
+// needs is kept behind this one switch.
+export const eveningLook = {on: false};
+
 // The layer's fade, each way.
 export const DUSK_MS = 600;
 // The two grounds: --color-pv-bg by evening (styles/evening.css) and by day (styles/tokens.css).
@@ -20,10 +24,16 @@ export function Evening({covered}: {covered: boolean}) {
   const now = useMinute();
   // The hours may change under us (Skærm og enhed).
   const settings = useScreenSettings();
-  const due = darkHours(now, settings);
+  const due = eveningLook.on && darkHours(now, settings);
   const [worn, setWorn] = useState(due);
   useLayoutEffect(() => {
-    document.documentElement.toggleAttribute('data-evening', worn);
+    // The parts' own colour fades (CSS transitions) are off while the values change: the new colours stand, laid out,
+    // before the layer lifts, never the day's light tiles once more. (A call: the build drops a bare property read.)
+    const root = document.documentElement;
+    root.toggleAttribute('data-evening-swap', true);
+    root.toggleAttribute('data-evening', worn);
+    document.body.getBoundingClientRect();
+    root.removeAttribute('data-evening-swap');
     paintPanelHost();
   }, [worn]);
   const visible = useDocumentVisible();
