@@ -1,3 +1,9 @@
+## 2.1.170
+
+- Jeres hus i 3D har mure som i The Sims: de bagerste står op, og de forreste er lave, uanset hvordan I drejer det. Bilen står, hvor planen siger.
+- En øveside til håndstyring: tryk på uret, vælg »Om skærmen«, og hold på »Version« i et sekund. Kameraet tænder kun, når I beder om det, og billedet bliver på iPad'en.
+- Integration 0.1.154.
+
 ## 2.1.169
 
 - Stryg tre fingre mod højre på Hjem, og I ser jeres hus i 3D, tegnet i prikker. Drej, zoom, skift etage og gå ind i et rum. Vælg husets fil i Home Assistant under PodVoice, Konfigurer, Husets plan. Filen bliver hjemme.
