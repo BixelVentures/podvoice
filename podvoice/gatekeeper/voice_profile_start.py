@@ -3,7 +3,7 @@
 PodConnect refuses the prepared room start then (``profile_changed``): only the room player's own
 ``media_player.play_media``, the start a tap on the wall uses, changes login first. PodConnect says whose
 login the speaker has in ``podconnect_profiles`` on every room player; a home with one account has no such
-attribute. The room player's start is also the one that plays on »Huset« when the chosen person hears music
+attribute. The room player's start is also the one that plays on Standard when the chosen person hears music
 elsewhere (``gives_way``). The start is sent once and never again, whatever the answer is.
 """
 
@@ -53,7 +53,8 @@ def refusal(code: object, where: str, name: str = "") -> str:
 def _why(code: object, where: str, name: str) -> str:
     if code == "profile_plays_elsewhere":
         whose = f"{name or 'Den valgte profil'} hører musik et andet sted."
-        return "Husets Spotify spiller et andet sted." if name == "Huset" else whose
+        # An older PodConnect calls the Standard account »Huset« whatever its name is.
+        return "Standardkontoen hører musik et andet sted." if name == "Huset" else whose
     return _TEXTS.get(str(code), f"Musikken kunne ikke startes i {where}.")
 
 
@@ -100,7 +101,7 @@ async def player(bridge: Any, account: str, native_room: str) -> Player | None:
 
 
 async def gave_way(tools: Any, asked: Player, where: str) -> str | None:
-    """Why the music that just started plays on another profile (»Huset«) than the one it was for, in words;
+    """Why the music that just started plays on another profile (Standard) than the one it was for, in words;
     None: it does not, or that is not known."""
     try:
         async with asyncio.timeout(_READ_S):
@@ -112,11 +113,11 @@ async def gave_way(tools: Any, asked: Player, where: str) -> str | None:
     if value.get("reason") not in ("profile_plays_elsewhere", "profile_unconfirmed"):
         return None
     rows = value.get("profiles")
-    huset = isinstance(rows, list) and any(
+    standard = isinstance(rows, list) and any(
         isinstance(r, dict) and r.get("id") == value["playing"] and r.get("home") is True
         for r in rows
     )
-    plays = "Husets Spotify" if huset else "en anden Spotify-profil"
+    plays = "standardkontoen" if standard else "en anden Spotify-profil"
     return f"{_why(value['reason'], where, asked.name)} Musikken spiller på {plays} i stedet."
 
 

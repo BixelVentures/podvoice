@@ -321,7 +321,9 @@ class PodViewPanelMusicTests(unittest.IsolatedAsyncioTestCase):
         noras = await self.call("music_shelf", {"shelf": "top_tracks"})
         self.assertEqual((noras["account"], noras["tracks"][0]["name"]), ("nora", "Holocene"))
         self.assertEqual((await self.call("music_playlists", {}))["account"], "nora")
-        data.account_key = ENTRY  # Huset: the answer is exactly as in a home with one account.
+        data.account_key = (
+            ENTRY  # The first account: the answer is exactly as in a home with one account.
+        )
         self.assertNotIn("account", await self.call("music_shelf", {"shelf": "top_tracks"}))
 
         async def late(call):

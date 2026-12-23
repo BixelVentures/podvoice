@@ -281,7 +281,7 @@ export async function searchMusic(client: QueryClient, query: string): Promise<M
 }
 
 // A theme's playlists are read once per session (the old page's rule): kept until the page is reloaded.
-export function useTheme(theme: string | null) {
+export function useTheme(theme: string | null, enabled = true) {
   const account = useProfileAccount();
   return useQuery({
     ...options,
@@ -290,7 +290,7 @@ export function useTheme(theme: string | null) {
     // A refused warm-up is still a reply. Mounting the visible row must not retry it behind »Prøv igen«.
     retryOnMount: false,
     queryKey: ownKey(account, 'theme', theme ?? ''),
-    enabled: !!theme,
+    enabled: enabled && !!theme,
     retry: again(account),
     queryFn: () => search({theme: theme ?? ''}, account),
   });

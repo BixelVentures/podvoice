@@ -28,7 +28,7 @@ export const NO_ANSWER = 'timeout';
 export const UNKNOWN_COMMAND = 'Home Assistant kender ikke kommandoen';
 // A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
 export const aboutProfile = (reason: string) =>
-  / et andet sted$|profilen er ledig$|Spotify-profil$|^Husets Spotify /.test(reason);
+  / et andet sted$|profilen er ledig$|Spotify-profil$|^Standardkontoen /.test(reason);
 
 interface HaError {
   code: string;
@@ -50,9 +50,10 @@ interface Rule {
   text: string | null | ((error: HaError) => string);
 }
 
-/** Why a start plays on »Huset« and not on the profile it was for (gaveWay, profile.ts), as a refusal says it. */
+/** Why a start plays on Standard and not on the profile it was for (gaveWay, profile.ts), as a refusal says it. */
 export const profileReason = (key: string, name: string) => key === 'profile_plays_elsewhere'
-  ? name === 'Huset' ? 'Husets Spotify spiller et andet sted' : `${name || 'Profilen'} hører musik et andet sted`
+  // An older PodConnect calls the Standard account »Huset« whatever its name is.
+  ? `${name === 'Huset' ? 'Standardkontoen' : name || 'Profilen'} hører musik et andet sted`
   : 'Kan ikke se, om profilen er ledig';
 
 const place = (error: HaError, name: string) => error.placeholders[name] ?? '';
@@ -72,7 +73,7 @@ const PODCONNECT = {
   room_not_playing: 'Der spilles ikke noget i rummet',
   not_for_radio: 'Det kan radioen ikke',
   superseded: 'Et nyere tryk tog over',
-  home_cannot_play: 'Husets Spotify kan ikke spille den musik',
+  home_cannot_play: 'Standardkontoen kan ikke spille den musik',
   offer_gone: 'Musikken venter ikke her længere',
 };
 
@@ -88,8 +89,7 @@ export const RULES: readonly Rule[] = [
   {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
 
   // ---- PodConnect: the Spotify profiles --------------------------------------------------------------------------
-  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken. The household's own
-  // profile is named »Huset«.
+  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken.
   {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere',
     text: error => profileReason(error.key, place(error, 'name'))},
   {domain: 'podconnect', key: 'profile_unconfirmed', text: error => profileReason(error.key, '')},

@@ -322,7 +322,7 @@ function loggedIn(entity: HassEntityState | null, before: HassEntityState | null
 
 // A room may go idle between songs or finish the previous tap before it starts this one. Neither
 // settles the new selection. An unrelated song, pause, account or source still takes over immediately.
-// `login`: the profile this start may change the speaker's login to, or that may give way to »Huset«. The old song's
+// `login`: the profile this start may change the speaker's login to, or that may give way to Standard. The old song's
 // last row then belongs to a login that has ended, and that is the start's own work, not somebody taking over.
 // `jumps`: queue rows pressed just before this start, which may land first.
 function trackChange(before: HassEntityState | null, previous: string | null, login: string | null,
@@ -472,7 +472,7 @@ export function musicCommands(store: CommandStore = appCommands) {
       // A song that goes on where it was interrupted stays on the login that plays.
       const login = !resumeId && whose && (whose.chosen.id !== whose.playing?.id || !whose.chosen.home)
         ? whose.chosen.id : null;
-      // The very song that plays, chosen on another profile: it has started when it plays there, or on »Huset« instead.
+      // The very song that plays, chosen on another profile: it has started when it plays there, or on Standard.
       const same = login && login !== whose?.playing?.id && playsNow(before, uri);
       const jumps = press(entityId, uri).filter(item => item.uri !== previous);
       return store.send({
@@ -528,7 +528,7 @@ export interface PendingStart extends StartItem {
   profile?: string;
 }
 // A start without confirmation. Only an explicit refusal marks the speaker as failed. »gave_way« is no failure: the
-// start plays, on »Huset« instead of the profile it was for.
+// start plays, on Standard instead of the profile it was for.
 export interface StartFailure {
   // The wish that failed (START_KEY, or a queue row's key).
   key: string;
@@ -648,7 +648,7 @@ export function consumeDestination() {
 
 // How long a failed start's notice stands, unless a new tap comes first.
 export const START_FAILED_MS = 20_000;
-// How long the wall says why a start plays on »Huset«.
+// How long the wall says why a start plays on Standard.
 export const GAVE_WAY_MS = 6000;
 
 function endNotice(failed: StartFailure, after: number) {

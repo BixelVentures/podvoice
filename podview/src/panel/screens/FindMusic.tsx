@@ -40,6 +40,13 @@ const EMPTY = 'Ingen forslag matcher. Prøv en anden retning.';
 export const SEARCHING = 'Søger …';
 export const SEARCH_EMPTY = 'Ingen resultater. Prøv et andet søgeord.';
 
+// Whether this page's lists may be read. Where there are several accounts a change asks for every list again, so a page
+// that waits out of sight behind another reads nothing until it is shown.
+function useReads(): boolean {
+  const shown = useShown();
+  return useProfile() === null || shown;
+}
+
 // ---- Cards and shelves ------------------------------------------------------------------------------------------
 
 // What plays now (G7 #14): only what the player's selected speaker reports right now (the one rule, playsNow).
@@ -404,7 +411,7 @@ function Search({query, destination}: {query: string; destination: string | null
 // ---- One row of covers under one row of chips --------------------------------------------------------------------
 
 function ThemeShelf({theme, destination}: {theme: {id: string; title: string}; destination: string | null}) {
-  const {data, error, isError, isFetching, refetch} = useTheme(theme.id);
+  const {data, error, isError, isFetching, refetch} = useTheme(theme.id, useReads());
   // While it is read (again, after a failure) the skeleton tiles stand in the row's place, without the old status.
   const status = isFetching ? '' : isError ? failureText(error) : data?.length === 0 ? EMPTY : '';
   // A row opened again shows its cached tiles at once, without a fade.
@@ -551,7 +558,7 @@ function MomentShelf({shelf, theme, title, stale, waiting, destination}: {shelf:
   const playing = usePlaying(destination);
   const paused = useEntity(destination)?.state === 'paused';
   const starting = useStarting();
-  const fallback = useTheme(shelf ? null : theme?.id ?? null);
+  const fallback = useTheme(shelf ? null : theme?.id ?? null, useReads());
   const items = shelf?.items ?? fallback.data;
   if (!shelf && !theme && !waiting) return null;
   // The headline has the day and time; the small line is the AI's own title for the moment.
@@ -787,11 +794,17 @@ function Listen({destination}: {destination: string | null}) {
   const {weather} = useCatalog();
   const query = useFindChoices(state => state.query);
   const moods = useMoods(true);
-  const top = useLibraryShelf(SHELVES[0]);
-  const recent = useLibraryShelf(SHELVES[1]);
-  const contexts = useRecentContexts();
-  const artists = useTopArtists();
-  const playlists = usePlaylists();
+  const reads = useReads();
+  const recent = useLibraryShelf(SHELVES[1], reads);
+  const contexts = useRecentContexts(reads);
+  const playlists = usePlaylists(reads);
+  // »Jeres musik« shows one row at a time. With several accounts the two behind it wait until they are asked for, or
+  // the first has nothing to show; with one account they are there from the start.
+  const oneAccount = useProfile() === null;
+  const library = useFindChoices(state => state.library);
+  const spare = oneAccount || (reads && !library && playlists.data?.items.length === 0);
+  const top = useLibraryShelf(SHELVES[0], spare || (reads && library === 'top'));
+  const artists = useTopArtists(spare || (reads && library === 'artists'));
   const now = useNow();
   // The day part changes on a whole hour (Copenhagen is a whole number of hours from UTC).
   useRefreshAt(Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000);
