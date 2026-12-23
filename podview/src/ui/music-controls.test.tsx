@@ -2,7 +2,7 @@ import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {createRef} from 'react';
 import {describe, expect, it, vi} from 'vitest';
-import {IconKey} from './Controls';
+import {IconKey} from './IconKey';
 import {ViewSwitch} from './Recipe';
 import {MixCover, MixStrip, QuickPick, SearchBox} from './Shelf';
 

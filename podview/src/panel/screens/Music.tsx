@@ -28,15 +28,16 @@ import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/
 import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
 import {useLastRoomCatalog, useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
+import {LaterSheet} from '../later-sheet';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
+import {RoomSheet} from '../screen-chunks';
 import {wishNotice} from '../ui';
-import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
+import {cx, Player, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
 import {useQueueRead} from './queue-read';
-import {nameOf, OTHER_ACCOUNT, SpeakerChoice, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
-  useSpeakerRoom, useStartFailure}
-  from './music-speakers';
+import {nameOf, OTHER_ACCOUNT, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
+  useSpeakerRoom, useStartFailure} from './music-speakers';
 import {spotifyOf, useSoundProfile, useStartProfile} from '../../lib/ha/profile';
 import {radio as radio_, RADIO_KEY} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
@@ -78,7 +79,7 @@ export const hero = tv({
 });
 
 // Which of the room's players is shown: the chosen one (last tap wins), else the one playing, paused or available.
-const usePlayerChoice = create<{byRoom: Record<string, string | undefined>}>(() => ({byRoom: {}}));
+export const usePlayerChoice = create<{byRoom: Record<string, string | undefined>}>(() => ({byRoom: {}}));
 
 // The room's players and the one shown (the full player on Musik, the aside and Ro show the same speaker).
 // `speaker` is the speaker in hand: its pause, skip and volume work while its room is read again after a wake or a
@@ -117,26 +118,8 @@ export function useStartDestination(): string | null {
   return useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY])) ?? current;
 }
 
-// The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
-// named by its room (owner, 27 Nov: no rooms to choose here; the screen's room is fixed per wall). A speaker in the
-// screen's own room is also the one the player shows (a room with more than one speaker).
 export function speakerStatus(known: boolean) {
   return known ? 'Ingen højttaler i rummet.' : 'Forbinder til højttalerne…';
-}
-
-function RoomSheet({isOpen, onClose, known}: {isOpen: boolean; onClose: () => void; known: boolean}) {
-  const {room, players, current, available} = useRoomPlayer();
-  return (
-    <Sheet id="room-picker" isOpen={isOpen} onClose={onClose} title="Afspil på">
-      <SheetBody>
-        {current || (known && available.length) ? <SpeakerChoice from={current} onDone={onClose} onChoose={id => {
-          if (room && players.includes(id)) usePlayerChoice.setState(state => ({byRoom: {...state.byRoom, [room.id]: id}}));
-        }} /> : (
-          <p id="room-options" className="text-pv-body text-pv-ink-3" role="status">{speakerStatus(known)}</p>
-        )}
-      </SheetBody>
-    </Sheet>
-  );
 }
 
 const clock = (seconds: number) =>
@@ -479,9 +462,12 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
       setOpen(true);
     },
   };
-  const sheet = <RoomSheet known={roomsKnown} isOpen={open} onClose={() => {
-    setOpen(false);
-  }} />;
+  const closeSheet = () => { setOpen(false); };
+  const sheet = (
+    <LaterSheet name="speakers" isOpen={open} onClose={closeSheet}>
+      <RoomSheet known={roomsKnown} isOpen={open} onClose={closeSheet} />
+    </LaterSheet>
+  );
   const findMusic = () => {
     onCloseIdle?.();
     push('find');

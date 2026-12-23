@@ -16,7 +16,7 @@ import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {useRest} from '../Rest';
 import {Shell} from '../Shell';
-import {AFSPIL_DONE_MS} from './music-speakers';
+import {AFSPIL_DONE_MS} from './room-sheet';
 import {mixTone} from '../../ui/Player';
 import {HANDOVER, NEUTRAL_TONE, nextAnchor, nextSecondIn, positionAt} from './Music';
 import {QUEUE_FAILED_TEXT, QUEUE_LATER_TEXT, QUEUE_NONE_TEXT, resetQueueNames} from './music-queue';

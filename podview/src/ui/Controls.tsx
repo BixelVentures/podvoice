@@ -10,8 +10,7 @@ import {Input, SwitchButton, SwitchField, TextField, ToggleButtonGroup as AriaTo
 import type {Key} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton, TapToggle} from './Button';
-import {Glyph} from './glyphs';
-import type {GlyphName} from './glyphs';
+import {IconKey} from './IconKey';
 import {SwitchMark} from './Switch';
 import {tapOnly} from './tap';
 import {cx, tv} from './tv';
@@ -145,28 +144,6 @@ export function SectionTitle({as: Tag = 'h2', className, ...props}: ComponentPro
 /** A section's quiet label above its content (A-Lys »Scener«, A-Skaerm »Om skærmen«): 15/600 grey. */
 export function SectionLabel({className, ...props}: ComponentPropsWithoutRef<'span'>) {
   return <span {...props} className={cx('font-pv text-[15px] leading-5 font-semibold text-pv-ink-3', className)} />;
-}
-
-// ---- Icon key ------------------------------------------------------------------------------------------------------
-
-export interface IconKeyProps {
-  icon: GlyphName;
-  'aria-label': string;
-  onPress?: () => void;
-  isDisabled?: boolean;
-  className?: string;
-  [data: `data-${string}`]: string | undefined;
-}
-
-/** A round 44 key with one glyph (a sheet's »Luk«, a list's menu). It names itself. */
-export function IconKey({icon, onPress, className, ...props}: IconKeyProps) {
-  return (
-    <TapButton {...props} {...(onPress ? {onPress} : {})}
-      className={cx(pressable, 'inline-flex size-11 shrink-0 items-center justify-center rounded-pv-pill',
-        'bg-pv-surface-2 text-pv-ink data-[pressed]:brightness-[.92]', className)}>
-      <Glyph name={icon} size={20} stroke={icon === 'close' ? 2.2 : 1.8} />
-    </TapButton>
-  );
 }
 
 // ---- Switch key ----------------------------------------------------------------------------------------------------

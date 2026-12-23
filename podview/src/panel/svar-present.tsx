@@ -20,7 +20,7 @@ import type {Answer} from '../screens/answers/types';
 import {modalOpen} from './health';
 import {currentScreen, useNav} from './nav';
 import {enterRest, useRest} from './Rest';
-import {useAnswerRoom, VOICE_PHASE_ENTITY} from './screens/Answers';
+import {useAnswerRoom, VOICE_PHASE_ENTITY} from './screens/answers-room';
 import {voicePhase} from './screens/svar-model';
 import {useAnswerStays} from './svar-stay';
 import {talking as talkingNow, useWallTalk} from './wall-talk';

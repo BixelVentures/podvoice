@@ -51,10 +51,25 @@ import {refusalReason} from '../ui';
 import {
   CHARGE_STATUS, CLIMATE_NOT_DONE, carState, climateAdmits, CRITICAL_BATTERY_PERCENT, DONE_MS, driving,
   LOW_BATTERY_PERCENT, SEAT_LEVELS,
-  SEAT_NAMES, TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, VehicleChoice, climateDone, climateWords, da,
-  heroStatus, reachable, reportsNow, useVehicle, vehicleFresh, waiting, wishEntity, wishOutcome, wishedAction,
+  SEAT_NAMES, TEMPERATURE_SETTLE_MS, UNLOCK_CONSEQUENCE, UNLOCK_TITLE, climateDone, climateWords, da,
+  heroStatus, reachable, reportsNow, useVehicle, useVehicleChoice, vehicleFresh, waiting, wishEntity, wishOutcome,
+  wishedAction,
 } from './vehicle-tile';
 export * from './vehicle-tile';
+
+// With more than one car in HA: a segmented choice of the car shown (nothing extra with one).
+export function VehicleChoice({cars, shown}: {cars: VehicleRow[]; shown: string}) {
+  if (cars.length < 2) return null;
+  return (
+    // The Tesla screen's width rule: its longest row is Klima's four seat levels.
+    <Segment aria-label="Tesla" value={shown} slots={segmentSlots(cars.length, SEAT_LEVELS.length)}
+      options={cars.map(car => ({id: car.deviceId, label: car.name}))}
+      onChange={deviceId => {
+        useVehicleChoice.setState({deviceId});
+      }} />
+  );
+}
+
 export interface ConfirmContent {
   title: string;
   description: string;

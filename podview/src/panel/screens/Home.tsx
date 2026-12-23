@@ -9,20 +9,20 @@ import {weatherGlyph, Widget} from '../../ui';
 import type {WidgetHour} from '../../ui';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
-import {useLightRooms} from './Lights';
+import {useLightRooms} from './light-session';
 import {MusicLarge} from './MusicLarge';
 import {HA_AWAY, useRadioNow} from './radio-now';
 import {RecipesTile} from './recipes-tile';
 import {RobotTile} from './robot-tile';
-import {TaskWidget} from './Tasks';
-import {useTimerWidget} from './Timers';
+import {TaskWidget} from './tasks-tile';
+import {useTimerWidget} from './timers-tile';
 import {VehicleTile} from './vehicle-tile';
-import {todayRange, useHaWeather} from './Weather';
+import {todayRange, useHaWeather} from './weather-now';
 
 // »7 °C« or »7°«: the widget and the topbar show degrees without the unit.
 export const degrees = (value: string) => value.replace(/\s*°[CF]$/, '°');
 
-export {todayRange} from './Weather';
+export {todayRange} from './weather-now';
 
 function WeatherWidget() {
   const {model} = useHaWeather();

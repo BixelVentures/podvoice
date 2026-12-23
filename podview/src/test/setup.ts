@@ -17,8 +17,8 @@ HANDOVER.ms = 0;
 DOUBLE_TAP.ms = 0;
 // The page's warm-up reads all start with the shell in tests; their order and pace are panel/prefetch.test.tsx's.
 PREFETCH_TIMING.stagger = false;
-// The screens in their own chunks (panel/screen-chunks.ts) are loaded before a test starts, as the warm-up loads them
-// on the wall before anyone opens them.
+// The code after the start (panel/screen-chunks.ts) is loaded before a test starts, as the page loads it
+// on the wall before anyone opens a screen.
 beforeAll(async () => {
   await preloadScreens();
 });

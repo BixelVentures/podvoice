@@ -10,7 +10,7 @@ import {Input, SearchField} from 'react-aria-components';
 import {TRANSITION} from '../lib/motion/tokens';
 import {AiTag} from './AiTag';
 import {Button, pressable, TapButton} from './Button';
-import {IconKey} from './Controls';
+import {IconKey} from './IconKey';
 import {MusicArtwork} from './Cover';
 import {Glyph} from './glyphs';
 import {PlayKey} from './PlayKey';

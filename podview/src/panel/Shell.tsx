@@ -22,7 +22,6 @@ import {CONNECTING_TEXT, useLinkState} from './link';
 import {Evening} from './evening';
 import {currentScreen, directQueue, level, mountedScreens, useNav} from './nav';
 import {enterRest, hjemScale, PhotosPrefetch, Rest, restLift, useRest} from './Rest';
-import {ScreenSettings} from './ScreenSettings';
 import {useScreenTitles} from './titles';
 import {ScreenStack, useOnStage, useScrolled} from './stack';
 import {SvarPresenter} from './svar-present';
@@ -36,22 +35,22 @@ import {installThreeFingers} from './three-fingers';
 import type {Direction} from './three-fingers';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
-import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
+import {useAnswerRoom, useSvarPill} from './screens/answers-room';
+import {LaterSheet} from './later-sheet';
 import {FIND_MUSIC_PREFETCH, PlaylistsPrefetch, RecentContextsPrefetch} from './screens/find-music-prefetch';
 import {
-  FindMusicChunk, HouseChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
+  AnswersScreen, FindMusicScreen, HouseScreen, LightsScreen, preloadScreens, RadioScreen, RecipeScreen, RecipesScreen,
+  RobotScreen, ScreenSettings, TasksScreen, TimersScreen, VehicleScreen, WeatherScreen,
 } from './screen-chunks';
 import {PREFETCH_TIMING, Staggered, whenIdle} from './prefetch';
 import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
-import {LightsScreen} from './screens/Lights';
-import {TasksScreen} from './screens/Tasks';
 import {MiniPlayer} from './screens/MiniPlayer';
 import {VoicePanel} from '../ui/VoicePanel';
 import type {WallMicrophone} from '../ui/VoicePanel';
 import type {ChadPhase} from '../ui/Chad';
 import {QueuePrefetch, RoomPlayer} from './screens/Music';
-import {TimersScreen, useTimerWidget} from './screens/Timers';
-import {useHaWeather, WeatherScreen} from './screens/Weather';
+import {useTimerWidget} from './screens/timers-tile';
+import {useHaWeather} from './screens/weather-now';
 import {degrees, HomeScreen} from './screens/Home';
 import type {Report} from './report';
 import {installHitGuard} from '../lib/diagnostics/hit-guard';
@@ -71,15 +70,6 @@ const TITLES: Record<ScreenId, string> = {
   recipe: 'Opskrift',
   house: 'Huset',
 };
-
-// Screens whose code is its own chunk (screen-chunks.ts).
-const FindMusicScreen = FindMusicChunk.Screen;
-const RadioScreen = RadioChunk.Screen;
-const RobotScreen = RobotChunk.Screen;
-const VehicleScreen = VehicleChunk.Screen;
-const RecipesScreen = RecipesChunk.Screen;
-const RecipeScreen = RecipeChunk.Screen;
-const HouseScreen = HouseChunk.Screen;
 
 const SCREENS: Record<ScreenId, ComponentType> = {
   home: HomeScreen,
@@ -159,6 +149,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   const robot = useRobotWidget();
   const pill = useSvarPill();
   const link = useLinkState();
+  const closeSettings = () => { setSettings(false); };
   return (
     <>
     <Topbar
@@ -201,9 +192,9 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
           push('robot');
         }} : null}
     />
-    <ScreenSettings isOpen={settings} onClose={() => {
-      setSettings(false);
-    }} />
+    <LaterSheet name="settings" isOpen={settings} onClose={closeSettings}>
+      <ScreenSettings isOpen={settings} onClose={closeSettings} />
+    </LaterSheet>
     </>
   );
 }
@@ -396,10 +387,8 @@ function usePrewarm() {
     const down = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target.closest('[data-opens]') : null;
       const screen = target?.getAttribute('data-opens');
-      if (screen === 'music') {
-        // Warm only the shared code. A cover tap must not load the AI or browse shelves.
-        void FindMusicChunk.preload().catch(() => undefined);
-      } else if (screen && (ORDER as readonly string[]).includes(screen)) useNav.getState().prewarm(screen as ScreenId);
+      // A cover (»music«) builds nothing ahead: its tap must not load the AI or browse shelves.
+      if (screen && (ORDER as readonly string[]).includes(screen)) useNav.getState().prewarm(screen as ScreenId);
     };
     window.addEventListener('pointerdown', down, {capture: true, passive: true});
     return () => {
@@ -428,7 +417,7 @@ function handDirection(): Direction {
 function useThreeFingers() {
   useEffect(() => installThreeFingers({
     direction: handDirection,
-    landed: () => { void HouseChunk.preload().catch(() => undefined); },
+    landed: () => { void preloadScreens().catch(() => undefined); },
     swiped: direction => {
       if (direction === 1) useNav.getState().push('house');
       else useNav.getState().back();
@@ -436,18 +425,18 @@ function useThreeFingers() {
   }), []);
 }
 
-// The screens in their own chunks are fetched once the reads are warm, so a first visit never waits for one.
-function ScreensPreload() {
-  useEffect(() => {
-    void preloadScreensInTurn().catch(() => undefined);
-  }, []);
-  return null;
+// The rest of the page's code is asked for before Hjem is drawn (entries/panel.ts). What failed there is asked for again
+// here, and on every new link.
+function useLaterCode(generation: number) {
+  useEffect(() => whenIdle(() => {
+    void preloadScreens().catch(() => undefined);
+  }, PREFETCH_TIMING.idleTimeoutMs), [generation]);
 }
 
 // The warm-up reads other pages keep (panel/prefetch.tsx), in this order after Hjem's first paint, one at a time.
 const WARM_UP: readonly ComponentType[] = [
   RecentContextsPrefetch, PlaylistsPrefetch, RobotPrefetch, QueuePrefetch, AnswersPrefetch,
-  ...FIND_MUSIC_PREFETCH, ScreensPreload,
+  ...FIND_MUSIC_PREFETCH,
 ];
 
 function WarmUp() {
@@ -527,6 +516,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const {connected, generation} = useLink();
   useMountBounds();
   usePrewarm();
+  useLaterCode(generation);
   useIdleHome();
   useThreeFingers();
   const hjemUnder = useTransform(restLift, hjemScale);

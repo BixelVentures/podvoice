@@ -36,6 +36,7 @@ import {cx, SCROLL_GUTTER, ScrollFades, scrollClasses, useScrollEdges} from '../
 import {onPanelInterrupt} from './interrupt';
 import {currentScreen, useNav} from './nav';
 import type {NavState, ScreenId} from './nav';
+import {codeOnItsWay} from './screen-chunks';
 import {flyPhoto} from './photo-flight';
 import type {Flight} from './photo-flight';
 
@@ -75,6 +76,8 @@ export const RECEDE_SCALE = 0.98;
 const REST = {restDelta: 0.0005, restSpeed: 0.02};
 // The longest a screen's first frame waits for its pictures to be decoded.
 const DECODE_MS = 150;
+// A screen opened in the first moments, before its code is here (screen-chunks.ts), waits this long for it.
+const CODE_MS = 1600;
 
 // center: shown. under: the screen a back reveals. below: deeper in the stack. after: not in the stack (left by a
 // back, or built ahead of its push).
@@ -137,6 +140,8 @@ interface Ready {
   promise: Promise<void>;
   done: () => void;
 }
+const within = (promise: Promise<unknown>, ms: number) =>
+  Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
 function makeReady(): Ready {
   const ready: Ready = {is: false, promise: Promise.resolve(), done: () => undefined};
   ready.promise = new Promise<void>(resolve => {
@@ -352,23 +357,27 @@ function ScreenLayer({id, role, shown, upper, over, grow: pair, growOf, z, wide,
     morph: null, flight: null});
   // Find's shelves reserve their cover frames and fade in each picture independently. Forcing decode()
   // here loads the whole library on pointerdown and holds both layers for up to 150 ms plus two frames.
-  const [ready] = useState(() => id === 'find' ? null : makeReady());
+  // So Find waits only for its code, in the page's first moments.
+  const [ready] = useState(() => id === 'find' && !codeOnItsWay(id) ? null : makeReady());
   // Built ahead (prewarm on the finger landing): its pictures are decoded and its first frame painted while it waits
   // unseen, so its push starts on the first frame after the tap.
   useEffect(() => {
     if (!ready) return;
-    let first = 0, second = 0;
-    const images = [...(node.current?.querySelectorAll<HTMLImageElement>('img') ?? [])].map(image =>
-      typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve());
-    const decoded = Promise.race([Promise.all(images), new Promise(resolve => setTimeout(resolve, DECODE_MS))]);
-    void decoded.then(() => {
-      first = requestAnimationFrame(() => {
-        second = requestAnimationFrame(ready.done);
-      });
-    });
+    let frame = 0, gone = false;
+    const painted = (then: () => void) => {
+      if (!gone) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(then); });
+    };
+    const decode = () => {
+      const images = [...(node.current?.querySelectorAll<HTMLImageElement>('img') ?? [])].map(image =>
+        typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve());
+      void within(Promise.all(images), DECODE_MS).then(() => { painted(ready.done); });
+    };
+    const code = codeOnItsWay(id);
+    if (code) void within(code, CODE_MS).then(() => { painted(id === 'find' ? ready.done : decode); });
+    else decode();
     return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
+      gone = true;
+      cancelAnimationFrame(frame);
     };
   }, [ready, id]);
   useLayoutEffect(() => {
@@ -594,10 +603,11 @@ export function ScreenStack({mounted, render, wide}: {
   useLayoutEffect(() => {
     const waits = (state: NavState) => {
       const top = currentScreen(state);
-      if (reduced || MotionGlobalConfig.skipAnimations || state.instant || state.direction !== 1 || top === 'find' ||
+      if (reduced || MotionGlobalConfig.skipAnimations || state.instant || state.direction !== 1 ||
         currentScreen(useOnStage.getState()) === top) return false;
       const layer = layers.get(top);
-      return !layer || (!layer.ready?.is && layer.p.get() === 0);
+      if (!layer) return top !== 'find' || !!codeOnItsWay(top);
+      return !!layer.ready && !layer.ready.is && layer.p.get() === 0;
     };
     holds = waits;
     return () => {

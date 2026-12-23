@@ -2,10 +2,14 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {Suspense} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ScreenBoundary} from './boundary';
-import {lazyScreen} from './lazy-screen';
-import {preloadScreensInTurn} from './screen-chunks';
+import {LaterSheet} from './later-sheet';
+import {lazyCode} from './lazy-screen';
 
 const Ready = () => <p>Radio</p>;
+const lazyScreen = (load: (attempt: number) => Promise<typeof Ready>) => {
+  const code = lazyCode(load);
+  return {...code, Screen: code.part(screen => screen)};
+};
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe('a screen whose code cannot be fetched', () => {
@@ -54,12 +58,65 @@ describe('a screen whose code cannot be fetched', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('the warm-up goes on with the other screens when one fails', async () => {
-    const broken = lazyScreen(() => Promise.reject(new Error('503')));
-    const load = vi.fn(() => Promise.resolve(Ready));
-    const done = preloadScreensInTurn([broken, lazyScreen(load)]).catch(() => undefined);
-    await advance(3000);
-    await done;
+  it('every ask has its own number, so a browser that remembers a failed import is asked for a new URL', async () => {
+    const attempts: number[] = [];
+    const code = lazyScreen(attempt => {
+      attempts.push(attempt);
+      return attempts.length > 4 ? Promise.resolve(Ready) : Promise.reject(new Error('gone'));
+    });
+    void code.preload().catch(() => undefined);
+    await advance(2000);
+    expect(code.missing()).toBe(true);
+    await advance(1000);
+    void code.preload().catch(() => undefined);
+    await advance(2000);
+    expect(attempts).toEqual([0, 1, 2, 3, 4]);
+    expect(code.missing()).toBe(false);
+  });
+
+  it('tells once per failed load that the code is missing, and never for one that came', async () => {
+    const missing = vi.fn();
+    const gone = lazyCode(() => Promise.reject(new Error('404')), missing);
+    void gone.preload().catch(() => undefined);
+    void gone.preload().catch(() => undefined);
+    await advance(2000);
+    expect(missing).toHaveBeenCalledTimes(1);
+    const here = lazyCode(() => Promise.resolve(Ready), missing);
+    await here.preload();
+    expect(missing).toHaveBeenCalledTimes(1);
+    expect(here.missing()).toBe(false);
+  });
+
+  it('one load serves every screen, and a screen drawn after it never shows a fallback', async () => {
+    const load = vi.fn(() => Promise.resolve({One: Ready, Two: () => <p>Lys</p>}));
+    const code = lazyCode(load);
+    const One = code.part(all => all.One);
+    const Two = code.part(all => all.Two);
+    await code.preload();
+    render(<Suspense fallback={<p>venter</p>}><One /><Two /></Suspense>);
+    expect(screen.queryByText('venter')).toBeNull();
+    expect(screen.getByText('Lys')).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sheet is not built before it is opened, says when it cannot come, and closes with a tap beside it', async () => {
+    const load = vi.fn(() => Promise.reject(new Error('404')));
+    const {Screen} = lazyScreen(load);
+    const close = vi.fn();
+    const sheet = (isOpen: boolean) => <LaterSheet name="speakers" isOpen={isOpen} onClose={close}><Screen /></LaterSheet>;
+    const {rerender} = render(sheet(false));
+    expect(load).not.toHaveBeenCalled();
+    await act(async () => {
+      rerender(sheet(true));
+      await Promise.resolve();
+    });
+    await advance(2000);
+    const card = screen.getByRole('alert');
+    fireEvent.click(card);
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(card.parentElement ?? card);
+    expect(close).toHaveBeenCalledTimes(1);
+    rerender(sheet(false));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

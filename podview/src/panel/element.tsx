@@ -19,13 +19,14 @@ import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
 import {installResync} from '../lib/ha/resync';
 import {installTalkVolume} from './talk-volume';
-import {installWallTalkGuard, useWallTalk} from './wall-talk';
+import {installWallTalkGuard, talking, useWallTalk} from './wall-talk';
 import {transport} from '../lib/ha/transport';
 import type {Hass, HassPanel} from '../lib/ha/hass';
 import {RootBoundary} from './boundary';
 import {runningBundleId, setRunningBundle} from './build';
 import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBundle, watchUnanswered} from './health';
 import type {Upkeep} from './health';
+import {laterMissing, onLaterMissing} from './screen-chunks';
 import {currentScreen, routeArea, useNav} from './nav';
 import {useRest} from './Rest';
 import {installHostLock} from './host-lock';
@@ -309,7 +310,11 @@ export class PodViewPanel extends HTMLElement {
       installHeartbeat({
         win,
         seconds: () => numberOption('heartbeat_seconds', 60),
-        subscribeDoubt: doubt => watchUnanswered(commands, doubt),
+        subscribeDoubt: doubt => {
+          const answered = watchUnanswered(commands, doubt);
+          const found = onLaterMissing(doubt);
+          return () => { answered(); found(); };
+        },
         subscribeRest: beat => {
           const idle = installIdleHome(win, transport, () =>
             !useRest.getState().active && currentScreen(useNav.getState()) === 'home' ? dimming().device : null, beat);
@@ -349,8 +354,10 @@ export class PodViewPanel extends HTMLElement {
           reloadForStaleBundle({
             answer,
             running: runningBundleId(),
-            idle: () => reloadAllowed({win}) && (useRest.getState().active ||
-              (nav.stack.length === 1 && win.performance.now() - this.#touchedAt > STALE_RELOAD_IDLE_MS)),
+            // A screen that cannot be shown, because the update took its code away, waits for nothing.
+            idle: () => reloadAllowed({win}) && (useRest.getState().active || (nav.stack.length === 1
+              ? win.performance.now() - this.#touchedAt > STALE_RELOAD_IDLE_MS
+              : laterMissing() && !talking(useWallTalk.getState()))),
             storage: lastingStore(win),
             reload: () => {
               reloadPage({win, why: 'stale-bundle'});

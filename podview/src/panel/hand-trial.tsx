@@ -6,7 +6,7 @@ import {create} from 'zustand';
 import {TRANSITION} from '../lib/motion/tokens';
 import {IconKey, TAP_SLOP} from '../ui';
 import {ScreenBoundary} from './boundary';
-import {lazyScreen} from './lazy-screen';
+import {lazyCode} from './lazy-screen';
 
 export const HAND_HOLD_MS = 1000;
 
@@ -16,7 +16,7 @@ export const openHandTrial = () => { useHandTrial.setState({open: true}); };
 export const closeHandTrial = () => { useHandTrial.setState({open: false}); };
 
 // Not one of screen-chunks.ts's: the warm-up never fetches it.
-const {Screen: HandTrial} = lazyScreen(() => import('./hand/HandTrial').then(module => module.HandTrial));
+const HandTrial = lazyCode(() => import('./hand/HandTrial')).part(module => module.HandTrial);
 
 /** Handlers for an element that answers only a press held for HAND_HOLD_MS; a tap or a scroll does nothing. */
 export function useSecretHold(onHold: () => void) {

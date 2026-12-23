@@ -14,7 +14,7 @@ import {ClockTime} from './ClockTime';
 import {Button, pressable, TapButton} from './Button';
 import {Glyph} from './glyphs';
 import {MotionList, MotionRow} from './MotionList';
-import {PendingDots} from './SheetRows';
+import {PendingDots} from './PendingDots';
 import type {FilledName, GlyphName} from './glyphs';
 import {assignRef, ScrollArea} from './ScrollArea';
 import {cx} from './tv';
