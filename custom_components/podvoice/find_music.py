@@ -64,7 +64,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .music_bridge import account_key, own_wait, patient, says_whose
+from .music_bridge import account_key, lost_login, own_wait, patient, says_whose
 
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
@@ -211,10 +211,18 @@ class _RateLimited(Exception):
 
 
 class _Unavailable(Exception):
-    def __init__(self, error: str, *, refused: bool = False) -> None:
+    def __init__(self, error: str, *, refused: bool = False, login: dict | None = None) -> None:
         super().__init__(error)
-        self.error = error
         self.refused = refused
+        # What the wall is told; `login` says whose Spotify login has ended.
+        self.told = {"error": error, **(login or {})}
+
+
+def _failed(error: HomeAssistantError, *, refused: bool = False) -> _Unavailable:
+    login = lost_login(error)
+    if login is not None:
+        return _Unavailable("spotify_login_needed", login=login)
+    return _Unavailable("podconnect_unavailable", refused=refused)
 
 
 def podconnect_account(hass: HomeAssistant) -> str | None:
@@ -533,7 +541,7 @@ class FindMusic:
                 raise _RateLimited(service) from error
             # Spotify's own no to this very thing. PodConnect's text is the same for a fault that passes.
             status = getattr(error.__cause__, "status", None)
-            raise _Unavailable("podconnect_unavailable", refused=status in (403, 404)) from error
+            raise _failed(error, refused=status in (403, 404)) from error
 
     def _pause(self, error: Exception) -> None:
         """Spotify itself asks us to wait: that holds for everybody's reads. PodConnect's own budget does not."""
@@ -615,6 +623,11 @@ class FindMusic:
                 raise _Unavailable("podconnect_unavailable")
             if self.monotonic() < self._paused_until:
                 raise _RateLimited("search_media")
+            state = self.hass.states.get(speaker)
+            if state is not None and state.state == "unavailable":
+                # So it is once the chosen account's login has ended. PodConnect's own search says why, if it can.
+                await self.search_items(account, "track", query)
+                raise _Unavailable("podconnect_unavailable")
             try:
                 response = await patient(
                     lambda: self.hass.services.async_call(
@@ -638,7 +651,7 @@ class FindMusic:
                 if "rate limit" in str(error).lower() or "429" in str(error):
                     self._pause(error)
                     raise _RateLimited("search_media") from error
-                raise _Unavailable("podconnect_unavailable") from error
+                raise _failed(error) from error
             try:
                 found = project_mixed(response, speaker)
             except ValueError as error:
@@ -713,7 +726,7 @@ class FindMusic:
                 return {"ok": True, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "items": []}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, "items": []}
+            return {"ok": False, **error.told, "items": []}
 
     # ---- Services -----------------------------------------------------------------------------------------------
 
@@ -738,7 +751,7 @@ class FindMusic:
                 return {"ok": True, **base, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", **base, "items": []}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, **base, "items": []}
+            return {"ok": False, **error.told, **base, "items": []}
         return {"ok": True, **base, "items": items}
 
     async def _search_all(self, account: str, query: str, base: dict) -> dict:
@@ -751,7 +764,7 @@ class FindMusic:
                 return {"ok": True, **base, **last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", **base, **empty}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, **base, **empty}
+            return {"ok": False, **error.told, **base, **empty}
         return {"ok": True, **base, **found}
 
     async def recent(self) -> dict:
@@ -778,7 +791,7 @@ class FindMusic:
                 return {"ok": True, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "items": []}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, "items": []}
+            return {"ok": False, **error.told, "items": []}
 
     async def collection(self, uri: str, offset: int) -> dict:
         """One passive, account-scoped page per explicit read. No output or speaker is required."""
@@ -794,7 +807,7 @@ class FindMusic:
                 return {**last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "items": []}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, "items": []}
+            return {"ok": False, **error.told, "items": []}
 
     async def _page(self, account: str, uri: str, offset: int) -> dict:
         async def read() -> dict:
@@ -864,7 +877,7 @@ class FindMusic:
                 read,
             )
         except _Unavailable as error:
-            return {"ok": False, "error": error.error}
+            return {"ok": False, **error.told}
         return {
             "ok": True,
             "uri": uri,
@@ -900,7 +913,7 @@ class FindMusic:
                 return {"ok": True, "items": last, "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "items": []}
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, "items": []}
+            return {"ok": False, **error.told, "items": []}
 
     @staticmethod
     def moods() -> dict:
@@ -1129,7 +1142,7 @@ class FindMusic:
         self._picks = {k: v for k, v in self._picks.items() if v[0] > self.monotonic()}
         shelves = []
 
-        async def fallback(error: str) -> dict:
+        async def fallback(error: str, **login: str) -> dict:
             reason = "rate_limited" if error == "rate_limited" else "ai_failed"
             previous = await self._previous_picks(whose)
             if previous or shelves:
@@ -1138,7 +1151,7 @@ class FindMusic:
                 ]
                 result = {"ok": True, "shelves": kept, "stale": reason}
             else:
-                result = {"ok": False, "error": error, "shelves": []}
+                result = {"ok": False, "error": error, **login, "shelves": []}
             # Never extend a Spotify pause or keep a failed plan for the full three hours.
             until = (
                 self._paused_until
@@ -1177,9 +1190,9 @@ class FindMusic:
             try:
                 return await self.search_items(account, "playlist", query)
             except _RateLimited:
-                failure = "rate_limited"
+                failure = {"error": "rate_limited"}
             except _Unavailable as error:
-                failure = failure or error.error
+                failure = failure or error.told
             return []
 
         used: set[str] = set()
@@ -1210,7 +1223,7 @@ class FindMusic:
                     }
                 )
             if failure:
-                return await fallback(failure)
+                return await fallback(**failure)
         filled = {s["id"] for s in shelves}
         if len(filled) != len(plan) or "ai_moment" not in filled:
             return await fallback("ai_failed")

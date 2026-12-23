@@ -263,18 +263,30 @@ _LASTING = frozenset(
 _RULES = frozenset({"room_action_not_allowed", "other_account_playing", "room_unknown"})
 
 
+def lost_login(error: Exception) -> dict | None:
+    """Whose Spotify login has ended, when that is why: {"login": the name the wall shows}, or {} when PodConnect does
+    not say whose (an older one)."""
+    if (
+        getattr(error, "translation_domain", None) != PODCONNECT
+        or getattr(error, "translation_key", None) != "spotify_login_needed"
+    ):
+        return None
+    name = _text((getattr(error, "translation_placeholders", None) or {}).get("account")).strip()
+    return {"login": name} if name else {}
+
+
 def _told(err: Exception) -> dict | None:
     """What PodConnect itself says about a call that failed; None when it says nothing the wall may pass on.
 
-    Only a code from the closed lists goes further, never the message or its placeholders (they name rooms). It is a
-    refusal only when PodConnect says that nothing happened.
+    Only a code from the closed lists goes further, never the message or its placeholders (they name rooms), but for
+    whose login has ended. It is a refusal only when PodConnect says that nothing happened.
     """
     if getattr(err, "translation_domain", None) != PODCONNECT:
         return None
     code = getattr(err, "translation_key", None)
     outcome = (getattr(err, "translation_placeholders", None) or {}).get("outcome")
     if code in _RULES or (code in _CAUSES | _LASTING and outcome == "nothing_happened"):
-        return {"ok": False, "outcome": "rejected", "reason": code}
+        return {"ok": False, "outcome": "rejected", "reason": code, **(lost_login(err) or {})}
     return {"ok": False, "outcome": "unknown"} if outcome == "unknown" else None
 
 
@@ -1307,6 +1319,9 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
             if (whose, shelf) in last:
                 return {"ok": True, "tracks": last[whose, shelf], "stale": "rate_limited"}
             return {"ok": False, "error": "rate_limited", "tracks": []}
+        login = lost_login(error)
+        if login is not None:
+            return {"ok": False, "error": "spotify_login_needed", **login, "tracks": []}
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}
     except (LookupError, TimeoutError):
         return {"ok": False, "error": "podconnect_unavailable", "tracks": []}

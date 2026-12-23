@@ -8,8 +8,10 @@ import {create, useStore} from 'zustand';
 import {commands, failed, inFlight} from '../../lib/ha/commands';
 import type {Wish} from '../../lib/ha/commands';
 import {enginePlaying} from '../../lib/ha/media';
+import {loginText} from '../../lib/ha/errors';
+import {genitive} from '../../lib/ha/outcome';
 import type {Profile, ProfileView} from '../../lib/ha/profile';
-import {chooseProfile, chooseStandard, genitive, PROFILE_KEY, spotifyOf, STANDARD_KEY, useProfile}
+import {chooseProfile, chooseStandard, PROFILE_KEY, spotifyOf, STANDARD_KEY, useProfile}
   from '../../lib/ha/profile';
 import {transport, useCatalog, useEntities, useLink} from '../../lib/ha/transport';
 import {Button, NoticeSlot, ProfileMark, Sheet, SheetBody, SheetRow, TapButton} from '../../ui';
@@ -62,8 +64,8 @@ const MISSING: Partial<Record<Profile['state'], {detail: string; title: (name: s
   needs_phone: {detail: 'Mangler at blive forbundet',
     title: name => `${name} er ikke forbundet endnu`,
     text: name => `Vælg højttaleren i Spotify på ${genitive(name)} telefon én gang.`},
-  needs_login: {detail: 'Skal kobles til igen',
-    title: name => `${name} skal kobles til igen`, text: () => 'Det gøres i Home Assistant under PodConnect.'},
+  needs_login: {detail: 'Skal logges ind igen',
+    title: loginText, text: () => 'Det gøres i Home Assistant under PodConnect.'},
   needs_update: {detail: 'Højttaleren skal opdateres',
     title: name => `${name} kan ikke vælges endnu`, text: () => 'Højttaleren skal opdateres først.'},
 };
@@ -151,10 +153,11 @@ function ProfileRows({now}: {now: ProfileView}) {
           const mine = row.id === chosen.id;
           const busy = mine && (!!switching || now.phase === 'switching');
           const promotes = keys && !row.home;
-          // Beside its key a row has no room for the room's name.
+          // Beside its key a row has no room for the room's name, nor for more than what is missing.
           const plays = playing?.id !== row.id || !place ? '' : promotes ? 'Spiller nu' : place;
-          const detail = [row.home ? 'Standard' : 'Gæst', MISSING[row.state]?.detail ?? plays].filter(Boolean)
-            .join(' · ');
+          const lacks = MISSING[row.state]?.detail;
+          const detail = lacks && promotes ? lacks
+            : [row.home ? 'Standard' : 'Gæst', lacks ?? plays].filter(Boolean).join(' · ');
           return (
             <div key={row.id} className="flex items-center gap-pv-s2 *:first:min-w-0 *:first:flex-1">
               <SheetRow data-profile-row={row.id} name={row.name} detail={detail} chosen={mine} pending={busy}

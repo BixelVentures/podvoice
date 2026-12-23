@@ -14,6 +14,7 @@ import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
 import {useNow} from '../hooks/clock';
 import {useTogether} from '../query/together';
+import {loginText} from './errors';
 import type {StartItem} from './podconnect';
 import {chosenAccount, useProfileAccount} from './profile';
 import {haKeys, serviceResponse} from './transport';
@@ -64,14 +65,17 @@ export function playedWhen(at: string | null | undefined, now: Date = new Date()
 
 // Closed failure codes from the integration; anything else is »unreadable«.
 export const FIND_ERRORS = ['addon_unavailable', 'addon_refused', 'ai_unavailable', 'ai_failed', 'ai_spent_today',
-  'ai_spent_month', 'rate_limited', 'podconnect_unavailable', 'account_unavailable', 'unreadable'] as const;
+  'ai_spent_month', 'rate_limited', 'podconnect_unavailable', 'account_unavailable', 'spotify_login_needed',
+  'unreadable'] as const;
 export type FindError = (typeof FIND_ERRORS)[number];
-const errorSchema = z.enum(FIND_ERRORS).catch('unreadable');
+// `login`: whose Spotify login has ended, while that is why.
+const refusedSchema = z.looseObject({ok: z.literal(false), error: z.enum(FIND_ERRORS).catch('unreadable'),
+  login: z.string().max(256).optional().catch(undefined)});
 
 const searchSchema = z.union([
   z.looseObject({ok: z.literal(true), kind: z.enum(['track', 'playlist']), query: z.string().max(160),
     items: z.array(itemSchema).max(10)}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 const mixedRows = (kind: FindItem['kind']) =>
   z.array(itemSchema.refine(item => item.kind === kind)).max(8);
@@ -79,7 +83,7 @@ const mixedSchema = z.union([
   z.looseObject({ok: z.literal(true), kind: z.literal('all'), query: z.string().max(160),
     top: itemSchema.nullable(), tracks: mixedRows('track'), playlists: mixedRows('playlist'),
     albums: mixedRows('album'), artists: mixedRows('artist'), shows: mixedRows('show').default([])}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 /** The page's own search: a top result, then songs, playlists, albums, artists and podcasts (as Spotify's app shows
  *  them). */
@@ -115,7 +119,7 @@ export type AiShelf = z.infer<typeof shelfSchema>;
 const picksSchema = z.union([
   z.looseObject({ok: z.literal(true), shelves: z.array(shelfSchema).max(4),
     stale: z.enum(['ai_failed', 'rate_limited']).optional()}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 
 // What the page says when a read has no rows to show: what happened and what the user can do.
@@ -131,6 +135,7 @@ export const ERROR_TEXT: Record<FindError, string> = {
   rate_limited: 'Spotify beder os vente lidt. Prøv igen om et par minutter.',
   podconnect_unavailable: 'PodConnect svarer ikke. Prøv igen om lidt.',
   account_unavailable: 'PodConnect har ikke én Spotify-konto at søge med.',
+  spotify_login_needed: loginText(),
   unreadable: 'Svaret kunne ikke læses. Prøv igen.',
 };
 
@@ -159,9 +164,11 @@ function noteWaiting(name: string, value: unknown, account: string) {
 
 export class FindFailure extends Error {
   readonly code: FindError;
-  constructor(code: FindError) {
+  readonly login: string;
+  constructor(code: FindError, login = '') {
     super(code);
     this.code = code;
+    this.login = login;
   }
 }
 
@@ -228,7 +235,7 @@ export function useMoods(enabled: boolean) {
 async function search(data: Record<string, string>, account: string) {
   const value = await read('music_search', data, searchSchema, account);
   noteWaiting(`search:${JSON.stringify(data)}`, value, account);
-  if (!value.ok) throw new FindFailure(value.error);
+  if (!value.ok) throw new FindFailure(value.error, value.login);
   return value.items;
 }
 
@@ -242,7 +249,7 @@ const searchOptions = (query: string, account: string) => ({
     const data = {query, kind: 'all'};
     const value = await read('music_search', data, mixedSchema, account);
     noteWaiting(`search:${JSON.stringify(data)}`, value, account);
-    if (!value.ok) throw new FindFailure(value.error);
+    if (!value.ok) throw new FindFailure(value.error, value.login);
     const {top, tracks, playlists, albums, artists, shows} = value;
     // The top result stands once: not again in its own row.
     const rest = (rows: FindItem[]) => rows.filter(item => item.uri !== top?.uri);
@@ -344,7 +351,7 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
         account);
       noteWaiting('picks', value, account);
       if (!value.ok) {
-        if (!NO_PICKS.has(value.error)) throw new FindFailure(value.error);
+        if (!NO_PICKS.has(value.error)) throw new FindFailure(value.error, value.login);
         const retryable = value.error === 'ai_failed' || value.error === 'addon_unavailable';
         return {shelves: [], stale: false, retryable, picksError: value.error};
       }
@@ -359,7 +366,7 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
 
 const recentSchema = z.union([
   z.looseObject({ok: z.literal(true), items: z.array(itemSchema).max(12)}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 
 // »Fortsæt«: what was listened to as contexts (podvoice.music_recent: PodConnect's recently played
@@ -375,7 +382,7 @@ export function useRecentContexts(enabled = true) {
     queryFn: async () => {
       const value = await withReadDeadline(read('music_recent', {}, recentSchema, account));
       noteWaiting('recent', value, account);
-      if (!value.ok) throw new FindFailure(value.error);
+      if (!value.ok) throw new FindFailure(value.error, value.login);
       return {items: value.items.filter(item => item.kind !== 'track')};
     },
   });
@@ -393,7 +400,7 @@ export function useTopArtists(enabled = true) {
     queryFn: async () => {
       const value = await read('music_top_artists', {}, playlistsSchema, account);
       noteWaiting('top-artists', value, account);
-      if (!value.ok) throw new FindFailure(value.error);
+      if (!value.ok) throw new FindFailure(value.error, value.login);
       return {items: libraryItems(value.items, 'artist')};
     },
   });
@@ -405,7 +412,7 @@ export function useTopArtists(enabled = true) {
 export const PLAYLISTS_STALE_MS = 15 * 60_000;
 const playlistsSchema = z.union([
   z.looseObject({ok: z.literal(true), items: z.array(itemSchema).max(20)}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 
 // PodVoice allows 10 s for these reads. A lost HA reply must not hold a warm-up slot and hide Hjem's recent
@@ -434,7 +441,7 @@ export function usePlaylists(enabled = true) {
     queryFn: async () => {
       const value = await withReadDeadline(read('music_playlists', {}, playlistsSchema, account));
       noteWaiting('playlists', value, account);
-      if (!value.ok) throw new FindFailure(value.error);
+      if (!value.ok) throw new FindFailure(value.error, value.login);
       return {items: libraryItems(value.items, 'playlist')};
     },
   });
@@ -450,7 +457,7 @@ const collectionSchema = z.union([
     next_offset: z.number().int().positive().nullable(),
     stale: z.literal('rate_limited').optional(),
   }),
-  z.object({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 
 // Spotify may skip unplayable entries or repeat tracks. Preserve its order and advance by its cursor, not row count.
@@ -464,7 +471,7 @@ export function useCollectionTracks(uri: string) {
     queryFn: async ({pageParam: offset}) => {
       const page = await withReadDeadline(read('music_collection', {uri, offset}, collectionSchema,
         account));
-      if (!page.ok) throw new FindFailure(page.error);
+      if (!page.ok) throw new FindFailure(page.error, page.login);
       if (page.uri !== uri || page.offset !== offset ||
         (page.next_offset !== null && (page.next_offset <= offset || page.next_offset >= page.total))) {
         throw new FindFailure('unreadable');
@@ -484,7 +491,7 @@ const listSchema = z.union([
   z.looseObject({ok: z.literal(true), uri: z.string(), kind: z.enum(['playlist', 'album']),
     name: z.string().min(1).max(256).nullable(), byline: z.string().max(512).nullable().catch(null),
     artwork: z.string().regex(IMAGE).nullable().catch(null), can_open: z.boolean().nullable()}),
-  z.looseObject({ok: z.literal(false), error: errorSchema}),
+  refusedSchema,
 ]);
 export interface QueueList {
   item: FindItem;
@@ -501,7 +508,7 @@ export function useList(uri: string | null, enabled: boolean): QueueList | null 
     enabled: enabled && !!uri,
     queryFn: async (): Promise<QueueList | null> => {
       const value = await withReadDeadline(read('music_context', {uri}, listSchema, account));
-      if (!value.ok) throw new FindFailure(value.error);
+      if (!value.ok) throw new FindFailure(value.error, value.login);
       if (value.uri !== uri || value.name === null) return null;
       const {kind, name, byline, artwork} = value;
       return {item: {kind, uri, name, byline, artwork}, canOpen: value.can_open};
@@ -571,7 +578,7 @@ const tracksSchema = z.looseObject({
     .max(50),
 });
 const libraryShelfSchema = z.union([tracksSchema,
-  z.looseObject({ok: z.literal(false), error: z.literal('account_unavailable')})]);
+  refusedSchema.extend({error: z.enum(['account_unavailable', 'spotify_login_needed'])})]);
 type Track = z.infer<typeof tracksSchema>['tracks'][number];
 
 // PodConnect's library shelves, the top tracks (»Topsange« in »Jeres musik«) and what was played last (»Fortsæt«).
@@ -608,7 +615,8 @@ export function useLibraryShelf(shelf: LibraryShelfKind, enabled = true) {
       );
       if (!result.ok) throw queryFailure(result);
       const {value, moved} = result.value;
-      if (!value.ok || moved) throw new FindFailure('account_unavailable');
+      if (moved) throw new FindFailure('account_unavailable');
+      if (!value.ok) throw new FindFailure(value.error, value.login);
       noteWaiting(`shelf:${shelf.kind}`, value, account);
       // The same track twice on a shelf is one card.
       const items = value.tracks
@@ -699,8 +707,12 @@ export function homeShortcuts(moment: readonly FindItem[] | undefined, recent: r
   return chosen;
 }
 
+/** Somebody's Spotify login has ended: whose, or '' for any other failure. No list can be read before it is back. */
+export const lostLoginText = (error: unknown) =>
+  error instanceof FindFailure && error.code === 'spotify_login_needed' ? loginText(error.login) : '';
+
 export const failureText = (error: unknown) =>
-  ERROR_TEXT[error instanceof FindFailure ? error.code : 'unreadable'];
+  lostLoginText(error) || ERROR_TEXT[error instanceof FindFailure ? error.code : 'unreadable'];
 
 // ---- The page's own choices ------------------------------------------------------------------------------------
 

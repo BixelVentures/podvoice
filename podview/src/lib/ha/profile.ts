@@ -1,10 +1,11 @@
 // Whose Spotify the wall uses. PodConnect owns it and says so on every room player, in one attribute
 // (podconnect_profiles): the Spotify accounts, one of them Standard (`home`) and the others guests, the chosen one
 // (whose lists, search and next start) and the one the speaker is logged in as (whose music sounds). PodConnect goes
-// back to Standard by itself. This hook is the one reader; no screen works anything out, and nothing is kept in the browser.
-// Without the attribute (one account, or an older PodConnect) nothing of this exists on the wall and nothing is asked.
-// A choice is one wish in the command store: shown at once, sent once, confirmed by the attribute; the newest tap wins.
-// It never starts or stops music: what plays goes on, and the choice counts from the next music that is chosen.
+// back to Standard by itself. This hook is the one reader; no screen works anything out, and nothing is kept in the
+// browser. Without the attribute (one account, or an older PodConnect) nothing of this exists on the wall and nothing
+// is asked. A choice is one wish in the command store: shown at once, sent once, confirmed by the attribute; the newest
+// tap wins. It never starts or stops music: what plays goes on, and the choice counts from the next music that is
+// chosen.
 import {useQueries} from '@tanstack/react-query';
 import {useStore} from 'zustand';
 import {z} from 'zod';
@@ -14,6 +15,7 @@ import {commands as appCommands, inFlight} from './commands';
 import type {CommandStore, Wish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
+import {genitive} from './outcome';
 import type {CallOutcome} from './transport';
 import {haKeys, serviceResponse, useCatalog, useEntity} from './transport';
 
@@ -194,9 +196,6 @@ export function useProfile(): ProfileView | null {
 }
 
 // ---- In words ----------------------------------------------------------------------------------------------------
-
-/** »Noras«, »Jens'«. */
-export const genitive = (name: string) => /[sxz]$/i.test(name) ? `${name}'` : `${name}s`;
 
 /** The guest account this room's music plays on, or null: Standard, radio, a stranger's, or not known. */
 export function useSoundProfile(entity: HassEntityState | null): Profile | null {

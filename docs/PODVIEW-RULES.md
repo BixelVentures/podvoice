@@ -111,7 +111,7 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 
 | Regel | PodView nu |
 |---|---|
-| Standard og gæster | én Spotify-konto er skærmens Standard, de andre er gæster (»Hvis Spotify?« i Find musik). Et valg stopper aldrig musik og gælder fra næste start. Efter 30 min uden musik er det Standard igen. Standard vælges kun på iPad'en, aldrig på en computer. Kan Standard ikke logge ind, bruges den første konto imens, og siden siger det (ejeren, 23. dec.) |
+| Standard og gæster | én Spotify-konto er skærmens Standard, de andre er gæster (»Hvis Spotify?« i Find musik). Et valg stopper aldrig musik og gælder fra næste start. Efter 30 min uden musik er det Standard igen. Standard vælges kun på iPad'en, aldrig på en computer. Kan Standard ikke logge ind, bruges den første konto imens, og siden siger det. Er en kontos login udløbet, står der »<navn>s Spotify skal logges ind igen« ved afspilleren, i listerne og på rækken (ejeren, 23. dec.) |
 | Nogen tager musikken med | hører gæsten videre et andet sted, er skærmen på sin Standard igen, og én række øverst siger »<navn> hører musik et andet sted« · »Fortsæt her · fra 2:31«. Det er sangen, som den blev forladt hjemme: tiden står stille, og hvad de hører eller gør bagefter, ændrer intet. Et tryk spiller den på Standard; deres musik røres aldrig, og intet starter af sig selv. Kan Standard ikke åbne listen, spilles køkkenets næste sange, ellers siges det. Rækken går væk ved trykket, efter 30 min, når noget spiller hjemme, når nogen vælger anden musik, eller når profilen fjernes eller logges ud (ejeren, 23. dec.) |
 
 ## Fotoalbum

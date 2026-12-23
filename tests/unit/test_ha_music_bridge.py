@@ -1269,6 +1269,15 @@ async def test_a_resume_that_fails_carries_podconnects_own_code(setup, quick, er
     assert [service for service, _ in hass.calls].count("media_play") == 1
 
 
+async def test_a_refusal_for_a_lost_login_names_the_account_and_nothing_else(setup):
+    error = podconnect_error("spotify_login_needed", "nothing_happened")
+    error.translation_placeholders["account"] = "Nora"
+    hass = setup(handlers={"move_playback": error})
+    result = await module.music_move(hass, "media_player.kokken", "media_player.stue")
+    told = {"ok": False, "outcome": "rejected", "reason": "spotify_login_needed", "login": "Nora"}
+    assert result == told
+
+
 class Response:
     def __init__(self, status, body):
         self.status = status

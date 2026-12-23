@@ -17,7 +17,7 @@ import type {CommandStore, Wish, WishPhase} from './commands';
 import {commands as appCommands, inFlight, useWish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import {profileReason, reasonText} from './errors';
+import {loginText, profileReason, reasonText} from './errors';
 import {itemSchema} from './find-music';
 import {followedMusic} from './followed';
 import {enginePlaying, playKey, queueKeyOf, revisionOf, skipKey, START_KEY} from './media';
@@ -271,15 +271,17 @@ const receiptSchema = z.looseObject({
   ok: z.boolean(),
   outcome: z.enum(['accepted', 'rejected', 'unknown']),
   reason: z.string().max(80).optional(),
+  // Whose Spotify login has ended, while that is the reason.
+  login: z.string().max(256).optional().catch(undefined),
 });
 
 export async function bridgeCall(call: ServiceCall & {returnResponse: true}, source: CommandStore['source']):
   Promise<CallOutcome> {
   const result = await serviceResponse(call, receiptSchema, source);
   if (!result.ok) return result;
-  const {outcome, reason = ''} = result.value;
+  const {outcome, reason = '', login} = result.value;
   if (outcome === 'accepted') return {ok: true, response: result.value};
-  return {ok: false, outcome, reason: reasonText(reason)};
+  return {ok: false, outcome, reason: login ? loginText(login) : reasonText(reason)};
 }
 
 // ---- Commands ---------------------------------------------------------------------------------------------------
@@ -700,9 +702,10 @@ function watchStarts(store: CommandStore) {
       const entity = store.source.read(pending.to);
       const why = pending.resumeId || entity?.state !== 'playing' ? null : gaveWay(entity, pending.profile);
       if (why) {
-        const asked = profilesOf(entity)?.profiles.find(row => row.id === pending.profile)?.name ?? '';
+        const asked = profilesOf(entity)?.profiles.find(row => row.id === pending.profile);
         const failed: StartFailure = {key: pending.key, to: pending.to, name: '', source: pending.source,
-          outcome: 'gave_way', seq: pending.seq, reason: profileReason(why, asked)};
+          outcome: 'gave_way', seq: pending.seq, reason: asked?.state === 'needs_login' ? loginText(asked.name)
+            : profileReason(why, asked?.name ?? '')};
         useSpeakers.setState({failed});
         endNotice(failed, GAVE_WAY_MS);
       }

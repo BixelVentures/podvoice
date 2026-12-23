@@ -200,7 +200,7 @@ describe('choosing', () => {
     await userEvent.click(sheet.getByRole('button', {name: /^Nora/}));
     expect(await sheet.findByText('Vælg højttaleren i Spotify på Noras telefon én gang.')).toBeTruthy();
     await userEvent.click(sheet.getByRole('button', {name: /^Emil/}));
-    expect(await sheet.findByText('Emil skal kobles til igen')).toBeTruthy();
+    expect(await sheet.findByText('Emils Spotify skal logges ind igen')).toBeTruthy();
     expect(called('music_choose_profile')).toEqual([]);
   });
 });
@@ -253,10 +253,10 @@ describe('choosing the Standard', () => {
   it('says what is missing for an account that is not connected, and sends nothing', async () => {
     mount(with_({profiles: people('ready', 'needs_login', 'needs_phone')}));
     const sheet = await openSheet(openFind());
-    expect(rows(sheet)).toEqual(['Familien Standard Valgt', 'Nora Gæst · Skal kobles til igen',
-      'Emil Gæst · Mangler at blive forbundet']);
+    expect(rows(sheet)).toEqual(['Familien Standard Valgt', 'Nora Skal logges ind igen',
+      'Emil Mangler at blive forbundet']);
     await promote(sheet, 'Nora');
-    expect(await sheet.findByText('Nora skal kobles til igen')).toBeTruthy();
+    expect(await sheet.findByText('Noras Spotify skal logges ind igen')).toBeTruthy();
     expect(called('music_choose_standard')).toEqual([]);
   });
 
@@ -300,8 +300,8 @@ describe('choosing the Standard', () => {
   it('says that the Standard has to be connected again, and whose Spotify is used meanwhile', async () => {
     mount(with_({profiles: NORA_IS_STANDARD.map(row => row.home ? {...row, state: 'needs_login'} : row)}));
     const sheet = await openSheet(openFind());
-    expect(rows(sheet)).toEqual(['Nora Standard · Skal kobles til igen', 'Viggo Gæst Valgt', 'Emil Gæst']);
-    expect(sheet.getByText('Nora skal kobles til igen')).toBeTruthy();
+    expect(rows(sheet)).toEqual(['Nora Standard · Skal logges ind igen', 'Viggo Gæst Valgt', 'Emil Gæst']);
+    expect(sheet.getByText('Noras Spotify skal logges ind igen')).toBeTruthy();
     expect(sheet.getByText(/ Viggos Spotify bruges imens\.$/)).toBeTruthy();
   });
 });
@@ -478,6 +478,51 @@ describe('a start on another profile', () => {
   });
 });
 
+describe('a guest who must log in to Spotify again', () => {
+  const JENS: FakeProfile[] = [...people('ready').slice(0, 1),
+    {id: 'p-jens', home: false, name: 'Jens', picture: null, state: 'needs_login'}];
+  // An older PodConnect does not say whose Spotify it is.
+  const TEXTS = [['Jens', 'Jens\' Spotify skal logges ind igen'], ['', 'Spotify skal logges ind igen']] as const;
+
+  it.each(TEXTS)('is what the player says when a start is refused, and nothing else (%s)', async (account, text) => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {profiles: JENS, chosen: 'p-jens', playing: 'p-home', phase: 'next_start'});
+      own.handle('media_player.play_media', () => {
+        throw Object.assign(new Error('refused'), {code: 'home_assistant_error', translation_domain: 'podconnect',
+          translation_key: 'spotify_login_needed',
+          translation_placeholders: {outcome: 'nothing_happened', ...(account ? {account} : {})}});
+      });
+    });
+    openFind();
+    act(() => {
+      startMusic(KITCHEN, {uri: FAKE_TRACKS[2]?.uri ?? '', kind: 'music', title: 'Flume', artist: 'Bon Iver',
+        artwork: null}, 'find');
+    });
+    await waitFor(() => { expect(player()).toContain(text); });
+    expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain('Blev afvist');
+  });
+
+  it.each(TEXTS)('is what every list in Find musik says, never that PodConnect is silent (%s)', async (login, text) => {
+    mount(own => {
+      fakeProfiles.install(own, {profiles: JENS, chosen: 'p-jens', playing: 'p-home', phase: 'next_start'});
+      const refused = {ok: false, error: 'spotify_login_needed', account: 'p-jens', ...(login ? {login} : {})};
+      for (const list of ['playlists', 'recent', 'top_artists', 'shelf', 'picks', 'search', 'collection']) {
+        own.handle(`podvoice.music_${list}`, () => ({response: refused}));
+      }
+    });
+    const find = openFind();
+    for (const name of ['Fortsæt', 'Jeres musik', /^Til /]) {
+      const shelf = within(await find.findByRole('region', {name}));
+      expect(await shelf.findByText(text)).toBeTruthy();
+    }
+    expect(document.body.textContent).not.toMatch(/Historikken|svarer ikke|har ikke én Spotify-konto|kunne ikke læses/);
+    await userEvent.type(find.getByRole('searchbox'), 'jazz{Enter}');
+    expect(await within(find.getByRole('group', {name: 'Søgeresultater'})).findByText(text)).toBeTruthy();
+  });
+});
+
 describe('another account than the first is Standard', () => {
   const CHOICE = {title: 'Et andet valg', artist: 'Agnes Obel', artwork: null};
   const NORAS = {profiles: NORA_IS_STANDARD};
@@ -508,20 +553,24 @@ describe('another account than the first is Standard', () => {
     ['song', 'music', 'p-home', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
     ['playlist', 'playlist', 'p-home', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
     ['song', 'music', 'p-nora', 'profile_unconfirmed', 'Kan ikke se, om profilen er ledig'],
+    // PodConnect cannot see it because the login has ended: his own row says so.
+    ['album', 'playlist', 'p-nora', 'profile_unconfirmed', 'Viggos Spotify skal logges ind igen'],
     ['playlist', 'playlist', 'p-nora', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
   ] as const)('plays the %s there when Viggo listens elsewhere, and says why for 6 s (%s, %s, %s)',
     async (_what, kind, playing, reason, text) => {
       const uri = kind === 'music' ? FAKE_TRACKS[2]?.uri ?? '' : `spotify:playlist:${'B'.repeat(22)}`;
+      const home = {...NORAS, profiles: NORA_IS_STANDARD.map((row): FakeProfile =>
+        row.id === 'p-home' && text.includes('logges ind') ? {...row, state: 'needs_login'} : row)};
       mount(own => {
         own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
-        fakeProfiles.install(own, {...NORAS, chosen: 'p-home', playing, phase: 'next_start'});
+        fakeProfiles.install(own, {...home, chosen: 'p-home', playing, phase: 'next_start'});
         own.handle('media_player.play_media', () => ({}));
       });
       openFind();
       act(() => { startMusic(KITCHEN, {uri, kind, ...CHOICE}, 'find'); });
       await waitFor(() => { expect(player()).toContain('Agnes Obel · Viggos Spotify'); });
       act(() => {
-        fakeProfiles.put(fake, {...NORAS, chosen: 'p-nora', playing: 'p-nora', phase: 'failed', reason});
+        fakeProfiles.put(fake, {...home, chosen: 'p-nora', playing: 'p-nora', phase: 'failed', reason});
         fake.patch(KITCHEN, 'playing', {podconnect_account: 'other'});
       });
       act(() => {

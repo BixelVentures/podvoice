@@ -71,7 +71,7 @@ describe('HA errors in short Danish', () => {
     ['spotify_paused', 'Spotify holder en pause · prøv igen om lidt'],
     ['spotify_unreachable', 'Spotify svarer ikke lige nu'],
     ['spotify_refused', 'Spotify sagde nej'],
-    ['spotify_login_needed', 'Spotify skal logges ind igen i Home Assistant'],
+    ['spotify_login_needed', 'Spotify skal logges ind igen'],
     ['speaker_not_on_spotify', 'Spotify kan ikke se højttaleren lige nu'],
     ['speaker_unreachable', 'Højttaleren svarer ikke'],
     ['speaker_not_ready', 'Højttaleren er ikke klar'],

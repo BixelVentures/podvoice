@@ -6,7 +6,7 @@ import {useSpeakerFault} from '../../lib/diagnostics/speaker';
 import type {AiShelf, DayPart, FindItem, LibraryTab, MixedResults, MoodGroup} from '../../lib/ha/find-music';
 import {
   continueItems, DAY_PART_THEME, dayPartOf, dayPartTitle, ERROR_TEXT, FIND_WAITING_TEXT, FindFailure, failureText,
-  KIND_LABEL, mixedCount, orderByDayPart, playedWhen, searchAgain, SHELVES, useFindChoices,
+  KIND_LABEL, lostLoginText, mixedCount, orderByDayPart, playedWhen, searchAgain, SHELVES, useFindChoices,
   useLibraryShelf, useMoods, usePicks, usePlaylists, useRecentContexts, useSearch, useTheme,
   isCollection, useCollectionTracks, useTopArtists, useWaitingReads,
 } from '../../lib/ha/find-music';
@@ -209,7 +209,7 @@ function Continue({contexts, recent, destination}: {contexts: ReturnType<typeof 
       <section className="flex min-w-0 flex-col gap-3" aria-labelledby="find-continue">
         <ShelfHeading id="find-continue" title={CONTINUE} />
         <PlaceMessage className="h-48" retry={() => { for (const read of failed) void read.refetch(); }}>
-          Historikken kunne ikke hentes.
+          {failed.map(read => lostLoginText(read.error)).find(Boolean) ?? 'Historikken kunne ikke hentes.'}
         </PlaceMessage>
       </section>
     ) : null;
@@ -651,7 +651,7 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
   const empty = pages?.[0]?.total === 0;
   const message = limited ? ERROR_TEXT.rate_limited
     : read.isFetchNextPageError ? 'Resten af sangene kunne ikke hentes.'
-      : read.isError ? 'Sangene kan ikke vises lige nu.'
+      : read.isError ? lostLoginText(read.error) || 'Sangene kan ikke vises lige nu.'
         : empty ? 'Her er ingen sange endnu.'
           : pages && !tracks.length && !read.hasNextPage ? 'Ingen tilgængelige sange.'
             : pages?.some(page => page.stale) ? FIND_WAITING_TEXT : '';
