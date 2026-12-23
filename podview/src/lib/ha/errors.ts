@@ -73,6 +73,7 @@ const PODCONNECT = {
   not_for_radio: 'Det kan radioen ikke',
   superseded: 'Et nyere tryk tog over',
   home_cannot_play: 'Husets Spotify kan ikke spille den musik',
+  offer_gone: 'Musikken venter ikke her længere',
 };
 
 export const RULES: readonly Rule[] = [

@@ -79,6 +79,7 @@ describe('HA errors in short Danish', () => {
     ['room_not_playing', 'Der spilles ikke noget i rummet'],
     ['not_for_radio', 'Det kan radioen ikke'],
     ['superseded', 'Et nyere tryk tog over'],
+    ['offer_gone', 'Musikken venter ikke her længere'],
   ])('PodConnect’s %s says that nothing happened, and why', (key, reason) => {
     expect(podconnect(key, {outcome: 'nothing_happened'})).toMatchObject({outcome: 'rejected', reason});
     expect(podconnect(key, {outcome: 'unknown'})).toEqual({outcome: 'unknown', reason: 'timeout'});
