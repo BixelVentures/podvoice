@@ -1,5 +1,6 @@
 // Fingers on the glass as a browser reports them: for every finger its pointer event, then the touch event that names
 // all that are down. Listeners hear them in the browser's order; positions are client pixels.
+// The touches carry a hand's own times (a finger every 12 ms, a move every 16), however slowly the test runs.
 import {act} from '@testing-library/react';
 
 export interface Spot {
@@ -8,6 +9,7 @@ export interface Spot {
 }
 
 export class Fingers {
+  private now = performance.now();
   private down = new Map<number, Spot & {target: Element}>();
 
   private pointer(type: string, id: number, spot: Spot, target: EventTarget) {
@@ -22,11 +24,16 @@ export class Fingers {
     const touches = [...this.down].map(([identifier, spot]) => ({identifier, clientX: spot.x, clientY: spot.y,
       radiusX: 12, radiusY: 12, target: spot.target}));
     const event = Object.assign(new Event(type, {bubbles: true, cancelable: true}), {touches, changedTouches: []});
+    Object.defineProperty(event, 'timeStamp', {value: this.now});
     target.dispatchEvent(event);
     return event;
   }
 
+  /** The hand stays as it is for a while. */
+  rest(ms: number) { this.now += ms; }
+
   land(id: number, spot: Spot, target: Element) {
+    this.now += 12;
     act(() => {
       this.down.set(id, {...spot, target});
       this.pointer('pointerdown', id, spot, target);
@@ -37,6 +44,7 @@ export class Fingers {
   /** All that are down move by (dx, dy). True: the page kept the move from the browser. */
   move(dx: number, dy: number, only?: readonly number[]): boolean {
     let prevented = false;
+    this.now += 16;
     act(() => {
       for (const [id, spot] of this.down) {
         if (only && !only.includes(id)) continue;
@@ -51,6 +59,7 @@ export class Fingers {
   }
 
   lift(...ids: number[]) {
+    this.now += 8;
     act(() => {
       for (const id of ids.length ? ids : [...this.down.keys()]) {
         const spot = this.down.get(id);

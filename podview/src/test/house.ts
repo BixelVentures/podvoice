@@ -17,3 +17,6 @@ export const BOAT: HousePlan = {
       stairs: [box(160, 220, 200, 300)], openings: [box(20, 180, 100, 280)]},
   ],
 };
+
+/** The boat with a car on the quay. */
+export const PARKED: HousePlan = {...BOAT, car: {at: [100, -80], angle: 90, length: 110}};

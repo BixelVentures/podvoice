@@ -8,7 +8,7 @@ import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import {transport} from '../lib/ha/transport';
 import {resetTapGuard} from '../ui';
 import {Fingers} from '../test/fingers';
-import {BOAT} from '../test/house';
+import {BOAT, PARKED} from '../test/house';
 import {currentScreen, resetNav, useNav} from './nav';
 import {useRest} from './Rest';
 import {Shell} from './Shell';
@@ -104,13 +104,13 @@ describe('three fingers on Hjem', () => {
     expect(document.documentElement.hasAttribute('data-pv-hand')).toBe(false);
   });
 
-  it('a finger that lifts midway, a pinch, and touches the system takes: nothing', async () => {
+  it('a finger that lifts midway, a pinch, and touches the system takes: nothing', () => {
     const midway = new Fingers();
     for (let id = 1; id <= 3; id++) midway.land(id, {x: 300 + id * 60, y: 400}, tile());
     midway.move(60, 0);
     midway.lift(2);
     for (let n = 0; n < 6; n++) midway.move(40, 0);
-    await act(() => new Promise(done => { setTimeout(done, 200); }));
+    midway.rest(200);
     midway.lift();
     expect(on()).toBe('home');
     const pinch = new Fingers();
@@ -344,6 +344,38 @@ describe('the house', () => {
     expect(glows()).toBe(1);
     act(() => { fake.setConnected(false); });
     expect(glows()).toBe(0);
+  });
+
+  describe('the car', () => {
+    const parked = () => find('#house').getAttribute('data-car');
+    const has = (data: object | null, house: object = PARKED) => {
+      fake.commands.set('podvoice/house_read', () => ({house}));
+      fake.handle('podvoice.vehicle_panel_state', () => ({response: {schema: 'podvoice.vehicle_panel.v1',
+        vehicles: data ? [{deviceId: 'boat-car', name: 'Trillebør', status: 'observed', connection: {state: 'online'},
+          data}] : []}}));
+      act(() => { transport.resync(); });
+    };
+
+    it('stands where the plan has it, turns with the house, and is nothing to press', async () => {
+      has({locked: true});
+      await open();
+      await waitFor(() => { expect(parked()).toBe('known'); });
+      const calls = fake.calls.length;
+      tapAt({x: 5, y: 5});
+      expect(fake.calls).toHaveLength(calls);
+      act(() => { fake.setConnected(false); });
+      expect(parked()).toBe('unknown');
+    });
+
+    it.each([
+      ['Home Assistant has none', null, PARKED], ['it is driving', {shiftState: 'd'}, PARKED],
+      ['the plan has no place for it', {locked: true}, BOAT],
+    ])('is not there when %s', async (_name, data, house) => {
+      has(data, house);
+      await open();
+      await later(300);
+      expect(parked()).toBeNull();
+    });
   });
 
   it('asks for no frame while nothing moves', async () => {
