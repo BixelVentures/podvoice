@@ -196,7 +196,6 @@ export async function measure(parts: MeasureParts): Promise<Line[]> {
     tell('Stå stille et øjeblik', 'Skærmen ser på sine kameraer.');
     const pick = await openFront(media);
     await show(pick.stream);
-    look(video, performance.now());   // the finder's first look takes seconds: not while anything is timed
     const all = (await media.enumerateDevices()).filter(device => device.kind === 'videoinput');
     put('Kameraer', all.map(device => device.label || '(uden navn)').join(' · '));
     put('Valgt', `${pick.label}${pick.wide ? '' : ' (ikke den brede)'} · ${pick.tried.join(', ') || 'husket'}`);
