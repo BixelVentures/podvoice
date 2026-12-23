@@ -325,13 +325,13 @@ function Pocket({children, className}: {children: ReactNode; className: string})
   </motion.div>;
 }
 
-/** The field the two keys share. It fades at the size it had, under the one key that stays. */
+/** The field the two keys share, behind them both. It fades at the size it had, under the one key that stays. */
 function ChadField() {
   const reduced = useReducedMotion() ?? false;
   const present = useIsPresent();
   const field = useRef<HTMLSpanElement>(null);
   return <motion.span ref={field} aria-hidden="true"
-    className="pointer-events-none absolute inset-0 rounded-pv-pill bg-pv-line" initial={{opacity: 0}}
+    className="pointer-events-none absolute inset-0 -z-1 rounded-pv-pill bg-pv-line" initial={{opacity: 0}}
     animate={{opacity: 1}} exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
     <Stays part={field} present={present} />
   </motion.span>;
@@ -352,7 +352,7 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
   const words = useRef<HTMLSpanElement>(null);
   useGlide(history, words);
   return (
-    <div data-topbar="chad" className={cx('relative flex items-center justify-center rounded-pv-pill',
+    <div data-topbar="chad" className={cx('relative isolate flex items-center justify-center rounded-pv-pill',
       !alone && 'h-14 p-1')}>
       <AnimatePresence initial={false}>
         {alone ? null : <ChadField key="field" />}

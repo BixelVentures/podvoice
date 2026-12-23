@@ -335,7 +335,14 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             reconcile.assert_not_awaited()
             await self.heartbeat(self.digest, ipad_app=True, **beat)
             web.assert_called_once_with(
-                self.viewer.id, "dev-ipad", True, 75, 50, client_id=None, idle_home=False
+                self.viewer.id,
+                "dev-ipad",
+                True,
+                75,
+                50,
+                client_id=None,
+                idle_home=False,
+                dark=False,
             )
             native.assert_not_called()
             reconcile.assert_awaited_once()
@@ -353,6 +360,7 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             rest=False,
             web_client="a" * 32,
             web_idle_home=True,
+            web_dark=True,
             web_dim_device_id="dev-ipad",
         )
         with patch.object(wall, "web_dim_activity", return_value=False) as web:
@@ -360,7 +368,14 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
             web.assert_not_called()
             await self.heartbeat(self.digest, screen="home", ipad_app=True, **beat)
             web.assert_called_with(
-                self.viewer.id, "dev-ipad", False, 80, 60, client_id="a" * 32, idle_home=True
+                self.viewer.id,
+                "dev-ipad",
+                False,
+                80,
+                60,
+                client_id="a" * 32,
+                idle_home=True,
+                dark=True,
             )
             await self.heartbeat(self.digest, screen="weather", ipad_app=True, **beat)
             self.assertFalse(web.call_args.kwargs.get("idle_home"))

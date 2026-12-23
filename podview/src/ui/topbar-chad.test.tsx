@@ -100,3 +100,13 @@ it('lets the player and the weather trade places in the bar, one fading as the o
     MotionGlobalConfig.skipAnimations = true;
   }
 });
+
+it('keeps the grey field behind Chad: a field over him left the bar empty (23 Dec 2026)', () => {
+  render(<Topbar {...base} svar={{current: false, onPress: vi.fn()}}
+    chad={{phase: 'ready', inPanel: false, onPress: vi.fn()}} />);
+  const bar = screen.getByRole('button', {name: 'Tal med Chad'}).closest('[data-topbar="chad"]');
+  const field = bar?.querySelector(':scope > .bg-pv-line');
+  expect(field?.classList.contains('-z-1')).toBe(true);
+  // … and in front of the bar's own ground.
+  expect(bar?.classList.contains('isolate')).toBe(true);
+});
