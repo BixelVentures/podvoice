@@ -419,6 +419,8 @@ _CHOICE_BUDGET = 16.0
 _ADD_BUDGET = 10.0
 # How long a choice waits for a queue read that is under way before the read gives way and starts over after it.
 _READ_YIELDS = 1.0
+# How long next or previous may take to move the queue: until then, the song that plays may be on its way out.
+_SKIP_LANDS = 3.0
 # How long a pause may take to be seen on the room.
 _PAUSE_LANDS = 5.0
 _CHOICE_RETRY = 0.6
@@ -443,6 +445,8 @@ class _Desk:
     pressed_at: dict[str, float] = field(default_factory=dict)
     # When a pause was last asked for: it may land after a row that was pressed later.
     pauses: dict[str, float] = field(default_factory=dict)
+    # When next or previous was last asked for.
+    skips: dict[str, float] = field(default_factory=dict)
     reads: dict[str, asyncio.Task] = field(default_factory=dict)
     choosing: int = 0
     wanted: asyncio.Event = field(default_factory=asyncio.Event)
@@ -525,6 +529,8 @@ def follow_commands(hass: HomeAssistant, data: dict) -> None:
             _desk(hass).press(entity_id)
             if data["service"] in ("media_pause", "media_play_pause"):
                 _desk(hass).pauses[entity_id] = asyncio.get_running_loop().time()
+            if data["service"] in ("media_next_track", "media_previous_track"):
+                _desk(hass).skips[entity_id] = asyncio.get_running_loop().time()
 
 
 async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
@@ -876,7 +882,10 @@ async def music_queue_play(
                 detail = {"reason": "not_prepared"}
         reason = detail["reason"]
         if reason == "plays":
-            return {"ok": True, "outcome": "accepted"}
+            if loop.time() - desk.skips.get(entity_id, -_SKIP_LANDS) >= _SKIP_LANDS:
+                return {"ok": True, "outcome": "accepted"}
+            # An older press, next or previous, may still take the song away: the choice is made again then.
+            reason = "pending"
         room = room_of(hass, entity_id) or room
         # Between two songs a room may be idle for a moment (the song pressed before this one begins): not a pause.
         between = plays and room.state is not None and room.state.state == "idle"

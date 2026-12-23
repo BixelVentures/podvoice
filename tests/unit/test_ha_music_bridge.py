@@ -863,6 +863,87 @@ async def test_a_choice_podconnect_never_sent_is_made_again_and_a_superseded_one
     assert receipts == []
 
 
+async def test_a_row_waits_out_a_start_that_is_logging_in_and_is_sent_once_it_is_taken(
+    setup, quick
+):
+    # Somebody's earlier start is logging in: PodConnect sends no row meanwhile (`room_queue_not_sent`, time after time).
+    refused = {"ok": False, "outcome": "rejected", "error_kind": "room_queue_not_sent"}
+    receipts = [refused, refused, refused, {"ok": True, "outcome": "accepted"}]
+    hass = setup(handlers={"control_room_queue": lambda data: receipts.pop(0)})
+    assert (await module.music_queue_play(hass, KITCHEN, OPTION, URI))["ok"]
+    names = [name for name, _ in hass.calls]
+    # Every new try is a new choice on a new read; the one that was taken is the last.
+    assert receipts == []
+    assert names.count("get_room_queue_controls") == names.count("prepare_room_queue") == 4
+
+
+async def test_a_start_that_is_newer_than_the_row_ends_it_while_it_is_tried_again(setup, quick):
+    def commit(data):
+        module.follow_commands(
+            hass,
+            {
+                "domain": "media_player",
+                "service": "play_media",
+                "service_data": {"entity_id": KITCHEN},
+            },
+        )
+        return {"ok": False, "outcome": "rejected", "error_kind": "room_queue_not_sent"}
+
+    hass = setup(handlers={"control_room_queue": commit})
+    result = await module.music_queue_play(hass, KITCHEN, OPTION, URI)
+    assert result == {"ok": False, "outcome": "rejected", "reason": "superseded"}
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
+
+
+@pytest.mark.parametrize("named", [True, False])
+async def test_the_row_that_still_plays_is_chosen_again_when_a_skip_takes_it_away(
+    setup, quick, monkeypatch, named
+):
+    # Previous, and 0.1 s later the song that still plays: the row is the newer press, so it plays in the end.
+    monkeypatch.setattr(module, "_SKIP_LANDS", 0.1, raising=False)
+    now = "spotify:track:" + "D" * 22
+    reads = []
+
+    def controls(data):
+        reads.append(1)
+        if len(reads) < 3:
+            return {**queue_value(), **({"playing": "e" * 24} if named else {})}
+        hass.state_rows[KITCHEN].attributes["media_content_id"] = URI
+        return queue_value(items=[{"option_id": "e" * 24, "index": 0, "uri": now, "name": "Nu"}])
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    hass.state_rows[KITCHEN].attributes["media_content_id"] = now
+    module.follow_commands(
+        hass,
+        {
+            "domain": "media_player",
+            "service": "media_previous_track",
+            "service_data": {"entity_id": KITCHEN},
+        },
+    )
+    assert (await module.music_queue_play(hass, KITCHEN, "e" * 24, now))["ok"]
+    assert hass.calls[-1][0] == "control_room_queue"
+    assert hass.calls[-1][1]["args"]["occurrence_id"] == "e" * 24
+
+
+async def test_the_row_that_still_plays_is_answered_when_the_skip_changed_nothing(
+    setup, quick, monkeypatch
+):
+    # Previous a while into a song starts it over: the song that plays is still the one that was asked for.
+    monkeypatch.setattr(module, "_SKIP_LANDS", 0.05, raising=False)
+    hass = setup(handlers={"get_room_queue_controls": {**queue_value(), "playing": "e" * 24}})
+    module.follow_commands(
+        hass,
+        {
+            "domain": "media_player",
+            "service": "media_previous_track",
+            "service_data": {"entity_id": KITCHEN},
+        },
+    )
+    assert (await module.music_queue_play(hass, KITCHEN, "e" * 24, URI))["ok"]
+    assert "control_room_queue" not in [name for name, _ in hass.calls]
+
+
 async def test_many_screens_reading_at_once_share_the_read_that_waits(setup):
     async def controls(data):
         await asyncio.sleep(0.005)
