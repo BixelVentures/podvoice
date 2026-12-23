@@ -23,7 +23,7 @@ import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
 import {keepUses, toldChad, useSvarUse} from './svar-use';
 import {SvarDetail} from './SvarDetail';
-import {SvarShelf} from './SvarShelf';
+import {SvarList} from './SvarList';
 
 export const VOICE_PHASE_ENTITY = 'sensor.podvoice_voice_phase';
 
@@ -230,8 +230,9 @@ export function AnswersScreen() {
   const newest = threads[0]?.followUps[0] ?? threads[0]?.main;
   const expanded = !!selected && page?.expanded === answerKey(selected);
   const art = selected && answerArtKind(selected);
-  useScreenTitle('answers', selected ? (art ? LABELS[art] : svarKind(selected)) : 'Tidligere svar');
-  // The shelf starts with the newest: what comes while its top is in sight has been seen.
+  const listName = newAnswers ? 'Samtaler' : 'Tidligere svar';
+  useScreenTitle('answers', selected ? (art ? LABELS[art] : svarKind(selected)) : listName);
+  // The list starts with the newest: what comes while its top is in sight has been seen.
   const [atTop, setAtTop] = useState(true);
   const [seen, setSeen] = useState<Set<string> | null>(null);
   const known = answers.map(answerKey);
@@ -249,7 +250,7 @@ export function AnswersScreen() {
   useEffect(() => {
     if (data?.ok && !missing) keepUses(receipts.split(','));
   }, [data, missing, receipts]);
-  // What was just used stands first on the shelf (SvarShelf.tsx): going back shows it, not the place it was found.
+  // What was just used stands first in the list (SvarList.tsx): going back shows it, not the place it was found.
   useEffect(() => useSvarUse.subscribe(() => {
     if (useNav.getState().stack.at(-1)?.answer) setOffset(0);
   }), []);
@@ -307,7 +308,7 @@ export function AnswersScreen() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {state ? <Notice compact level={link.connected ? 'fejl' : 'info'} title={state.title} /> : null}
           {newAnswers ? (
-            <SvarShelf threads={threads} scrollTop={offset} onScrollTop={value => {
+            <SvarList threads={threads} scrollTop={offset} onScrollTop={value => {
               scroll.current = value;
               setAtTop(value < 60);
             }} building={building} onOpen={choose} />
@@ -321,7 +322,7 @@ export function AnswersScreen() {
           )}
         </div>
       ) : (
-        <SvarCard className="h-[458px] w-full bg-pv-surface" icon="answer" kind="Tidligere svar" time=""
+        <SvarCard className="h-[458px] w-full bg-pv-surface" icon="answer" kind={listName} time=""
           title={state?.title ?? 'Ingen svar endnu'} building={building}>
           {state?.detail ? <p className="max-w-[520px] text-[17px] leading-6 text-pv-ink-3" role="status">
             {state.detail}</p> : null}

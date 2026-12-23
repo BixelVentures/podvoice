@@ -8,7 +8,7 @@ import type {Interaction, Picture, Source, TypedContent, VisualContent} from '..
 import {weatherFacts} from '../../lib/answers/weather-display';
 import type {Answer} from '../../screens/answers/types';
 import {underBars} from '../../ui/SvarScene';
-import {svarGlyph, svarHomeDomain, svarTone} from './svar-model';
+import {svarGlyph, svarHomeDomain, svarOwnName, svarTone} from './svar-model';
 
 export type SceneHero = BoardHero
   /** A state in words (»Tændt«) or a measured figure, with what it says about itself. */
@@ -126,8 +126,8 @@ function visualScene(answer: Answer, content: VisualContent): Pick<Scene, 'hero'
 export function sceneOf(answer: Answer): Scene | null {
   const options = {ownerReceiptIds: answer.ownerReceiptIds ?? [],
     allowConversation: answer.provenance?.kind === 'ai_explanation'};
-  const asked = (answer.title ?? '').trim();
-  const named = (summary: string) => (asked && asked !== summary && asked !== 'Svar fra PodVoice' ? asked : '');
+  const asked = svarOwnName(answer);
+  const named = (summary: string) => (asked === summary ? '' : asked);
   try {
     if (answer.kind === 'board') {
       const {summary, topic, hero, facts, actions, sources} = validateBoard(answer.content, options);
@@ -151,33 +151,6 @@ export function sceneOf(answer: Answer): Scene | null {
     return null;
   }
   return null;
-}
-
-/** The answer in the fewest signs, for the shelf: its figure, its first or its highest. Null when words say it best. */
-export function gistOf({hero}: Scene): string | null {
-  const short = (text: string | null | undefined, most = 18) => (text && text.length <= most ? text : null);
-  switch (hero?.kind) {
-    case 'number':
-    case 'word':
-      return short([hero.value, hero.unit].filter(Boolean).join(hero.unit === '°' ? '' : ' '));
-    case 'match':
-      return hero.homeScore === null || hero.awayScore === null ? null
-        : `${String(hero.homeScore)} – ${String(hero.awayScore)}`;
-    case 'quantity':
-      return short(`${String(hero.portions)} ${hero.of}`);
-    case 'steps':
-      return `${String(hero.steps.length)} trin`;
-    case 'timeline':
-      return short(hero.events[0]?.time);
-    case 'list':
-      return hero.check ? `${String(hero.items.length)} ting` : null;
-    case 'comparison': {
-      const bars = barsOf(hero);
-      return short(bars?.find(item => item.share === 1)?.text);
-    }
-    default:
-      return null;
-  }
 }
 
 /** What the answer already had ticked when it was made. */
@@ -232,6 +205,12 @@ export function shareOf(hero: Extract<BoardHero, {kind: 'number'}>): number | nu
   const value = figure(hero.value);
   const total = hero.unit === '%' ? 100 : figure(hero.total)?.value;
   return value && total && value.value <= total ? value.value / total : null;
+}
+
+/** The time of day an answer is about: what the clock beside it shows. */
+export function timeOf({hero}: Scene): {hour: number; minute: number} | null {
+  const said = hero?.kind === 'number' ? hero.value : hero?.kind === 'timeline' ? hero.events[0]?.time : null;
+  return clockOf(said ?? '');
 }
 
 /** A clock time (»15.38«), for a clock that shows it. */

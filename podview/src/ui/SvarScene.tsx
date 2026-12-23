@@ -1,6 +1,7 @@
 // The Svar screen's picture: one answer as one scene on a tinted table. The words stand to the left at a size that is
-// read from the stove, Chad sits in the picture itself, and what can be done lies along the bottom. Everything here
-// only draws and reports taps: what an answer means and what a press does is the panel's (panel/screens/SvarDetail.tsx).
+// read from the stove, Chad stands bottom right in the same place on every answer, and what can be done lies along the
+// bottom to his left. Everything here only draws and reports taps: what an answer means and what a press does is the
+// panel's (panel/screens/SvarDetail.tsx).
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import type {BoardHero, Labelled, PictureHero, Topic} from '../lib/answers/board';
@@ -14,15 +15,15 @@ import type {Paint} from './dots';
 import {Glyph} from './glyphs';
 import type {FilledName, GlyphName} from './glyphs';
 import {ScrollArea} from './ScrollArea';
-import {bar, clock, earth, pitch, pot, PROP_DOTS, PROPS, share, stars, sunlight} from './svar-props';
+import {bar, clock, earth, pitch, pot, PROP_DOTS, PROPS, share, stars, sun} from './svar-props';
 import {cx} from './tv';
 
 /** The scene in stage px. Every hero is laid out inside these. */
 export const SCENE = {w: 1132, h: 692, edge: 40, floor: 116} as const;
 const DOT = 8;
 const PROP = {w: PROP_DOTS.w * DOT, h: PROP_DOTS.h * DOT} as const;
-// The right third belongs to Chad and what he sits on.
-const RIGHT = SCENE.w - SCENE.edge - PROP.w;
+// The right third belongs to the topic's own thing, level with the main words, and to Chad under it.
+const RIGHT = {left: SCENE.w - SCENE.edge - PROP.w, top: 168} as const;
 
 interface Tone {
   table: string;
@@ -66,34 +67,20 @@ function useToneDots({dots, rest, evening}: Tone): readonly [dots: string, rest:
 
 // ---- Where Chad is ---------------------------------------------------------------------------------------------------
 
-/** His feet in the picture (from the scene's top left), how large he is, and whether he stands behind what is drawn. */
-export interface Spot {
-  x: number;
-  foot: number;
-  size: number;
-  behind?: boolean;
-  /** Something is drawn right behind him: his halftone is filled, so it does not show through him. */
-  filled?: boolean;
-}
-export const CHAD_SIZE = 236;
+/** Chad's own body on the table, from its top left: the same on every answer (owner, 23 Dec). */
+export const CHAD = {left: 912, top: 510, width: 180, height: 160} as const;
 const FLOOR = SCENE.h - SCENE.floor;
-
-export function propSpot(topic: Topic, size = CHAD_SIZE): Spot {
-  const {seat, behind} = PROPS[topic];
-  return {x: RIGHT + seat.x * DOT, foot: FLOOR - PROP.h + seat.y * DOT, size, ...(behind ? {behind} : {}),
-    ...(topic === 'hjem' ? {filled: true} : {})};
-}
-/** By the bottom edge, for an answer that needs the whole table. */
-export const CORNER: Spot = {x: 98, foot: SCENE.h - 22, size: 132};
+/** What crosses the whole table ends here, over his head. */
+const OVER_CHAD = 'bottom-[192px]';
 
 export function TopicProp({topic, time = null, dot = DOT, className}: {topic: Topic;
   time?: {hour: number; minute: number} | null; dot?: number; className?: string}) {
-  const paint = topic === 'tid' && time ? clock(time) : PROPS[topic].paint;
+  const paint = topic === 'tid' && time ? clock(time) : PROPS[topic];
   return <Dots width={PROP_DOTS.w * dot} height={PROP_DOTS.h * dot} paint={paint} value={.62} dot={dot}
     {...(className ? {className} : {})} />;
 }
 const RightProp = ({topic, time = null}: {topic: Topic; time?: {hour: number; minute: number} | null}) => (
-  <div className="absolute" style={{left: RIGHT, top: FLOOR - PROP.h}}><TopicProp topic={topic} time={time} /></div>
+  <div className="absolute" style={RIGHT}><TopicProp topic={topic} time={time} /></div>
 );
 
 // ---- Words -----------------------------------------------------------------------------------------------------------
@@ -112,12 +99,16 @@ export const fit = (text: string, sizes: Sizes, width: number) => {
 const stands = (text: string, px: number, width: number, lines: number) =>
   text.split(/[\s-]+/).every(word => word.length * .54 * px <= width) && text.length * .5 * px <= width * lines * .9;
 
-const HEADLINE = [[34, 'text-[52px] leading-[56px]'], [64, 'text-[44px] leading-[48px]'],
-  [110, 'text-[34px] leading-[40px]'], [600, 'text-[26px] leading-[34px]']] as const;
+const HEADLINE: Sizes = [[34, 'text-[52px] leading-[56px]'], [64, 'text-[44px] leading-[48px]'],
+  [110, 'text-[34px] leading-[40px]'], [600, 'text-[26px] leading-[34px]']];
+// Beside a long list the headline has two lines at most, or three small ones.
+const BESIDE: Sizes = [[34, 'text-[44px] leading-[48px]'], [64, 'text-[34px] leading-[40px]'],
+  [600, 'text-[26px] leading-[34px]']];
 
-export function Headline({children, className, width = 640}: {children: string; className?: string; width?: number}) {
+export function Headline({children, className, width = 640, sizes = HEADLINE}: {children: string; className?: string;
+  width?: number; sizes?: Sizes}) {
   return <h2 className={cx('font-bold tracking-[-.028em] text-balance wrap-break-word',
-    fit(children, HEADLINE, width), className)}>{children}</h2>;
+    fit(children, sizes, width), className)}>{children}</h2>;
 }
 
 export interface SceneFact {
@@ -221,12 +212,19 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
   headline: string; portions: number; of: string; rows: readonly AmountRow[]; facts: readonly SceneFact[];
   changed: boolean; level: number; onPortions: (next: number) => void}) {
   const tone = TOPIC_TONE[topic];
-  const tight = rows.length + facts.length > 4;
+  const tight = rows.length + facts.length > 3;
+  // Over Chad there is room for five amounts; a longer list begins beside the headline. Facts stand under a short list,
+  // else under the headline.
+  const long = rows.length > 5;
+  const below = rows.length < 4 && facts.length < 3;
+  const small = long || (!below && facts.length > 0);
   return (
     <>
-      <div className="absolute top-[84px] right-10 left-10"><Headline>{headline}</Headline></div>
+      <div className={cx('absolute top-[84px] left-10', long ? 'w-[600px]' : 'right-10')}>
+        <Headline {...(small ? {sizes: BESIDE, width: 600} : {})}>{headline}</Headline>
+        {below ? null : <Facts facts={facts} tone={tone} className="mt-4 max-w-[360px]" />}</div>
       <div className="absolute" style={{left: 20, top: FLOOR - PROP.h - 8}}>
-        <Dots width={PROP.w} height={PROP.h} paint={topic === 'mad' ? pot : PROPS[topic].paint} value={level} />
+        <Dots width={PROP.w} height={PROP.h} paint={topic === 'mad' ? pot : PROPS[topic]} value={level} />
       </div>
       <div role="group" aria-label="Mængde" className="absolute top-[212px] bottom-[116px] left-[412px] flex w-[196px]
         flex-col items-center justify-between">
@@ -240,12 +238,14 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
         <RoundKey glyph="minus" label={`Færre ${of}`} tone={tone} disabled={portions <= 1}
           onPress={() => { onPortions(portions - 1); }} />
       </div>
-      <ScrollArea as="ul" aria-label="Mængder" className="absolute top-[196px] right-10 bottom-[116px] w-[424px]">
+      <ScrollArea as="ul" aria-label="Mængder" className={cx('absolute right-10 w-[424px]', OVER_CHAD,
+        long ? 'top-[84px]' : 'top-[196px]')}>
         {rows.map(row => (
           <li key={row.label} className={cx('flex items-baseline gap-4 border-b border-pv-ink/10 last:border-0',
-            tight ? 'py-[7px]' : 'py-3.5')}>
+            rows.length > 7 ? 'py-[5px]' : tight ? 'py-[7px]' : 'py-3.5')}>
             <span className={cx('flex w-[186px] flex-none items-baseline gap-2 font-bold tracking-[-.025em]',
-              tight ? 'text-[34px] leading-10' : 'text-[46px] leading-[50px]', changed && tone.accent)}>
+              rows.length > 7 ? 'text-[30px] leading-9'
+                : tight ? 'text-[34px] leading-10' : 'text-[46px] leading-[50px]', changed && tone.accent)}>
               <span>{row.amount}</span>
               {row.unit ? <span className="text-[24px] font-semibold">{row.unit}</span> : null}
             </span>
@@ -253,22 +253,17 @@ export function Quantity({topic, headline, portions, of, rows, facts, changed, l
               tight ? 'text-[22px] leading-7' : 'text-[26px] leading-8')}>{row.label}</span>
           </li>
         ))}
-        {facts.length ? <li className="pt-5"><Facts facts={facts} tone={tone} /></li> : null}
+        {below && facts.length ? <li className="pt-5"><Facts facts={facts} tone={tone} /></li> : null}
       </ScrollArea>
     </>
   );
 }
-export const POT_SPOT: Spot = {x: 20 + PROPS.mad.seat.x * DOT, foot: FLOOR - PROP.h + PROPS.mad.seat.y * DOT,
-  size: 220, behind: true};
 
-// A path of stones: the steps of a guide or the hours of a plan. Chad stands on the one it is about.
-const PATH = {left: 72, right: 72} as const;
-/** The width each of so many places on the path has. */
-const columnOf = (count: number) => (SCENE.w - PATH.left - PATH.right) / count;
-export const stoneX = (index: number, count: number) => {
-  const width = columnOf(count);
-  return PATH.left + width * (index + .5);
-};
+// A path of stones: the steps of a guide or the hours of a plan. Beside Chad it ends before him.
+const PATH = {left: 72, right: 72, chad: 244} as const;
+/** The width each of so many places on the path has, and the middle of one of them. */
+const columnOf = (count: number, right: number) => (SCENE.w - PATH.left - right) / count;
+const placeOf = (index: number, count: number, right: number) => PATH.left + columnOf(count, right) * (index + .5);
 const stone = (color: string): Paint => (pen, w, h) => {
   pen.fillStyle = color;
   pen.beginPath();
@@ -276,10 +271,11 @@ const stone = (color: string): Paint => (pen, w, h) => {
   pen.fill();
 };
 
-function Stones({count, y, current, done, tone, label, onPick}: {count: number; y: number; current: number | null;
-  done: (index: number) => boolean; tone: Tone; label: (index: number) => string; onPick: (index: number) => void}) {
+function Stones({count, y, right, numbered = false, current, done, tone, label, onPick}: {count: number; y: number;
+  right: number; numbered?: boolean; current: number | null; done: (index: number) => boolean; tone: Tone;
+  label: (index: number) => string; onPick: (index: number) => void}) {
   const [dots, rest] = useToneDots(tone);
-  const gap = columnOf(count);
+  const gap = columnOf(count, right);
   return (
     <>
       {Array.from({length: count}, (_, index) => {
@@ -288,7 +284,10 @@ function Stones({count, y, current, done, tone, label, onPick}: {count: number; 
           <TapButton key={index} aria-label={label(index)} {...(index === current ? {'aria-current': 'step'} : {})}
             onPress={() => { onPick(index); }}
             className={cx(pressable, 'absolute grid h-16 place-items-center')}
-            style={{left: stoneX(index, count) - gap / 2, top: y - 32, width: gap}}>
+            style={{left: placeOf(index, count, right) - gap / 2, top: y - 32, width: gap}}>
+            {numbered ? <span aria-hidden="true" className={cx('absolute bottom-14 font-extrabold tracking-[-.04em]',
+              index === current ? 'text-[64px] leading-[56px]' : cx('text-[34px] leading-10', tone.soft))}>
+              {index + 1}</span> : null}
             <Dots width={Math.min(136, Math.floor((gap - 16) / DOT) * DOT)} height={32}
               paint={stone(lit ? dots : rest)} />
           </TapButton>
@@ -298,7 +297,7 @@ function Stones({count, y, current, done, tone, label, onPick}: {count: number; 
   );
 }
 
-export const STEP_Y = FLOOR - 26;
+const STEP_Y = FLOOR - 40;
 const STEP_TEXT = [[44, 'text-[84px] leading-[84px]'], [80, 'text-[62px] leading-[66px]'],
   [140, 'text-[46px] leading-[52px]'], [300, 'text-[30px] leading-[40px]']] as const;
 
@@ -323,17 +322,18 @@ export function Steps({steps, at, topic, headline, facts, enter, onStep, timer}:
             fit(text, STEP_TEXT, 1000))}>{text}</motion.p>
         {timer}
       </div>
-      <Stones count={steps.length} y={STEP_Y} current={at} tone={tone} done={index => index < at}
+      <Stones numbered right={PATH.chad} count={steps.length} y={STEP_Y} current={at} tone={tone}
+        done={index => index < at}
         label={index => `Trin ${String(index + 1)}: ${steps[index]?.text ?? ''}`} onPick={onStep} />
     </>
   );
 }
 
 type TimelineEvent = Extract<BoardHero, {kind: 'timeline'}>['events'][number];
-export const PLAN_Y = 372;
+const PLAN_Y = 288;
 /** A plan with room for its hours and words on one path; a longer one is a list. */
 export const onPath = (events: readonly TimelineEvent[]) => {
-  const width = columnOf(events.length) - 24;
+  const width = columnOf(events.length, PATH.right) - 24;
   return events.length <= 5 && events.every(({label, detail}) =>
     stands(label, 24, width, 2) && stands(detail ?? '', 19, width, 2));
 };
@@ -366,19 +366,19 @@ export function Timeline({events, at, time, topic, headline, facts, onPick}: {ev
       </>
     );
   }
-  const gap = columnOf(events.length);
+  const gap = columnOf(events.length, PATH.right);
   return (
     <>
       <div className="absolute top-[84px] right-10 left-10 flex items-start justify-between gap-8">
         <Headline className="max-w-[760px]">{headline}</Headline>
         <Facts facts={facts} tone={tone} className="flex-none" />
       </div>
-      <Stones count={events.length} y={PLAN_Y} current={at} tone={tone} done={() => false}
+      <Stones right={PATH.right} count={events.length} y={PLAN_Y} current={at} tone={tone} done={() => false}
         label={index => [events[index]?.time, events[index]?.label].filter(Boolean).join(' ')} onPick={onPick} />
       <ol aria-label="Forløb">
         {events.map((event, index) => (
           <li key={`${String(index)}:${event.label}`} className="absolute flex flex-col items-center gap-1 px-3 text-center"
-            style={{left: stoneX(index, events.length) - gap / 2, top: PLAN_Y + 34, width: gap}}>
+            style={{left: placeOf(index, events.length, PATH.right) - gap / 2, top: PLAN_Y + 34, width: gap}}>
             {event.time ? <span className={cx('font-extrabold tracking-[-.035em]',
               event.time.length <= 5 ? 'text-[54px] leading-[58px]' : 'text-[30px] leading-[58px]')}>
               {event.time}</span> : events.some(item => item.time) ? <span aria-hidden="true" className="h-[58px]" /> : null}
@@ -480,22 +480,17 @@ export function CheckBoard({items, ticks, topic, headline, facts, onTick}: {item
   );
 }
 
-const BARS = {foot: FLOOR - 100, height: 176} as const;
+const BARS = {foot: FLOOR - 100, height: 216} as const;
 /** Whether every bar's name has room under it; else the comparison is a table. */
 export const underBars = (labels: readonly string[]) =>
-  labels.every(label => stands(label, 21, columnOf(labels.length) - 16, 2));
-/** Chad sits on the highest bar. */
-export function barSpot(shares: readonly number[]): Spot {
-  const top = shares.indexOf(Math.max(...shares));
-  return {x: stoneX(top, shares.length), foot: BARS.foot - BARS.height + 8, size: 148};
-}
+  labels.every(label => stands(label, 21, columnOf(labels.length, PATH.chad) - 16, 2));
 
 export function Bars({rows, topic, headline, facts, picked, onPick}: {
   rows: readonly {label: string; text: string; share: number}[]; topic: Topic; headline: string;
   facts: readonly SceneFact[]; picked: number | null; onPick: (index: number | null) => void}) {
   const tone = TOPIC_TONE[topic];
   const [dots] = useToneDots(tone);
-  const gap = columnOf(rows.length);
+  const gap = columnOf(rows.length, PATH.chad);
   const width = Math.floor(Math.min(208, gap - 24) / DOT) * DOT;
   return (
     <>
@@ -509,11 +504,11 @@ export function Bars({rows, topic, headline, facts, picked, onPick}: {
             onChange={on => { onPick(on ? index : null); }}
             className={cx(pressable, 'absolute flex flex-col items-center justify-end text-center',
               picked !== null && picked !== index && 'opacity-60')}
-            style={{left: stoneX(index, rows.length) - gap / 2, width: gap, top: BARS.foot - BARS.height,
+            style={{left: placeOf(index, rows.length, PATH.chad) - gap / 2, width: gap, top: BARS.foot - BARS.height,
               height: BARS.height + 100}}>
             <Dots width={width} height={BARS.height} value={row.share} paint={bar(dots, topic === 'natur')} />
             <span className={cx('mt-2 font-extrabold tracking-[-.03em]',
-              row.text.length > 9 || rows.length > 5 ? 'text-[30px] leading-[50px]' : 'text-[42px] leading-[50px]')}>
+              row.text.length > 9 || rows.length > 4 ? 'text-[30px] leading-[50px]' : 'text-[42px] leading-[50px]')}>
               {row.text}</span>
             <span className={cx('h-[42px] px-2 text-[21px] leading-[27px] font-medium', tone.soft)}>{row.label}</span>
           </TapToggle>
@@ -523,16 +518,17 @@ export function Bars({rows, topic, headline, facts, picked, onPick}: {
   );
 }
 
-export const wideTable = (columns: number) => columns > 2;
 export function Table({columns, rows, topic, headline, facts}: {columns: readonly string[];
   rows: readonly {label: string; values: readonly (string | null)[]}[]; topic: Topic; headline: string;
   facts: readonly SceneFact[]}) {
   const tone = TOPIC_TONE[topic];
-  const wide = wideTable(columns.length);
+  const wide = columns.length > 2;
+  const room = wide && rows.length > 3 ? 'py-3' : 'py-5';
   const longest = Math.max(...rows.flatMap(row => row.values.map(value => value?.length ?? 0)));
   return (
     <>
-      <div className={cx('absolute top-[84px] bottom-[108px] left-10 flex flex-col gap-6', wide ? 'right-10' : 'w-[664px]')}>
+      <div className={cx('absolute top-[84px] left-10 flex flex-col gap-6',
+        wide ? cx('right-10', OVER_CHAD) : 'bottom-[108px] w-[664px]')}>
         <Headline>{headline}</Headline>
         <ScrollArea className="flex min-h-0 flex-1 flex-col">
           <table className="my-auto w-full table-fixed border-collapse text-left">
@@ -542,10 +538,10 @@ export function Table({columns, rows, topic, headline, facts}: {columns: readonl
             </tr></thead>
             <tbody>{rows.map(row => (
               <tr key={row.label} className="border-t border-pv-ink/10 align-baseline">
-                <th scope="row" className="py-5 pr-2 text-[26px] leading-8 font-bold tracking-[-.015em]
-                  wrap-break-word">{row.label}</th>
+                <th scope="row" className={cx(room, 'pr-2 text-[26px] leading-8 font-bold tracking-[-.015em]',
+                  'wrap-break-word')}>{row.label}</th>
                 {row.values.map((value, index) => (
-                  <td key={columns[index]} className={cx('py-5 pl-4 font-bold tracking-[-.025em] wrap-break-word',
+                  <td key={columns[index]} className={cx(room, 'pl-4 font-bold tracking-[-.025em] wrap-break-word',
                     longest <= (columns.length > 1 ? 8 : 12) && !wide ? 'text-[46px] leading-[50px]' : longest <= 14 ? 'text-[34px] leading-10'
                       : 'text-[22px] leading-7 font-semibold', !value && tone.soft)}>
                     {value ?? <span aria-label="Ikke oplyst">–</span>}</td>
@@ -568,18 +564,24 @@ const tally = (team: 'home' | 'away', scorers: Extract<BoardHero, {kind: 'match'
   return [...names].map(([name, minutes]) => [name, minutes.map(minute => (/^\d+$/.test(minute) ? `${minute}.` : minute))
     .join(' ')].filter(Boolean).join(' '));
 };
-export const MATCH_SPOT: Spot = {x: SCENE.w / 2, foot: FLOOR - 34, size: 156};
+/** The pitch lies over Chad's head, the ball on its spot. */
+const PITCH = {top: 372, height: 128, ball: {width: 184, height: 120, dot: 4}} as const;
 
 export function Match({hero, headline, facts}: HeroProps<Extract<BoardHero, {kind: 'match'}>>) {
   const tone = TOPIC_TONE.sport;
+  const goals = {home: tally('home', hero.scorers), away: tally('away', hero.scorers)};
+  // The names of many scorers need the pitch's place.
+  const tall = (['home', 'away'] as const).some(team =>
+    (hero[team].length <= 12 ? 54 : 40 * Math.ceil(hero[team].length / 14)) + goals[team].length * 36 > 172);
   const side = (team: 'home' | 'away') => {
     const name = hero[team];
+    const many = goals[team].length > 5;
     return (
       <div className={cx('flex w-[320px] flex-col gap-2 pt-9', team === 'home' ? 'items-end text-right' : '')}>
         <p className={cx('font-bold tracking-[-.03em] text-balance wrap-break-word', name.length <= 12
           ? 'text-[50px] leading-[54px]' : 'text-[36px] leading-[40px]')}>{name}</p>
-        {tally(team, hero.scorers).map(row => (
-          <p key={row} className={cx('text-[22px] leading-7 font-medium', tone.soft)}>{row}</p>))}
+        {goals[team].map(row => <p key={row} className={cx('font-medium', tone.soft,
+          many ? '-mt-2 text-[17px] leading-[21px]' : 'text-[22px] leading-7')}>{row}</p>)}
       </div>
     );
   };
@@ -597,16 +599,19 @@ export function Match({hero, headline, facts}: HeroProps<Extract<BoardHero, {kin
             {hero.homeScore}<span className="mx-4 font-bold">–</span>{hero.awayScore}</p>}
         {side('away')}
       </div>
-      <div className="absolute left-10" style={{top: FLOOR - 128}}>
-        <Dots width={SCENE.w - 80 - 4} height={128} paint={pitch} />
-      </div>
+      {tall ? null : (
+        <div className="absolute left-10" style={{top: PITCH.top}}>
+          <Dots width={SCENE.w - 80 - 4} height={PITCH.height} paint={pitch} />
+          <div className="absolute -top-[30px] left-1/2 -translate-x-1/2">
+            <Dots {...PITCH.ball} paint={PROPS.sport} /></div>
+        </div>
+      )}
     </>
   );
 }
 
-// The Sun is where Chad is; the Earth hangs in his light. The year is the picked part.
-const SUN = {x: 676, y: 344} as const;
-export const SUN_SPOT: Spot = {x: SUN.x, foot: SUN.y + 84, size: 196, filled: true};
+// The Earth hangs in the Sun's light, over Chad's head. The year is the picked part.
+const SUN = {x: 676, y: 316} as const;
 const SUMMER = /sommer|juni|juli|august/i;
 
 export function Orbit({hero, topic, headline, facts, picked, onPick}: HeroProps<PictureHero> & {picked: number | null;
@@ -615,8 +620,8 @@ export function Orbit({hero, topic, headline, facts, picked, onPick}: HeroProps<
   const part = picked === null ? null : hero.parts[picked];
   return (
     <>
-      <div className="absolute" style={{left: SUN.x - 260, top: SUN.y - 224}}>
-        <Dots width={728} height={448} paint={sunlight} /></div>
+      <div className="absolute" style={{left: SUN.x - 260, top: SUN.y - 184}}>
+        <Dots width={728} height={368} paint={sun} /></div>
       <div className="absolute" style={{left: 884, top: SUN.y - 108}}>
         <Dots width={216} height={216} paint={earth} value={part && SUMMER.test(part.label) ? 1 : 0} /></div>
       <div className="absolute top-[84px] bottom-[116px] left-10 flex w-[430px] flex-col gap-6">
@@ -654,9 +659,9 @@ export function ScenePicture({picture, loads, failed, onFail}: {picture: Pick<Pi
   const cover = picture.kind === 'album_cover';
   return (
     <div className={cx('absolute top-[92px] overflow-hidden rounded-pv-widget bg-pv-surface/50',
-      cover ? 'right-10 size-[440px]' : 'right-10 h-[440px] w-[560px]')}>
+      cover ? 'right-10 size-[400px]' : 'right-10 h-[400px] w-[560px]')}>
       {loads && !failed ? <img src={picture.url} alt={picture.alt} decoding="async" referrerPolicy="no-referrer"
-        width={cover ? 440 : 560} height={440} onError={onFail} className="size-full object-cover" />
+        width={cover ? 400 : 560} height={400} onError={onFail} className="size-full object-cover" />
         : <p className="grid size-full place-items-center p-8 text-center text-[20px] leading-7 text-pv-ink-2">
           {loads ? 'Billedet kunne ikke indlæses.' : 'Billedet hentes ikke igen i historikken.'}</p>}
     </div>
@@ -682,20 +687,22 @@ export interface ScenePillProps {
 }
 
 /** One thing to do. It answers the finger at once and then says how it went; it never locks. */
+/** In a wrapper `group/key` with data-brief it is only its icon; its words are still its name. */
 export function ScenePill({glyph, label, state = 'ready', strong = false, dark = false, opens, onPress}: ScenePillProps) {
   const icon = state === 'done' ? 'check' : glyph;
   return (
     <TapButton onPress={onPress} data-action-state={state} {...(opens ? {'data-opens': opens} : {})}
       {...(state === 'busy' ? {'data-busy': 'true'} : {})}
-      className={cx(pressable, 'flex h-16 min-w-0 flex-none items-center gap-3 rounded-pv-pill pr-7 pl-5',
+      className={cx(pressable, 'flex h-16 max-w-full min-w-0 items-center gap-3 rounded-pv-pill pr-7 pl-5',
         'text-[21px] leading-7 font-semibold whitespace-nowrap data-[busy]:animate-pv-pulse',
-        'motion-reduce:data-[busy]:animate-none',
+        'motion-reduce:data-[busy]:animate-none group-data-brief/key:px-[19px]',
         strong ? (dark ? 'bg-pv-surface text-pv-ink' : 'bg-pv-ink text-pv-on-dark')
           : dark ? 'bg-pv-dark-2 text-pv-on-dark' : 'bg-pv-surface text-pv-ink')}>
-      {state === 'running' ? <span aria-hidden="true" className="grid size-7 place-items-center">
+      {state === 'running' ? <span aria-hidden="true" className="grid size-7 flex-none place-items-center">
         <span className="size-4 rounded-full bg-pv-timer-accent" /></span>
         : <Glyph name={icon} size={26} stroke={2} />}
-      <span className="tabular-nums"><RollingDigits text={label} still={1} /></span>
+      <span className="truncate tabular-nums group-data-brief/key:sr-only">
+        <RollingDigits text={label} still={1} /></span>
     </TapButton>
   );
 }

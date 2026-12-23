@@ -37,6 +37,7 @@ const env=require('./podview_actual_env.cjs');
 const {findMusicSteps}=require('./ha_panel/find-music-steps.cjs');
 const {robotSteps,vehicleSteps}=require('./ha_panel/robot-vehicle-steps.cjs');
 const {recipeAddSteps}=require('./ha_panel/recipe-add-steps.cjs');
+const {answerSteps}=require('./ha_panel/answer-steps.cjs');
 const root=path.resolve(__dirname,'../..');
 const esbuild=require(path.join(root,'node_modules/esbuild'));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -1100,6 +1101,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  // Opskrifter's »Tilføj opskrift« sheet on a fresh load (tests/browser/ha_panel/recipe-add-steps.cjs): saved, a
  // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Fra iPhone«, the geometry.
  await recipeAddSteps(page,base,{sleep,assert});
+
+ // »Nye svar« on a fresh load (tests/browser/ha_panel/answer-steps.cjs): Chad stands in one place on every form of
+ // answer, and nothing lies under him or under a key.
+ await answerSteps(page,base,{sleep,assert});
 
  // The queue uses Find musik's one scrollport. The toolbar stays fixed and the last song must be
  // completely visible above the bottom fade, level with the player even when the queue is full.

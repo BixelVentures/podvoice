@@ -36,6 +36,41 @@ export function svarThreadTitle(thread: SvarThread): string {
   return (thread.main.title ?? '').trim() || (thread.main.content?.summary ?? '').trim();
 }
 
+// What a title says when nobody gave the answer one.
+const NAMELESS = /^(et |visuelt )?svar( fra podvoice)?$/i;
+// The add-on keeps this much of a title and of a summary (podvoice/gatekeeper/podview_enrichment.py).
+const KEPT = {title: 120, summary: 200} as const;
+
+/** A text that was cut is not half a sentence here: it is what was said whole of it, else nothing. */
+function whole(text: string | undefined, kept: number): string {
+  const said = (text ?? '').trim();
+  if (said.length < kept && !/(…|\.\.\.)$/.test(said)) return said;
+  return /^.*[.!?](?=\s)/s.exec(said)?.[0] ?? (/[^.][.!?]$/.test(said) ? said : '');
+}
+
+/** The answer's own name, or nothing when it came without one. */
+export function svarOwnName(answer: Answer): string {
+  const title = whole(answer.title, KEPT.title);
+  return NAMELESS.test(title) ? '' : title;
+}
+
+const HOME_NAME = {light: 'Lys', robot: 'Robot', climate: 'Klima', timer: 'Timer', device: 'Hjem'} as const;
+function derivedName(answer: Answer): string {
+  const {match} = (answer.content ?? {}) as {match?: {home?: string; away?: string}};
+  if (match?.home && match.away) return `${match.home} mod ${match.away}`;
+  const home = svarHomeDomain(answer);
+  if (home) return HOME_NAME[home];
+  const summary = svarTone(answer) === 'svar' ? whole(answer.content?.summary, KEPT.summary) : '';
+  return summary || svarKind(answer);
+}
+
+/** What a conversation is about in the list »Samtaler«: the first of its answers that has a name of its own, else its
+ *  first answer by what is in it. */
+export function svarSubject({main, followUps}: SvarThread): {name: string; answer: Answer} {
+  const answer = [main, ...followUps.slice().reverse()].find(svarOwnName);
+  return answer ? {name: svarOwnName(answer), answer} : {name: derivedName(main), answer: main};
+}
+
 const sameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
@@ -47,6 +82,23 @@ export function svarRowTime(seconds: number, now = new Date()): string {
   if (sameDay(at, now)) return `I dag ${svarClock(seconds)}`;
   if (sameDay(at, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return 'I går';
   return at.toLocaleDateString('da-DK', {day: 'numeric', month: 'short',
+    ...(at.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'})});
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+const upper = (text: string) => text.charAt(0).toLocaleUpperCase('da-DK') + text.slice(1);
+
+/** The day a conversation stands under: »I dag«, »I går«, »Mandag« within the last week, else »16. december« (with
+ *  the year when not this year's). */
+export function svarDay(seconds: number, now = new Date()): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 'Uden dato';
+  const at = new Date(seconds * 1000);
+  const midnight = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = (midnight(now) - midnight(at)) / DAY_MS;
+  if (days <= 0) return 'I dag';
+  if (days === 1) return 'I går';
+  if (days < 7) return upper(at.toLocaleDateString('da-DK', {weekday: 'long'}));
+  return at.toLocaleDateString('da-DK', {day: 'numeric', month: 'long',
     ...(at.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'})});
 }
 

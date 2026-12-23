@@ -1,18 +1,11 @@
-// What Chad sits on: one small thing per topic, painted in dots (dots.tsx). Every prop stands on the bottom edge of
-// its picture and says where its seat is, so Chad is always sitting on it and never floating beside it. A prop says
-// what the answer is about, never what it says: no figure is ever read from it.
+// One small thing per topic, painted in dots (dots.tsx), and the whole pictures of the answers that have their own.
+// Every prop stands on the bottom edge of its picture. A prop says what the answer is about, never what it says: no
+// figure is ever read from it.
 import type {Topic} from '../lib/answers/board';
 import type {Paint, Pen} from './dots';
 
 export const PROP_DOTS = {w: 46, h: 30} as const;
 
-export interface Prop {
-  paint: Paint;
-  /** The seat (Chad's foot) in dots from the top left. */
-  seat: {x: number; y: number};
-  /** Chad stands behind the prop (in the pot), not on top of it. */
-  behind?: boolean;
-}
 
 const {PI, cos, sin} = Math;
 
@@ -224,19 +217,9 @@ export const clock = (time: {hour: number; minute: number} | null): Paint => (pe
   disc(pen, '#17171a', x, y, 1.5);
 };
 
-const mid = PROP_DOTS.w / 2;
-
-export const PROPS: Record<Topic, Prop> = {
-  mad: {paint: pot, seat: {x: mid, y: 8}, behind: true},
-  rum: {paint: globe, seat: {x: mid, y: 4}},
-  vejr: {paint: cloud, seat: {x: mid - 1, y: 10.5}},
-  natur: {paint: hill, seat: {x: mid, y: 16}},
-  krop: {paint: heart, seat: {x: mid, y: 11}, behind: true},
-  hjem: {paint: sofa, seat: {x: 19, y: 23}},
-  musik: {paint: speaker, seat: {x: mid, y: 10.5}},
-  sport: {paint: ball, seat: {x: mid, y: 4}},
-  tid: {paint: clock(null), seat: {x: mid, y: 3}},
-  viden: {paint: books, seat: {x: mid - 1, y: 11.5}},
+export const PROPS: Record<Topic, Paint> = {
+  mad: pot, rum: globe, vejr: cloud, natur: hill, krop: heart, hjem: sofa, musik: speaker, sport: ball,
+  tid: clock(null), viden: books,
 };
 
 // ---- Whole pictures ------------------------------------------------------------------------------------------------
@@ -253,22 +236,33 @@ export const stars: Paint = (pen, w, h) => {
   }
 };
 
-/** The light around the Sun (Chad sits in the middle of it) and the Earth's path. */
-export const sunlight: Paint = (pen, w, h) => {
+/** The Sun in its own light, and the Earth's path around it. */
+export const sun: Paint = (pen, w, h) => {
   const x = w * .36;
   const y = h / 2;
   pen.strokeStyle = 'rgba(200,205,225,.5)';
   pen.lineWidth = .8;
   pen.setLineDash([1, 1.6]);
   pen.beginPath();
-  pen.ellipse(x, y, w * .5, h * .34, 0, 0, 2 * PI);
+  pen.ellipse(x, y, w * .5, h * .4, 0, 0, 2 * PI);
   pen.stroke();
   pen.setLineDash([]);
-  const glow = pen.createRadialGradient(x, y, 6, x, y, 24);
-  glow.addColorStop(0, 'rgba(255,196,120,1)');
-  glow.addColorStop(.45, 'rgba(250,150,80,.72)');
+  const glow = pen.createRadialGradient(x, y, 9, x, y, 23);
+  glow.addColorStop(0, 'rgba(255,168,88,.7)');
+  glow.addColorStop(.4, 'rgba(244,132,68,.36)');
   glow.addColorStop(1, 'rgba(224,106,58,0)');
-  disc(pen, glow, x, y, 24);
+  disc(pen, glow, x, y, 23);
+  // Lighter in the middle than at the rim, as a ball of light is, with a few cooler flecks.
+  const r = 11;
+  const light = pen.createRadialGradient(x - 2.4, y - 2.8, 1, x, y, r);
+  light.addColorStop(0, '#fff3cf');
+  light.addColorStop(.42, '#ffd36e');
+  light.addColorStop(.8, '#fbaa3f');
+  light.addColorStop(1, '#f0812f');
+  disc(pen, light, x, y, r);
+  for (const [dx, dy, size] of [[4, 3, 1.5], [6.4, 1.2, .8], [-4.6, 5.4, 1.1], [1.6, -6.6, .8]] as const) {
+    disc(pen, 'rgba(226,112,40,.55)', x + dx, y + dy, size);
+  }
 };
 
 /** The Earth with its lit side towards the Sun: `value` 0 is December (the north leans away), 1 is June. */
