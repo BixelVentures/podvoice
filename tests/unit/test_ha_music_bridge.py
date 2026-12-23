@@ -936,6 +936,34 @@ async def test_a_second_tap_while_a_song_is_being_added_is_the_same_wish(setup):
     assert [name for name, _ in hass.calls].count("control_room_queue") == 1
 
 
+@pytest.mark.parametrize("wants", ["play", "add"])
+async def test_a_choice_does_not_wait_for_a_queue_read_that_hangs(setup, monkeypatch, wants):
+    # Any room's read: PodConnect has one queue desk for the whole house. The read starts over after the choice.
+    monkeypatch.setattr(module, "_READ_YIELDS", 0.02, raising=False)
+    handlers, reads = enqueue_handlers(), []
+    value = handlers["get_room_queue_controls"]
+    value["actions"] = [*value["actions"], "play_queue_occurrence"]
+    value["items"] = queue_value()["items"]
+
+    async def controls(data):
+        reads.append(1)
+        if len(reads) == 1:
+            await asyncio.sleep(60)
+        return value
+
+    hass = setup(handlers={**handlers, "get_room_queue_controls": controls})
+    wall = asyncio.create_task(module.music_queue(hass, KITCHEN))
+    await asyncio.sleep(0.01)
+    asked = (
+        module.music_queue_play(hass, KITCHEN, OPTION, URI)
+        if wants == "play"
+        else module.music_queue_add(hass, KITCHEN, URI)
+    )
+    assert (await asyncio.wait_for(asked, 1))["ok"]
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
+    assert (await asyncio.wait_for(wall, 3))["status"] == "ready"
+
+
 async def test_a_row_the_last_jump_passed_over_can_be_chosen_while_podconnect_offers_it(setup):
     passed = {**queue_value(), "passed": ["e" * 24]}
     hass = setup(handlers={"get_room_queue_controls": passed})

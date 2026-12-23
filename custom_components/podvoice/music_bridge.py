@@ -21,7 +21,8 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
@@ -416,6 +417,8 @@ _CHOICE_BUDGET = 16.0
 # No song is sent to the queue later than this after the tap: the wall stops waiting after 15 s (queue-add.ts), and a
 # song added after that could be added again by a new tap.
 _ADD_BUDGET = 10.0
+# How long a choice waits for a queue read that is under way before the read gives way and starts over after it.
+_READ_YIELDS = 1.0
 # How long a pause may take to be seen on the room.
 _PAUSE_LANDS = 5.0
 _CHOICE_RETRY = 0.6
@@ -441,6 +444,8 @@ class _Desk:
     # When a pause was last asked for: it may land after a row that was pressed later.
     pauses: dict[str, float] = field(default_factory=dict)
     reads: dict[str, asyncio.Task] = field(default_factory=dict)
+    choosing: int = 0
+    wanted: asyncio.Event = field(default_factory=asyncio.Event)
     adding: dict[tuple[str, str], asyncio.Task] = field(default_factory=dict)
 
     def press(self, entity_id: str) -> int:
@@ -454,12 +459,41 @@ class _Desk:
         async def turn() -> _T:
             async with self.lock:
                 del self.reads[entity_id]
-                return await work()
+                answer = await self._read_or_yield(work)
+            while answer is None:
+                async with self.lock:
+                    answer = await self._read_or_yield(work)
+            return answer
 
         waiting = self.reads.get(entity_id)
         if waiting is None:
             waiting = self.reads[entity_id] = asyncio.ensure_future(turn())
         return await asyncio.shield(waiting)
+
+    async def _read_or_yield(self, work: Callable[[], Awaitable[_T]]) -> _T | None:
+        """The read's answer, or None when it is slow and somebody's choice waits for it."""
+        reading, wanted = asyncio.ensure_future(work()), asyncio.ensure_future(self.wanted.wait())
+        try:
+            await asyncio.wait({reading, wanted}, return_when=asyncio.FIRST_COMPLETED)
+            if not reading.done():
+                await asyncio.wait({reading}, timeout=_READ_YIELDS)
+            return reading.result() if reading.done() else None
+        finally:
+            reading.cancel()
+            wanted.cancel()
+
+    @asynccontextmanager
+    async def choice(self) -> AsyncIterator[None]:
+        """The turn of something a person asked for."""
+        self.choosing += 1
+        self.wanted.set()
+        try:
+            async with self.lock:
+                yield
+        finally:
+            self.choosing -= 1
+            if not self.choosing:
+                self.wanted.clear()
 
 
 _DESKS: WeakKeyDictionary[HomeAssistant, _Desk] = WeakKeyDictionary()
@@ -661,7 +695,7 @@ async def _add(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
     loop, desk = asyncio.get_running_loop(), _desk(hass)
     deadline = loop.time() + _ADD_BUDGET
     while True:
-        async with desk.lock:
+        async with desk.choice():
             result = await _add_once(hass, entity_id, uri, deadline)
         reason = result.get("reason")
         since = desk.pressed_at.get(entity_id)
@@ -815,7 +849,7 @@ async def music_queue_play(
     while True:
         # Read, prepared and committed as one: nothing else of this home comes between, and a newer press waits for a
         # commit already on its way, so the last one sent is the last one pressed.
-        async with desk.lock:
+        async with desk.choice():
             if desk.presses[entity_id] != mine:
                 return {**rejected, "reason": "superseded"}
             room = room_of(hass, entity_id) or room
