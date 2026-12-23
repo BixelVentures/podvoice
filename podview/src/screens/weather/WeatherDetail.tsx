@@ -51,7 +51,7 @@ function advice(model: WeatherDetailModel): WeatherAdvice {
     return plain ? {state: 'text', text: plain, ai: false, muted: true} : {state: 'none'};
   }
   const ai = model.summaryKind === 'ai';
-  return {state: 'text', text: rangeDash(model.summary), ai, muted: !ai,
+  return {state: 'text', text: rangeDash(model.summary), ai, muted: !ai, updating: !!model.summaryUpdating,
     ...(model.summaryLabel ? {label: model.summaryLabel} : {})};
 }
 

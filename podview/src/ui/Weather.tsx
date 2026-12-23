@@ -98,7 +98,9 @@ export interface WeatherHourCell {
 export type WeatherAdvice =
   | {state: 'none'}
   | {state: 'pending'; label: string}
-  | {state: 'text'; text: string; ai: boolean; muted?: boolean; label?: string};
+  | {state: 'text'; text: string; ai: boolean; muted?: boolean; label?: string;
+    /** The last text, while a new one is made: it steps back and its tag says so. */
+    updating?: boolean};
 
 export interface WeatherHeroProps {
   /** The place (»Mårslet«): the screen's heading. */
@@ -187,12 +189,14 @@ function Advice({advice, notice}: {advice: WeatherAdvice; notice?: string | null
           initial={reduced ? false : {opacity: 0, y: 4}}
           animate={{opacity: 1, y: 0}}
           transition={reduced ? TRANSITION.reduced : {...TRANSITION.smooth, opacity: TRANSITION.fade}}
+          {...(advice.updating ? {'aria-busy': true} : {})}
           {...(advice.label ? {'aria-label': `${advice.label}: ${advice.text}`} : {})}
         >
-          {advice.text}
+          <motion.span initial={false} animate={{opacity: advice.updating ? 0.38 : 1}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>{advice.text}</motion.span>
           {advice.ai ? (
             // »AI« after the last word, kept with it (the kit's one AI tag).
-            <AiTag data-weather="ai" />
+            <AiTag data-weather="ai" {...(advice.updating ? {busy: 'Opdaterer', still: reduced || !shown} : {})} />
           ) : null}
         </motion.p>
       )}

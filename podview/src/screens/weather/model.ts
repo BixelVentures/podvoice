@@ -76,6 +76,8 @@ export interface WeatherDetailModel {
   summaryKind?: string;
   summaryState?: WeatherAdviceState;
   summaryLabel?: string;
+  // The shown text is the last one; a new one is being made.
+  summaryUpdating?: boolean;
   conditionAdvice?: string;
   // Epoch ms when the shown advice expires, and when the model next needs recomputing.
   adviceUntil?: number | null;

@@ -102,20 +102,22 @@ export function useHaWeather(): {model: WeatherDetailModel; entityId: string | n
 
 export const ADVICE_UNAVAILABLE = 'Vejrrådet er ikke tilgængeligt lige nu.';
 
-// The AI advice in A-Vejr's advice slot: a text that still holds (ready, or the last one while a new one is made:
-// stale-while-revalidate) stands with »AI« (it tones in over 240 ms); on its way without any text, the pulsing bars
-// (and the rule sentence leaves the title, as on the canvas); an unknown outcome without a text, the honest muted
+// The AI advice in A-Vejr's advice slot: a text that still holds stands with »AI« (it tones in over 240 ms). While a
+// new one is made the last one stays, but steps back and says »Opdaterer«, so nobody reads it as the new one (owner,
+// 23 Dec). On its way without any text, the pulsing bars (and the rule sentence leaves the title, as on the canvas); an unknown outcome without a text, the honest muted
 // line. Without an AI (no key, no current weather), nothing changes: the slot holds the plain forecast line
 // (WeatherDetail) and nothing claims to be AI.
 export function withAdvice(model: WeatherDetailModel, advice: WeatherAdviceRead | null | undefined,
-  now: number): WeatherDetailModel {
+  now: number, asking = false): WeatherDetailModel {
   if (!advice || !model.current || model.sourceStale) return model;
+  const waited = advice.pendingSince !== undefined && now - advice.pendingSince >= ADVICE_WAIT_MS;
+  const underway = asking || (advice.status === 'pending' && !waited);
   if (advice.summary && advice.validUntil !== null && now < advice.validUntil * 1000)
     return {...model, summary: advice.summary, summaryKind: 'ai', summaryState: 'ready',
-      summaryLabel: 'AI-råd baseret på vejrudsigten', conditionAdvice: '', adviceUntil: advice.validUntil * 1000};
+      summaryLabel: 'AI-råd baseret på vejrudsigten', conditionAdvice: '', adviceUntil: advice.validUntil * 1000,
+      ...(underway ? {summaryUpdating: true} : {})};
   // The bars wait a bounded time (ADVICE_WAIT_MS), also when no read follows (the link dropped): then the slot's
   // plain line is back.
-  const waited = advice.pendingSince !== undefined && now - advice.pendingSince >= ADVICE_WAIT_MS;
   if (advice.status === 'pending' && !waited)
     return {...model, summary: '', summaryKind: '', summaryState: 'pending', summaryLabel: 'Et vejrråd er på vej',
       conditionAdvice: ''};
@@ -131,7 +133,7 @@ export function WeatherScreen() {
   // Lazy: the advice is asked for only while Vejr is the screen shown, with current weather on it.
   const visible = useNav(state => currentScreen(state) === 'weather');
   const advice = useWeatherAdvice(visible, connected && !!read.current && !read.sourceStale);
-  const model = withAdvice(read, advice.data, now);
+  const model = withAdvice(read, advice.data, now, advice.isPlaceholderData && advice.isFetching);
   useRefreshAt(model.adviceUntil ?? null);
   const since = advice.data?.status === 'pending' ? advice.data.pendingSince : undefined;
   useRefreshAt(since === undefined ? null : since + ADVICE_WAIT_MS);
