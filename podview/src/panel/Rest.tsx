@@ -21,15 +21,13 @@ import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, motionValue, useIsPresent, useMotionValue, useMotionValueEvent,
   useReducedMotion} from 'motion/react';
 import type {AnimationPlaybackControls} from 'motion/react';
-import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import type {PointerEvent as ReactPointerEvent, RefObject} from 'react';
 import {create} from 'zustand';
-import {getWebKioskSnapshot, subscribeWebKiosk} from './web-kiosk';
 import {photosOpened, signatureHolds, useAlbumPush, usePhotoAlbum, useAlbumPhotos} from '../lib/ha/photos';
 import {formatDate} from '../lib/format/date-format';
 import {minutesOf, useWallScreen} from '../lib/ha/wall';
-import {Shown} from '../lib/motion/shown';
 import {TRANSITION} from '../lib/motion/tokens';
 import {GlassCard, mergeAlbum, NightFace, PhotoCarousel, photoReady, RestClock, RestHint, Ripples, RestWeather,
   useRipples} from '../ui/Rest';
@@ -41,6 +39,7 @@ import {onPanelInterrupt} from './interrupt';
 import {currentScreen, useNav} from './nav';
 import type {ScreenId} from './nav';
 import {RestMusic} from './rest-music';
+import {useRoomDarkSync} from './room-dark';
 import {NIGHT_FROM, NIGHT_UNTIL, useScreenSettings} from './screen-settings';
 import {degrees} from './screens/Home';
 import type {Timer} from '../screens/timer/model';
@@ -59,8 +58,8 @@ import {KitchenTimer} from '../ui/KitchenTimer';
 export const IDLE_MS = 180_000;
 // On an open recipe (someone cooks from it with wet hands) Ro waits 30 minutes instead of three.
 export const RECIPE_IDLE_MS = 30 * 60_000;
-// Woken at night, Foto-Ro stands for 30 quiet seconds, then the night screen returns (the old wall page's rule).
-export const NIGHT_WAKE_MS = 30_000;
+// In the night's hours an untouched Hjem gives way to the night screen this soon (owner, 23 Dec 2026).
+export const NIGHT_IDLE_MS = 30_000;
 // The photos Ro shows: the household's shared iCloud album through the PodVoice integration (lib/ha/photos.ts), read
 // when the panel starts, every 15 minutes, at once when the integration pushes a new photo (its sensor's revision),
 // and when Ro opens (that read lets the integration poll iCloud by day). Without an album (no link set, an older
@@ -201,8 +200,6 @@ interface RestState {
   active: boolean;
   /** Ro is on the screen, also while it leaves (Hjem under it is ready to scale). */
   mounted: boolean;
-  /** Woken from the night screen to Foto-Ro (until 30 quiet seconds pass). */
-  awake: boolean;
   leave: RestLeave;
   arrival: RestArrival;
   /** The alarm of a finished timer is on the wall while its bell may ring (TimerAlarm.tsx): the wall does not rest. */
@@ -235,7 +232,6 @@ let settling = 0;
 export const useRest = create<RestState>(set => ({
   active: false,
   mounted: false,
-  awake: false,
   leave: {by: 'fade'},
   arrival: {by: 'nav'},
   ringing: false,
@@ -246,7 +242,7 @@ export const useRest = create<RestState>(set => ({
     const open = () => {
       if (done || ticket !== opens) return;
       done = true;
-      set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'nav'}});
+      set({active: true, leave: {by: 'fade'}, arrival: {by: 'nav'}});
     };
     const photo = dayOpening();
     if (!photo || (prepared?.decoded && prepared.src === photo.src && prepared.key === photoKey(photo))) {
@@ -264,7 +260,7 @@ export const useRest = create<RestState>(set => ({
       if (done || ticket !== opens) return;
       done = true;
       settling = 0;
-      set({active: true, awake: false, leave: {by: 'fade'}, arrival: {by: 'calm', until}});
+      set({active: true, leave: {by: 'fade'}, arrival: {by: 'calm', until}});
     };
     const photo = dayOpening();
     if (!photo || (prepared?.decoded && prepared.src === photo.src && prepared.key === photoKey(photo))) {
@@ -277,7 +273,6 @@ export const useRest = create<RestState>(set => ({
   },
   wake: (leave = {by: 'fade'}) => {
     opens += 1;
-    // `awake` stands until Ro opens again: what is on the wall fades out as it is, never by way of the night screen.
     set({active: false, leave});
   },
   stir: () => {
@@ -464,7 +459,7 @@ export const HJEM_LANDS = 0.9;
 export const hjemScale = (lift: number) =>
   (lift > 0 && lift < HJEM_LANDS ? HJEM_UNDER + ((1 - HJEM_UNDER) * lift) / HJEM_LANDS : 1);
 
-function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
+function Day({onOpen, pager, onPhoto}: {
   onOpen: (screen: ScreenId) => void;
   pager: RefObject<CarouselPager | null>; onPhoto?: (() => void) | undefined}) {
   // Ro's own opening read is photosOpened (Rested); the list is the panel's (PhotosPrefetch).
@@ -486,8 +481,6 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
       <PhotoCarousel photos={photos} resume={resume} pager={pager} takeOpening={takeOpening} onRound={round => {
         if (round.order.length > 0) opening.round = round;
       }} {...(onPhoto ? {onShown: onPhoto} : {})} />
-      {dimPhoto ? <div data-night-photo="" aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black/70" /> : null}
       <motion.span className="pointer-events-none absolute top-9 left-12" initial={false}
         animate={{transform: `translate3d(${String(x)}px, ${String(y)}px, 0)`}}
         transition={reduced ? {duration: 0} : {duration: 2, ease: 'easeInOut'}}>
@@ -503,8 +496,7 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
       <div className="absolute bottom-10 left-10 flex flex-col gap-3">{clock ?? cards}</div>
       <div className="absolute right-10 bottom-10 flex flex-col gap-3">
         {clock ? cards : null}
-        {/* In the dark hours nothing moves by itself. */}
-        <Shown value={!dimPhoto}><RestMusic /></Shown>
+        <RestMusic />
       </div>
       <RestOffline raised={!!clock} />
       <Ripples ripples={ripples} />
@@ -513,7 +505,7 @@ function Day({onOpen, pager, onPhoto, dimPhoto}: {dimPhoto: boolean;
 }
 
 // Foto-Nat: a tap wakes Foto-Ro (Rested); a swipe up opens Hjem as by day.
-function Night({onShow}: {onShow: () => void}) {
+function Night() {
   const now = useMinute();
   const {time} = restClock(now);
   const {model} = useHaWeather();
@@ -523,7 +515,6 @@ function Night({onShow}: {onShow: () => void}) {
   const sub = current ? `${degrees(current.temperature)} · ${current.condition}` : '';
   return (
     <div className="relative size-full overflow-hidden bg-black" data-rest="night" onPointerDown={pressed}>
-      <TapButton className="sr-only" onPress={onShow}>Vis Foto-Ro</TapButton>
       <span className="pointer-events-none">
         <NightFace time={time} sub={sub}
           timer={timer && timer.status !== 'done' ? `${timerName(timer)} · ${timerLeft(timer.remaining)}` : null} />
@@ -714,11 +705,8 @@ function Rested({background, onWake, onOpen}: Background & {
   const autoDim = useScreenSettings(state => state.autoDim);
   const nightFrom = useScreenSettings(state => state.nightFrom);
   const nightUntil = useScreenSettings(state => state.nightUntil);
-  const night = autoDim && restClock(now, nightFrom, nightUntil).night;
-  const awake = useRest(state => state.awake);
+  const showNight = autoDim && restClock(now, nightFrom, nightUntil).night;
   const leave = useRest(state => state.leave);
-  const showNight = night && !awake;
-  const webKiosk = useSyncExternalStore(subscribeWebKiosk, getWebKioskSnapshot);
   // The idle timer's calm way in (CALM_IN): held unseen over Hjem, which stays in use, until Ro's first photo shows
   // under it (its own <img> decoded and faded in), or until the wait's bound; then one slow cross-fade. The night
   // screen has no photo to wait for.
@@ -759,23 +747,6 @@ function Rested({background, onWake, onOpen}: Background & {
       for (const type of ACTIVITY) document.removeEventListener(type, cancel, {capture: true});
     };
   }, [held]);
-  // Woken at night, Foto-Ro stands for 30 quiet seconds (NIGHT_WAKE_MS), then the night screen returns.
-  useEffect(() => {
-    if (!night || !awake) return;
-    let handle = 0;
-    const arm = () => {
-      window.clearTimeout(handle);
-      handle = window.setTimeout(() => {
-        useRest.setState({awake: false});
-      }, NIGHT_WAKE_MS);
-    };
-    arm();
-    for (const type of ACTIVITY) document.addEventListener(type, arm, {capture: true, passive: true});
-    return () => {
-      window.clearTimeout(handle);
-      for (const type of ACTIVITY) document.removeEventListener(type, arm, {capture: true});
-    };
-  }, [night, awake]);
   // Opened: the list once more, and the integration polls iCloud by day when its last poll is 5 minutes old (a new
   // photo then reaches the carousel through the push and shows at once).
   const client = useQueryClient();
@@ -789,10 +760,7 @@ function Rested({background, onWake, onOpen}: Background & {
       useRest.getState().wake(reduced ? {by: 'fade'} : {by: 'swipe', velocity, height});
       useNav.getState().home();
     },
-    onTap: () => {
-      if (showNight) useRest.setState({awake: true});
-      else onWake();
-    },
+    onTap: onWake,
   });
   useEffect(() => {
     useRest.setState({mounted: true});
@@ -851,8 +819,8 @@ function Rested({background, onWake, onOpen}: Background & {
       <motion.div id="photo-view" className="flex size-full" style={{y, opacity: dimmed}}
         // Always an exit (a motion component joins its presence only with one): lifted away, it goes on up.
         exit={swiped ? {y: -leave.height, transition: {...TRANSITION.nav, velocity: leave.velocity * 1000}} : {y: 0}}>
-        {showNight ? <Night onShow={() => { useRest.setState({awake: true}); }} />
-          : <Day dimPhoto={night && webKiosk.enabled} onOpen={onOpen} pager={pager}
+        {showNight ? <Night />
+          : <Day onOpen={onOpen} pager={pager}
             onPhoto={calm ? () => { setPhotoDecoded(true); } : undefined} />}
       </motion.div>
       {/* For a screen reader and a keyboard: the swipe's own key. */}
@@ -869,7 +837,12 @@ export function Rest({background}: Background) {
   const cooking = useNav(state => currentScreen(state) === 'recipe');
   const ringing = useRest(state => state.ringing);
   const answering = useAnswerStays();
-  useIdle(ringing || answering, cooking ? RECIPE_IDLE_MS : IDLE_MS);
+  const home = useNav(state => currentScreen(state) === 'home');
+  const now = useMinute();
+  const settings = useScreenSettings();
+  useRoomDarkSync();
+  useIdle(ringing || answering, cooking ? RECIPE_IDLE_MS
+    : home && darkHours(now, settings) ? NIGHT_IDLE_MS : IDLE_MS);
   useWallSettingsSync();
   return (
     <AnimatePresence>

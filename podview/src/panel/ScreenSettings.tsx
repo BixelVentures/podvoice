@@ -333,7 +333,7 @@ function TimeRow({label, value, other, on, pending, onChange}: {label: string; v
 // Natskærm's own view: the switch and what it does, then »Fra«, »Til« and (with kiosk mode) »Lysstyrke om natten«.
 function NightView({night}: {night: Night}) {
   let note = night.dims ? NIGHT_NOTE : NIGHT_NOTE_NO_KIOSK;
-  if (night.web && !night.dims) note = 'Om natten viser Ro et ur på sort baggrund og dæmper billederne.';
+  if (night.web && !night.dims) note = 'Om natten viser Ro et ur på sort baggrund.';
   return (
     <div className="flex flex-col gap-pv-s3" data-night-view="">
       <div className="flex flex-col gap-pv-s1">

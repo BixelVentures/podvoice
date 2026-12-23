@@ -88,6 +88,8 @@ const wallSchema = z.looseObject({
   kiosk: z.boolean(),
   dims_screen: z.boolean(),
   web_dim_device_id: z.string().min(1).max(64).nullish(),
+  // The integration also dims Hjem at night while the room's lamps are off. An older one refuses the hint.
+  dims_dark_home: z.boolean().optional(),
   // The battery sensors of this user's iPads as the app registered them (null: switched off in the app), and when it
   // last sent one. An older integration does not answer with them.
   batteries: z.array(z.looseObject({

@@ -86,7 +86,7 @@ describe('a voice answer on the wall', () => {
     vi.setSystemTime(new Date('2026-11-23T11:04:00Z'));
     resetNav();
     resetSvarPresent();
-    useRest.setState({active: false, awake: false});
+    useRest.setState({active: false});
     resetRestRound();
     resetTapGuard();
     commands.store.setState({wishes: {}});

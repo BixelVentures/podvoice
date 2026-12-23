@@ -77,6 +77,26 @@ describe('wall heartbeat', () => {
     }
   });
 
+  it.each([true, false])('at night outside Ro it asks only for a dark room (%s)', async webDark => {
+    const {fake, source} = panel();
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/1');
+    const sent = vi.spyOn(fake.hass, 'callWS').mockResolvedValue({});
+    const stop = installHeartbeat({source, seconds: () => 60, info: () => ({...info, rest: false, webKiosk: true,
+      webDimDeviceId: 'registered', webDark})});
+    try {
+      await vi.advanceTimersByTimeAsync(1600);
+      const beat = sent.mock.calls[0]?.[0];
+      if (webDark) expect(beat).toMatchObject({web_dim_device_id: 'registered', web_dark: true});
+      else {
+        expect(beat).not.toHaveProperty('web_dark');
+        expect(beat).not.toHaveProperty('web_dim_device_id');
+      }
+    } finally {
+      stop();
+    }
+  });
+
   it.each([
     ['the native kiosk', false, {}],
     ['the web kiosk on Hjem', true, {web_client: expect.stringMatching(/^[0-9a-f]{32}$/) as string}],

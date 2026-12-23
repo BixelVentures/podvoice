@@ -45,6 +45,7 @@ BACKOFF_MAX = 10 * MINUTE + 30
 LIVE, SETTLED = 150, 30
 NIGHT_MAX_UNANSWERED = 80
 CAP_HOME, CAP_REST = 50, 30
+CAP_DARK = 20  # Outside Ro at night while the room's lamps are off, never below Ro's level.
 DRIFT = 5
 TRACE = 16  # Events shown when a rule breaks.
 
@@ -413,6 +414,7 @@ class Sim:
         self.page: float | None = None
         self.visible = 0.0
         self.rest = self.idle = self.eligible = self.beaten = False
+        self.lit = True  # The lamps in the wall's room.
         self.connected = True
         self.answer: dict | None = None
         self._beat: Callable | None = None
@@ -638,7 +640,8 @@ class Sim:
         self.holding, self.moved, self.mover = False, True, "ha"
 
     def _reserved(self) -> set[int]:
-        return {self.night_level, *((CAP_HOME, CAP_REST) if self.mode == "web" else ())}
+        caps = (CAP_HOME, CAP_REST, self.dark_cap())
+        return {self.night_level, *(caps if self.mode == "web" else ())}
 
     def _changed(self) -> None:
         """The sensor reports 0.5 s after the last change, and only from an app on screen."""
@@ -697,9 +700,10 @@ class Sim:
         else:
             if who == "person" and self.holding and self.mode == "web":
                 # Over a cap Home Assistant set in this visit: theirs for the rest of it.
-                heard = self.told and (self.told.rest, self.told.idle) == (self.rest, self.idle)
+                now = (self.rest, self.idle, self._dark())
+                heard = self.told and (self.told.rest, self.told.idle, self.told.dark) == now
                 settled = heard and self.told.ran + CLOCK.t - self.told.at > 32
-                self.manual = bool(settled) and (self.rest or self.idle)
+                self.manual = bool(settled) and any(now)
             self.maybe |= self.own
             self.own, self.holding = {level}, False
         self.level, self.moved, self.mover = level, True, who
@@ -808,13 +812,20 @@ class Sim:
         }
         if self.mode == "web":
             message["web_client"] = self.client
-            if self.rest or self.idle:
+            dark = self._dark()
+            if self.rest or self.idle or dark:
                 # In Ro it asks whatever it last heard about Natskærm.
                 message["web_dim_device_id"] = "dev-ipad"
                 message["web_idle_home"] = self.idle
+                if dark:
+                    message["web_dark"] = True
         self.beaten = True
         self.told = SimpleNamespace(
-            at=CLOCK.t, ran=min(uptime, visible), rest=self.rest, idle=self.idle
+            at=CLOCK.t,
+            ran=min(uptime, visible),
+            rest=self.rest,
+            idle=self.idle,
+            dark=self._dark(),
         )
         self._websocket(panel_ws.ws_panel_heartbeat, message)
         await self._do()
@@ -849,6 +860,19 @@ class Sim:
         self.event("A tapped photo in Ro" if self.rest else "A touch on Hjem")
         self.manual = False
         await self._idle_sync(reset=True)
+
+    async def lamps(self, lit: bool) -> None:
+        """The lamps in the wall's room, as the panel sees them."""
+        self.event("The lamps go " + ("on" if lit else "off"))
+        self.lit, self.manual = lit, False
+        if self._shown() and not self.rest and self.is_night():
+            await self._beat_now()
+
+    def dark_cap(self) -> int:
+        return max(CAP_DARK, self.night_level)
+
+    def _dark(self) -> bool:
+        return self.mode == "web" and not self.lit and not self.rest and self.is_night()
 
     async def other_browser(self, rest: bool = False) -> None:
         """The same Home Assistant user has PodView open in a browser on a computer."""
@@ -901,7 +925,7 @@ class Sim:
         return self._shown() and self.rest and self.is_night()
 
     def _capped(self) -> bool:
-        return (
+        return self._dark() or (
             self.mode == "web"
             and self.dim
             and self._device() is not None
@@ -928,8 +952,10 @@ class Sim:
             raise Broken(self, "R3 not settled", f"on screen {told.ran + now - told.at:.0f} s")
         ro_night = told.rest and self.is_night()
         own = self.own | self.maybe | set(self.past)  # Which of them is judged by the named nights.
-        limit = CAP_REST if told.rest else CAP_HOME
-        cap = self.mode == "web" and self.dim and (told.rest or told.idle) and level == limit
+        dark = told.dark and self.is_night()
+        limit = self.dark_cap() if dark else CAP_REST if told.rest else CAP_HOME
+        capped = told.rest or told.idle or dark
+        cap = self.mode == "web" and self.dim and capped and level == limit
         if ro_night:
             if level != self.night_level:
                 raise Broken(self, "R1 another level in Ro", f"{level} %, not {self.night_level} %")
@@ -939,7 +965,7 @@ class Sim:
             )
         elif cap and level not in own:
             seen = self.hass.states.get(BATTERY_ID)
-            if seen is None or seen.state != "Not Charging":
+            if not dark and (seen is None or seen.state != "Not Charging"):
                 raise Broken(self, "R5 cap without battery", f"{level} %")
             if level > max(own):
                 raise Broken(self, "R5 raised", f"{level} % is over its own {own}")
@@ -1016,8 +1042,9 @@ class Sim:
         if any(abs(self.level - level) <= bool(self.lost) for level in own):
             self._given_back()
             return
-        caps = {min(level, cap) for level in own for cap in (CAP_HOME, CAP_REST)}
-        if not (self._capped() and self.level in caps | {CAP_HOME, CAP_REST}):
+        limits = {CAP_HOME, CAP_REST, self.dark_cap()}
+        caps = {min(level, cap) for level in own for cap in limits}
+        if not (self._capped() and self.level in caps | limits):
             raise Broken(
                 self,
                 "R2 stuck",
@@ -1467,6 +1494,45 @@ async def test_r2_in_the_morning_on_battery_ro_is_capped_not_dark():
     assert sim.level == 70
 
 
+async def test_dark_room_one_tap_is_faint_and_the_lamps_give_the_day_level():
+    sim = await _in_ro("web")
+    await sim.lamps(False)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    assert sim.level == CAP_DARK
+    await sim.lamps(True)
+    await sim.run(SETTLE)
+    assert sim.level == 70
+    await sim.lamps(False)
+    await sim.run(SETTLE)
+    assert sim.level == CAP_DARK
+    await sim.ro()
+    await sim.run(SETTLE)
+    assert sim.level == 10
+    await sim.ro(False)
+    await sim.until("07:05", 1)
+    assert sim.level == 70
+
+
+@pytest.mark.parametrize("night_level, own, faint", [(10, 12, 12), (35, 70, 35)])
+async def test_dark_room_is_never_raised_and_never_below_ro(night_level, own, faint):
+    sim = await _in_ro("web", level=own, night_level=night_level)
+    await sim.lamps(False)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    assert sim.level == faint
+
+
+async def test_dark_room_a_persons_level_wins_until_the_next_visit():
+    sim = await _in_ro("web")
+    await sim.lamps(False)
+    await sim.ro(False)
+    await sim.run(SETTLE)
+    await sim.move(60)
+    await sim.run(20 * MINUTE)
+    assert sim.level == 60
+
+
 # --- R3: only the live, settled, unambiguous wall -------------------------------------------------------------------
 
 
@@ -1838,7 +1904,7 @@ async def test_reloaded_while_a_command_is_on_its_way():
     sending = asyncio.ensure_future(old.async_reconcile())
     await asyncio.sleep(0.01)
     wall_screen.async_unload(sim.hass)
-    sim.told = SimpleNamespace(at=CLOCK.t, ran=999, rest=True, idle=False)
+    sim.told = SimpleNamespace(at=CLOCK.t, ran=999, rest=True, idle=False, dark=False)
     gate.set()
     await sending
     assert old._alarm is None and old._watch is None
@@ -1947,6 +2013,7 @@ async def _walk(mode: str, seed: int) -> Sim:
         (2, lambda: sim.change(night_brightness=rng.choice((1, 3, 10, 12, 15, 20)))),
         (1, hours),
         (1, natskaerm),
+        (3, lambda: sim.lamps(rng.random() < 0.5)),
         (2, lambda: sim.power(rng.choice(("Charging", "Not Charging", "Full")))),
         (1, lambda: sim.other_browser(rng.random() < 0.5)),
         (2, lambda: sim.other_ipad(rng.random() < 0.5)),
