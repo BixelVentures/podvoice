@@ -14,7 +14,7 @@ import {sceneOf, timeOf} from './svar-scene';
 import type {Scene} from './svar-scene';
 import {inUse, useSvarUse} from './svar-use';
 import type {Use} from './svar-use';
-import {useBridgeTimers} from './Timers';
+import {useBridgeTimers} from './timers-tile';
 
 interface Going {
   thread: SvarThread;

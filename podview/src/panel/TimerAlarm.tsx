@@ -28,7 +28,7 @@ import type {Timer} from '../screens/timer/model';
 import {clockTime, timerName} from '../screens/timer/presentation';
 import {timerDurationLabel} from '../screens/timer/timer-model';
 import {useRest} from './Rest';
-import {doneAt, useBridgeTimers} from './screens/Timers';
+import {doneAt, useBridgeTimers} from './screens/timers-tile';
 import {wishNotice} from './ui';
 
 // The first pulse of a new alarm lasts a minute (timer-notice.js).

@@ -12,7 +12,8 @@ import {resetNav, useNav} from '../nav';
 import {NO_WEATHER_TEXT, Shell} from '../Shell';
 import {ADVICE_WAIT_MS} from '../../lib/ha/weather';
 import type {WeatherDetailModel} from '../../screens/weather/model';
-import {resetLastWeather, withAdvice} from './Weather';
+import {withAdvice} from './Weather';
+import {resetLastWeather} from './weather-now';
 
 function mount(open = true) {
   const fake = createFakeHass({confirmMs: 20});

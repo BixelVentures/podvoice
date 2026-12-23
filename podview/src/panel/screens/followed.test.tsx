@@ -1,4 +1,5 @@
-// Somebody took the music along: the empty player offers to go on with it here, on the household's own Spotify.
+// Somebody left with the music: the empty player holds the song as it was left here, ready to go on, on the household's
+// own Spotify.
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
@@ -19,7 +20,7 @@ const ROW = 'Fortsæt Midnight City her';
 const SONG = `spotify:track:${'7'.padStart(22, '0')}`;
 const followed = (more: Record<string, unknown> = {}) => ({id: 'c'.repeat(32), name: 'Anna', uri: SONG,
   title: 'Midnight City', artists: ['M83'], duration_ms: 243_000, artwork_url: 'https://i.scdn.co/image/midnight',
-  position_ms: 151_000, position_at: new Date().toISOString(), ...more});
+  position_ms: 151_000, ...more});
 let fake: FakeHass;
 
 const patch = (state: string, attributes: Record<string, unknown>) => {
@@ -68,7 +69,7 @@ describe('the offer', () => {
     const group = await aside().findByRole('group', {name: LINE});
     const button = within(group).getByRole('button', {name: ROW});
     expect(button.textContent).toContain('Midnight City');
-    expect(button.textContent).toMatch(/Fortsæt her · fra 2:3[1-4]/);
+    expect(button.textContent).toContain('Fortsæt her · fra 2:31');
     expect(button.querySelector('img')?.getAttribute('src')).toBe('https://i.scdn.co/image/midnight');
     expect(aside().getAllByRole('group').map(item => item.getAttribute('aria-label'))
       .filter(name => name === LINE || name === 'Hør igen')).toEqual([LINE, 'Hør igen']);
@@ -76,15 +77,17 @@ describe('the offer', () => {
     expect(starts()).toEqual([]);
   });
 
-  it('counts with the song, from when Spotify said where it was, and never past its end', async () => {
+  it('is on hold: the time stands still, also beside a clock from a PodConnect that let it count', async () => {
     await show(followed({position_at: new Date(Date.now() - 20_000).toISOString()}));
     const button = await row();
-    expect(button.textContent).toMatch(/fra 2:5[1-4]/);
-    const before = button.textContent;
-    await waitFor(() => { expect(button.textContent).not.toBe(before); }, {timeout: 2500});
-    expect(button.isConnected).toBe(true); // The same key: only the time changed.
-    offer(followed({position_at: new Date(Date.now() - 500_000).toISOString()}));
-    await waitFor(() => { expect(button.textContent).toContain('fra 4:03'); });
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(aside().getByRole('button', {name: ROW}).textContent).toBe(button.textContent);
+      expect(button.textContent).toContain('fra 2:31');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is not there without one: an older PodConnect, or nobody who took music along', async () => {
@@ -96,7 +99,7 @@ describe('the offer', () => {
   it('goes when it is no longer true', async () => {
     await show();
     await row();
-    offer(undefined); // They stopped, it is too old, or the profile left the home.
+    offer(undefined); // It is too old, or the profile left the home.
     await gone();
     offer(followed());
     await row();
@@ -112,7 +115,7 @@ describe('the offer', () => {
   it('never shows what it cannot read', async () => {
     await show();
     await row();
-    for (const bad of [{id: 'x'}, {name: ''}, {uri: 'spotify:episode:1'}, {position_ms: -1}, {position_at: 'now'},
+    for (const bad of [{id: 'x'}, {name: ''}, {uri: 'spotify:episode:1'}, {position_ms: -1},
       {position_ms: 243_000}]) {
       offer(followed(bad));
       await gone();

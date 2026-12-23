@@ -3,8 +3,7 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useReducedMotion} from 'motion/react';
 import {useAnswers} from '../../lib/ha/answers';
-import {panelEndpoints} from '../../lib/ha/timers';
-import {useCatalog, useEntity, useLink, usePanelConfig} from '../../lib/ha/transport';
+import {useEntity, useLink} from '../../lib/ha/transport';
 import {svarNewLabel} from '../../screens/answers/today';
 import type {Answer} from '../../screens/answers/types';
 import {Notice, SvarCard, SvarStack} from '../../ui';
@@ -12,29 +11,17 @@ import {SvarNewer} from '../../ui/Svar';
 import {AnswerHistory, LABELS} from './AnswerHistory';
 import {answerArtKind} from './AnswerArt';
 import {useScreenTitle} from '../titles';
-import type {SvarPillState, VoicePhase} from '../../ui';
 import {useNav} from '../nav';
-import {useRoom} from '../room';
 import {useAnswerCompanion} from '../answer-companion';
 import {talking, tellAnswerUse, useWallTalk} from '../wall-talk';
 import {AnswerCard} from './AnswerCard';
-import {svarClock, svarKind, svarPill, svarThreadTitle, svarThreads, threadOf, voicePhase} from './svar-model';
+import {useAnswerRoom, VOICE_PHASE_ENTITY} from './answers-room';
+import {svarClock, svarKind, svarThreadTitle, svarThreads, threadOf, voicePhase} from './svar-model';
 import type {SvarThread} from './svar-model';
 import type {AnswerCardProps} from './AnswerCard';
 import {keepUses, toldChad, useSvarUse} from './svar-use';
 import {SvarDetail} from './SvarDetail';
 import {SvarList} from './SvarList';
-
-export const VOICE_PHASE_ENTITY = 'sensor.podvoice_voice_phase';
-
-// The PodVoice endpoint of the page's room (its HA device's area), else the first one: the add-on's room id.
-export function useAnswerRoom(): string | null {
-  const endpoints = panelEndpoints(usePanelConfig());
-  const {room} = useRoom();
-  const {deviceAreas} = useCatalog();
-  const inRoom = endpoints.find(item => room && deviceAreas[item.device_id] === room.id);
-  return (inRoom ?? endpoints[0])?.endpoint ?? null;
-}
 
 export interface AnswersState {
   title: string;
@@ -114,14 +101,6 @@ function useKnownAnswers() {
     answers: fresh ?? (known?.room === room ? known.items : []), live,
     building: data?.ok === true && !!data.building, newAnswers: look,
     buildingSession: data?.ok ? data.buildingSession ?? null : null};
-}
-
-/** The Svar key's state: the add-on's voice phase for this room (no unread state: answers open Svar by themselves). */
-export function useSvarPill(): {state: SvarPillState; voice?: VoicePhase} {
-  const {room} = useKnownAnswers();
-  const phase = voicePhase(useEntity(VOICE_PHASE_ENTITY), room);
-  const {connected} = useLink();
-  return svarPill(phase, connected);
 }
 
 // A row's identity in the list: its voice session, so the live row that stood for a conversation while its answer

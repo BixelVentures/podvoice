@@ -1,5 +1,5 @@
 // The robot's model, its warm-up read and its Hjem tile (RobotTile, useRobotWidget, RobotPrefetch): what Hjem, the
-// topbar and Ro read, apart from the Robot screen (Robot.tsx), so the screen's code is its own chunk
+// topbar and Ro read, apart from the Robot screen (Robot.tsx), which is not part of the page's start
 // (panel/screen-chunks.ts).
 import {useQueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';

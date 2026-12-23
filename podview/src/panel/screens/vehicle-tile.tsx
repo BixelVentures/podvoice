@@ -1,5 +1,5 @@
 // Tesla's model and its Hjem tile (VehicleTile, useVehicleWidget): what Hjem and Ro read, apart from the Tesla screen
-// (Vehicle.tsx), so the screen's code is its own chunk (panel/screen-chunks.ts).
+// (Vehicle.tsx), which is not part of the page's start (panel/screen-chunks.ts).
 
 import {create} from 'zustand';
 import {useNow} from '../../lib/hooks/clock';
@@ -10,7 +10,7 @@ import {useEntities, useLink} from '../../lib/ha/transport';
 import {useShown} from '../../lib/motion/shown';
 import {useReadWhileSeen, useVehicleState, vehicleConfirms, vehicleRole} from '../../lib/ha/vehicle';
 import type {VehicleAction, VehicleArgs, VehicleData, VehicleRow} from '../../lib/ha/vehicle';
-import {freshAgo, freshText, Segment, segmentSlots, Widget} from '../../ui';
+import {freshAgo, freshText, Widget} from '../../ui';
 import type {WidgetState} from '../../ui';
 import {useNav} from '../nav';
 
@@ -262,19 +262,6 @@ export function useVehicle() {
 
 // The car shown: the one chosen on the screen, else the first (the integration sorts by name).
 export const useVehicleChoice = create<{deviceId: string | null}>(() => ({deviceId: null}));
-
-// With more than one car in HA: a segmented choice of the car shown (nothing extra with one).
-export function VehicleChoice({cars, shown}: {cars: VehicleRow[]; shown: string}) {
-  if (cars.length < 2) return null;
-  return (
-    // The Tesla screen's width rule: its longest row is Klima's four seat levels.
-    <Segment aria-label="Tesla" value={shown} slots={segmentSlots(cars.length, SEAT_LEVELS.length)}
-      options={cars.map(car => ({id: car.deviceId, label: car.name}))}
-      onChange={deviceId => {
-        useVehicleChoice.setState({deviceId});
-      }} />
-  );
-}
 
 // The Home widget's content (K-Widget tesla, the W-tesla boards), in canvas copy that fits the S widget whole (the
 // status is vehicleStatus: the headline, never the lock; an offline car says »Ikke forbundet« under its last battery):

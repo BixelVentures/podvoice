@@ -1,5 +1,5 @@
 // The recipe catalogue's read and its Hjem tile (RecipesTile, useRecipeCatalog): what Hjem reads, apart from the
-// Opskrifter screens (Recipes.tsx), so their code is its own chunk (panel/screen-chunks.ts).
+// Opskrifter screens (Recipes.tsx), which are not part of the page's start (panel/screen-chunks.ts).
 
 import {useEffect, useMemo} from 'react';
 import {useRecipes} from '../../lib/ha/recipes';

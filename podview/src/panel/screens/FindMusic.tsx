@@ -684,7 +684,7 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
 // ---- The page ----------------------------------------------------------------------------------------------------
 
 // A previous direct queue can still be mounted behind Hjem. Prepare the overview on
-// the music tile's pointerdown, before the slide. A cover only preloads the chunk.
+// the music tile's pointerdown, before the slide. A cover prepares nothing.
 // A cancelled touch never mutates navigation or replaces an interrupted search.
 const overviewPages: FindPage[] = [];
 function useFindPages() {

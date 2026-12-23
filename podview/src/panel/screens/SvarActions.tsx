@@ -27,14 +27,14 @@ import type {ScenePillProps} from '../../ui/SvarScene';
 import {useNav} from '../nav';
 import type {Destination} from '../nav';
 import {wishNotice} from '../ui';
-import {useLightRooms} from './Lights';
+import {useLightRooms} from './light-session';
 import {useStartDestination} from './Music';
 import {markOpened} from './recipe-add';
 import {useRecipeCatalog} from './recipes-tile';
 import {useRobotWidget} from './robot-tile';
 import {spoken} from './svar-scene';
 import {touchAnswer, useSvarUse} from './svar-use';
-import {useBridgeTimers} from './Timers';
+import {useBridgeTimers} from './timers-tile';
 import {useVehicleWidget} from './vehicle-tile';
 
 interface Shared {

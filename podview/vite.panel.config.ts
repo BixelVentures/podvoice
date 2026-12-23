@@ -59,19 +59,23 @@ const panelAssets: Plugin = {
   },
 };
 
-// The modules only a lazily loaded screen (or the kit gallery) uses; any other module is part of the start chunk.
-const LAZY_ONLY = [
-  /[\\/]src[\\/]panel[\\/]screens[\\/](FindMusic|Radio|Robot|robot-cleaning|robot-base|Vehicle)\.tsx$/,
-  /[\\/]src[\\/]panel[\\/]screens[\\/](House|house-model|house-camera|house-paint|house-stage|house-walls)\.tsx?$/,
-  /[\\/]src[\\/]lib[\\/]ha[\\/]house\.ts$/,
-  /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeAdd|recipe-add)\.tsx?$/,
-  /[\\/]src[\\/]ui[\\/]gallery[\\/]/,
-  /[\\/]src[\\/]panel[\\/]hand[\\/]/,
-  /[\\/]src[\\/]ui[\\/](Shelf|Radio|QrCode)\.tsx$/,
-  // The QR code's library (»Genvej til iPhone«): only in the Recipes chunk.
-  /[\\/]node_modules[\\/]qrcode-generator[\\/]/,
-];
-const startModule = (id: string) => !/[\\/]src[\\/]entries[\\/]/.test(id) && !LAZY_ONLY.some(lazy => lazy.test(id));
+// PodView's own modules do nothing when they are only imported, so one that nobody uses is left out. Without this the
+// kit's index (src/ui/index.ts) would pull every component into the start.
+const pure = (id: string) => /[\\/]podview[\\/]src[\\/](ui|lib|screens|panel)[\\/].*\.tsx?$/.test(id);
+
+// The chunk of what the page does not need at its start (src/panel/later.ts), by its file name for screen-chunks.ts.
+const LATER = '__podview-later__';
+const laterFile: Plugin = {
+  name: 'podview-later-file',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const chunks = Object.values(bundle).filter(file => file.type === 'chunk');
+    const later = chunks.find(chunk => chunk.name === 'podview-later');
+    const user = chunks.find(chunk => chunk.code.includes(LATER));
+    if (!later || !user) throw Error('The later chunk has no file');
+    user.code = user.code.replace(LATER, `./${later.fileName}`);
+  },
+};
 
 export default defineConfig({
   root,
@@ -79,6 +83,7 @@ export default defineConfig({
   publicDir,
   define: {
     __PODVIEW_BUILD__: JSON.stringify(addonVersion),
+    __PODVIEW_LATER__: JSON.stringify(LATER),
     'process.env.NODE_ENV': JSON.stringify('production'),
   },
   plugins: [
@@ -96,6 +101,7 @@ export default defineConfig({
     babel({presets: [reactCompilerPreset()]}),
     tailwindcss(),
     panelAssets,
+    laterFile,
     panelLoader({entry: path.join(root, 'src/entries/loader.ts'), outDir}),
   ],
   build: {
@@ -113,14 +119,21 @@ export default defineConfig({
       fileName: () => 'podview-panel.js',
       cssFileName: 'podview-panel',
     },
-    // Lib mode keeps an ES module's whitespace by default; the panel is an app, not a library. The screens in their
-    // own chunks (src/panel/screen-chunks.ts) and the kit gallery load when they are first built; everything the page
-    // needs at its start is one chunk next to the entry, so a wall's cold start fetches two files, not a dozen.
+    // Lib mode keeps an ES module's whitespace by default; the panel is an app, not a library. What the entry imports
+    // is one chunk (`$initial`) and everything only the later code uses is another (src/panel/later.ts): the
+    // loader asks for them together (build/panel-loader.mjs). A new module lands by who imports it; nothing is listed
+    // here.
     // The browser runs the final bundle directly. Keep licenses, omit bundler annotations such as @__PURE__.
-    rolldownOptions: {output: {
+    rolldownOptions: {treeshake: {moduleSideEffects: id => pure(id) ? false : undefined}, output: {
       minify: true,
       comments: {annotation: false},
-      codeSplitting: {groups: [{name: 'podview-start', test: startModule}]},
+      // The later chunk keeps its exports' names: a retry imports it directly (laterFile).
+      minifyInternalExports: false,
+      codeSplitting: {groups: [
+        {name: 'podview-start', tags: ['$initial']},
+        // The kit gallery and the hidden try-out page for hands stay on their own: no home opens them.
+        {name: 'podview-later', test: id => !/[\\/](ui[\\/]gallery|panel[\\/]hand)[\\/]/.test(id)},
+      ]},
     }},
   },
 });

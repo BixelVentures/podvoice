@@ -20,7 +20,7 @@ import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, playerModel, p
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
-import {useFollowedMusic} from '../../lib/ha/followed';
+import {followedMusic} from '../../lib/ha/followed';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
 import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, sharedSpotify, START_KEY, startMusic,
   watchSpeakerSelection, useSpeakers} from '../../lib/ha/podconnect';
@@ -28,15 +28,16 @@ import {transport, useCatalog, useEntities, useEntity, useLink} from '../../lib/
 import {useDocumentVisible, useNow} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
 import {useLastRoomCatalog, useSpeakerRoomsKnown} from '../../lib/ha/speaker-rooms';
+import {LaterSheet} from '../later-sheet';
 import {useNav} from '../nav';
 import {useRoom} from '../room';
+import {RoomSheet} from '../screen-chunks';
 import {wishNotice} from '../ui';
-import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
+import {cx, Player, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
 import {useQueueRead} from './queue-read';
-import {nameOf, OTHER_ACCOUNT, SpeakerChoice, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
-  useSpeakerRoom, useStartFailure}
-  from './music-speakers';
+import {nameOf, OTHER_ACCOUNT, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
+  useSpeakerRoom, useStartFailure} from './music-speakers';
 import {spotifyOf, useSoundProfile, useStartProfile} from '../../lib/ha/profile';
 import {radio as radio_, RADIO_KEY} from '../../lib/ha/radio';
 import {useRadioNow} from './radio-now';
@@ -78,7 +79,7 @@ export const hero = tv({
 });
 
 // Which of the room's players is shown: the chosen one (last tap wins), else the one playing, paused or available.
-const usePlayerChoice = create<{byRoom: Record<string, string | undefined>}>(() => ({byRoom: {}}));
+export const usePlayerChoice = create<{byRoom: Record<string, string | undefined>}>(() => ({byRoom: {}}));
 
 // The room's players and the one shown (the full player on Musik, the aside and Ro show the same speaker).
 // `speaker` is the speaker in hand: its pause, skip and volume work while its room is read again after a wake or a
@@ -117,26 +118,8 @@ export function useStartDestination(): string | null {
   return useStore(commands.store, state => movingTo(state.wishes[MOVE_KEY])) ?? current;
 }
 
-// The room key's sheet (docs/PODVIEW-PARITY.md decision 1, the kit Sheet): »Afspil på«, one list of speakers, each
-// named by its room (owner, 27 Nov: no rooms to choose here; the screen's room is fixed per wall). A speaker in the
-// screen's own room is also the one the player shows (a room with more than one speaker).
 export function speakerStatus(known: boolean) {
   return known ? 'Ingen højttaler i rummet.' : 'Forbinder til højttalerne…';
-}
-
-function RoomSheet({isOpen, onClose, known}: {isOpen: boolean; onClose: () => void; known: boolean}) {
-  const {room, players, current, available} = useRoomPlayer();
-  return (
-    <Sheet id="room-picker" isOpen={isOpen} onClose={onClose} title="Afspil på">
-      <SheetBody>
-        {current || (known && available.length) ? <SpeakerChoice from={current} onDone={onClose} onChoose={id => {
-          if (room && players.includes(id)) usePlayerChoice.setState(state => ({byRoom: {...state.byRoom, [room.id]: id}}));
-        }} /> : (
-          <p id="room-options" className="text-pv-body text-pv-ink-3" role="status">{speakerStatus(known)}</p>
-        )}
-      </SheetBody>
-    </Sheet>
-  );
 }
 
 const clock = (seconds: number) =>
@@ -329,7 +312,7 @@ function transportProps(entityId: string, c: ReturnType<typeof useControls>, liv
 // keys and options: one cache, one call for both), and only while it is shown. Without AI picks (the add-on is
 // down or has no AI, as on HA Green) the suggestion row is left out; »Hør igen« and Find musik stand. A tap starts it
 // where the next start goes (Afspil på), as on Find musik, and the last tap wins; the AI never plays by itself.
-// Music that somebody took along from this room (followed.ts) takes the suggestion's place: »Fortsæt her · fra 2:31«.
+// The song somebody left here with (followed.ts), on hold, takes the suggestion's place: »Fortsæt her · fra 2:31«.
 function useIdleRows(destination: string | null, shown: boolean): {label: string; rows: IdleRow[]}[] {
   const {weather} = useCatalog();
   const now = useNow();
@@ -338,7 +321,7 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
   const entity = useEntity(shown ? destination : null);
   const {connected} = useLink();
   const offer = connected ? interruptedTrack(entity) : null;
-  const followed = useFollowedMusic(connected ? entity : null);
+  const followed = connected ? followedMusic(entity) : null;
   const picks = usePicks(shown, weather[0] ?? null);
   const start = useStore(commands.store, state => state.wishes[START_KEY]);
   const starting = start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
@@ -362,17 +345,17 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
     },
   };
   const along: IdleRow | null = followed && {
-    title: followed.offer.title, cover: followed.offer.artwork_url, label: `Fortsæt ${followed.offer.title} her`,
-    sub: `Fortsæt her · fra ${clock(followed.seconds)}`,
+    title: followed.title, cover: followed.artwork_url, label: `Fortsæt ${followed.title} her`,
+    sub: `Fortsæt her · fra ${clock(followed.position_ms / 1000)}`,
     onPress: () => {
-      const {id, uri, title, artists, artwork_url: artwork} = followed.offer;
+      const {id, uri, title, artists, artwork_url: artwork} = followed;
       startMusic(destination, {uri, kind: 'music', title, artist: artists.join(', '), artwork, followedId: id}, 'idle');
     },
   };
   const again = (recent.data?.items ?? [])
-    .filter(item => item.uri !== offer?.uri && item.uri !== followed?.offer.uri);
+    .filter(item => item.uri !== offer?.uri && item.uri !== followed?.uri);
   return [
-    followed && along ? {label: `${followed.offer.name} hører musik et andet sted`, rows: [along]}
+    followed && along ? {label: `${followed.name} hører musik et andet sted`, rows: [along]}
     : resume ? {label: 'Fortsæt', rows: [resume]} : {
       label: picks.data?.stale ? 'Seneste forslag' : discoveryPeriodLabel(now),
       rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
@@ -479,9 +462,12 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
       setOpen(true);
     },
   };
-  const sheet = <RoomSheet known={roomsKnown} isOpen={open} onClose={() => {
-    setOpen(false);
-  }} />;
+  const closeSheet = () => { setOpen(false); };
+  const sheet = (
+    <LaterSheet name="speakers" isOpen={open} onClose={closeSheet}>
+      <RoomSheet known={roomsKnown} isOpen={open} onClose={closeSheet} />
+    </LaterSheet>
+  );
   const findMusic = () => {
     onCloseIdle?.();
     push('find');

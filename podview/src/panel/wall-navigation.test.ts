@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {currentScreen, mountedScreens, resetNav, useNav} from './nav';
 import {useRecipeSession} from '../screens/recipe/session';
-import {useLightSession} from './screens/Lights';
+import {useLightSession} from './screens/light-session';
 import {WallNavigation} from './wall-navigation';
 
 let wall: WallNavigation;

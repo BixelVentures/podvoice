@@ -15,7 +15,8 @@ import {queryClient} from '../../lib/query/client';
 import {resetTapGuard} from '../../ui';
 import {resetNav} from '../nav';
 import {Shell} from '../Shell';
-import {HOME_KEY_MS, useLightSession} from './Lights';
+import {HOME_KEY_MS} from './Lights';
+import {useLightSession} from './light-session';
 
 let fake: FakeHass;
 

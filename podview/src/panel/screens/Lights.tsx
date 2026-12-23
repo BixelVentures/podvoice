@@ -5,39 +5,19 @@
 // power and brightness, never a lamp; Hue's scene select says which scene is active. A tap shows the wish at once and
 // HA's next state confirms it; nothing is ever locked, and a drag never switches anything (ui/tap.ts).
 import {useEffect, useState} from 'react';
-import {create, useStore} from 'zustand';
-import {commands} from '../../lib/ha/commands';
-import {lightRooms, roomEntities, roomLights} from '../../lib/ha/light-rooms';
 import type {LampView, RoomLights} from '../../lib/ha/light-rooms';
 import {lights, rooms as roomCommands} from '../../lib/ha/lights';
-import {transport, useEntities, useLink} from '../../lib/ha/transport';
+import {transport} from '../../lib/ha/transport';
 import {useShown} from '../../lib/motion/shown';
 import {
   Button, Card, ChoiceTile, DeviceNote, DeviceRow, FoldRow, Fresh, Hero, NoticeSlot, SectionLabel, SectionTitle,
   Slider, ToggleCard,
 } from '../../ui';
 import type {ShownNotice} from '../../ui';
-import {useLinkState} from '../link';
 import {useRoom} from '../room';
 import {shortNotice, wishNotice} from '../ui';
+import {useLightRooms, useLightSession} from './light-session';
 
-interface Snapshot {
-  entityId: string;
-  level: number | null;
-}
-
-// The page's own memory for this session: the chosen room, what »Sluk alt« turned off, and the last press of that key.
-// `off`: the home was seen all off since, so what is lit now was lit by someone and the memory is no longer wanted. The lamp fold has none: it
-// is closed whenever Lys opens or another room is chosen (owner decision, 27 Nov).
-interface LightSession {
-  selected: string | null;
-  restore: Snapshot[] | null;
-  at: number;
-  off: boolean;
-  pressed: {back: boolean; at: number} | null;
-}
-export const useLightSession = create<LightSession>(() => ({selected: null, restore: null, at: 0, off: false,
-  pressed: null}));
 // A second tap this soon is the same press (the light had not gone out yet), never the opposite one.
 export const HOME_KEY_MS = 1500;
 // »Sluk alt« pressed again within this, because a room did not obey, goes on with the same press's memory.
@@ -54,25 +34,6 @@ function roomStatus(state: RoomLights['state'], stale: boolean) {
 }
 
 const percent = (value: number) => `${String(value)} %`;
-
-/** Every room with lights, as the page and Hjem's widget read them (this screen's room first). Hjem asks for the
- * summary (`detail` false): power and levels, without the colour modes only the page's controls need. */
-export function useLightRooms(detail = true): {models: RoomLights[]; own: RoomLights | null; stale: boolean;
-  fresh: string | null} {
-  const {room, rooms} = useRoom();
-  const list = lightRooms(rooms, room?.id ?? null);
-  const ids = list.flatMap(roomEntities);
-  const states = useEntities(ids);
-  const {wishes, outcomes} = useStore(commands.store);
-  const {connected} = useLink();
-  const {fresh} = useLinkState();
-  const known = new Map(ids.map((id, index) => [id, states[index] ?? null]));
-  const read = (id: string) => known.get(id) ?? null;
-  const stale = !connected;
-  const models = list.map(item => roomLights(item, read, key => wishes[key], {own: item.id === room?.id, detail,
-    outcome: key => outcomes[key]}));
-  return {models, own: models.find(model => model.own) ?? null, stale, fresh};
-}
 
 // The room's newest failed tap as the kit's compact line.
 function roomNotice({failure}: RoomLights): ShownNotice | null {

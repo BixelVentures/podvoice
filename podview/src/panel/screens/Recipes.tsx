@@ -47,7 +47,7 @@ import {
   addTiming, clearAddNotice, closeAddSheet, findAdded, isFresh, markOpened, noteJournal, openAddSheet, revealDone,
   useRecipeAdd,
 } from './recipe-add';
-import {useBridgeTimers} from './Timers';
+import {useBridgeTimers} from './timers-tile';
 import {
   ALL_DONE, EMPTY_TEXT, ERROR_TEXT, LOADING_TEXT, RESET_TEXT, SEGMENT_CATEGORIES, imageOf, lower, standing,
   useRecipeCatalog,

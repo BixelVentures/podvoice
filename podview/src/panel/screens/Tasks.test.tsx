@@ -7,7 +7,8 @@ import {touchClock} from '../../lib/hooks/clock';
 import {transport} from '../../lib/ha/transport';
 import {resetTapGuard} from '../../ui';
 import {currentScreen, resetNav, useNav} from '../nav';
-import {TasksScreen, TaskWidget} from './Tasks';
+import {TasksScreen} from './Tasks';
+import {TaskWidget} from './tasks-tile';
 
 const job = {id: 'a'.repeat(32), what: 'Dæk bord', who: 2, day: 1, when: 'Kl. 17.15', done: false};
 

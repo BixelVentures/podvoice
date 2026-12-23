@@ -14,7 +14,7 @@ import type {ReactNode} from 'react';
 import {Dialog as AriaDialog, Heading, Modal as AriaModal, ModalOverlay} from 'react-aria-components';
 import {SPRING, springParams, TRANSITION} from '../lib/motion/tokens';
 import {Button} from './Button';
-import {IconKey} from './Controls';
+import {IconKey} from './IconKey';
 import {cx} from './tv';
 
 const MotionOverlay = motion.create(ModalOverlay);

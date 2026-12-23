@@ -1,19 +1,17 @@
 // Pligter. The widget, week and day use the same HA subscription. Only the view and a sheet's draft live here.
 import {useState} from 'react';
-import {create} from 'zustand';
 import {sameChore, useTasks} from '../../lib/ha/tasks';
 import type {Job, Repeat} from '../../lib/ha/tasks';
-import {Button, cx, GlideGroup, GlideText, Glyph, Notice, pressable, ScrollArea, Segment, Sheet, TapButton, TapToggle,
-  Widget} from '../../ui';
+import {Button, cx, GlideGroup, GlideText, Glyph, Notice, pressable, ScrollArea, Segment, Sheet, TapButton, TapToggle}
+  from '../../ui';
 import {SegmentLinks, ViewSelector} from '../../ui/Controls';
-import {useNav} from '../nav';
+import {count, openDay, progress, useView} from './tasks-tile';
+import type {View} from './tasks-tile';
 
 const days = ['Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag', 'Søndag'];
 const order = [2, 3, 1, 0] as const;
 const tint = ['bg-pv-weather', 'bg-pv-light', 'bg-pv-tesla', 'bg-pv-robot'];
 const cannotSave = 'Forbind til Home Assistant for at gemme';
-const count = (jobs: readonly Job[]) => jobs.filter(job => job.done).length;
-const progress = (jobs: readonly Job[]) => `${String(count(jobs))} af ${String(jobs.length)}`;
 const when = (job: Job) => job.when ? 'Kl. ' + job.when.replace(':', '.') : 'I løbet af dagen';
 const dayName = (day: number) => days[day] ?? '';
 const dayNumber = (date: string) => String(Number(date.slice(-2)));
@@ -22,34 +20,6 @@ const dateLabel = (date?: string) => !date ? '' :
   new Date(date + 'T12:00:00').toLocaleDateString('da-DK', {day: 'numeric', month: 'short'});
 
 type Board = ReturnType<typeof useTasks>;
-interface View {
-  mode: 'day' | 'week';
-  date: string | null;
-  person: number | null;
-}
-const useView = create<View>(() => ({mode: 'day', date: null, person: null}));
-export const openDay = (date: string | null, person: number | null = null) => {
-  useView.setState({mode: 'day', date, person});
-};
-
-export function TaskWidget() {
-  const {week, today, ready, connected, loading, error, pending} = useTasks();
-  const jobs = week[today] ?? [];
-  const left = jobs.length - count(jobs);
-  const unavailable = !ready || !connected || !!error;
-  const state = unavailable ? 'ikketilg' : !jobs.length ? 'tom' : left ? 'aktiv' : 'klar';
-  const prim = unavailable ? !connected ? 'Offline' : loading ? 'Henter…' : 'Tjek tavlen'
-    : !jobs.length ? 'Ingen pligter' : left ? String(left) + ' tilbage' : 'Alt er klaret';
-  const ctx = unavailable ? 'Åbn pligter' : pending ? 'Gemmer…' : jobs.length ? progress(jobs) + ' klaret' : 'I dag';
-  return (
-    <Widget id="home-tasks" kind="pligter" size="S" label="Pligter" opens="tasks" state={state}
-      prim={prim} ctx={ctx} description={ctx} onPress={() => {
-        openDay(null);
-        useNav.getState().push('tasks');
-      }} />
-  );
-}
-
 function Today() {
   return (
     <span className="inline-flex items-center gap-2">

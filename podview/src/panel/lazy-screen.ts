@@ -1,13 +1,17 @@
-// A screen whose code is its own chunk, loaded when it is first built (its tile's prewarm or its push) or ahead of
-// that by the page's warm-up (prefetch.tsx). Once loaded it renders at once, with no Suspense fallback. A chunk that
-// failed to load (HA busy, a short drop) is asked for a few times with a growing pause; then the screen's own boundary
-// says so and offers »Prøv igen« (boundary.tsx), and the next build of the screen asks again.
+// Code that is its own chunk, loaded ahead of its first use by the page (screen-chunks.ts) or when something from it is
+// first built. Once loaded it renders at once, with no Suspense fallback. A chunk that failed to load (HA busy, a short
+// drop) is asked for a few times with a growing pause; then the screen's own boundary says so and offers »Prøv igen«
+// (boundary.tsx), and the next build of a screen asks again.
 import {createElement, use} from 'react';
 import type {ComponentType} from 'react';
 
-export interface LazyScreen {
-  Screen: ComponentType;
-  preload: () => Promise<ComponentType>;
+export interface LazyCode<Code> {
+  preload: () => Promise<Code>;
+  /** One component of the chunk. */
+  part: <Props extends object>(pick: (code: Code) => ComponentType<Props>) => ComponentType<Props>;
+  /** The last load failed for good, and nothing has brought the code since. */
+  missing: () => boolean;
+  loaded: () => boolean;
 }
 
 // The pauses between the asks of one load.
@@ -18,37 +22,45 @@ export const CHUNK_FAILED_MS = 1000;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function loadPatiently(load: () => Promise<ComponentType>): Promise<ComponentType> {
-  for (const ms of CHUNK_PAUSES_MS) {
-    try {
-      return await load();
-    } catch {
-      await pause(ms);
-    }
-  }
-  return load();
-}
-
-export function lazyScreen(load: () => Promise<ComponentType>): LazyScreen {
-  let loaded: ComponentType | null = null;
-  let pending: Promise<ComponentType> | null = null;
+/** `load` gets the number of asks before this one: a browser may remember a failed import for its URL. */
+export function lazyCode<Code>(load: (attempt: number) => Promise<Code>, onMissing: () => void = () => undefined):
+  LazyCode<Code> {
+  let loaded: Code | null = null;
+  let pending: Promise<Code> | null = null;
   let failedAt: number | null = null;
+  let attempt = 0;
+  const ask = () => load(attempt++);
+  const loadPatiently = async () => {
+    for (const ms of CHUNK_PAUSES_MS) {
+      try {
+        return await ask();
+      } catch {
+        await pause(ms);
+      }
+    }
+    return ask();
+  };
   const preload = () => {
     if (failedAt !== null && Date.now() - failedAt >= CHUNK_FAILED_MS) {
       failedAt = null;
       pending = null;
     }
-    pending ??= loadPatiently(load).then(component => {
-      loaded = component;
-      return component;
+    pending ??= loadPatiently().then(code => {
+      loaded = code;
+      return code;
     }, (error: unknown) => {
       failedAt = Date.now();
+      onMissing();
       throw error;
     });
     return pending;
   };
-  function Screen() {
-    return createElement(loaded ?? use(preload()));
-  }
-  return {Screen, preload};
+  return {
+    preload,
+    part: <Props extends object>(pick: (code: Code) => ComponentType<Props>) => function Part(props: Props) {
+      return createElement(pick(loaded ?? use(preload())), props);
+    },
+    missing: () => failedAt !== null && !loaded,
+    loaded: () => loaded !== null,
+  };
 }

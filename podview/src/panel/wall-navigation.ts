@@ -5,8 +5,8 @@ import {currentScreen, useNav} from './nav';
 import type {Destination, NavState} from './nav';
 import {goToStep, useRecipeSession} from '../screens/recipe/session';
 import type {StepWish} from '../screens/recipe/session';
-import {useLightSession} from './screens/Lights';
-import {openDay} from './screens/Tasks';
+import {useLightSession} from './screens/light-session';
+import {openDay} from './screens/tasks-tile';
 
 const destinations = ['home', 'back', 'find', 'music', 'radio', 'lights', 'weather', 'timers',
   'robot', 'vehicle', 'answers', 'tasks', 'recipes'] as const satisfies readonly (Destination | 'back')[];

@@ -71,10 +71,12 @@ function AutoRetry({delay, reset, children}: {delay: number; reset: () => void; 
   return children;
 }
 
-export function ScreenBoundary({name, onReport, resetKeys, children}: {
+export function ScreenBoundary({name, onReport, resetKeys, within = card => card, children}: {
   name: string;
   onReport?: (report: Report) => void;
   resetKeys?: unknown[];
+  /** Where the card is shown, for what is not a screen (a sheet). */
+  within?: (card: ReactNode) => ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -83,7 +85,7 @@ export function ScreenBoundary({name, onReport, resetKeys, children}: {
       {...(resetKeys ? {resetKeys} : {})}
       delay={screenRetryDelay}
       where={failures => `screen ${name}${failures > 1 ? ` (failure ${String(failures)})` : ''}`}
-      fallback={({resetErrorBoundary}) => (
+      fallback={({resetErrorBoundary}) => within(
         <section className="flex flex-1 flex-col items-start gap-pv-s3 rounded-pv-l bg-pv-surface p-pv-s4"
           role="alert" aria-labelledby={`failed-${name}`}>
           <h1 id={`failed-${name}`} className="text-pv-title font-semibold">Skærmen kunne ikke vises</h1>
@@ -91,7 +93,7 @@ export function ScreenBoundary({name, onReport, resetKeys, children}: {
             Noget gik galt her. Resten af PodView virker; prøv igen, eller gå tilbage til Hjem.
           </p>
           <Button variant="primary" onPress={resetErrorBoundary}>Prøv igen</Button>
-        </section>
+        </section>,
       )}
     >
       {children}

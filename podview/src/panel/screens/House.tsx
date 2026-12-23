@@ -9,7 +9,7 @@ import {useHouse} from '../../lib/ha/house';
 import type {HousePlan} from '../../lib/ha/house';
 import {Chip, Choices, cx, Glyph, TapButton} from '../../ui';
 import {currentScreen, useNav} from '../nav';
-import {useLightRooms} from './Lights';
+import {useLightRooms} from './light-session';
 import {buildHouse} from './house-model';
 import {stageHouse} from './house-stage';
 import type {CarSeen} from './house-stage';

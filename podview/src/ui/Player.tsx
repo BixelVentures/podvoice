@@ -12,7 +12,7 @@ import {Button, pressable, TapButton} from './Button';
 import {CoverArt, CoverPlaceholder, MusicArtwork, useCover} from './Cover';
 import {GlideGroup, GlideText} from './GlideText';
 import {GLYPH, Glyph} from './glyphs';
-import {PendingDots} from './SheetRows';
+import {PendingDots} from './PendingDots';
 import type {GlyphName} from './glyphs';
 import {Slider} from './Slider';
 import {cx} from './tv';

@@ -9,7 +9,7 @@ import {bridgeTimers, nextTimerTick, timerReason} from '../../lib/ha/timers';
 import {transport} from '../../lib/ha/transport';
 import {resetNav, useNav} from '../nav';
 import {Shell} from '../Shell';
-import {RECENT_MS, theTimer} from './Timers';
+import {RECENT_MS, theTimer} from './timers-tile';
 
 const EPOCH = 'e'.repeat(32);
 const status = (secondsLeft: number) => ({

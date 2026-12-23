@@ -2,6 +2,20 @@
 import {attemptUrl, loadWithRetry} from '../panel/loader';
 
 const bundle = new URL('./podview-panel.js', import.meta.url);
+// The bundle's files are asked for together, instead of each one when the one before it has named it. A browser without
+// modulepreload, or a file that fails here, changes nothing: the import below asks again.
+for (const file of __PODVIEW_AHEAD__) {
+  const link = document.createElement('link');
+  link.rel = 'modulepreload';
+  link.href = new URL(file, import.meta.url).href;
+  document.head.append(link);
+}
+const style = document.createElement('link');
+style.rel = 'preload';
+style.as = 'style';
+style.href = new URL('podview-panel.css', import.meta.url).href;
+document.head.append(style);
+
 const shown: {status: HTMLElement | null} = {status: null};
 
 const wake = (resume: () => void) => {
