@@ -1,3 +1,12 @@
+## 2.1.171
+
+- Køen: det seneste tryk vinder altid, også når I trykker flere gange i træk. En sang, der er valgt, bliver stående som valgt, til den spiller.
+- Kan et tryk i køen ikke lade sig gøre, siger rækken eller afspilleren hvorfor.
+- Sætter nogen en sang i kø fra telefonen, ses den med det samme, når PodConnect er opdateret til Speakers 0.26.145.
+- Lydstyrken hopper ikke tilbage, mens en sang er ved at skifte.
+- Trykker I to gange på »Sæt i kø«, mens sangen er ved at blive lagt i, kommer den kun i én gang.
+- Integration 0.1.155.
+
 ## 2.1.170
 
 - Jeres hus i 3D har mure som i The Sims: de bagerste står op, og de forreste er lave, uanset hvordan I drejer det. Bilen står, hvor planen siger.

@@ -10,7 +10,8 @@
 <!-- Stands in for HA's ha-panel-custom with embed_iframe and handle_safe_area: an iframe written with only the
      loader, a registerIframe handshake, and the safe-area insets copied onto the iframe's root. -->
 <script type="module">
-import {addonAnswers, createFakeHass, FAKE_PANEL, fakeFindMusic, fakeRecipes, fakeSpeakers} from './fixture.js';
+import {addonAnswers, createFakeHass, FAKE_PANEL, fakeFindMusic, fakeRecipes, fakeSpeakers,
+  installQueueEngine} from './fixture.js';
 const params = new URLSearchParams(location.search);
 const panel = {...FAKE_PANEL, config: {...FAKE_PANEL.config, bundle: '0123456789ab',
   _panel_custom: {name: 'podview-panel', embed_iframe: true, handle_safe_area: true,
@@ -26,6 +27,8 @@ window.addonAnswers = addonAnswers;
 window.fakeSpeakers = fakeSpeakers;
 // What the PodVoice add-on answers for the AI picks (fixtures/music.ts): the screens draw Find musik without AI too.
 window.fakeFindMusic = fakeFindMusic;
+// A slow engine with a long queue (fixtures/queue-engine.ts): quick presses in the queue.
+window.installQueueEngine = installQueueEngine;
 // The add-on's recipe answers (fixtures/recipes.ts): what »Tilføj opskrift« gets for a link, the journal, the catalogue.
 window.fakeRecipes = fakeRecipes;
 // ?recipes=empty: no recipes yet; ?recipes=five: one more recipe in a fifth category (the toolbar's widest Segment).

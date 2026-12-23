@@ -55,7 +55,7 @@ jobs:
     if: needs.changes.outputs.any == 'true'
     name: journeys (${{ matrix.journey }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
@@ -97,6 +97,7 @@ jobs:
             node -e "$launch"
           fi
       - name: WebKit for Playwright
+        id: webkit
         # The HA panel journey runs in WebKit (the wall iPad). WebKit needs
         # ~140 MB of apt packages; `install --with-deps webkit` under `timeout 300` lost to slow mirrors, and the
         # killed attempt left apt-get holding the dpkg lock, so every retry failed. Playwright's own image carries
@@ -128,19 +129,19 @@ jobs:
           for attempt in 1 2 3; do npm ci --ignore-scripts && break; sleep $((attempt * 15)); done
           node tests/browser/ha_panel_actual_e2e.cjs
       - name: Home Assistant panel cold-start budget, fixed stage and reloads (Chromium 4x CPU, WebKit)
-        if: matrix.journey == 'ha_panel'
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         # Initial JS, startup requests and HA calls, long tasks on a throttled cold start; a drag outside the lists
         # moves nothing; a reload reloads HA's page, never HA inside the panel's iframe (the wall's freeze, 30 Nov).
         env:
           PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
         run: node tests/browser/ha_panel_perf.cjs
       - name: Home Assistant panel edges, HA's own paint never shows (WebKit)
-        if: matrix.journey == 'ha_panel'
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         env:
           PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
         run: node tests/browser/ha_panel_edges.cjs
       - name: Home Assistant panel screens against their baselines (WebKit)
-        if: matrix.journey == 'ha_panel'
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         env:
           PODVIEW_TEST_WEBKIT_ENDPOINT: ws://127.0.0.1:9323/
           PODVIEW_TEST_ARTIFACT_DIR: ${{ runner.temp }}/browser-proof
@@ -153,11 +154,13 @@ jobs:
         run: |
           mkdir -p "$PODVOICE_UI_PROOF_DIR"
           export PODVOICE_TEST_CHROMIUM="$(node -e "console.log(require('./tests/browser/node_modules/playwright').chromium.executablePath())")"
+          red=""
           for journey in live_status daily_ui wake_words settings_dirty; do
             echo "::group::$journey"
-            node "tests/browser/$journey.cjs"
+            node "tests/browser/$journey.cjs" || red="$red $journey"
             echo "::endgroup::"
           done
+          if [ -n "$red" ]; then echo "::error::Red:$red"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

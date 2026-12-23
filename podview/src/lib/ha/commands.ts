@@ -69,8 +69,12 @@ export interface WishRequest {
   // A wish that only stands for the engine moving on (a start, a queue jump): any other move of the engine — it plays,
   // pauses, stops or changes track, whoever did it — ends the wish too, so the screen shows the real state at once and
   // never waits out the timeout on a state that is no longer true. Buffering is not a move (the engine is on its way).
-  // A multi-step action can distinguish its own intermediate state from a superseding move.
-  endsOnChange?: boolean | ((entity: HassEntityState | null) => boolean);
+  // A multi-step action can distinguish its own intermediate state from a superseding move. 'hold': it may be another
+  // command's effect that is reported late; it ends the wish only when it still stands after CONTRADICT_MS.
+  endsOnChange?: boolean | ((entity: HassEntityState | null, phase: WishPhase) => boolean | 'hold');
+  // Older presses this one takes the place of (a queue jump after »next«, »next« after a queue jump): theirs end here,
+  // quietly, and their late answers no longer count.
+  replaces?: readonly string[];
   // Whether the engine produced this state after the tap (media.ts producedAfter). With it, the latest explicit wish
   // wins over history: a contradicting state produced before the tap is never shown over the wish; one produced after
   // it is shown once it has held for CONTRADICT_MS. An agreeing state ends the wish only once it was produced after
@@ -146,7 +150,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
   const confirms = new Map<string, (entity: HassEntityState | null) => boolean>();
   // What a wish asked for, also after it failed: a failure is over when HA shows it.
   const effects = new Map<string, (entity: HassEntityState | null) => boolean>();
-  const moved = new Map<string, (entity: HassEntityState | null) => boolean>();
+  const moved = new Map<string, (entity: HassEntityState | null, phase: WishPhase) => boolean | 'hold'>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Per key: whether a state was produced after that wish's tap.
   const observers = new Map<string, (entity: HassEntityState | null) => boolean>();
@@ -267,6 +271,16 @@ export function createCommandStore(source: HaTransport = appTransport) {
     );
   };
 
+  // A move that may be an older command's late report: it is the truth only once it has held.
+  const holds = ({key, seq: id}: Wish) => {
+    if (contradictions.has(key)) return;
+    contradictions.set(key, setTimeout(() => {
+      contradictions.delete(key);
+      const now = store.getState().wishes[key];
+      if (now?.seq === id && moved.get(key)?.(now.entityId ? source.read(now.entityId) : null, now.phase)) end(key);
+    }, CONTRADICT_MS));
+  };
+
   const reconcile = (changed: HassEntityState | null, entityId: string) => {
     for (const wish of Object.values(store.getState().wishes)) {
       if (!wish || (wish.entityId !== entityId && wish.alsoObserve !== entityId)) continue;
@@ -293,7 +307,10 @@ export function createCommandStore(source: HaTransport = appTransport) {
         continue;
       }
       // The engine moved on (by this call or by anyone): the real state replaces the wish, sent or answered.
-      if (entity?.state !== 'buffering' && moved.get(wish.key)?.(entity)) end(wish.key);
+      const move = entity?.state !== 'buffering' && moved.get(wish.key)?.(entity, wish.phase);
+      if (move === 'hold') holds(wish);
+      else if (move) end(wish.key);
+      else clearContradiction(wish.key);
     }
   };
   const unsubscribe = source.onEntity(reconcile);
@@ -302,6 +319,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
     seq += 1;
     const id = seq;
     const {key, producedAfter} = request;
+    for (const older of request.replaces ?? []) {
+      if (older !== key && inFlight(store.getState().wishes[older])) end(older);
+    }
     clearTimer(key);
     moved.delete(key);
     observers.delete(key);
@@ -385,7 +405,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
           clearTimer(key);
           timers.set(key, setTimeout(expire, request.confirmationMs));
         }
-        put({...wish, phase: 'awaiting', answeredAt: Date.now()}, key);
+        const answered: Wish = {...wish, phase: 'awaiting', answeredAt: Date.now()};
+        put(answered, key);
+        if (observed && moved.get(key)?.(observed(), 'awaiting') === 'hold') holds(answered);
       }
     }, interrupted);
     return id;

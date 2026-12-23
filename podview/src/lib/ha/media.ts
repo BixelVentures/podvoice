@@ -3,7 +3,7 @@
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import type {CommandStore, Tap, Wish} from './commands';
-import {commands as appCommands} from './commands';
+import {commands as appCommands, inFlight} from './commands';
 import {create} from 'zustand';
 import {callService, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
@@ -115,6 +115,10 @@ export const playKey = (entityId: string) => `${entityId}:play`;
 export const skipKey = (entityId: string) => `${entityId}:skip`;
 export const volumeKey = (entityId: string) => `${entityId}:volume`;
 export const muteKey = (entityId: string) => `${entityId}:mute`;
+// A queue row's jump (podconnect.ts playQueueItem). Next, previous and pause in the room take its place.
+// »Start something« is one wish for the home (podconnect.ts musicCommands.start).
+export const START_KEY = 'music:start';
+export const queueKeyOf = (entityId: string) => `${entityId}:queue`;
 export const seekKey = (entityId: string) => `${entityId}:seek`;
 
 // The level a speaker had when it was muted from here, per player: unmuting brings it back. A speaker HA can mute
@@ -178,12 +182,32 @@ export function mediaCommands(store: CommandStore = appCommands) {
     // Every tap is one action (toggle is not idempotent); the wish is what the tap asked for.
     playPause(entityId: string, wantPlaying: boolean) {
       const wish = wantPlaying ? 'playing' : 'paused';
+      const started = store.store.getState().wishes[START_KEY];
+      if (!wantPlaying && started?.entityId === entityId && inFlight(started)) {
+        // »Pause« while a song is on its way means that song, from whichever player it is pressed: PodConnect takes the
+        // start back, or pauses it once when it begins (room_player.py). The room may be silent already, so its answer
+        // is the proof.
+        store.send({
+          key: playKey(entityId),
+          replaces: [queueKeyOf(entityId)],
+          entityId,
+          value: wish,
+          confirm: entity => !enginePlaying(entity?.state),
+          call: async () => {
+            const answer = await callService({domain: 'media_player', service: 'media_pause', entityId}, store.source);
+            if (answer.ok) store.withdraw(START_KEY, started.seq);
+            return answer;
+          },
+        });
+        return;
+      }
       store.send({
         key: playKey(entityId),
         entityId,
         // The player shows the speaker's answer (commands.ts WishRequest.visible).
         visible: true,
         value: wish,
+        ...(wantPlaying ? {} : {replaces: [queueKeyOf(entityId)]}),
         confirm: entity => entity?.state === wish,
         observed: () => store.source.read(entityId),
         // Connecting is still in progress. It neither confirms Play nor starts the contradiction timer.
@@ -203,6 +227,7 @@ export function mediaCommands(store: CommandStore = appCommands) {
         entityId,
         visible: true,
         value: direction,
+        replaces: [queueKeyOf(entityId)],
         confirm: entity => changedTrack(before, entity),
         call: () =>
           callService({
@@ -222,9 +247,9 @@ export function mediaCommands(store: CommandStore = appCommands) {
       const tolerance = volumeTolerance(speaker);
       store.send({
         key: volumeKey(entityId),
-        // Speakers allows up to 8 s for selection and the safe startup hold. Control has a 10 s budget.
-        // Leave the normal timeout unchanged for other players and ordinary adjustments.
-        ...(speaker?.state === 'buffering' && revisionOf(speaker) !== null ? {timeoutMs: 10_000} : {}),
+        // Speakers allows up to 8 s for the HomePod to be ready, and Control has a 10 s budget: right after a song
+        // change too, when this page still shows the old song playing. Other players keep the normal timeout.
+        ...(revisionOf(speaker) !== null ? {timeoutMs: 10_000} : {}),
         entityId,
         visible: true,
         value,

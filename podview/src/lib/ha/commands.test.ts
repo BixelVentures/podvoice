@@ -634,6 +634,27 @@ describe('HA command lifecycle', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  // Owner, 21 Dec: turned down right after a song change. Speakers waits up to 8 s for the HomePod, also when the wall
+  // still shows the old song playing; the control must not go back to the old level meanwhile.
+  it('volume: stands as long as Speakers may take, also while the speaker shows playing', async () => {
+    const {fake, store} = setup();
+    const id = 'media_player.kokkenalrum';
+    fake.patch(id, 'playing', {volume_level: 0.5, podconnect_revision: 10});
+    fake.handle('media_player.volume_set', () => new Promise(resolve => {
+      setTimeout(() => {
+        fake.patch(id, 'playing', {volume_level: 0.2, podconnect_revision: 11});
+        resolve({ok: true});
+      }, 7500);
+    }));
+    mediaCommands(store).volume(id, 0.2);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(store.store.getState().wishes[volumeKey(id)]?.value).toBe(0.2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.store.getState().wishes[volumeKey(id)]).toBeUndefined();
+    expect(store.store.getState().outcomes[volumeKey(id)]?.as).toBe('confirmed');
+    expect(fake.calls.map(call => call.data.volume_level)).toEqual([0.2]);
+  });
+
   it('transport, volume and mute: no answer in time is never told; HA\'s refusal is', async () => {
     const {fake, store, transport} = setup();
     const media = mediaCommands(store);
