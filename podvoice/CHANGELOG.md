@@ -1,9 +1,14 @@
-## 2.1.165
+## 2.1.167
 
 - PodView er altid lys. De mørke aftenfarver er lagt væk.
 - Svar har fået et nyt udseende: ét stort billede med Chad i, trin for trin i opskrifter, og tidligere svar som billeder. Slås fra under »Nye svar« på PodVoices egen side. Opdatér integrationen, før du opdaterer tilføjelsen.
+- En tom kø viser, hvad I kan gøre, i stedet for en tom hvid streg.
 - Pligter siger ikke fejl, når to skærme sætter det samme flueben.
-- Chad siger til, når musikvalget blev ændret undervejs, i stedet for at sige, at sangen startede. Kræver Control 0.10.68. Integration 0.1.149.
+- Chad siger til, når musikvalget blev ændret undervejs, i stedet for at sige, at sangen startede. Kræver Control 0.10.68. Integration 0.1.151.
+
+## 2.1.166
+
+- PodView følger begge rum, når højttaleren og sangen skifter samtidig. Fejloversigten skelner sangskift frem og tilbage og adskiller afbrudt skærmlås fra afvisning. Integration 0.1.150. Som 2.1.164 kræves Speakers 0.26.142 og Control 0.10.67.
 
 ## 2.1.164
 
@@ -415,7 +420,6 @@
 ## 2.1.92
 
 - Samlet udgivelse af robotten, det ens UI-kit og bevægelserne (begge var tænkt som 2.1.91). Integrationen er PodVoice 0.1.79.
-
 
 - PodView, Ro: Når man stryger op fra Ro, lander Hjem uden det lille hak til sidst. Hjem er fuld størrelse, mens Ro stadig er på vej væk, i stedet for at krybe de sidste brøkdele af en pixel og så hoppe på plads. Billederne på Ro stryges til siden uden at hakke: begge nabobilleder er hentet og afkodet, før fingeren kommer, så et swipe ikke henter, afkoder eller tegner noget undervejs (højst tre billeder i hukommelsen).
 - PodView, køen: Når man vælger en sang længere nede, bliver rækken stående og får sit vente-mærke i stedet for nummeret (teksten skifter ikke til »Starter…«). Når højttaleren spiller den, bliver den til den sang, der spiller, på samme sted. Rækkerne over den toner ud og lukker sig sammen, og resten glider op i én rolig bevægelse uden hop. Listerne i Svar og »Seneste hændelser« bevæger sig på samme måde.

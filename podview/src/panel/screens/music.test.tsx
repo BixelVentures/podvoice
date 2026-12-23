@@ -307,6 +307,62 @@ describe('Musik on the HA panel', () => {
       .toEqual({shown: 'media_player.stue', told: false});
   }, 30_000);
 
+  it('after acceptance, the destination can report a new song before the source goes quiet', async () => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('accepted');
+    await waitFor(() => { expect(commands.store.getState().wishes['music:move']?.phase).toBe('awaiting'); });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+    });
+    expect(useSpeakers.getState().nextDestination).not.toBe('media_player.stue');
+    act(() => { fake.patch('media_player.kokkenalrum', 'unavailable'); });
+    expect(useSpeakers.getState().nextDestination).not.toBe('media_player.stue');
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+    });
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+    expect(called('music_move')).toHaveLength(1);
+  });
+
+  it('a rejected move stays rejected when the source later goes idle', async () => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('rejected');
+    await waitFor(() => { expect(commands.store.getState().outcomes['music:move']?.as).toBe('rejected'); });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+    });
+    expect(commands.store.getState().outcomes['music:move']?.as).toBe('rejected');
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    expect(called('music_move')).toHaveLength(1);
+  });
+
+  it('missing track IDs do not turn an unrelated paused song into a completed move', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', 'playing', {media_content_id: undefined}); });
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: undefined});
+    });
+    answer('accepted');
+    await waitFor(() => { expect(commands.store.getState().wishes['music:move']?.phase).toBe('awaiting'); });
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+  });
+
   it('a move that is not confirmed is told on the speaker that was tapped, until the next tap; the player stays',
     async () => {
       const user = userEvent.setup();
@@ -1609,6 +1665,26 @@ describe('G7: music entries and routes', () => {
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home', 'find']);
     act(() => { useNav.getState().back(); });
     expect(useNav.getState().stack.map(route => route.screen)).toEqual(['home']);
+  });
+
+  it.each([
+    ['nothing plays', 'Intet i køen', {media_title: undefined, media_artist: undefined, media_content_id: undefined,
+      podconnect_source: null}, 'idle'],
+    ['the radio plays', 'Radio har ingen kø', {media_title: undefined, media_artist: undefined,
+      podconnect_source: 'radio'}, 'playing'],
+  ] as const)('Kø says what to do instead of an empty card when %s', async (_name, title, attributes, state) => {
+    const user = userEvent.setup();
+    mount();
+    await screen.findByRole('button', {name: /^Musik, Forslag/});
+    const view = await openMusic(user);
+    act(() => { fake.patch('media_player.kokkenalrum', state, attributes); });
+    const queue = within(musicView().querySelector<HTMLElement>('#queue') ?? document.createElement('i'));
+    expect(queue.getByText(title)).toBeTruthy();
+    expect(queue.getByText(/Så vises de næste sange her/)).toBeTruthy();
+    expect(musicView().querySelector('#queue [data-row]')).toBeNull();
+    await user.click(queue.getByRole('button', {name: 'Find musik'}));
+    expect(view.getByRole('radio', {name: 'Lyt nu', checked: true})).toBeTruthy();
+    expect(called('play_media')).toHaveLength(0);
   });
 
   it('Find musik marks the tile that plays once the speaker confirms the start', async () => {

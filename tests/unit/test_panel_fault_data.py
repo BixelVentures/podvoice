@@ -35,6 +35,22 @@ def test_private_closed_shape():
     assert pool.clean_batch(event(action="library", stage="read_page", cause="range_error"), NOW)
 
 
+def test_skip_direction_keeps_separate_attempts_and_legacy_counts():
+    end = NOW // pool.INTERVAL * pool.INTERVAL
+    data = {}
+    for i, action in enumerate(("skip", "skip_next", "skip_previous")):
+        batch = event(i, at=end - 1, action=action, code="ok", count=1, max_ms=200 + i)
+        assert pool.clean_batch(batch, end)
+        data = pool.merge_batch(data, batch, end)
+    assert pool.clean_batch(event(action="skip_private"), NOW) is None
+    activity = pool.summary(data, end)["activity"]
+    assert {row["action"]: (row["attempts_24h"], row["ok_max_ms_24h"]) for row in activity} == {
+        "skip": (1, 200),
+        "skip_next": (1, 201),
+        "skip_previous": (1, 202),
+    }
+
+
 def test_recipe_import_is_distinct_from_catalogue_reads_and_duplicate_receipts():
     end = NOW // pool.INTERVAL * pool.INTERVAL
     data = {}
