@@ -222,9 +222,9 @@ export function mediaCommands(store: CommandStore = appCommands) {
       const tolerance = volumeTolerance(speaker);
       store.send({
         key: volumeKey(entityId),
-        // Speakers allows up to 8 s for selection and the safe startup hold. Control has a 10 s budget.
-        // Leave the normal timeout unchanged for other players and ordinary adjustments.
-        ...(speaker?.state === 'buffering' && revisionOf(speaker) !== null ? {timeoutMs: 10_000} : {}),
+        // Speakers allows up to 8 s for the HomePod to be ready, and Control has a 10 s budget: right after a song
+        // change too, when this page still shows the old song playing. Other players keep the normal timeout.
+        ...(revisionOf(speaker) !== null ? {timeoutMs: 10_000} : {}),
         entityId,
         visible: true,
         value,
