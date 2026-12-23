@@ -5,9 +5,9 @@
 // Web kiosk additionally requires opt-in on the registered iPad. Day brightness stays with iPadOS.
 // Fotoalbum is one row: the title, one line under it (the album's name, then the count and the last
 // read, »Henter …«, what »Hent nu« found, or what went wrong) and »Hent nu«; the album's link is never
-// shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it), the
-// Companion device, the link to Home Assistant (»Prøv igen« without it, G3), the room (»Rum«) and »Version«
-// (integration, build and bundle) for diagnostics.
+// shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it),
+// the Companion device, »Batteri« (or why it is not known), the link to Home Assistant (»Prøv igen« without it, G3),
+// the room (»Rum«) and »Version« (integration, build and bundle) for diagnostics.
 import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
@@ -25,6 +25,7 @@ import {useRoom} from './room';
 import {openHandTrial, useSecretHold} from './hand-trial';
 import {isIpadCompanion} from './health';
 import {useScreenSettings} from './screen-settings';
+import {batteryText, useBatteryReading} from './wall-battery';
 import {getWebKioskSnapshot, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
 export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
@@ -193,6 +194,26 @@ function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; 
   );
 }
 
+// »Batteri«: what the topbar goes by, on power too. When it is not known the row says why, so it can be told apart from
+// an iPad on its charger.
+function BatteryRow() {
+  const battery = useBatteryReading();
+  const text = batteryText(battery);
+  return battery.known ? (
+    <ListRow tone="line" className={cx(ROW, 'justify-between')}>
+      <span className="font-semibold">Batteri</span>
+      <ListValue className="text-base">{text}</ListValue>
+    </ListRow>
+  ) : (
+    <ListRow tone="line" className={ROW}>
+      <span className="flex min-w-0 flex-col">
+        <span className="font-semibold">Batteri</span>
+        <span className={DETAIL}>{text}</span>
+      </span>
+    </ListRow>
+  );
+}
+
 function Main({night, onNight, onTryHand, returned}: {night: Night; onNight: () => void; onTryHand: () => void;
   returned: boolean}) {
   const hold = useSecretHold(onTryHand);
@@ -255,6 +276,7 @@ function Main({night, onNight, onTryHand, returned}: {night: Night; onNight: () 
               <span className="font-semibold">Enhed</span>
               <ListValue className="truncate text-base">{name || 'Ikke oplyst'}</ListValue>
             </ListRow>
+            <BatteryRow />
             <ListRow tone="line" className={cx(ROW, 'justify-between')}>
               {connected ? (
                 <>
