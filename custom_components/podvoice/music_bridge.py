@@ -743,7 +743,9 @@ async def _choose_once(
         return "rejected", {"reason": read}
     value, binding = read
     if value.get("playing") == option_id:
-        return "rejected", {"reason": "plays"}
+        # Paused, it is the current song without sound: the tap is a wish to hear it (music_queue_play resumes).
+        paused = room.state is not None and room.state.state == "paused"
+        return "rejected", {"reason": "read_only" if paused else "plays"}
     row = _chosen_row(value, option_id, uri, following)
     if row is None:
         # Tapped twice, or by two people: the song they asked for is the one that plays now.

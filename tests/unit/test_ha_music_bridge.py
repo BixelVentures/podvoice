@@ -884,6 +884,30 @@ async def test_the_occurrence_that_plays_now_needs_nothing_sent(setup):
     assert "prepare_room_queue" not in [name for name, _ in hass.calls]
 
 
+async def test_the_occurrence_that_is_paused_now_is_resumed_and_nothing_is_jumped(setup, quick):
+    # The wall still shows the row, but its song is the current one by now, and the room is paused.
+    plays = {**queue_value(actions=()), "playing": "e" * 24}
+    hass = setup(handlers={"get_room_queue_controls": plays})
+    hass.state_rows[KITCHEN] = state(
+        KITCHEN, "paused", podconnect_source="spotify", podconnect_account="own"
+    )
+    podconnect_call, resumed = hass.services.async_call, []
+
+    async def services(domain, service, data, **options):
+        if domain != "media_player":
+            return await podconnect_call(domain, service, data, **options)
+        resumed.append((service, data["entity_id"]))
+        hass.state_rows[KITCHEN] = state(
+            KITCHEN, podconnect_source="spotify", podconnect_account="own"
+        )
+        return None
+
+    hass.services.async_call = services
+    assert (await module.music_queue_play(hass, KITCHEN, "e" * 24, URI))["ok"]
+    assert resumed == [("media_play", KITCHEN)]
+    assert "control_room_queue" not in [name for name, _ in hass.calls]
+
+
 async def test_a_row_the_last_jump_passed_over_can_be_chosen_while_podconnect_offers_it(setup):
     passed = {**queue_value(), "passed": ["e" * 24]}
     hass = setup(handlers={"get_room_queue_controls": passed})
