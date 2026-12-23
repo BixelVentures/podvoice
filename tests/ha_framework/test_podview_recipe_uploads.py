@@ -78,7 +78,7 @@ class RecipeUploadsFrameworkTests(unittest.IsolatedAsyncioTestCase):
             {
                 "version": 2,
                 "outdated": False,
-                "ready": False,
+                "ready": True,
                 "address": "https://hjem.example.org/api/podvoice/recipe-submissions",
                 "external": True,
                 "uploadCodeSet": True,
