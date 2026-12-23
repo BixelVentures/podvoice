@@ -370,9 +370,11 @@ def _list_of(value: dict) -> dict | None:
     return {"uri": uri, "kind": known[1]}
 
 
-def _rows(value: dict) -> list[dict]:
+def _rows(value: dict, field: str = "items") -> list[dict]:
     rows = []
-    for index, row in enumerate(value["items"][:20]):
+    # What was heard is told oldest first, so its newest rows are the last ones.
+    said = value[field][-20:] if field == "played" else value[field][:20]
+    for index, row in enumerate(said):
         if (
             not isinstance(row, dict)
             or not isinstance(row.get("option_id"), str)
@@ -588,6 +590,9 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
         "selectable": QUEUE_ACTION in (value.get("actions") or []),
         "truncated": value.get("truncated") is True,
         **({"context": plays} if plays else {}),
+        # The songs heard before the one that plays, newest last: the way »previous« goes. Absent from an older
+        # PodConnect, which is not the same as none heard yet.
+        **({"played": _rows(value, "played")} if isinstance(value.get("played"), list) else {}),
     }
 
 
@@ -597,7 +602,7 @@ def _chosen_row(value: dict, option_id: str, uri: str, following: str | None) ->
     PodConnect names the occurrences anew when the queue changes (a jump, next, previous). The song itself is the
     choice then. When it is there more than once, the one with the same song after it (`following`), else the first.
     A row the last jump passed over is not in the queue any more, but it may still be on the screen: PodConnect names
-    those that can still be chosen (`passed`).
+    those that can still be chosen (`passed`). So it is with the songs heard before (`played`).
     """
     rows = [r for r in value["items"] if isinstance(r, dict)]
     row = next((r for r in rows if r.get("option_id") == option_id), None)
@@ -605,6 +610,11 @@ def _chosen_row(value: dict, option_id: str, uri: str, following: str | None) ->
         return row if row.get("uri") == uri else None
     passed = value.get("passed")
     if isinstance(passed, list) and option_id in passed:
+        return {"option_id": option_id}
+    played = value.get("played")
+    if isinstance(played, list) and any(
+        isinstance(r, dict) and r.get("option_id") == option_id for r in played
+    ):
         return {"option_id": option_id}
     same = [index for index, r in enumerate(rows) if r.get("uri") == uri]
     if not same:

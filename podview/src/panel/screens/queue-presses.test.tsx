@@ -17,6 +17,8 @@ import {Shell} from '../Shell';
 
 const room = 'media_player.kokkenalrum';
 let live: FakeHass | null = null;
+// Whether PodConnect tells what was heard before.
+let history = false;
 
 async function mount(options: Parameters<typeof installQueueEngine>[3] = {}, tracks = ENGINE_TRACKS) {
   let own: FakeHass | null = null;
@@ -25,7 +27,7 @@ async function mount(options: Parameters<typeof installQueueEngine>[3] = {}, tra
     act(() => { transport.setHass(hass); });
   }});
   live = own;
-  const engine = installQueueEngine(own, room, tracks, options);
+  const engine = installQueueEngine(own, room, tracks, {history, ...options});
   transport.setPanel(FAKE_PANEL);
   transport.setHass(own.hass);
   transport.resync();
@@ -35,7 +37,10 @@ async function mount(options: Parameters<typeof installQueueEngine>[3] = {}, tra
   return {fake: own, engine};
 }
 
-const rows = () => [...document.querySelectorAll<HTMLElement>('#queue [data-row]')];
+const all = () => [...document.querySelectorAll<HTMLElement>('#queue [data-row]')];
+const heard = () => all().filter(row => row.dataset.part === 'heard').map(songOf);
+// The song that plays and what comes.
+const rows = () => all().filter(row => row.dataset.part !== 'heard');
 const songOf = (row: HTMLElement) => ENGINE_TRACKS.find(track => row.textContent.includes(track.title))?.title ?? '?';
 const titles = () => rows().map(songOf);
 const pressRow = (title: string, which = 0) => {
@@ -67,14 +72,17 @@ function watchPlayer() {
 async function settled(engine: ReturnType<typeof installQueueEngine>) {
   await waitFor(() => {
     expect(titles()).toEqual([engine.now(), ...engine.upcoming()].map(track => track?.title));
+    expect(heard()).toEqual(history ? engine.past().map(track => track.title) : []);
     expect(Object.keys(commands.store.getState().wishes)).toEqual([]);
   }, {timeout: 8000});
-  const keys = rows().map(item => item.dataset.row);
+  const keys = all().map(item => item.dataset.row);
   expect(new Set(keys).size).toBe(keys.length);
 }
 
-describe('quick presses in the queue', () => {
+describe.each([['an older PodConnect', false], ['one that tells what was heard', true]])(
+  'quick presses in the queue, with %s', (_name, tells) => {
   beforeEach(() => {
+    history = tells;
     queryClient.clear();
     resetNav();
     resetSpeakers();

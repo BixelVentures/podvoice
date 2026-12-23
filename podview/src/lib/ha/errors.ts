@@ -28,7 +28,7 @@ export const NO_ANSWER = 'timeout';
 export const UNKNOWN_COMMAND = 'Home Assistant kender ikke kommandoen';
 // A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
 export const aboutProfile = (reason: string) =>
-  / et andet sted$|profilen er ledig$|Spotify-profil$/.test(reason);
+  / et andet sted$|profilen er ledig$|Spotify-profil$|^Husets Spotify /.test(reason);
 
 interface HaError {
   code: string;
@@ -72,6 +72,7 @@ const PODCONNECT = {
   room_not_playing: 'Der spilles ikke noget i rummet',
   not_for_radio: 'Det kan radioen ikke',
   superseded: 'Et nyere tryk tog over',
+  home_cannot_play: 'Husets Spotify kan ikke spille den musik',
 };
 
 export const RULES: readonly Rule[] = [

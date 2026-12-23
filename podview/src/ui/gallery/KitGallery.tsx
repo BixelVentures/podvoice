@@ -328,15 +328,14 @@ export function KitGallery() {
           <div key={state} className="flex h-[520px] w-[736px]" data-gallery={`queue-${state}`}>
             <QueueCard className="flex-1" heading="Kø"
               status={state === 'loading' ? 'loading' : 'ready'}>
-              <QueueRow index={1} title="Fast Car" artist="Y.V.E. 48" cover={COVER}
-                mark={state === 'starting' ? null : state === 'paused' ? 'paused' : 'playing'} label="Fast Car" />
-              {state === 'loading' ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />)
+              <QueueRow title="Africa" artist="Toto" heard line={false} label="Africa" onPress={noop} />
+              <QueueRow title="Fast Car" artist="Y.V.E. 48" cover={COVER} line={false}
+                mark={state === 'paused' ? 'paused' : 'playing'} label="Fast Car" />
+              {state === 'loading' ? [0, 1, 2].map(index => <QueuePlaceholder key={index} line={index > 0} />)
                 : QUEUE.map(([title, artist], index) => (
-                  <div key={title} className="flex items-center gap-4">
-                    <QueueRow index={index + 2} title={title} artist={artist} from={index ? 'Fredagsbar' : 'Sat i kø'}
-                      options={{label: 'Flere valg', onPress: noop}}
-                      mark={state === 'starting' && index === 1 ? 'starting' : null} label={title} onPress={noop} />
-                  </div>
+                  <QueueRow key={title} title={title} artist={artist} line={index > 0}
+                    options={{label: 'Flere valg', onPress: noop}}
+                    mark={state === 'starting' && index === 1 ? 'starting' : null} label={title} onPress={noop} />
                 ))}
             </QueueCard>
           </div>

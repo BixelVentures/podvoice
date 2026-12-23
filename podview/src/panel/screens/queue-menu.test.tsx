@@ -1,4 +1,5 @@
-// Kø says where each song comes from, and its »…« leads on to it (owner, 23 Dec): the whole journey through the panel.
+// Kø's »…« leads on to where a song comes from (owner, 23 Dec); the rows themselves say nothing of it (owner, later
+// that day: »Før og nu«). The whole journey through the panel.
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it} from 'vitest';
@@ -50,10 +51,12 @@ function mount(setup?: (own: FakeHass) => void) {
 }
 const called = (service: string) => fake.calls.filter(call => call.service === service);
 const row = (title: string) => screen.findByRole('button', {name: new RegExp(`^Afspil \\d · ${title}`)});
-const from = async (title: string) => (await row(title)).querySelector('[data-from]')?.textContent ?? '';
-// The first page of a file is built cold: a loaded machine takes longer than waitFor's own second.
-const says = (title: string, words: string) =>
-  waitFor(async () => { expect(await from(title)).toBe(words); }, {timeout: 4000});
+// The list's name is read for itself. The first page of a file is built cold: a loaded machine takes longer than
+// waitFor's own second.
+async function listRead(times = 1) {
+  await waitFor(() => { expect(called('music_context')).toHaveLength(times); }, {timeout: 4000});
+  await act(() => new Promise(resolve => { setTimeout(resolve, 20); }));
+}
 async function menuOf(title: string) {
   await userEvent.click(await screen.findByRole('button', {name: new RegExp(`^Flere valg · \\d · ${title}`)}));
   return within(await screen.findByRole('dialog', {name: title}));
@@ -71,20 +74,17 @@ beforeEach(() => {
   fakeFindMusic.addon = 'up';
 });
 
-describe('Kø says where the songs come from', () => {
-  it('Sat i kø and the list’s name stand on the rows, nothing on Spotify’s own; a press plays the song', async () => {
+describe('where the songs come from', () => {
+  it('no row says where its song comes from; the question is asked once; a press plays the song', async () => {
     mount();
-    await says('Skinny Love', 'Fredagsbar');
-    expect(await Promise.all(['Re: Stacks', 'Skinny Love', 'Flume', 'Hey, Ma'].map(from)))
-      .toEqual(['Sat i kø', 'Fredagsbar', 'Fredagsbar', '']);
-    expect(document.body.innerHTML).not.toContain('Valgt af Spotify');
-    expect(document.querySelector('#queue [data-current="true"] [data-from]')).toBeNull();
+    await listRead();
+    for (const text of ['Fredagsbar', 'Sat i kø', 'Valgt af Spotify']) {
+      expect(document.querySelector('#queue')?.innerHTML).not.toContain(text);
+    }
     // One question for the list, however many rows have it, and none for the shelves or the AI.
     expect(called('music_context').map(call => call.data)).toEqual([{uri: LIST}]);
     expect(called('music_collection')).toHaveLength(0);
-    const text = (await row('Skinny Love')).querySelector('[data-from]');
-    if (!text) throw new Error('no text');
-    await userEvent.click(text);
+    await userEvent.click(await row('Skinny Love'));
     expect(called('music_queue_play').map(call => call.data.option_id)).toEqual([FAKE_TRACKS[1]?.id]);
   });
 
@@ -92,72 +92,66 @@ describe('Kø says where the songs come from', () => {
     let answer: (value: unknown) => void = () => { throw new Error('not asked'); };
     mount(own => { own.handle('podvoice.music_context', () => new Promise(resolve => { answer = resolve; })); });
     const before = await row('Flume');
-    expect(await from('Flume')).toBe('');
-    expect(await from('Re: Stacks')).toBe('Sat i kø');
-    await waitFor(() => { expect(called('music_context')).toHaveLength(1); });
+    await listRead();
     act(() => { answer(listOf()); });
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     expect(await row('Flume')).toBe(before);
+    expect(choices(await menuOf('Flume'))).toContain('Gå til playlisten · Fredagsbar');
   });
 
   it.each([
     ['an older PodConnect', {items: rowsOf([]), context: undefined}, 0],
     ['an origin and a list this panel does not know', {items: rowsOf(['x', 'x', 'x', 'x']), context: {uri: 'x'}}, 0],
     ['a song without a list', {items: rowsOf(['context', 'context']), context: undefined}, 0],
-  ])('%s: the queue works as before, without text', async (_, more, asked) => {
+  ])('%s: the queue works as before', async (_, more, asked) => {
     mount(own => {
       own.patch(KITCHEN, 'playing', {podconnect_context: null});
       own.handle('podvoice.music_queue', () => queueOf(more));
     });
-    for (const title of ['Re: Stacks', 'Skinny Love', 'Flume', 'Hey, Ma']) expect(await from(title)).toBe('');
-    expect(called('music_context')).toHaveLength(asked);
     expect(choices(await menuOf('Flume'))).toEqual(['Afspil nu', 'Afspil som næste', 'Gå til kunstneren · Bon Iver']);
+    expect(called('music_context')).toHaveLength(asked);
   });
 
-  it('a list that cannot be read is quiet: no text, no way to it, no new question by itself', async () => {
+  it('a list that cannot be read is quiet: no way to it, no new question by itself', async () => {
     mount(own => { own.handle('podvoice.music_context', () => ({response: {ok: false, error: 'rate_limited'}})); });
-    await waitFor(() => { expect(called('music_context')).toHaveLength(1); });
-    expect(await from('Flume')).toBe('');
+    await listRead();
     expect(choices(await menuOf('Flume'))).not.toContain('Gå til playlisten · Fredagsbar');
     expect(called('music_context')).toHaveLength(1);
     expect(screen.queryByText(/vente/)).toBeNull();
   });
 
-  it('when another list plays, the name of the one before it is not shown on songs read under it', async () => {
+  it('when another list plays, songs read under the one before it do not lead there', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     act(() => { fake.patch(KITCHEN, 'playing', {podconnect_context: ALBUM}); });
-    await says('Flume', '');
-    expect(await from('Re: Stacks')).toBe('Sat i kø');
+    await listRead(2);
+    expect(choices(await menuOf('Flume'))).toEqual(['Afspil nu', 'Afspil som næste', 'Gå til kunstneren · Bon Iver']);
   });
 
   it('reads the queue again when the room says which list it plays after the rows were read', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     const reads = called('music_queue').length;
     fake.handle('podvoice.music_queue', () => queueOf({context: undefined, items: rowsOf(['autoplay', 'queued'])}));
     act(() => { fake.patch(KITCHEN, 'playing', {podconnect_context: null}); });
-    expect(await from('Flume')).toBe('');
-    await says('Skinny Love', 'Sat i kø');
+    await waitFor(() => { expect(called('music_queue')).toHaveLength(reads + 1); });
+    expect(choices(await menuOf('Skinny Love'))).toEqual(['Afspil nu', 'Gå til kunstneren · Bon Iver']);
     expect(called('music_queue')).toHaveLength(reads + 1);
   });
 
-  it('a private name never shows under another profile, not even for a moment or in an open menu', async () => {
+  it('a private name never shows under another profile, also not in an open menu', async () => {
     mount(own => {
       fakeProfiles.install(own);
       own.handle('podvoice.music_context', () => fakeProfiles.chosen === 'p-nora'
         ? {response: {ok: true, uri: LIST, kind: 'playlist', name: null, byline: null, artwork: null, can_open: false,
           account: 'p-nora'}} : listOf({name: 'Mors gaveliste'}));
     });
-    await says('Flume', 'Mors gaveliste');
-    await menuOf('Flume');
-    const seen: string[] = [];
+    await listRead();
+    expect(choices(await menuOf('Flume'))).toContain('Gå til playlisten · Mors gaveliste');
     act(() => { fakeProfiles.put(fake, {chosen: 'p-nora'}); });
-    seen.push(document.querySelector('#queue')?.textContent ?? '');
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     await waitFor(() => { expect(called('music_context')).toHaveLength(2); });
-    seen.push(document.body.textContent);
-    expect(seen.join(' ')).not.toContain('Mors gaveliste');
+    expect(document.body.textContent).not.toContain('Mors gaveliste');
   });
 
   it('out of sight the queue asks for no names', async () => {
@@ -176,7 +170,7 @@ describe('Kø says where the songs come from', () => {
 describe('the row’s »…«', () => {
   it('is on the song that plays too: its list and its artist, never »Afspil nu« or »Afspil som næste«', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     const menu = await menuOf('Holocene');
     expect(choices(menu)).toEqual(['Gå til playlisten · Fredagsbar', 'Gå til kunstneren · Bon Iver']);
     await userEvent.click(menu.getByRole('button', {name: /^Gå til playlisten/}));
@@ -197,14 +191,14 @@ describe('the row’s »…«', () => {
 
   it('has the approved choices in their order, and no favourite', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     expect(choices(await menuOf('Flume'))).toEqual(['Afspil nu', 'Afspil som næste', 'Gå til playlisten · Fredagsbar',
       'Gå til kunstneren · Bon Iver']);
   });
 
   it('a song somebody queued, or that Spotify chose, offers no list; the next one is not put next again', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     expect(choices(await menuOf('Re: Stacks'))).toEqual(['Afspil nu', 'Gå til kunstneren · Bon Iver']);
     await userEvent.keyboard('{Escape}');
     expect(choices(await menuOf('Hey, Ma'))).toEqual(['Afspil nu', 'Afspil som næste', 'Gå til kunstneren · Bon Iver']);
@@ -217,15 +211,15 @@ describe('the row’s »…«', () => {
         own.handle('podvoice.music_queue', () => queueOf({context: {uri: ALBUM, kind: 'album'}}));
         own.handle('podvoice.music_context', () => listOf({uri: ALBUM, kind: 'album', name: 'i,i'}));
       });
-      await says('Flume', 'i,i');
+      await listRead();
       expect(choices(await menuOf('Flume'))).toEqual(['Afspil nu', 'Gå til albummet · i,i',
         'Gå til kunstneren · Bon Iver']);
     });
 
   it.each([['cannot be read', false], ['nobody knows about yet', null]])(
-    'shows the name but offers no way to a list whose songs %s', async (_, canOpen) => {
+    'offers no way to a list whose songs %s', async (_, canOpen) => {
     mount(own => { own.handle('podvoice.music_context', () => listOf({can_open: canOpen})); });
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     expect(choices(await menuOf('Flume'))).toEqual(['Afspil nu', 'Afspil som næste', 'Gå til kunstneren · Bon Iver']);
   });
 
@@ -234,7 +228,7 @@ describe('the row’s »…«', () => {
     const rested = () => act(() => new Promise(resolve => { setTimeout(resolve, 360); }));
     try {
       mount();
-      await says('Flume', 'Fredagsbar');
+      await listRead();
       const menu = await menuOf('Flume');
       await userEvent.click(menu.getByRole('button', {name: 'Afspil nu'}));
       expect(called('music_queue_play')).toHaveLength(0);
@@ -280,7 +274,7 @@ describe('the row’s »…«', () => {
 
   it('Gå til playlisten opens its page with no sound; Tilbage is Kø, and Kø goes back where it came from', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     const picks = called('music_picks').length;
     await userEvent.click((await menuOf('Flume')).getByRole('button', {name: /^Gå til playlisten/}));
     expect(heading()).toBe('Fredagsbar');
@@ -297,7 +291,7 @@ describe('the row’s »…«', () => {
 
   it('»Lyt nu« works from a page that was opened from Kø', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     await userEvent.click((await menuOf('Flume')).getByRole('button', {name: /^Gå til playlisten/}));
     await userEvent.click(screen.getByRole('radio', {name: 'Lyt nu'}));
     expect(heading()).toBe('Find musik');
@@ -321,7 +315,7 @@ describe('the row’s »…«', () => {
 
   it('closes when the song changes under it, and a changed list never swaps the choice under the finger', async () => {
     mount();
-    await says('Flume', 'Fredagsbar');
+    await listRead();
     const menu = await menuOf('Flume');
     act(() => { fake.patch(KITCHEN, 'playing', {podconnect_context: ALBUM}); });
     expect(choices(menu)).toContain('Gå til playlisten · Fredagsbar');

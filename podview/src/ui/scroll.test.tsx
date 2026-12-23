@@ -86,8 +86,8 @@ describe('the queue: a scroll is never a choice', () => {
 
   function queue() {
     const press = vi.fn();
-    render(<ScrollArea id="find-scroll"><QueueCard heading="Kø"><QueueRow index={2} title="Sang" artist="Kunstner" label="Afspil Sang"
-      onPress={press} /></QueueCard></ScrollArea>);
+    render(<ScrollArea id="find-scroll"><QueueCard heading="Kø"><QueueRow title="Sang" artist="Kunstner"
+      label="Afspil Sang" onPress={press} /></QueueCard></ScrollArea>);
     return {press, row: screen.getByRole('button', {name: 'Afspil Sang'})};
   }
 

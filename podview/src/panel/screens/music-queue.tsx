@@ -2,6 +2,7 @@
 // (podvoice.music_queue), on the kit's queue card. Texts are the pre-React player's (presentation.ts queueFaces).
 import {useEffect, useRef, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
+import {motion} from 'motion/react';
 import {useStore} from 'zustand';
 import {commands, failed, inFlight} from '../../lib/ha/commands';
 import {enginePlaying, media, playKey, wishedPlay} from '../../lib/ha/media';
@@ -15,14 +16,17 @@ import {useProfileAccount} from '../../lib/ha/profile';
 import {canQueue} from '../../lib/ha/queue-add';
 import {useDocumentVisible} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
-import {Button, MotionList, MotionRow, QueueCard, QueueEmpty, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
+import {Button, QueueCard, QueueEmpty, QueueNote, QueuePlaceholder, QueueRow, Sheet, SheetBody,
   SheetMenu, SheetMenuRow} from '../../ui';
 import {dropSecondTap} from '../../ui/double-tap';
 import {useNav} from '../nav';
 import {wishNotice} from '../ui';
 import {OTHER_ACCOUNT} from './music-speakers';
 import {useQueueAdd} from './QueueAdd';
+import {usePlace} from './queue-place';
 import {useQueueRead} from './queue-read';
+import {heardOf, rowKeys, songOf} from './queue-rows';
+import type {Row} from './queue-rows';
 import {openMix, openSearch} from './start-music';
 
 // The row last chosen per player (K6: the same song twice in the queue: the list moves at the chosen occurrence):
@@ -36,6 +40,8 @@ interface Chosen {
   following: string | undefined;
   /** Its key on the screen: the row that moves up is the row that was pressed. */
   key: string;
+  /** It was one of the songs heard before. */
+  heard: boolean;
   from: string;
   open: boolean;
 }
@@ -82,39 +88,6 @@ function occurrenceOf(rows: readonly QueueItem[], row: Pick<Chosen, 'id' | 'uri'
   const before = rows.findIndex((item, index) => item.uri === row.uri && rows[index + 1]?.uri === row.following);
   return before >= 0 ? before : rows.findIndex(item => item.uri === row.uri);
 }
-
-// The rows on the screen per player, row 1 first: each keeps its key while its song stays, so the row that was chosen
-// is the row that moves up into slot 1 (G7 #4), and a new read never re-mounts what it does not change. The same song
-// twice is two rows with two keys (K6), also when one of them is the song that plays.
-interface Keyed {key: string; uri: string}
-const keyedRows = new Map<string, {now: Keyed | null; rows: Keyed[]}>();
-function rowKeys(room: string, now: string | null, items: readonly {uri: string}[], chosen: string | null) {
-  const last = keyedRows.get(room) ?? {now: null, rows: []};
-  const before = [...(last.now ? [last.now] : []), ...last.rows];
-  const used = new Set<string>();
-  let cursor = 0;
-  const take = (uri: string, pick = (row: Keyed) => row.uri === uri): Keyed => {
-    const free = (row: Keyed) => !used.has(row.key) && pick(row);
-    const ahead = before.findIndex((row, index) => index >= cursor && free(row));
-    if (ahead >= 0) cursor = ahead + 1;
-    let key = (ahead >= 0 ? before[ahead] : before.find(free))?.key;
-    for (let n = 0; !key; n += 1) {
-      const fresh = `${uri}#${String(n)}`;
-      if (!used.has(fresh) && !before.some(row => row.key === fresh)) key = fresh;
-    }
-    used.add(key);
-    return {key, uri};
-  };
-  const current = now === null ? null : last.now?.uri === now ? take(now)
-    : before.some(row => row.key === chosen) ? take(now, row => row.key === chosen) : take(now);
-  const next = {now: current, rows: items.map(item => take(item.uri))};
-  keyedRows.set(room, next);
-  return {current: current?.key ?? null, items: next.rows.map(row => row.key)};
-}
-
-// Where a queued song comes from, said on its row (owner, 23 Dec). The list's own name stands for the songs in it, and
-// nothing on the ones Spotify chose: a note is only for what is special.
-const FROM_QUEUED = 'Sat i kø';
 
 // PodConnect names a song's artists in one line; the first is the one searched for.
 const singerOf = (artist: string) => artist.split(',')[0]?.trim() ?? '';
@@ -173,16 +146,14 @@ function PlayNext({spot, song, onDone}: {spot: NonNullable<Menu['spot']>; song: 
   );
 }
 
-// Musik-Koe: the current song is row 1, the queue's rows follow. A tap on a later row plays that occurrence once;
-// the row's number gives way to the pending mark until the speaker plays it (its words stay), and row 1 keeps its
-// mark until then. Only when the speaker confirms does the list move, once (owner, 30 Nov: »blødere … elegant«): the
-// chosen row becomes the one playing where it is (the same element: its key is row 1's now), the rows above it fade
-// and close together on the kit's MotionList, and it and the rows under it glide up as one block with them. The
-// numbers stay as they were until the rows above are gone (no row is ever numbered twice). A tap on row 1 pauses or
-// resumes. Radio and nothing playing have no queue.
+// Musik-Koe, »Før og nu« (owner, 23 Dec): the songs heard before, the one that plays, what comes, in one list. The one
+// that plays stands at the top of the view, and what was heard lies above it (queue-place.ts). A tap on any other row
+// plays that occurrence once; its picture waits until the speaker plays it (its words stay), and the song that plays
+// keeps its mark until then. Only when the speaker confirms does the list move, once. A tap on the song that plays
+// pauses or resumes. Radio and nothing playing have no queue.
 export function Queue({entityId}: {entityId: string}) {
   // The shell keeps this read warm from the page's start (QueuePrefetch), so the player opens with its queue.
-  const {entity, readable, data, isError, isFetching, naming, before} = useQueueRead(entityId, true);
+  const {entity, readable, data, isError, isFetching, naming, before, isPlaceholderData} = useQueueRead(entityId, true);
   const push = useNav(state => state.push);
   const {generation} = useLink();
   const account = useProfileAccount();
@@ -213,7 +184,6 @@ export function Queue({entityId}: {entityId: string}) {
   const visible = useDocumentVisible(), shown = useShown();
   const from = useList(readable ? plays : null, visible && shown);
   const listed = (item: QueueItem) => item.origin === 'context' && fromList ? from : null;
-  const fromOf = (item: QueueItem) => item.origin === 'queued' ? FROM_QUEUED : listed(item)?.item.name ?? '';
   // The speaker confirmed a row (it plays that track): the rows up to it leave now.
   const playingUri = text(entity?.attributes.media_content_id);
   const playingTitle = text(entity?.attributes.media_title);
@@ -223,7 +193,7 @@ export function Queue({entityId}: {entityId: string}) {
   // Its row moves up, never back to »Afspil« (Green check 30 Nov: Afspil → Starter → Afspil). A named row only
   // when the speaker's title is its title, so another song started from elsewhere never takes its place.
   if (chosen?.open && chosen.uri !== playingUri && playingUri && chosen.from !== playingUri &&
-    !rows.some(item => item.uri === playingUri) && occurrenceOf(rows, chosen) >= 0 &&
+    !rows.some(item => item.uri === playingUri) && (chosen.heard || occurrenceOf(rows, chosen) >= 0) &&
     (!chosen.title || chosen.title === playingTitle)) {
     chosen = {...chosen, uri: playingUri};
     chosenRow.set(entityId, chosen);
@@ -231,26 +201,21 @@ export function Queue({entityId}: {entityId: string}) {
   // Rows read while the song before played still have the song that plays now, and those above it, which have left. In
   // the song's own list, the song that plays may come again further down: that is a row like the others.
   const landed = chosen?.uri === playingUri ? chosen : null;
-  const at = !before ? -1 : landed ? occurrenceOf(rows, landed) : rows.findIndex(item => item.uri === playingUri);
+  const at = !before || landed?.heard ? -1
+    : landed ? occurrenceOf(rows, landed) : rows.findIndex(item => item.uri === playingUri);
   // The songs the family added stay when a row below them is chosen (owner, 23 Dec): they come right after it.
   const added = landed && at >= 0 ? rows.slice(0, at).filter(item => item.origin === 'queued') : [];
-  const items = at >= 0 ? [...added, ...rows.slice(at + 1)] : rows;
+  const coming = at >= 0 ? [...added, ...rows.slice(at + 1)] : rows;
   // Songs the engine is still naming (read again within seconds): skeleton rows under the named ones, never a
   // placeholder title, and never a list cut short to its first named rows.
   const unnamed = readable && naming && data
     ? Math.min(3, data.items.map(named).filter(item => !item.title).length) : 0;
-  // The row that was pressed, also when a newer read has given it another name.
-  const tapped = chosen && chosen.id === wish?.value ? chosen : null;
-  const pressed = tapped && (inFlight(wish) || failed(wish)) ? items[occurrenceOf(items, tapped)]?.id ?? null : null;
-  const starting = inFlight(wish) ? pressed : null;
   const later = gaveUp && data?.wait === 'rate_limited';
   const reason = !entity ? '' : other ? OTHER_ACCOUNT : !active ? QUEUE_NONE_TEXT
     : radio ? QUEUE_RADIO_TEXT : later ? '' : gaveUp ? QUEUE_FAILED_TEXT
       : data && !transient ? STATUS_TEXT[data.status] ?? '' : '';
   // Only a read that does not get through is an error; no session, radio or another login are quiet facts.
   const failing = reason === QUEUE_FAILED_TEXT;
-  // The row a tap did not play says so itself (and the music goes on as it was).
-  const failedRow = failed(wish) ? {id: pressed, text: wishNotice(wish)} : null;
   const pending = transient && data?.status === 'pending';
   // The heading's line says only why the rows are missing or late (owner, 30 Nov: no »21 numre · Køkkenalrum«).
   const meta = reason || (pending ? QUEUE_PENDING_TEXT : '') || (later ? QUEUE_LATER_TEXT : '');
@@ -258,25 +223,35 @@ export function Queue({entityId}: {entityId: string}) {
   const cover = text(entity?.attributes.entity_picture);
   const showCurrent = !!entity && active && !radio && !!title;
   const track = playingUri || title;
-  const {current: currentKey, items: itemKeys} = rowKeys(entityId, showCurrent ? track : null, items,
-    landed?.key ?? null);
-  const shownSongs = items.map(item => item.uri).join('|');
+  const picture = /^(?:\/api\/|https:\/\/)/.test(cover) ? cover : null;
+  const nowSong = showCurrent ? songOf({uri: track, title, artist, artwork: picture}) : null;
+  // PodConnect's own list of what was heard, read for this very song.
+  const read = readable && (data?.status === 'ready' || data?.status === 'empty') && !before && !isPlaceholderData;
+  const played = readable ? data?.played : undefined;
+  const past = heardOf(entityId, nowSong, {known: !!played, ahead: at >= 0, back: landed?.heard ?? false,
+    told: read && played ? played.map(named).filter(item => !!item.title) : null});
+  const items = [...past.again, ...coming];
+  const keys = rowKeys(entityId, past.list, showCurrent ? track : null, items, landed?.key ?? null);
+  const fresh: Row[] = [
+    ...past.list.map((item, index) => ({key: keys.heard[index] ?? '', part: 'heard' as const, item})),
+    ...(nowSong && keys.now ? [{key: keys.now, part: 'now' as const, item: nowSong}] : []),
+    ...items.map((item, index) => ({key: keys.next[index] ?? '', part: 'next' as const, item})),
+  ];
+  // What follows a song that was heard is only known when it is read: until then only the mark moves.
+  const unsure = !!landed?.heard && !!played && !read && !isError;
+  const {setRoot, rows: list, glide, room, press} = usePlace(fresh, unsure);
+  // The row that was pressed. It keeps its key when a newer read has given it another name.
+  const tapped = chosen && chosen.id === wish?.value && (inFlight(wish) || failed(wish)) ? chosen : null;
+  const pressed = tapped && (list.find(row => row.key === tapped.key && row.part !== 'now') ??
+    list.find(row => row.item === items[occurrenceOf(items, tapped)]))?.key;
+  const starting = inFlight(wish) ? pressed : null;
+  // The row a tap did not play says so itself (and the music goes on as it was).
+  const failedRow = failed(wish) ? {key: pressed, text: wishNotice(wish)} : null;
+  const shownSongs = list.filter(row => row.part !== 'now').map(row => row.item.uri).join('|');
   useEffect(() => {
     queueRows.set(entityId, new Set(shownSongs.split('|')));
     return () => { queueRows.delete(entityId); };
   }, [entityId, shownSongs]);
-  // The numbers shown: while rows leave, the ones that stay keep the number they had (frozen), and take their new
-  // place's number once the leaving rows are gone.
-  const shownKeys = [...(currentKey ? [currentKey] : []), ...itemKeys];
-  const list = shownKeys.join('|');
-  const numbers = new Map(itemKeys.map((key, index) => [key, index + 2]));
-  const [numbering, setNumbering] = useState<{list: string; keys: string[]; numbers: Map<string, number>;
-    frozen: Map<string, number> | null}>(() => ({list, keys: shownKeys, numbers, frozen: null}));
-  if (numbering.list !== list) {
-    const leaving = numbering.keys.some(key => !shownKeys.includes(key));
-    setNumbering({list, keys: shownKeys, numbers, frozen: leaving ? numbering.numbers : numbering.frozen});
-  }
-  const numberOf = (key: string) => numbering.frozen?.get(key) ?? numbers.get(key) ?? 0;
   // An open menu belongs to this exact occurrence. Discard it when the room, song, profile or queue changes.
   const valid = menu?.room === entityId && menu.track === track && menu.account === account ? menu : null;
   const picked = valid ? items.find(item => item.id === valid.id && item.uri === valid.uri) : undefined;
@@ -302,13 +277,12 @@ export function Queue({entityId}: {entityId: string}) {
     setMenu(null);
   };
   const singer = singerOf(song?.artist ?? '');
-  const choose = (item: QueueItem) => {
+  const choose = ({key, part, item}: Row) => {
     // Never locked: a tap on another row while one starts is the newer choice (last tap wins). The same row again while
     // it starts is a double tap: it is on its way.
-    if (starting === item.id) return;
-    const index = items.indexOf(item);
-    const following = items[index + 1]?.uri;
-    const choice = {id: item.id, uri: item.uri, title: item.title, following, key: itemKeys[index] ?? '',
+    if (starting === key || !item.id) return;
+    const following = part === 'next' ? items[items.findIndex(other => other.id === item.id) + 1]?.uri : undefined;
+    const choice = {id: item.id, uri: item.uri, title: item.title, following, key, heard: part === 'heard',
       from: playingUri, open: true};
     chosenRow.set(entityId, choice);
     // A track change later than a start's wait is not this tap landing.
@@ -317,8 +291,9 @@ export function Queue({entityId}: {entityId: string}) {
       if (now?.id !== choice.id || now.from !== choice.from) return;
       chosenRow.set(entityId, {...now, open: false});
     }, CHOSEN_LANDS_MS);
+    press();
     // The song after it is only needed where the same song is there twice.
-    playQueueRow(entityId, item, items.some(row => row !== item && row.uri === item.uri) ? following : undefined);
+    playQueueRow(entityId, item, items.some(row => row.id !== item.id && row.uri === item.uri) ? following : undefined);
   };
   if (!showCurrent && !items.length && !loading && !unnamed && (reason === QUEUE_NONE_TEXT || radio)) {
     return (
@@ -326,73 +301,69 @@ export function Queue({entityId}: {entityId: string}) {
         <Button variant="primaer" size={56} icon="music" onPress={() => { push('find'); }}>Find musik</Button>} />
     );
   }
-  // The stack owns the page transition. Only confirmed changes animate inside the list.
+  const first = list.findIndex(row => row.part === 'now');
+  // The stack owns the page transition. Only confirmed changes move the list.
   return (
-    <div className="flex shrink-0 flex-col">
-      <QueueCard className="shrink-0" heading="Kø" meta={meta} busy={loading && isFetching}
-        status={loading ? 'loading' : failing ? 'error' : reason ? 'quiet' : 'ready'}>
-        {/* One list: row 1 and the queue. A row keeps its element when it moves from the queue into slot 1. */}
-        <MotionList onSettled={() => {
-          setNumbering(state => (state.frozen ? {...state, frozen: null} : state));
-        }}>
-          {showCurrent && currentKey ? (
-            <MotionRow key={currentKey} className={now ? '-mx-3 flex items-center gap-4 px-3' : '-mx-3 px-3'}>
-              <QueueRow index={1} title={title} artist={artist}
-                cover={/^(?:\/api\/|https:\/\/)/.test(cover) ? cover : null}
-                mark={playing ? 'playing' : 'paused'} data-current="true"
-                data-playback={playing ? 'playing' : 'paused'} data-row={currentKey}
-                label={`${playing ? 'Spiller nu:' : 'På pause:'} ${[title, artist].filter(Boolean).join(' · ')}` +
-                  (other ? '' : ` · ${playing ? 'Sæt på pause' : 'Fortsæt'}`)}
-                isDisabled={other}
-                {...(now ? {options: {
-                  label: ['Flere valg · 1', title, artist].filter(Boolean).join(' · '),
-                  onPress: openCurrentMenu,
-                }} : {})}
-                onPress={() => {
-                  media.playPause(entityId, !playing);
-                }} />
-            </MotionRow>
-          ) : null}
-          {items.map((item, index) => {
-            const key = itemKeys[index] ?? item.id;
-            const busy = starting === item.id;
-            const failed = !busy && failedRow?.id === item.id ? failedRow.text : null;
-            const number = numberOf(key);
-            const origin = fromOf(item);
-            const copy = [String(number), item.title, item.artist].filter(Boolean).join(' · ');
+    <div ref={setRoot} className="shrink-0" style={{minHeight: room}}>
+      <motion.div className="flex flex-col" style={{y: glide}}>
+        <QueueCard className="shrink-0" heading="Kø" meta={meta} busy={loading && isFetching}
+          status={loading ? 'loading' : failing ? 'error' : reason ? 'quiet' : 'ready'}>
+          {/* One list: a row keeps its element from »comes« to »plays« to »heard«. */}
+          {list.map((row, index) => {
+            const {key, part, item} = row;
+            const line = index > 0 && part !== 'now' && list[index - 1]?.part !== 'now';
+            if (part === 'now') {
+              return (
+                <QueueRow key={key} title={title} artist={artist} cover={picture} line={false}
+                  mark={playing ? 'playing' : 'paused'} data-current="true" data-part="now"
+                  data-playback={playing ? 'playing' : 'paused'} data-row={key}
+                  label={`${playing ? 'Spiller nu:' : 'På pause:'} ${[title, artist].filter(Boolean).join(' · ')}` +
+                    (other ? '' : ` · ${playing ? 'Sæt på pause' : 'Fortsæt'}`)}
+                  isDisabled={other}
+                  {...(now ? {options: {
+                    label: ['Flere valg · 1', title, artist].filter(Boolean).join(' · '),
+                    onPress: openCurrentMenu,
+                  }} : {})}
+                  onPress={() => {
+                    media.playPause(entityId, !playing);
+                  }} />
+              );
+            }
+            const busy = starting === key;
+            const failed = !busy && failedRow?.key === key ? failedRow.text : null;
+            const heard = part === 'heard';
+            // The place in the queue is said to those who cannot see it (the song that plays is 1). Nobody else needs
+            // it.
+            const copy = [heard ? '' : String(index - first + 1), item.title, item.artist].filter(Boolean).join(' · ');
             // Every row can be chosen (another login's queue is never shown): the bridge reads the queue again at the
             // tap and jumps only when PodConnect offers it then, so a read made a moment too early never locks it.
             const selectable = !other;
             return (
-              // A fetched batch must be tappable at its final height immediately. Keep the exit on confirmation.
-              <MotionRow enter={false} key={key} className="-mx-3 flex items-center gap-4 px-3">
-                <QueueRow index={number} title={item.title} artist={item.artist} cover={item.artwork ?? null}
-                  from={origin}
-                  mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false" data-row={key}
-                  data-playback="upcoming" data-busy={busy ? 'true' : undefined}
-                  data-failed={failed ? 'true' : undefined} {...(failed ? {note: failed} : {})}
-                  // One change per action (owner, 1 Dec): a starting row keeps its words (its mark shows the wish)
-                  // and changes once, to »Spiller nu«, when the speaker confirms.
-                  label={[`${failed ? `${failed}:` : 'Afspil'} ${copy}`, origin].filter(Boolean).join(' · ')}
-                  isDisabled={!selectable}
-                  {...(selectable ? {options: {
-                    label: 'Flere valg · ' + copy,
-                    onPress: () => { openMenu(item); },
-                  }} : {})}
-                  onPress={() => {
-                    if (selectable) choose(item);
-                  }} />
-              </MotionRow>
+              <QueueRow key={key} title={item.title} artist={item.artist} cover={item.artwork ?? null} heard={heard}
+                line={line} mark={busy ? 'starting' : null} data-track-id={item.id} data-current="false"
+                data-part={part} data-row={key} data-playback={heard ? 'heard' : 'upcoming'} data-busy={busy ? 'true' : undefined}
+                data-failed={failed ? 'true' : undefined} {...(failed ? {note: failed} : {})}
+                // One change per action (owner, 1 Dec): a starting row keeps its words (its mark shows the wish) and
+                // changes once, to »Spiller nu«, when the speaker confirms.
+                label={`${failed ? `${failed}:` : heard ? 'Afspil igen ·' : 'Afspil'} ${copy}`}
+                isDisabled={!selectable}
+                {...(selectable && !heard ? {options: {
+                  label: 'Flere valg · ' + copy,
+                  onPress: () => { openMenu(item); },
+                }} : {})}
+                onPress={() => {
+                  if (selectable) choose(row);
+                }} />
             );
           })}
-        </MotionList>
-        {loading ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />) : null}
-        {!loading && unnamed ? Array.from({length: unnamed}, (_, index) => items.length + 2 + index)
-          .map(index => <QueuePlaceholder key={`naming:${String(index)}`} index={index} />) : null}
-        {readable && data?.status === 'empty' ? (
-          <QueueNote>{showCurrent ? 'Ingen flere sange i køen.' : 'Ingen sange i køen.'}</QueueNote>
-        ) : null}
-      </QueueCard>
+          {loading ? [0, 1, 2].map(index => <QueuePlaceholder key={index} line={index > 0} />) : null}
+          {!loading && unnamed ? Array.from({length: unnamed}, (_, index) =>
+            <QueuePlaceholder key={`naming:${String(index)}`} />) : null}
+          {readable && data?.status === 'empty' ? (
+            <QueueNote>{showCurrent ? 'Ingen flere sange i køen.' : 'Ingen sange i køen.'}</QueueNote>
+          ) : null}
+        </QueueCard>
+      </motion.div>
       {readable ? (
         <Sheet isOpen={!!song} title={song?.title ?? ''} onClose={close}>
           {song && menu ? (
@@ -400,7 +371,8 @@ export function Queue({entityId}: {entityId: string}) {
               <SheetMenu>
                 {picked ? <SheetMenuRow icon="play" name="Afspil nu" onPress={() => {
                   close();
-                  choose(picked);
+                  const row = list.find(({item}) => item.id === picked.id);
+                  if (row) choose(row);
                 }} /> : null}
                 {menu.spot && picked ? <PlayNext spot={menu.spot} song={{uri: picked.uri, name: picked.title}}
                   onDone={() => { setMenu(open => open === menu ? null : open); }} /> : null}
