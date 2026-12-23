@@ -23,7 +23,8 @@ export const FEEL = {
   minScore: 0.5,
   minPalm: 0.028,        // the smallest hand worth following, in picture heights
   farPalm: 0.06,         // below this the page asks for a step closer when it loses the hand
-  wakeMs: 300, readyMs: 450, idleMs: 3000, lostMs: 350,
+  wakeMs: 300, readyMs: 450, idleMs: 5000, lostMs: 350,
+  restsMs: 700,          // a hand that drifts slower than this is still at rest
   pinchOn: 0.32, pinchOff: 0.5, apart: 0.55, shutMs: 60, openMs: 60,
   open: 1.22, loose: 1.08, slack: 1,   // the fingertips from the wrist: open, in a pinch, no longer in one
   tiltMax: 60, flat: 0.5,
@@ -176,6 +177,8 @@ export class HandEngine {
   private waking = 0;
   /** It fell asleep while held up: it must move or close before it can wake again. */
   private spent = false;
+  /** Where the hand rests while the wall sleeps under it; it follows a slow drift. */
+  private rest: Point = {x: 0, y: 0};
   private readyAt = -Infinity;
   private shutAt: number | null = null;
   private held: Held | null = null;
@@ -321,7 +324,15 @@ export class HandEngine {
 
   /** True once it is awake. */
   private wake(now: number, seconds: number, ready: boolean, open: boolean) {
-    if (!open || this.track.speed > FEEL.busy) this.spent = false;
+    const {track, rest} = this;
+    // It slept under a hand that was held still. A nudge has it back at once, and is a step; a drift is not.
+    const nudged = this.spent && ready && distance(track, rest) > this.notch.step * FEEL.first;
+    if (nudged) this.hover = {x: rest.x, y: rest.y, steps: 0};
+    if (!open || nudged) this.spent = false;
+    if (nudged) this.waking = 1;
+    const share = Math.min(1, seconds * 1000 / FEEL.restsMs);
+    rest.x += (track.x - rest.x) * share;
+    rest.y += (track.y - rest.y) * share;
     this.waking = ready && !this.spent ? this.waking + seconds * 1000 / FEEL.wakeMs : this.waking - seconds * 4;
     this.waking = between(this.waking, 0, 1);
     this.hint = open ? 'still' : 'open';
@@ -340,6 +351,7 @@ export class HandEngine {
     this.phase = 'seen';
     this.waking = 0;
     this.spent = spent;
+    this.rest = {x: this.track.x, y: this.track.y};
     this.unwalk();
   }
 
@@ -394,6 +406,7 @@ export class HandEngine {
     hover[across] += (track[across] - hover[across]) * 0.7;
     hover.steps += 1;
     this.steppedAt = now;
+    this.usedAt = now;
     wall.step(way);
     this.events.push({type: 'step', id: next, way});
   }

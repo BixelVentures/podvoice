@@ -102,6 +102,27 @@ describe('the open hand', () => {
     expect(wall.focus).toBe('tile');
   });
 
+  it('may be held still for four seconds while one looks, and then pinch at once', () => {
+    wake();
+    play({t: 0, ...at()}, {t: 4000, ...at()});
+    expect(did(grip(0, 0))).toMatchObject([{what: 'press', id: 'tile'}]);
+  });
+
+  it('held still for so long that the wall sleeps, a nudge has it back at once, and is a step', () => {
+    wake();
+    play({t: 0, ...at()}, {t: 9000, ...at()});
+    expect(view.phase).toBe('seen');
+    expect(play({t: 0, ...at()}, {t: 300, ...at(0.17)}, {t: 700, ...at(0.17)}).map(event => event.type))
+      .toEqual(['wake', 'step']);
+    expect(wall.focus).toBe('lamp');
+  });
+
+  it('a hand that only sinks a little while it rests wakes nothing', () => {
+    wake();
+    play({t: 0, ...at()}, {t: 9000, ...at()});
+    expect(play({t: 0, ...at()}, {t: 6000, ...at(0, 0.3)})).toEqual([]);
+  });
+
   it('put down slowly, it takes nothing with it on its way', () => {
     wake();
     const steps = play({t: 0, ...at()}, {t: 900, ...at(0, 1.6)});
@@ -110,7 +131,7 @@ describe('the open hand', () => {
     expect(wall.focus).toBe('tile');
   });
 
-  it('sleeps when it falls, when it is gone, and after three quiet seconds', () => {
+  it('sleeps when it falls, when it is gone, and after five quiet seconds', () => {
     wake();
     expect(play({t: 0, ...at()}, {t: 250, ...at(0, 3)})).toEqual([{type: 'sleep'}]);
     gone(500);
