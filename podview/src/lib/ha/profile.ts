@@ -14,7 +14,7 @@ import type {CommandStore, Wish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import type {CallOutcome} from './transport';
-import {haKeys, serviceResponse, useCatalog} from './transport';
+import {haKeys, serviceResponse, useCatalog, useEntity} from './transport';
 
 export const HOUSE = 'Huset';
 
@@ -33,6 +33,8 @@ const profilesSchema = z.object({
   chosen: ID,
   playing: z.union([ID, z.null()]),
   phase: z.enum(['ready', 'switching', 'next_start', 'failed']),
+  // While the phase is »failed«: why.
+  reason: z.string().max(64).nullable().catch(null),
   profiles: z.array(profileSchema).min(1).max(16),
 });
 
@@ -43,23 +45,26 @@ export interface Profile extends z.infer<typeof profileSchema> {
 
 export interface Profiles {
   profiles: Profile[];
+  /** The profile that owns the speakers: lists and searches without a name on them are its account's. Often »Huset«,
+   * but the family can choose another profile as the home's own (`home` on a profile). */
+  owner: string;
   chosen: Profile;
   /** Whose login the speaker has; null: a guest's, or not known. Never guessed. */
   playing: Profile | null;
   phase: z.infer<typeof profilesSchema>['phase'];
+  reason: string | null;
 }
 
 function parse(raw: unknown): Profiles | null {
   const {data} = profilesSchema.safeParse(raw);
   if (!data) return null;
   let order = 0;
-  const profiles = data.profiles.map((row): Profile => {
-    const home = row.id === data.home;
-    return {...row, home, name: home ? HOUSE : row.name, order: home ? 0 : order++};
-  });
+  const profiles = data.profiles.map((row): Profile =>
+    ({...row, name: row.home ? HOUSE : row.name, order: row.home ? 0 : order++}));
   const chosen = profiles.find(row => row.id === data.chosen);
-  if (!chosen || !profiles.some(row => row.home)) return null;
-  return {profiles, chosen, playing: profiles.find(row => row.id === data.playing) ?? null, phase: data.phase};
+  if (!chosen || profiles.filter(row => row.home).length !== 1) return null;
+  return {profiles, owner: data.home, chosen, playing: profiles.find(row => row.id === data.playing) ?? null,
+    phase: data.phase, reason: data.phase === 'failed' ? data.reason : null};
 }
 
 // The cache keeps the attribute's identity until it changes, so each version is read once.
@@ -102,16 +107,18 @@ function useSeen(): Seen | undefined {
   return useLast(KEPT, seen);
 }
 
-/** Whose lists are read, as a part of their query key: '' is the household's own (as it has always been). */
+const accountIn = (now: Profiles) => now.chosen.id === now.owner ? '' : now.chosen.id;
+
+/** Whose lists are read, as a part of their query key: '' is the account PodVoice reads when it is told nothing. */
 export function useProfileAccount(): string {
-  const chosen = useSeen()?.profiles?.chosen;
-  return chosen && !chosen.home ? chosen.id : '';
+  const now = useSeen()?.profiles;
+  return now ? accountIn(now) : '';
 }
 
 /** The same outside a component, or null where there is no choice to make. */
 export function chosenAccount(): string | null {
-  const chosen = (kept(queryClient, KEPT) as Seen | undefined)?.profiles?.chosen;
-  return chosen ? chosen.home ? '' : chosen.id : null;
+  const now = (kept(queryClient, KEPT) as Seen | undefined)?.profiles;
+  return now ? accountIn(now) : null;
 }
 
 // ---- The choice --------------------------------------------------------------------------------------------------
@@ -189,12 +196,25 @@ export function chosenAt(entity: HassEntityState | null, store: CommandStore = a
   return chosen && inFlight(wish) ? String(wish.value) : chosen;
 }
 
+const GAVE_WAY = new Set(['profile_plays_elsewhere', 'profile_unconfirmed']);
+
+/** PodConnect plays a start on »Huset« when the one it was for hears music elsewhere, or that could not be seen.
+ * Why, as PodConnect names it, or null: it plays on the profile it was for. */
+export function gaveWay(entity: HassEntityState | null, asked: string | null | undefined): string | null {
+  const now = profilesOf(entity);
+  return asked && now?.playing && now.playing.id !== asked && now.reason && GAVE_WAY.has(now.reason)
+    ? now.reason : null;
+}
+
 /** The chosen profile when it is borrowed: whose lists they are. For a start on its way: the one it was tapped for,
  * whoever is chosen since. What goes on with the music that is there (a queue row, an interrupted song) stays with
  * the one who plays it. */
-export function useStartProfile(start?: {source: string; resumeId?: string; profile?: string} | null): Profile | null {
+export function useStartProfile(
+  start?: {to: string; source: string; resumeId?: string; profile?: string} | null): Profile | null {
   const now = useProfile();
-  const whose = !start ? now?.chosen : start.resumeId || start.source === 'queue' ? now?.playing
+  const entity = useEntity(start?.to ?? null);
+  const whose = !start ? now?.chosen
+    : start.resumeId || start.source === 'queue' || gaveWay(entity, start.profile) ? now?.playing
     : now?.profiles.find(row => row.id === start.profile);
   return whose && !whose.home ? whose : null;
 }

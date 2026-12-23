@@ -16,10 +16,10 @@ import type {CommandStore, Wish} from './commands';
 import {commands as appCommands, inFlight} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
-import {reasonText} from './errors';
+import {profileReason, reasonText} from './errors';
 import {itemSchema} from './find-music';
 import {enginePlaying, playKey, revisionOf} from './media';
-import {chosenAt, profilesOf} from './profile';
+import {chosenAt, gaveWay, profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
 
@@ -220,10 +220,17 @@ export function startedSince(entity: HassEntityState | null, before: unknown, at
     position * 1000 <= updated - at + 2000;
 }
 
+// The speaker plays as the profile a start was for, or as the one that took its place.
+function loggedIn(entity: HassEntityState | null, before: HassEntityState | null, login: string) {
+  const playing = profilesOf(entity)?.playing;
+  return !!playing && (playing.id === login || playing.id !== profilesOf(before)?.playing?.id ||
+    !!gaveWay(entity, login));
+}
+
 // A room may go idle between songs or finish the previous tap before it starts this one. Neither
 // settles the new selection. An unrelated song, pause, account or source still takes over immediately.
-// `login`: the profile this start changes the speaker's login to. The old song's last row then belongs to a login that
-// has ended, and that is the start's own work, not somebody taking over.
+// `login`: the profile this start may change the speaker's login to, or that may give way to »Huset«. The old song's
+// last row then belongs to a login that has ended, and that is the start's own work, not somebody taking over.
 function trackChange(before: HassEntityState | null, previous: string | null, login: string | null) {
   const revision = revisionOf(before);
   // Only the pending starts can explain these transitions. A later Control command wins, even a stop.
@@ -236,7 +243,7 @@ function trackChange(before: HassEntityState | null, previous: string | null, lo
     }
     return entity.state !== before?.state || contentOf(entity) !== contentOf(before) ||
       sourceOf(entity) !== sourceOf(before) ||
-      (accountOf(entity) !== accountOf(before) && (!login || profilesOf(entity)?.playing?.id !== login)) ||
+      (accountOf(entity) !== accountOf(before) && (!login || !loggedIn(entity, before, login))) ||
       entity.attributes.media_title !== before.attributes.media_title;
   };
 }
@@ -319,15 +326,16 @@ export function musicCommands(store: CommandStore = appCommands) {
       const at = Date.now();
       const whose = profilesOf(before);
       // A song that goes on where it was interrupted stays on the login that plays.
-      const login = !resumeId && whose && whose.chosen.id !== whose.playing?.id ? whose.chosen.id : null;
-      // The very song that plays, chosen on another profile: it has started when it plays there.
-      const same = login && playsNow(before, uri);
+      const login = !resumeId && whose && (whose.chosen.id !== whose.playing?.id || !whose.chosen.home)
+        ? whose.chosen.id : null;
+      // The very song that plays, chosen on another profile: it has started when it plays there, or on »Huset« instead.
+      const same = login && login !== whose?.playing?.id && playsNow(before, uri);
       return store.send({
         key: START_KEY,
         entityId,
         value: uri,
         confirm: entity => kind !== 'music' ? startedSince(entity, contentOf(before), at)
-          : playsNow(entity, uri) && (!same || profilesOf(entity)?.playing?.id === login),
+          : playsNow(entity, uri) && (!same || loggedIn(entity, before, login)),
         call: () => callService({domain: 'media_player', service: 'play_media', entityId,
           data: {media_content_id: content, media_content_type: kind,
             ...(list ? {extra: {context_uri: list}} : {})}}, store.source),
@@ -387,12 +395,13 @@ export interface PendingStart extends StartItem {
   // Whose Spotify it was tapped for. Absent where there is nothing to choose between.
   profile?: string;
 }
-// A start without confirmation. Only an explicit refusal marks the speaker as failed.
+// A start without confirmation. Only an explicit refusal marks the speaker as failed. »gave_way« is no failure: the
+// start plays, on »Huset« instead of the profile it was for.
 export interface StartFailure {
   to: string;
   name: string;
   source: string;
-  outcome: FailedOutcome;
+  outcome: FailedOutcome | 'gave_way';
   seq: number;
   // HA's reason for refusing it, in short Danish ('' when it gave none or the outcome is unknown).
   reason: string;
@@ -505,7 +514,14 @@ export function consumeDestination() {
 
 // How long a failed start's notice stands, unless a new tap comes first.
 export const START_FAILED_MS = 20_000;
+// How long the wall says why a start plays on »Huset«.
+export const GAVE_WAY_MS = 6000;
 
+function endNotice(failed: StartFailure, after: number) {
+  setTimeout(() => {
+    if (useSpeakers.getState().failed === failed) useSpeakers.setState({failed: null});
+  }, after);
+}
 
 // The pending item follows its wish: confirmed (the wish ends) it gives way to the speaker's own state; refused or
 // unknown it goes too and the start's notice is shown. The speaker the player shows never changes by it.
@@ -539,16 +555,22 @@ function watchStarts(store: CommandStore) {
         ...(outcome === 'rejected' ? {
           failedSpeakers: [...current.failedSpeakers.filter(id => id !== pending.to), pending.to]} : {}),
       }));
-      if (outcome === 'unknown') return;
-      setTimeout(() => {
-        if (useSpeakers.getState().failed === failed) useSpeakers.setState({failed: null});
-      }, START_FAILED_MS);
+      if (outcome !== 'unknown') endNotice(failed, START_FAILED_MS);
       return;
     }
     // Confirmed (the wish ended): the speaker's own state takes over, with the tapped cover for the same track.
     if (!wish) {
       useSpeakers.setState({pending: null, handover: pending.kind === 'music' && pending.artwork
         ? {to: pending.to, uri: pending.uri, artwork: pending.artwork} : null});
+      const entity = store.source.read(pending.to);
+      const why = pending.resumeId || entity?.state !== 'playing' ? null : gaveWay(entity, pending.profile);
+      if (why) {
+        const asked = profilesOf(entity)?.profiles.find(row => row.id === pending.profile)?.name ?? '';
+        const failed: StartFailure = {to: pending.to, name: '', source: pending.source, outcome: 'gave_way',
+          seq: pending.seq, reason: profileReason(why, asked)};
+        useSpeakers.setState({failed});
+        endNotice(failed, GAVE_WAY_MS);
+      }
       return;
     }
     // Replaced by a newer tap on the same control (it sets its own pending item).

@@ -137,6 +137,59 @@ async def test_the_chosen_profiles_music_starts_like_a_tap_on_the_wall(wall, pla
     untouched(bridge)
 
 
+def gives_way(chosen, playing, **after):
+    """Nora's profile is »Huset« by the family's choice; the home's first account is a person's."""
+    value = profiles(playing, chosen=chosen) | {"gives_way": True} | after
+    first, nora = value["profiles"]
+    value["profiles"] = [nora | {"home": True}, first | {"home": False, "name": "Viggo"}]
+    return value
+
+
+@pytest.mark.parametrize(
+    ("reason", "says"),
+    [
+        ("profile_plays_elsewhere", "Viggo hører musik et andet sted"),
+        ("profile_unconfirmed", "Spotify svarede ikke på"),
+        (None, None),
+    ],
+)
+async def test_whoever_listens_elsewhere_gets_the_music_on_huset_and_is_told(wall, reason, says):
+    ask, home, bridge = wall
+    home.attribute = gives_way(HOME, HOME)
+    over = gives_way(NORA, NORA, gives_way=False, phase="failed", reason=reason)
+    home.on_auth = lambda: setattr(home, "attribute", over if reason else home.attribute)
+    result = await ask()
+    assert result["ok"] is True, result
+    assert len(home.sent) == 1
+    untouched(bridge)
+    note = result["data"].get("note")
+    if says is None:
+        assert note is None
+    else:
+        assert says in note and "Husets Spotify" in note
+
+
+async def test_another_profile_is_never_called_huset(wall):
+    """Huset's own login has ended too: the music plays on the first account, and that is what is said."""
+    ask, home, _bridge = wall
+    home.attribute = gives_way(NORA, NORA)
+    home.attribute["chosen"] = "emil"
+    over = gives_way(HOME, HOME, phase="failed", reason="profile_plays_elsewhere")
+    home.on_auth = lambda: setattr(home, "attribute", over)
+    result = await ask()
+    assert result["ok"] is True, result
+    assert "en anden Spotify-profil" in result["data"]["note"]
+    assert "Husets" not in result["data"]["note"]
+
+
+async def test_huset_itself_starts_as_every_other_home(wall):
+    ask, home, bridge = wall
+    home.attribute = gives_way(NORA, NORA, gives_way=False)
+    assert (await ask())["data"]["path"] == "podview_room_start"
+    assert home.sent == []
+    bridge.controls.music.execute_track.assert_awaited_once()
+
+
 async def test_another_room_also_lets_go_of_this_one_first(wall):
     ask, home, bridge = wall
     home.attribute = profiles(HOME)

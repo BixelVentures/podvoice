@@ -5,12 +5,13 @@ import {beforeEach, describe, expect, it} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {resetFindChoices} from '../../lib/ha/find-music';
-import {FAKE_PROFILES, FAKE_TRACKS, fakeFindMusic, fakeProfiles, fakeSpeakerRooms} from '../../lib/ha/fixtures/music';
+import {FAKE_PROFILES, FAKE_TRACKS, fakeFindMusic, fakeProfiles, fakeSpeakerRooms, NORA_IS_HUSET}
+  from '../../lib/ha/fixtures/music';
 import type {FakeProfile} from '../../lib/ha/fixtures/music';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
 import type {FakeHass} from '../../lib/ha/ha-fixture';
 import {lastKnownPlayers} from '../../lib/ha/media';
-import {resetSpeakers, startMusic} from '../../lib/ha/podconnect';
+import {resetSpeakers, startMusic, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
@@ -311,6 +312,98 @@ describe('a start on another profile', () => {
     });
     await waitFor(() => { expect(player()).toContain('Agnes Obel'); });
     expect(player()).not.toContain('Noras Spotify');
+  });
+});
+
+describe('another account than the first is »Huset«', () => {
+  const CHOICE = {title: 'Husets valg', artist: 'Agnes Obel', artwork: null};
+  const HUSET = {profiles: NORA_IS_HUSET};
+
+  it('has its name, and nobody\'s lists are shown as another\'s', async () => {
+    mount(with_({...HUSET, chosen: 'p-nora'}));
+    const find = openFind();
+    expect(mark(find).getAttribute('aria-label')).toBe('Husets Spotify · Skift profil');
+    await find.findAllByText('Nora liste 1');
+    act(() => { fakeProfiles.put(fake, {...HUSET, chosen: 'p-home'}); });
+    await find.findAllByText('Fredagsbar');
+    expect(find.queryByText('Nora liste 1')).toBeNull();
+    expect(mark(find).getAttribute('aria-label')).toBe('Viggos Spotify · Skift profil');
+    const sheet = await openSheet(find);
+    expect(sheet.getAllByRole('button').map(row => row.textContent).join(' ')).toMatch(/Huset.*Viggo.*Emil/);
+    expect(sheet.queryByText('Nora')).toBeNull();
+  });
+
+  it('names Viggo, whose account was the first, when his Spotify plays', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', PLAYING);
+      fakeProfiles.install(own, {...HUSET, chosen: 'p-home', playing: 'p-home'});
+    });
+    openFind();
+    await waitFor(() => { expect(player()).toContain('Bon Iver · Viggos Spotify'); });
+  });
+
+  it.each([
+    ['song', 'music', 'p-home', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
+    ['playlist', 'playlist', 'p-home', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
+    ['song', 'music', 'p-nora', 'profile_unconfirmed', 'Kan ikke se, om profilen er ledig'],
+    ['playlist', 'playlist', 'p-nora', 'profile_plays_elsewhere', 'Viggo hører musik et andet sted'],
+  ] as const)('plays the %s there when Viggo listens elsewhere, and says why for 6 s (%s, %s, %s)',
+    async (_what, kind, playing, reason, text) => {
+      const uri = kind === 'music' ? FAKE_TRACKS[2]?.uri ?? '' : `spotify:playlist:${'B'.repeat(22)}`;
+      mount(own => {
+        own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+        fakeProfiles.install(own, {...HUSET, chosen: 'p-home', playing, phase: 'next_start'});
+        own.handle('media_player.play_media', () => ({}));
+      });
+      openFind();
+      act(() => { startMusic(KITCHEN, {uri, kind, ...CHOICE}, 'find'); });
+      await waitFor(() => { expect(player()).toContain('Agnes Obel · Viggos Spotify'); });
+      act(() => {
+        fakeProfiles.put(fake, {...HUSET, chosen: 'p-nora', playing: 'p-nora', phase: 'failed', reason});
+        fake.patch(KITCHEN, 'playing', {podconnect_account: 'other'});
+      });
+      act(() => {
+        fake.patch(KITCHEN, 'idle', {podconnect_account: 'unknown', podconnect_source: null, media_title: undefined,
+          media_artist: undefined, media_content_id: undefined});
+      });
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(player()).toContain('Husets valg');
+      expect(player()).not.toContain('Viggos Spotify');
+      act(() => {
+        fake.patch(KITCHEN, 'playing', {podconnect_account: 'own', podconnect_source: 'spotify',
+          media_title: 'Husets valg', media_artist: 'Agnes Obel',
+          media_content_id: kind === 'music' ? uri : FAKE_TRACKS[3]?.uri});
+      });
+      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
+      expect(player()).toContain('Husets valg');
+      expect(document.body.textContent).not.toMatch(/afvist|Ikke bekræftet|ukendt/i);
+      expect(useSpeakers.getState().failedSpeakers).toEqual([]);
+      expect(called('play_media')).toHaveLength(1);
+      await act(() => new Promise(resolve => setTimeout(resolve, 5000)));
+      expect(screen.queryAllByText(text).length).toBeGreaterThan(0);
+      await act(() => new Promise(resolve => setTimeout(resolve, 1500)));
+      expect(screen.queryByText(text)).toBeNull();
+    }, 15_000);
+
+  it('starts the very song that plays there, when Emil it was chosen for listens elsewhere', async () => {
+    mount(own => {
+      own.patch(KITCHEN, 'playing', {...PLAYING, podconnect_account: 'own', podconnect_revision: 10});
+      fakeProfiles.install(own, {...HUSET, chosen: 'p-emil', playing: 'p-nora', phase: 'next_start'});
+      own.handle('media_player.play_media', () => ({}));
+    });
+    openFind();
+    const again = {uri: track?.uri ?? '', kind: 'music' as const, title: 'Holocene', artist: 'Bon Iver', artwork: null};
+    act(() => { startMusic(KITCHEN, again, 'find'); });
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(commands.store.getState().wishes['music:start']).toBeTruthy();
+    act(() => {
+      fakeProfiles.put(fake, {...HUSET, chosen: 'p-nora', playing: 'p-nora', phase: 'failed',
+        reason: 'profile_plays_elsewhere'});
+    });
+    await waitFor(() => { expect(commands.store.getState().wishes['music:start']).toBeUndefined(); });
+    expect((await screen.findAllByText('Emil hører musik et andet sted')).length).toBeGreaterThan(0);
+    act(() => { startMusic(KITCHEN, again, 'find'); });
+    expect(called('play_media')).toHaveLength(1);
   });
 });
 
