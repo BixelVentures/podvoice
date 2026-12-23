@@ -124,7 +124,6 @@ class PodViewBridge:
         control_policy: str = "",
         room_player_store: Path | None = None,
         recipe_upload_token: str = "",
-        recipe_shortcut_link: str = "",
         recipe_catalog_path: Path | None = None,
     ) -> None:
         self.sessions, self.tools = sessions, tools
@@ -133,8 +132,6 @@ class PodViewBridge:
         self.history = history
         self.boot_id = secrets.token_hex(16)
         self.recipe_upload_token = recipe_upload_token
-        # Empty until the shortcut is shared: no iPhone is then told to fetch a new one.
-        self.recipe_shortcut_link = recipe_shortcut_link
         # Last time an iPhone shortcut older than RECIPE_SHORTCUT_VERSION posted (memory only).
         self.recipe_shortcut_outdated: dict | None = None
         self.recipe_catalog_path = recipe_catalog_path
@@ -1132,7 +1129,7 @@ async def _recipe_operation(
                 )
             if phone is not None:
                 phone["version"] = shortcut_version(phone["header"], body)
-                phone["outdated"] = bool(request.app[BRIDGE].recipe_shortcut_link) and (
+                phone["outdated"] = (
                     phone["version"] is None or phone["version"] < RECIPE_SHORTCUT_VERSION
                 )
             if panel and (
@@ -1267,7 +1264,6 @@ async def _recipe_uploads(request: web.Request) -> web.Response:
                 "version": RECIPE_SHORTCUT_VERSION,
                 "uploadCode": token if len(token) >= 32 else None,
                 "outdated": bridge.recipe_shortcut_outdated,
-                "link": bridge.recipe_shortcut_link or None,
             },
         },
         headers={"Cache-Control": "no-store"},
@@ -1673,7 +1669,6 @@ def mount(
     control_policy: str = "",
     room_player_store: Path | None = None,
     recipe_upload_token: str = "",
-    recipe_shortcut_link: str = "",
     recipe_catalog_path: Path | None = None,
 ) -> PodViewBridge:
     bridge = PodViewBridge(
@@ -1683,7 +1678,6 @@ def mount(
         control_policy=control_policy,
         room_player_store=room_player_store,
         recipe_upload_token=recipe_upload_token,
-        recipe_shortcut_link=recipe_shortcut_link,
         recipe_catalog_path=recipe_catalog_path,
     )
     app[BRIDGE] = bridge

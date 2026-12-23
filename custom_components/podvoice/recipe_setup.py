@@ -1,8 +1,8 @@
 """The iPhone's way into Opskrifter: one scan on the wall, then two buttons on the iPhone.
 
 Opskrifter → + → »Opsæt iPhone« shows a QR code. It opens this page on the iPhone
-(``/api/podvoice/g/<token>``), which shows one button at a time: »Hent genvejen« (Apple's own page for the shared
-shortcut »Gem i PodView«, which holds no address and no code) and »Forbind«
+(``/api/podvoice/g/<token>``), which shows one button at a time: »Hent genvejen« (the signed shortcut »Gem i
+PodView« of this build, which holds no address and no code) and »Forbind«
 (``shortcuts://x-callback-url/run-shortcut``): the shortcut then asks this Home Assistant for the address and the
 upload code itself and keeps them on the iPhone. Nobody copies or types anything, and neither the page nor the wall
 ever shows the address or the code.
@@ -22,7 +22,9 @@ import json
 import re
 import secrets
 import time
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import voluptuous as vol
 from aiohttp import web
@@ -32,7 +34,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .panel_ws import panel_health
 from .recipe_phones import phone_name, recipe_phones
-from .recipes_bridge import SUBMISSIONS_PATH, read_uploads
+from .recipes_bridge import SHORTCUT_KEY, SUBMISSIONS_PATH, read_uploads
 
 DOMAIN = "podvoice"
 # Short on purpose: fewer characters make a QR code with larger modules, read from farther away.
@@ -44,9 +46,12 @@ MAX_VISITS = 10
 MAX_CONNECTS = 3
 # How long an expired token is still known (the page says »udløbet« rather than nothing).
 REMEMBER_S = 6 * 3600
-# The shortcut's name on the iPhone (podvoice/shortcuts/gem-i-podview.plist). Apple's page for it is the add-on's
-# option recipe_shortcut_link: the same for every home, and no secret.
+# The shortcut's name on the iPhone: Genveje takes it from the file's name, and »Forbind« starts it by that name.
 SHORTCUT_NAME = "Gem i PodView"
+# podvoice/shortcuts/gem-i-podview.plist signed by scripts/build-recipe-shortcut.sh, in the panel's bundle. A signed
+# shortcut is an Apple Encrypted Archive; anything else is not offered (an iPhone refuses an unsigned one).
+SHORTCUT_FILE = Path(__file__).parent / "frontend/assets/gem-i-podview.shortcut"
+SIGNED = b"AEA1"
 # The panel's static files (panel.URL_BASE) under its bundle digest: only PodView's own typeface.
 STATIC_BASE = "/podvoice_static/frontend"
 FONT_ASSET = "assets/fonts/schibsted-grotesk-latin-wght-normal.woff2"
@@ -66,8 +71,16 @@ HEADERS = {
 EXPIRED = "Koden er udløbet. Scan den på væggen igen."
 UNAVAILABLE = "PodVoice svarer ikke lige nu. Prøv igen om et øjeblik."
 CODE_NOT_SET = "Uploadkoden er ikke sat i PodVoice."
-NOT_SHARED = "Genvejen er ikke klar endnu."
+NOT_READY = "Genvejen er ikke klar endnu."
 CONNECTED = "Klar"
+
+
+def signed_shortcut() -> bytes | None:
+    try:
+        data = SHORTCUT_FILE.read_bytes()
+    except OSError:
+        return None
+    return data if data.startswith(SIGNED) else None
 
 
 def monotonic() -> float:
@@ -167,7 +180,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:500 19px/1.4 PodView,-a
 main{min-height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;
 padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 20px)}
 section{flex:1;display:none;flex-direction:column}
-main[data-step=get] .get,main[data-step=connect] .connect,main[data-step=done] .done,.say{display:flex}
+main[data-step=get] .get,main[data-step=add] .add,main[data-step=connect] .connect,main[data-step=done] .done,.say{display:flex}
 .top{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;
 padding:24px 12px}
 .mark{width:112px;height:112px;border-radius:30px;background:var(--ink);color:var(--card);display:grid;
@@ -178,6 +191,12 @@ h1{font-size:36px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 p{margin:0;color:var(--ink2);max-width:17em;text-wrap:balance}
 p svg{width:24px;height:24px;vertical-align:-4px}
 svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+ol{list-style:none;counter-reset:n;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:20px;
+text-align:left;font-size:21px;font-weight:600}
+li{counter-increment:n;display:flex;align-items:center;gap:10px}
+li::before{content:counter(n);flex:none;width:40px;height:40px;border-radius:50%;background:var(--card);display:grid;
+place-items:center;margin-right:4px}
+li svg{flex:none;width:28px;height:28px}
 .foot{display:flex;flex-direction:column;gap:8px}
 .btn{display:flex;align-items:center;justify-content:center;height:60px;border-radius:30px;border:0;width:100%;
 font:inherit;font-weight:700;text-decoration:none;color:var(--card);background:var(--ink);
@@ -188,8 +207,9 @@ font:inherit;font-weight:700;text-decoration:none;color:var(--card);background:v
 main[data-problem] .problem{display:block}
 """
 
-# One button at a time: »Hent genvejen« leads to Apple's page and leaves »Forbind« waiting here; the page sees by
-# itself when the shortcut has connected (or is opened again by x-success). The step survives a reload of the tab.
+# One thing at a time. »Hent genvejen« makes Safari ask and download, so the page then says the four presses that
+# are Safari's and Genveje's own; coming back from Genveje shows »Forbind« by itself, also when iOS has put the page
+# away meanwhile. The page sees by itself when the shortcut has connected (or is opened again by x-success).
 _SCRIPT = """
 (function () {
   var main = document.querySelector('main');
@@ -209,13 +229,16 @@ _SCRIPT = """
   function next(name) {
     return function () { main.removeAttribute('data-problem'); remember(name); step(name); };
   }
-  // Apple's page opens first; »Forbind« stands here when the iPhone comes back, also if this page was put away.
   document.querySelector('[data-get]').addEventListener('click', function () {
-    remember('connect');
-    setTimeout(next('connect'), 400);
+    next('connect')();
+    step('add');
   });
-  window.addEventListener('pageshow', function (event) { if (event.persisted) next('connect')(); });
-  document.querySelector('[data-have]').addEventListener('click', next('connect'));
+  function back() { if (!document.hidden && main.getAttribute('data-step') === 'add') step('connect'); }
+  document.addEventListener('visibilitychange', back);
+  window.addEventListener('pageshow', function (event) { if (event.persisted) back(); });
+  document.querySelectorAll('[data-have]').forEach(function (button) {
+    button.addEventListener('click', next('connect'));
+  });
   document.querySelector('[data-again]').addEventListener('click', next('get'));
   function look() {
     if (main.getAttribute('data-step') === 'done' || document.hidden) return;
@@ -229,6 +252,8 @@ _SCRIPT = """
 
 _BOX = '<path d="M12 3v12M8.5 11.5L12 15l3.5-3.5M8.5 9H6v12h12V9h-2.5"/>'
 _LINK = '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+# Safari's own mark for its downloads.
+_ARROW = '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v8.5M8.5 12.8L12 16.3l3.5-3.5"/>'
 _CHECK = '<path d="M5 12.5l4.5 4.5L19 7.5"/>'
 _SHARE = '<path d="M12 15V3M8.5 6.5L12 3l3.5 3.5M8.5 10H6v11h12V10h-2.5"/>'
 
@@ -253,15 +278,23 @@ def _top(mark: str, title: str, text: str) -> str:
     return f'<div class="top"><span class="mark">{_svg(mark)}</span><h1>{title}</h1><p>{text}</p></div>'
 
 
-def setup_page(nonce: str, *, link: str, connected: bool, font: str | None) -> str:
+def setup_page(nonce: str, *, file: str, connected: bool, font: str | None) -> str:
     name = html.escape(SHORTCUT_NAME, quote=True)
-    href = html.escape(link, quote=True)
+    href = html.escape(file, quote=True)
+    arrow = _svg(_ARROW, "Overførsler")
+    # The presses that are Safari's and Genveje's own, one to a line, by the words on their buttons.
+    steps = "".join(
+        f"<li>{press}</li>" for press in ("Hent", f"{arrow} i Safari", name, "Tilføj genvej")
+    )
     body = (
         '<section class="get">'
         + _top(_BOX, name, "Send opskrifter til væggen med to tryk.")
         + '<p class="problem" role="alert">Det lykkedes ikke. Hent genvejen, og prøv igen.</p>'
-        f'<div class="foot"><a class="btn" data-get="" href="{href}">Hent genvejen</a>'
+        f'<div class="foot"><a class="btn" data-get="" href="{href}" download="{name}.shortcut">'
+        "Hent genvejen</a>"
         '<button type="button" class="btn quiet" data-have="">Den er hentet</button></div></section>'
+        f'<section class="add"><div class="top"><h1>Tilføj genvejen</h1><ol>{steps}</ol></div>'
+        '<div class="foot"><button type="button" class="btn quiet" data-have="">Den er tilføjet</button></div></section>'
         '<section class="connect">'
         + _top(_LINK, "Forbind", "Vælg Åbn og Tillad, når iPhonen spørger.")
         + '<div class="foot"><a class="btn" data-run="" href="#">Forbind</a>'
@@ -345,16 +378,15 @@ class RecipeSetupView(_View):
         state = setup_tokens(self.hass).visit_state(token, visit)
         if state == "expired":
             return self._say(EXPIRED, 410)
-        link = ""
-        if state == "open":
-            result = await read_uploads(self.hass, admin=False)
-            if not result.get("ok"):
-                return self._say(UNAVAILABLE, 503)
-            link = result["shortcut"]["link"]
-            if not link:
-                return self._say(NOT_SHARED, 503)
+        if state == "open" and self.hass.data.get(SHORTCUT_KEY) is None:
+            return self._say(NOT_READY, 503)
         nonce = secrets.token_urlsafe(16)
-        page = setup_page(nonce, link=link, connected=state == "connected", font=self._font())
+        page = setup_page(
+            nonce,
+            file=f"{PATH}/{token}/{visit}/genvej/{quote(SHORTCUT_NAME)}.shortcut",
+            connected=state == "connected",
+            font=self._font(),
+        )
         return _respond(nonce, page, 200)
 
     async def post(self, request: web.Request, token: str, visit: str) -> web.Response:
@@ -387,6 +419,29 @@ class RecipeSetupView(_View):
         )
 
 
+class RecipeShortcutView(_View):
+    """The signed shortcut as a download: Safari shows it as text without these headers."""
+
+    url = PATH + "/{token}/{visit}/genvej/{file}"
+    name = "api:podvoice:recipe_setup_shortcut"
+
+    async def get(self, request: web.Request, token: str, visit: str, file: str) -> web.Response:
+        # The name in the path is the browser's fallback; the header below decides it.
+        if file != f"{SHORTCUT_NAME}.shortcut":
+            return self._say(EXPIRED, 404)
+        if setup_tokens(self.hass).visit_state(token, visit) == "expired":
+            return self._say(EXPIRED, 410)
+        data = self.hass.data.get(SHORTCUT_KEY)
+        if data is None:
+            return self._say(NOT_READY, 503)
+        disposition = f'attachment; filename="{SHORTCUT_NAME}.shortcut"'
+        return web.Response(
+            body=data,
+            content_type="application/octet-stream",
+            headers={**HEADERS, "Content-Disposition": disposition},
+        )
+
+
 class RecipeSetupStateView(_View):
     """Whether this iPhone's shortcut has connected (the page asks while it is shown)."""
 
@@ -400,10 +455,11 @@ class RecipeSetupStateView(_View):
 
 async def async_setup_services(hass: HomeAssistant, entry: Any) -> list[str]:
     """Register the websocket command and the pages once per HA run (they outlive an entry reload)."""
+    hass.data[SHORTCUT_KEY] = await hass.async_add_executor_job(signed_shortcut)
     if not hass.data.get(_REGISTERED_KEY):
         hass.data[_REGISTERED_KEY] = True
         websocket_api.async_register_command(hass, ws_recipe_setup_link)
         if hass.http is not None:
-            for view in (RecipeScanView, RecipeSetupView, RecipeSetupStateView):
+            for view in (RecipeScanView, RecipeSetupView, RecipeShortcutView, RecipeSetupStateView):
                 hass.http.register_view(view(hass))
     return []

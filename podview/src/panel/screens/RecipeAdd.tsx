@@ -187,8 +187,8 @@ function AddView({onHistory, onOpen, uploads}: {onHistory: () => void; onOpen: (
           {ended && !onOpen ? ' · Tryk på Opdatér katalog for at se opskriften.' : null}</span>
       </p>
       <div className="flex flex-col gap-pv-s2">
-        {/* Only once the shortcut is shared (the add-on's recipe_shortcut_link): never a key that leads nowhere. */}
-        {uploads?.shortcut?.link ? (
+        {/* Only when this build carries the signed shortcut: never a key that leads nowhere. */}
+        {uploads?.shortcut?.ready ? (
           <SheetRow icon="phone" name={PHONE_ROW} detail={uploads.shortcut.outdated ? PHONE_OUTDATED : PHONE_DETAIL}
             onPress={() => {
               closeAddSheet();

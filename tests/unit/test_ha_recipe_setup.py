@@ -18,7 +18,8 @@ PACKAGE = Path(__file__).resolve().parents[2] / "custom_components/podvoice"
 CODE = "u" * 40
 ADDRESS = "https://hjem.example.org/api/podvoice/recipe-submissions"
 DIGEST = "0123456789ab"
-LINK = "https://www.icloud.com/shortcuts/" + "0a" * 16
+SIGNED = b"AEA1" + bytes(range(256))
+FILE = "/genvej/Gem%20i%20PodView.shortcut"
 EXPIRED = "Koden er udløbet. Scan den på væggen igen."
 
 
@@ -141,12 +142,14 @@ class Connection:
 
 
 @pytest.fixture
-async def rig(monkeypatch):
+async def rig(monkeypatch, tmp_path):
     setup, registered, saved = load(monkeypatch)
+    monkeypatch.setattr(setup, "SHORTCUT_FILE", tmp_path / "gem-i-podview.shortcut")
+    setup.SHORTCUT_FILE.write_bytes(SIGNED)
     phones = sys.modules["podvoice_setup_under_test.recipe_phones"]
     clock = {"now": 1000.0}
     monkeypatch.setattr(setup, "monotonic", lambda: clock["now"])
-    shortcut = {"address": ADDRESS, "uploadCode": CODE, "link": LINK}
+    shortcut = {"address": ADDRESS, "uploadCode": CODE}
     addon = {"ok": True, "uploads": [], "shortcut": shortcut}
     reads = []
 
@@ -157,12 +160,20 @@ async def rig(monkeypatch):
     monkeypatch.setattr(setup, "read_uploads", read_uploads)
     monkeypatch.setattr(phones, "read_uploads", read_uploads)
     views = []
-    hass = SimpleNamespace(data={}, http=SimpleNamespace(register_view=views.append))
+
+    async def executor(func):
+        return func()
+
+    hass = SimpleNamespace(
+        data={},
+        http=SimpleNamespace(register_view=views.append),
+        async_add_executor_job=executor,
+    )
     setup.panel_health(hass).set_expected_bundle(DIGEST)
     for module in (setup, phones):
         assert await module.async_setup_services(hass, None) == []
         assert await module.async_setup_services(hass, None) == []
-    assert len(views) == 3 and len(registered) == 2
+    assert len(views) == 4 and len(registered) == 2
     commands = {command.ws_type: command for command in registered}
 
     app = web.Application()
@@ -204,6 +215,8 @@ async def rig(monkeypatch):
         yield SimpleNamespace(
             setup=setup,
             hass=hass,
+            session=session,
+            url=server.make_url,
             get=get,
             connect=connect,
             mint=mint,
@@ -241,14 +254,38 @@ async def test_only_an_administrator_mints_a_link(rig):
     assert rig.mint()["path"] != reply["path"]
 
 
-async def test_the_page_says_when_there_is_no_shortcut_to_fetch(rig):
+async def test_a_build_without_the_signed_shortcut_says_so(rig):
     visit = await rig.scan(rig.mint()["path"])
-    rig.addon["shortcut"]["link"] = None
-    status, _, text = await rig.get(visit)
-    assert status == 503 and "Genvejen er ikke klar endnu." in text and "Hent genvejen" not in text
-    rig.addon.update(ok=False)
-    status, _, text = await rig.get(visit)
-    assert status == 503 and "PodVoice svarer ikke lige nu" in text
+    key = importlib.import_module("podvoice_setup_under_test.recipes_bridge").SHORTCUT_KEY
+    assert rig.hass.data[key] == SIGNED
+    # An unsigned file (a plist) is no shortcut to an iPhone; nor is none at all.
+    rig.setup.SHORTCUT_FILE.write_bytes(b"bplist00")
+    assert rig.setup.signed_shortcut() is None
+    rig.setup.SHORTCUT_FILE.unlink()
+    await rig.setup.async_setup_services(rig.hass, None)
+    assert rig.hass.data[key] is None
+    for path in (visit, visit + FILE):
+        status, _, text = await rig.get(path)
+        assert status == 503 and "Genvejen er ikke klar endnu." in text
+        assert "Hent genvejen" not in text
+
+
+async def test_the_shortcut_is_downloaded_under_its_own_name(rig):
+    """Genveje names the shortcut after the file, and »Forbind« starts it by that name."""
+    visit = await rig.scan(rig.mint()["path"])
+    # Safari asks for it more than once.
+    for _ in range(2):
+        async with rig.session.get(rig.url(visit + FILE)) as response:
+            assert response.status == 200 and await response.read() == SIGNED
+            assert response.content_disposition.type == "attachment"
+            assert response.content_disposition.filename == "Gem i PodView.shortcut"
+            assert response.headers["Content-Type"] == "application/octet-stream"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert (await rig.get(visit[:-22] + "A" * 22 + FILE))[0] == 410
+    assert (await rig.get(visit + "/genvej/andet.shortcut"))[0] == 404
+    rig.clock["now"] += 601
+    status, _, text = await rig.get(visit + FILE)
+    assert status == 410 and EXPIRED in text
 
 
 async def test_the_page_gives_the_shortcut_and_never_the_address_or_the_code(rig):
@@ -259,14 +296,14 @@ async def test_the_page_gives_the_shortcut_and_never_the_address_or_the_code(rig
     assert status == 200
     assert_headers(headers)
     no_secrets(text)
-    assert 'data-step="get"' in text and f'href="{LINK}"' in text
+    assert 'data-step="get"' in text and f'href="{visit}{FILE}"' in text
+    assert 'download="Gem i PodView.shortcut"' in text
     assert "Hent genvejen" in text and "Forbind" in text and 'data-name="Gem i PodView"' in text
-    # Apple's page aside, nothing is linked or loaded from anywhere else.
-    assert re.findall(r"""(?:src|href)=["'](https?:[^"']+)""", text) == [LINK]
+    # Nothing is linked or loaded from anywhere else.
+    assert re.findall(r"""(?:src|href)=["'](https?:[^"']+)""", text) == []
     nonce = re.search(r"script-src 'nonce-([^']+)'", headers["Content-Security-Policy"]).group(1)
     assert f'<script nonce="{nonce}">' in text
-    # The page reads the shortcut's link only, never the code.
-    assert rig.reads and not any(rig.reads)
+    assert rig.reads == []
 
 
 async def test_the_shortcut_fetches_the_address_and_the_code(rig):
@@ -302,7 +339,7 @@ async def test_the_first_connected_iphone_closes_the_code(rig):
 
 
 async def test_the_address_falls_back_to_the_host_the_phone_used(rig):
-    rig.addon["shortcut"] = {"address": None, "uploadCode": CODE, "link": LINK}
+    rig.addon["shortcut"] = {"address": None, "uploadCode": CODE}
     _, answer = await rig.connect(await rig.scan(rig.mint()["path"]))
     address = json.loads(answer["keep"])["address"]
     assert re.fullmatch(r"http://127\.0\.0\.1:\d+/api/podvoice/recipe-submissions", address)

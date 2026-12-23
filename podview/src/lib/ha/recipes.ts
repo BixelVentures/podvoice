@@ -153,8 +153,8 @@ const shortcutSchema = z.looseObject({
   uploadCode: z.string().max(512).nullable(),
   // Whether this Home Assistant has an address away from home (an older integration does not say).
   external: z.boolean().optional(),
-  // Apple's page for the shared shortcut; null (or an older integration): there is nothing to set up yet.
-  link: z.string().max(200).nullish(),
+  // Whether this build carries the signed shortcut (an older integration does not say): else nothing to set up.
+  ready: z.boolean().optional(),
 });
 export type RecipeShortcut = z.infer<typeof shortcutSchema>;
 

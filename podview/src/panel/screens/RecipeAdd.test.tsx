@@ -92,7 +92,7 @@ describe('Opskrifter: Tilføj opskrift', () => {
       outdated: false});
     Object.assign(addState, {addon: 'up', slowMs: 150, pageBack: false, title: null, category: 'Aftensmad',
       external: true});
-    Object.assign(setupState, {expiresIn: 600, fail: false, shared: true, minted: 0});
+    Object.assign(setupState, {expiresIn: 600, fail: false, ready: true, minted: 0});
     phonesState.phones = [];
     localStorage.clear();
     useRecipeSession.setState({open: null, category: null, session: null, portions: {}, mode: 'katalog', cover: 0});
@@ -502,8 +502,8 @@ describe('Opskrifter: Tilføj opskrift', () => {
     });
   });
 
-  it('before the shortcut is shared there is no »Opsæt iPhone«, and the rest of the sheet is as ever', async () => {
-    setupState.shared = false;
+  it('without the signed shortcut there is no »Opsæt iPhone«, and the rest of the sheet is as ever', async () => {
+    setupState.ready = false;
     const user = userEvent.setup();
     mount();
     const add = await openSheet(user);

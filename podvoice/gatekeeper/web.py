@@ -393,7 +393,6 @@ def create_app(
     podview_control_policy: str = "",
     podview_room_player_store: Path | None = None,
     podview_recipe_upload_token: str = "",
-    podview_recipe_shortcut_link: str = "",
     podview_recipe_catalog_path: Path | None = None,
     prepare_talk=None,
 ) -> web.Application:
@@ -417,7 +416,6 @@ def create_app(
         control_policy=podview_control_policy,
         room_player_store=podview_room_player_store,
         recipe_upload_token=podview_recipe_upload_token,
-        recipe_shortcut_link=podview_recipe_shortcut_link,
         recipe_catalog_path=podview_recipe_catalog_path,
     )
     app[HUB] = hub

@@ -2,7 +2,7 @@
 // (custom_components/podvoice/frontend/), served by HA itself (panel.py) under a digest of every file, plus the
 // small loader HA loads first (podview-loader.js, src/panel/loader.ts). The icons, the images the screens name and
 // the files the stylesheet references are copied next to it.
-import {copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {brotliCompressSync} from 'node:zlib';
@@ -40,6 +40,9 @@ const panelAssets: Plugin = {
     copy('ambient.webp');
     // The pinned illustration an answer can carry (podvoice/gatekeeper/podview_presentation.py).
     copy('assets/bicycle-drivetrain-illustration.webp');
+    // The iPhone shortcut, signed on a Mac (scripts/build-recipe-shortcut.sh); recipe_setup.py serves it, and without
+    // it the wall offers no »Opsæt iPhone«.
+    if (existsSync(path.join(publicDir, 'assets/gem-i-podview.shortcut'))) copy('assets/gem-i-podview.shortcut');
     // The timer bell (TimerAlarm.tsx).
     copy('assets/audio/timer-bell.wav');
     // The hand finder of the hidden try-out page (src/panel/hand/model.ts), fetched only when its camera is turned on.

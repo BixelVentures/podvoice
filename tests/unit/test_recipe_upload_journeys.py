@@ -114,11 +114,7 @@ def phone(store, body, code=CODE, *, raw=None):
     if code is not None:
         headers["Authorization"] = f"Bearer {code}"
     return SimpleNamespace(
-        app={
-            BRIDGE: SimpleNamespace(
-                recipe_submissions=store, recipe_upload_token=CODE, recipe_shortcut_link=""
-            )
-        },
+        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token=CODE)},
         remote="127.0.0.1",
         headers=headers,
         method="POST",
@@ -597,11 +593,7 @@ def wall(store, body, *, remote="127.0.0.1", header="1", identity=None):
     if identity is not None:
         headers["X-Remote-User-Id"] = identity
     request = SimpleNamespace(
-        app={
-            BRIDGE: SimpleNamespace(
-                recipe_submissions=store, recipe_upload_token=CODE, recipe_shortcut_link=""
-            )
-        },
+        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token=CODE)},
         remote=remote,
         headers=headers,
         method="POST",

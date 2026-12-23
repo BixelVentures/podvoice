@@ -155,24 +155,17 @@ async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, 
     empty = await (await ingress.client.get(url)).json()
     assert empty == {
         "uploads": [],
-        "shortcut": {
-            "version": RECIPE_SHORTCUT_VERSION,
-            "uploadCode": None,
-            "outdated": None,
-            "link": None,
-        },
+        "shortcut": {"version": RECIPE_SHORTCUT_VERSION, "uploadCode": None, "outdated": None},
     }
     token = "x" * 32
     ingress.bridge.recipe_upload_token = token
-    link = "https://www.icloud.com/shortcuts/0a0a0a0a"
-    ingress.bridge.recipe_shortcut_link = link
     old = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "1"}
     body = {"url": "https://example.org/shared"}
     assert (
         await ingress.client.post("/internal/recipes/submissions", headers=old, json=body)
     ).status == 200
     read = await (await ingress.client.get(url)).json()
-    assert read["shortcut"]["uploadCode"] == token and read["shortcut"]["link"] == link
+    assert read["shortcut"]["uploadCode"] == token
     assert read["shortcut"]["outdated"]["version"] == 1
     [row] = read["uploads"]
     assert row["url"] == "https://example.org/shared" and row["status"] == "failed"
@@ -255,6 +248,7 @@ async def test_a_recipe_delete_is_for_the_integration_only_and_names_one_recipe(
 async def test_the_wall_adds_a_link_on_loopback_and_shares_the_phone_journal(ingress, monkeypatch):
     # Opskrifter → + »Tilføj opskrift«: podvoice.recipe_add relays it on loopback, without the upload code.
     from gatekeeper import recipe_import
+    from gatekeeper.recipe_submissions import RECIPE_SHORTCUT_VERSION
 
     page = (
         "<script type='application/ld+json'>"
@@ -286,7 +280,7 @@ async def test_the_wall_adds_a_link_on_loopback_and_shares_the_phone_journal(ing
     # The phone's share of the same page is the same recipe.
     token = "x" * 32
     ingress.bridge.recipe_upload_token = token
-    phone = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "3"}
+    phone = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)}
     shared = await ingress.client.post(
         "/internal/recipes/submissions", headers=phone, json={"url": body["url"] + "?utm_source=x"}
     )

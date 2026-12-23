@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from multidict import CIMultiDict
 
-from gatekeeper.config import load_config
 from gatekeeper.podview import BRIDGE, _phone_recipes
 from gatekeeper.recipe_submissions import (
     RECIPE_SHORTCUT_VERSION,
@@ -25,10 +24,10 @@ from gatekeeper.recipe_submissions import (
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "podvoice/shortcuts/gem-i-podview.plist"
+SHIPPED = ROOT / "podview/public/assets/gem-i-podview.shortcut"
 URL = "https://example.com/opskrift/boller"
 TOKEN = "s3cret-upload-code-" + "x" * 20
 CURRENT = RECIPE_SHORTCUT_VERSION
-LINK = "https://www.icloud.com/shortcuts/" + "0a" * 16
 NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
@@ -49,8 +48,16 @@ def _source(token: dict, position: str = "{0, 1}") -> str:
     return token["Value"]["attachmentsByRange"][position]["OutputUUID"]
 
 
+def test_a_shipped_shortcut_is_signed():
+    """scripts/build-recipe-shortcut.sh signs it on a Mac; the build and the wall do without it until then."""
+    if SHIPPED.exists():
+        assert SHIPPED.read_bytes()[:4] == b"AEA1"
+    config = (ROOT / "podview/vite.panel.config.ts").read_text()
+    assert "copy('assets/gem-i-podview.shortcut')" in config
+
+
 def test_the_template_holds_no_secret_no_address_and_asks_nothing():
-    """It is shared by one public iCloud link, so it must be the same for every home."""
+    """It is signed once and ships with every build, so it must be the same for every home."""
     assert RECIPE_SHORTCUT_VERSION == 4
     template = plistlib.loads(TEMPLATE.read_bytes())
     assert template["WFWorkflowImportQuestions"] == []
@@ -203,31 +210,11 @@ def _html():
     return f'<script type="application/ld+json">{json.dumps(recipe)}</script>'
 
 
-@pytest.mark.parametrize(
-    "option,expected",
-    [
-        (LINK, LINK),
-        (f"  {LINK}/  ", LINK),
-        (f"{LINK}?locale=da", LINK),
-        ("", ""),
-        (None, ""),
-        ("https://example.com/shortcuts/0a0a0a0a", ""),
-        ("javascript:alert(1)", ""),
-    ],
-)
-def test_the_shared_shortcuts_link_is_an_option_and_only_apples_page(tmp_path, option, expected):
-    options = tmp_path / "options.json"
-    options.write_text(json.dumps({"recipe_shortcut_link": option}))
-    with patch("gatekeeper.settings.load_settings", return_value={}):
-        assert load_config(options).recipe_shortcut_link == expected
-
-
 @pytest.mark.asyncio
 async def test_old_shortcut_is_told_without_logging_the_code(tmp_path, caplog):
     bridge = SimpleNamespace(
         recipe_submissions=RecipeSubmissions(tmp_path / "catalog.json"),
         recipe_upload_token=TOKEN,
-        recipe_shortcut_link=LINK,
     )
     caplog.set_level(logging.DEBUG)
     fetch = AsyncMock(return_value=(_html(), URL))
@@ -250,10 +237,5 @@ async def test_old_shortcut_is_told_without_logging_the_code(tmp_path, caplog):
     assert json.loads(empty.text)["message"] == (
         "Der kom intet med fra delingen. Del opskriftens link igen." + NOTICE
     )
-    # Until the new shortcut is shared there is none to fetch: an old iPhone hears only of its recipe.
-    bridge.recipe_shortcut_link = ""
-    quiet = await _phone_recipes(_request(bridge, {"title": "Boller"}, "3"))
-    assert "genvejen" not in json.loads(quiet.text)["message"]
-    assert bridge.recipe_shortcut_outdated is None
     assert TOKEN not in caplog.text and "Boller" not in caplog.text
     assert "recipe_shortcut version=none outdated=True" in caplog.text

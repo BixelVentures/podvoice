@@ -37,7 +37,6 @@ backup_exclude:
 # Settings page and stored in the add-on's /data (see settings.py).
 options:
   recipe_upload_token: ""
-  recipe_shortcut_link: ""
   openai_api_key: ""
   podview_visual_policy: ""
   podview_visual_grant: ""
@@ -50,7 +49,6 @@ options:
   podview_control_policy: ""
 schema:
   recipe_upload_token: "password?"
-  recipe_shortcut_link: "str?"
   openai_api_key: "password?"
   podview_visual_policy: "str?"
   podview_visual_grant: "str?"

@@ -255,11 +255,7 @@ async def test_phone_operation_returns_real_saved_message_and_history(tmp_path):
             yield json.dumps({"url": URL}).encode()
 
     request = SimpleNamespace(
-        app={
-            BRIDGE: SimpleNamespace(
-                recipe_submissions=store, recipe_upload_token="x" * 32, recipe_shortcut_link=""
-            )
-        },
+        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token="x" * 32)},
         remote="127.0.0.1",
         headers=CIMultiDict(
             {
@@ -612,11 +608,7 @@ async def test_phone_share_text_with_link_is_saved_and_no_link_explains(tmp_path
                 yield json.dumps(body).encode()
 
         return SimpleNamespace(
-            app={
-                BRIDGE: SimpleNamespace(
-                    recipe_submissions=store, recipe_upload_token="x" * 32, recipe_shortcut_link=""
-                )
-            },
+            app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token="x" * 32)},
             remote="127.0.0.1",
             headers=CIMultiDict(
                 {

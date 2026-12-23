@@ -35,9 +35,9 @@ export const uploadsState: {
 export const UPLOAD_CODE = 'u'.repeat(40);
 
 // podvoice/recipe_setup_link (recipe_setup.py): a new setup link per call, for an administrator only. `expiresIn` in
-// seconds; `fail` leaves the answer unreadable; `shared`: there is a shortcut to give; `minted` counts the links.
-export const setupState: {expiresIn: number; fail: boolean; shared: boolean; minted: number} = {
-  expiresIn: 600, fail: false, shared: true, minted: 0};
+// seconds; `fail` leaves the answer unreadable; `ready`: there is a shortcut to give; `minted` counts the links.
+export const setupState: {expiresIn: number; fail: boolean; ready: boolean; minted: number} = {
+  expiresIn: 600, fail: false, ready: true, minted: 0};
 // podvoice/recipe_phones_subscribe: the connected iPhones. A test plays the moments with `phoneEvent`.
 export const phonesState: {phones: string[]} = {phones: []};
 export function phoneEvent(fake: FakeHass, event: Record<string, unknown>) {
@@ -173,7 +173,7 @@ export function installRecipesFake(fake: FakeHass): void {
       version: 4, outdated: state.outdated, address: 'https://hjem.example.org/api/podvoice/recipe-submissions',
       uploadCodeSet: state.codeSet, uploadCode: state.admin && state.codeSet ? UPLOAD_CODE : null,
       external: addState.external,
-      link: setupState.shared ? 'https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef' : null,
+      ready: setupState.ready,
     }}};
   });
 }

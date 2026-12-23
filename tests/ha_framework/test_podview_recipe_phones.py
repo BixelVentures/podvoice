@@ -10,7 +10,7 @@ from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 
 CODE = "u" * 40
-LINK = "https://www.icloud.com/shortcuts/" + "0a" * 16
+SIGNED = b"AEA1 a signed shortcut"
 RECEIPT = {"id": "a" * 64, "status": "saved", "message": "Gemt: Boller", "title": "Boller"}
 
 
@@ -25,12 +25,13 @@ class RecipePhonesFrameworkTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.phones = recipe_phones
+        self.hass.data[recipes_bridge.SHORTCUT_KEY] = SIGNED
 
         async def uploads(request):
             return web.json_response(
                 {
                     "uploads": [],
-                    "shortcut": {"version": 4, "uploadCode": CODE, "outdated": None, "link": LINK},
+                    "shortcut": {"version": 4, "uploadCode": CODE, "outdated": None},
                 }
             )
 
@@ -82,7 +83,12 @@ class RecipePhonesFrameworkTests(unittest.IsolatedAsyncioTestCase):
         page = await self.client.get(visit)
         self.assertEqual(page.status, 200)
         text = await page.text()
-        self.assertIn(LINK, text)
+        shortcut = visit + "/genvej/Gem%20i%20PodView.shortcut"
+        self.assertIn(f'href="{shortcut}"', text)
+        file = await self.client.get(shortcut)
+        self.assertEqual((file.status, await file.read()), (200, SIGNED))
+        self.assertEqual(file.content_disposition.type, "attachment")
+        self.assertEqual(file.content_disposition.filename, "Gem i PodView.shortcut")
         self.assertNotIn(CODE, text)
         self.assertNotIn("hjem.example.org", text)
 

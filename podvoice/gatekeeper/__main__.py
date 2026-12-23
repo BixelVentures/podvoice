@@ -921,7 +921,6 @@ async def run(cfg: Config) -> None:
         / "podview-client-diagnostics"
         / "room-player.json",
         podview_recipe_upload_token=cfg.recipe_upload_token,
-        podview_recipe_shortcut_link=cfg.recipe_shortcut_link,
         podview_recipe_catalog_path=settings_path.parent / "podview-recipes" / "catalog.json",
         make_console=None,  # retired direct Realtime console is not a product entrypoint
         make_talk=None if cfg.settings_source_untrusted else _make_talk,
