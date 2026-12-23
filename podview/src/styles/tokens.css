@@ -131,6 +131,8 @@
   --color-pv-tesla-known: #2E4A3B;
   --color-pv-car-parked: #5E6B63;
   --color-pv-car-unknown: #8C918D;
+  /* The dotted car's lights when the car has answered. */
+  --color-pv-car-light: #E07B00;
   --color-pv-timer-track: #2E2E33;
   --color-pv-recipe-ahead: rgba(122,74,34,.18);
   --color-pv-notice-action: #FBE7B9;

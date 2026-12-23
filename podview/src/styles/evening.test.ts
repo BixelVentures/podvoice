@@ -74,14 +74,20 @@ describe('the evening look', () => {
       expect(rest).toBeGreaterThan(1.2);
     });
 
+  it('the car\'s lights have one orange day and night, and it is clear on the evening\'s card', () => {
+    const light = luminance(day.get('pv-car-light') ?? '');
+    for (const card of ['pv-tesla', 'pv-tesla-live'])
+      expect((light + .05) / (luminance(evening?.get(card) ?? '') + .05), card).toBeGreaterThanOrEqual(3);
+  });
+
   it('what keeps the day\'s look gets every colour of the day back', () => {
     expect([...kept ?? []]).toEqual([...evening ?? []].map(([name]) => [name, day.get(name)]));
   });
 
   it('every colour has an evening value or is the same by night on purpose', () => {
     expect([...day.keys()].filter(name => !evening?.has(name))).toEqual(['pv-warning', 'pv-recipe-now',
-      'pv-listen-ring', 'pv-timer-accent', 'pv-light-lit', 'pv-today', 'pv-starting', 'pv-night', 'pv-night-2',
-      'pv-night-3']);
+      'pv-listen-ring', 'pv-timer-accent', 'pv-light-lit', 'pv-car-light', 'pv-today', 'pv-starting', 'pv-night',
+      'pv-night-2', 'pv-night-3']);
   });
 
   // A surface written as a colour of its own stays light in the evening under words that turn light. Kept on purpose:

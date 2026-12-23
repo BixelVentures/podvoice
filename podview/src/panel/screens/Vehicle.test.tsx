@@ -71,6 +71,14 @@ const tone = (id: 'door' | 'trunk') => key(id).getAttribute('data-tone');
 // What the key looks like: rest (its one variant), busy (dark), done (green), error (red).
 const look = (id: 'door' | 'trunk') => key(id).getAttribute('data-look');
 const glyph = (id: 'door' | 'trunk') => key(id).querySelector('[data-glyph]')?.getAttribute('data-glyph');
+// The keys that open the car, and the lid's, are held by a finger (VehicleHold.test.tsx). A keyboard or VoiceOver
+// presses them, and gets the integration's question.
+const question = async (user: ReturnType<typeof userEvent.setup>, id: 'door' | 'trunk') => {
+  act(() => {
+    key(id).focus();
+  });
+  await user.keyboard('{Enter}');
+};
 const climateCard = () => within(view()).getByRole('region', {name: 'Klima'});
 const climateSwitch = () => within(climateCard()).getByRole('switch');
 
@@ -128,7 +136,8 @@ describe('Bil on HA', () => {
     expect(within(climateCard()).queryByRole('radiogroup', {name: 'Førersæde'})).toBeNull();
   });
 
-  it('Lås op asks first, then the key itself carries it: »Låser op…«, ✓ »Ulåst«, then »Ulåst · Lås«; '
+  it('Lås op by a keyboard or VoiceOver asks first, '
+    + 'then the key itself carries it: »Låser op…«, ✓ »Ulåst«, then »Ulåst · Lås«; '
     + 'the hero says that the car is being woken, nothing else in it moves', async () => {
     const user = userEvent.setup();
     mount();
@@ -136,7 +145,7 @@ describe('Bil on HA', () => {
     const still = () => ({title: within(section).getByRole('heading').textContent, lines: lines(),
       trunk: said('trunk'), trunkKey: key('trunk').className, notice: section.querySelector('[role=alert]')});
     const before = still();
-    await user.click(key('door'));
+    await question(user, 'door');
     const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
     // The question, one line, the action; the kit's outline warning key (the owner's decision, 2 Dec).
     expect(dialog.querySelector('p')?.textContent).toBe('Den låses ikke automatisk igen herfra.');
@@ -209,7 +218,7 @@ describe('Bil on HA', () => {
     const user = userEvent.setup();
     mount();
     await hero();
-    await user.click(key('door'));
+    await question(user, 'door');
     const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
     await user.click(within(dialog).getByRole('button', {name: 'Annuller'}));
     await waitFor(() => {
@@ -241,7 +250,7 @@ describe('Bil on HA', () => {
     });
     // Green 2 Dec: unlock (confirmed), the car reports it, and lock again: the lock asks nothing (it used to ask
     // for an override forever, since the unlock never stopped counting as unresolved).
-    await user.click(key('door'));
+    await question(user, 'door');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     await waitFor(() => {
       expect(fake.hass.states['lock.model_y_lock']?.state).toBe('unlocked');
@@ -266,7 +275,7 @@ describe('Bil on HA', () => {
       robotVehicleFake(hass).vehicleOutcome = {outcome: 'unknown', vehicleError: 'wake_failed'};
     });
     await hero();
-    await user.click(key('door'));
+    await question(user, 'door');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     const section = await hero();
     expect(await within(section).findByText('Ikke bekræftet · kontrollér bilen.')).toBeTruthy();
@@ -295,7 +304,7 @@ describe('Bil on HA', () => {
       robotVehicleFake(hass).vehicleOutcome = {outcome: 'unknown'};
     });
     await hero();
-    await user.click(key('door'));
+    await question(user, 'door');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     expect(await within(await hero()).findByText('Svar mangler · Kontrollér bilen før en ny kommando.'))
       .toBeTruthy();
@@ -306,7 +315,7 @@ describe('Bil on HA', () => {
     const user = userEvent.setup();
     mount();
     const section = await hero();
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     const ask = await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'});
     expect(ask.querySelector('p')).toBeNull();
     expect(within(ask).getByRole('button', {name: 'Åbn bagagerum'}).className).toContain('text-pv-danger');
@@ -330,7 +339,7 @@ describe('Bil on HA', () => {
     expect(said('door')).toBe('Låst · Lås op');
     expect(key('door').className).toContain('bg-pv-ink');
     expect(within(section).queryByText(/Bagagerum åbent/)).toBeNull();
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     const close = await screen.findByRole('alertdialog', {name: 'Luk bagagerummet?'});
     expect(close.querySelector('p')?.textContent).toBe(TRUNK_CLOSE_LINE);
     expect(within(close).getByRole('button', {name: 'Luk bagagerum'}).className).not.toContain('text-pv-danger');
@@ -349,7 +358,7 @@ describe('Bil on HA', () => {
     });
     await hero();
     expect(said('trunk')).toBe('Ikke meldt · Åbn bagagerum');
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     const dialog = await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'});
     await user.click(within(dialog).getByRole('button', {name: 'Åbn bagagerum'}));
     expect(commandCalls().at(-1)?.data).toMatchObject({action: 'rearTrunkToggle', args: {direction: 'open'}});
@@ -365,7 +374,7 @@ describe('Bil on HA', () => {
       robotVehicleFake(hass).vehicleOutcome = {outcome: 'accepted', alreadyAsWished: true};
     });
     await hero();
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Åbn bagagerum'}));
     await waitFor(() => {
       expect(said('trunk')).toBe('Åbent · Åbent');
@@ -382,7 +391,7 @@ describe('Bil on HA', () => {
       robotVehicleFake(hass).vehicleOutcome = {outcome: 'rejected', vehicleError: 'refused'};
     });
     await hero();
-    await user.click(key('door'));
+    await question(user, 'door');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     expect(await within(await hero()).findByText(/^Bilen låste ikke op/)).toBeTruthy();
     expect(said('door')).toBe('Låst · Låste ikke op');
@@ -487,7 +496,7 @@ describe('Bil on HA', () => {
     await waitFor(() => {
       expect(said('trunk')).toMatch(/Åbn bagagerum$/);
     });
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     const dialog = await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'});
     expect(dialog.querySelector('p')?.textContent).toBe(OFFLINE_LINE);
   });
@@ -636,7 +645,7 @@ describe('Bil on HA', () => {
       hass.patch('sensor.model_y_fleet_status', 'stale');
     });
     await hero();
-    await user.click(key('door'));
+    await question(user, 'door');
     const dialog = await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
     const confirm = within(dialog).getByRole('button', {name: 'Lås op'});
     expect(confirm.hasAttribute('disabled')).toBe(false);
@@ -666,7 +675,7 @@ describe('Bil on HA', () => {
     expect(tone('door')).toBe('done');
     expect(within(section).queryByText(/Sendt/i)).toBeNull();
     // The lock no longer holds the other key: the trunk answers a press (it did nothing while »Låser…« hung).
-    await user.click(key('trunk'));
+    await question(user, 'trunk');
     expect(await screen.findByRole('alertdialog', {name: 'Åbn bagagerummet?'})).toBeTruthy();
   });
 
@@ -805,7 +814,7 @@ describe('the hero in every state (v4)', () => {
     });
     const section = await hero();
     await within(section).findByText('Meget lavt batteri · 26 km · ikke tilsluttet');
-    await user.click(key('door'));
+    await question(user, 'door');
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Lås op'}));
     expect(await within(section).findByText(/^Bilen låste ikke op/)).toBeTruthy();
     expect(within(section).queryByText(/lavt batteri/)).toBeNull();

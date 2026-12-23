@@ -649,10 +649,10 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('button',{name:'Tilbage'}).tap();
  await panel.getByRole('heading',{level:1,name:'Køkkenalrum'}).waitFor();
- // Bil: a risky action asks for the integration's confirmation, then sends the token once.
+ // Bil: a finger holds the keys that open the car (vehicleSteps); VoiceOver and a keyboard press them and are asked the
+ // integration's question, and the token is sent once.
  await transition('Bil (cold)',panel.locator('#home-vehicle'),false,{hold:true});
- // The hero's door key (the Tesla redesign v2): unlocking asks first.
- await panel.locator('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]').tap();
+ await panel.locator('#vehicle-view section[aria-label="Bilens status"] [data-car-key=door]').press('Enter');
  const ask=panel.getByRole('alertdialog',{name:'Lås bilen op?'});
  await ask.waitFor();
  // The alarm rings over the open question: it covers all of it, its one tap stops it, and the question still stands.

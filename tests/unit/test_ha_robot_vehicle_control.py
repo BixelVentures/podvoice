@@ -777,6 +777,34 @@ def test_stale_online_is_refreshed_before_single_user_door_command(car, action):
     assert car.hass.services.calls == [("lock", action, {"entity_id": "lock.model_y_lock"})]
 
 
+@pytest.mark.parametrize(
+    ("action", "args"),
+    [
+        ("unlock", {}),
+        ("rearTrunkToggle", {"direction": "open"}),
+        ("rearTrunkToggle", {"direction": "close"}),
+    ],
+)
+@pytest.mark.parametrize("reports", ["online", "asleep"])
+def test_a_finger_going_down_on_a_held_key_never_contacts_the_car(car, action, args, reports):
+    # The panel asks for the token when the finger goes down (PodView, 23 Dec), and most fingers let go again.
+    [found] = vehicle.discover(car.hass)
+    coord = found.vehicle.coordinator
+    coord.data["vehicle_state_timestamp"] = (time.time() - 520) * 1000
+    coord.data["state"] = reports
+
+    async def refresh():
+        raise AssertionError("the car was read")
+
+    coord.async_refresh = refresh
+    for _ in range(5):
+        result = send(car, action, args=args)
+        assert result["outcome"] == "confirmation_required"
+        assert result["confirmation"]["requiresOverride"] is False
+    assert car.hass.services.calls == []
+    assert car.store.saves == []
+
+
 @pytest.mark.parametrize("case", ["fresh", "asleep", "failed", "timeout"])
 def test_only_refresh_stale_online_and_fail_closed_when_refresh_fails(car, case):
     [found] = vehicle.discover(car.hass)

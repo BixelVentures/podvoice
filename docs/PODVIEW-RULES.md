@@ -118,6 +118,21 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 | Nyt billede til Ro | – | integrationens sensor skifter `revision`; panelet læser listen med det samme, og Ro viser det nye billede straks | Rettet: før næste 15-min-læsning og efter billedet på skærmen |
 | Karrusel | – | 20 s pr. billede, 1,2 s overtoning, nyeste først, så tilfældigt uden gentagelse | Som før |
 
+## Teslaens nøgler
+
+| Regel | PodView nu |
+|---|---|
+| »Lås op«, »Åbn bagagerum« og »Luk bagagerum« | holdes nede i 1,2 s (ejeren, 23. dec.: »Vælg hold inde for Tesla«). Knappen bliver lys under fingeren, får en ring udenom og fyldes fra venstre. Fuld: sendt én gang; fingeren må slippe, og bliver den liggende, sendes intet mere |
+| »Lås« | et almindeligt tryk |
+| Et kort tryk | knappen siger »Hold nede«; intet er sendt |
+| Sender intet | fingeren slipper før tid, glider mere end 24 px, får selskab af en finger til, er en håndflade (»Brug én finger«), afbrydes af iPad'en, eller løftes mens siden står stille; en alarm eller et spørgsmål over knappen; intet svar fra integrationen |
+| Integrationens to trin | når fingeren lægges, spørges der om lov (HA's egne data; bilen kontaktes og vækkes ikke). Når knappen er fuld, sendes bekræftelsen |
+| Et tidligere ønske, bilen ikke har bekræftet | spørgsmålet som før; et hold svarer ikke på det |
+| VoiceOver og tastatur | spørgsmålet som før |
+| »Sørg for at ingen står ved bilen.« | står i bilens felt (og på linjen øverst), mens bagagerummets nøgle holdes, og til bilen har svaret; vækkes den, står der »Vækker bilen …« |
+| Den prikkede bil | blinker to gange, når bilen er låst op, og én gang, når den er låst; bagklappen går op og i. Altid først når bilen har svaret |
+| Rolig bevægelse | fyldet kommer i seks trin, og knappen vokser ikke |
+
 ## Skærm og enhed
 
 | Regel | PodView nu |

@@ -61,3 +61,5 @@ export {COVER_DOTS, COVER_PITCH, CheckRow, CoverFlow, PortionStepper, RecipeCard
 export type {CheckRowProps, CoverFlowProps, CoverItem, PortionStepperProps, RecipeCardProps, RecipeHeroProps,
   ResumeBandProps, StepRowProps, StepState, StepTimerProps} from './Recipe';
 export {MotionList, MotionRow} from './MotionList';
+export {HAND_HINT, HOLD_HINT, KEY_HELD, KeyFill, useKeyHold} from './KeyHold';
+export {KEY_HOLD_MS} from './key-hold';
