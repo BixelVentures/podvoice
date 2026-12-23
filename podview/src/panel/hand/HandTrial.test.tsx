@@ -11,18 +11,23 @@ import {resetNav} from '../nav';
 import {enterRest, useRest} from '../Rest';
 import {Shell} from '../Shell';
 import {useWallTalk} from '../wall-talk';
+import {OTHER_ENGINE_MS} from './camera';
 import type {SeenHand} from './engine';
 import {drawnHand, movement} from './poses';
 import type {HandAt, Key} from './poses';
 
 // The hand finder is replaced by drawn hands; the camera by a track that only remembers being stopped.
-const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), pass: vi.fn(), closed: vi.fn()}));
+const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), pass: vi.fn(), closed: vi.fn(),
+  broken: false}));
 const measured = vi.hoisted(() => vi.fn());
 vi.mock('./camera-measure', () => ({measure: measured}));
 vi.mock('./model', () => ({
   loadModel: (engine: string) => {
     finder.load(engine);
-    return Promise.resolve({engine, look: () => finder.hands, pass: finder.pass, close: finder.closed});
+    return Promise.resolve({engine, pass: finder.pass, close: finder.closed, look: () => {
+      if (finder.broken) throw Error('context lost');
+      return finder.hands;
+    }});
   },
   forgetModelFiles: () => undefined,
 }));
@@ -83,6 +88,7 @@ beforeEach(() => {
   resetTapGuard();
   clock = 1000;
   see(null);
+  finder.broken = false;
   track.stop.mockClear();
   getUserMedia.mockReset().mockResolvedValue({getVideoTracks: () => [track], getTracks: () => [track]});
   finder.load.mockClear();
@@ -170,6 +176,42 @@ describe('the camera', () => {
     expect(await within(dialog).findByText('Det slukkede, da du forlod PodView.')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
     await within(dialog).findByText('Kamera');
+  });
+
+  it('says when the finder broke for good, and a tap begins with a new one', async () => {
+    const dialog = await start();
+    finder.broken = true;
+    frames(33);
+    await act(async () => { await Promise.resolve(); });
+    frames(33);
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toBe('Den kunne ikke komme i gang igen af sig selv.');
+    expect(within(dialog).getByRole('heading', {name: 'Håndstyringen gik i stå'})).toBeTruthy();
+    finder.broken = false;
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Prøv igen'}));
+    await within(dialog).findByText('Kamera');
+  });
+
+  it('says that it has seen no hand yet once both ways have looked, until it sees one', async () => {
+    vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
+    try {
+      const dialog = await start();
+      const wait = async (seconds: number) => {
+        for (let i = 0; i < seconds; i++) {
+          frames(1000);
+          await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        }
+      };
+      const line = 'Har ikke set en hånd endnu. Kom lidt tættere på.';
+      await wait(OTHER_ENGINE_MS / 1000 + 5);
+      expect(within(dialog).queryByText(line)).toBeNull();
+      await wait(OTHER_ENGINE_MS / 1000);
+      expect(within(dialog).getByText(line)).toBeTruthy();
+      wake();
+      expect(await within(dialog).findByText('Knib for pause, løft for lyd')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refused, it says where to allow it and offers to try again', async () => {

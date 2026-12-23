@@ -33,11 +33,14 @@ export const OFF: Record<Off, {title: string; line: string; key: string}> = {
     line: 'Chad bruger mikrofonen. Tænd igen, når I er færdige.'},
   nohand: {title: 'Kameraet er slukket', key: 'Tænd kamera', line: 'Der var ingen hånd i tre minutter.'},
   model: {title: 'Håndstyringen kunne ikke hentes', key: 'Prøv igen', line: 'Tjek forbindelsen til Home Assistant.'},
+  broke: {title: 'Håndstyringen gik i stå', key: 'Prøv igen', line: 'Den kunne ikke komme i gang igen af sig selv.'},
 };
 export const PRIVACY = 'Billedet forlader aldrig iPad\'en, og intet bliver gemt.';
 export const MEASURE = {key: 'Mål kameraet', again: 'Mål igen', done: 'Færdig',
   title: 'Det ser kameraet', line: 'Tag et billede af listen, og send det.'} as const;
 export const PAUSED = 'Kameraet holder pause, mens noget andet bruger det.';
+/** True also when nobody is there. */
+export const UNSEEN = 'Har ikke set en hånd endnu. Kom lidt tættere på.';
 
 /** What to do next, in one short sentence, from what the page understands right now. */
 export function coach({phase, hint, page, ringing}: Pick<Snapshot, 'phase' | 'hint' | 'page' | 'ringing'>,

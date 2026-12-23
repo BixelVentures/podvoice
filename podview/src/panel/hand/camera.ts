@@ -23,9 +23,11 @@ const CHECK_MS = 1000;
 export const OTHER_ENGINE_MS = 15_000;
 
 /** Why the camera is off. */
-export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand' | 'model';
+export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand'
+  | 'model' | 'broke';
+/** `unseen`: both ways of running the finder have looked for a while, and there has been no hand yet. */
 export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'measuring'}
-  | {is: 'on'; paused: boolean};
+  | {is: 'on'; paused: boolean; unseen?: true};
 
 /** `taken`: when the camera took the picture, where the browser says. */
 export interface Frame {now: number; hands: SeenHand[]; aspect: number; taken?: number}
@@ -52,7 +54,7 @@ export class HandCamera {
   private loading: AbortController | null = null;
   private measuring: AbortController | null = null;
   private lookedAt = 0;
-  /** How long the checks have gone on: without a picture between them, and since the start. */
+  /** How long the checks have gone on: without a picture between them, and with this finder. */
   private stillMs = 0;
   private onMs = 0;
   private handAt = 0;
@@ -229,9 +231,10 @@ export class HandCamera {
     this.onMs += CHECK_MS;
     if (now - this.handAt > NO_HAND_MS) this.stop('nohand');
     else if (this.stillMs > STALLED_MS) this.stop('taken');
-    else if (this.model?.engine === 'GPU' && !this.sawHand && this.onMs > OTHER_ENGINE_MS) {
+    else if (this.model && !this.sawHand && this.onMs > OTHER_ENGINE_MS) {
       // Some graphics chips run the finder without an error and without ever finding a hand.
-      this.swap('CPU');
+      if (this.model.engine === 'GPU') this.swap('CPU');
+      else if (!state.unseen) this.state.setState({is: 'on', paused: false, unseen: true}, true);
     }
   }
 
@@ -239,14 +242,15 @@ export class HandCamera {
   private swap(engine: Engine) {
     const {run} = this;
     this.engine = engine;
-    this.ready(engine).catch(() => { if (run === this.run) this.stop('model'); });
+    this.onMs = 0;
+    this.ready(engine).catch(() => { if (run === this.run) this.stop('broke'); });
   }
 
   /** The finder broke (iPadOS may take the graphics chip from a page): a new one, once, and then it says so. */
   private renew(now: number, aspect: number) {
     this.drop();
     if (this.renewed) {
-      this.stop('model');
+      this.stop('broke');
       return;
     }
     this.renewed = true;
@@ -286,6 +290,7 @@ export class HandCamera {
     if (hands.length) {
       this.handAt = now;
       this.sawHand = true;
+      if (state.unseen) this.state.setState({is: 'on', paused: false}, true);
     }
     this.onFrame({now, hands, aspect, ...(taken === undefined ? {} : {taken})});
   }

@@ -212,7 +212,7 @@ describe('a finder that breaks on the way', () => {
     pictures(33);
     await vi.advanceTimersByTimeAsync(0);
     pictures(33);
-    expect(state(camera)).toEqual({is: 'off', why: 'model'});
+    expect(state(camera)).toEqual({is: 'off', why: 'broke'});
     expect(track.stop).toHaveBeenCalledOnce();
     look = () => hands;
     hands = [hand];
@@ -220,6 +220,16 @@ describe('a finder that breaks on the way', () => {
     pictures(100);
     expect(load).toHaveBeenCalledTimes(3);
     expect(frames.at(-1)?.hands).toEqual([hand]);
+  });
+
+  it('says the same when no new one will start: it was fetched, so the connection is not to blame', async () => {
+    const camera = make();
+    await camera.start();
+    look = broken;
+    load.mockRejectedValue(new Error('no graphics'));
+    pictures(33);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state(camera)).toEqual({is: 'off', why: 'broke'});
   });
 });
 
@@ -246,6 +256,23 @@ it('tries the processor once when the graphics chip never finds a hand', async (
   pictures(OTHER_ENGINE_MS + 2000);
   expect(load).toHaveBeenCalledTimes(2);
   expect(state(camera).is).toBe('on');
+});
+
+it('says that no hand was seen once both have looked, and never again after the first hand', async () => {
+  const camera = make();
+  await camera.start();
+  pictures(OTHER_ENGINE_MS + 2000);
+  await vi.advanceTimersByTimeAsync(0);
+  pictures(OTHER_ENGINE_MS - 2000);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+  pictures(4000);
+  expect(state(camera)).toEqual({is: 'on', paused: false, unseen: true});
+  hands = [hand];
+  pictures(100);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+  hands = [];
+  pictures(OTHER_ENGINE_MS * 2);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
 });
 
 it('hears that the panel is left, from its own page and from Home Assistant\'s', () => {

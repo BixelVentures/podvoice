@@ -19,7 +19,7 @@ import {MeasureResult, Measuring} from './Measure';
 import {forgetModelFiles} from './model';
 import {Practice} from './practice';
 import {PracticeWall} from './PracticeWall';
-import {coach, LEARN, MEASURE, OFF, PAUSED, PRIVACY, STEPS} from './words';
+import {coach, LEARN, MEASURE, OFF, PAUSED, PRIVACY, STEPS, UNSEEN} from './words';
 import type {StepId} from './words';
 
 /** While a hand is in the picture Ro waits (its three quiet minutes start again). */
@@ -92,7 +92,8 @@ export function HandTrial() {
             ) : view === 'wall' ? (
               <>
                 <PracticeWall practice={practice} />
-                <Bar practice={practice} paused={on && state.paused} step={step} onStep={choose} />
+                <Bar practice={practice} paused={on && state.paused} unseen={on && state.unseen === true}
+                  step={step} onStep={choose} />
               </>
             ) : (
               <Start why={state.is === 'off' ? state.why : null} onStart={() => { void camera.start(); }}
@@ -106,10 +107,11 @@ export function HandTrial() {
 }
 
 // The top line at the right, for the eyes and a finger: what to do now, how far a step is, and that the camera is on.
-function Bar({practice, paused, step, onStep}: {practice: Practice; paused: boolean; step: StepId;
-  onStep: (step: StepId) => void}) {
+function Bar({practice, paused, unseen, step, onStep}: {practice: Practice; paused: boolean; unseen: boolean;
+  step: StepId; onStep: (step: StepId) => void}) {
   const state = useStore(practice.store);
-  const text = paused ? PAUSED : coach(state, practice.wall.thing(state.focus)?.kind ?? 'plain');
+  const text = paused ? PAUSED : unseen ? UNSEEN
+    : coach(state, practice.wall.thing(state.focus)?.kind ?? 'plain');
   return (
     <div className={cx('absolute top-0 right-6 flex h-24 items-center gap-6', state.ringing && 'text-pv-on-dark')}>
       <p role="status" className="relative m-0 h-6 w-[300px] text-right text-[17px] leading-6 font-semibold">
