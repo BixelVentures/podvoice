@@ -1,7 +1,7 @@
 // Vejr's place on the HA panel: podvoice.weather_place (the add-on's podview_weather_city, else HA's location name,
 // else the home zone), never the weather entity's friendly name (»Forecast Hjem«).
 import {act, render, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {fakeWeatherAdvice, fakeWeatherPlace, resetFakeWeatherAdvice} from '../../lib/ha/fixtures/addon';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
@@ -86,6 +86,7 @@ describe('Vejr’s AI advice', () => {
     queryClient.clear();
   });
   afterEach(() => {
+    vi.useRealTimers();
     resetFakeWeatherAdvice();
   });
 
@@ -165,7 +166,6 @@ describe('Vejr’s AI advice', () => {
 
   // Owner, 2 Dec: yesterday's note stood when Vejr opened. A text past its day part is never shown: the slot waits.
   it('a text whose day part has ended is not shown on the next visit; the slot waits for the new one', async () => {
-    fakeWeatherAdvice.validFor = 1;
     mount();
     await waitFor(() => {
       expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
@@ -173,7 +173,8 @@ describe('Vejr’s AI advice', () => {
     act(() => {
       useNav.getState().back();
     });
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    // The day part ends on the clock, not by waiting: a text that lives one second is gone before a busy machine draws it.
+    vi.useFakeTimers({toFake: ['Date'], now: Date.now() + 901_000});
     Object.assign(fakeWeatherAdvice, {pendingReads: 5, validFor: 900});
     act(() => {
       useNav.getState().push('weather');
