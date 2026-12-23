@@ -3,7 +3,8 @@
 // with the committed baselines in tests/browser/ha_panel/screens/ (the same fake `hass` and built panel as
 // ha_panel_actual_e2e.cjs). The clock is fixed, so the topbar, timers and forecasts draw the same every run.
 // A screen differs when more than MAX_DIFF of its pixels move by more than TOLERANCE in a channel; the actual
-// picture and a diff are written to PODVIEW_TEST_ARTIFACT_DIR. A deliberate change updates the baselines:
+// picture and a diff are written to PODVIEW_TEST_ARTIFACT_DIR. A screen without a baseline is told the same way.
+// A deliberate change, seen and approved, updates the baselines:
 //   UPDATE_BASELINES=1 node tests/browser/ha_panel_screens.cjs
 // Baselines are drawn by Playwright's own Linux image (as CI runs it, PODVIEW_TEST_WEBKIT_ENDPOINT); a Mac's WebKit
 // draws text differently.
@@ -144,10 +145,18 @@ async function compare(page, actual, expected) {
       await settle();
       const actual = await capture();
       const file = path.join(BASELINES, `${name}.png`);
-      if (UPDATE || !fs.existsSync(file)) {
+      if (UPDATE) {
         fs.mkdirSync(BASELINES, {recursive: true});
         fs.writeFileSync(file, actual);
         console.log(`  ${name}: baseline written`);
+        return;
+      }
+      const out = env.artifactDir();
+      if (!fs.existsSync(file)) {
+        // A new screen has no picture to be judged by: it is told, never taken as its own baseline.
+        fs.writeFileSync(path.join(out, `${name}.actual.png`), actual);
+        console.log(`  ${name}: NO BASELINE (${out})`);
+        failures.push(`${name} (no baseline)`);
         return;
       }
       const {ratio, diff, dimensions} = await compare(scratch, actual, fs.readFileSync(file));
@@ -156,7 +165,6 @@ async function compare(page, actual, expected) {
         console.log(`  ${name}: ok (${percent} % differ)`);
         return;
       }
-      const out = env.artifactDir();
       fs.writeFileSync(path.join(out, `${name}.actual.png`), actual);
       if (diff) fs.writeFileSync(path.join(out, `${name}.diff.png`), Buffer.from(diff, 'base64'));
       const reason = dimensions ?? `${percent} % of the pixels`;

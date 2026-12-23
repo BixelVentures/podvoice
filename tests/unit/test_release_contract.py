@@ -160,3 +160,19 @@ def test_browser_journeys_run_beside_ci_not_in_it() -> None:
     journeys = (ROOT / ".github/workflows/journeys.yml").read_text()
     assert "\n  journeys:\n" not in ci
     assert "\n  journeys:\n" in journeys and "name: Journeys" in journeys
+
+
+def test_a_red_panel_check_hides_none_of_the_others() -> None:
+    # 17-23 Dec: the size budget was red every night, so the edges and the pictures were never looked at.
+    journeys = (ROOT / ".github/workflows/journeys.yml").read_text()
+    checks = {
+        step.split("run: node ", 1)[1].split("\n", 1)[0]: step
+        for step in journeys.split("\n      - ")
+        if "run: node tests/browser/ha_panel_" in step
+    }
+    assert sorted(checks) == [
+        f"tests/browser/ha_panel_{name}.cjs" for name in ("edges", "perf", "screens")
+    ]
+    for step in checks.values():
+        assert "if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}" in step
+        assert "continue-on-error" not in step
