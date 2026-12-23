@@ -1,3 +1,8 @@
+## 2.1.175
+
+- PodVoice åbner med det samme efter en genstart, også når Home Assistant svarer langsomt. Trykker I på Chad, før han kender hjemmets funktioner, står der »PodVoice starter. Vent et øjeblik«.
+- Trykker I på en »Fortsæt her«, der ikke gælder mere, står der »Musikken venter ikke her længere«.
+
 ## 2.1.174
 
 - »Fortsæt her«: Tager en af jer sin egen musik med, fx ud i bilen, står den sang, I forlod, klar i køkkenet fra samme sted. Et tryk spiller den videre. Kræver Speakers 0.26.147, Control 0.10.72 og hjemmets faste Spotify-profil.
