@@ -5,6 +5,7 @@ import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReduc
 import type {HTMLMotionProps} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
+import {place, useGlide} from '../lib/motion/glide';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Chad} from './Chad';
@@ -281,6 +282,66 @@ export interface TopbarProps {
 /** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
+const gone = 'pointer-events-none absolute';
+
+/** Chad's own key in the bar. When he is asked for he is already somewhere else (panel/Shell.tsx): here he fades where
+ *  he stood, no longer a key, while he arrives in his panel. */
+function ChadKey({chad}: {chad: NonNullable<TopbarProps['chad']>}) {
+  const reduced = useReducedMotion() ?? false;
+  const present = useIsPresent();
+  const key = useRef<HTMLDivElement>(null);
+  const stood = useRef(0);
+  useLayoutEffect(() => {
+    const node = key.current;
+    if (!node) return;
+    // The page's own key for him is gone at once. (React Aria keeps the id a button was born with.)
+    const button = node.querySelector('button');
+    if (button) button.id = present ? 'open-talk' : '';
+    node.style.left = '';
+    if (present) stood.current = place(node);
+    else if (node.offsetParent instanceof HTMLElement) {
+      node.style.left = `${String(stood.current - place(node.offsetParent))}px`;
+    }
+  });
+  const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
+  const away = {opacity: 0, scale: reduced ? 1 : .86};
+  return (
+    <motion.div ref={key} aria-hidden={present ? undefined : true} className={cx('flex', !present && gone)}
+      initial={away} animate={{opacity: 1, scale: 1}} exit={away}
+      transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+      <TapButton id="open-talk" data-chad-phase={chad.phase}
+        aria-label={live ? 'Stop samtalen med Chad' : 'Tal med Chad'} onPress={chad.onPress}
+        className={cx(KEY, 'h-12 w-[120px] justify-center gap-1 rounded-pv-pill pr-2 text-lg font-bold shadow-pv-key',
+          live && 'bg-pv-music')}>
+        <Chad phase={chad.microphone?.muted && ['listening', 'followup', 'interrupted'].includes(chad.phase)
+          ? 'ready' : chad.phase} size={52} />
+        {live ? 'Stop' : 'Chad'}
+      </TapButton>
+    </motion.div>
+  );
+}
+
+/** The field the two keys share. It fades at the size it had, under the one key that stays. */
+function ChadField() {
+  const reduced = useReducedMotion() ?? false;
+  const present = useIsPresent();
+  const field = useRef<HTMLSpanElement>(null);
+  const size = useRef({width: 0, height: 0});
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (!node) return;
+    if (present) {
+      Object.assign(node.style, {width: '', height: ''});
+      size.current = {width: node.offsetWidth, height: node.offsetHeight};
+    } else {
+      Object.assign(node.style, {width: `${String(size.current.width)}px`, height: `${String(size.current.height)}px`});
+    }
+  });
+  return <motion.span ref={field} aria-hidden="true" className={cx(gone, 'rounded-pv-pill bg-pv-line',
+    present ? 'inset-0' : 'top-1/2 left-1/2 -translate-1/2')} initial={{opacity: 0}} animate={{opacity: 1}}
+    exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade} />;
+}
+
 // Two independent actions, not a radio group. Svar always opens history, even on a long press.
 function ChadControls({chad, svar, state, label, ariaLabel}: {
   chad: NonNullable<TopbarProps['chad']>;
@@ -289,34 +350,44 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
   label: string;
   ariaLabel: string;
 }) {
-  const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
+  const reduced = useReducedMotion() ?? false;
   const status = state && state !== 'hvile' ? SVAR_PILL[state].key : null;
   const alone = chad.inPanel;
+  const history = useRef<HTMLDivElement>(null);
+  const words = useRef<HTMLSpanElement>(null);
+  useGlide(history, words);
   return (
-    <div data-topbar="chad" className={cx('flex items-center justify-center rounded-pv-pill',
-      !alone && 'h-14 bg-pv-line p-1')}>
-      {!alone ? (
-        <TapButton id="open-talk" data-chad-phase={chad.phase}
-          aria-label={live ? 'Stop samtalen med Chad' : 'Tal med Chad'} onPress={chad.onPress}
-          className={cx(KEY, 'h-12 w-[120px] justify-center gap-1 rounded-pv-pill pr-2 text-lg font-bold shadow-pv-key',
-            live && 'bg-pv-music')}>
-          <Chad phase={chad.microphone?.muted && ['listening', 'followup', 'interrupted'].includes(chad.phase)
-            ? 'ready' : chad.phase} size={52} />
-          {live ? 'Stop' : 'Chad'}
+    <div data-topbar="chad" className={cx('relative flex items-center justify-center rounded-pv-pill',
+      !alone && 'h-14 p-1')}>
+      <AnimatePresence initial={false}>
+        {alone ? null : <ChadField key="field" />}
+        {alone ? null : <ChadKey key="chad" chad={chad} />}
+      </AnimatePresence>
+      <div ref={history} className="relative flex">
+        <TapButton id="open-history" data-opens="answers" data-svar-state={state} onPress={svar.onPress}
+          aria-label={ariaLabel} aria-current={svar.current ? 'page' : false}
+          className={cx(pressable, 'relative flex h-12 items-center justify-center rounded-pv-pill',
+            'text-[17px] leading-5 font-semibold text-pv-ink-2',
+            alone ? 'bg-pv-line px-[17px]' : 'w-20',
+            svar.current && 'bg-pv-ink text-pv-on-dark',
+            status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
+            // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
+            state === 'offline' && 'max-w-[168px] text-balance')}>
+          {/* The glyph hangs on the words: it fades beside them wherever they are on their way to. */}
+          <span ref={words} className={cx('relative', alone && !status && 'ml-7')}>
+            <AnimatePresence initial={false}>
+              {alone && !status ? (
+                <motion.span key="glyph" className="absolute inset-y-0 right-full mr-2 flex items-center"
+                  initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+                  transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+                  <Glyph name="answer" size={20} />
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
+            {label}
+          </span>
         </TapButton>
-      ) : null}
-      <TapButton id="open-history" data-opens="answers" data-svar-state={state} onPress={svar.onPress}
-        aria-label={ariaLabel} aria-current={svar.current ? 'page' : false}
-        className={cx(pressable, 'relative flex h-12 items-center justify-center gap-2 rounded-pv-pill',
-          'text-[17px] leading-5 font-semibold text-pv-ink-2',
-          alone ? 'bg-pv-line px-[17px]' : 'w-20',
-          svar.current && 'bg-pv-ink text-pv-on-dark',
-          status && 'w-auto max-w-[220px] px-3 text-[15px] leading-[18px]', status,
-          // Its long words stand as »Forbinder til / Home Assistant …«, not with one word alone on the second line.
-          state === 'offline' && 'max-w-[168px] text-balance')}>
-        {alone && !status ? <Glyph name="answer" size={20} /> : null}
-        {label}
-      </TapButton>
+      </div>
     </div>
   );
 }
@@ -345,8 +416,11 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
   const sideTransition = reduced ? TRANSITION.reduced : TRANSITION.fade;
   const side = {variants: PAGE_SIDE, custom, initial: 'enter', animate: 'shown', exit: 'exit',
     transition: sideTransition} as const;
+  // Beside Chad and Svar it follows their width.
+  const beside = useRef<HTMLDivElement>(null);
+  useGlide(beside);
   const statusChip = (
-    <div data-topbar="chip" className={cx('grid justify-start', chad ? 'mx-4 shrink-0' : 'min-w-0')}>
+    <div ref={beside} data-topbar="chip" className={cx('grid justify-start', chad ? 'mx-4 shrink-0' : 'min-w-0')}>
       <AnimatePresence initial={false}>
         {alert ? (
           <motion.span key="alert" {...chip} transition={chipTransition} className="col-start-1 row-start-1 flex">

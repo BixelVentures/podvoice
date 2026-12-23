@@ -150,14 +150,15 @@ export function VoicePanel({
         {/* One fixed baseline from idle through stop. Each caption keeps its own metrics during the fade. */}
         <span role="status" aria-atomic="true" className="relative flex h-14 w-full shrink-0 items-center justify-center">
           <AnimatePresence initial={false}>
-            <Caption key={status} open={open} className={cx(
+            {/* He arrives with his own words: what the panel would have said out of sight is not faded away first. */}
+            {waiting ? null : <Caption key={status} open={open} className={cx(
               'absolute inset-0 flex items-center justify-center gap-pv-s1 text-balance wrap-anywhere',
               idle ? 'text-pv-label font-medium text-pv-ink-2' : 'text-pv-title font-bold tracking-tight',
               open && 'text-pv-voice-ink', open && phase === 'listening' && 'text-pv-value',
               failed && 'px-pv-s1 text-pv-label text-pv-danger')}>
               {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
               {status}
-            </Caption>
+            </Caption>}
           </AnimatePresence>
         </span>
         <span className="relative min-h-0 w-full max-w-[322px] flex-1 basis-[322px] grow-0">

@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react';
+import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, it, vi} from 'vitest';
 import {Topbar} from './Topbar';
@@ -58,7 +58,8 @@ it('keeps the active topbar to Stop and Svar even when a microphone is available
     chad.microphone.muted = muted;
     rerender(bar());
     const stop = screen.getByRole('button', {name: 'Stop samtalen med Chad'});
-    expect(stop.nextElementSibling).toBe(history());
+    const field = stop.closest<HTMLElement>('[data-topbar="chad"]');
+    expect(field && within(field).getAllByRole('button')).toEqual([stop, history()]);
     expect(screen.queryByRole('button', {name: /mikrofon/i})).toBeNull();
   }
 });

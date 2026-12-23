@@ -258,7 +258,9 @@ const voiceHelp: Partial<Record<string, string>> = {
   [FAILURE.context]: 'Gå tilbage til Hjem for at starte en ny samtale.',
 };
 
-function WallVoice({chad, error, waiting}: {chad: VoiceControl; error: string | null; waiting: boolean}) {
+function WallVoice({chad, error, waiting, seen}: {
+  chad: VoiceControl; error: string | null; waiting: boolean; seen: boolean;
+}) {
   const level = useWallMicLevel();
   const outputLevel = useWallOutputLevel();
   const hint = error && voiceHelp[error];
@@ -266,13 +268,17 @@ function WallVoice({chad, error, waiting}: {chad: VoiceControl; error: string | 
     {...(hint ? {hint} : {})} {...(error === FAILURE.micHttps ? {onDismiss: dismissInsecurePage} : {})}
     microphone={chad.microphone} onPress={chad.onPress} waiting={waiting}>
     {/* Light enough to come with the panel; out of sight it would only follow the music for nobody. */}
-    {waiting ? null : <MiniPlayer inPanel openPlayer={chad.openPlayer} />}
+    {!seen ? null : <MiniPlayer inPanel openPlayer={chad.openPlayer} />}
   </VoicePanel>;
 }
 
 // Chad's panel is built once, in a quiet moment after the start (or when it is first asked for), and then waits out of
 // sight: the first conversation and the first look at Svar never build it in the middle of a move.
 export const CHAD_BUILD_MS = 4000;
+
+// Beside his place, one step to the right. The transform itself is moved, so the compositor carries it: he comes and goes
+// evenly also while the microphone holds the page.
+const CHAD_AWAY = (reduced: boolean) => ({opacity: 0, transform: `translateX(${reduced ? '0' : '16'}px)`});
 
 function PlayerColumn({shown, chad, error, children}: {
   shown: boolean; chad: VoiceControl; error: string | null; children: ReactNode;
@@ -282,6 +288,15 @@ function PlayerColumn({shown, chad, error, children}: {
   if (covered && !chad.inPanel) setCovered(false);
   const [built, setBuilt] = useState(chad.inPanel);
   if (!built && chad.inPanel) setBuilt(true);
+  // Seen from the moment he is asked for until he has faded over the player, or left with the whole column.
+  const [seen, setSeen] = useState(chad.inPanel);
+  if (!seen && chad.inPanel) setSeen(true);
+  const stays = chad.inPanel || (seen && !shown);
+  // Asked for on a screen without the column he comes with it, already in his place: no player shows through him.
+  const [before, setBefore] = useState({shown, asked: chad.inPanel, along: chad.inPanel && !shown});
+  if (before.shown !== shown || before.asked !== chad.inPanel) {
+    setBefore({shown, asked: chad.inPanel, along: chad.inPanel && (before.asked ? before.along : !before.shown)});
+  }
   useEffect(() => {
     if (built) return;
     let cancel = () => { /* nothing asked for yet */ };
@@ -303,6 +318,7 @@ function PlayerColumn({shown, chad, error, children}: {
       animate={shown ? {opacity: 1, x: 0, visibility: 'visible'} :
         {opacity: 0, x: reduced ? 0 : 24, transitionEnd: {visibility: 'hidden'}}}
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}
+      onAnimationComplete={() => { if (!shown && !chad.inPanel) setSeen(false); }}
       style={{pointerEvents: shown ? 'auto' : 'none'}}
     >
       {/* The player leaves with the column's fade, and stays drawn under Chad until his panel has covered it: its
@@ -314,14 +330,18 @@ function PlayerColumn({shown, chad, error, children}: {
       </div>
       {built ? (
         <motion.div className="relative flex min-h-0 flex-1 flex-col bg-pv-bg" inert={!chad.inPanel}
-          aria-hidden={chad.inPanel ? undefined : true} style={{visibility: chad.inPanel ? 'visible' : 'hidden'}}
-          initial={chad.inPanel && !reduced ? {opacity: 0, x: 16} : false}
-          animate={chad.inPanel ? {opacity: 1, x: 0} : {opacity: 0, x: reduced ? 0 : 16}}
-          onAnimationComplete={() => { setCovered(chad.inPanel); }}
-          transition={!chad.inPanel ? {duration: 0} : reduced ? TRANSITION.reduced
+          aria-hidden={chad.inPanel ? undefined : true}
+          style={{visibility: seen ? 'visible' : 'hidden', pointerEvents: chad.inPanel ? undefined : 'none'}}
+          initial={chad.inPanel ? CHAD_AWAY(reduced) : false}
+          animate={stays ? {opacity: 1, transform: 'translateX(0px)'} : CHAD_AWAY(reduced)}
+          onAnimationComplete={() => {
+            setCovered(chad.inPanel);
+            if (!stays) setSeen(false);
+          }}
+          transition={!seen || before.along ? {duration: 0} : reduced ? TRANSITION.reduced
             : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
           <Shown value={onStage && shown && chad.inPanel}>
-            <WallVoice chad={chad} error={error} waiting={!chad.inPanel} />
+            <WallVoice chad={chad} error={error} waiting={!chad.inPanel} seen={seen} />
           </Shown>
         </motion.div>
       ) : null}
