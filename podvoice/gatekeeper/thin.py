@@ -3529,6 +3529,8 @@ class ThinSession:
             self._refresh_live_work_led()
             if self._live_rotating:
                 continue  # Rotation has its own bounded owner and retains attention.
+            if self.live_alpha and self.brain.give_up_lost_answer():
+                self._spawn(self._continue_after_lost_answer(), "live-lost-answer")
             expected_live_reader_end = (
                 self.live_alpha and self._live_finalizing and self._live_provider_closed.is_set()
             )
@@ -3952,6 +3954,15 @@ class ThinSession:
             ),
             "thin-live-unfinished",
         )
+
+    async def _continue_after_lost_answer(self) -> None:
+        epoch = self._epoch
+        try:
+            await self.brain.continue_after_lost_answer()
+        except Exception as exc:
+            _LOG.warning("thin: the talk could not go on (%s)", type(exc).__name__)
+            if self._active and self._epoch == epoch and not self._transport_closing:
+                await self._fail("connection")
 
     async def _tell_unfinished(self, instruction: str, epoch: float, generation: int) -> None:
         def current() -> bool:
@@ -5963,7 +5974,7 @@ class ThinSession:
             self._trace_event(
                 "voice_window_open", kind=w.kind, deadline_s=(w.deadline or t_end) - t_end
             )
-        reason = w.due(now, work_pending=self._live_work_in_flight())
+        reason = w.due(now, work_pending=self._live_work_pending())
         if reason is not None:
             self._voice_close(reason)
             return True
@@ -6034,7 +6045,7 @@ class ThinSession:
             or (opening is not None and not opening.done())
             or self.sm.state not in (State.LISTENING, State.LOUNGE_WINDOW)
             or self._user_speech_active
-            or self._live_work_in_flight()
+            or self._live_work_pending()
             or self._tool_lock.locked()
             or self._text_input_lock.locked()
             or bool(self._tool_batches)
@@ -6075,15 +6086,6 @@ class ThinSession:
             round(window * 1000),
         )
         return True
-
-    def _live_work_in_flight(self) -> bool:
-        brain = self.brain
-        return bool(
-            getattr(brain, "_responses", None)
-            or getattr(brain, "_pending_delegations", None)
-            or getattr(brain, "_batches", None)
-            or any(not task.done() for task in self._tool_tasks.values())
-        )
 
     def _voice_close(self, reason: str) -> None:
         """CLOSING is atomic: ring off at once, then the ordinary close transaction."""

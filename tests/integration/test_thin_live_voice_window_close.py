@@ -263,3 +263,22 @@ async def test_a_gap_inside_a_reply_is_not_its_end(monkeypatch):
         assert session._voice_window.t_end >= 100.4
     finally:
         await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_lost_answer_never_keeps_the_music_down(monkeypatch):
+    """The provider begins an answer and is never heard from again: it is told, and the window ends."""
+    session, sdk, link, clock = await opened(monkeypatch)
+    try:
+        await until(lambda: session.heartbeat._admitted)
+        await feed(session, link, clock, 0, 5)
+        await emit(sdk, delegated("d1"), created())
+        await until(lambda: bool(session.brain._responses))
+        told = sdk.session.instructions.append.await_count
+        index = await feed(session, link, clock, 5, 400)
+        assert index is not None, "the talk waited for the lost answer"
+        await until(lambda: not session._active)
+        assert sdk.session.instructions.append.await_count == told + 1
+        assert not session._teardown_incomplete and not session.heartbeat._admitted
+    finally:
+        await session.aclose()

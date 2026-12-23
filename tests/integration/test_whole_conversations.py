@@ -274,3 +274,53 @@ async def test_a_song_behind_a_whole_talk_does_not_hold_it_open(room):
         assert await chad.ended() <= 30 + WINDOW + 1.5
         assert not room.ducked
         song.cancel()
+
+
+async def test_a_slow_answer_is_waited_for(room):
+    """The function is done, but the provider is slow to take up its result."""
+    async with room.press() as chad:
+        await until(lambda: room.ducked)
+        await chad.ask("Hvordan bliver vejret i morgen")
+        await chad.uses("google_web_sogning", {"query": "vejret i morgen"})
+        await chad.result(1)
+        await asyncio.sleep(20)
+        assert chad.open and room.ducked, "the talk ended with the answer still on its way"
+        await chad.answers("Det bliver solskin")
+        assert await chad.ended() <= WINDOW + 0.5
+
+
+async def test_a_lost_answer_is_told_and_the_talk_goes_on(room, home):
+    async with room.press() as chad:
+        await until(lambda: room.ducked)
+        await chad.ask("Hvordan bliver vejret i morgen")
+        await chad.provider(created("lost", chad.work))
+        gone = chad.work
+        await asyncio.sleep(20)
+        assert chad.open and not chad.told
+        # A question asked meanwhile waits behind it, but is not lost with it.
+        await chad.ask("Tænd lampen")
+        await chad.uses("HassTurnOn", {"name": LAMPS[0]})
+        assert (await chad.result(1))["ok"]
+        await chad.answers("Lampen er tændt")
+        assert ["ikke færdigt" in told for told in chad.told] == [True]
+        await chad.provider(terminal("lost", delegation=gone))  # It turns up after all.
+        await chad.ended()
+        assert home.commands == [LAMPS[0]] and not errors(chad.wire) and not room.ducked
+
+
+@pytest.mark.parametrize("after_a_function", [False, True])
+async def test_a_talk_whose_last_answer_is_lost_still_ends(room, home, after_a_function):
+    async with room.press() as chad:
+        await until(lambda: room.ducked)
+        await chad.ask("Hvordan bliver vejret i morgen")
+        if after_a_function:
+            await chad.uses("google_web_sogning", {"query": "vejret i morgen"})
+        else:
+            await chad.provider(created("lost", chad.work))
+        await asyncio.sleep(31)
+        assert chad.open and chad.told
+        # It turns up after all: what it asks for now is not done.
+        await chad.uses("HassTurnOn", {"name": LAMPS[0]}, "late")
+        assert await chad.ended() <= 14, "the music stayed down until the longest talk"
+        assert not home.commands
+        assert len(chad.told) == 1 and not errors(chad.wire) and not room.ducked

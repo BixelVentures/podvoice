@@ -169,6 +169,8 @@ _DIAGNOSTIC_EXCEPTION_CLASSES = frozenset(
 LIVE_PRIOR_TEXT_MAX_MESSAGES = 64
 LIVE_PRIOR_TEXT_MAX_BYTES = 6000
 LIVE_PRIOR_TEXT_MESSAGE_OVERHEAD = 32
+# A begun answer (1024 tokens at most) the provider says nothing about for this long is lost.
+LOST_ANSWER_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -329,6 +331,7 @@ class _Response:
     final_message: str | None = None
     partial_text: str | None = None
     message_rejected: bool = False
+    heard_at: float = 0.0  # loop time of the provider's latest word about this answer
 
 
 @dataclass
@@ -474,6 +477,9 @@ class OpenAILiveSession:
         self._append_waiters: dict[str, asyncio.Future] = {}
         self._continuation_pending = False
         self._continuation_inflight = False
+        self._continuation_at = 0.0
+        self._continued: LiveToolBatch | None = None
+        self._lost_delegations: set[str] = set()
         self._text_continuation_id: str | None = None
         self._terminal_receipt: _TerminalReceipt | None = None
         self.started_prepared = False  # This connection used an answer prepared before the tap.
@@ -817,6 +823,8 @@ class OpenAILiveSession:
         self._seen_calls.clear()
         self._continuation_pending = False
         self._continuation_inflight = False
+        self._continued = None
+        self._lost_delegations.clear()
         self._text_continuation_id = None
         self._attachment_acked = False
         self._input_audio_enabled = None
@@ -1443,6 +1451,9 @@ class OpenAILiveSession:
                 response_id=state.id if state is not None else None,
             )
             raise LiveProtocolError("live_backend_error", code=_error_code(event))
+        working = self._responses.get(envelope.get("delegation_id") or "")
+        if working is not None:
+            working.heard_at = asyncio.get_running_loop().time()
         # Unknown nested informational/delta events require no task correlation.
         if kind not in {
             "response.created",
@@ -1455,6 +1466,8 @@ class OpenAILiveSession:
         delegation = envelope.get("delegation_id")
         if not isinstance(delegation, str) or not delegation:
             raise LiveProtocolError("missing_live_delegation")
+        if delegation in self._lost_delegations:
+            return  # The user was told it did not finish: what it asks for late is never done.
         if kind in {
             "response.created",
             "response.completed",
@@ -1509,7 +1522,12 @@ class OpenAILiveSession:
             ):
                 self._continuation_inflight = False
             self._seen_responses.add(response_id)
-            self._responses[delegation] = _Response(response_id, [], self.input_sequence)
+            self._responses[delegation] = _Response(
+                response_id,
+                [],
+                self.input_sequence,
+                heard_at=asyncio.get_running_loop().time(),
+            )
             self.backend_sequence += 1
             self._emit(
                 LiveBackendStarted(
@@ -1832,6 +1850,7 @@ class OpenAILiveSession:
                 )
                 self._active(generation)
                 self._continuation_pending = True
+                self._continued = None
                 self._text_continuation_id = f"continue_{command}"
                 await self._continue_backend(generation)
         return {"status": "submitted", "provider_ack": "unavailable", "command_id": command}
@@ -2116,6 +2135,7 @@ class OpenAILiveSession:
                             )
                     self._active(generation)
                     self._batches.pop(response_id, None)
+                    self._continued = batch.event
                     receipt = self._terminal_receipt
                     if receipt is not None and receipt.response_id == response_id:
                         receipt.submitted = True
@@ -2161,6 +2181,7 @@ class OpenAILiveSession:
             receipt.command_id = event_id
         self._continuation_pending = False
         self._continuation_inflight = True
+        self._continuation_at = asyncio.get_running_loop().time()
         self._text_continuation_id = None
         with self._diagnostic_stage(
             "live_backend_continue",
@@ -2173,6 +2194,49 @@ class OpenAILiveSession:
                     await connection.response.create()
                 else:
                     await connection.response.create(event_id=event_id)
+
+    def give_up_lost_answer(self) -> bool:
+        """Let go of an answer the provider has been silent about for ``LOST_ANSWER_S``.
+
+        One lost answer otherwise holds the whole conversation: nothing later is continued,
+        and it never ends. It is reported as any other answer that did not finish.
+        """
+        if (
+            self._connection is None
+            or self._close_requested
+            or self._queue.qsize() > self._queue.maxsize // 2
+        ):
+            return False
+        overdue = asyncio.get_running_loop().time() - LOST_ANSWER_S
+        lost = [
+            (delegation, response.id)
+            for delegation, response in self._responses.items()
+            if response.heard_at <= overdue
+        ]
+        for delegation, response_id in lost:
+            del self._responses[delegation]
+            self._usage_backend[response_id] = None
+        if self._continuation_inflight and self._continuation_at <= overdue:
+            self._continuation_inflight = False
+            continued = self._continued
+            lost.append((continued.delegation_id, continued.response_id) if continued else ("", ""))
+        if not lost:
+            return False
+        self._lost_delegations.update(delegation for delegation, _ in lost)
+        self._cancel_terminal_receipt()
+        _LOG.warning("Live answer lost: count=%d silent_s=%d", len(lost), LOST_ANSWER_S)
+        for delegation, response_id in lost:
+            self._emit(
+                LiveBackendComplete(
+                    delegation, response_id, "failed", None, self._connection_generation, 0
+                )
+            )
+        return True
+
+    async def continue_after_lost_answer(self) -> None:
+        """Ask on for the results that waited behind it."""
+        async with self._send_lock:
+            await self._continue_backend(self._connection_generation)
 
     async def append_instructions(self, text: str) -> None:
         generation = self._connection_generation
