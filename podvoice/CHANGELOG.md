@@ -1,3 +1,10 @@
+## 2.1.168
+
+- Køkkenets skærm har sin egen faste Spotify. Spiller den fra en andens konto, er det et lån, der går tilbage. Kræver Speakers 0.26.143 og Control 0.10.68.
+- iPad'ens batteri ses ved uret, når den ikke er i strøm. Det bliver orange under 10 % og rødt ved 5 %.
+- Vejrets gamle sætning træder tilbage og siger »Opdaterer«, mens den nye hentes.
+- PodVoice lægger selv sin integration i Home Assistant. Derefter beder en besked om én genstart. HACS er ikke længere nødvendigt. Integration 0.1.152.
+
 ## 2.1.167
 
 - PodView er altid lys. De mørke aftenfarver er lagt væk.
