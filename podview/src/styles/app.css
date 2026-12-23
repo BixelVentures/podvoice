@@ -103,6 +103,16 @@
   }
 }
 
+/* A key with nothing to scroll or drag under it takes the whole touch, and one in a list that scrolls up and down
+   takes the slide across it (ui/tap.ts has the same places): else the browser takes a quick finger's small slide as a
+   scroll and cancels the press. */
+[data-react-aria-pressable]:not(:is([data-pv-scroll=x]:not([data-edge='']), [data-pv-drag]) *) {
+  touch-action: pan-y;
+}
+[data-react-aria-pressable]:not(:is([data-pv-scroll]:not([data-edge='']), [data-pv-overflows], [data-pv-drag]) *) {
+  touch-action: none;
+}
+
 /* Ro over the stage (panel/Shell.tsx: data-covered): every CSS loop under it (the dot materials, the player's lights,
    the voice grille, the pulses) stands still until Ro leaves. */
 @layer base {

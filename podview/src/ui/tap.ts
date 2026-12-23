@@ -11,6 +11,16 @@
 
 // How far (px) a finger may wander and still tap: Apple's own tap slop is about 10 pt.
 export const TAP_SLOP = 10;
+// A key with nothing to scroll or drag under it: a finger that slides on it still means the key (owner, 23 Dec: a
+// quick tap on Tilbage sank and did nothing). React Aria still asks that it lifts over the key. styles/app.css gives
+// the same keys touch-action none, or the browser itself takes the slide as a scroll and cancels the press.
+export const KEY_SLOP = 60;
+// A list that shows everything has nothing to scroll, and one that scrolls up and down takes no slide across it (iOS:
+// the same); but a row is still never switched by a drag along it.
+export const FIT_SLOP = 24;
+// What can take a slide: a list with more to see, a sheet taller than the stage, and what is dragged itself.
+const ACROSS = '[data-pv-scroll=x]:not([data-edge=""]),[data-pv-drag]';
+const DOWN = '[data-pv-scroll=y]:not([data-edge=""]),[data-pv-overflows]';
 // A release this old no longer explains a press (a keyboard or assistive-technology press after a drag).
 const RELEASE_MS = 600;
 
@@ -23,14 +33,27 @@ export const MOVING_MS = 100;
 // ended when it fires; a touch right after it is a tap (Green 8 + 10 Dec: Find musik's tile tapped 23-48 ms after a
 // scroll into view started nothing).
 
+type Slop = readonly [x: number, y: number];
+
 interface Track {
   x: number;
   y: number;
   far: boolean;
+  /** How far this finger may wander on each axis: TAP_SLOP where something can take the slide. */
+  slop: Slop;
   at: number;
   /** The pressable control under the finger, when it sits in a ScrollArea. */
   control: HTMLElement | null;
 }
+
+function slopAt(target: EventTarget | null): Slop {
+  if (!(target instanceof Element) || target.closest(ACROSS)) return [TAP_SLOP, TAP_SLOP];
+  if (target.closest(DOWN)) return [FIT_SLOP, TAP_SLOP];
+  return target.closest('[data-pv-scroll]') ? [FIT_SLOP, FIT_SLOP] : [KEY_SLOP, KEY_SLOP];
+}
+
+const wandered = (event: PointerEvent, {x, y, slop}: Track) =>
+  Math.hypot((event.clientX - x) / slop[0], (event.clientY - y) / slop[1]) > 1;
 
 function scrollControl(target: EventTarget | null): HTMLElement | null {
   const element = target instanceof Element ? target : null;
@@ -83,11 +106,12 @@ function install(win: Window) {
     const control = scrollControl(event.target);
     const stops = onMovingList(event.target, now);
     if (stops) control?.setAttribute('data-pv-moved', '');
-    tracks.set(event.pointerId, {x: event.clientX, y: event.clientY, far: stops, at: now, control});
+    tracks.set(event.pointerId, {x: event.clientX, y: event.clientY, far: stops, at: now, control,
+      slop: slopAt(event.target)});
   }, options);
   win.addEventListener('pointermove', event => {
     const track = tracks.get(event.pointerId);
-    if (track && !track.far && Math.hypot(event.clientX - track.x, event.clientY - track.y) > TAP_SLOP) {
+    if (track && !track.far && wandered(event, track)) {
       track.far = true;
       // A scroll or a drag never looks like a press.
       track.control?.setAttribute('data-pv-moved', '');
@@ -99,7 +123,7 @@ function install(win: Window) {
     if (!track) return;
     track.control?.removeAttribute('data-pv-moved');
     // pointerup's own position counts too: a drag can lift without a move event in between.
-    const far = track.far || Math.hypot(event.clientX - track.x, event.clientY - track.y) > TAP_SLOP;
+    const far = track.far || wandered(event, track);
     const cancelled = event.type === 'pointercancel';
     last = {far: cancelled || far, at: performance.now()};
     if (!cancelled && !far && track.control && performance.now() - track.at < PRESS_DELAY_MS &&

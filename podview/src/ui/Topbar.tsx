@@ -443,7 +443,7 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
           small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
           charged={svar.charged ?? false} />
       )}
-      <div className={cx('grid items-center justify-self-end', (chad || mini || onBattery) && 'w-max',
+      <div className={cx('grid items-center justify-self-end', (!!chad || !!mini || onBattery) && 'w-max',
         // On battery the date stands 17 px further left, so its pocket is that much wider and pushes its neighbour
         // along in its own size: always 20 px or more between them.
         'transition-[grid-template-columns] duration-300 ease-pv-out motion-reduce:transition-none',
