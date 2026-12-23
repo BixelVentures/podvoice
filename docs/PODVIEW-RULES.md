@@ -88,6 +88,19 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 | Appens egen pauseskærm | – | skal være slået fra i kiosktilstand; Ro er pauseskærmen | Opsætning |
 | Daglig genindlæsning kl. 04 | ja (kun `?kiosk=1`) | kun når HA serverer en nyere bundle, og kun når skærmen er i ro | Hul: kan sættes i kiosktilstandens planlagte genindlæsning |
 
+## Kø i Find musik
+
+| Regel | PodView nu |
+|---|---|
+| Hvor en sang kommer fra | en stille tekst på de kommende rækker: »Sat i kø« eller listens navn; intet på dem, Spotify selv valgte. Kun til oplysning. Titlen får pladsen først, og er noget ikke kendt, står der intet |
+| Listens navn | læses for sig, kun mens Kø er fremme, og højst én gang pr. liste og profil på 15 min (kom der intet svar, tidligst igen efter 2 min); rækkerne venter aldrig på det |
+| »…« på en række | »Afspil nu«, »Afspil som næste«, »Gå til playlisten/albummet« og »Gå til kunstneren« (en søgning, aldrig et afspil). Kun det, der kan lade sig gøre, vises, og valgene flytter sig ikke, mens menuen er åben. Sangen, der spiller, har kun de to »Gå til« |
+| »Afspil som næste« | ét tryk giver højst én tilføjelse; et svar, der ikke kom, siges og sendes aldrig igen af sig selv. Findes ikke på den næste sang eller på en sang, nogen har sat i kø |
+| Dobbelttryk | på »…« eller et valg tæller som ét tryk (350 ms), så det aldrig rammer en sang nedenunder |
+| Tilbage | en side åbnet fra Kø fører tilbage til Kø; højst én side af hver slags i vejen tilbage |
+| Listen, der spiller | dens side siger »Start forfra« i stedet for »Afspil alle« |
+| Favoritter | findes ikke (ejeren, 23. dec.) |
+
 ## Fotoalbum
 
 | Regel | Gammel UI | PodView nu | Status |

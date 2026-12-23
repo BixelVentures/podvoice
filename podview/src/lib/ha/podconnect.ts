@@ -60,6 +60,16 @@ export const sharedSpotify = (entity: HassEntityState | null) =>
 export const playsNow = (entity: HassEntityState | null, uri: string) =>
   !!uri && ownMusic(entity) && entity?.state === 'playing' && entity.attributes.media_content_id === uri;
 
+// The playlist or album the room's music comes from, as PodConnect says it (podconnect_context); null when it says
+// nothing: a song on its own, a list that has ended, or an older PodConnect.
+const LIST_URI = /^spotify:(playlist|album):[A-Za-z0-9]{22}$/;
+export const listOf = (entity: HassEntityState | null): string | null => {
+  const value = entity?.attributes.podconnect_context;
+  return typeof value === 'string' && LIST_URI.test(value) ? value : null;
+};
+/** Whether the room's own music (playing or paused) comes from this playlist or album. */
+export const playsFrom = (entity: HassEntityState | null, uri: string) => ownMusic(entity) && listOf(entity) === uri;
+
 // After a lost route the room is idle. Only Control can offer a one-use start at the saved position.
 const interruption = z.object({
   id: z.string().regex(/^[a-f0-9]{32}$/),
@@ -85,6 +95,9 @@ const queueItem = z.object({
   artwork: z.string().max(2048).nullable().optional(),
   uri: z.string().regex(/^spotify:track:[A-Za-z0-9]{22}$/),
   order: z.number().int().min(1).max(20),
+  // Why it is there: somebody put it in the queue, it belongs to the list that plays, or Spotify chose it. Absent from
+  // an older PodConnect; a word this panel does not know is as none.
+  origin: z.enum(['queued', 'context', 'autoplay']).optional().catch(undefined),
 });
 export type QueueItem = z.infer<typeof queueItem>;
 
@@ -111,6 +124,9 @@ export const queueSchema = z.looseObject({
   items: z.array(queueItem).max(20),
   selectable: z.boolean(),
   truncated: z.boolean().optional(),
+  // The list the rows were read under. Its name is a read of its own (find-music.ts useList): the rows never wait.
+  context: z.object({uri: z.string().regex(LIST_URI), kind: z.enum(['playlist', 'album'])}).optional()
+    .catch(undefined),
   // Spotify asked PodConnect to wait (rate limit): the queue comes in a moment, it has not failed.
   wait: z.literal('rate_limited').optional().catch(undefined),
 });

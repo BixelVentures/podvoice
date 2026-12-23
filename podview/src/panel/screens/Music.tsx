@@ -32,7 +32,7 @@ import {useRoom} from '../room';
 import {wishNotice} from '../ui';
 import {cx, Player, Sheet, SheetBody, tv} from '../../ui';
 import type {IdleRow, PlayerProps} from '../../ui';
-import {useQueueRead} from './music-queue';
+import {useQueueRead} from './queue-read';
 import {nameOf, OTHER_ACCOUNT, SpeakerChoice, speakersOf, StartFailed, useAllSpeakers, usePickerContext, useQueuedChoice,
   useSpeakerRoom, useStartFailure}
   from './music-speakers';

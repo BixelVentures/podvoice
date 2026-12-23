@@ -635,6 +635,153 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await owner.search({"query": "Perth"}))["error"], "rate_limited")
         self.assertEqual(len(self.calls), 2)
 
+    def register_context(self, answer):
+        async def get_context(call):
+            self.calls.append(("get_context", dict(call.data)))
+            if self.limited:
+                raise HomeAssistantError("Spotify rate limited context")
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        self.hass.services.async_register(
+            "podconnect", "get_context", get_context, supports_response=SupportsResponse.ONLY
+        )
+
+    @staticmethod
+    def context(uri, **changes):
+        item = {
+            "uri": uri,
+            "type": uri.split(":")[1],
+            "name": "Fredagsbar",
+            "byline": "Mor",
+            "image": COVER["url"],
+            **changes,
+        }
+        return {"ok": True, "item": item}
+
+    async def test_the_queues_list_is_named_once_and_opening_its_page_costs_no_second_read(self):
+        uri, track = playlist(1), {"uri": TRACK, "name": "Holocene", "artist": "Bon Iver"}
+        self.register_context(self.context(uri))
+        self.register_collection([track], total=1)
+        with self.assertRaises(Unauthorized):
+            await self.call("music_context", {"uri": uri}, Context())
+        with self.assertRaises(vol.Invalid):
+            await self.call("music_context", {"uri": TRACK})
+        self.assertEqual(self.calls, [])
+        result = await self.call("music_context", {"uri": uri})
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "uri": uri,
+                "kind": "playlist",
+                "name": "Fredagsbar",
+                "byline": None,
+                "artwork": COVER["url"],
+                "can_open": True,
+            },
+        )
+        self.assertEqual(await self.call("music_context", {"uri": uri}), result)
+        self.assertEqual(len((await self.call("music_collection", {"uri": uri}))["items"]), 1)
+        self.assertEqual(
+            sorted(name for name, _ in self.calls), ["get_collection_tracks", "get_context"]
+        )
+
+    @staticmethod
+    def spotify_error(status):
+        """PodConnect's failure as it raises it: the same words for every status, Spotify's own as the cause."""
+        cause = Exception("spotify")
+        cause.status = status
+        error = HomeAssistantError("Spotify Web API collection failed")
+        error.__cause__ = cause
+        return error
+
+    async def test_only_spotifys_own_no_means_that_a_list_cannot_be_opened(self):
+        clock = [0.0]
+        for index, (status, can_open, again) in enumerate(
+            ((403, False, 0), (404, False, 0), (500, None, 1), (None, None, 1))
+        ):
+            uri, songs = playlist(index), []
+            self.register_context(self.context(uri))
+
+            async def tracks(call, status=status, songs=songs):
+                songs.append(call.data["uri"])
+                raise self.spotify_error(status)
+
+            self.hass.services.async_register(
+                "podconnect",
+                "get_collection_tracks",
+                tracks,
+                supports_response=SupportsResponse.ONLY,
+            )
+            owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+            self.calls.clear()
+            for _ in range(3):
+                result = await owner.context(uri)
+                self.assertEqual((result["name"], result["can_open"]), ("Fredagsbar", can_open))
+            self.assertEqual(len(songs), 1)
+            # Two minutes later only what nobody answered is asked for again; the name stays read once.
+            clock[0] += 121
+            await owner.context(uri)
+            self.assertEqual((len(songs), len(self.calls)), (1 + again, 1))
+            clock[0] += 901
+            await owner.context(uri)
+            self.assertEqual((len(songs), len(self.calls)), (2 + again, 2))
+
+    async def test_a_list_with_no_songs_to_show_cannot_be_opened(self):
+        self.register_context(self.context(playlist(1)))
+        self.register_collection([], total=0)
+        result = await self.call("music_context", {"uri": playlist(1)})
+        self.assertEqual((result["name"], result["can_open"]), ("Fredagsbar", False))
+
+    async def test_no_name_is_invented_for_the_queues_list(self):
+        uri = "spotify:album:" + "E" * 22
+        self.register_collection([], total=0)
+        clock = [0.0]
+        owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+        # An older PodConnect has no such service: nothing at all is read.
+        self.assertEqual((await owner.context(uri))["error"], "podconnect_unavailable")
+        self.assertEqual(self.calls, [])
+        for answer in (
+            self.spotify_error(404),
+            {"ok": False},
+            self.context(uri, name=" "),
+            self.context(playlist(1)),
+            self.context(uri, type="playlist"),
+        ):
+            clock[0] += 901
+            self.calls.clear()
+            self.register_context(answer)
+            for _ in range(3):
+                self.assertIsNone((await owner.context(uri))["name"])
+            self.assertEqual([name for name, _ in self.calls].count("get_context"), 1)
+        clock[0] += 901
+        self.register_context(self.context(uri, image="https://example.org/private"))
+        result = await owner.context(uri)
+        self.assertEqual((result["byline"], result["artwork"]), ("Mor", None))
+
+    async def test_the_lists_name_waits_for_spotify_and_belongs_to_one_profile(self):
+        uri = playlist(1)
+        self.register_context(self.context(uri))
+        self.register_collection([], total=0)
+        clock = [0.0]
+        owner = find_music.FindMusic(self.hass, monotonic=lambda: clock[0])
+        with patch.object(find_music, "account_key", return_value="mor"):
+            self.assertEqual((await owner.context(uri))["name"], "Fredagsbar")
+        self.limited = True
+        clock[0] += 901
+        await owner.search({"query": "Perth"})
+        self.limited = False
+        self.calls.clear()
+        # The other profile does not see the name, the profile's own stays, and nobody is asked during the pause.
+        for _ in range(3):
+            result = await owner.context(uri)
+            self.assertEqual((result["name"], result["can_open"]), (None, None))
+            with patch.object(find_music, "account_key", return_value="mor"):
+                self.assertEqual((await owner.context(uri))["name"], "Fredagsbar")
+        self.assertEqual(self.calls, [])
+
     def register_playlists(self, playlists):
         async def get_user_playlists(call):
             self.calls.append(("get_user_playlists", dict(call.data)))

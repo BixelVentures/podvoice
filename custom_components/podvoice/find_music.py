@@ -23,6 +23,9 @@ equal reads share one call, and a rate limit pauses this module's Spotify reads 
   ``get_user_playlists``, its first page of 20), kept for fifteen minutes.
 - podvoice.music_collection: one page of playlist or album tracks from PodConnect's get_collection_tracks.
   Opening a collection never starts playback. Only the source can advance past hidden entries.
+- ``podvoice.music_context``: what the playlist or album a queue comes from is called (PodConnect's ``get_context``),
+  and whether its page has songs to show: the page's own first read, so opening it costs no second one. Asked at most
+  once per list and profile in fifteen minutes; what was not answered at all, at most every other minute.
 - ``podvoice.music_picks``: the AI's shelves. The PodVoice add-on owns the AI (its OpenAI key and the mood selector's
   allowance); it is asked on loopback (``POST /view/api/find-music/picks``, the addon_bridge pattern) for search
   ideas and honest reasons, from the local date and hour, the panel's weather entity and the top artist names. The
@@ -81,6 +84,9 @@ RECENT_TTL_S = 900.0
 PLAYLISTS_TTL_S = 900.0
 PLAYLISTS_LIMIT = 20
 COLLECTION_LIMIT = 20
+# As long as a list's name is kept (music_context), so its page opens on the read that said it can be opened.
+COLLECTION_TTL_S = 900.0
+CONTEXT_TTL_S = 900.0
 COLLECTION_MAX = 10_000
 RECENT_LIMIT = 10
 CONTEXT_KINDS = ("playlist", "album", "artist", "show")
@@ -171,14 +177,14 @@ def _collection_offset(value: Any) -> int:
     return value
 
 
+_LIST_URI = vol.All(str, vol.Match(r"^spotify:(playlist|album):[A-Za-z0-9]{22}\Z"))
 COLLECTION_SCHEMA = vol.Schema(
     {
-        vol.Required("uri"): vol.All(
-            str, vol.Match(r"^spotify:(playlist|album):[A-Za-z0-9]{22}\Z")
-        ),
+        vol.Required("uri"): _LIST_URI,
         vol.Optional("offset", default=0): _collection_offset,
     }
 )
+CONTEXT_SCHEMA = vol.Schema({vol.Required("uri"): _LIST_URI})
 SEARCH_SCHEMA = vol.Schema(
     vol.All(
         vol.Schema(
@@ -204,9 +210,10 @@ class _RateLimited(Exception):
 
 
 class _Unavailable(Exception):
-    def __init__(self, error: str) -> None:
+    def __init__(self, error: str, *, refused: bool = False) -> None:
         super().__init__(error)
         self.error = error
+        self.refused = refused
 
 
 def podconnect_account(hass: HomeAssistant) -> str | None:
@@ -318,6 +325,20 @@ def project_collection(value: Any, account: str, uri: str, offset: int) -> dict:
         "items": [_music_item("track", row) for row in rows],
         "next_offset": next_offset,
         "total": total,
+    }
+
+
+def project_context(value: Any, uri: str) -> dict:
+    """The list's own name, maker (an album's; a playlist's is not shown anywhere) and cover."""
+    kind = uri.split(":")[1]
+    item = value.get("item") if isinstance(value, dict) and value.get("ok") is True else None
+    name = _text(item.get("name")) if isinstance(item, dict) else None
+    if name is None or item.get("uri") != uri or item.get("type") != kind:
+        raise ValueError("unreadable context")
+    return {
+        "name": name,
+        "byline": _text(item.get("byline"), 512) if kind == "album" else None,
+        "artwork": _artwork({"url": item.get("image")}),
     }
 
 
@@ -507,14 +528,20 @@ class FindMusic:
             if "rate limit" in str(error).lower():
                 self._paused_until = self.monotonic() + RATE_LIMIT_PAUSE_S
                 raise _RateLimited(service) from error
-            raise _Unavailable("podconnect_unavailable") from error
+            # Spotify's own no to this very thing. PodConnect's text is the same for a fault that passes.
+            status = getattr(error.__cause__, "status", None)
+            raise _Unavailable("podconnect_unavailable", refused=status in (403, 404)) from error
 
     def _key(self, shelf: str, account: str, *rest: Any) -> tuple:
         """Everything kept belongs to the profile it was read for, not to PodConnect's entry."""
         return (shelf, account_key(self.hass, account), *rest)
 
     async def _cached(
-        self, account: str, key: tuple, ttl: float, read: Callable[[], Awaitable[Any]]
+        self,
+        account: str,
+        key: tuple,
+        ttl: float | Callable[[Any], float],
+        read: Callable[[], Awaitable[Any]],
     ) -> Any:
         """One read per key and TTL; concurrent equal reads share it; failures are not cached."""
         hit = self._cache.get(key)
@@ -532,7 +559,7 @@ class FindMusic:
         self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
         while len(self._cache) >= CACHE_ENTRIES:
             self._cache.pop(next(iter(self._cache)))
-        self._cache[key] = (now + ttl, value)
+        self._cache[key] = (now + (ttl(value) if callable(ttl) else ttl), value)
         self._last.pop(key, None)
         while len(self._last) >= CACHE_ENTRIES:
             self._last.pop(next(iter(self._last)))
@@ -749,7 +776,17 @@ class FindMusic:
         if account is None:
             return {"ok": False, "error": "account_unavailable", "items": []}
         key = self._key("collection", account, uri, offset)
+        try:
+            return await self._page(account, uri, offset)
+        except _RateLimited:
+            last = self._last.get(key)
+            if last is not None:
+                return {**last, "stale": "rate_limited"}
+            return {"ok": False, "error": "rate_limited", "items": []}
+        except _Unavailable as error:
+            return {"ok": False, "error": error.error, "items": []}
 
+    async def _page(self, account: str, uri: str, offset: int) -> dict:
         async def read() -> dict:
             response = await self._podconnect(
                 "get_collection_tracks",
@@ -765,15 +802,69 @@ class FindMusic:
             except ValueError as error:
                 raise _Unavailable("unreadable") from error
 
+        key = self._key("collection", account, uri, offset)
+        return await self._cached(account, key, COLLECTION_TTL_S, read)
+
+    async def context(self, uri: str) -> dict:
+        """The name of the list a queue comes from, and whether its page can be opened. Each is None while it is not
+        known. Only Spotify's own no is an answer that is kept; anything else is asked again, but not soon."""
+        account = podconnect_account(self.hass)
+        if account is None:
+            return {"ok": False, "error": "account_unavailable"}
+        if not self.hass.services.has_service(PODCONNECT, "get_context"):
+            return {"ok": False, "error": "podconnect_unavailable"}  # An older PodConnect.
+
+        async def read_name() -> dict:
+            response = await self._podconnect(
+                "get_context", {"config_entry_id": account, "uri": uri}
+            )
+            try:
+                return project_context(response, uri)
+            except ValueError as error:
+                raise _Unavailable("unreadable") from error
+
+        async def known(key: tuple, answer: Awaitable[dict]) -> tuple[dict | None, bool]:
+            """What was read (or was read last), and whether that is an answer."""
+            try:
+                return await answer, True
+            except _RateLimited:
+                pass
+            except _Unavailable as error:
+                if error.refused:
+                    return None, True
+            return self._last.get(key), False
+
+        async def read() -> dict:
+            name_key = self._key("context_name", account, uri)
+            page_key = self._key("collection", account, uri, 0)
+            (item, named), (page, seen) = await asyncio.gather(
+                known(name_key, self._cached(account, name_key, CONTEXT_TTL_S, read_name)),
+                known(page_key, self._page(account, uri, 0)),
+            )
+            can_open = False if seen else None
+            if page is not None:
+                can_open = bool(page["items"]) or page["next_offset"] is not None
+            return {"sure": named and seen, "item": item or {}, "can_open": can_open}
+
         try:
-            return await self._cached(account, key, SEARCH_TTL_S, read)
-        except _RateLimited:
-            last = self._last.get(key)
-            if last is not None:
-                return {**last, "stale": "rate_limited"}
-            return {"ok": False, "error": "rate_limited", "items": []}
+            found = await self._cached(
+                account,
+                self._key("context", account, uri),
+                lambda value: CONTEXT_TTL_S if value["sure"] else RATE_LIMIT_PAUSE_S,
+                read,
+            )
         except _Unavailable as error:
-            return {"ok": False, "error": error.error, "items": []}
+            return {"ok": False, "error": error.error}
+        return {
+            "ok": True,
+            "uri": uri,
+            "kind": uri.split(":")[1],
+            "name": None,
+            "byline": None,
+            "artwork": None,
+            **found["item"],
+            "can_open": found["can_open"],
+        }
 
     async def playlists(self) -> dict:
         """»Jeres playlister«: the account's own or followed playlists, or the last good answer when Spotify waits."""
@@ -1152,6 +1243,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await owner.collection(call.data["uri"], call.data["offset"])
 
+    async def context(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await owner.context(call.data["uri"])
+
     async def playlists(call: ServiceCall) -> dict:
         await signed_in(call)
         return await owner.playlists()
@@ -1175,6 +1270,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("music_recent", says_whose(hass, recent), RECENT_SCHEMA),
         ("music_playlists", says_whose(hass, playlists), PLAYLISTS_SCHEMA),
         ("music_collection", says_whose(hass, collection), COLLECTION_SCHEMA),
+        ("music_context", says_whose(hass, context), CONTEXT_SCHEMA),
         ("music_top_artists", says_whose(hass, top_artists), PLAYLISTS_SCHEMA),
     )
     for name, handler, schema in services:

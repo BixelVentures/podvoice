@@ -1,7 +1,8 @@
 // The rows of a kit Sheet (Modal.tsx; the room key's »Vælg rum« and »Afspil på«, docs/PODVIEW-PARITY.md decision 1):
 // rows of 96 (an icon, the name, a line of detail, a status at the end), and `SheetBody`, the scrolling content. A chosen row is filled dark (the shared fill moves on the quick spring, as Choices does); a row that
 // cannot be chosen fades and says why in its detail. `SheetChoice` is one choice among the rows (a radio group);
-// `SheetRow` is an action row (aria-pressed marks the chosen one).
+// `SheetRow` is an action row (aria-pressed marks the chosen one). `SheetMenu` is what one thing can do (a song's
+// »…«): one card of equal rows with thin lines, one icon and a few words each, a name at the end where it leads to one.
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
@@ -9,7 +10,7 @@ import {pressable, TapButton} from './Button';
 import {Chip, Choices} from './Choices';
 import type {ChoicesProps} from './Choices';
 import {Glyph} from './glyphs';
-import type {GlyphName} from './glyphs';
+import type {FilledName, GlyphName} from './glyphs';
 import {ScrollArea} from './ScrollArea';
 import {cx} from './tv';
 import type {Key} from 'react-aria-components';
@@ -153,5 +154,41 @@ export function SheetRow({icon = 'speaker', mark, name, detail, status, chosen =
       <Copy icon={icon} mark={mark} name={name} detail={detail} pending={pending} done={done}
         {...(status ? {status} : {})} />
     </TapButton>
+  );
+}
+
+export function SheetMenu({children}: {children: ReactNode}) {
+  return (
+    <div className={cx('flex flex-col overflow-hidden rounded-[24px] bg-pv-surface-2 font-pv text-pv-ink',
+      '[&>*]:relative [&>*]:before:absolute [&>*]:before:inset-x-5 [&>*]:before:top-0 [&>*]:before:h-px',
+      '[&>*:nth-child(n+2)]:before:bg-pv-ink/8')}>
+      {children}
+    </div>
+  );
+}
+
+export interface SheetMenuRowProps {
+  icon: GlyphName | FilledName;
+  name: string;
+  /** Where it leads (a playlist's name, an artist). */
+  detail?: string;
+  /** What the press started is on its way (three dots), or done (a ✓ that pops). */
+  pending?: boolean;
+  done?: boolean;
+  onPress: () => void;
+}
+
+export function SheetMenuRow({icon, name, detail, pending = false, done = false, onPress}: SheetMenuRowProps) {
+  return (
+    <div>
+      <TapButton className={cx(pressable, 'flex h-[68px] w-full items-center gap-[18px] px-5 text-left',
+        'data-[pressed]:bg-pv-ink/5 data-[focus-visible]:-outline-offset-2')}
+        aria-label={[name, detail].filter(Boolean).join(' · ')} onPress={onPress}>
+        <Glyph name={icon} size={24} stroke={2} />
+        <span className="flex-none text-lg font-semibold">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-base text-pv-ink-3">{detail}</span>
+        <Answer pending={pending} done={done} />
+      </TapButton>
+    </div>
   );
 }

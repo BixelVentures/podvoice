@@ -47,8 +47,7 @@ describe('Kø in Find musik', () => {
     const fake = mount();
     await userEvent.click(await screen.findByRole('button', {name: /^Flere valg · 3 · Samme sang/}));
     const menu = within(await screen.findByRole('dialog', {name: same.title}));
-    expect(menu.queryByRole('button', {name: /Fjern fra kø|Spil som næste|Rediger/})).toBeNull();
-    expect(menu.getByRole('button', {name: /Gem som favorit på denne skærm/})).toBeTruthy();
+    expect(menu.queryByRole('button', {name: /Fjern fra kø|Rediger|favorit/})).toBeNull();
     expect(fake.calls.some(call => call.service === 'music_queue_play')).toBe(false);
     await userEvent.click(menu.getByRole('button', {name: 'Afspil nu'}));
     expect(fake.calls.filter(call => call.service === 'music_queue_play').map(call => call.data))

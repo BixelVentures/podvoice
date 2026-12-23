@@ -94,6 +94,9 @@ export interface QueueRowProps {
   artist: string;
   cover?: string | null;
   mark?: QueueMark;
+  /** Where the song comes from, quiet at the row's end. It takes only the room the title leaves, so the words never
+   *  move when it arrives late; without room for a word of it, it is not shown. */
+  from?: string;
   /** A short line in place of the artist (a choice that did not play: »Kunne ikke afspilles«). */
   note?: string | null;
   /** The row's accessible name (what a tap does). */
@@ -105,8 +108,8 @@ export interface QueueRowProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-export function QueueRow({index, title, artist, cover, mark = null, note = null, label, isDisabled = false, onPress,
-  ref, options, ...data}: QueueRowProps) {
+export function QueueRow({index, title, artist, cover, mark = null, from = '', note = null, label,
+  isDisabled = false, onPress, ref, options, ...data}: QueueRowProps) {
   const current = mark === 'playing' || mark === 'paused';
   const starting = mark === 'starting';
   const reduced = useReducedMotion() ?? false;
@@ -136,12 +139,21 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
         transition={reduced ? TRANSITION.reduced : TRANSITION.quick}>
         <MusicArtwork title={title} src={cover} />
       </motion.span>
-      <span className="flex min-w-0 flex-col">
-        <span className={cx('truncate text-[17px]', current ? 'font-extrabold' : 'font-bold')}>{title}</span>
-        {/* Starting, the row keeps its words: the pending mark in the number's place says it (owner, 30 Nov: no
-            »Afspil« → »Starter…« → »Spiller« flash). */}
-        <span className={cx('truncate text-[15px]', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
-          {starting ? artist : note ?? artist}</span>
+      {/* One line of a wrapping row: what does not fit beside the words falls under it, out of sight. */}
+      <span className={cx('flex h-14 min-w-0 flex-wrap content-start gap-x-pv-s2 overflow-hidden', from && '-mr-4')}>
+        <span className={cx('flex h-full min-w-0 flex-auto flex-col justify-center',
+          from ? 'max-w-[calc(100%-16px)]' : 'max-w-full')}>
+          <span className={cx('truncate text-[17px]', current ? 'font-extrabold' : 'font-bold')}>{title}</span>
+          {/* Starting, the row keeps its words: the pending mark in the number's place says it (owner, 30 Nov: no
+              »Afspil« → »Starter…« → »Spiller« flash). */}
+          <span className={cx('truncate text-[15px]', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
+            {starting ? artist : note ?? artist}</span>
+        </span>
+        {from ? (
+          <span className="flex h-full max-w-[200px] flex-[1000_1_96px] items-center justify-end" data-from="">
+            <span className="truncate text-[15px] text-pv-ink-3">{from}</span>
+          </span>
+        ) : null}
       </span>
     </TapButton>
   );
