@@ -238,11 +238,15 @@ describe('Tesla after an HA restart while the car sleeps (Green, 30 Nov)', () =>
     expect(disabled(key('door'))).toBe(true);
   });
 
-  it('a tap sends the command: »Lås op« asks first', async () => {
+  it('a keyboard or VoiceOver press on »Lås op« asks first', async () => {
     const user = userEvent.setup();
     mount();
     await within(view()).findByRole('region', {name: 'Bilens status'});
-    await user.click(key('door'));
+    // A finger holds this key (VehicleHold.test.tsx); a keyboard or VoiceOver presses it and is asked.
+    act(() => {
+      key('door').focus();
+    });
+    await user.keyboard('{Enter}');
     await screen.findByRole('alertdialog', {name: 'Lås bilen op?'});
     const sent = fake.calls.filter(call => call.service === 'vehicle_command');
     expect(sent.map(call => call.data.action)).toEqual(['unlock']);

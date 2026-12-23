@@ -3,8 +3,9 @@
 // with its own timestamp, plus the car's unresolved earlier requests. The integration pushes it over
 // podvoice/vehicle_subscribe when one of the car's entities changes and after each command (lib/ha/pushed.ts); nothing
 // is polled. A command is podvoice.vehicle_command, with the add-on's risk model kept
-// by the integration. Unlock, trunk and climate on ask for confirmation within 15 s; the other actions
-// normally go directly. Only the integration can decide whether a send is allowed or an override is required.
+// by the integration. Unlock, trunk and climate on ask for confirmation within 15 s (the car's keys that are held ask
+// when the finger goes down: offerVehicle); the other actions normally go directly. Only the integration can decide
+// whether a send is allowed or an override is required.
 // The car's own HA entity (lock, climate, cover, switch, select) is the proof; nothing is resent.
 import {UNKNOWN_CAR_TEXT} from './outcome';
 import {queryFailure} from '../diagnostics/cause';
@@ -323,19 +324,62 @@ function vehicleFault({outcome, reason, vehicleError}: z.infer<typeof commandRep
   return undefined;
 }
 
+type Reply = Awaited<ReturnType<typeof serviceResponse<z.infer<typeof commandReply>>>>;
+
+// The integration's answer to »may I?« (its first step: HA's own state and the stored risk row; nothing reaches or
+// wakes the car). A key that is held asks when the finger goes down and has the answer when it is full.
+export interface VehicleOffer {
+  reply: Reply;
+  // performance.now() when it arrived (PendingConfirmation).
+  receivedAt: number;
+}
+
 export interface VehicleSend {
   // `connection`: a car that is not online at the tap is woken by this command (»Vækker bilen…« until it is).
   car: Pick<VehicleRow, 'deviceId' | 'entities'> & Partial<Pick<VehicleRow, 'connection'>>;
   action: VehicleAction;
   args?: VehicleArgs;
   confirmation?: VehicleConfirmation;
+  // The first step's answer, asked for already (offerVehicle): it is not asked for again.
+  offer?: VehicleOffer;
+}
+
+// The actions whose first step is always a question (vehicle_control.CONFIRM) and whose key is held.
+export type HeldAction = 'unlock' | 'rearTrunkToggle';
+export const isHeldAction = (action: VehicleAction | null): action is HeldAction =>
+  action === 'unlock' || action === 'rearTrunkToggle';
+
+export async function offerVehicle({car, action, args = {}}: VehicleSend & {action: HeldAction},
+  store: CommandStore = appCommands): Promise<VehicleOffer> {
+  const reply = await serviceResponse(
+    {domain: 'podvoice', service: 'vehicle_command', returnResponse: true,
+      data: {device_id: car.deviceId, action, args: {...args}}},
+    commandReply,
+    store.source,
+  );
+  return {
+    // A lost answer to the question is no unknown outcome: nothing was sent to the car.
+    reply: !reply.ok && reply.outcome === 'unknown' ? {...reply, outcome: 'not_sent'} : reply,
+    receivedAt: globalThis.performance.now(),
+  };
+}
+
+// The key was held until it was full: the hold is the confirmation, so the offer's token goes to the car, once. An
+// earlier request the car has not confirmed is a question a hold never answers: the dialog opens (nothing sent). No
+// token, nothing sent: the refusal is told as after a tap.
+export function heldVehicle({car, action, args, offer}: VehicleSend & {action: HeldAction; offer: VehicleOffer}):
+  VehicleSend {
+  const confirmation = offer.reply.ok && offer.reply.value.outcome === 'confirmation_required'
+    ? offer.reply.value.confirmation : undefined;
+  const request = {car, action, ...(args ? {args} : {})};
+  return confirmation && !confirmation.requiresOverride ? {...request, confirmation} : {...request, offer};
 }
 
 // One explicit tap (or the dialog's confirm) → one podvoice.vehicle_command. A confirmation answer opens the dialog
 // and ends the wish (nothing was sent to the car); a confirmed send waits for the car's entity, up to a minute
 // because HA may have to wake the car.
 export function vehicleCommands(store: CommandStore = appCommands, client?: QueryClient) {
-  return ({car, action, args = {}, confirmation}: VehicleSend) => {
+  return ({car, action, args = {}, confirmation, offer}: VehicleSend) => {
     const key = vehicleWishKey(car.deviceId, action);
     const entityId = car.entities[ROLE[action]] ?? null;
     const data: Record<string, string | number | boolean | Record<string, string | number>> = {
@@ -360,7 +404,7 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
       confirm,
       ...(entityId ? {observed: () => store.source.read(entityId)} : {}),
       call: async () => {
-        const result = await serviceResponse(
+        const result = offer ? offer.reply : await serviceResponse(
           {domain: 'podvoice', service: 'vehicle_command', data, returnResponse: true},
           commandReply,
           store.source,
@@ -375,7 +419,7 @@ export function vehicleCommands(store: CommandStore = appCommands, client?: Quer
               action,
               args,
               confirmation: reply.confirmation,
-              receivedAt: globalThis.performance.now(),
+              receivedAt: offer?.receivedAt ?? globalThis.performance.now(),
             },
           });
           // Nothing reached the car: the tap's wish ends here; the dialog is the next step.

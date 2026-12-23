@@ -480,7 +480,8 @@ async function compare(page, actual, expected) {
     await car.getByRole('heading', {name: 'Sover', exact: true}).waitFor();
     await heroBox.scrollIntoViewIfNeeded();
     await sleep(300);
-    await heroBox.locator('[data-car-key=door]').tap();
+    // A finger holds the key; the question is VoiceOver's and the keyboard's.
+    await heroBox.locator('[data-car-key=door]').press('Enter');
     const unlock = panel.getByRole('alertdialog', {name: 'Lås bilen op?'});
     await unlock.waitFor();
     await shoot('bil-bekraeft');
@@ -512,7 +513,7 @@ async function compare(page, actual, expected) {
     await panel.getByRole('button', {name: 'Robotfejl. Gå til Robotstøvsuger'}).waitFor({state: 'detached'});
     // The trunk asks in the unlock dialog's words: the question and the action, the outline red key because it opens
     // the car.
-    await heroBox.locator('[data-car-key=trunk]').tap();
+    await heroBox.locator('[data-car-key=trunk]').press('Enter');
     const trunk = panel.getByRole('alertdialog', {name: 'Åbn bagagerummet?'});
     await trunk.waitFor();
     await shoot('bil-bagagerum-bekraeft');

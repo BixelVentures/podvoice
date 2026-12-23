@@ -8,13 +8,16 @@
 // feedback; repeated on the sticky line. Then Klima (its switch in the card's head; while it is on the temperature, the
 // seats and »Afrim ruder«), and »Seneste hændelser« last (only with events). Every control sends
 // podvoice.vehicle_command: the integration keeps the add-on's risk model. Lock and, once the climate is on, the
-// reversible, low-risk climate controls go at once (the owner's rulings; −/+ is debounced into one command); unlock,
-// the trunk and turning the climate on come back as a confirmation the kit's dialog shows (the question, at most one
-// short line, the action; the outline fare key when it opens the car) before they are sent once. The car's own HA
+// reversible, low-risk climate controls go at once (the owner's rulings; −/+ is debounced into one command); unlock
+// and the trunk are held until the key is full (the owner, 23 Dec; ui/key-hold.ts): the hold is the confirmation the
+// integration asks for. Turning the climate on, a key pressed by VoiceOver or a keyboard, and a car with an earlier
+// unresolved request come back as a confirmation the kit's dialog shows (the question, at most one short line, the
+// action; the outline fare key when it opens the car) before they are sent once. The car's own HA
 // entity is the proof; an answer that never came is said, never resent. A field the car has not reported is »Ukendt«,
 // never guessed. Nothing here wakes the car by itself (only the user's own confirmed tap may, as in the Tesla app): the
 // screen shows what Tesla Fleet knows on its own polling, with its age (the owner's ruling, 29 Nov: no »Opdater«).
 import {useEffect, useId, useRef, useState} from 'react';
+import type {MouseEvent} from 'react';
 import {NOT_SENT_TEXT, OUTCOME, rejectedText} from '../../lib/ha/outcome';
 import {commands as appCommands} from '../../lib/ha/commands';
 import {createPortal} from 'react-dom';
@@ -29,17 +32,18 @@ import type {Wish} from '../../lib/ha/commands';
 import type {HassEntityState} from '../../lib/ha/hass';
 import {useLink} from '../../lib/ha/transport';
 import {
-  CONFIRM_WINDOW_MS, ERROR_TEXTS, HISTORY_PAGE, PENDING_TEXT, SETUP_FAILED, UNKNOWN_OUTCOME, useVehicleAlready,
+  CONFIRM_WINDOW_MS, ERROR_TEXTS, heldVehicle, HISTORY_PAGE, isHeldAction, offerVehicle, PENDING_TEXT, SETUP_FAILED,
+  UNKNOWN_OUTCOME, useVehicleAlready,
   useVehicleCommands,
   useReadWhileSeen, useVehicleConfirm, useVehicleHistory, vehicleConfirms, vehicleRole, vehicleWishKey,
 } from '../../lib/ha/vehicle';
 import type {
-  PendingConfirmation, VehicleAction, VehicleArgs, VehicleRow,
+  HeldAction, PendingConfirmation, VehicleAction, VehicleArgs, VehicleOffer, VehicleRow,
 } from '../../lib/ha/vehicle';
 import {
   AccessGlyph, Button, cx, Dialog, EventList, Fresh, Glyph, Hero, HeroBig, HeroCar, HeroFooter,
-  MotionList, MotionRow, NoticeSlot, OptionsCard, RollingText, SectionTitle, Segment, segmentSlots, SettingRow,
-  Spinner, StatusHero, Stepper, StickyLine, SwitchKey,
+  KEY_HELD, KeyFill, MotionList, MotionRow, NoticeSlot, OptionsCard, RollingText, SectionTitle, Segment,
+  segmentSlots, SettingRow, Spinner, StatusHero, Stepper, StickyLine, SwitchKey, useKeyHold,
 } from '../../ui';
 import type {ActionTone, CarTone, ShownNotice} from '../../ui';
 import {useStickyFollow, useStickyHero} from '../sticky';
@@ -151,10 +155,11 @@ function useFeedback(car: VehicleRow, family: VehicleAction, live: Record<string
 // feedback is in the key, as on the sticky line: while a command is on its way a spinner and
 // »Låser op…«, then ✓ and the state the car confirmed for DONE_MS, then the new action. What the car did not do, or an
 // outcome nobody knows, is the hero's notice (never resent); the key is live again. Asleep or offline while HA
-// reaches the car, the keys are live (a tap may wake it); HA cannot reach it, a solid grey key; driving, none. One
+// reaches the car, the keys are live (a press may wake it); HA cannot reach it, a solid grey key; driving, none. One
 // command at a time: the other key waits, unchanged (a press does nothing).
 // The glyph's state and the action are read from ONE observation (carKeys): a key never offers what its glyph says
 // is done (an open padlock never stands with »Lås op«).
+// What opens the car, and the heavy lid both ways, are held (KEY_HOLD_MS); »Lås« is a plain tap.
 
 export const KEY_TEXT = {
   unlock: 'Lås op',
@@ -170,6 +175,10 @@ export const KEY_TEXT = {
 export const DRIVING_TEXT = 'Kan ikke betjenes mens bilen kører.';
 export const OFFLINE_LINE = 'Bilen er offline, så det lykkes måske ikke.';
 export const TRUNK_CLOSE_LINE = 'Sørg for at ingen står ved bilen.';
+
+const LID_NOTICE: ShownNotice = {id: 'lid', level: 'handling', title: TRUNK_CLOSE_LINE};
+// The wish is still only the question (nothing sent to the car).
+const preparing = (wish: Wish | undefined) => !!(wish?.value as {preparing?: boolean} | undefined)?.preparing;
 
 export interface AccessWords {
   name: string;
@@ -434,44 +443,96 @@ const STATE_SAID: Record<string, string> = {Låst: 'Bilen er låst', Ulåst: 'Bi
   Ukendt: 'Låsen er ukendt', Lukket: 'Bagagerummet er lukket', Åbent: 'Bagagerummet er åbent',
   'Ikke meldt': 'Bagagerummet er ikke meldt'};
 
-function CarKeyButton({carKey: key, size, press, quiet}: {carKey: CarKey; size: 56 | 44;
-  press: (key: CarKey) => void; quiet: boolean}) {
+// What the car's keys do: a press (»Lås«, VoiceOver, a keyboard), and a hold's three steps. »Lås« is never held:
+// locking is safe, and wanted at once.
+interface KeyWork {
+  // Whose keys they are (a hold never outlives a change of car).
+  carId: string;
+  press: (key: CarKey) => void;
+  // The finger went down: the integration's confirmation is asked for (nothing reaches the car).
+  ask: (action: HeldAction, args: VehicleArgs) => Promise<VehicleOffer>;
+  // The key is full.
+  send: (action: HeldAction, args: VehicleArgs, offer: VehicleOffer) => void;
+  // The key under the finger (null: none).
+  holding: (id: CarKeyId | null) => void;
+}
+
+function CarKeyButton({carKey: key, size, work, quiet}: {carKey: CarKey; size: 56 | 44; work: KeyWork;
+  quiet: boolean}) {
   const reduced = useReducedMotion() ?? false;
+  const still = key.tone === 'busy' || key.tone === 'done' || key.waits || key.disabled;
+  const {action, args} = key;
+  const hold = useKeyHold({
+    holds: isHeldAction(action),
+    what: `${work.carId} ${String(key.action)} ${String(key.args.direction)} ${String(still)}`,
+    begin: () => {
+      if (still || !isHeldAction(action)) return null;
+      let offer: VehicleOffer | null = null;
+      void work.ask(action, args).then(answer => {
+        offer = answer;
+      });
+      work.holding(key.id);
+      return {
+        ready: () => offer !== null,
+        full: () => {
+          work.holding(null);
+          if (offer) work.send(action, args, offer);
+        },
+        gaveUp: () => {
+          work.holding(null);
+        },
+      };
+    },
+  });
   const failing = useShownFor(key.failId, DONE_MS);
-  const look = key.tone === 'busy' || key.tone === 'done' ? key.tone : failing ? 'error' : 'rest';
+  const look = key.tone === 'busy' || key.tone === 'done' ? key.tone : hold.held ? 'held'
+    : failing && !hold.hint ? 'error' : 'rest';
   const glyph = size === 56 ? 20 : 18;
-  const words = look === 'error' ? key.detail : size === 56 ? key.label : key.sticky;
-  const classes = cx(size === 56 && HERO_KEY_WIDTH[key.id], look !== 'rest' && KEY_TONE[look]);
+  const hint = look === 'rest' ? hold.hint : null;
+  const words = hint ?? (look === 'error' ? key.detail : size === 56 ? key.label : key.sticky);
+  // Nothing in the key is a target of its own: what the finger went down on is there until it lifts.
+  const classes = cx('relative [&_*]:pointer-events-none', size === 56 && HERO_KEY_WIDTH[key.id],
+    look === 'held' ? KEY_HELD : look !== 'rest' && KEY_TONE[look]);
+  const access = <AccessGlyph kind={key.id === 'door' ? 'lock' : 'trunk'} open={key.open} size={glyph} />;
   // A car that is open (unlocked, the trunk open): the kit's amber alert dot on the glyph, at rest.
   const alert = key.alert && !quiet && look === 'rest';
   return (
-    <Button variant={key.keyVariant} size={size} disabledLook="solid" {...(classes ? {className: classes} : {})}
-      isDisabled={key.disabled || !key.action} data-car-key={key.id} data-tone={key.tone} data-look={look}
-      data-label={words} data-state={key.state} data-vehicle-action={key.action ?? undefined}
-      aria-label={`${STATE_SAID[key.state] ?? key.state}. ${words}`}
-      onPress={() => {
-        if (key.tone !== 'busy' && !key.waits) press(key);
-      }}>
-      {look === 'error' ? null : (
-        <motion.span key={look === 'done' ? 'done' : 'glyph'} className="relative inline-flex" aria-hidden="true"
-          initial={look === 'done' ? {scale: 0.6, opacity: 0} : false} animate={{scale: 1, opacity: 1}}
-          transition={reduced ? TRANSITION.reduced : TRANSITION.snappy}>
-          {look === 'busy' ? <Spinner size={glyph} />
-            : look === 'done' ? <Glyph name="check" size={glyph} stroke={2.6} />
-              : <AccessGlyph kind={key.id === 'door' ? 'lock' : 'trunk'} open={key.open} size={glyph} />}
-          {alert ? (
-            <i className="absolute -top-1 -right-1.5 block size-2.5 rounded-full bg-pv-warning" data-alert="" />
-          ) : null}
-        </motion.span>
-      )}
-      {/* The glyph is the state, the words the action, both from one observation; in the hero the words roll in
-          as the glyph turns, so they never disagree on screen. */}
-      {size === 56 ? <RollingText text={words} /> : words}
-    </Button>
+    <span className="contents" onPointerDownCapture={hold.onPointerDownCapture} onContextMenu={noMenu}>
+      <Button variant={key.keyVariant} size={size} disabledLook="solid" className={classes}
+        isDisabled={key.disabled || !key.action} data-car-key={key.id} data-tone={key.tone} data-look={look}
+        data-label={words} data-state={key.state} data-vehicle-action={key.action ?? undefined}
+        aria-label={`${STATE_SAID[key.state] ?? key.state}. ${words}`}
+        onPress={({pointerType}) => {
+          const assistive = pointerType === 'keyboard' || pointerType === 'virtual';
+          if (!assistive && hold.tookPress()) return;
+          if (key.tone !== 'busy' && !key.waits) work.press(key);
+        }}>
+        {look === 'error' || hint ? null : (
+          <motion.span key={look === 'done' ? 'done' : 'glyph'} className="relative inline-flex" aria-hidden="true"
+            initial={look === 'done' ? {scale: 0.6, opacity: 0} : false} animate={{scale: 1, opacity: 1}}
+            transition={reduced ? TRANSITION.reduced : TRANSITION.snappy}>
+            {look === 'busy' ? <Spinner size={glyph} />
+              : look === 'done' ? <Glyph name="check" size={glyph} stroke={2.6} />
+                : access}
+            {alert ? (
+              <i className="absolute -top-1 -right-1.5 block size-2.5 rounded-full bg-pv-warning" data-alert="" />
+            ) : null}
+          </motion.span>
+        )}
+        {/* The glyph is the state, the words the action, both from one observation; in the hero the words roll in
+            as the glyph turns, so they never disagree on screen. */}
+        {size === 56 ? <RollingText text={words} /> : words}
+        {look === 'held' ? <KeyFill fill={hold.fill}>{access}{words}</KeyFill> : null}
+      </Button>
+    </span>
   );
 }
-function carKey(key: CarKey, size: 56 | 44, press: (key: CarKey) => void, quiet = false) {
-  return <CarKeyButton key={key.id} carKey={key} size={size} press={press} quiet={quiet} />;
+// A finger that rests opens no menu.
+const noMenu = (event: MouseEvent) => {
+  event.preventDefault();
+};
+function carKey(key: CarKey, size: 56 | 44, work: KeyWork, quiet = false) {
+  return <CarKeyButton key={key.id} carKey={key} size={size} work={work} quiet={quiet} />;
 }
 
 // ---- Klima -------------------------------------------------------------------------------------------------------
@@ -799,9 +860,10 @@ export function batteryNotice(car: VehicleRow, connected: boolean, now: number =
 // command beats the battery); the battery in mono on the title's line, 32 from the right (red when critical); the
 // car as a silhouette (the kit's scale .92) with at least 40 px of air above the foot's keys and clear of the notice,
 // filled to the level (amber when low, red when critical); the foot the two keys (HeroFooter).
-// Nothing in it moves while a command runs but the key that runs it.
-function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRow; connected: boolean;
-  notice: ShownNotice | null; keys: CarKey[]; press: (key: CarKey) => void;
+// Nothing in it moves while a command runs but the key that runs it; the car answers when the real one has: its lights
+// blink (twice unlocked, once locked) and its lid goes up or down.
+function Hero458({car, connected, notice, keys, work, blinks, lidOpen, heroRef}: {car: VehicleRow; connected: boolean;
+  notice: ShownNotice | null; keys: CarKey[]; work: KeyWork; blinks: 0 | 1 | 2; lidOpen: boolean;
   heroRef: (node: HTMLElement | null) => void}) {
   const now = useNow();
   const data = car.data ?? {};
@@ -816,7 +878,7 @@ function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRo
       : 'tesla'} aria-label="Bilens status" data-car-tone={tone}
       data-car-level={String(battery === null ? 0 : battery / 100)}
       art={<HeroCar level={battery === null ? 0 : battery / 100} tone={tone} warm={look === 'klima'} clearFoot
-        silhouette scale={0.92} className="bottom-[126px]" />}
+        silhouette scale={0.92} blinks={blinks} lidOpen={lidOpen && !quiet} className="bottom-[126px]" />}
       eyebrow={car.modelName ?? car.name}
       corner={fresh ? <Fresh text={fresh} /> : null}
       // Black text everywhere (G7 ruling): the live states are carried by the surface and the car, not green ink.
@@ -829,7 +891,7 @@ function Hero458({car, connected, notice, keys, press, heroRef}: {car: VehicleRo
           // The keys carry the state (the lead, 2 Dec): only a drive says something at the left.
           lead={driving(car) ? <p className="m-0 flex h-14 items-center text-[17px] text-pv-ink-2">{DRIVING_TEXT}</p>
             : null}
-          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, press, quiet))}</> : null} />
+          actions={keys.length ? <>{[...keys].reverse().map(key => carKey(key, 56, work, quiet))}</> : null} />
       )} />
   );
 }
@@ -860,17 +922,35 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
     ? (already.args.direction === 'close' ? 'close' : 'open') : null;
   const keys = carKeys(car, connected, {...door, outcome: outcome(door.wish)},
     {...trunk, outcome: outcome(trunk.wish), already: alreadyNow});
-  const notice = heroNotice({car, connected, live, door: door.wish, trunk: trunk.wish});
+  const [holding, setHolding] = useState<CarKeyId | null>(null);
+  // The lid is heavy: while it is held, and until the car has moved it, the words stand where the eye is.
+  const moving = waiting(trunk.wish) && !preparing(trunk.wish);
+  const beware = holding === 'trunk' || moving;
+  const said = heroNotice({car, connected, live, door: door.wish, trunk: trunk.wish});
+  const notice = beware && (holding === 'trunk' || !said) ? LID_NOTICE : said;
   const look = carLook(car, connected, now);
   const open = car.data?.locked === false || car.data?.trunk === 'open';
-  // Locking is safe and goes at once; unlocking and the trunk come back as the integration's confirmation.
-  const press = (key: CarKey) => {
-    if (key.action) send({car, action: key.action, args: key.args});
+  // Locking is safe and goes at once; unlocking and the trunk are held, or (VoiceOver, a keyboard) come back as the
+  // integration's confirmation.
+  const work: KeyWork = {
+    carId: car.deviceId,
+    press: key => {
+      if (key.action) send({car, action: key.action, args: key.args});
+    },
+    ask: (action, args) => offerVehicle({car, action, args}),
+    send: (action, args, offer) => {
+      send(heldVehicle({car, action, args, offer}));
+    },
+    holding: setHolding,
   };
+  // The drawn lid is the car's own: it stands as it was until the car has moved it.
+  const lidOpen = waiting(trunk.wish) ? wishedAction(trunk.wish).args?.direction === 'close'
+    : car.data?.trunk === 'open';
   return (
     <>
       <VehicleChoice cars={cars} shown={car.deviceId} />
-      <Hero458 car={car} connected={connected} notice={notice} keys={keys} press={press} heroRef={heroRef} />
+      <Hero458 car={car} connected={connected} notice={notice} keys={keys} work={work}
+        blinks={door.done ? (door.done.action === 'unlock' ? 2 : 1) : 0} lidOpen={lidOpen} heroRef={heroRef} />
       {car.entities.climate ? <Climate car={car} connected={connected} live={live} /> : null}
       <History key={car.deviceId} car={car} />
       <Confirmation car={car} connected={connected} />
@@ -879,11 +959,12 @@ function CarView({car, cars, connected, live}: {car: VehicleRow; cars: VehicleRo
           <StickyLine isShown={past && shown} surface="tesla" label="Tesla, handlinger" className="pointer-events-auto"
             dot={open ? 'amber' : look === 'ukendt' ? 'grey' : 'ok'} title={heroStatus(car, now)}
             // The keys carry the lock and the trunk here too (v4c): the battery and the hero's charge line.
-            sub={[typeof car.data?.batteryPercent === 'number' ? `${String(Math.round(car.data.batteryPercent))} %`
-              : '', car.data ? chargeLine(car) : ''].filter(Boolean).join(' · ')}
+            sub={beware ? TRUNK_CLOSE_LINE
+              : [typeof car.data?.batteryPercent === 'number' ? `${String(Math.round(car.data.batteryPercent))} %` : '',
+                car.data ? chargeLine(car) : ''].filter(Boolean).join(' · ')}
             primary={keys.length ? (
               <div className="flex shrink-0 items-center gap-3">
-                {[...keys].reverse().map(key => carKey(key, 44, press, look === 'ukendt'))}
+                {[...keys].reverse().map(key => carKey(key, 44, work, look === 'ukendt'))}
               </div>
             ) : null} />
         </motion.div>, main) : null}

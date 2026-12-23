@@ -5,6 +5,7 @@
 import {motion, useReducedMotion} from 'motion/react';
 import {memo} from 'react';
 import {useShown} from '../lib/motion/shown';
+import {TRANSITION} from '../lib/motion/tokens';
 import {roundedCellPath} from './cell-path';
 import {cx} from './tv';
 
@@ -428,20 +429,59 @@ const HERO_MIN_FILL = (() => {
   return ((columns[1] ?? columns[0] ?? 30) - 30) / 958;
 })();
 
+// What moves on it (the owner's hold, 23 Dec): the lights' dots, and the lid's, hinged where the roof ends. Open, the
+// lid is one neat board: its dots stand in three rows out from the hinge and its last nine turn down as its edge.
+const LID_AT = 738;
+const lidEdge = (x: number) => (x - LID_AT) * 0.42 + 122;
+const isLight = ({part, gx, gy}: HeroCarDot) => part === 'body' && gy >= 215 && gy <= 245 && (gx <= 80 || gx >= 935);
+const isLid = ({part, gx, gy}: HeroCarDot) => part === 'body' && gx >= 740 && gy < lidEdge(gx) + 50 &&
+  !(gx < 920 && gy > lidEdge(gx) + 44);
+const dotKey = ({gx, gy}: HeroCarDot) => `${String(gx)}-${String(gy)}`;
+const LIGHT_DOTS = HERO_CAR.filter(isLight);
+
+// Where each of the lid's dots goes when it opens.
+const LID_MOVES: ReadonlyMap<string, {x: number; y: number}> = (() => {
+  const at = (x: number, y: number) => ({x: (x - 20) * 0.54, y: (y - 80) * 0.54 * 1.1});
+  const hinge = at(LID_AT, 112);
+  const far = at(958, 212);
+  const pitch = 8.1;
+  const edge = 9;
+  const dots = HERO_CAR.filter(isLid).sort((a, b) =>
+    Math.hypot(a.x - hinge.x, a.y - hinge.y) - Math.hypot(b.x - hinge.x, b.y - hinge.y));
+  const board = dots.length - edge;
+  const columns = Math.ceil(board / 3);
+  // It lies along the car's back and swings up from there.
+  const angle = Math.atan2(far.y - hinge.y, far.x - hinge.x) - 0.86;
+  return new Map(dots.map((dot, index) => {
+    const row = Math.floor((index - board) / 3) + 1;
+    const [along, down] = index < board ? [4 + Math.floor(index / 3) * pitch, (index % 3) * pitch]
+      : [4 + (columns - 3 + ((index - board) % 3)) * pitch + row * 2.4, (2 + row) * pitch];
+    return [dotKey(dot), {
+      x: hinge.x + along * Math.cos(angle) - down * Math.sin(angle) - dot.x,
+      y: hinge.y + along * Math.sin(angle) + down * Math.cos(angle) - dot.y,
+    }];
+  }));
+})();
+const BLINK_S = 0.84;
+
 /**
  * A-Tesla's hero car (540×168, scaled from its bottom right): the body is the battery, filled from the left to the
  * level; charging, the filled dots flow (and only then); while the climate heats, the cabin glows orange and pulses.
+ * `lidOpen` swings the boot lid up; `blinks` flashes the lights that many times (when it changes from 0).
  */
 export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale = 1, clearFoot = false,
-  silhouette = false, className}: {
+  silhouette = false, lidOpen = false, blinks = 0, className}: {
   level: number; tone: CarTone; warm?: boolean; scale?: number;
   /** The hero's foot holds its keys (HeroFooter, 56 high): the car rides above them, so no key sits on a wheel. */
   clearFoot?: boolean;
   /** The whole car reads at any level (the Tesla hero, v4): the empty body in full-size dots at ink 20 %, and a
    *  level above 0 fills at least the body's first two columns. */
   silhouette?: boolean;
+  lidOpen?: boolean;
+  blinks?: 0 | 1 | 2;
   className?: string;
 }) {
+  const reduced = useReducedMotion() ?? false;
   const clamped = Math.max(0, Math.min(1, level));
   const fill = silhouette && clamped > 0 ? Math.max(clamped, HERO_MIN_FILL) : clamped;
   const empty = silhouette ? 'fill-pv-ink/20' : tone === 'unknown' ? 'fill-pv-ink/8' : tone === 'parked'
@@ -449,7 +489,7 @@ export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale =
   return (
     <div className={cx('pointer-events-none absolute right-5 h-[168px] w-[540px] origin-bottom-right',
       clearFoot ? 'bottom-24' : 'bottom-4', className)} style={scale === 1 ? undefined : {scale: String(scale)}}
-      aria-hidden="true">
+      data-lid={lidOpen ? 'open' : 'closed'} aria-hidden="true">
       <svg width={540} height={168} viewBox="0 0 540 168" className="block overflow-visible">
         {HERO_CAR.map(dot => {
           const on = (dot.gx - 30) / 958 <= fill;
@@ -460,12 +500,24 @@ export const HeroCar = memo(function HeroCar({level, tone, warm = false, scale =
           const flow = tone === 'charging' && on && dot.part === 'body';
           const animate = glow ? 'animate-pv-warm' : flow ? 'animate-pv-flow' : '';
           const delay = glow ? Math.round(-((dot.gx + dot.gy) % 300) * 8) : Math.round(dot.gx * 2.2);
-          return (
-            <circle key={`${String(dot.gx)}-${String(dot.gy)}`} cx={one(dot.x)} cy={one(dot.y)} r={w / 2}
-              className={cx(color, animate && cx(DOT, animate, 'motion-reduce:animate-none'))}
-              style={animate ? {animationDelay: `${String(delay)}ms`} : undefined} />
-          );
+          const shape = {cx: one(dot.x), cy: one(dot.y), r: w / 2,
+            ...(animate ? {style: {animationDelay: `${String(delay)}ms`}} : {})};
+          const looks = cx(animate && cx(DOT, animate, 'motion-reduce:animate-none'));
+          const move = LID_MOVES.get(dotKey(dot));
+          return move ? (
+            <motion.circle key={dotKey(dot)} {...shape} className={cx(lidOpen && !on ? 'fill-pv-ink/70' : color, looks)}
+              initial={false} animate={lidOpen ? move : {x: 0, y: 0}}
+              transition={reduced ? {duration: 0} : TRANSITION.smooth} data-lid-dot="" />
+          ) : <circle key={dotKey(dot)} {...shape} className={cx(color, looks)} />;
         })}
+        {blinks ? (
+          <motion.g initial={{opacity: 0}} animate={{opacity: [0, 1, 1, 0, 0]}} data-car-blinks={blinks}
+            transition={{duration: BLINK_S, times: [0, 0.12, 0.38, 0.5, 1], repeat: blinks - 1}}>
+            {LIGHT_DOTS.map(dot => (
+              <circle key={dotKey(dot)} cx={one(dot.x)} cy={one(dot.y)} r={4.1} className="fill-pv-car-light" />
+            ))}
+          </motion.g>
+        ) : null}
       </svg>
     </div>
   );

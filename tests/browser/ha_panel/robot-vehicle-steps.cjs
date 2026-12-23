@@ -4,8 +4,9 @@
 // - Robot, while it cleans: a setting rail is one podvoice.robot_setting, shown at once, confirmed by HA.
 // - Robot, at rest: rooms, Antal gange and the hero's Start are one podvoice.robot_start from the offer the user
 //   saw; »Vælg igen« in »Seneste ture« fills the draft from the journal and the next start names that recipe.
-// - Tesla: the hero's dot car filled to the battery (its tone), the hero's lock key sent at once, Klima »Til«
-//   through the dialog, then −/+ without one (a quick run of taps is one temperature command).
+// - Tesla: the hero's dot car filled to the battery (its tone), the hero's lock key sent at once, »Lås op« and the
+//   lid held until they are full (a tap or an early lift sends nothing), Klima »Til« through the dialog, then −/+
+//   without one (a quick run of taps is one temperature command).
 // Nothing is inert (but the stack's hidden screens, Ro and Chad's panel waiting unseen) or modal afterwards, and no tap waits for an earlier one.
 
 const calls = (page, service) =>
@@ -135,6 +136,46 @@ async function vehicleSteps(page, {sleep, assert}) {
   await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
   // The key itself carries it until the car confirms (no notice in the hero).
   await frame.waitForFunction(`/^(Låst|Ulåst)( •)? · (Låser…|Låst)$/.test((${said.toString()})())`);
+
+  // »Lås op« and the lid are held until the key is full (the owner, 23 Dec). What may move the car carries a token.
+  const confirmed = async () => (await calls(page, 'vehicle_command')).filter(c => c.confirmation !== undefined);
+  const looks = (id, look) => frame.waitForFunction(([name, wanted]) => document.querySelector(
+    `#vehicle-view section[aria-label="Bilens status"] [data-car-key=${name}]`)?.getAttribute('data-look') === wanted,
+  [id, look], {timeout: 8000});
+  const finger = async id => {
+    await looks(id, 'rest');
+    const box = await hero.locator(`[data-car-key=${id}]`).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await looks(id, 'held');
+  };
+  const before = (await confirmed()).length;
+  await looks('door', 'rest');
+  await door.tap();
+  await frame.waitForFunction(`(${said.toString()})() === 'Låst · Hold nede'`, null, {timeout: 1000});
+  await finger('door');
+  await sleep(700);
+  await page.mouse.up();
+  await sleep(1000);
+  assert.equal((await confirmed()).length, before, 'a tap and an early lift send nothing');
+  await finger('door');
+  await looks('door', 'done');
+  await sleep(300);
+  await page.mouse.up();
+  for (const direction of ['open', 'close']) {
+    await finger('trunk');
+    await hero.getByText('Sørg for at ingen står ved bilen.').waitFor({timeout: 1000});
+    await looks('trunk', 'done');
+    await page.mouse.up();
+    assert.equal((await confirmed()).at(-1).args.direction, direction);
+    await hero.locator(`[data-lid=${direction === 'open' ? 'open' : 'closed'}]`).waitFor({state: 'attached'});
+  }
+  assert.deepEqual((await confirmed()).slice(before).map(c => c.action),
+    ['unlock', 'rearTrunkToggle', 'rearTrunkToggle'], 'every full key is sent once');
+  assert.equal(await panel.getByRole('alertdialog').count(), 0, 'the hold is the answer: no question');
+  await looks('door', 'rest');
+  await door.tap();
+  await page.waitForFunction(() => window.fakeHass.hass.states['lock.model_y_lock'].state === 'locked');
 
   // Klima (the owner's rulings): off, nothing depends on it; its switch on asks first (the kit dialog).
   const on = car.getByRole('region', {name: 'Klima', exact: true}).getByRole('switch');
