@@ -1,3 +1,10 @@
+## 2.1.172
+
+- Teslaen: hold »Lås op« eller bagagerummets knap inde, til den er fyldt. Så sendes det, uden et ekstra spørgsmål. Slipper I før, sker der intet. »Lås« er stadig ét tryk.
+- Er bilen ikke færdig med noget, I lige har bedt om, spørger skærmen som før.
+- Trykker I Forrige og lige efter på den sang, der spillede, vinder det sidste tryk.
+- Integration 0.1.156.
+
 ## 2.1.171
 
 - Køen: det seneste tryk vinder altid, også når I trykker flere gange i træk. En sang, der er valgt, bliver stående som valgt, til den spiller.
