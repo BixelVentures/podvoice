@@ -1,0 +1,6 @@
+# Home Assistant fetches this repository as a zip file and refuses one that unpacks to more than 100 MB.
+# Only what a home needs is in that file; a clone still holds everything.
+/.github export-ignore
+/docs export-ignore
+/podview export-ignore
+/tests export-ignore
