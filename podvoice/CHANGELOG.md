@@ -1,3 +1,9 @@
+## 2.1.169
+
+- Stryg tre fingre mod højre på Hjem, og I ser jeres hus i 3D, tegnet i prikker. Drej, zoom, skift etage og gå ind i et rum. Vælg husets fil i Home Assistant under PodVoice, Konfigurer, Husets plan. Filen bliver hjemme.
+- Gamle svar bliver lavet om til de nye visuelle svar, én gang og stille i baggrunden. Kun det, der blev sagt dengang, bruges.
+- Integration 0.1.153.
+
 ## 2.1.168
 
 - Køkkenets skærm har sin egen faste Spotify. Spiller den fra en andens konto, er det et lån, der går tilbage. Kræver Speakers 0.26.143 og Control 0.10.68.
