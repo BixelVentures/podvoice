@@ -34,6 +34,7 @@ export const NO_ANSWER_TEXT = 'Lysstyrken kunne ikke sendes til iPad\'en. Prøv 
 export const NIGHT_NOTE = 'Om natten viser Ro et ur på sort baggrund, og skærmen dæmpes.';
 export const NIGHT_NOTE_NO_KIOSK = 'Om natten viser Ro et ur på sort baggrund. Skærmen dæmpes kun, når Home ' +
   'Assistant-appen på væggen er i kiosktilstand.';
+export const UNSEEN_TEXT = 'lyset styres ikke';
 export const UNSAVED_TEXT = 'Kunne ikke gemmes i Home Assistant. Prøv igen.';
 export const NO_ALBUM_TEXT = 'Intet delt album. Sæt linket under PodVoice › Konfigurer i Home Assistant.';
 /** Natskærm's row: »21.00–07.00 · 10 %«, without the level when the screen is not dimmed (no kiosk mode). */
@@ -120,7 +121,8 @@ function useNight(screen: WallScreen | undefined) {
   const web = kiosk.available && kiosk.enabled && !screen?.dims_screen;
   const ipad = web && isIpadCompanion(navigator);
   const eligible = ipad ? screen?.web_dim_device_id : null;
-  const opted = !!eligible && local.webDimDeviceId === eligible;
+  // Natskærm sets the night's level by itself: it is off only when switched off here.
+  const opted = !!eligible && (local.webDimDeviceId === eligible || !local.webDimOff);
   const [draft, setDraft] = useState<WallSettings>({});
   const [saving, setSaving] = useState<NightField[]>([]);
   const [failed, setFailed] = useState(false);
@@ -158,9 +160,14 @@ function useNight(screen: WallScreen | undefined) {
     until: draft.night_until ?? screen?.night_until ?? local.nightUntil,
     level: draft.night_brightness ?? screen?.night_brightness ?? null,
     web, ipad, eligible, opted,
-    remembered: !!local.webDimDeviceId && (!eligible || opted),
-    setDim: (on: boolean) => { local.setWebDimDeviceId(on && eligible ? eligible : null); },
+    remembered: opted || (!eligible && !!local.webDimDeviceId),
+    setDim: (on: boolean) => {
+      local.setWebDimDeviceId(on && eligible ? eligible : null);
+      local.setWebDimOff(!on);
+    },
     dims: screen?.dims_screen === true || opted,
+    /** Natskærm is on, and Home Assistant cannot set this iPad's light. */
+    unseen: ipad && !!screen && !eligible && !local.webDimOff,
     saving,
     failed,
     change,
@@ -178,7 +185,8 @@ export function stepTime(value: string, other: string, by: number): string {
 // Back from Natskærm's view, focus returns to its row (the »Tilbage« key that had it is gone), so the sheet keeps
 // the keyboard (Escape still closes it).
 function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; returned: boolean}) {
-  const summary = nightSummary(night.from, night.until, night.dims ? night.level : null);
+  const summary = nightSummary(night.from, night.until, night.dims ? night.level : null)
+    + (night.unseen ? ` · ${UNSEEN_TEXT}` : '');
   return (
     <ListRow tone="line" className={ROW} data-night={night.on ? 'on' : 'off'}>
       <TapButton className={cx(pressable, 'flex min-h-14 min-w-0 flex-1 items-center gap-pv-s2 text-left')}
@@ -252,7 +260,6 @@ function Main({night, onNight, onTryHand, returned}: {night: Night; onNight: () 
                 ? wakeText[webKiosk.wake] : 'Skjul sidemenuen på denne skærm'}</span>
             </span>
             <SwitchKey aria-label="PodView i fuld skærm" isSelected={webKiosk.enabled} onChange={on => {
-              if (!on) night.setDim(false);
               setWebKiosk(on);
             }} />
           </ListRow>

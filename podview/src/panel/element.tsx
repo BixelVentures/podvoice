@@ -29,12 +29,12 @@ import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBund
 import type {Upkeep} from './health';
 import {laterMissing, onLaterMissing} from './screen-chunks';
 import {currentScreen, routeArea, useNav} from './nav';
-import {useRest} from './Rest';
+import {darkHours, useRest} from './Rest';
 import {installHostLock} from './host-lock';
 import {installIdleHome} from './idle-home';
 import {wallKey} from '../lib/ha/wall';
 import type {WallScreen} from '../lib/ha/wall';
-import {useScreenSettings} from './screen-settings';
+import {dimDevice, useScreenSettings} from './screen-settings';
 import {getWebKioskSnapshot, installWebKiosk, subscribeWebKiosk} from './web-kiosk';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
@@ -73,7 +73,7 @@ const numberOption = (name: string, fallback: number) => {
 };
 
 function dimming() {
-  const {autoDim, webDimDeviceId} = useScreenSettings.getState();
+  const {autoDim, webDimDeviceId, webDimOff} = useScreenSettings.getState();
   const web = getWebKioskSnapshot();
   const wall = queryClient.getQueryData<WallScreen>(wallKey);
   // A saved opt-in survives a missing first reading after a restart. Green rechecks the live sensor,
@@ -84,7 +84,8 @@ function dimming() {
   const webKiosk = web.available && web.enabled;
   return {webKiosk,
     // Asked for in Ro whatever this page last heard about Natskærm: only Green knows whether it is on now.
-    ask: webKiosk ? webDimDeviceId : null,
+    ask: webKiosk ? dimDevice({chosen: webDimDeviceId, off: webDimOff, own: wall?.web_dim_device_id,
+      night: useRest.getState().active && darkHours()}) : null,
     device: dim && wall.device ? {id: webDimDeviceId, slug: wall.device.slug} : null};
 }
 
@@ -328,7 +329,8 @@ export class PodViewPanel extends HTMLElement {
             if (state.active !== before.active) changed();
           });
           const settings = useScreenSettings.subscribe((state, before) => {
-            if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId) changed();
+            if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId
+              || state.webDimOff !== before.webDimOff) changed();
           });
           let web = getWebKioskSnapshot();
           const kiosk = subscribeWebKiosk(() => {
