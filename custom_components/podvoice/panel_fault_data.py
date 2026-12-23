@@ -30,7 +30,8 @@ ACTIONS = frozenset(DEVICE_EVENTS) | frozenset(
     (
         "card_received card_rendered card_display recipe_add recipe_duplicate "
         "read wall radio_read speaker_rooms "
-        "start move play skip volume mute seek queue_jump queue_add light timer robot vehicle task_read "
+        "start move play skip skip_next skip_previous volume mute seek "
+        "queue_jump queue_add light timer robot vehicle task_read "
         "vehicle_status vehicle_history vehicle_prepare vehicle_climate_on vehicle_climate_off "
         "vehicle_temperature vehicle_defrost_on vehicle_defrost_off vehicle_driver_seat "
         "vehicle_passenger_seat vehicle_lock vehicle_unlock vehicle_trunk "
@@ -64,7 +65,8 @@ CODES = UNKNOWN_EFFECTS | frozenset(
 # Only paths with a terminal outcome for every measured attempt have a denominator.
 MEASURED = frozenset(
     (
-        "start move play skip volume mute seek queue_jump queue_add light task_write command radio talk "
+        "start move play skip skip_next skip_previous volume mute seek "
+        "queue_jump queue_add light task_write command radio talk "
         "navigation ro_open ro_close scroll press voice_music_start recipe_add recipe_duplicate"
     ).split()
 )

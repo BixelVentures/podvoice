@@ -307,6 +307,62 @@ describe('Musik on the HA panel', () => {
       .toEqual({shown: 'media_player.stue', told: false});
   }, 30_000);
 
+  it('after acceptance, the destination can report a new song before the source goes quiet', async () => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('accepted');
+    await waitFor(() => { expect(commands.store.getState().wishes['music:move']?.phase).toBe('awaiting'); });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+    });
+    expect(useSpeakers.getState().nextDestination).not.toBe('media_player.stue');
+    act(() => { fake.patch('media_player.kokkenalrum', 'unavailable'); });
+    expect(useSpeakers.getState().nextDestination).not.toBe('media_player.stue');
+    act(() => {
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+    });
+    expect(useSpeakers.getState().nextDestination).toBe('media_player.stue');
+    expect(called('music_move')).toHaveLength(1);
+  });
+
+  it('a rejected move stays rejected when the source later goes idle', async () => {
+    const user = userEvent.setup();
+    mount();
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    answer('rejected');
+    await waitFor(() => { expect(commands.store.getState().outcomes['music:move']?.as).toBe('rejected'); });
+    act(() => {
+      fake.patch('media_player.stue', 'playing', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: 'spotify:track:next'});
+      fake.patch('media_player.kokkenalrum', 'idle', {media_title: undefined, media_content_id: undefined});
+    });
+    expect(commands.store.getState().outcomes['music:move']?.as).toBe('rejected');
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+    expect(called('music_move')).toHaveLength(1);
+  });
+
+  it('missing track IDs do not turn an unrelated paused song into a completed move', async () => {
+    const user = userEvent.setup();
+    mount();
+    act(() => { fake.patch('media_player.kokkenalrum', 'playing', {media_content_id: undefined}); });
+    const answer = heldMove();
+    const {speakers} = await openSheet(user);
+    await user.click(speakers.getByRole('button', {name: 'Stue'}));
+    act(() => {
+      fake.patch('media_player.stue', 'paused', {media_title: 'Flume', podconnect_account: 'own',
+        podconnect_source: 'spotify', media_content_id: undefined});
+    });
+    answer('accepted');
+    await waitFor(() => { expect(commands.store.getState().wishes['music:move']?.phase).toBe('awaiting'); });
+    expect(useSpeakers.getState().nextDestination).toBeNull();
+  });
+
   it('a move that is not confirmed is told on the speaker that was tapped, until the next tap; the player stays',
     async () => {
       const user = userEvent.setup();

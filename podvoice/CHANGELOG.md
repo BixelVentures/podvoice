@@ -1,3 +1,7 @@
+## 2.1.166
+
+- PodView følger begge rum, når højttaleren og sangen skifter samtidig. Fejloversigten skelner sangskift frem og tilbage og adskiller afbrudt skærmlås fra afvisning. Integration 0.1.150. Som 2.1.164 kræves Speakers 0.26.142 og Control 0.10.67.
+
 ## 2.1.164
 
 - Skift Spotify-profil i søgefeltet i Find musik. Forslag og lister følger den valgte, og højttaleren skifter, når næste sang startes. Kræver Speakers 0.26.142 og Control 0.10.67.

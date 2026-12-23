@@ -287,10 +287,12 @@ export function musicCommands(store: CommandStore = appCommands) {
       store.send({
         key: MOVE_KEY,
         entityId: to,
+        alsoObserve: from,
         value: to,
         // The song may change on the way (it ended, or Next): playing there while the old room is quiet is the move too.
-        confirm: entity => ownMusic(entity) && (before === undefined || contentOf(entity) === before ||
-          (enginePlaying(entity?.state) && !isActive(store.source.read(from)))),
+        confirm: entity => ownMusic(entity) && (
+          (typeof before === 'string' && before.length > 0 && contentOf(entity) === before) ||
+          (entity?.state === 'playing' && store.source.read(from)?.state === 'idle')),
         observed: () => store.source.read(to),
         call: () => bridgeCall({domain: 'podvoice', service: 'music_move', returnResponse: true,
           data: {entity_id: from, target_entity_id: to}}, store.source),

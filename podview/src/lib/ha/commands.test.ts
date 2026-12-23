@@ -222,7 +222,7 @@ describe('HA command lifecycle', () => {
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS + NOTICE_MS);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
       ['volume', 'ok', 100],
-      ['skip', 'unconfirmed', WISH_TIMEOUT_MS, undefined, {stage: 'command_confirm', cause: 'unobserved'}],
+      ['skip_next', 'unconfirmed', WISH_TIMEOUT_MS, undefined, {stage: 'command_confirm', cause: 'unobserved'}],
     ]);
   });
 
@@ -241,8 +241,8 @@ describe('HA command lifecycle', () => {
     await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
     expect(fake.calls).toHaveLength(2);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['skip', 'rejected', 10, undefined, {stage: 'command_send', cause: 'ha_service'}],
-      ['skip', 'ok', 100],
+      ['skip_next', 'rejected', 10, undefined, {stage: 'command_send', cause: 'ha_service'}],
+      ['skip_previous', 'ok', 100],
     ]);
     store.dispose();
   });
@@ -285,7 +285,7 @@ describe('HA command lifecycle', () => {
     mediaCommands(store).skip('media_player.kokkenalrum', 'next');
     await vi.advanceTimersByTimeAsync(NOTICE_MS);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['skip', 'policy', expect.any(Number), undefined, {stage: 'command_send', cause: 'validation'}],
+      ['skip_next', 'policy', expect.any(Number), undefined, {stage: 'command_send', cause: 'validation'}],
     ]);
   });
 
@@ -595,7 +595,7 @@ describe('HA command lifecycle', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.calls).toHaveLength(1);
     expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
-      ['skip', 'rejected', 30, undefined, {stage: 'command_send', cause: 'ha_service'}],
+      ['skip_next', 'rejected', 30, undefined, {stage: 'command_send', cause: 'ha_service'}],
     ]);
     expect(store.store.getState().wishes[skipKey(id)]?.phase).toBe('rejected');
     store.dispose();
