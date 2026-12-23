@@ -67,6 +67,31 @@ def test_a_plan_is_kept_as_it_was_written():
     assert read(lambda plan: plan["storeys"][0].pop("openings"))["storeys"][0]["openings"] == []
 
 
+def test_the_car_s_place_is_kept_and_may_be_left_out():
+    car = {"at": [350, 90.5], "angle": 90, "length": 40}
+    assert read(lambda plan: plan.update(car=car))["car"] == car
+    assert "car" not in read()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"at": [1]},
+        {"at": "her"},
+        {"angle": 361},
+        {"angle": "90"},
+        {"length": 0},
+        {"length": -4},
+        {"length": True},
+        {"plate": "AB 12 345"},
+    ],
+)
+def test_a_car_s_place_that_is_none(change):
+    car = {"at": [350, 90], "angle": 90, "length": 40} | change
+    assert refused_after(lambda plan: plan.update(car=car)) == "house_invalid"
+    assert refused_after(lambda plan: plan.update(car=[])) == "house_invalid"
+
+
 def test_a_file_that_is_no_plan():
     for raw in (b"", b"hej", b"\xff\xfe", b"[]", b"null", b'{"rooms": []}', b"[" * 5000):
         assert refused(raw) == "house_unreadable", raw[:20]

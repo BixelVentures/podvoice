@@ -5,8 +5,9 @@ Home Assistant only (HA's Store: it survives a restart and is part of a backup),
 signed-in panel when the house is opened (podvoice/house_read).
 
 The file: {"schema_version": 1, "storeys": [{"name", "outline", "rooms": [{"name", "outline", "label"?}], "stairs"?,
-"openings"?}]}, the lowest storey first. An outline is its corners [x, y] in any one unit; stairs and openings are
-lists of outlines; a label is where the room's name stands.
+"openings"?}], "car"?: {"at", "angle", "length"}}, the lowest storey first. An outline is its corners [x, y] in any one
+unit; stairs and openings are lists of outlines; a label is where the room's name stands. The car stands by the lowest
+storey: its middle, which way its nose points (degrees from the x axis towards the y axis) and how long it is.
 """
 
 from __future__ import annotations
@@ -109,6 +110,13 @@ def _storey(value: Any) -> dict:
     }
 
 
+def _car(value: Any) -> dict:
+    _keys(value, {"at", "angle", "length"})
+    angle, length = _number(value["angle"]), _number(value["length"])
+    _need(-360 <= angle <= 360 and length > 0)
+    return {"at": _point(value["at"]), "angle": angle, "length": length}
+
+
 def read_plan(raw: bytes) -> dict:
     """The plan in a file, checked down to every number; PlanError says why not."""
     if len(raw) > MAX_BYTES:
@@ -122,10 +130,13 @@ def read_plan(raw: bytes) -> dict:
         raise PlanError("house_unreadable")
     if version > SCHEMA_VERSION:
         raise PlanError("house_version")
-    _keys(plan, {"schema_version", "storeys"})
+    _keys(plan, {"schema_version", "storeys"}, {"car"})
     storeys = plan["storeys"]
     _need(isinstance(storeys, list) and 0 < len(storeys) <= MAX_STOREYS)
-    return {"schema_version": version, "storeys": [_storey(storey) for storey in storeys]}
+    house = {"schema_version": version, "storeys": [_storey(storey) for storey in storeys]}
+    if "car" in plan:
+        house["car"] = _car(plan["car"])
+    return house
 
 
 def _read_file(path: Path) -> bytes:

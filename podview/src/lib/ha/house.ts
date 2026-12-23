@@ -21,6 +21,7 @@ const planSchema = z.object({
     stairs: z.array(outline).max(8),
     openings: z.array(outline).max(8),
   })).min(1).max(4),
+  car: z.object({at: point, angle: z.number().min(-360).max(360), length: z.number().positive().max(LIMIT)}).optional(),
 });
 
 export type HousePlan = z.infer<typeof planSchema>;
