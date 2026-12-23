@@ -1,6 +1,7 @@
 ## 2.1.174
 
 - »Fortsæt her«: Tager en af jer sin egen musik med, fx ud i bilen, står den sang, I forlod, klar i køkkenet fra samme sted. Et tryk spiller den videre. Kræver Speakers 0.26.147, Control 0.10.72 og hjemmets faste Spotify-profil.
+- Kø og Find musik viser ikke længere en tom skærm, når de åbnes lige efter start.
 
 ## 2.1.173
 
