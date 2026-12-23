@@ -70,6 +70,7 @@ export const FAILURE = {
 const REASON = new Map<unknown, string>([
   ['unknown_room', FAILURE.unknownRoom], ['no_credit', FAILURE.noCredit], ['missing_key', FAILURE.missingKey],
   ['invalid_key', FAILURE.invalidKey], ['provider_down', FAILURE.providerDown],
+  ['starting', FAILURE.waking],
 ]);
 /** These do not pass by themselves: they stand until the user acts. */
 const STANDING: ReadonlySet<string | null> = new Set([FAILURE.noCredit, FAILURE.missingKey, FAILURE.invalidKey]);

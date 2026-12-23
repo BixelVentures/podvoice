@@ -172,6 +172,14 @@ async def _refresh_room_names(attention: Any) -> None:
         _LOG.info("podconnect rooms: %s", _ROOM_NAMES)
 
 
+def _require_tools(tools: Any) -> None:
+    """A talk keeps the functions it opens with, so none opens before the first list is known."""
+    if tools.starting:
+        from .talk import TalkUnavailable
+
+        raise TalkUnavailable("starting", "PodVoice starter. Vent et øjeblik")
+
+
 def _room_context(room_id: str) -> str:
     """WHERE a conversation stands, in the model's own words: its room's speaker."""
     speaker = _room_speaker_name(room_id)
@@ -591,7 +599,7 @@ async def run(cfg: Config) -> None:
     usage: UsageMeter | None = None
     probe: asyncio.Task | None = None
     prewarm: asyncio.Task | None = None
-    probe_task: asyncio.Task | None = None  # periodic MCP real-probe
+    opening: asyncio.Task | None = None  # what waits for Home Assistant, then the periodic probe
 
     if not cfg.rooms:
         _LOG.error("no rooms configured (set the Voice-PE -> room map); panel only")
@@ -714,30 +722,6 @@ async def run(cfg: Config) -> None:
         tools.podview_receipts.switch_new_answers(bool(saved["new_answers"]))
         return saved
 
-    if attention is not None:
-        # Room names power the model's default speaker (see _build_session): without
-        # them every media call fails with HA's "multiple targets".
-        # The health probe keeps asking when Speakers is not up yet.
-        with contextlib.suppress(Exception):
-            await _refresh_room_names(attention)
-        if not _ROOM_NAMES:
-            _LOG.info("podconnect rooms: none yet")
-    await tools.start()  # fetch the MCP tool list BEFORE sessions copy declarations
-    artifact_kind, artifact_sha = runtime_artifact_identity()
-    discovery = tools.discovery_status()
-    _LOG.info(
-        "startup identity version=%s git_sha=%s artifact=%s:%s engine=gpt-live "
-        "prompt=v%s:%s tool_schema=%s mcp_api=%s",
-        __version__,
-        os.environ.get("PODVOICE_GIT_SHA", "unknown"),
-        artifact_kind,
-        artifact_sha,
-        PROMPT_VERSION,
-        hashlib.sha256(SYSTEM_PROMPT_DA.strip().encode()).hexdigest(),
-        discovery.get("schema_sha256") or "unavailable",
-        discovery.get("api_id") or "unavailable",
-    )
-
     async def _probe_loop() -> None:
         # Healthy discovery is re-proved periodically. A connection-shaped failure
         # wakes this loop and follows ToolRouter's bounded 1/2/5/10/30/60 recovery
@@ -750,7 +734,6 @@ async def run(cfg: Config) -> None:
                 with contextlib.suppress(Exception):
                     await tools.probe()
 
-    probe_task = asyncio.create_task(_probe_loop(), name="mcp-probe")
     if mcp is None:
         _LOG.warning(
             "no SUPERVISOR_TOKEN and no ha_mcp_token — home control disabled "
@@ -814,6 +797,7 @@ async def run(cfg: Config) -> None:
     async def _prepare_talk(room, owner, sdp):
         if not cfg.openai_api_key or room not in sessions or attention is None:
             raise ValueError("unavailable")
+        _require_tools(tools)
         await tools.prepare_wall_timers()
         return await tickets.prepare(
             room, owner, cfg.openai_api_key, _wall_preparation(cfg, tools, room), sdp
@@ -821,6 +805,7 @@ async def run(cfg: Config) -> None:
 
     def _make_talk(send_json, send_bytes, model=None, voice=None, room=None):
         """One Talk socket's engine (the Talk tab, or the wall's long press for ``room``)."""
+        _require_tools(tools)
         session, link = _make_talk_session(
             cfg,
             send_json,
@@ -1006,9 +991,36 @@ async def run(cfg: Config) -> None:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
 
-    _LOG.info("PodVoice ready — rooms: %s", list(sessions))
-    for s in sessions.values():
-        await s.start()
+    async def _open_rooms() -> None:
+        """What waits for Home Assistant. The panel is already served, however slow HA is."""
+        # Room names power the model's default speaker (see _build_session): without
+        # them every media call fails with HA's "multiple targets".
+        # The health probe keeps asking when Speakers is not up yet.
+        with contextlib.suppress(Exception):
+            await _refresh_room_names(attention)
+        if not _ROOM_NAMES:
+            _LOG.info("podconnect rooms: none yet")
+        await tools.start()  # a Voice PE hears nobody before Chad knows the home's functions
+        artifact_kind, artifact_sha = runtime_artifact_identity()
+        discovery = tools.discovery_status()
+        _LOG.info(
+            "startup identity version=%s git_sha=%s artifact=%s:%s engine=gpt-live "
+            "prompt=v%s:%s tool_schema=%s mcp_api=%s",
+            __version__,
+            os.environ.get("PODVOICE_GIT_SHA", "unknown"),
+            artifact_kind,
+            artifact_sha,
+            PROMPT_VERSION,
+            hashlib.sha256(SYSTEM_PROMPT_DA.strip().encode()).hexdigest(),
+            discovery.get("schema_sha256") or "unavailable",
+            discovery.get("api_id") or "unavailable",
+        )
+        for s in sessions.values():
+            await s.start()
+        _LOG.info("PodVoice ready — rooms: %s", list(sessions))
+        await _probe_loop()
+
+    opening = asyncio.create_task(_open_rooms(), name="open-rooms")
     # Pre-warm the fixed spoken lines in the assistant's voice so the first error is
     # instant AND cached for when the live connection is later down (the whole point of
     # a spoken error). Degrades to a tone if the key/API is unavailable.
@@ -1031,16 +1043,19 @@ async def run(cfg: Config) -> None:
         _LOG.info("pre-warming spoken lines in the assistant's voice")
     if attention is not None:
         probe = asyncio.create_task(_health_probe(cfg, hub, attention), name="health-probe")
+    # A fault in opening the rooms ends PodVoice, so the Supervisor starts it again.
+    opening.add_done_callback(lambda _: stop.set())
     try:
         await stop.wait()
+        if opening.done():
+            opening.result()
     finally:
         await lag_monitor.aclose()
         _LOG.info("PodVoice shutting down — restoring music")
-        for task in (probe, prewarm, probe_task, phase_refresh, history_tidy, answer_remake):
+        for task in (opening, probe, prewarm, phase_refresh, history_tidy, answer_remake):
             if task is not None:
                 task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+                await asyncio.wait({task})
         if answer_trial is not None:
             await answer_trial.aclose()
         if live_eval_service is not None:

@@ -183,6 +183,7 @@ describe('Wall talk outcome reporting', () => {
     ['missing_key', 'Nøglen til OpenAI mangler. Tilføj den i PodVoice.', true],
     ['invalid_key', 'Nøglen til OpenAI blev afvist. Ret den i PodVoice.', true],
     ['provider_down', 'Taletjenesten er nede lige nu. Prøv om lidt.', false],
+    ['starting', 'PodVoice starter. Vent et øjeblik', false],
     ['private new code', 'Samtalen kunne ikke starte', false],
   ])('says why the talk cannot start: %s', async (code, failure, stands) => {
     const {deps, start, send, close} = fixture();

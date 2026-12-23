@@ -544,6 +544,11 @@ class ToolRouter:
     # ------------------------------------------------------------------ startup
     healthy: bool = True  # last REAL-probe outcome; wake speaks up when False
 
+    @property
+    def starting(self) -> bool:
+        """Home Assistant has not answered yet, with functions or with a failure."""
+        return self._discovery.retry_state == "starting"
+
     async def start(self) -> None:
         """Fetch the Assist tool list once at boot and fail closed on discovery."""
         await self.probe()
