@@ -1,3 +1,9 @@
+## 2.1.173
+
+- Køen: sangen, der spiller, står øverst, og det, der kommer, står under den. Træk ned for at se de sange, I har hørt, og tryk på en for at spille den igen. De hørte sange kræver Speakers 0.26.146.
+- Trykker I på en sang langt nede, svarer rækken med det samme, og listen glider på plads, når sangen spiller.
+- Integration 0.1.157.
+
 ## 2.1.172
 
 - Teslaen: hold »Lås op« eller bagagerummets knap inde, til den er fyldt. Så sendes det, uden et ekstra spørgsmål. Slipper I før, sker der intet. »Lås« er stadig ét tryk.

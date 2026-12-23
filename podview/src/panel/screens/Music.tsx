@@ -20,6 +20,7 @@ import {enginePlaying, isMuted, lastKnownPlayers, media, muteKey, playerModel, p
 import type {PlayState} from '../../lib/ha/media';
 import {SHELVES, startItemOf, useLibraryShelf, usePicks} from '../../lib/ha/find-music';
 import type {FindItem} from '../../lib/ha/find-music';
+import {useFollowedMusic} from '../../lib/ha/followed';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
 import {accountOf, handoverCover, interruptedTrack, isActive, MOVE_KEY, movingTo, sharedSpotify, START_KEY, startMusic,
   watchSpeakerSelection, useSpeakers} from '../../lib/ha/podconnect';
@@ -328,13 +329,16 @@ function transportProps(entityId: string, c: ReturnType<typeof useControls>, liv
 // keys and options: one cache, one call for both), and only while it is shown. Without AI picks (the add-on is
 // down or has no AI, as on HA Green) the suggestion row is left out; »Hør igen« and Find musik stand. A tap starts it
 // where the next start goes (Afspil på), as on Find musik, and the last tap wins; the AI never plays by itself.
+// Music that somebody took along from this room (followed.ts) takes the suggestion's place: »Fortsæt her · fra 2:31«.
 function useIdleRows(destination: string | null, shown: boolean): {label: string; rows: IdleRow[]}[] {
   const {weather} = useCatalog();
   const now = useNow();
   const recent = useLibraryShelf(SHELVES[1], shown);
   const selected = useSpeakers(state => state.nextDestination);
   const entity = useEntity(shown ? destination : null);
-  const offer = useLink().connected ? interruptedTrack(entity) : null;
+  const {connected} = useLink();
+  const offer = connected ? interruptedTrack(entity) : null;
+  const followed = useFollowedMusic(connected ? entity : null);
   const picks = usePicks(shown, weather[0] ?? null);
   const start = useStore(commands.store, state => state.wishes[START_KEY]);
   const starting = start?.phase === 'sending' || start?.phase === 'awaiting' ? (start.value as string) : null;
@@ -357,9 +361,19 @@ function useIdleRows(destination: string | null, shown: boolean): {label: string
         artwork: offer.artwork_url, resumeId: offer.id}, 'idle');
     },
   };
-  const again = (recent.data?.items ?? []).filter(item => item.uri !== offer?.uri);
+  const along: IdleRow | null = followed && {
+    title: followed.offer.title, cover: followed.offer.artwork_url, label: `Fortsæt ${followed.offer.title} her`,
+    sub: `Fortsæt her · fra ${clock(followed.seconds)}`,
+    onPress: () => {
+      const {id, uri, title, artists, artwork_url: artwork} = followed.offer;
+      startMusic(destination, {uri, kind: 'music', title, artist: artists.join(', '), artwork, followedId: id}, 'idle');
+    },
+  };
+  const again = (recent.data?.items ?? [])
+    .filter(item => item.uri !== offer?.uri && item.uri !== followed?.offer.uri);
   return [
-    resume ? {label: 'Fortsæt', rows: [resume]} : {
+    followed && along ? {label: `${followed.offer.name} hører musik et andet sted`, rows: [along]}
+    : resume ? {label: 'Fortsæt', rows: [resume]} : {
       label: picks.data?.stale ? 'Seneste forslag' : discoveryPeriodLabel(now),
       rows: shelf?.items.slice(0, 1).map(item => row(item, item.kind === 'track'
         ? item.byline ?? '' : 'Spotify-playliste')) ?? []},

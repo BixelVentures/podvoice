@@ -10,7 +10,7 @@ it('keeps art behind the mix title and on every kind of music card, even with no
     <QuickPick {...item} />
     <TopResult {...item} />
     <ShelfTile {...item} round />
-    <QueueRow {...item} artist="Test" index={1} />
+    <QueueRow {...item} line artist="Test" />
   </>);
   expect(container.querySelectorAll('[data-cover="art"]')).toHaveLength(5);
   expect(container.querySelector('[data-cover="placeholder"]')).toBeNull();

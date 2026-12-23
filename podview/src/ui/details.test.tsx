@@ -31,15 +31,12 @@ describe('the small things a trained eye sees (owner, 22 Dec)', () => {
   });
 
   it('the queue\'s line is a straight one of its own, not a shadow that bends round the row\'s corners', () => {
-    const row = (index: number) => render(<QueueRow index={index} title="Sang" artist="Kunstner" label="Afspil" />)
-      .container.querySelector('button')?.className ?? '';
-    expect(row(2)).toContain('before:h-px');
-    expect(row(2)).not.toContain('shadow-[inset');
-    expect(row(1)).not.toContain('before:h-px');
-    // It ends where the list ends, also past the options' key beside the row.
-    const beside = render(<QueueRow index={2} title="Sang" artist="Kunstner" label="Afspil"
-      options={{label: 'Valg', onPress: () => undefined}} />).container.querySelector('button')?.className;
-    expect(beside).toContain('before:-right-15');
+    const row = (line: boolean) => render(<QueueRow line={line} title="Sang" artist="Kunstner" label="Afspil"
+      options={{label: 'Valg', onPress: () => undefined}} />).container.firstElementChild?.className ?? '';
+    // It is the whole row's, so it ends where the list ends, also past the options' key.
+    expect(row(true)).toContain('before:h-px');
+    expect(row(true)).not.toContain('shadow-[inset');
+    expect(row(false)).not.toContain('before:h-px');
   });
 
   it('the timer\'s dots start where its words end', () => {

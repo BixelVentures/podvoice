@@ -1056,6 +1056,24 @@ async def test_a_row_the_last_jump_passed_over_can_be_chosen_while_podconnect_of
     ] == "queue_changed"
 
 
+async def test_the_songs_heard_before_are_told_newest_last_and_can_be_chosen(setup):
+    # The newest is the last one, also when PodConnect tells more than the wall draws.
+    row = queue_value()["items"][0]
+    heard = [{**row, "option_id": f"{n:024x}", "name": f"Hørt {n}"} for n in range(22)]
+    hass = setup(handlers={"get_room_queue_controls": {**queue_value(), "played": heard}})
+    told = (await module.music_queue(hass, KITCHEN))["played"]
+    assert [song["id"] for song in told] == [f"{n:024x}" for n in range(2, 22)]
+    assert (await module.music_queue_play(hass, KITCHEN, f"{21:024x}", row["uri"]))["ok"]
+    assert hass.calls[-1][1]["args"]["occurrence_id"] == f"{21:024x}"
+
+
+async def test_none_heard_yet_is_not_the_same_as_a_podconnect_that_does_not_tell(setup):
+    hass = setup(handlers={"get_room_queue_controls": {**queue_value(), "played": []}})
+    assert (await module.music_queue(hass, KITCHEN))["played"] == []
+    hass = setup(handlers={"get_room_queue_controls": queue_value()})
+    assert "played" not in await module.music_queue(hass, KITCHEN)
+
+
 async def test_a_short_idle_between_two_songs_does_not_end_the_choice(setup, quick):
     # The song pressed before this one begins: the room is idle for a moment. Nobody paused it.
     def room(value):

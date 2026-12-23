@@ -1,9 +1,9 @@
-// Musik-Koe, the player's »Nu og kø« (design canvas): the heading »Kø« (with a line only when the rows are missing
-// or late; owner 30 Nov: no »20 numre · Køkkenalrum«), then one card of rows. The current song is just row 1 (no separate card, no »Næste«): bold dark ink with three moving
-// bars (owner decision 25 Nov: no coral, coral is the timer's), or a pause mark while paused. A tapped row is pressed
-// at once (grey surface, a small press) and shows a spinner in its number's place (its words stay) until the player
-// confirms; only then does the caller reorder (nothing moves under the finger). No drag sorting, no handle (16 Nov). Presentational: every
-// press is the caller's. A row is chosen by a tap only: scrolling the queue never starts a song (TapButton).
+// Musik-Koe, »Før og nu« (owner, 23 Dec: »'nu spiller' skal ligesom stå øverst og så kan man så scrolle modsat og se
+// afspilte«): one card of rows in the order they are heard. The songs heard before lie above, dimmed; the one that
+// plays is marked in its place; what comes follows. No numbers and no word for where a song comes from. The heading
+// »Kø« has a line only when the rows are missing or late (owner, 30 Nov). A tapped row is pressed at once and waits
+// on its picture (its words stay) until the player confirms. No drag sorting, no handle (16 Nov). Presentational:
+// every press is the caller's. A row is chosen by a tap only: scrolling the queue never starts a song (TapButton).
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode, Ref} from 'react';
 import {TRANSITION} from '../lib/motion/tokens';
@@ -83,20 +83,18 @@ export function QueueSpinner() {
   );
 }
 
-// The line between two rows: straight and as wide as the list, not bent by the row's round corners. Beside a row stands
-// its options key (44 px, 16 px from it), which the line passes over.
-const LINE = 'before:absolute before:left-3 before:top-0 before:h-px before:bg-pv-ink/7';
+/** Every row is this tall, so the list knows where a row stands without measuring it. */
+export const QUEUE_ROW = 80;
 
 export interface QueueRowProps {
-  /** The row's place in the list (1 is the current song). */
-  index: number;
   title: string;
   artist: string;
   cover?: string | null;
   mark?: QueueMark;
-  /** Where the song comes from, quiet at the row's end. It takes only the room the title leaves, so the words never
-   *  move when it arrives late; without room for a word of it, it is not shown. */
-  from?: string;
+  /** A song that was heard: it lies above the one that plays, dimmed. */
+  heard?: boolean;
+  /** The card's first row has no line above it, and nor has a row beside the song that plays. */
+  line?: boolean;
   /** A short line in place of the artist (a choice that did not play: »Kunne ikke afspilles«). */
   note?: string | null;
   /** The row's accessible name (what a tap does). */
@@ -108,71 +106,63 @@ export interface QueueRowProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-export function QueueRow({index, title, artist, cover, mark = null, from = '', note = null, label,
+/** One song. Its mark (the moving bars, a pause, the wait for a chosen song) stands on its picture, so the title has
+ * the row to itself. The song that plays stands on a grey surface. */
+export function QueueRow({title, artist, cover, mark = null, heard = false, line = true, note = null, label,
   isDisabled = false, onPress, ref, options, ...data}: QueueRowProps) {
   const current = mark === 'playing' || mark === 'paused';
   const starting = mark === 'starting';
   const reduced = useReducedMotion() ?? false;
-  const row = (
-    <TapButton
-      {...data}
-      ref={ref}
-      className={cx(pressable, 'grid h-[72px] grid-cols-[32px_56px_minmax(0,1fr)]',
-        options ? '-ml-3 min-w-0 flex-1' : '-mx-3 w-[calc(100%+24px)]',
-        'items-center gap-3.5 rounded-[14px] px-3 text-left data-[pressed]:bg-pv-surface-2',
-        'data-[focus-visible]:outline-offset-0 data-[disabled]:opacity-100',
-        'relative', index > 1 && [LINE, options ? 'before:-right-15' : 'before:right-3'])}
-      aria-label={label}
-      {...(current ? {'aria-current': 'true' as const} : {})}
-      data-mark={mark ?? 'none'}
-      isDisabled={isDisabled}
-      {...(onPress ? {onPress} : {})}
-    >
-      <span className="flex h-8 items-center justify-center">
-        {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={20} />
-          : starting ? <QueueSpinner /> : (
-            <span className="text-[15px] font-medium text-pv-ink-3 tabular-nums">{index}</span>
-          )}
-      </span>
-      <motion.span className="relative size-14 overflow-hidden rounded-lg bg-pv-placeholder"
-        initial={false} animate={{scale: starting ? 0.94 : 1}}
-        transition={reduced ? TRANSITION.reduced : TRANSITION.quick}>
-        <MusicArtwork title={title} src={cover} />
-      </motion.span>
-      {/* One line of a wrapping row: what does not fit beside the words falls under it, out of sight. */}
-      <span className={cx('flex h-14 min-w-0 flex-wrap content-start gap-x-pv-s2 overflow-hidden', from && '-mr-4')}>
-        <span className={cx('flex h-full min-w-0 flex-auto flex-col justify-center',
-          from ? 'max-w-[calc(100%-16px)]' : 'max-w-full')}>
-          <span className={cx('truncate text-[17px]', current ? 'font-extrabold' : 'font-bold')}>{title}</span>
-          {/* Starting, the row keeps its words: the pending mark in the number's place says it (owner, 30 Nov: no
-              »Afspil« → »Starter…« → »Spiller« flash). */}
-          <span className={cx('truncate text-[15px]', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
+  return (
+    <div className={cx('relative -mx-3 flex h-20 items-center gap-2 rounded-[18px]', options && 'pr-3',
+      current && 'bg-pv-surface-2',
+      line && 'before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-pv-ink/7')}>
+      <TapButton
+        {...data}
+        ref={ref}
+        className={cx(pressable, 'grid h-20 min-w-0 flex-1 grid-cols-[56px_minmax(0,1fr)] items-center gap-4',
+          'rounded-[18px] px-3 text-left data-[pressed]:bg-pv-surface-2 data-[focus-visible]:outline-offset-0',
+          'data-[disabled]:opacity-100')}
+        aria-label={label}
+        {...(current ? {'aria-current': 'true' as const} : {})}
+        data-mark={mark ?? 'none'}
+        isDisabled={isDisabled}
+        {...(onPress ? {onPress} : {})}
+      >
+        <motion.span className="relative size-14 overflow-hidden rounded-lg bg-pv-placeholder"
+          initial={false} animate={{scale: starting ? 0.94 : 1}}
+          transition={reduced ? TRANSITION.reduced : TRANSITION.quick}>
+          <span className={cx('absolute inset-0', heard && !starting && 'opacity-45')}>
+            <MusicArtwork title={title} src={cover} />
+          </span>
+          {mark ? (
+            <span className="absolute inset-0 grid place-items-center bg-pv-surface/80">
+              {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={22} />
+                : <QueueSpinner />}
+            </span>
+          ) : null}
+        </motion.span>
+        <span className="flex min-w-0 flex-col justify-center">
+          <span className={cx('truncate text-pv-label font-bold', heard && !starting && 'text-pv-ink-3')}>{title}</span>
+          {/* Starting, the row keeps its words: the pending mark on its picture says it (owner, 30 Nov: no »Afspil« →
+              »Starter…« → »Spiller« flash). */}
+          <span className={cx('truncate text-pv-body', note && !starting ? 'text-pv-ink-2' : 'text-pv-ink-3')}>
             {starting ? artist : note ?? artist}</span>
         </span>
-        {from ? (
-          <span className="flex h-full max-w-[200px] flex-[1000_1_96px] items-center justify-end" data-from="">
-            <span className="truncate text-[15px] text-pv-ink-3">{from}</span>
-          </span>
-        ) : null}
-      </span>
-    </TapButton>
-  );
-  return (
-    <>
-      {row}
+      </TapButton>
       {options ? <Button icon="options" variant="quiet" size={44} aria-label={options.label}
         aria-haspopup="dialog" data-queue-options="" onPress={options.onPress} /> : null}
-    </>
+    </div>
   );
 }
 
 /** A row's place while the queue is read: the real row's size, pulsing softly, hidden from assistive technology. */
-export function QueuePlaceholder({index}: {index: number}) {
+export function QueuePlaceholder({line = true}: {line?: boolean}) {
   const reduced = useReducedMotion() ?? false;
   return (
-    <div className={cx('-mx-3 grid h-[72px] grid-cols-[32px_56px_minmax(0,1fr)] items-center gap-3.5 px-3',
-      'relative', index > 1 && [LINE, 'before:right-3'])} data-placeholder="true" aria-hidden="true">
-      <span />
+    <div className={cx('relative -mx-3 grid h-20 grid-cols-[56px_minmax(0,1fr)] items-center gap-4 px-3',
+      line && 'before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-pv-ink/7')}
+      data-placeholder="true" aria-hidden="true">
       <motion.span className="size-14 rounded-lg bg-pv-surface-2" initial={{opacity: 0.6}}
         {...(reduced ? {} : {animate: {opacity: [0.6, 1, 0.6]}, transition: TRANSITION.ambient()})} />
       <motion.span className="flex flex-col gap-2" initial={{opacity: 0.6}}

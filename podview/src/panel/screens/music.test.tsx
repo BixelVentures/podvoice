@@ -134,14 +134,14 @@ describe('Musik on the HA panel', () => {
     expect(await view.findByRole('button', {name: /Afspil 3 · Skinny Love · Bon Iver/})).toBeTruthy();
     // The heading has no »5 numre · Køkkenalrum« line (owner, 30 Nov): it says only why rows are missing.
     expect(document.querySelector('#queue-meta')?.textContent).toBe('');
-    // Row 1 is the current song: bold dark ink and the three bars (no coral), not a separate card.
+    // The current song: bold dark ink and the three bars on its picture (no coral), not a separate card.
     const current = view.getByRole('button', {name: /Spiller nu: Holocene · Bon Iver · Sæt på pause/});
     expect(current.getAttribute('aria-current')).toBe('true');
     expect(current.querySelector('[data-bars]')).toBeTruthy();
     expect(musicView().innerHTML).not.toMatch(/timer-accent|#B4532A|#FF7A5C/i);
     // No drag sorting: no handle, nothing draggable.
     expect(musicView().querySelector('[draggable="true"], [data-handle]')).toBeNull();
-    // The speaker does not confirm yet: the tapped row shows the pending mark in its number's place and keeps its
+    // The speaker does not confirm yet: the tapped row shows the pending mark on its picture and keeps its
     // words (owner, 30 Nov: no »Starter…« flash), and nothing moves under the finger.
     fake.mode = 'silent';
     await user.click(view.getByRole('button', {name: /Afspil 3 · Skinny Love/}));
@@ -151,7 +151,7 @@ describe('Musik on the HA panel', () => {
     expect(starting.textContent).not.toContain('Starter…');
     expect(starting.textContent).toContain('Bon Iver');
     expect(view.getByRole('button', {name: /^Afspil 2 · Re: Stacks/})).toBeTruthy();
-    // Row 1 keeps its mark until the speaker confirms (G7 #4: no »1« blinking in while the tapped row starts).
+    // Row 1 keeps its mark until the speaker confirms (G7 #4).
     expect(view.getByRole('button', {name: /Spiller nu: Holocene/}).querySelector('[data-bars]')).toBeTruthy();
     fake.mode = 'confirm';
     act(() => {
@@ -166,7 +166,6 @@ describe('Musik on the HA panel', () => {
     await waitFor(() => {
       expect(view.queryByRole('button', {name: /Re: Stacks/})).toBeNull();
     });
-    // The rows that stay keep their numbers while the rows above leave, then take their new place's number.
     expect(await view.findByRole('button', {name: /^Afspil 2 · Flume/})).toBeTruthy();
     expect(called('music_queue_play')).toHaveLength(1);
   });

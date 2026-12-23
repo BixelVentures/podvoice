@@ -730,7 +730,8 @@ export function FindMusicScreen() {
   // Keep the home shelves mounted so that their horizontal scroll positions survive a detour to the queue.
   useLayoutEffect(() => {
     const port = root.current?.closest<HTMLElement>('[data-screen="find"]');
-    if (!port) return;
+    // Kø finds its own place: the song that plays stands at the top (queue-place.ts).
+    if (!port || location === 'queue') return;
     port.scrollTop = scroll.current.get(location) ?? 0;
     const save = () => { scroll.current.set(location, port.scrollTop); };
     port.addEventListener('scroll', save, {passive: true});

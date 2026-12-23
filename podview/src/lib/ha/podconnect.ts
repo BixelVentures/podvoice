@@ -19,6 +19,7 @@ import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {profileReason, reasonText} from './errors';
 import {itemSchema} from './find-music';
+import {followedMusic} from './followed';
 import {enginePlaying, playKey, queueKeyOf, revisionOf, skipKey, START_KEY} from './media';
 import {chosenAt, gaveWay, profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
@@ -123,6 +124,9 @@ export const queueSchema = z.looseObject({
   ok: z.literal(true),
   status: z.enum(QUEUE_STATUSES),
   items: z.array(queueItem).max(20),
+  // The songs heard before the one that plays, oldest first: the last one is where »Forrige« goes. An older PodConnect
+  // does not tell (undefined), and that is not »none heard yet« (an empty list).
+  played: z.array(queueItem).max(20).optional().catch(undefined),
   selectable: z.boolean(),
   truncated: z.boolean().optional(),
   // The list the rows were read under. Its name is a read of its own (find-music.ts useList): the rows never wait.
@@ -257,7 +261,8 @@ function unfinished(data: QueueRead | undefined, reads: number) {
 
 // A ready list with songs the engine has not named yet, while the short name reads last.
 function naming(data: QueueRead | undefined, reads: number) {
-  return data?.status === 'ready' && reads <= QUEUE_NAME_READS && data.items.some(item => !item.title);
+  return data?.status === 'ready' && reads <= QUEUE_NAME_READS &&
+    [...data.items, ...data.played ?? []].some(item => !item.title);
 }
 
 // ---- One bridge call, read into the command lifecycle's outcome ------------------------------------------------
@@ -444,14 +449,19 @@ export function musicCommands(store: CommandStore = appCommands) {
     // when the speaker plays it; a playlist when the speaker plays a track that started after the tap.
     // A song with `list` starts its playlist or album at that song and goes on from there; a PodConnect that does not
     // know the field plays the song alone.
-    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string, list?: string) {
+    // `followedId`: the music somebody took along (followed.ts) goes on here, always on the household's own profile.
+    start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string, list?: string,
+      followedId?: string) {
       if (resumeId !== undefined) {
         // A row may have gone stale between paint and tap. Never redirect it or start the URI from zero.
         const offer = interruptedTrack(store.source.read(entityId));
         if (!store.source.connected() || offer?.id !== resumeId || offer.uri !== uri ||
           useSpeakers.getState().pending) return null;
       }
-      const content = resumeId ? `podconnect:resume:${resumeId}` : uri;
+      if (followedId !== undefined && (!store.source.connected() ||
+        followedMusic(store.source.read(entityId))?.id !== followedId)) return null;
+      const content = resumeId ? `podconnect:resume:${resumeId}`
+        : followedId ? `podconnect:followed:${followedId}` : uri;
       consumeDestination();
       const before = store.source.read(entityId);
       const prior = store.store.getState().wishes[START_KEY];
@@ -497,6 +507,8 @@ export interface QueuedChoice {
 // pendingPlayer): the chosen item's cover, title and artist with a loading mark, until the speaker plays it.
 export interface StartItem {
   resumeId?: string;
+  /** PodConnect's offer to go on with the music somebody took along. */
+  followedId?: string;
   uri: string;
   kind: 'music' | 'playlist';
   /** The playlist or album the song was chosen in: the music goes on through it. */
@@ -701,6 +713,8 @@ function watchStarts(store: CommandStore) {
   });
 }
 
+const homeOf = (entity: HassEntityState | null) => profilesOf(entity)?.profiles.find(row => row.home)?.id;
+
 const playsForAnother = (entity: HassEntityState | null) => {
   const whose = profilesOf(entity);
   return !!whose?.playing && whose.playing.id !== whose.chosen.id;
@@ -715,8 +729,8 @@ export function startMusic(to: string | null, item: StartItem, source: string, c
   if (pending ? pending.key === START_KEY && pending.to === to && pending.uri === item.uri
     : item.kind === 'music' && playsNow(commands.source.read(to), item.uri) &&
       !playsForAnother(commands.source.read(to))) return;
-  const profile = chosenAt(commands.source.read(to));
-  const seq = commands.start(to, item.uri, item.kind, item.resumeId, item.list);
+  const profile = item.followedId ? homeOf(commands.source.read(to)) : chosenAt(commands.source.read(to));
+  const seq = commands.start(to, item.uri, item.kind, item.resumeId, item.list, item.followedId);
   if (seq === null) return;
   useSpeakers.setState(current => ({
     pending: {...item, key: START_KEY, seq, to, source, ...(profile ? {profile} : {})},

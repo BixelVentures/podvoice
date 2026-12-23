@@ -27,15 +27,27 @@ export const ENGINE_DEFAULTS = {
   skipMs: 200,
   /** PodConnect tells with the room's state that its queue changed (podconnect_queue). An older one does not. */
   marks: false,
+  /** PodConnect tells what was heard before (`played`), names each row once, and »previous« is the last song heard.
+   * Such a one also tells when its queue changed (`marks`), and it has moved by then: no read is late. */
+  history: false,
 };
 
 export function installQueueEngine(fake: FakeHass, room: string, tracks: readonly EngineTrack[] = ENGINE_TRACKS,
   options: Partial<typeof ENGINE_DEFAULTS> = {}) {
-  const timing = {...ENGINE_DEFAULTS, ...options};
+  const timing = {...ENGINE_DEFAULTS, ...options, ...(options.history ? {marks: true, lagReads: 0} : {})};
   const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
   let names = 0, reads = 0, lag = 0, presses = 0, closedUntil = 0;
-  let list = [...tracks], at = 0, mark = 0;
-  let before = {list, at};
+  // The same song twice is two rows.
+  let list = tracks.map(track => ({...track})), at = 0, mark = 0;
+  let past: EngineTrack[] = [];
+  let before = {list, at, past};
+  const ids = new WeakMap<EngineTrack, string>();
+  const idOf = (row: EngineTrack) => {
+    const known = timing.history ? ids.get(row) : undefined;
+    const id = known ?? String(names += 1).padStart(24, '0');
+    ids.set(row, id);
+    return id;
+  };
   const report = (song: EngineTrack) => {
     fake.patch(room, 'playing', {media_title: song.title, media_artist: song.artist, media_content_id: song.uri,
       podconnect_source: 'spotify', podconnect_account: 'own',
@@ -49,11 +61,15 @@ export function installQueueEngine(fake: FakeHass, room: string, tracks: readonl
     jumps: [] as string[],
     now: () => list[at],
     upcoming: () => list.slice(at + 1),
+    /** The songs really heard before this one, oldest first. */
+    past: () => past,
     /** The next jump is refused with this reason. */
     refuse: null as string | null,
     /** The engine moves (also from a phone or a song's end) and the room says so `after` ms later. */
-    moveTo(next: number, after = timing.landMs) {
-      before = {list, at};
+    moveTo(next: number, after = timing.landMs, heard?: EngineTrack[]) {
+      before = {list, at, past};
+      const ended = list[at];
+      past = heard ?? (ended && next !== at ? [...past, ended] : past);
       at = Math.max(0, Math.min(list.length - 1, next));
       lag = timing.lagReads;
       const song = list[at];
@@ -69,8 +85,9 @@ export function installQueueEngine(fake: FakeHass, room: string, tracks: readonl
     },
     /** Other music in the room: another list, from a phone. */
     replace(next: readonly EngineTrack[]) {
-      list = [...next];
-      engine.moveTo(0);
+      const ended = list[at];
+      list = next.map(track => ({...track}));
+      engine.moveTo(0, timing.landMs, ended ? [...past, ended] : past);
     },
   };
   const answer = (response: Record<string, unknown>) => ({response});
@@ -90,11 +107,13 @@ export function installQueueEngine(fake: FakeHass, room: string, tracks: readonl
     reads += 1;
     const late = lag > 0;
     if (late) lag -= 1;
-    const from = late ? before : {list, at};
-    const items = from.list.slice(from.at + 1).map((row, index) => ({...row, artwork: null, order: index + 1,
-      id: String(names += 1).padStart(24, '0')}));
+    const from = late ? before : {list, at, past};
+    const named = (row: EngineTrack, index: number) => ({...row, artwork: null, order: index + 1, id: idOf(row)});
+    const items = from.list.slice(from.at + 1).map(named);
+    const played = from.past.slice(-20).map(named);
     await wait(typeof timing.readMs === 'function' ? timing.readMs(reads) : timing.readMs);
-    return answer({ok: true, status: items.length ? 'ready' : 'empty', items, selectable: true});
+    return answer({ok: true, status: items.length ? 'ready' : 'empty', items, selectable: true,
+      ...(timing.history ? {played} : {})});
   });
   fake.handle('podvoice.music_queue_play', async data => {
     const mine = presses += 1;
@@ -108,6 +127,20 @@ export function installQueueEngine(fake: FakeHass, room: string, tracks: readonl
     const reason = engine.refuse;
     engine.refuse = null;
     if (reason) return answer({ok: false, outcome: 'rejected', reason});
+    // A song that was heard: it plays, the added songs that wait come after it, then the list from there.
+    const again = timing.history ? past.findIndex(row => ids.get(row) === data.option_id) : -1;
+    const song = past[again];
+    if (song && list.includes(song)) {
+      engine.jumps.push(song.title);
+      const kept = {list, at, past};
+      const added = list.slice(at + 1).filter(row => row.origin);
+      const rest = list.filter(row => !added.includes(row));
+      const place = rest.indexOf(song);
+      list = [...rest.slice(0, place + 1), ...added, ...rest.slice(place + 1)];
+      engine.moveTo(place, timing.landMs, past.slice(0, again));
+      before = kept;
+      return answer({ok: true, outcome: 'accepted'});
+    }
     const index = occurrence(data.uri, data.following);
     if (index < 0) {
       return answer(engine.now()?.uri === data.uri ? {ok: true, outcome: 'accepted'}
@@ -118,16 +151,19 @@ export function installQueueEngine(fake: FakeHass, room: string, tracks: readonl
     // The added songs that were jumped over still come, right after the chosen one.
     const chosen = list.slice(index, index + 1), jumped = list.slice(at + 1, index);
     const earlier = [...list.slice(0, Math.min(at + 1, index)), ...jumped.filter(row => !row.origin)];
-    const kept = {list, at};
+    const kept = {list, at, past}, ended = list[at];
     list = [...earlier, ...chosen, ...jumped.filter(row => row.origin), ...list.slice(index + 1)];
-    engine.moveTo(earlier.length);
+    engine.moveTo(earlier.length, timing.landMs, ended ? [...past, ended] : past);
     before = kept;
     return answer({ok: true, outcome: 'accepted'});
   });
   for (const [service, step] of [['media_next_track', 1], ['media_previous_track', -1]] as const) {
     fake.handle(`media_player.${service}`, async () => {
       presses += 1;
-      engine.moveTo(at + step);
+      const last = past.at(-1);
+      if (step < 0 && timing.history) {
+        if (last) engine.moveTo(list.indexOf(last), timing.landMs, past.slice(0, -1));
+      } else engine.moveTo(at + step);
       await wait(timing.skipMs);
       return {context: {id: service}};
     });
