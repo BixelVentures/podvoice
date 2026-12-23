@@ -1,3 +1,12 @@
+## 2.1.180
+
+- Hvis Spotify? viser alle konti ved navn. Én er skærmens Standard, de andre er gæster. Et tryk vælger, hvis Spotify den næste musik kommer fra, og efter 30 minutter uden musik er det Standard igen. På iPad'en skifter I Standard nederst på siden. Kræver PodConnect Speakers 0.26.149.
+- Er nogen logget ud af Spotify, siger skærmen hvem: »Noras Spotify skal logges ind igen«. Før stod der, at PodConnect ikke svarede.
+- Find musik venter selv de få sekunder, der skal til, når I lige har skiftet konto, i stedet for at vise en fejl.
+- Øvesiden til håndstyring er ny: et helt Hjem, du går rundt i med små skub. Knib åbner, knib og løft giver mere lys eller lyd, og knib og træk skifter sang eller går hjem. Alt på siden er opdigtet, og intet i huset bliver rørt.
+- Hånden på skærmen har fået fingre, skygge og dybde, og den følger din hånd tættere.
+- Kameraet på øvesiden slukker ikke længere sig selv, mens siden kigger efter en hånd første gang. Går håndfinderen i stå, starter den forfra.
+
 ## 2.1.179
 
 - Chad går blødt fra det ene til det andet: fra topbjælken til sit panel, fra »Starter« til »Tal nu«, og når han lukker igen. Før skiftede ansigt, ord og farver på én gang.
