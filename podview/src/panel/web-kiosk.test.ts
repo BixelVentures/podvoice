@@ -1,4 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
+import * as faults from '../lib/diagnostics/faults';
 import {DAILY_RELOAD_KEY, installUpkeep} from './health';
 import {getWebKioskSnapshot, installWebKiosk, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
@@ -348,6 +349,37 @@ it('recovers a cold WebKit denial on the first real touch without taking the tou
   interact(win);
   expect(lock.release).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['AbortError', 'wake_unavailable'],
+  ['NotAllowedError', 'wake_denied'],
+] as const)('reports %s after activation and clears the right fault on recovery', async (error, fault) => {
+  vi.useFakeTimers();
+  try {
+    const report = vi.spyOn(faults, 'recordDeviceFault');
+    const request = mockWakeLock().mockRejectedValueOnce(new DOMException('Gesture', 'NotAllowedError'))
+      .mockRejectedValueOnce(new DOMException('Failed', error)).mockResolvedValueOnce(screenLock());
+    const {win} = panel().attach();
+    setWebKiosk(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(report).toHaveBeenLastCalledWith('wake_activation_needed');
+    interact(win);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(report).toHaveBeenLastCalledWith(fault);
+    expect(wake()).toBe('unavailable');
+    await vi.advanceTimersByTimeAsync(600);
+    if (error === 'NotAllowedError') {
+      expect(request).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(3000);
+      interact(win);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(wake()).toBe('held');
+    expect(report).toHaveBeenCalledWith(fault, false);
+    expect(report).toHaveBeenCalledWith('wake_activation_needed', false);
+  } finally { vi.useRealTimers(); }
 });
 
 it('does not keep asking on each press after a real denial or a revoked lock', async () => {

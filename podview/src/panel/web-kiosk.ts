@@ -113,8 +113,12 @@ function screenWake(host: Window, needed: () => boolean, changed: () => void) {
         const denied = error && typeof error === 'object' && 'name' in error && error.name === 'NotAllowedError';
         state = denied && !activated ? 'activation' : 'unavailable';
         if (needed()) {
-          recordDeviceFault(state === 'activation' ? 'wake_activation_needed' : 'wake_denied');
-          if (!denied) recover();
+          if (denied) {
+            recordDeviceFault(state === 'activation' ? 'wake_activation_needed' : 'wake_denied');
+          } else {
+            recordDeviceFault('wake_unavailable');
+            recover();
+          }
         }
       }
     } finally {

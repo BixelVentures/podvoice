@@ -26,6 +26,15 @@ afterEach(() => {
   expect(callService).not.toHaveBeenCalled();
 });
 
+it('counts next and previous separately and still accepts queued legacy skips', async () => {
+  sender = open();
+  for (const action of ['skip', 'skip_next', 'skip_previous', 'skip_private']) recordFault(action, 'unconfirmed');
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(callWS.mock.calls[0]?.[0]).toMatchObject({
+    rows: [{action: 'skip'}, {action: 'skip_next'}, {action: 'skip_previous'}],
+  });
+});
+
 it('aggregates before limiting, accepts only known fields and detaches on disposal', async () => {
   recordFault('start', 'unknown');
   sender = open();

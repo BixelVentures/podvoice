@@ -25,6 +25,7 @@ const NOTICES = new Set<WishPhase>(['unknown', 'rejected', 'not_sent']);
 
 export interface Wish {
   key: string;
+  alsoObserve?: string;
   entityId: string | null;
   // What the control shows while the wish stands (e.g. 'paused', 0.4, true).
   value: unknown;
@@ -51,6 +52,8 @@ export interface WishRequest {
   key: string;
   entityId: string | null;
   value: unknown;
+  // A second entity whose state can complete the confirmation (e.g. the source room of a move).
+  alsoObserve?: string;
   // HA shows the effect.
   confirm: (entity: HassEntityState | null) => boolean;
   call: () => Promise<CallOutcome>;
@@ -121,7 +124,7 @@ function action({key, value}: Wish) {
   if (key.startsWith('vacuum.')) return 'robot';
   switch (key.split(':').at(-1)) {
     case 'play': return 'play';
-    case 'skip': return 'skip';
+    case 'skip': return value === 'next' ? 'skip_next' : value === 'previous' ? 'skip_previous' : 'skip';
     case 'volume': return 'volume';
     case 'mute': return 'mute';
     case 'seek': return 'seek';
@@ -264,10 +267,13 @@ export function createCommandStore(source: HaTransport = appTransport) {
     );
   };
 
-  const reconcile = (entity: HassEntityState | null, entityId: string) => {
+  const reconcile = (changed: HassEntityState | null, entityId: string) => {
     for (const wish of Object.values(store.getState().wishes)) {
-      if (wish?.entityId !== entityId) continue;
+      if (!wish || (wish.entityId !== entityId && wish.alsoObserve !== entityId)) continue;
+      const entity = wish.entityId === entityId ? changed : wish.entityId ? source.read(wish.entityId) : null;
       if (failed(wish)) {
+        // An independent change in either room cannot reverse an explicit refusal.
+        if (wish.alsoObserve && wish.phase !== 'unknown') continue;
         // What was asked for happened after all; other news of the entity says nothing about it.
         if (effects.get(wish.key)?.(entity)) end(wish.key, true);
         continue;
@@ -309,7 +315,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     // between. Neither the cached match nor an unrelated update proves the last command. Wait for a change and
     // return, or the normal timeout, without sending again. Only while an earlier wish is still on its way.
     const previous = store.getState().wishes[key];
-    if (previous?.phase === 'sending' && confirms.has(key) && action(previous) === 'skip') {
+    if (previous?.phase === 'sending' && confirms.has(key) && previous.key.endsWith(':skip')) {
       replacedSkips.add(previous);
     }
     const earlier = [previous, ...(request.behind ?? []).map(name => store.getState().wishes[name])].some(inFlight);
@@ -327,7 +333,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
       moved.set(key, request.endsOnChange === true ? entity => engineMark(entity) !== baseline : request.endsOnChange);
     }
     const sending: Wish = {key, entityId: request.entityId, value: request.value, phase: 'sending', seq: id,
-      reason: '', answeredAt: 0, sentAt: tap.at};
+      ...(request.alsoObserve ? {alsoObserve: request.alsoObserve} : {}), reason: '', answeredAt: 0, sentAt: tap.at};
     put(sending, key);
     const expire = () => {
       // HA never showed the step between two quick taps, and stands where the last one asked: done.
@@ -349,7 +355,7 @@ export function createCommandStore(source: HaTransport = appTransport) {
     void dispatched.then(result => {
       if (!current(key, id)) {
         if (!result.ok && replacedSkips.delete(sending)) {
-          recordFault('skip', failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result));
+          recordFault(action(sending), failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result));
         }
         return;
       }
