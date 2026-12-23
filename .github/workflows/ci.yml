@@ -27,6 +27,10 @@ env:
   NPM_CONFIG_FETCH_RETRIES: "5"
   NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "10000"
   NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "60000"
+  # A public package can never be made private again, so a private repository uses a new package name.
+  ADDON_IMAGE: ghcr.io/bixelventures/aarch64-${{ github.event.repository.private && 'podvoice-privat' || 'addon-podvoice' }}
+  # Build records are uploaded as artifacts, which a private repository pays for.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
   python:
@@ -197,14 +201,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The private package is closed before code is uploaded
+        if: >-
+          steps.packaging.outputs.changed == 'true' && github.event.repository.private &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        run: bash scripts/privat_pakke.sh "$ADDON_IMAGE"
       - id: candidate-image
         if: steps.packaging.outputs.changed == 'true'
         uses: docker/build-push-action@v6
         with:
           context: ./podvoice
+          build-contexts: integration=./custom_components/podvoice
           platforms: linux/arm64
           push: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          tags: ghcr.io/bixelventures/aarch64-addon-podvoice:build-${{ steps.artifact.outputs.context_sha }}
+          tags: ${{ env.ADDON_IMAGE }}:build-${{ steps.artifact.outputs.context_sha }}
           labels: org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
           build-args: PODVOICE_GIT_SHA=${{ github.event.pull_request.head.sha }}
           cache-from: type=gha,scope=podvoice-aarch64
@@ -232,6 +242,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The private package is closed before code is uploaded
+        if: github.event.repository.private
+        run: bash scripts/privat_pakke.sh "$ADDON_IMAGE"
       - id: changed
         run: |
           if git diff --quiet HEAD^ HEAD -- podvoice; then echo "addon=false" >> "$GITHUB_OUTPUT"; else echo "addon=true" >> "$GITHUB_OUTPUT"; fi
@@ -244,7 +257,7 @@ jobs:
           RELEASE_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          release_image="ghcr.io/bixelventures/aarch64-addon-podvoice:$RELEASE_VERSION"
+          release_image="${ADDON_IMAGE:-ghcr.io/bixelventures/aarch64-addon-podvoice}:$RELEASE_VERSION"
           if inspect_output="$(docker buildx imagetools inspect "$release_image" 2>&1)"; then
             if [ "$ADDON_CHANGED" == 'true' ] || [ "$RELEASE_EVENT" == 'workflow_dispatch' ]; then
               echo "Release version already exists and is immutable." >&2
@@ -273,11 +286,12 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./podvoice
+          build-contexts: integration=./custom_components/podvoice
           platforms: linux/arm64
           push: true
           tags: |
-            ghcr.io/bixelventures/aarch64-addon-podvoice:${{ steps.version.outputs.version }}
-            ghcr.io/bixelventures/aarch64-addon-podvoice:sha-${{ github.sha }}
+            ${{ env.ADDON_IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.ADDON_IMAGE }}:sha-${{ github.sha }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
           build-args: PODVOICE_GIT_SHA=${{ github.sha }}
           cache-from: type=gha,scope=podvoice-aarch64
@@ -285,3 +299,27 @@ jobs:
       - name: Record published digest
         if: steps.release.outputs.required == 'true'
         run: echo "published_digest=${{ steps.publish.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  butik:
+    # The source repository is private: Home Assistant reads the new version in the small public repository that
+    # holds the old name (scripts/butik.py). It changes only after the image is in place.
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    needs: [publish-addon]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: BixelVentures/podvoice
+          token: ${{ secrets.BUTIK_NOEGLE }}
+          path: .butik
+      - name: Show the new version to Home Assistant
+        run: |
+          python3 scripts/butik.py .butik
+          cd .butik
+          git add --all
+          if git diff --cached --quiet; then echo "Already shown."; exit 0; fi
+          git -c user.name=BixelVentures -c user.email=noreply@github.com \
+            commit --quiet -m "$(sed -n 's/^version: //p' podvoice/config.yaml | tr -d '"')"
+          git push --quiet origin HEAD:main

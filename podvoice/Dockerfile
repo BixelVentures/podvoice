@@ -22,6 +22,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY gatekeeper/ ./gatekeeper/
+# The matching Home Assistant integration (custom_components/podvoice) is a named build context:
+#   docker buildx build --build-context integration=./custom_components/podvoice ./podvoice
+COPY --from=integration . /integration/podvoice/
+RUN python -m gatekeeper.integration_install --check
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 RUN python -c "import gatekeeper.__main__, gatekeeper.thin, gatekeeper.openai_live, gatekeeper.talk, gatekeeper.audio_trace, gatekeeper.audio_analysis, gatekeeper.eval_harness"

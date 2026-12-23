@@ -86,7 +86,11 @@ node scripts/green-check.mjs                 # regressionstjek af /podview på H
 
 Bump versionen i `pyproject.toml`, `podvoice/config.yaml`, `podvoice/gatekeeper/__init__.py`
 og skriv én linje i `podvoice/CHANGELOG.md`. Merge til `main` → CI tester og publicerer
-add-on-imaget. Installation på Home Assistant er et separat, manuelt trin.
+add-on-imaget. Integrationen (`custom_components/podvoice/`) ligger i samme image: en ændring dér når kun
+hjemmet med en ny add-on-version. Installation på Home Assistant er et separat, manuelt trin.
+
+Når kodelageret er privat, bruger CI den private pakke og viser den nye version i det lille offentlige lager
+`BixelVentures/podvoice` (`scripts/butik.py`). Skub aldrig kode dertil: tjek `git remote -v` først.
 
 ## Standardprompt til en feature
 
