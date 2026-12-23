@@ -1,3 +1,8 @@
+## 2.1.178
+
+- Tilføj en opskrift med et link på skærmen, som før. Nederst kan I nu vælge »Opsæt iPhone«.
+- Scan koden med telefonen, hent genvejen, og vælg derefter »Gem i PodView« under Del på en opskrift. Den lander på skærmen uden mere skrivearbejde.
+
 ## 2.1.177
 
 - En sang i rummet holder ikke længere en samtale med Chad åben på skærmen.
