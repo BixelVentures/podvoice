@@ -233,7 +233,7 @@ class Registry:
         self.entities_view = SimpleNamespace(async_get=self.entities.get, entities=self.entities)
         self.add("ipad", FAM, "Fam iPad", "iPad13,16")
         self.add("anna", "user-anna", "Anna iPhone", "iPhone15,2")
-        self.add("mads", "user-mads", "Mads iPhone", "iPhone16,1")
+        self.add("jens", "user-jens", "Jens iPhone", "iPhone16,1")
 
     def async_get(self, device_id):
         return self.devices.get(device_id)
@@ -389,7 +389,7 @@ class Sim:
         self.order = 0
         self.disk: dict[str, str] = {}
         self.registry = Registry()
-        self.notify = {f"mobile_app_{slug}" for slug in (IPAD, "anna_iphone", "mads_iphone")}
+        self.notify = {f"mobile_app_{slug}" for slug in (IPAD, "anna_iphone", "jens_iphone")}
         # The settings the owner chose.
         self.dim, self.night, self.night_level = True, night, night_level
         self.settings = settings
@@ -525,8 +525,8 @@ class Sim:
             BATTERY_ID: self.battery,
             "sensor.anna_iphone_kiosk_brightness": "40",
             "binary_sensor.anna_iphone_kiosk_mode": "on",
-            "sensor.mads_iphone_kiosk_brightness": "55",
-            "binary_sensor.mads_iphone_kiosk_mode": "off",
+            "sensor.jens_iphone_kiosk_brightness": "55",
+            "binary_sensor.jens_iphone_kiosk_mode": "off",
         }
 
     async def restart(self, down: float = 40) -> None:
@@ -558,7 +558,7 @@ class Sim:
         await self._do()
         return answer
 
-    async def change(self, user: str = "user-mads", **data) -> None:
+    async def change(self, user: str = "user-jens", **data) -> None:
         """The owner changes a setting on another device (or at the wall itself, as FAM)."""
         self.night_level = data.get("night_brightness", self.night_level)
         self.night = (data.get("night_from", self.night[0]), data.get("night_until", self.night[1]))
@@ -857,11 +857,11 @@ class Sim:
     async def other_ipad(self, rest: bool = False) -> None:
         """Someone else in the home opens PodView on their own iPad for a moment."""
         self.event(f"Another person's iPad beats, Ro {rest}")
-        if "mobile_app_mads_ipad" not in self.notify:
-            self.registry.add("madspad", OTHER, "Mads iPad", "iPad14,1")
-            self.notify.add("mobile_app_mads_ipad")
-        self.hass.set_state("sensor.mads_ipad_kiosk_brightness", "80")
-        self.hass.set_state("binary_sensor.mads_ipad_kiosk_mode", "off")
+        if "mobile_app_jens_ipad" not in self.notify:
+            self.registry.add("jenspad", OTHER, "Jens iPad", "iPad14,1")
+            self.notify.add("mobile_app_jens_ipad")
+        self.hass.set_state("sensor.jens_ipad_kiosk_brightness", "80")
+        self.hass.set_state("binary_sensor.jens_ipad_kiosk_mode", "off")
         message = {"uptime_s": 40, "visible_s": 40, "rest": rest, "screen": "home"}
         message |= {"ipad_app": True, "web_client": "e" * 32}
         self._websocket(
@@ -1022,7 +1022,7 @@ class Sim:
         return [level for when, level in self.sent if when >= since]
 
 
-OTHER = "user-mads-ipad"  # A person with an iPad of their own.
+OTHER = "user-jens-ipad"  # A person with an iPad of their own.
 BOTH = pytest.mark.parametrize("mode", ["native", "web"])
 SETTLE = BOUND + 40
 
@@ -1285,7 +1285,7 @@ async def test_r2_the_night_ends_in_ro(mode):
 
 
 @BOTH
-@pytest.mark.parametrize("user", [FAM, "user-mads"])
+@pytest.mark.parametrize("user", [FAM, "user-jens"])
 async def test_r2_natskaerm_is_turned_off(mode, user):
     sim = await _in_ro(mode)
     await sim.change(user, auto_dim=False)
@@ -1715,7 +1715,7 @@ async def test_natskaerm_off_at_the_wall_and_on_again_from_a_phone(mode):
     sim = await Sim(mode).begin()
     await sim.change(FAM, auto_dim=False)
     await sim.until("12:00", 1)
-    await sim.change("user-mads", auto_dim=True)
+    await sim.change("user-jens", auto_dim=True)
     await sim.until("22:00", 1)
     await sim.ro()
     await sim.run(SETTLE)

@@ -89,20 +89,20 @@ describe('Musik on the HA panel', () => {
   it('puts speakers HA has no area for in the room PodConnect’s room rules give them', async () => {
     const user = userEvent.setup();
     fakeSpeakerRooms.speakers = [
-      {entity_id: 'media_player.svends_homepod_2', area_id: 'svend', area_name: 'Svends værelse'},
+      {entity_id: 'media_player.viggos_homepod_2', area_id: 'viggo', area_name: 'Viggos værelse'},
       {entity_id: 'media_player.kokkenalrum_homepod', area_id: 'kokken', area_name: 'Køkkenalrum'},
     ];
     mount();
     act(() => {
       fake.addEntities(
         [
-          entity('media_player.svends_homepod_2', 'paused', {friendly_name: 'Svend’s HomePod', volume_level: 0.1,
+          entity('media_player.viggos_homepod_2', 'paused', {friendly_name: 'Viggo’s HomePod', volume_level: 0.1,
             supported_features: 1 | 4 | 16384}, Date.now()),
           entity('media_player.kokkenalrum_homepod', 'idle', {friendly_name: 'Køkkenalrum HomePod',
             supported_features: 1 | 4 | 16384}, Date.now()),
         ],
         {
-          'media_player.svends_homepod_2': {entity_id: 'media_player.svends_homepod_2', platform: 'podconnect'},
+          'media_player.viggos_homepod_2': {entity_id: 'media_player.viggos_homepod_2', platform: 'podconnect'},
           'media_player.kokkenalrum_homepod': {entity_id: 'media_player.kokkenalrum_homepod', platform: 'podconnect'},
         },
       );
@@ -110,14 +110,14 @@ describe('Musik on the HA panel', () => {
     // A room PodConnect gives the speaker appears even though HA's area has no lights or players; »Afspil på« names
     // the speaker by that room, with the HomePod's name under it.
     const {sheet, speakers} = await openSheet(user);
-    expect(speakers.getByRole('button', {name: 'Svends værelse'}).textContent).toContain('Svend’s HomePod');
+    expect(speakers.getByRole('button', {name: 'Viggos værelse'}).textContent).toContain('Viggo’s HomePod');
     await user.click(within(sheet).getByRole('button', {name: 'Luk'}));
     // The screen's room is the wall's own (its URL), never chosen in the sheet.
     act(() => {
-      useNav.getState().setRouteRoom('svend');
+      useNav.getState().setRouteRoom('viggo');
     });
-    expect(screen.getByRole('heading', {level: 1, name: 'Svends værelse'})).toBeTruthy();
-    expect(screen.getByRole('article', {name: 'Svend’s HomePod: På pause'})).toBeTruthy();
+    expect(screen.getByRole('heading', {level: 1, name: 'Viggos værelse'})).toBeTruthy();
+    expect(screen.getByRole('article', {name: 'Viggo’s HomePod: På pause'})).toBeTruthy();
     expect(called('speaker_rooms').length).toBeGreaterThan(0);
     // Neither speaker is left »Uden område«.
     act(() => {
@@ -763,7 +763,7 @@ describe('Musik on the HA panel', () => {
     expect(called('music_move')).toHaveLength(0);
   });
 
-  // Function review 30 Nov §3.2: the account paused in Frida's room must never be resumed from the wall. A pause on
+  // Function review 30 Nov §3.2: the account paused in Karla's room must never be resumed from the wall. A pause on
   // another speaker is not shown here; the wall's player is its own room's, and its play key targets that room.
   it('your music paused on another speaker is not offered: the wall never resumes another room', async () => {
     const user = userEvent.setup();
@@ -1325,15 +1325,15 @@ describe('the speaker picker’s lifecycle', () => {
     commands.store.setState({wishes: {}});
   });
 
-  // Green, 3 Dec: the wall page restarted at 13:06 with Frida's room last played at 10:03. A choice older than the
+  // Green, 3 Dec: the wall page restarted at 13:06 with Karla's room last played at 10:03. A choice older than the
   // 10-minute rule is not restored: the page starts on the wall's room, shown and targeted alike.
   it('after a reload only a choice younger than 10 min is restored; an older one is gone', () => {
     const now = Date.now();
     try {
-      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.frida', at: now - 3 * 60 * 60_000}));
+      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.karla', at: now - 3 * 60 * 60_000}));
       expect(storedSelection()).toBeNull();
-      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.frida', at: now - 60_000}));
-      expect(storedSelection()).toBe('media_player.frida');
+      localStorage.setItem(SELECTED_KEY, JSON.stringify({to: 'media_player.karla', at: now - 60_000}));
+      expect(storedSelection()).toBe('media_player.karla');
       localStorage.setItem(SELECTED_KEY, '{"to": 7}');
       expect(storedSelection()).toBeNull();
     } finally {
@@ -1368,11 +1368,11 @@ describe('the speaker picker’s lifecycle', () => {
       const picker = speakerPicker(commands, {move: () => undefined} as never);
       const idle = {entity_id: 'media_player.a', state: 'idle', attributes: {}, last_changed: '', last_updated: ''};
       const context = {from: 'media_player.a', entity: idle, lastKnownActive: false, starting: false};
-      expect(picker.choose('media_player.frida', context)).toBe('destination');
-      expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
+      expect(picker.choose('media_player.karla', context)).toBe('destination');
+      expect(useSpeakers.getState().nextDestination).toBe('media_player.karla');
       consumeDestination();
       vi.advanceTimersByTime(SELECTED_IDLE_MS + 1);
-      expect(useSpeakers.getState().nextDestination).toBe('media_player.frida');
+      expect(useSpeakers.getState().nextDestination).toBe('media_player.karla');
       // A warm-up that never ends: the queued choice is dropped after 30 s, never made later.
       const warming = {...context, entity: null, lastKnownActive: true, now: 1000};
       expect(picker.choose('media_player.b', warming)).toBe('queued');
@@ -2421,7 +2421,7 @@ describe('the queue follows the room’s engine', () => {
     }, 12_000);
 });
 
-// Owner, 27 Nov (Green: every start on Frida's HomePod failed, silently): a speaker that cannot play says so, a failed
+// Owner, 27 Nov (Green: every start on Karla's HomePod failed, silently): a speaker that cannot play says so, a failed
 // start is never silent, and a tap shows the item in the player at once (the old wall page's pending player).
 describe('starts that wait, confirm or fail', () => {
   beforeEach(() => {
@@ -2469,7 +2469,7 @@ describe('starts that wait, confirm or fail', () => {
     expect(speakers.getByRole<HTMLButtonElement>('button', {name: 'Køkkenalrum · Spiller nu'}).disabled).toBe(false);
   });
 
-  // Green, 30 Nov (the owner): chose Frida's speaker, played music, the player fell back to Køkkenalrum, popped back,
+  // Green, 30 Nov (the owner): chose Karla's speaker, played music, the player fell back to Køkkenalrum, popped back,
   // and the song vanished at pause. The player keeps the chosen speaker and shows it playing and paused.
   it('the chosen speaker stays the player’s: its music shows while it plays and after a pause', async () => {
     const user = userEvent.setup();
@@ -2622,9 +2622,9 @@ describe('starts that wait, confirm or fail', () => {
   });
 
   // Green, 3 Dec 13:06 (the owner): right after the wall page restarted, Olivia Dean was tapped with the player on
-  // Køkkenalrum. PodConnect reported Frida's HomePod as playing it for 3 s before Køkkenalrum (the engine's route was
-  // still Frida's); the player adopted Frida's room as its speaker, and the next tap (13:07:53) started the song in
-  // Frida's room. The player's speaker changes only by a tap in »Afspil på«, so every start goes where it shows.
+  // Køkkenalrum. PodConnect reported Karla's HomePod as playing it for 3 s before Køkkenalrum (the engine's route was
+  // still Karla's); the player adopted Karla's room as its speaker, and the next tap (13:07:53) started the song in
+  // Karla's room. The player's speaker changes only by a tap in »Afspil på«, so every start goes where it shows.
   it('after a restart on Køkkenalrum, a start goes to Køkkenalrum only, whatever another room reports meanwhile',
     async () => {
     const user = userEvent.setup();

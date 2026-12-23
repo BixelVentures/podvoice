@@ -179,7 +179,7 @@ export function useProfile(): ProfileView | null {
 
 // ---- In words ----------------------------------------------------------------------------------------------------
 
-/** »Noras«, »Mads'«. */
+/** »Noras«, »Jens'«. */
 export const genitive = (name: string) => /[sxz]$/i.test(name) ? `${name}'` : `${name}s`;
 
 /** The borrowed profile this room's music plays on, or null: the household's own, radio, a guest, or not known. */

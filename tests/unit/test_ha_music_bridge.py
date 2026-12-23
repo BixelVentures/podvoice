@@ -889,12 +889,12 @@ async def test_speaker_rooms_come_from_podconnect_room_rules(monkeypatch):
             "target_id": "kokken",
             "ha_area": {"id": "kokken", "name": "Køkkenalrum"},
         },
-        {"kind": "configured_alias", "target_id": "svend"},
+        {"kind": "configured_alias", "target_id": "viggo"},
         {"kind": "observed_output", "target_id": "123", "ha_area": {"id": "x", "name": "X"}},
     ]
     entries = [
         registry_entry("media_player.kokkenalrum_homepod", "kokken"),
-        registry_entry("media_player.svends_homepod_2", "svend"),
+        registry_entry("media_player.viggos_homepod_2", "viggo"),
     ]
     hass = rooms_hass(monkeypatch, targets, entries)
     result = await module.speaker_rooms(hass)

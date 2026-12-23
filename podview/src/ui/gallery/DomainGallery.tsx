@@ -21,7 +21,7 @@ const GROUPS: MenuGroup[] = [
     {id: 'wash', label: 'Stop moppevask', icon: 'wash', tone: 'amber', onPress: noop},
     {id: 'dry', label: 'Tør moppe', icon: 'dry', onPress: noop}]},
 ];
-const ROOMS = ['Køkkenalrum', "Frida's Værelse", 'Entré', 'Gang'];
+const ROOMS = ['Køkkenalrum', "Karla's Værelse", 'Entré', 'Gang'];
 
 const degrees = (value: number) => `${String(value)}°`;
 

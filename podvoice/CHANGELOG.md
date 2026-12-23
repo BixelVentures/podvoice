@@ -556,7 +556,7 @@
   - Find musik: når AI-forslagene ikke kan laves, siger siden nu hvorfor: »Dagens AI-valgte forslag er brugt op · nye i morgen«, »Månedens AI-valgte forslag er brugt op · nye fra den 1. i næste måned«, »… kunne ikke laves lige nu. Prøv igen om en halv time« eller »… er ikke slået til i PodVoice-add-on’et«. Før stod der »ikke slået til«, også når grænsen på 200 om måneden var nået.
   - Find musik: »For dig« viser hvert album og hver kunstner én gang først (ikke tre gange det samme Ramasjang-cover). »Fortsæt med at lytte« viser først det, man har hørt som playliste eller album, og derefter de sange, man har hørt for sig, så hylden ikke står med ét kort. Titlerne i de seks hurtige valg må fylde to linjer i stedet for at blive skåret over.
   - Hjem: Lys-kortet har ikke længere det kryptiske »+1«. Radio-kortet viser højst fire stationer (»P1 · P3 · P4 · P6«) uden »…«.
-  - Robot: »Senest: 54,2 m² · 57,3 min« uden »ikke opdateret« efter hver værdi; mens robotten kører, står »ikke opdateret« højst én gang. Lange rumnavne (»Svend's Værelse«) står på to linjer i stedet for at blive skåret over.
+  - Robot: »Senest: 54,2 m² · 57,3 min« uden »ikke opdateret« efter hver værdi; mens robotten kører, står »ikke opdateret« højst én gang. Lange rumnavne (»Viggo's Værelse«) står på to linjer i stedet for at blive skåret over.
   - Lys: en scenes lysstyrke læses nu rigtigt (Hue angiver 0–255), og en scene uden lysstyrke viser ingenting i stedet for »0 %«.
   - Radio: »Afspil på Køkkenalrum« bruger rummets navn, som resten af væggen, i stedet for højttalerens (»Køkkenalrum HomePod«).
   - Vejr: de grå pladsholdere for vejrrådet bliver højst 25 sekunder; kommer rådet ikke, står vejrets egen sætning igen.

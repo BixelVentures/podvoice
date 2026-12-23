@@ -210,7 +210,7 @@ def green():
         "dev-anna", "app-anna", "Anna iPhone", ["sensor.anna_iphone_kiosk_brightness"], "iPhone 15"
     )
     REG.add(
-        "dev-mads", "app-mads", "Mads iPhone", ["sensor.mads_iphone_kiosk_brightness"], "iPhone 16"
+        "dev-jens", "app-jens", "Jens iPhone", ["sensor.jens_iphone_kiosk_brightness"], "iPhone 16"
     )
     entries = [
         SimpleNamespace(
@@ -222,8 +222,8 @@ def green():
             data={"user_id": "user-anna", "device_id": "app-anna", "device_name": "Anna iPhone"},
         ),
         SimpleNamespace(
-            entry_id="entry-app-mads",
-            data={"user_id": "user-mads", "device_id": "app-mads", "device_name": "Mads iPhone"},
+            entry_id="entry-app-jens",
+            data={"user_id": "user-jens", "device_id": "app-jens", "device_name": "Jens iPhone"},
         ),
     ]
     states = States(
@@ -232,12 +232,12 @@ def green():
             "binary_sensor.anna_iphone_kiosk_mode": "on",
             "sensor.fam_ipad_kiosk_brightness": "70",
             "binary_sensor.fam_ipad_kiosk_mode": "on",
-            "sensor.mads_iphone_kiosk_brightness": "55",
-            "binary_sensor.mads_iphone_kiosk_mode": "off",
+            "sensor.jens_iphone_kiosk_brightness": "55",
+            "binary_sensor.jens_iphone_kiosk_mode": "off",
         }
     )
     services = Services(
-        {"mobile_app_fam_ipad", "mobile_app_anna_iphone", "mobile_app_mads_iphone"}, states
+        {"mobile_app_fam_ipad", "mobile_app_anna_iphone", "mobile_app_jens_iphone"}, states
     )
     return SimpleNamespace(
         states=states,
@@ -255,7 +255,7 @@ def test_the_wall_is_the_signed_in_users_own_device():
     assert wall_screen.wall_for_user(hass, "user-fam")["slug"] == "fam_ipad"
     assert wall_screen.wall_for_user(hass, "user-fam")["source"] == "user"
     assert wall_screen.wall_for_user(hass, "user-fam")["notify"] == "mobile_app_fam_ipad"
-    assert wall_screen.wall_for_user(hass, "user-mads")["slug"] == "mads_iphone"
+    assert wall_screen.wall_for_user(hass, "user-jens")["slug"] == "jens_iphone"
     # A user with no Companion device: the old rule (kiosk mode on first, then by name).
     fallback = wall_screen.wall_for_user(hass, "user-guest")
     assert (fallback["slug"], fallback["source"]) == ("anna_iphone", "rule")
@@ -313,7 +313,7 @@ async def test_web_dimming_advertises_only_the_registered_ipad_without_reselecti
     assert not result["kiosk"] and not result["dims_screen"]
     fallback = {**result["device"], "source": "rule"}
     assert screen.answer(fallback, "user-fam")["web_dim_device_id"] is None
-    for user in ("user-guest", "user-anna", "user-mads"):
+    for user in ("user-guest", "user-anna", "user-jens"):
         assert (
             screen.answer(wall_screen.wall_for_user(hass, user), user)["web_dim_device_id"] is None
         )
@@ -370,7 +370,7 @@ async def test_web_dimming_fails_closed_even_when_registration_changes_after_the
     elif change in ("unknown", "nan", "out_of_range"):
         hass.states.values[IPAD_LEVEL] = "101" if change == "out_of_range" else change
     elif change == "wrong_device":
-        REG.entities[IPAD_MODE].device_id = "dev-mads"
+        REG.entities[IPAD_MODE].device_id = "dev-jens"
     elif change == "wrong_entry":
         REG.entities[IPAD_LEVEL].config_entry_id = "entry-app-anna"
     elif change == "no_notify":
@@ -380,10 +380,10 @@ async def test_web_dimming_fails_closed_even_when_registration_changes_after_the
     elif change == "not_off":
         hass.states.values[IPAD_MODE] = "unavailable"
     elif change == "other_ipad":
-        REG.devices["dev-mads"].model = "iPad14,3"
+        REG.devices["dev-jens"].model = "iPad14,3"
         entries[2].data["user_id"] = "user-fam"
     elif change == "other_owner":
-        entries[0].data["user_id"] = "user-mads"
+        entries[0].data["user_id"] = "user-jens"
     elif change == "notify_collision":
         entries[2].data["device_name"] = "Fam iPad"
     await screen.async_reconcile()

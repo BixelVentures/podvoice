@@ -33,10 +33,10 @@ class Rig:
         self.registry_reads += 1
         assert command == {
             "type": "config/entity_registry/get_entries",
-            "entity_ids": ["media_player.spotify_mads", ENTITY],
+            "entity_ids": ["media_player.spotify_jens", ENTITY],
         }
         return {
-            "media_player.spotify_mads": {"unique_id": "account-alpha", "platform": "podconnect"},
+            "media_player.spotify_jens": {"unique_id": "account-alpha", "platform": "podconnect"},
             ENTITY: {"unique_id": UNIQUE, "platform": "podconnect", "disabled_by": None},
         }
 
@@ -45,7 +45,7 @@ class Rig:
         path = request.url.path
         self.calls.append((request.method, path))
         if path == "/core/api/template":
-            return httpx.Response(200, text=json.dumps(["media_player.spotify_mads", ENTITY]))
+            return httpx.Response(200, text=json.dumps(["media_player.spotify_jens", ENTITY]))
         raise AssertionError(path)
 
 

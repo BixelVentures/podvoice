@@ -10,8 +10,8 @@ import {
 } from './green-scenarios-lib.mjs';
 
 const KITCHEN = {id: 'r0', name: 'Køkkenalrum', homepod_id: 'hp0', homepod_name: 'Køkkenalrum HomePod'};
-const FRIDA = {id: 'r7', name: 'Frida\'s værelse', homepod_id: 'hp7', alias: true};
-const SVEND = {id: 'r6', name: 'Svend\'s værelse', homepod_id: 'hp6', alias: true};
+const KARLA = {id: 'r7', name: 'Karla\'s værelse', homepod_id: 'hp7', alias: true};
+const VIGGO = {id: 'r6', name: 'Viggo\'s værelse', homepod_id: 'hp6', alias: true};
 const row = (base, extra) => ({...base, playing: false, state: 'idle', source: '', volume: 8, ...extra});
 const spotify = (position, extra) =>
   row(KITCHEN, {playing: true, state: 'playing', source: 'spotify', track: {uri: 'spotify:track:a', position_ms: position},
@@ -45,18 +45,18 @@ test('the volume guard trips above 10 % on HA\'s level and on the HomePod\'s own
 });
 
 test('a room playing for the family is found, the kitchen is not one of them', () => {
-  const rows = [spotify(0), row(FRIDA, {source: 'radio', playing: true, state: 'playing'}), row(SVEND)];
-  assert.deepEqual(familyRooms(rows, 'r0'), ['Frida\'s værelse']);
-  assert.deepEqual(familyRooms([spotify(0), row(FRIDA), row(SVEND, {state: 'connecting'})], 'r0'),
-    ['Svend\'s værelse'], 'a start on its way counts');
+  const rows = [spotify(0), row(KARLA, {source: 'radio', playing: true, state: 'playing'}), row(VIGGO)];
+  assert.deepEqual(familyRooms(rows, 'r0'), ['Karla\'s værelse']);
+  assert.deepEqual(familyRooms([spotify(0), row(KARLA), row(VIGGO, {state: 'connecting'})], 'r0'),
+    ['Viggo\'s værelse'], 'a start on its way counts');
   assert.equal(roomSounding(row(KITCHEN, {state: 'paused', source: 'spotify'})), false);
 });
 
 test('the kitchen is found by name and the silent rooms are visited r7, then r6', () => {
-  const {kitchen, targets} = splitRooms([row(SVEND), row(KITCHEN), row(FRIDA)]);
+  const {kitchen, targets} = splitRooms([row(VIGGO), row(KITCHEN), row(KARLA)]);
   assert.equal(kitchen.id, 'r0');
   assert.deepEqual(targets.map(t => t.id), ['r7', 'r6']);
-  assert.equal(splitRooms([row(FRIDA)]).kitchen, null);
+  assert.equal(splitRooms([row(KARLA)]).kitchen, null);
 });
 
 const output = {owntone_up: true, playing: true, devices: [{id: 'hp0', selected: true}], volume: 8};
@@ -128,7 +128,7 @@ test('the log findings: a 409 storm, a starve, a webapi context and the reload a
 });
 
 test('the silent proof: nothing sounds, the alias is the target and OwnTone has exactly its HomePod selected', () => {
-  const rows = [row(KITCHEN, {state: 'idle'}), row(FRIDA), row(SVEND)];
+  const rows = [row(KITCHEN, {state: 'idle'}), row(KARLA), row(VIGGO)];
   const devices = [{id: 'hp0', selected: false}, {id: 'hp7', selected: true}, {id: 'hp6', selected: false}];
   const ok = silentProof({rows, devices, binding: {room_id: 'r7'}, targetId: 'r7'});
   assert.deepEqual([ok.safe, ok.problems, ok.pipeMeasured], [true, [], false]);
@@ -141,12 +141,12 @@ test('the silent proof: nothing sounds, the alias is the target and OwnTone has 
   const two = [{id: 'hp0', selected: true}, {id: 'hp7', selected: true}];
   assert.match(silentProof({rows, devices: two, binding: {room_id: 'r7'}, targetId: 'r7'}).problems[0], /\[r0, r7\]/);
 
-  const sounding = [row(KITCHEN), row(FRIDA, {playing: true, state: 'playing', source: 'spotify'}), row(SVEND)];
+  const sounding = [row(KITCHEN), row(KARLA, {playing: true, state: 'playing', source: 'spotify'}), row(VIGGO)];
   const loud = silentProof({rows: sounding, devices, binding: {room_id: 'r7'}, targetId: 'r7'});
   assert.equal(loud.safe, false);
   assert.match(loud.problems[0], /lyd i r7/);
 
-  const bytes = silentProof({rows: [row(FRIDA, {pipe_bytes: 4096})], devices, binding: {room_id: 'r7'}, targetId: 'r7'});
+  const bytes = silentProof({rows: [row(KARLA, {pipe_bytes: 4096})], devices, binding: {room_id: 'r7'}, targetId: 'r7'});
   assert.deepEqual([bytes.safe, bytes.pipeMeasured], [false, true]);
   assert.match(silentProof({rows, devices, binding: {room_id: 'r0'}, targetId: 'r7'}).problems[0], /alias-binding/);
 });
@@ -154,7 +154,7 @@ test('the silent proof: nothing sounds, the alias is the target and OwnTone has 
 test('selected outputs map to rooms by HomePod id or name', () => {
   const devices = [{id: 'x', name: 'Køkkenalrum HomePod', selected: true}, {id: 'hp6', selected: true},
     {id: 'zz', name: 'Stue', selected: true}, {id: 'hp7', selected: false}];
-  assert.deepEqual(selectedRooms(devices, [KITCHEN, FRIDA, SVEND]), ['r0', 'r6', 'ukendt:Stue']);
+  assert.deepEqual(selectedRooms(devices, [KITCHEN, KARLA, VIGGO]), ['r0', 'r6', 'ukendt:Stue']);
 });
 
 test('G11: the last wish must hold ±1 and no sample may jump more than 2 points', () => {
@@ -199,23 +199,23 @@ test('G6 must explicitly start the same Spotify track in the kitchen, never resu
 });
 
 test('a silent move distinguishes a retained paused track from idle and refuses uncertain or changed rooms', () => {
-  const initial = [row(KITCHEN), row(SVEND)];
+  const initial = [row(KITCHEN), row(VIGGO)];
   const paused = row(KITCHEN, {source: 'spotify', state: 'paused', track: {uri: 'spotify:track:fixture'}});
   const state = {playing: false, devices: [{id: 'hp0', selected: true}]};
   const aliases = {binding: {ready: true, room_id: 'r0'}};
-  const check = (a, b = row(SVEND), engine = state) =>
+  const check = (a, b = row(VIGGO), engine = state) =>
     silentMoveState(initial, [a, b], engine, aliases, 'r0', 'r6');
   assert.equal(check(paused), 'paused');
   assert.equal(check(row(KITCHEN)), 'idle');
-  assert.equal(check(paused, row(SVEND, {state: 'connecting'})), null);
-  assert.equal(check(paused, row(SVEND, {homepod_id: 'changed'})), null);
+  assert.equal(check(paused, row(VIGGO, {state: 'connecting'})), null);
+  assert.equal(check(paused, row(VIGGO, {homepod_id: 'changed'})), null);
   assert.equal(check({...paused, track: null}), null);
-  assert.equal(check(paused, row(SVEND), {...state, playing: true}), null);
-  assert.equal(check(paused, row(SVEND), {...state, devices: [{id: 'other', selected: true}]}), null);
+  assert.equal(check(paused, row(VIGGO), {...state, playing: true}), null);
+  assert.equal(check(paused, row(VIGGO), {...state, devices: [{id: 'other', selected: true}]}), null);
 });
 
 test('G16 starts only on the verified idle kitchen, with the same HomePods, new owner and fresh quiet account', () => {
-  const rooms = [row(KITCHEN), row(FRIDA), row(SVEND)].map(r => ({...r, owntone_up: true}));
+  const rooms = [row(KITCHEN), row(KARLA), row(VIGGO)].map(r => ({...r, owntone_up: true}));
   const entries = rooms.map((r, i) => ({id: i + 1, room_id: r.id, homepod_id: r.homepod_id}));
   const old = {binding: {room_id: 'r0', ready: true, incarnation: 'old', registry: 'same'}, aliases: entries};
   const fresh = {...old, binding: {...old.binding, incarnation: 'new'}};
@@ -225,7 +225,7 @@ test('G16 starts only on the verified idle kitchen, with the same HomePods, new 
     playback: {state: 'no_active_playback'}};
   const speaker = {state: 'idle', attributes: {volume_level: 0.08}};
   const check = delta => restartKitchen({rooms, now: rooms, old, fresh, engine, account, speaker,
-    entryId: 'account', kitchen: KITCHEN, target: FRIDA, ...delta});
+    entryId: 'account', kitchen: KITCHEN, target: KARLA, ...delta});
   assert.equal(check({}), 'idle');
   for (const delta of [
     {fresh: old}, {fresh: {...fresh, binding: {...fresh.binding, registry: 'new'}}},
@@ -251,12 +251,12 @@ test('G16 starts only on the verified idle kitchen, with the same HomePods, new 
 
 
 test('a paused session must still be ours and reachable after a long wait', () => {
-  const rooms = [KITCHEN, FRIDA, SVEND];
+  const rooms = [KITCHEN, KARLA, VIGGO];
   const devices = rooms.map(r => ({id: r.homepod_id}));
   assert.equal(outputsPresent(rooms, {devices}), true);
-  assert.equal(outputsPresent(rooms, {devices: [devices[0], devices[2], {name: FRIDA.name}]}), false);
+  assert.equal(outputsPresent(rooms, {devices: [devices[0], devices[2], {name: KARLA.name}]}), false);
   assert.equal(outputsPresent(rooms, {devices: [...devices, devices[1]]}), false);
-  assert.equal(outputsPresent([KITCHEN, {...FRIDA, output_missing: true}, SVEND], {devices}), false);
+  assert.equal(outputsPresent([KITCHEN, {...KARLA, output_missing: true}, VIGGO], {devices}), false);
   const own = {state: 'paused', attributes: {podconnect_account: 'own'}};
   const before = spotify(2300);
   const paused = {...before, playing: false, state: 'paused'};
@@ -267,7 +267,7 @@ test('a paused session must still be ours and reachable after a long wait', () =
 });
 
 test('G4 permits one explicit continuation only for the same interruption and a fresh idle kitchen', () => {
-  const rooms = [KITCHEN, FRIDA, SVEND].map(r => row(r, {owntone_up: true}));
+  const rooms = [KITCHEN, KARLA, VIGGO].map(r => row(r, {owntone_up: true}));
   const track = {uri: 'spotify:track:' + 'x'.repeat(22), title: 'Song', position_ms: 83123, duration_ms: 180000};
   const paused = {...rooms[0], source: 'spotify', state: 'paused', track, account_sha256: 'b'.repeat(64)};
   const hint = {id: 'a'.repeat(32), registry: 'rooms', incarnation: 'new', track, account_sha256: paused.account_sha256};
@@ -281,7 +281,7 @@ test('G4 permits one explicit continuation only for the same interruption and a 
   const devices = rooms.map(r => ({id: r.homepod_id, selected: r.id === 'r0'}));
   const engine = {owntone_up: true, playing: false, volume: 8, devices};
   const check = (delta = {}, interrupted = hint) => interruptedResume({rooms, old, fresh, engine, account,
-    entryId: 'entry', kitchen: KITCHEN, target: FRIDA, paused, speaker,
+    entryId: 'entry', kitchen: KITCHEN, target: KARLA, paused, speaker,
     now: [{...rooms[0], interrupted}, rooms[1], rooms[2]], ...delta});
   assert.deepEqual(check(), {id: hint.id, label: 'Fortsæt Song fra 1:23', position: 83123});
   for (const change of [{id: 'b'.repeat(32)}, {account_sha256: 'c'.repeat(64)}, {registry: 'other'},

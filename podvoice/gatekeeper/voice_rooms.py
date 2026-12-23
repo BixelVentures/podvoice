@@ -1,7 +1,7 @@
 """Spoken Danish room names -> one configured PodView speaker room.
 
 The model hears "køkkenet", "Køkken" or "Køkkenalrum HomePod"; PodConnect's
-configured aliases are named "Køkkenalrum HomePod", "Svend", "Frida". Matching is
+configured aliases are named "Køkkenalrum HomePod", "Viggo", "Karla". Matching is
 case- and definite-form-insensitive, ignores speaker words, and accepts a unique
 compound prefix ("køkken" -> "Køkkenalrum"). Anything else is refused, never guessed.
 """

@@ -25,16 +25,16 @@ from gatekeeper.recipe_submissions import RecipeSubmissions
 
 URL = "https://example.com/opskrift/boller"
 IPHONE = {
-    "sourceDeviceID": "mads_iphone",
-    "sourceDeviceName": "Mads\u2019 iPhone",
+    "sourceDeviceID": "jens_iphone",
+    "sourceDeviceName": "Jens\u2019 iPhone",
     "sourceDevicePermanentID": "6F1C-PERMANENT",
 }
 DEVICES = [
-    {"id": "d1", "name": "Mads\u2019 iPhone", "identifiers": [["mobile_app", "6F1C-PERMANENT"]]},
+    {"id": "d1", "name": "Jens\u2019 iPhone", "identifiers": [["mobile_app", "6F1C-PERMANENT"]]},
     {"id": "d2", "name": "Sofies iPhone", "identifiers": [["mobile_app", "OTHER"]]},
     {"id": "d3", "name": "Køkken", "identifiers": [["esphome", "abc"]]},
 ]
-SERVICES = {"notify": {"mobile_app_mads_iphone": {}, "mobile_app_sofies_iphone": {}}}
+SERVICES = {"notify": {"mobile_app_jens_iphone": {}, "mobile_app_sofies_iphone": {}}}
 
 
 def page(name="Boller"):
@@ -124,7 +124,7 @@ async def test_share_with_url_is_saved_and_pushed_to_the_sharing_phone(store):
     fetch = AsyncMock(return_value=(page("Boller"), URL))
     with patch("gatekeeper.recipe_import.fetch_html", new=fetch):
         fake = await run_shares(store, [{**IPHONE, "url": URL, "text": "Boller"}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", "Gemt: Boller")]
+    assert fake.pushes() == [("mobile_app_jens_iphone", "Gemt: Boller")]
     assert fake.sent[0] == {"type": "auth", "access_token": "supervisor-token"}
     assert fake.sent[1] == {"id": 1, "type": "subscribe_events", "event_type": "mobile_app.share"}
     assert len(recipes(store)) == 9
@@ -137,7 +137,7 @@ async def test_link_inside_shared_or_typed_text(store):
         fake = await run_shares(
             store, [{**IPHONE, "text": f"Prøv denne: {URL} den er god", "entered": ""}]
         )
-    assert fake.pushes() == [("mobile_app_mads_iphone", "Gemt: Tekstboller")]
+    assert fake.pushes() == [("mobile_app_jens_iphone", "Gemt: Tekstboller")]
     assert fetch.await_args.args[0] == URL
 
 
@@ -148,7 +148,7 @@ async def test_only_text_or_nothing_shared_says_there_was_no_link(store):
             [{**IPHONE, "text": "Bedste boller nogensinde"}, {**IPHONE, "entered": ""}],
         )
     fetch.assert_not_awaited()
-    assert fake.pushes() == [("mobile_app_mads_iphone", NO_LINK)] * 2
+    assert fake.pushes() == [("mobile_app_jens_iphone", NO_LINK)] * 2
     assert not store.upload_history()
 
 
@@ -157,7 +157,7 @@ async def test_duplicate_share_says_it_already_exists(store):
     with patch("gatekeeper.recipe_import.fetch_html", new=fetch):
         await run_shares(store, [{**IPHONE, "url": URL}])
         fake = await run_shares(store, [{**IPHONE, "url": URL + "?utm_source=share"}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", "Findes allerede: Boller")]
+    assert fake.pushes() == [("mobile_app_jens_iphone", "Findes allerede: Boller")]
     assert fetch.await_count == 1 and len(recipes(store)) == 9
 
 
@@ -165,7 +165,7 @@ async def test_page_without_recipe_is_reported(store):
     article = "<html><body><h1>Nyheder</h1><p>Intet her.</p></body></html>"
     with patch("gatekeeper.recipe_import.fetch_html", new=AsyncMock(return_value=(article, URL))):
         fake = await run_shares(store, [{**IPHONE, "url": URL}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", "Ingen opskrift fundet på siden")]
+    assert fake.pushes() == [("mobile_app_jens_iphone", "Ingen opskrift fundet på siden")]
 
 
 async def test_push_goes_to_the_phone_that_shared_not_another(store):
@@ -227,11 +227,11 @@ def test_shared_link_prefers_page_url_then_text_then_typed_text():
 
 
 def test_slug_matches_home_assistant_device_names():
-    assert slugify("Mads\u2019 iPhone") == "mads_iphone"
-    assert slugify("Mads' iPhone") == "mads_iphone"
+    assert slugify("Jens\u2019 iPhone") == "jens_iphone"
+    assert slugify("Jens' iPhone") == "jens_iphone"
     assert slugify("Søren Ålborg-iPad") == "soren_alborg_ipad"
     assert slugify("Pixel 8 Pro") == "pixel_8_pro"
-    assert notify_candidates(IPHONE, DEVICES)[0] == "mobile_app_mads_iphone"
+    assert notify_candidates(IPHONE, DEVICES)[0] == "mobile_app_jens_iphone"
 
 
 def test_no_link_says_intet_link():
@@ -246,7 +246,7 @@ async def test_an_ios_shaped_share_is_saved_and_pushed(store):
         "gatekeeper.recipe_import.fetch_html", new=AsyncMock(return_value=(page("iOS"), URL))
     ):
         fake = await run_shares(store, [ios])
-    assert fake.pushes() == [("mobile_app_mads_iphone", "Gemt: iOS")]
+    assert fake.pushes() == [("mobile_app_jens_iphone", "Gemt: iOS")]
     assert store.upload_history()[0]["status"] == "saved"
 
 
@@ -270,7 +270,7 @@ async def test_the_push_names_each_rejection(store, reason, text):
         "gatekeeper.recipe_import.fetch_html", new=AsyncMock(side_effect=ImportRejected(reason))
     ):
         fake = await run_shares(store, [{**IPHONE, "url": URL}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", text)]
+    assert fake.pushes() == [("mobile_app_jens_iphone", text)]
     assert store.upload_history()[0]["reason"] == reason
 
 
@@ -284,7 +284,7 @@ async def test_the_push_names_each_rejection(store, reason, text):
 async def test_the_push_names_a_failed_fetch(store, error, text):
     with patch("gatekeeper.recipe_import.fetch_html", new=AsyncMock(side_effect=error)):
         fake = await run_shares(store, [{**IPHONE, "url": URL}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", text)]
+    assert fake.pushes() == [("mobile_app_jens_iphone", text)]
 
 
 async def test_the_push_says_when_storage_is_down(store):
@@ -292,5 +292,5 @@ async def test_the_push_says_when_storage_is_down(store):
 
     with patch("gatekeeper.recipe_share.import_link", new=AsyncMock(side_effect=OSError("disk"))):
         fake = await run_shares(store, [{**IPHONE, "url": URL}])
-    assert fake.pushes() == [("mobile_app_mads_iphone", UNAVAILABLE)]
+    assert fake.pushes() == [("mobile_app_jens_iphone", UNAVAILABLE)]
     assert UNAVAILABLE == "Opskriften kunne ikke gemmes lige nu. Prøv igen"

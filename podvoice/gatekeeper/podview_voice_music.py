@@ -2,7 +2,7 @@
 
 Voice reaches it through PodView's own ``podview_play_music`` tool (and HA's
 ``HassMediaSearchAndPlay`` where HA still offers it). HA's generic tool only knows HA media_player names; the
-PodView rooms ("Køkkenalrum", "Svend", "Frida") are PodConnect configured
+PodView rooms ("Køkkenalrum", "Viggo", "Karla") are PodConnect configured
 aliases. This owner resolves the spoken room against that catalogue, picks the
 exact administrator policy row for it, and starts content through the same
 ``setup_track``/``execute_track`` (or ``*_context``) and destination proof that a

@@ -2,7 +2,7 @@
 //
 // House rules, enforced here and not left to the reader: sound only 08–18 Europe/Copenhagen, only Køkkenalrum,
 // volume ≤ 10 % (a guard reads the kitchen every second and pauses at once above it), and a room that already plays
-// for the family is never touched (the scenarios are skipped and reported). The other rooms (Frida's r7, Svend's r6)
+// for the family is never touched (the scenarios are skipped and reported). The other rooms (Karla's r7, Viggo's r6)
 // never get PCM: the session is only moved there while paused, and the silent proof is read from Speakers' state.
 // Physical sound in r6/r7 is the owner's own test (»afventer ejer«).
 //
@@ -756,7 +756,7 @@ export async function runScenarios(env) {
         + 'tilbage til telefonen stopper HomePod\'en ≤ 2 s',
     }));
     check.record('scenarie G14–G16 fysisk lyd i r6/r7', STORIES, 'afventer ejer',
-      'ejeren lytter selv i Frida\'s og Svend\'s værelser, når det passer familien');
+      'ejeren lytter selv i Karla\'s og Viggo\'s værelser, når det passer familien');
   } finally {
     // Look twice for a late start. Send at most one cleanup pause.
     for (const pause of [0, 4000]) {

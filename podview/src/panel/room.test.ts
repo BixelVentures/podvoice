@@ -11,10 +11,10 @@ const room = (id: string, name: string, lights: number, players: number): Room =
 
 // The rooms HA Green has (sorted by name, as the catalog sorts them): two bedrooms with only a speaker sort first.
 const GREEN = [
-  room('fridas', "Frida's Værelse", 0, 1),
+  room('karlas', "Karla's Værelse", 0, 1),
   room('kokkenalrum', 'Køkkenalrum', 3, 1),
   room('stue', 'Stue', 7, 0),
-  room('svends', "Svend's Værelse", 0, 1),
+  room('viggos', "Viggo's Værelse", 0, 1),
 ];
 
 describe('the room the wall opens in', () => {
@@ -35,8 +35,8 @@ describe('the room the wall opens in', () => {
 
   it('a tapped chip, the URL and the integration\'s default area win in that order; unknown ids fall through', () => {
     expect(pickRoom(GREEN, null, null, 'stue')?.id).toBe('stue');
-    expect(pickRoom(GREEN, null, 'svends', 'stue')?.id).toBe('svends');
-    expect(pickRoom(GREEN, 'fridas', 'svends', 'stue')?.id).toBe('fridas');
+    expect(pickRoom(GREEN, null, 'viggos', 'stue')?.id).toBe('viggos');
+    expect(pickRoom(GREEN, 'karlas', 'viggos', 'stue')?.id).toBe('karlas');
     expect(pickRoom(GREEN, null, 'gone', 'also-gone')?.id).toBe('kokkenalrum');
   });
 });

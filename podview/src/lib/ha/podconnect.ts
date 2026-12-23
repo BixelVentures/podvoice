@@ -426,7 +426,7 @@ export const SELECTED_IDLE_MS = 10 * 60_000;
 // The chosen speaker survives a reload of the page (a new version, the night's upkeep), for as long as the 10-minute
 // rule would keep it: a pause right after a reload never hands the player back to the wall's room (owner, 30 Nov).
 // It is the one source of both the speaker the player shows and where a start goes (useRoomPlayer), so after a reload
-// they are the same speaker; an older choice (e.g. Frida's room this morning) is gone and the wall's room is shown.
+// they are the same speaker; an older choice (e.g. Karla's room this morning) is gone and the wall's room is shown.
 export const SELECTED_KEY = 'podview.selectedSpeaker';
 function savedSpeaker() {
   try {

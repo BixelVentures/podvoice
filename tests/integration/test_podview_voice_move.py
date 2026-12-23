@@ -20,7 +20,7 @@ from gatekeeper.tools import ToolRouter
 from gatekeeper.web import create_app
 
 ACCOUNT = "account-alpha"
-KITCHEN, OFFICE, KIDS = "media_player.kokkenalrum", "media_player.kontor", "media_player.frida"
+KITCHEN, OFFICE, KIDS = "media_player.kokkenalrum", "media_player.kontor", "media_player.karla"
 PLAYERS = {KITCHEN: "r0", OFFICE: "r1", KIDS: "r2"}
 
 
@@ -42,14 +42,14 @@ def policy(*, office_moves=True):
         "music": [
             row("r0", "42", move, default=True),
             row("r1", "43", move if office_moves else ["pause", "volume"]),
-            # Frida's room has no rule at all: it is never offered.
+            # Karla's room has no rule at all: it is never offered.
         ],
         "vacuum": [],
     }
 
 
 def player(entity, state="idle", **attributes):
-    names = {KITCHEN: "Køkkenalrum", OFFICE: "Kontor", KIDS: "Frida"}
+    names = {KITCHEN: "Køkkenalrum", OFFICE: "Kontor", KIDS: "Karla"}
     return {
         "entity_id": entity,
         "state": state,
@@ -168,7 +168,7 @@ async def test_voice_move_without_any_screen_grant_moves_through_the_panels_serv
 
     offered = await offer(rig, ExecutionContext("s1", "live:1:proposal", "live"))
     assert offered["ok"], offered
-    # Only other rooms the policy lets the music move to: not the playing room, not Frida.
+    # Only other rooms the policy lets the music move to: not the playing room, not Karla.
     assert [row["label"] for row in offered["data"]["options"]] == ["Flyt til Kontor"]
     assert offered["data"]["from"] == "Køkkenalrum"
 
