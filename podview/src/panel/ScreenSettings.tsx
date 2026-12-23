@@ -121,8 +121,6 @@ function useNight(screen: WallScreen | undefined) {
   const web = kiosk.available && kiosk.enabled && !screen?.dims_screen;
   const ipad = web && isIpadCompanion(navigator);
   const eligible = ipad ? screen?.web_dim_device_id : null;
-  // Natskærm sets the night's level by itself: it is off only when switched off here.
-  const opted = !!eligible && (local.webDimDeviceId === eligible || !local.webDimOff);
   const [draft, setDraft] = useState<WallSettings>({});
   const [saving, setSaving] = useState<NightField[]>([]);
   const [failed, setFailed] = useState(false);
@@ -159,15 +157,10 @@ function useNight(screen: WallScreen | undefined) {
     from: draft.night_from ?? screen?.night_from ?? local.nightFrom,
     until: draft.night_until ?? screen?.night_until ?? local.nightUntil,
     level: draft.night_brightness ?? screen?.night_brightness ?? null,
-    web, ipad, eligible, opted,
-    remembered: opted || (!eligible && !!local.webDimDeviceId),
-    setDim: (on: boolean) => {
-      local.setWebDimDeviceId(on && eligible ? eligible : null);
-      local.setWebDimOff(!on);
-    },
-    dims: screen?.dims_screen === true || opted,
+    web,
+    dims: screen?.dims_screen === true || !!eligible,
     /** Natskærm is on, and Home Assistant cannot set this iPad's light. */
-    unseen: ipad && !!screen && !eligible && !local.webDimOff,
+    unseen: ipad && !!screen && !eligible,
     saving,
     failed,
     change,
@@ -340,10 +333,7 @@ function TimeRow({label, value, other, on, pending, onChange}: {label: string; v
 // Natskærm's own view: the switch and what it does, then »Fra«, »Til« and (with kiosk mode) »Lysstyrke om natten«.
 function NightView({night}: {night: Night}) {
   let note = night.dims ? NIGHT_NOTE : NIGHT_NOTE_NO_KIOSK;
-  if (night.web) {
-    note = night.opted ? 'Ro beder iPad’en om den valgte lysstyrke om natten.'
-      : 'Om natten viser Ro et ur på sort baggrund og dæmper billederne.';
-  }
+  if (night.web && !night.dims) note = 'Om natten viser Ro et ur på sort baggrund og dæmper billederne.';
   return (
     <div className="flex flex-col gap-pv-s3" data-night-view="">
       <div className="flex flex-col gap-pv-s1">
@@ -363,20 +353,15 @@ function NightView({night}: {night: Night}) {
         <TimeRow label="Til" value={night.until} other={night.from} on={night.on}
           pending={night.saving.includes('night_until')}
           onChange={time => { night.change({night_until: time}, 600); }} />
-        {night.ipad ? (
-          <ListRow tone="line" className={cx(ROW, 'justify-between')}>
+        {night.unseen ? (
+          <ListRow tone="line" className={ROW}>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className={TITLE}>Dæmp iPad i Ro</span>
-              {!night.eligible ? <span className={DETAIL}>
+              <span className={TITLE}>Lysstyrke om natten</span>
+              <span className={DETAIL}>
                 Tjek Kiosk Brightness og Kiosk Mode under Sensorer i HA-appen.
                 Lad selve kiosktilstanden være slået fra.
-              </span> : null}
+              </span>
             </span>
-            {night.eligible || night.remembered ? (
-              <SwitchKey aria-label="Dæmp iPad i Ro" isSelected={night.remembered}
-                isDisabled={!night.on && !night.remembered} dim={!night.eligible}
-                onChange={night.setDim} />
-            ) : null}
           </ListRow>
         ) : null}
         {night.dims ? (

@@ -47,9 +47,6 @@ const openAbout = async (user: ReturnType<typeof userEvent.setup>, sheet: HTMLEl
   return within(sheet).findByRole('group', {name: 'Om skærmen'});
 };
 
-const ON = {available: true, enabled: true, wake: 'held'} as const;
-const OFF = {available: true, enabled: false, wake: 'off'} as const;
-
 describe('Skærm og enhed (A-Skaerm)', () => {
   beforeEach(() => {
     resetNav();
@@ -60,7 +57,7 @@ describe('Skærm og enhed (A-Skaerm)', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    useScreenSettings.setState({webDimDeviceId: null, webDimOff: false});
+    useScreenSettings.setState({webDimDeviceId: null});
     vi.useRealTimers();
   });
 
@@ -108,38 +105,16 @@ describe('Skærm og enhed (A-Skaerm)', () => {
       ? 'Natskærm, 21.00–07.00 · 10 %' : 'Natskærm, 21.00–07.00 · lyset styres ikke'}));
     const view = within(await screen.findByRole('dialog', {name: 'Natskærm'}));
     if (sensor) {
-      // Natskærm alone sets the night's level (owner, 23 Dec 2026): on until it is switched off here.
-      const key = await view.findByRole<HTMLInputElement>('switch', {name: 'Dæmp iPad i Ro'});
-      expect(key.checked).toBe(true);
+      // Natskærm is the one key (owner, 23 Dec 2026): it sets the night's level, with nothing more to switch on.
       expect(await view.findByRole('slider', {name: 'Lysstyrke om natten'})).toBeTruthy();
-      await user.click(key);
-      expect(useScreenSettings.getState()).toMatchObject({webDimDeviceId: null, webDimOff: true});
-      expect(view.queryByRole('slider')).toBeNull();
-      await user.click(key);
-      expect(useScreenSettings.getState()).toMatchObject({webDimDeviceId: 'device-ipad', webDimOff: false});
+      expect(view.getAllByRole('switch').map(key => key.getAttribute('aria-label'))).toEqual(['Natskærm']);
+      expect(view.getByText(/skærmen dæmpes/)).toBeTruthy();
     } else {
       expect(view.queryByRole('slider')).toBeNull();
       const help = /Kiosk Brightness og Kiosk Mode under Sensorer.*kiosktilstanden være slået fra/;
       expect(await view.findByText(help)).toBeTruthy();
-      expect(view.queryByRole('switch', {name: 'Dæmp iPad i Ro'})).toBeNull();
     }
     expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
-  });
-
-  it('fuld skærm off and on again keeps the night\'s light', async () => {
-    let enabled = true;
-    vi.spyOn(kioskApi, 'getWebKioskSnapshot').mockImplementation(() => enabled ? ON : OFF);
-    vi.spyOn(kioskApi, 'setWebKiosk').mockImplementation(on => { enabled = on; });
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/1');
-    useScreenSettings.setState({webDimDeviceId: 'device-ipad'});
-    const user = userEvent.setup();
-    mount();
-    act(() => { fake.patch(WALL.kiosk, 'off'); });
-    const sheet = await openSheet(user);
-    await user.click(within(sheet).getByRole('switch', {name: 'PodView i fuld skærm'}));
-    expect(enabled).toBe(false);
-    expect(useScreenSettings.getState()).toMatchObject({webDimDeviceId: 'device-ipad', webDimOff: false});
   });
 
   it('without kiosk mode there is no brightness slider; nothing is faked', async () => {

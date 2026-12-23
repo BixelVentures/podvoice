@@ -11,11 +11,8 @@ export const NIGHT_UNTIL = '07:00';
 
 export interface ScreenSettings {
   autoDim: boolean;
+  /** The iPad chosen with »Dæmp iPad i Ro«, a key that is gone (23 Dec 2026): it still saves its battery by day. */
   webDimDeviceId: string | null;
-  setWebDimDeviceId: (id: string | null) => void;
-  /** »Dæmp iPad i Ro« was switched off here. Never chosen, Natskærm still sets the night's level (nightDim). */
-  webDimOff: boolean;
-  setWebDimOff: (off: boolean) => void;
   /** »HH:MM«, Copenhagen. */
   nightFrom: string;
   nightUntil: string;
@@ -32,24 +29,17 @@ const storage = createJSONStorage(() => {
 });
 
 /**
- * The iPad whose light this page asks Home Assistant to hold. Chosen here (»Dæmp iPad i Ro«) it is asked for whenever Ro
- * is up. Never chosen, or chosen for a registration that is gone (the app installed again, its data cleared), Natskærm
- * still means the night's level: then the user's one iPad is asked for, at night only.
+ * The iPad whose light this page asks Home Assistant to hold: Natskærm is the one key for the night, so at night it is
+ * the user's one iPad, whatever was chosen before (the app may have been installed again since).
  */
-export function dimDevice({chosen, off, own, night}: {chosen: string | null; off: boolean;
-  own: string | null | undefined; night: boolean}): string | null {
-  if (chosen && (!own || own === chosen)) return chosen;
-  return night && !off && own ? own : chosen;
-}
+export const dimDevice = ({chosen, own, night}: {chosen: string | null; own: string | null | undefined;
+  night: boolean}): string | null => night && own ? own : chosen;
 
 export const useScreenSettings = create<ScreenSettings>()(
   persist(
     set => ({
       autoDim: true,
       webDimDeviceId: null,
-      setWebDimDeviceId: webDimDeviceId => { set({webDimDeviceId}); },
-      webDimOff: false,
-      setWebDimOff: webDimOff => { set({webDimOff}); },
       nightFrom: NIGHT_FROM,
       nightUntil: NIGHT_UNTIL,
       setAutoDim: autoDim => {
@@ -60,7 +50,7 @@ export const useScreenSettings = create<ScreenSettings>()(
       },
     }),
     {name: 'podview.screen-settings.v1', storage,
-      partialize: state => ({webDimDeviceId: state.webDimDeviceId, webDimOff: state.webDimOff,
+      partialize: state => ({webDimDeviceId: state.webDimDeviceId,
         autoDim: state.autoDim, nightFrom: state.nightFrom, nightUntil: state.nightUntil})},
   ),
 );
