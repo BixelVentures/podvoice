@@ -4,6 +4,7 @@ import {act, createEvent, fireEvent, render, screen} from '@testing-library/reac
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Player} from './Player';
 import {LIVE_MS, Slider} from './Slider';
+import {holdTouches, releaseTouches} from './tap';
 
 // happy-dom has no layout: the track is 100 px wide from x = 0, so a finger at x is level x.
 function layout() {
@@ -158,5 +159,50 @@ describe('the volume never jumps to a finger on its rail', () => {
     const finger = drag(rail('Tidslinje'), 80);
     finger.up(80);
     expect(seek.mock.calls).toEqual([[80]]);
+  });
+});
+
+describe('a level under a finger that turns out to be one of three', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    layout();
+  });
+  afterEach(() => {
+    releaseTouches();
+    vi.useRealTimers();
+  });
+
+  it('has not moved: nothing is sent for a finger on the rail', () => {
+    const commit = vi.fn();
+    render(<Slider label="Lys" value={30} format={v => `${String(v)} %`} onCommit={commit} />);
+    const input = screen.getByRole<HTMLInputElement>('slider', {name: 'Lys'});
+    const rail = input.closest('[data-pv-thumb]')?.parentElement;
+    if (!rail) throw Error('no rail');
+    const finger = drag(rail, 70);
+    expect(input.value).toBe('70');
+    expect(commit).not.toHaveBeenCalled();
+    act(() => { holdTouches(window); });
+    finger.up(70);
+    act(() => { releaseTouches(); });
+    expect(commit).not.toHaveBeenCalled();
+    expect(input.value).toBe('30');
+    // The next finger moves it as always.
+    const next = drag(thumbOf(input));
+    next.to(40);
+    next.up(40);
+    expect(commit.mock.calls).toEqual([[40]]);
+  });
+
+  it('goes back to where it was when some of it was already heard', () => {
+    const commit = vi.fn();
+    render(<Slider variant="player" live tapStep={5} label="Lydstyrke" value={30} format={v => `${String(v)} %`}
+      onCommit={commit} />);
+    const finger = drag(thumbOf(screen.getByRole('slider', {name: 'Lydstyrke'})));
+    finger.to(44);
+    act(() => { holdTouches(window); });
+    finger.to(60);
+    finger.up(60);
+    act(() => { releaseTouches(); vi.advanceTimersByTime(LIVE_MS * 3); });
+    expect(commit.mock.calls).toEqual([[44], [30]]);
   });
 });

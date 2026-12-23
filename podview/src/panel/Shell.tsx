@@ -31,12 +31,14 @@ import {
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
 import {useWallBattery} from './wall-battery';
+import {installThreeFingers} from './three-fingers';
+import type {Direction} from './three-fingers';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
 import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
 import {FIND_MUSIC_PREFETCH, PlaylistsPrefetch, RecentContextsPrefetch} from './screens/find-music-prefetch';
 import {
-  FindMusicChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
+  FindMusicChunk, HouseChunk, preloadScreensInTurn, RadioChunk, RecipeChunk, RecipesChunk, RobotChunk, VehicleChunk,
 } from './screen-chunks';
 import {PREFETCH_TIMING, Staggered, whenIdle} from './prefetch';
 import {RobotPrefetch, useRobotWidget} from './screens/robot-tile';
@@ -66,6 +68,7 @@ const TITLES: Record<ScreenId, string> = {
   tasks: 'Pligter',
   recipes: 'Opskrifter',
   recipe: 'Opskrift',
+  house: 'Huset',
 };
 
 // Screens whose code is its own chunk (screen-chunks.ts).
@@ -75,6 +78,7 @@ const RobotScreen = RobotChunk.Screen;
 const VehicleScreen = VehicleChunk.Screen;
 const RecipesScreen = RecipesChunk.Screen;
 const RecipeScreen = RecipeChunk.Screen;
+const HouseScreen = HouseChunk.Screen;
 
 const SCREENS: Record<ScreenId, ComponentType> = {
   home: HomeScreen,
@@ -89,11 +93,12 @@ const SCREENS: Record<ScreenId, ComponentType> = {
   tasks: TasksScreen,
   recipes: RecipesScreen,
   recipe: RecipeScreen,
+  house: HouseScreen,
 };
 
 const ORDER: ScreenId[] = [
   'home', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers',
-  'tasks', 'recipes', 'recipe',
+  'tasks', 'recipes', 'recipe', 'house',
 ];
 
 // The topbar's clock and date as the wall shows them: »14.30« and »Man. 9. nov.«, read again on the minute.
@@ -202,7 +207,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   );
 }
 
-const FULL_WIDTH: readonly ScreenId[] = ['recipes', 'recipe', 'tasks'];
+const FULL_WIDTH: readonly ScreenId[] = ['recipes', 'recipe', 'tasks', 'house'];
 
 function useConversation() {
   const room = useAnswerRoom();
@@ -410,6 +415,26 @@ function AnswersPrefetch() {
   return null;
 }
 
+// Three fingers to the right on Hjem open the house, to the left on the house go back (three-fingers.ts). Only a
+// screen that is there to be touched: never under Ro, a dialog, the timer's alarm or a conversation.
+function handDirection(): Direction {
+  const rest = useRest.getState();
+  if (rest.active || rest.mounted || modalOpen() || talking(useWallTalk.getState())) return 0;
+  const screen = currentScreen(useNav.getState());
+  return screen === 'home' ? 1 : screen === 'house' ? -1 : 0;
+}
+
+function useThreeFingers() {
+  useEffect(() => installThreeFingers({
+    direction: handDirection,
+    landed: () => { void HouseChunk.preload().catch(() => undefined); },
+    swiped: direction => {
+      if (direction === 1) useNav.getState().push('house');
+      else useNav.getState().back();
+    },
+  }), []);
+}
+
 // The screens in their own chunks are fetched once the reads are warm, so a first visit never waits for one.
 function ScreensPreload() {
   useEffect(() => {
@@ -502,6 +527,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   useMountBounds();
   usePrewarm();
   useIdleHome();
+  useThreeFingers();
   const hjemUnder = useTransform(restLift, hjemScale);
   const background = useRef<HTMLDivElement>(null);
   const resting = useRest(state => state.mounted);
@@ -577,7 +603,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
                 <motion.div initial={false} inert={parked}
                   animate={{x: parked ? -396 : 0, opacity: parked ? 0.6 : 1}}
                   transition={reduced ? TRANSITION.reduced : TRANSITION.nav}
-                  className={cx('flex flex-col', width, id === 'tasks' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]')}>
+                  className={cx('flex flex-col', width, id === 'tasks' || id === 'house' ? 'min-h-0 flex-1' : 'flex-[1_0_auto]')}>
                   {content}
                 </motion.div>
               );

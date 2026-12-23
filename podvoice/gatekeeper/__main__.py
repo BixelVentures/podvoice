@@ -975,6 +975,27 @@ async def run(cfg: Config) -> None:
         locked=bool(cfg.supervisor_token) and not cfg.panel_lan_open,
     )
     history_tidy = asyncio.create_task(_tidy_history(history), name="history-tidy")
+    from .podview_remake import AnswerRemake
+
+    # The answers saved before »Nye svar«, once and only while nobody talks.
+    answer_remake = (
+        asyncio.create_task(
+            AnswerRemake(
+                ha_client,
+                cfg.openai_api_key,
+                tools.podview_receipts,
+                history,
+                settings_path.parent / "podview-remade-answers.json",
+                busy=lambda: (
+                    any(session._active for session in sessions.values())
+                    or (answer_trial is not None and answer_trial.running)
+                ),
+            ).run(),
+            name="answer-remake",
+        )
+        if cfg.openai_api_key and not cfg.settings_source_untrusted
+        else None
+    )
     lag_monitor = LoopLagMonitor()
     lag_monitor.start()
     runner = await start_web(app)
@@ -1015,7 +1036,7 @@ async def run(cfg: Config) -> None:
     finally:
         await lag_monitor.aclose()
         _LOG.info("PodVoice shutting down — restoring music")
-        for task in (probe, prewarm, probe_task, phase_refresh, history_tidy):
+        for task in (probe, prewarm, probe_task, phase_refresh, history_tidy, answer_remake):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

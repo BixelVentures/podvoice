@@ -867,3 +867,33 @@ async def test_actual_main_interrupted_close_joins_true_owner_and_adapter_suffix
             finally:
                 release.set()
     assert caught.value is original_failure
+
+
+async def test_actual_main_remakes_old_answers_only_while_no_room_talks(tmp_path, monkeypatch):
+    from gatekeeper import podview_remake as remake
+
+    path, options = tmp_path / "settings.json", tmp_path / "options.json"
+    options.write_text(json.dumps({"openai_api_key": "inert-settings-contract"}))
+    monkeypatch.setenv("PODVOICE_SETTINGS", str(path))
+    path.write_text(json.dumps(_preferences(path, True)))
+    jobs, begun = [], asyncio.Event()
+
+    async def run(self):
+        jobs.append(self)
+        begun.set()
+
+    monkeypatch.setattr(remake.AnswerRemake, "_run", run)
+    monkeypatch.setattr(remake, "START_S", 0)
+    monkeypatch.setattr(remake, "BETWEEN_S", 0.01)
+    monkeypatch.setattr(remake, "QUIET_S", 0)
+    async with _actual_main_app(monkeypatch, tmp_path / "boot", options) as actual:
+        await asyncio.wait_for(begun.wait(), 5)
+        (job,), session = jobs, actual.sessions["kitchen"]
+        assert job._receipts is actual.tools.podview_receipts
+        assert job._history is actual.tools.podview_receipts._durable_history
+        assert job._asked.path == path.parent / "podview-remade-answers.json"
+        assert job._quiet()
+        session._active = True
+        assert not job._quiet()
+        session._active = False
+        assert not actual.forbidden

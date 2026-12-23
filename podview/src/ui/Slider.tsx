@@ -7,6 +7,7 @@
 // `null` is a level HA does not report.
 // A level with a `tapStep` (the volume) never jumps to the finger: taken hold of anywhere on its rail it moves with the
 // finger from where it stands, and a tap on the rail moves it at most that far towards the tap.
+// A finger that turns out to be one of three (panel/three-fingers.ts) never moved the level: it is as it was before.
 import {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {RefObject} from 'react';
 import {
@@ -14,6 +15,7 @@ import {
 } from 'react-aria-components';
 import {animate, motion, useMotionValue, useReducedMotion, useTransform} from 'motion/react';
 import {TRANSITION} from '../lib/motion/tokens';
+import {touchesHeld} from './tap';
 import {cx} from './tv';
 
 export interface SliderProps {
@@ -73,6 +75,7 @@ function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: nu
   // The gesture's last sent level and when (a level already sent is not sent again as the gesture ends).
   const gestureRef = useRef(false);
   const sentRef = useRef<{value: number; at: number} | null>(null);
+  const beforeRef = useRef(shownNow);
   const waitingRef = useRef<{value: number; timer: ReturnType<typeof setTimeout>} | null>(null);
   useEffect(() => () => {
     if (waitingRef.current) clearTimeout(waitingRef.current.timer);
@@ -89,7 +92,7 @@ function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: nu
   // A finger landing on the rail (not on the knob): React Aria reports the level under it from the track's own
   // pointerdown handler, which runs between these two.
   const landingRef = useRef(false);
-  const landing = tapStep === undefined ? {} : {
+  const landing = {
     onPointerDownCapture: (event: React.PointerEvent) => {
       landingRef.current = !(event.target instanceof Element && event.target.closest('[data-pv-thumb]'));
     },
@@ -100,7 +103,9 @@ function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: nu
   // With a tapStep: where the level stood and where the finger landed, until the finger moves the level.
   const tapRef = useRef<{from: number; to: number} | null>(null);
   const onChange = (next: number) => {
-    if (landingRef.current) {
+    if (touchesHeld()) return;
+    if (!gestureRef.current && !sentRef.current) beforeRef.current = shownNow;
+    if (landingRef.current && tapStep !== undefined) {
       tapRef.current = {from: shownNow, to: next};
       setDraft(shownNow);
       return;
@@ -108,7 +113,8 @@ function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: nu
     // A resting finger's tremble is still the tap.
     if (tapRef.current?.from === next) return;
     tapRef.current = null;
-    if (draggingRef.current?.() === false) {
+    // A finger landing on the rail is a gesture (React Aria has not drawn it yet): the level waits for its end.
+    if (!landingRef.current && draggingRef.current?.() === false) {
       setDraft(null);
       send(next);
       return;
@@ -141,8 +147,13 @@ function useLevel(onCommit: (value: number) => void, live: boolean, shownNow: nu
     const step = tapStep ?? 0;
     const next = tap ? tap.from + Math.max(-step, Math.min(step, tap.to - tap.from)) : end;
     const sent = sentRef.current;
+    const before = beforeRef.current;
     gestureRef.current = false;
     sentRef.current = null;
+    if (touchesHeld()) {
+      if (sent && sent.value !== before) commitRef.current(before);
+      return;
+    }
     if (sent?.value !== next) commitRef.current(next);
   };
   return {draft, draggingRef, landing, onChange, onChangeEnd};

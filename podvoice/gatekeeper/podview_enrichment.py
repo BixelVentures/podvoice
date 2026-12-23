@@ -892,6 +892,7 @@ class AnswerCardSummarizer:
         *,
         board: bool = False,
         trace: dict | None = None,
+        timeout_s: float = 6,
     ) -> dict | None:
         """Return a closed card presentation for the spoken answer, or None (no card).
 
@@ -960,7 +961,7 @@ class AnswerCardSummarizer:
                     "Authorization": f"Bearer {self._key}",
                     "Content-Type": "application/json",
                 },
-                timeout=6,
+                timeout=timeout_s,
                 follow_redirects=False,
             ) as response:
                 if response.status_code == 429:

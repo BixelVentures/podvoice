@@ -8,13 +8,17 @@
           "weather_entity": "Vejr",
           "default_area": "Standardrum",
           "idle_home_seconds": "Tilbage til Hjem efter inaktivitet (sekunder)",
-          "photo_album_url": "Delt iCloud-album (link)"
+          "photo_album_url": "Delt iCloud-album (link)",
+          "house_plan": "Husets plan (fil)",
+          "remove_house_plan": "Fjern husets plan"
         },
         "data_description": {
           "weather_entity": "Den vejrenhed, PodView viser.",
           "default_area": "Det rum, PodView åbner i, når adressen ikke nævner et (/podview/<område>). Uden valg: rummet med både højttaler og lys, ellers det med flest.",
           "idle_home_seconds": "0 slår det fra.",
-          "photo_album_url": "Ro viser billederne fra dette delte album. Linket fra Fotos › Del › Kopiér link (https://photos.icloud.com/shared/album/…). Uden link viser Ro sit eget billede."
+          "photo_album_url": "Ro viser billederne fra dette delte album. Linket fra Fotos › Del › Kopiér link (https://photos.icloud.com/shared/album/…). Uden link viser Ro sit eget billede.",
+          "house_plan": "En lille fil (hus.json) med etager og rum til skærmen Huset. Den bliver i Home Assistant. En ny fil afløser den gamle.",
+          "remove_house_plan": "Der er gemt en plan. Sæt flueben og gem for at fjerne den."
         }
       }
     },
@@ -23,7 +27,11 @@
     },
     "error": {
       "old_album_link": "Det er et gammelt delt album-link (#B0…), som Apple ikke længere viser. Åbn albummet i Fotos, vælg Del › Kopiér link og indsæt det nye link (https://photos.icloud.com/shared/album/…).",
-      "invalid_album_link": "Linket er ikke et delt iCloud-album. Det skal begynde med https://photos.icloud.com/shared/album/."
+      "invalid_album_link": "Linket er ikke et delt iCloud-album. Det skal begynde med https://photos.icloud.com/shared/album/.",
+      "house_unreadable": "Filen er ikke en plan af huset. Vælg filen, der hedder hus.json.",
+      "house_too_large": "Filen er for stor til at være en plan af huset (højst 64 kB).",
+      "house_version": "Filen er lavet til en nyere PodVoice. Opdatér PodVoice, og vælg den igen.",
+      "house_invalid": "Noget i filen mangler eller er forkert, så den blev ikke brugt. Har I en plan i forvejen, er den uændret."
     }
   }
 }

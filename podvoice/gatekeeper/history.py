@@ -291,6 +291,42 @@ class History:
                 return False
             return self._replace_visual(bounded, legacy)
 
+    def replace_visual_display(self, room: str, before: dict, after: dict) -> bool:
+        """Worker only. The same saved answer in another shape, at the same place in the file.
+
+        Only the exact answer that was read may change: one that has been cleared, withdrawn,
+        pushed out or made anew since then is never written back."""
+        from .podview_receipts import validated_archive_display
+
+        clean = validated_archive_display(after)
+        if clean is None or any(
+            clean[key] != before[key] for key in ("receiptId", "observedAt", "provenance")
+        ):
+            return False
+        with self._rewriting():
+            lines = self._storage_lines()
+            if lines is None:
+                return False
+            rows, legacy = self._partition_visual(lines)
+            for place, row in enumerate(rows):
+                if row["room"] == room and row["display"] == before:
+                    rows[place] = {**row, "display": clean}
+                    size = sum(len(json.dumps(r, ensure_ascii=False).encode()) for r in rows)
+                    return size <= MAX_VISUAL_BYTES and self._replace_visual(rows, legacy)
+            return False
+
+    def saved_answers(self) -> tuple[list[dict], list[dict]]:
+        """Worker only. The saved answers, and what was said in time order, from one reading."""
+        with self._rewriting():
+            lines = self._storage_lines()
+        if lines is None:
+            return [], []
+        return self._partition_visual(lines)[0], self._records(lines=lines)
+
+    def quiet_s(self) -> float:
+        """How long ago something was last said."""
+        return time.monotonic() - self._last_append
+
     def remove_visual_snapshots(
         self, room: str, *, session: str | None = None, epoch: float | None = None
     ) -> bool:
@@ -464,9 +500,11 @@ class History:
             self.visual_saved = False
             return None
 
-    def _records(self, *, sort: bool = True, mentioning: str = "") -> list[dict]:
+    def _records(
+        self, *, sort: bool = True, mentioning: str = "", lines: list[str] | None = None
+    ) -> list[dict]:
         out: list[dict] = []
-        for ln in self._lines():
+        for ln in self._lines() if lines is None else lines:
             if mentioning not in ln:
                 continue  # Another conversation: not worth reading in the middle of a talk.
             ln = ln.strip()

@@ -1,4 +1,5 @@
-"""Import endpoint configuration; PodView's panel settings (and Ro's shared album) in the options flow."""
+"""Import endpoint configuration; PodView's panel settings in the options flow (Ro's shared album and the plan of the
+house among them)."""
 
 from __future__ import annotations
 
@@ -10,9 +11,13 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.http import current_request
 
 from . import DOMAIN, ENDPOINT_SCHEMA
+from .house import PlanError, async_load_plan, async_read_upload, async_save_plan
 from .panel import DEFAULT_IDLE_HOME_SECONDS
 from .photos import OPTION as PHOTO_ALBUM
 from .photos_cloud import OldAlbumLink, album_guid
+
+HOUSE_PLAN = "house_plan"
+REMOVE_HOUSE_PLAN = "remove_house_plan"
 
 
 class PodVoiceConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -86,6 +91,17 @@ class PodVoiceOptionsFlow(OptionsFlow):
                     errors[PHOTO_ALBUM] = "old_album_link"
                 except ValueError:
                     errors[PHOTO_ALBUM] = "invalid_album_link"
+            # Reading an upload removes it: only when the rest of the form can be saved.
+            if user_input.get(HOUSE_PLAN) and not errors:
+                try:
+                    plan = await async_read_upload(self.hass, user_input[HOUSE_PLAN])
+                except PlanError as error:
+                    errors[HOUSE_PLAN] = error.code
+                    user_input = {key: user_input[key] for key in user_input if key != HOUSE_PLAN}
+                else:
+                    await async_save_plan(self.hass, plan)
+            elif user_input.get(REMOVE_HOUSE_PLAN) and not errors:
+                await async_save_plan(self.hass, None)
         if user_input is not None and not errors:
             options = dict(self._entry.options)
             if link:
@@ -104,6 +120,14 @@ class PodVoiceOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=options)
         current = {**self._entry.options, **(user_input or {})}
         idle = current.get("idle_home_seconds", DEFAULT_IDLE_HOME_SECONDS)
+        chosen = current.get(HOUSE_PLAN)
+        house = {
+            vol.Optional(
+                HOUSE_PLAN, **({"description": {"suggested_value": chosen}} if chosen else {})
+            ): selector.FileSelector(selector.FileSelectorConfig(accept=".json,application/json"))
+        }
+        if await async_load_plan(self.hass) is not None:
+            house[vol.Optional(REMOVE_HOUSE_PLAN)] = selector.BooleanSelector()
         return self.async_show_form(
             step_id="podview",
             errors=errors,
@@ -132,6 +156,7 @@ class PodVoiceOptionsFlow(OptionsFlow):
                     ): selector.TextSelector(
                         selector.TextSelectorConfig(type=selector.TextSelectorType.URL)
                     ),
+                    **house,
                 }
             ),
         )

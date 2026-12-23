@@ -14,6 +14,8 @@ export type Pen = CanvasRenderingContext2D;
 export type Paint = (pen: Pen, w: number, h: number, value: number) => void;
 
 const DOT = 8;
+/** How much of its place a dot fills when it is this solid (0-1): the grain every picture of dots shares. */
+export const grain = (solid: number) => .2 + .68 * solid;
 const FAINT = 14;
 // The evening: how much light is left in a dot, and what the darkest ones move towards.
 const DUSK = .86;
@@ -46,7 +48,7 @@ function draw(canvas: HTMLCanvasElement, small: HTMLCanvasElement, paint: Paint,
       const at = (y * w + x) * 4;
       const alpha = data[at + 3] ?? 0;
       if (alpha < FAINT) continue;
-      const size = dot * (.2 + .68 * (alpha / 255));
+      const size = dot * grain(alpha / 255);
       const inset = (dot - size) / 2;
       const rgb = [data[at] ?? 0, data[at + 1] ?? 0, data[at + 2] ?? 0] as [number, number, number];
       out.fillStyle = `rgb(${(evening ? eveningOf(rgb) : rgb).join()})`;
