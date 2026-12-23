@@ -1,3 +1,9 @@
+## 2.1.177
+
+- En sang i rummet holder ikke længere en samtale med Chad åben på skærmen.
+- Er svaret længe undervejs, efter at Chad har gjort noget, venter samtalen på det i stedet for at lukke.
+- Bliver et svar væk, siger Chad det efter et halvt minut, og I kan tale videre. Før blev samtalen hængende, og musikken forblev dæmpet i op til 10 minutter.
+
 ## 2.1.176
 
 - Kortene på Hjem fyldes på én gang ved start i stedet for ét ad gangen.
