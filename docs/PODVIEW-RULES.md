@@ -111,7 +111,7 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 
 | Regel | PodView nu |
 |---|---|
-| Nogen tager musikken med | hører den lånte profil videre et andet sted, er køkkenet på »Huset« igen, og én række øverst siger »<navn> hører musik et andet sted« · »Fortsæt her · fra 2:31«. Et tryk spiller det samme på husets egen Spotify; deres musik røres aldrig, og intet starter af sig selv. Kan huset ikke åbne listen, spilles sangene, ellers siges det. Rækken går væk, når de stopper, efter 30 min, når noget spiller hjemme, eller når nogen vælger anden musik (ejeren, 22. dec.) |
+| Nogen tager musikken med | hører den lånte profil videre et andet sted, er køkkenet på »Huset« igen, og én række øverst siger »<navn> hører musik et andet sted« · »Fortsæt her · fra 2:31«. Det er sangen, som den blev forladt hjemme: tiden står stille, og hvad de hører eller gør bagefter, ændrer intet. Et tryk spiller den på husets egen Spotify; deres musik røres aldrig, og intet starter af sig selv. Kan huset ikke åbne listen, spilles køkkenets næste sange, ellers siges det. Rækken går væk ved trykket, efter 30 min, når noget spiller hjemme, når nogen vælger anden musik, eller når profilen fjernes eller logges ud (ejeren, 23. dec.) |
 
 ## Fotoalbum
 

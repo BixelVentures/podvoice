@@ -1,3 +1,7 @@
+## 2.1.174
+
+- »Fortsæt her«: Tager en af jer sin egen musik med, fx ud i bilen, står den sang, I forlod, klar i køkkenet fra samme sted. Et tryk spiller den videre. Kræver Speakers 0.26.147, Control 0.10.72 og hjemmets faste Spotify-profil.
+
 ## 2.1.173
 
 - Køen: sangen, der spiller, står øverst, og det, der kommer, står under den. Træk ned for at se de sange, I har hørt, og tryk på en for at spille den igen. De hørte sange kræver Speakers 0.26.146.

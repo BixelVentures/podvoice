@@ -449,7 +449,7 @@ export function musicCommands(store: CommandStore = appCommands) {
     // when the speaker plays it; a playlist when the speaker plays a track that started after the tap.
     // A song with `list` starts its playlist or album at that song and goes on from there; a PodConnect that does not
     // know the field plays the song alone.
-    // `followedId`: the music somebody took along (followed.ts) goes on here, always on the household's own profile.
+    // `followedId`: the song somebody left here with (followed.ts) goes on, always on the household's own profile.
     start(entityId: string, uri: string, kind: 'music' | 'playlist' = 'music', resumeId?: string, list?: string,
       followedId?: string) {
       if (resumeId !== undefined) {
@@ -507,7 +507,7 @@ export interface QueuedChoice {
 // pendingPlayer): the chosen item's cover, title and artist with a loading mark, until the speaker plays it.
 export interface StartItem {
   resumeId?: string;
-  /** PodConnect's offer to go on with the music somebody took along. */
+  /** PodConnect's offer to go on with the song somebody left here with. */
   followedId?: string;
   uri: string;
   kind: 'music' | 'playlist';
