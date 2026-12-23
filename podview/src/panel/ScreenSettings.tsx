@@ -22,6 +22,7 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
   pressable} from '../ui';
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
+import {openHandTrial, useSecretHold} from './hand-trial';
 import {isIpadCompanion} from './health';
 import {useScreenSettings} from './screen-settings';
 import {getWebKioskSnapshot, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
@@ -192,7 +193,9 @@ function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; 
   );
 }
 
-function Main({night, onNight, returned}: {night: Night; onNight: () => void; returned: boolean}) {
+function Main({night, onNight, onTryHand, returned}: {night: Night; onNight: () => void; onTryHand: () => void;
+  returned: boolean}) {
+  const hold = useSecretHold(onTryHand);
   const {generation, connected} = useLink();
   // The wall is the device the integration names (this user's own Companion device); the Companion devices are read
   // from HA's registries when the sheet opens (and after a resync).
@@ -276,8 +279,10 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
               <span className="font-semibold">Rum</span>
               <ListValue className="text-base">{room?.name ?? 'Ikke oplyst'}</ListValue>
             </ListRow>
-            {/* The build stays for diagnostics, as a labelled row (G7 #23). */}
-            <ListRow tone="line" className={cx(ROW, 'justify-between gap-6')}>
+            {/* The build stays for diagnostics, as a labelled row (G7 #23). Held, it opens the hidden try-out page for
+                hands (hand-trial.tsx); nothing says so here. */}
+            <ListRow tone="line" className={cx(ROW, 'justify-between gap-6 select-none [-webkit-touch-callout:none]')}
+              {...hold}>
               <span className="shrink-0 font-semibold">Version</span>
               <ListValue className="min-w-0 shrink truncate text-[13px] leading-[18px]" data-diag="">
                 {diagnostics}</ListValue>
@@ -457,7 +462,10 @@ export function ScreenSettings({isOpen, onClose}: {isOpen: boolean; onClose: () 
       {...(kiosk || pushed || night.web ? {} : {description: NO_KIOSK_TEXT})}>
       <Pages view={view}>
         {pushed ? <NightView night={night} /> : <Main night={night} returned={returned}
-          onNight={() => { go('night'); }} />}
+          onNight={() => { go('night'); }} onTryHand={() => {
+            onClose();
+            openHandTrial();
+          }} />}
       </Pages>
     </Sheet>
   );

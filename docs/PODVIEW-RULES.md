@@ -125,3 +125,4 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 | »Hent nu« | »Henter …« mens det kører (knappen venter), derefter »N nye billeder«, »Ingen nye billeder« eller fejlen; klar igen med det samme |
 | »Om skærmen« | en fold, lukket når arket åbner |
 | Wi-Fi | kun når Companion-appen melder netværket (SSID-sensoren); ellers ingen række |
+| »Version« holdt i 1 s | åbner den skjulte prøveside »Håndstyring« (panel/hand/). Kameraet tænder først med »Tænd kamera« og slukker, når siden lukkes, PodView forlades, Ro begynder, Chad bruger mikrofonen, eller der ikke har været en hånd i 3 min. En hånd foran kameraet holder Ro tilbage. Intet billede gemmes eller sendes |

@@ -1,0 +1,260 @@
+// The camera of the try-out page: on only after »Tænd kamera«, off at once when anything else needs it or nobody uses
+// it. A picture goes from the camera to the hand finder and is gone; nothing is kept or sent.
+//
+// Two paces: about eight pictures a second until there is a hand, then every picture the camera gives.
+import {create} from 'zustand';
+import type {SeenHand} from './engine';
+import {loadModel} from './model';
+import type {Engine, HandModel, LoadModel} from './model';
+
+export const SLOW_MS = 120;
+/** After a hand was there, stay at the full pace this long. */
+const LINGER_MS = 1500;
+export const NO_HAND_MS = 3 * 60_000;
+/** No picture for this long though nothing said why: the camera is gone. */
+export const STALLED_MS = 6000;
+/** The graphics chip never found a hand in this time: try the processor once. */
+export const OTHER_ENGINE_MS = 15_000;
+
+/** Why the camera is off. */
+export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand' | 'model';
+export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'on'; paused: boolean};
+
+export interface Frame {now: number; hands: SeenHand[]; aspect: number}
+
+export interface CameraParts {
+  media: Pick<MediaDevices, 'getUserMedia'> | undefined;
+  secure: boolean;
+  load: LoadModel;
+  now: () => number;
+  /** Chad talks or listens: he has the microphone, and the camera waits. */
+  talking: () => boolean;
+}
+
+const REFUSED: Partial<Record<string, Off>> = {
+  NotAllowedError: 'denied', SecurityError: 'denied', NotFoundError: 'missing', OverconstrainedError: 'missing',
+};
+
+export class HandCamera {
+  readonly state = create<CameraState>(() => ({is: 'off', why: 'new'}));
+  readonly video = document.createElement('video');
+  private run = 0;
+  private stream: MediaStream | null = null;
+  private model: HandModel | null = null;
+  private loading: AbortController | null = null;
+  private lookedAt = 0;
+  private frameAt = 0;
+  private handAt = 0;
+  private startedAt = 0;
+  private sawHand = false;
+  private engine: Engine = 'GPU';
+  private watch: ReturnType<typeof setInterval> | undefined;
+  private looks: {at: number; ms: number}[] = [];
+
+  private readonly onFrame: (frame: Frame) => void;
+  private readonly parts: CameraParts;
+
+  constructor(onFrame: (frame: Frame) => void, parts: CameraParts) {
+    this.onFrame = onFrame;
+    this.parts = parts;
+    this.video.muted = true;
+    this.video.playsInline = true;
+  }
+
+  async start() {
+    this.stop('new');
+    const run = ++this.run;
+    const {media, secure} = this.parts;
+    if (this.parts.talking() || !media) {
+      this.stop(media ? 'chad' : secure ? 'missing' : 'https');
+      return;
+    }
+    this.state.setState({is: 'starting'}, true);
+    let stream: MediaStream;
+    try {
+      // The finder looks at 192 points of a hand: a small picture sees as far and keeps the iPad cool.
+      stream = await media.getUserMedia({audio: false,
+        video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 30}}});
+    } catch (error) {
+      if (run === this.run) this.stop(REFUSED[error instanceof Error ? error.name : ''] ?? 'busy');
+      return;
+    }
+    if (run !== this.run) {
+      release(stream);
+      return;
+    }
+    this.stream = stream;
+    for (const track of stream.getVideoTracks()) {
+      track.addEventListener('ended', () => { if (run === this.run) this.stop('taken'); });
+      track.addEventListener('mute', () => { if (run === this.run) this.pause(true); });
+      track.addEventListener('unmute', () => { if (run === this.run) this.pause(false); });
+    }
+    this.video.srcObject = stream;
+    try {
+      await Promise.all([this.video.play(), this.ready(this.engine)]);
+    } catch {
+      if (run === this.run) this.stop('model');
+      return;
+    }
+    if (run !== this.run) return;
+    const now = this.parts.now();
+    this.startedAt = now;
+    this.handAt = now;
+    this.frameAt = now;
+    this.lookedAt = 0;
+    this.sawHand = false;
+    this.looks = [];
+    this.state.setState({is: 'on', paused: stream.getVideoTracks().some(track => track.muted)}, true);
+    this.watch = setInterval(() => { this.check(run); }, 1000);
+    this.next(run);
+  }
+
+  /** Off, at once: the green light goes out. */
+  stop(why: Off) {
+    this.run += 1;
+    clearInterval(this.watch);
+    this.loading?.abort();
+    this.loading = null;
+    if (this.stream) release(this.stream);
+    this.stream = null;
+    this.video.srcObject = null;
+    this.state.setState({is: 'off', why}, true);
+  }
+
+  /** The page closes: the camera and the hand finder both go. */
+  close() {
+    this.stop('new');
+    this.model?.close();
+    this.model = null;
+  }
+
+  /** Pictures a second while there was a hand, the time one takes, and what runs the finder. */
+  pace() {
+    const gaps = this.looks.slice(1).map((look, index) => look.at - (this.looks[index]?.at ?? 0))
+      .filter(gap => gap < SLOW_MS - 10).sort((a, b) => a - b);
+    const middle = gaps[Math.floor(gaps.length / 2)];
+    const took = this.looks.map(look => look.ms).sort((a, b) => a - b);
+    return {perSecond: middle ? Math.round(1000 / middle) : null,
+      ms: Math.round(took[Math.floor(took.length / 2)] ?? 0), engine: this.model?.engine ?? this.engine};
+  }
+
+  private async ready(engine: Engine) {
+    if (this.model?.engine === engine) return;
+    this.model?.close();
+    this.model = null;
+    const loading = new AbortController();
+    this.loading = loading;
+    const load = async (which: Engine) => {
+      const model = await this.parts.load(which, loading.signal);
+      if (loading.signal.aborted) model.close();
+      loading.signal.throwIfAborted();
+      this.model = model;
+      this.engine = which;
+    };
+    try {
+      await load(engine);
+    } catch (error) {
+      if (engine === 'CPU' || loading.signal.aborted) throw error;
+      await load('CPU');
+    }
+  }
+
+  private pause(paused: boolean) {
+    if (this.state.getState().is !== 'on') return;
+    this.frameAt = this.parts.now();
+    this.handAt = this.frameAt;
+    this.state.setState({is: 'on', paused}, true);
+    if (paused) this.onFrame({now: this.frameAt, hands: [], aspect: 4 / 3});
+  }
+
+  private check(run: number) {
+    const state = this.state.getState();
+    if (run !== this.run || state.is !== 'on' || state.paused) return;
+    const now = this.parts.now();
+    if (now - this.handAt > NO_HAND_MS) this.stop('nohand');
+    else if (now - this.frameAt > STALLED_MS) this.stop('taken');
+    else if (this.engine === 'GPU' && !this.sawHand && now - this.startedAt > OTHER_ENGINE_MS) {
+      // Some graphics chips run the finder without an error and without ever finding a hand.
+      this.engine = 'CPU';
+      this.startedAt = now;
+      void this.ready('CPU').then(() => { this.frameAt = this.parts.now(); }, () => {
+        if (run === this.run) this.stop('model');
+      });
+    }
+  }
+
+  private next(run: number) {
+    const {video} = this;
+    const step = () => {
+      if (run !== this.run) return;
+      this.look();
+      this.next(run);
+    };
+    if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(step);
+    else requestAnimationFrame(step);
+  }
+
+  private look() {
+    const {model, video} = this;
+    const now = this.parts.now();
+    this.frameAt = now;
+    const state = this.state.getState();
+    if (!model || !video.videoWidth || state.is !== 'on' || state.paused) return;
+    if (now - this.handAt > LINGER_MS || !this.sawHand) {
+      if (now - this.lookedAt < SLOW_MS) return;
+    }
+    this.lookedAt = now;
+    let hands: SeenHand[];
+    try {
+      hands = model.look(video, now);
+    } catch {
+      this.stop('model');
+      return;
+    }
+    this.looks.push({at: now, ms: this.parts.now() - now});
+    if (this.looks.length > 600) this.looks.shift();
+    if (hands.length) {
+      this.handAt = now;
+      this.sawHand = true;
+    }
+    this.onFrame({now, hands, aspect: video.videoWidth / video.videoHeight});
+  }
+}
+
+const release = (stream: MediaStream) => { for (const track of stream.getTracks()) track.stop(); };
+
+export const cameraParts = (talking: () => boolean): CameraParts => ({
+  // Without HTTPS the browser has no mediaDevices at all, whatever its types say.
+  media: (navigator as {mediaDevices?: MediaDevices}).mediaDevices,
+  secure: window.isSecureContext, load: loadModel, now: () => performance.now(), talking,
+});
+
+/** Calls back when the panel is no longer in front: another app, another page in Home Assistant, a closed page. */
+export function onPanelAway(away: () => void, win: Window = window): () => void {
+  const off: (() => void)[] = [];
+  const listen = (target: EventTarget, type: string, run: () => void) => {
+    target.addEventListener(type, run);
+    off.push(() => { target.removeEventListener(type, run); });
+  };
+  const watch = (page: Window) => {
+    listen(page, 'pagehide', away);
+    listen(page.document, 'visibilitychange', () => { if (page.document.visibilityState === 'hidden') away(); });
+  };
+  watch(win);
+  try {
+    const host = win.parent;
+    const frame = win.frameElement;
+    if (host !== win) watch(host);
+    // Home Assistant hides a panel's frame with CSS, and then no event says so.
+    const Observer = (host as Window & typeof globalThis).ResizeObserver;
+    if (frame && typeof Observer === 'function') {
+      const observer = new Observer(entries => {
+        const box = entries.at(-1)?.contentRect;
+        if (box && (!box.width || !box.height)) away();
+      });
+      observer.observe(frame);
+      off.push(() => { observer.disconnect(); });
+    }
+  } catch { /* Not Home Assistant's own frame: only the page itself can say it. */ }
+  return () => { for (const stop of off) stop(); };
+}

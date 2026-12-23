@@ -1,0 +1,255 @@
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {Providers} from '../../app/Providers';
+import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
+import type {FakeHass} from '../../lib/ha/ha-fixture';
+import {transport} from '../../lib/ha/transport';
+import {resetTapGuard} from '../../ui';
+import {closeHandTrial, HAND_HOLD_MS, openHandTrial, useHandTrial} from '../hand-trial';
+import {resetNav} from '../nav';
+import {enterRest, useRest} from '../Rest';
+import {Shell} from '../Shell';
+import {useWallTalk} from '../wall-talk';
+import type {SeenHand} from './engine';
+import {drawnHand, movement} from './poses';
+import type {HandAt, Key} from './poses';
+
+// The hand finder is replaced by drawn hands; the camera by a track that only remembers being stopped.
+const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), closed: vi.fn()}));
+vi.mock('./model', () => ({
+  loadModel: (engine: string) => {
+    finder.load(engine);
+    return Promise.resolve({engine, look: () => finder.hands, close: finder.closed});
+  },
+  forgetModelFiles: () => undefined,
+}));
+
+const track = Object.assign(new EventTarget(), {muted: false, stop: vi.fn()});
+const getUserMedia = vi.fn();
+let picture: (() => void) | null = null;
+let clock = 0;
+let fake: FakeHass;
+
+const see = (hand: HandAt | null) => {
+  finder.hands = hand ? [{side: 'right', score: 0.95, points: drawnHand(hand)} satisfies SeenHand] : [];
+};
+/** One picture from the camera, 33 ms after the last. */
+const frame = () => {
+  clock += 33;
+  const run = picture;
+  picture = null;
+  run?.();
+};
+const frames = (ms: number) => { act(() => { for (let t = 0; t < ms; t += 33) frame(); }); };
+const AT = {x: 0.66, y: 0.5, size: 0.16};
+const play = (keys: readonly Key[]) => {
+  const {at, end} = movement(keys);
+  act(() => {
+    for (let t = 0; t <= end; t += 33) {
+      see(at(t));
+      frame();
+    }
+  });
+};
+const wake = () => { play([{t: 0, ...AT}, {t: 1200, ...AT}]); };
+
+function mount() {
+  fake = createFakeHass({confirmMs: 20});
+  transport.setPanel(FAKE_PANEL);
+  transport.setHass(fake.hass);
+  transport.resync();
+  return render(<Providers><Shell /></Providers>);
+}
+const page = () => screen.findByRole('dialog', {name: 'Håndstyring'});
+async function start() {
+  mount();
+  act(openHandTrial);
+  const dialog = await page();
+  fireEvent.click(await within(dialog).findByRole('button', {name: 'Tænd kamera'}));
+  await within(dialog).findByText('Kamera');
+  return dialog;
+}
+
+// The page is a chunk of its own: fetched before the first test, so none of them waits for the machine to read it.
+beforeAll(async () => { await import('./HandTrial'); }, 90_000);
+
+beforeEach(() => {
+  resetNav();
+  resetTapGuard();
+  clock = 1000;
+  see(null);
+  track.stop.mockClear();
+  getUserMedia.mockReset().mockResolvedValue({getVideoTracks: () => [track], getTracks: () => [track]});
+  finder.load.mockClear();
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia}, configurable: true});
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  Object.assign(HTMLVideoElement.prototype,
+    {requestVideoFrameCallback: (run: () => void) => { picture = run; return 1; }});
+  const video = HTMLVideoElement.prototype;
+  Object.defineProperty(video, 'srcObject', {value: null, writable: true, configurable: true});
+  Object.defineProperty(video, 'videoWidth', {value: 640, configurable: true});
+  Object.defineProperty(video, 'videoHeight', {value: 480, configurable: true});
+});
+afterEach(() => {
+  act(() => {
+    closeHandTrial();
+    useWallTalk.setState({phase: 'idle', failure: null});
+    useRest.setState({active: false, mounted: false});
+  });
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('is reached by holding the version line for a second; a tap or a scroll there does nothing', async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole('button', {name: /Skærm og enhed$/}));
+  const sheet = await screen.findByRole('dialog', {name: 'Skærm og enhed'});
+  await user.click(within(sheet).getByRole('button', {name: 'Om skærmen'}));
+  const line = await within(sheet).findByText('Version');
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerDown(line, {clientX: 10, clientY: 10});
+    vi.advanceTimersByTime(HAND_HOLD_MS - 100);
+    fireEvent.pointerUp(line);
+    vi.advanceTimersByTime(2000);
+    fireEvent.pointerDown(line, {clientX: 10, clientY: 10});
+    fireEvent.pointerMove(line, {clientX: 10, clientY: 60});
+    vi.advanceTimersByTime(2000);
+    expect(useHandTrial.getState().open).toBe(false);
+    fireEvent.pointerDown(line, {clientX: 10, clientY: 10});
+    act(() => { vi.advanceTimersByTime(HAND_HOLD_MS); });
+    expect(useHandTrial.getState().open).toBe(true);
+    fireEvent.pointerUp(document.body);
+  } finally {
+    vi.useRealTimers();
+  }
+  await page();
+  await waitFor(() => { expect(screen.queryByRole('dialog', {name: 'Skærm og enhed'})).toBeNull(); });
+  // Opening it is not turning the camera on.
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(finder.load).not.toHaveBeenCalled();
+});
+
+describe('the camera', () => {
+  it('goes on with one key and off the moment the page closes', async () => {
+    const dialog = await start();
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Luk'}));
+    expect(track.stop).toHaveBeenCalledOnce();
+    await waitFor(() => { expect(screen.queryByRole('dialog', {name: 'Håndstyring'})).toBeNull(); });
+    expect(finder.closed).toHaveBeenCalled();
+  });
+
+  it('gives way to Chad, and says so', async () => {
+    const dialog = await start();
+    act(() => { useWallTalk.setState({phase: 'listening'}); });
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^Chad bruger mikrofonen/);
+  });
+
+  it('is off, and the page closed, when the screen goes to Ro', async () => {
+    await start();
+    act(() => { enterRest(); });
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(useHandTrial.getState().open).toBe(false);
+  });
+
+  it('is off when PodView is left, and a tap turns it on again', async () => {
+    const dialog = await start();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(await within(dialog).findByText('Det slukkede, da du forlod PodView.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
+    await within(dialog).findByText('Kamera');
+  });
+
+  it('refused, it says where to allow it and offers to try again', async () => {
+    getUserMedia.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+    mount();
+    act(openHandTrial);
+    const dialog = await page();
+    fireEvent.click(await within(dialog).findByRole('button', {name: 'Tænd kamera'}));
+    expect(await within(dialog).findByRole('heading', {name: 'Kameraet er ikke tilladt'})).toBeTruthy();
+    expect(within(dialog).getByRole('button', {name: 'Prøv igen'})).toBeTruthy();
+  });
+
+  it('says that it waits while something else mutes it', async () => {
+    const dialog = await start();
+    act(() => { track.dispatchEvent(new Event('mute')); });
+    expect(await within(dialog).findByText('Kamera på pause')).toBeTruthy();
+    act(() => { track.dispatchEvent(new Event('unmute')); });
+    expect(await within(dialog).findByText('Kamera')).toBeTruthy();
+    expect(track.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('practising', () => {
+  const row = (dialog: HTMLElement, name: string) => {
+    const item = within(dialog).getByText(name, {selector: 'b'}).closest('li');
+    if (!item) throw Error(name);
+    return item;
+  };
+
+  it('begins with waking the screen: said, lit and counted as a gesture of its own', async () => {
+    const dialog = await start();
+    expect(within(dialog).getByText('Hold en åben hånd op')).toBeTruthy();
+    play([{t: 0, ...AT}, {t: 300, ...AT}]);
+    expect(row(dialog, 'Væk skærmen').getAttribute('aria-current')).toBe('true');
+    play([{t: 0, ...AT}, {t: 500, ...AT}]);
+    expect(within(dialog).getByText('Skærmen er vågen')).toBeTruthy();
+    expect(within(row(dialog, 'Væk skærmen')).getByRole('img', {name: '1 af 5'})).toBeTruthy();
+    expect(row(dialog, 'Væk skærmen').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('lights the gesture up while it is made, counts it, and touches nothing real', async () => {
+    const dialog = await start();
+    const calls = fake.calls.length;
+    wake();
+    const left = {...AT, x: AT.x - 0.2};
+    play([{t: 0, ...AT}, {t: 150, ...AT, pose: 'pinch'}, {t: 350, ...AT, pose: 'pinch'},
+      {t: 800, ...left, pose: 'pinch'}, {t: 1000, ...left, pose: 'pinch'}]);
+    expect(row(dialog, 'Næste sang').getAttribute('aria-current')).toBe('true');
+    play([{t: 0, ...left, pose: 'pinch'}, {t: 150, ...left}, {t: 500, ...left}]);
+    expect(within(row(dialog, 'Næste sang')).getByRole('img', {name: '1 af 5'})).toBeTruthy();
+    expect(row(dialog, 'Næste sang').getAttribute('aria-current')).toBeNull();
+    expect(within(dialog).getByText('Grønne bakker')).toBeTruthy();
+    expect(fake.calls).toHaveLength(calls);
+  });
+
+  it('asks a hand that was lost far away to come closer', async () => {
+    const dialog = await start();
+    play([{t: 0, ...AT, size: 0.05}, {t: 400, ...AT, size: 0.05}]);
+    see(null);
+    frames(800);
+    expect(await within(dialog).findByText('Kom lidt tættere på')).toBeTruthy();
+  });
+
+  it('the hand is always there in practice, and a switch on Hjem', async () => {
+    const dialog = await start();
+    expect(within(dialog).queryByRole('switch')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('radio', {name: 'Prøv på Hjem'}));
+    const hand = await within(dialog).findByRole<HTMLInputElement>('switch', {name: 'Hånd på skærmen'});
+    expect(hand.checked).toBe(true);
+    fireEvent.click(hand);
+    expect(hand.checked).toBe(false);
+  });
+});
+
+it('the test starts with waking, and stops when the camera goes', async () => {
+  const dialog = await start();
+  fireEvent.click(within(dialog).getByRole('radio', {name: 'Testen'}));
+  fireEvent.click(await within(dialog).findByRole('button', {name: 'Start testen'}));
+  expect(await within(dialog).findByRole('heading', {name: '1 meter'})).toBeTruthy();
+  frames(9500);
+  expect(within(dialog).getByRole('heading', {name: 'Væk skærmen'})).toBeTruthy();
+  wake();
+  expect(within(dialog).getByRole('heading', {name: 'Ramt'})).toBeTruthy();
+  act(() => { track.dispatchEvent(new Event('ended')); });
+  expect(await within(dialog).findByRole('heading', {name: 'Kameraet blev afbrudt'})).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
+  expect(await within(dialog).findByRole('button', {name: 'Start testen'})).toBeTruthy();
+});

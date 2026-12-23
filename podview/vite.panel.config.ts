@@ -43,6 +43,8 @@ const panelAssets: Plugin = {
     // recipe_setup.py) and the timer bell (TimerAlarm.tsx).
     copy('assets/opskrifter-til-podview.shortcut');
     copy('assets/audio/timer-bell.wav');
+    // The hand finder of the hidden try-out page (src/panel/hand/model.ts), fetched only when its camera is turned on.
+    for (const name of readdirSync(path.join(publicDir, 'assets/haand'))) copy(`assets/haand/${name}`);
     for (const name of readdirSync(path.join(publicDir, 'assets'))) {
       if (/^radio-[a-z0-9-]+\.svg$/.test(name)) copy(`assets/${name}`);
     }
@@ -64,6 +66,7 @@ const LAZY_ONLY = [
   /[\\/]src[\\/]lib[\\/]ha[\\/]house\.ts$/,
   /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeAdd|recipe-add)\.tsx?$/,
   /[\\/]src[\\/]ui[\\/]gallery[\\/]/,
+  /[\\/]src[\\/]panel[\\/]hand[\\/]/,
   /[\\/]src[\\/]ui[\\/](Shelf|Radio|QrCode)\.tsx$/,
   // The QR code's library (»Genvej til iPhone«): only in the Recipes chunk.
   /[\\/]node_modules[\\/]qrcode-generator[\\/]/,
