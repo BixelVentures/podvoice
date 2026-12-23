@@ -3,9 +3,10 @@
 // bottom right on every answer, whatever it holds, with what he says beside him and the keys to the left (owner,
 // 23 Dec). Everything the family does here is kept on the answer (svar-use.ts).
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
-import {useState} from 'react';
+import {useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import type {Source} from '../../lib/answers/content';
+import {useGlide} from '../../lib/motion/glide';
 import {TRANSITION} from '../../lib/motion/tokens';
 import type {Answer} from '../../screens/answers/types';
 import {cx, Glyph, Notice, pressable, ScrollArea, TapButton, TapToggle} from '../../ui';
@@ -59,8 +60,50 @@ function ChadHere({voice}: {voice: AnswerVoiceControl}) {
   );
 }
 
+/** The microphone's key, left of his words: it glides when they get longer or shorter, and fades where it stood. */
+function LineMic({microphone, dark}: {microphone: AnswerVoiceControl['microphone']; dark: boolean}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion() ?? false;
+  const key = useRef<HTMLDivElement>(null);
+  const stood = useRef({left: 0, top: 0});
+  useGlide(key);
+  useLayoutEffect(() => {
+    const node = key.current;
+    if (!node) return;
+    if (present) {
+      Object.assign(node.style, {position: '', left: '', top: ''});
+      stood.current = {left: node.offsetLeft, top: node.offsetTop};
+    } else {
+      Object.assign(node.style, {position: 'absolute', left: `${String(stood.current.left)}px`,
+        top: `${String(stood.current.top)}px`});
+    }
+  });
+  return (
+    <motion.div ref={key} inert={!present} aria-hidden={present ? undefined : true} className="flex-none"
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+      transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+      <TapToggle aria-label={microphone.muted ? 'Slå mikrofon til' : 'Slå mikrofon fra'} isSelected={microphone.muted}
+        onChange={microphone.toggle} className={cx(pressable, 'grid size-14 place-items-center rounded-full',
+          microphone.muted ? 'bg-pv-ink text-pv-on-dark' : dark ? 'bg-pv-dark-2' : 'bg-pv-surface',
+          dark && microphone.muted && 'bg-pv-surface text-pv-ink')}>
+        <Glyph name={microphone.muted ? 'microphoneOff' : 'microphone'} size={26} stroke={2} />
+      </TapToggle>
+    </motion.div>
+  );
+}
+
+/** His words. The next ones take the place in the line; these fade exactly where they were read. */
+function LineWords({children, className, foot, over}: {children: ReactNode; className: string; foot: string;
+  over: boolean}) {
+  const present = useIsPresent();
+  return <motion.p aria-hidden={present ? undefined : true} initial={{opacity: 0}} animate={{opacity: 1}}
+    exit={{opacity: 0}} transition={TRANSITION.fade}
+    className={cx('text-right', className, (over || !present) && cx('absolute right-0', foot))}>{children}</motion.p>;
+}
+
 /** What he says, right beside him, with the microphone's key while they talk. `crowded`: three keys want the room, so
- *  the words stand over the microphone instead of beside it. */
+ *  the words stand over the microphone instead of beside it. Everything here is placed in the answer's strip, whose
+ *  foot never moves. */
 function VoiceLine({voice, dark, crowded}: {voice: AnswerVoiceControl; dark: boolean; crowded: boolean}) {
   const {phase, microphone} = voice;
   const failed = phase === 'error';
@@ -68,30 +111,26 @@ function VoiceLine({voice, dark, crowded}: {voice: AnswerVoiceControl; dark: boo
   const open = !microphone.muted && (phase === 'listening' || phase === 'interrupted' || phase === 'followup');
   const status = voiceStatus(voice);
   const hint = failed ? voice.hint ?? (voice.onDismiss ? null : 'Tryk på Chad for at prøve igen') : null;
+  // Beside the 56 px key his 30 px line stands in the middle of it.
+  const over = live && crowded;
+  const foot = !live ? 'bottom-0' : crowded ? 'bottom-[62px]' : 'bottom-[13px]';
   return (
-    <div className="relative ml-auto flex flex-none items-center gap-4">
-      {live ? (
-        <TapToggle aria-label={microphone.muted ? 'Slå mikrofon til' : 'Slå mikrofon fra'} isSelected={microphone.muted}
-          onChange={microphone.toggle} className={cx(pressable, 'grid size-14 flex-none place-items-center rounded-full',
-            microphone.muted ? 'bg-pv-ink text-pv-on-dark' : dark ? 'bg-pv-dark-2' : 'bg-pv-surface',
-            dark && microphone.muted && 'bg-pv-surface text-pv-ink')}>
-          <Glyph name={microphone.muted ? 'microphoneOff' : 'microphone'} size={26} stroke={2} />
-        </TapToggle>
-      ) : null}
-      <div role="status" aria-atomic="true" className={cx('grid justify-items-end text-right',
-        live && crowded && 'absolute right-0 bottom-full mb-1.5')}>
+    <div className={cx('ml-auto flex flex-none items-center', !over && 'gap-4')}>
+      <AnimatePresence initial={false}>
+        {live ? <LineMic key="mic" microphone={microphone} dark={dark} /> : null}
+      </AnimatePresence>
+      <div role="status" aria-atomic="true" className="grid justify-items-end">
         <AnimatePresence initial={false}>
-          <motion.p key={status} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
-            transition={TRANSITION.fade} className={cx('self-center text-balance [grid-area:1/1]',
-              failed ? 'max-w-[320px] text-[20px] leading-[25px] font-semibold' : 'whitespace-nowrap',
-              live ? 'text-[24px] leading-[30px] font-semibold' : !failed && 'text-[20px] leading-7 font-medium',
-              open && !dark && 'text-pv-voice-ink', open && dark && 'text-pv-voice-open',
-              failed && (dark ? 'text-pv-danger-tint' : 'text-pv-danger'),
-              phase === 'ready' && (dark ? 'text-pv-on-dark-2' : 'text-pv-ink-2'))}>
+          <LineWords key={status} foot={foot} over={over} className={cx('text-balance',
+            failed ? 'max-w-[320px] text-[20px] leading-[25px] font-semibold' : 'whitespace-nowrap',
+            live ? 'text-[24px] leading-[30px] font-semibold' : !failed && 'text-[20px] leading-7 font-medium',
+            open && !dark && 'text-pv-voice-ink', open && dark && 'text-pv-voice-open',
+            failed && (dark ? 'text-pv-danger-tint' : 'text-pv-danger'),
+            phase === 'ready' && (dark ? 'text-pv-on-dark-2' : 'text-pv-ink-2'))}>
             {status}
             {hint ? <span className={cx('block text-[17px] leading-[22px] font-medium', dark ? 'text-pv-on-dark-2'
               : 'text-pv-ink-2')}>{hint}</span> : null}
-          </motion.p>
+          </LineWords>
         </AnimatePresence>
       </div>
     </div>

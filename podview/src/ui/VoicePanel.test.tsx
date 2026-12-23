@@ -1,5 +1,6 @@
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {MotionGlobalConfig} from 'motion/react';
 import {expect, it, vi} from 'vitest';
 import {Button} from './Button';
 import type {ChadPhase} from './Chad';
@@ -124,6 +125,32 @@ it('keeps one fixed status above the face across a quick cancellation and restar
     expect(status.classList.contains('h-14')).toBe(true);
     expect(status.nextElementSibling?.querySelector('canvas') === face).toBe(true);
     expect(announced(status)).toBe(phase === 'ready' ? 'Tryk for at tale' : phase === 'starting' ? 'Starter …' : 'Tal nu');
-    if (phase === 'ready') expect(view.queryByText('Tal nu')).toBeNull();
+    // A closed microphone does not invite speech: what is left of the words is on its way out, and no longer said.
+    if (phase === 'ready') {
+      const left = view.queryByText('Tal nu');
+      expect(left === null || (left.getAttribute('aria-hidden') === 'true' && left.style.opacity === '0')).toBe(true);
+    }
+  }
+});
+
+it('never cuts anything off: what gives way fades under what takes its place', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  try {
+    const panel = (phase: ChadPhase, muted = false) => <VoicePanel phase={phase} level={.4} onPress={vi.fn()}
+      microphone={{muted, toggle: vi.fn()}} error="Mikrofonen er optaget">{null}</VoicePanel>;
+    const view = render(panel('listening'));
+    const left = (text: string) => view.queryByText(text)?.closest('[aria-hidden="true"]');
+    const bars = () => view.container.querySelectorAll('.bg-current').length;
+    view.rerender(panel('listening', true));
+    expect(left('Tal nu')).toBeTruthy();
+    expect(bars()).toBe(29);
+    expect(view.container.querySelector('[data-mic-level]')).toBeNull();
+    view.rerender(panel('error'));
+    expect(left('Mikrofon slukket')).toBeTruthy();
+    view.rerender(panel('starting'));
+    expect(left('Prøv igen')).toBeTruthy();
+    expect(announced()).toBe('Starter …');
+  } finally {
+    MotionGlobalConfig.skipAnimations = true;
   }
 });

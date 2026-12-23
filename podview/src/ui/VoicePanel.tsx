@@ -15,13 +15,14 @@ export interface WallMicrophone {
   toggle: () => void;
 }
 
-// Keep outgoing words out of the live region. A closed mic must never still invite speech.
-function Caption({open, children, className}: {open: boolean; children: ReactNode; className: string}) {
+// Words, a level or a key that takes another's place: the one fades in over the other, and what is on its way out is no
+// longer said.
+function Fading({children, className}: {children: ReactNode; className: string}) {
   const present = useIsPresent();
   return <motion.span aria-hidden={present ? undefined : true}
     className={className} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
     transition={TRANSITION.reduced}>
-    {present || !open ? children : null}
+    {children}
   </motion.span>;
 }
 
@@ -79,8 +80,10 @@ const ticks = Array.from({length: 29}, (_, i) => i - 14);
 
 function MicLevel({value, reduced}: {value: number; reduced: boolean}) {
   const strength = Math.sqrt(value);
+  // Only an open microphone has a level.
+  const present = useIsPresent();
   return (
-    <span aria-hidden="true" data-mic-level={String(value)} className="flex items-center justify-center gap-1">
+    <span aria-hidden="true" data-mic-level={present ? String(value) : undefined} className="flex items-center justify-center gap-1">
       {ticks.map(i => {
         const amount = Math.max(0, strength - Math.abs(i) / 15);
         return <motion.span key={i} className="block h-8 w-1 rounded-pv-pill bg-current" initial={false}
@@ -114,6 +117,8 @@ export function VoicePanel({
   const faceLevel = open ? mic : phase === 'speaking' ? outputLevel : null;
   const tint = open ? 'bg-pv-voice-open' : phase === 'thinking' ? 'bg-pv-ai-tint'
     : phase === 'speaking' ? 'bg-pv-music' : failed ? 'bg-pv-danger-tint' : 'bg-pv-voice-warm';
+  const dots = open ? 'fill-pv-voice-ink' : phase === 'thinking' ? 'fill-pv-ai-ink' : 'fill-pv-music-dot';
+  const closed = listening ? 'Chad kan ikke høre dig' : 'Mikrofon slukket';
   // One tint enters over the old one. The state and available action change immediately.
   return (
     <section aria-label="Chad" data-voice-panel={phase}
@@ -132,11 +137,15 @@ export function VoicePanel({
         <motion.div aria-hidden="true" initial={false}
           animate={{opacity: open ? .38 : live ? .25 : .16, scale: reduced ? 1 : open ? 1 : 1.14}}
           transition={{...(reduced ? TRANSITION.reduced : TRANSITION.smooth), opacity: TRANSITION.fade}}
-          className={cx('pointer-events-none absolute inset-0',
-            open ? 'fill-pv-voice-ink' : phase === 'thinking' ? 'fill-pv-ai-ink' : 'fill-pv-music-dot')}>
-          <ArcsMaterial className="-scale-y-100 [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_64%)]" />
-          <ArcsMaterial className="top-auto right-auto bottom-0 left-0 -scale-x-100
-            [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_60%)]" />
+          className="pointer-events-none absolute inset-0">
+          <AnimatePresence initial={false}>
+            <Fading key={dots} className={cx('absolute inset-0', dots)}>
+              <ArcsMaterial className="-scale-y-100
+                [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_64%)]" />
+              <ArcsMaterial className="top-auto right-auto bottom-0 left-0 -scale-x-100
+                [mask-image:radial-gradient(ellipse_at_bottom_right,black,transparent_60%)]" />
+            </Fading>
+          </AnimatePresence>
         </motion.div>
       </div>
       {/* Split extra height equally above the face group and around the microphone.
@@ -151,14 +160,14 @@ export function VoicePanel({
         <span role="status" aria-atomic="true" className="relative flex h-14 w-full shrink-0 items-center justify-center">
           <AnimatePresence initial={false}>
             {/* He arrives with his own words: what the panel would have said out of sight is not faded away first. */}
-            {waiting ? null : <Caption key={status} open={open} className={cx(
+            {waiting ? null : <Fading key={status} className={cx(
               'absolute inset-0 flex items-center justify-center gap-pv-s1 text-balance wrap-anywhere',
               idle ? 'text-pv-label font-medium text-pv-ink-2' : 'text-pv-title font-bold tracking-tight',
               open && 'text-pv-voice-ink', open && phase === 'listening' && 'text-pv-value',
               failed && 'px-pv-s1 text-pv-label text-pv-danger')}>
               {open ? <Glyph name="microphone" size={phase === 'listening' ? 36 : 26} stroke={2} /> : null}
               {status}
-            </Caption>}
+            </Fading>}
           </AnimatePresence>
         </span>
         <span className="relative min-h-0 w-full max-w-[322px] flex-1 basis-[322px] grow-0">
@@ -169,21 +178,23 @@ export function VoicePanel({
           <motion.span aria-hidden={!live} initial={false} animate={{opacity: live ? 1 : 0}}
             transition={TRANSITION.reduced}
             className="pointer-events-none absolute inset-0 flex flex-col items-center gap-pv-s2">
-            <span className={cx('grid h-8 place-items-center', open && 'text-pv-voice-ink')}>
-              {muted ? <span className="text-pv-body font-medium text-pv-ink-2">
-                {listening ? 'Chad kan ikke høre dig' : 'Mikrofon slukket'}
-              </span> : mic !== null ? <MicLevel value={mic} reduced={reduced} /> : null}
+            <span className="grid h-8 place-items-center *:[grid-area:1/1]">
+              <AnimatePresence initial={false}>
+                {muted ? <Fading key={closed} className="text-pv-body font-medium text-pv-ink-2">{closed}</Fading>
+                  : mic !== null ? <Fading key={open ? 'open' : 'level'} className={open ? 'text-pv-voice-ink' : ''}>
+                    <MicLevel value={mic} reduced={reduced} /></Fading> : null}
+              </AnimatePresence>
             </span>
             <span className="text-pv-body font-medium text-pv-ink-2">Tryk på Chad for at stoppe</span>
           </motion.span>
-          {failed ? (
-            <span className="flex h-[72px] shrink-0 flex-col items-center gap-pv-s2">
+          <AnimatePresence initial={false}>{failed ? (
+            <Fading key="failed" className="absolute inset-0 flex flex-col items-center gap-pv-s2">
               {hint ? <span className="px-pv-s2 text-balance text-pv-body font-medium text-pv-ink-2">{hint}</span> : null}
               <span className={button({variant: 'primaer', size: 56, className: 'min-w-[122px] shrink-0'})}>
                 {dismiss ? 'Luk' : 'Prøv igen'}
               </span>
-            </span>
-          ) : null}
+            </Fading>
+          ) : null}</AnimatePresence>
         </span>
       </TapButton>
       <div className="pointer-events-none relative my-pv-s2 flex flex-[1_0_44px] items-center justify-center">
