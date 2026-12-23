@@ -1,3 +1,11 @@
+## 2.1.179
+
+- Chad går blødt fra det ene til det andet: fra topbjælken til sit panel, fra »Starter« til »Tal nu«, og når han lukker igen. Før skiftede ansigt, ord og farver på én gang.
+- Håndstyringens øveside ser også en hånd en meter fra skærmen. »Mål kameraet« viser på et halvt minut, hvad iPad'ens kamera ser.
+- Natskærm sætter selv iPad'ens lys til den valgte styrke om natten. »Dæmp iPad i Ro« er væk: den kunne stå slået fra uden at sige det. Kan lyset ikke styres, står det under Natskærm.
+- Om natten åbner ét tryk på uret Hjem. Hjem lyser svagt, når køkkenets lamper er slukket, og som om dagen, når de er tændt. Et urørt Hjem bliver til uret igen efter 30 sekunder. Fotoet vises ikke om natten.
+- Home Assistants butik kan hente PodVoice igen. Pakken var blevet for stor.
+
 ## 2.1.178
 
 - Tilføj en opskrift med et link på skærmen, som før. Nederst kan I nu vælge »Opsæt iPhone«.
