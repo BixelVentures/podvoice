@@ -30,7 +30,18 @@ class Registries:
         self.devices[device_id] = device
         self.by_identifier[("mobile_app", app_id)] = device
         for entity_id in entity_ids:
-            self.entities[entity_id] = SimpleNamespace(entity_id=entity_id, device_id=device_id)
+            self.sensor(entity_id, device_id, app_id, entity_id)
+
+    def sensor(self, entity_id, device_id, app_id, unique_id):
+        """As mobile_app registers it: the app's own name for the sensor after its webhook."""
+        self.entities[entity_id] = SimpleNamespace(
+            entity_id=entity_id,
+            device_id=device_id,
+            config_entry_id=f"entry-{app_id}",
+            platform="mobile_app",
+            unique_id=f"hook-{app_id}_{unique_id}",
+            disabled_by=None,
+        )
 
 
 REG = Registries()
@@ -89,8 +100,11 @@ def _load():
         },
         "homeassistant.helpers.entity_registry": {
             "async_get": lambda hass: entity_registry,
+            # Disabled entities are left out, as Home Assistant's own helper does.
             "async_entries_for_device": lambda registry, device_id: [
-                item for item in REG.entities.values() if item.device_id == device_id
+                item
+                for item in REG.entities.values()
+                if item.device_id == device_id and not getattr(item, "disabled_by", None)
             ],
         },
         "homeassistant.helpers.event": {
@@ -215,15 +229,30 @@ def green():
     entries = [
         SimpleNamespace(
             entry_id="entry-app-ipad",
-            data={"user_id": "user-fam", "device_id": "app-ipad", "device_name": "Fam iPad"},
+            data={
+                "user_id": "user-fam",
+                "device_id": "app-ipad",
+                "device_name": "Fam iPad",
+                "webhook_id": "hook-app-ipad",
+            },
         ),
         SimpleNamespace(
             entry_id="entry-app-anna",
-            data={"user_id": "user-anna", "device_id": "app-anna", "device_name": "Anna iPhone"},
+            data={
+                "user_id": "user-anna",
+                "device_id": "app-anna",
+                "device_name": "Anna iPhone",
+                "webhook_id": "hook-app-anna",
+            },
         ),
         SimpleNamespace(
             entry_id="entry-app-jens",
-            data={"user_id": "user-jens", "device_id": "app-jens", "device_name": "Jens iPhone"},
+            data={
+                "user_id": "user-jens",
+                "device_id": "app-jens",
+                "device_name": "Jens iPhone",
+                "webhook_id": "hook-app-jens",
+            },
         ),
     ]
     states = States(
@@ -261,6 +290,63 @@ def test_the_wall_is_the_signed_in_users_own_device():
     assert (fallback["slug"], fallback["source"]) == ("anna_iphone", "rule")
 
 
+def _own_iphone(hass):
+    """The family's login is also on a phone, which comes first by name."""
+    phone = "sensor.a_phone_kiosk_brightness"
+    REG.add("dev-phone", "app-phone", "A phone", [phone], "iPhone18,1")
+    REG.sensor("sensor.a_phone_battery_state", "dev-phone", "app-phone", "battery_state")
+    REG.sensor("sensor.a_phone_battery_level", "dev-phone", "app-phone", "battery_level")
+    hass.config_entries.async_entries("mobile_app").append(
+        SimpleNamespace(
+            entry_id="entry-app-phone",
+            data={
+                "user_id": "user-fam",
+                "device_id": "app-phone",
+                "device_name": "A phone",
+                "webhook_id": "hook-app-phone",
+            },
+        )
+    )
+    hass.states.values |= {phone: "40", "sensor.a_phone_battery_state": "Not Charging"}
+
+
+@pytest.mark.parametrize("phone_kiosk", ["on", "off"])
+async def test_one_login_on_a_phone_and_the_wall_ipad_is_the_ipad(phone_kiosk):
+    hass, _clock, _store, screen = await _web_screen()
+    _own_iphone(hass)
+    hass.states.values["binary_sensor.a_phone_kiosk_mode"] = phone_kiosk
+    wall = wall_screen.wall_for_user(hass, "user-fam")
+    assert (wall["slug"], wall["source"]) == ("fam_ipad", "user")
+    answer = screen.answer(wall, "user-fam")
+    assert answer["web_dim_device_id"] == "dev-ipad"
+    assert [battery["device_id"] for battery in answer["batteries"]] == ["dev-ipad"]
+
+
+async def test_the_answer_names_the_ipads_battery_sensors_as_the_app_registered_them():
+    hass, _clock, _store, screen = await _web_screen()
+
+    def batteries(user="user-fam"):
+        return screen.answer(wall_screen.wall_for_user(hass, user), user)["batteries"]
+
+    empty = {"device_id": "dev-ipad", "state": None, "level": None, "reported_at": None}
+    assert batteries() == [empty]  # The app has registered none.
+    # Registered before the iPad got its present name, and renamed by hand: no id follows the kiosk sensor's.
+    state, level = "sensor.ipad_battery_state_2", "sensor.vaeggens_batteri"
+    REG.sensor(state, "dev-ipad", "app-ipad", "battery_state")
+    REG.sensor(level, "dev-ipad", "app-ipad", "battery_level")
+    REG.sensor("sensor.fam_ipad_battery_level", "dev-ipad", "app-ipad", "other_battery_level")
+    assert batteries() == [{**empty, "state": state, "level": level}]  # No value yet.
+    hass.states.values |= {state: "Not Charging", level: "84"}
+    reported = hass.states.reported_at.isoformat()
+    assert batteries() == [{**empty, "state": state, "level": level, "reported_at": reported}]
+    # Switched off in the app: Home Assistant is told »unavailable«, which is no report of a battery.
+    hass.states.values |= {state: "unavailable", level: "unavailable"}
+    assert batteries()[0]["reported_at"] is None
+    REG.entities[state].disabled_by = REG.entities[level].disabled_by = "integration"
+    assert batteries() == [empty]
+    assert batteries("user-jens") == batteries("user-guest") == []
+
+
 class Clock:
     def __init__(self, hour: int, minute: int = 0) -> None:
         self.at = datetime(2026, 11, 26, hour, minute)
@@ -292,12 +378,7 @@ async def _web_screen():
     hass, clock, store, screen = await _screen(22)
     hass.states.values[IPAD_MODE] = "off"
     for key in (IPAD_MODE, IPAD_LEVEL):
-        REG.entities[key] = SimpleNamespace(
-            entity_id=key,
-            device_id="dev-ipad",
-            config_entry_id="entry-app-ipad",
-            platform="mobile_app",
-        )
+        REG.sensor(key, "dev-ipad", "app-ipad", key)
     return hass, clock, store, screen
 
 
@@ -545,13 +626,7 @@ IPAD_BATTERY = "sensor.fam_ipad_battery_state"
 async def _battery_screen():
     hass, clock, _store, screen = await _web_screen()
     clock.set(12)
-    REG.entities[IPAD_BATTERY] = SimpleNamespace(
-        entity_id=IPAD_BATTERY,
-        device_id="dev-ipad",
-        config_entry_id="entry-app-ipad",
-        platform="mobile_app",
-        disabled_by=None,
-    )
+    REG.sensor(IPAD_BATTERY, "dev-ipad", "app-ipad", "battery_state")
     hass.states.values[IPAD_BATTERY] = "Not Charging"
     return hass, clock, screen
 
@@ -584,6 +659,17 @@ async def test_battery_dim_requires_current_snapshot_before_send(problem):
         screen.auto_dim = False
     await screen.async_reconcile()
     assert _levels(hass) == []
+
+
+async def test_battery_dim_finds_the_battery_sensor_whatever_it_is_called():
+    hass, _, screen = await _battery_screen()
+    renamed = "sensor.ipad_battery_state_2"
+    REG.entities[renamed] = REG.entities.pop(IPAD_BATTERY)
+    REG.entities[renamed].entity_id = renamed
+    hass.states.values[renamed] = hass.states.values.pop(IPAD_BATTERY)
+    assert _idle(screen)
+    await screen.async_reconcile()
+    assert _levels(hass) == [50]
 
 
 @pytest.mark.parametrize("problem", ["changed", "wrong", "before_send"])

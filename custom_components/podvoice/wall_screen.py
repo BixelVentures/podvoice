@@ -2,8 +2,9 @@
 
 The wall is the iPad running the Home Assistant Companion app in kiosk mode. It is the ``mobile_app`` device the
 signed-in Home Assistant user registered (the mobile_app config entry's data holds the user id), not the first one
-by name: the Green has the family iPad and iPhones that also expose kiosk sensors. Only when the asking user has no
-such device is the old rule used (the device in kiosk mode first, then by name).
+by name: the Green has the family iPad and iPhones that also expose kiosk sensors. A login that is also on a phone
+gets its iPad. Only when the asking user has no such device is the old rule used (the device in kiosk mode first, then
+by name). The answer also names the battery sensors of the user's iPads (``batteries``), as the app registered them.
 
 ``podvoice.wall`` (any signed-in user) answers which device that is, and takes Natskærm's settings: ``auto_dim``
 (Natskærm, on by default), its hours ``night_from`` and ``night_until`` (»HH:MM«, Home Assistant's time zone; 21:00 and
@@ -166,7 +167,7 @@ def _kiosk_on(hass: HomeAssistant, device: dict) -> bool:
 
 
 def devices_of_user(hass: HomeAssistant, user_id: str | None) -> list[dict]:
-    """The Companion devices the user registered that have a kiosk brightness sensor (kiosk mode on first)."""
+    """The Companion devices the user registered, the wall first: an iPad before a phone, then kiosk mode on."""
     if not user_id:
         return []
     devices = dr.async_get(hass)
@@ -190,7 +191,15 @@ def devices_of_user(hass: HomeAssistant, user_id: str | None) -> list[dict]:
             name = data.get("device_name")
             if isinstance(name, str) and name:
                 found.append(_device_info(hass, slugify(name), device.id, "user"))
-    return sorted(found, key=lambda item: (not _kiosk_on(hass, item), item["slug"]))
+    return sorted(
+        found,
+        key=lambda item: (
+            _is_phone(item),
+            not _kiosk_on(hass, item),
+            not _is_ipad(item["model"]),
+            item["slug"],
+        ),
+    )
 
 
 def devices_by_rule(hass: HomeAssistant) -> list[dict]:
@@ -228,7 +237,7 @@ def _web_ipad_identity(hass: HomeAssistant, user_id: str) -> dict | None:
         for entry in entries
         if entry.data.get("user_id") == user_id
         for device in dr.async_entries_for_config_entry(devices, entry.entry_id)
-        if (device.model or "").lower().startswith("ipad")
+        if _is_ipad(device.model)
     ]
     if len(tablets) != 1:
         return None
@@ -274,6 +283,52 @@ def _is_phone(device: dict) -> bool:
     return (device.get("model") or "").lower().startswith("iphone")
 
 
+def _is_ipad(model: str | None) -> bool:
+    return (model or "").lower().startswith("ipad")
+
+
+def _battery_sensors(hass: HomeAssistant, device_id: str) -> dict[str, str | None]:
+    """The device's own battery sensors by the names the app gives them (mobile_app's unique id is
+    ``<webhook>_battery_state``). Their entity ids need not follow the kiosk sensors': they were registered earlier,
+    under an older device name, or renamed. None: not registered, or disabled (switched off in the app)."""
+    hooks = {
+        entry.entry_id: entry.data.get("webhook_id")
+        for entry in hass.config_entries.async_entries("mobile_app")
+    }
+    found: dict[str, str | None] = {"state": None, "level": None}
+    for item in er.async_entries_for_device(er.async_get(hass), device_id):
+        hook = hooks.get(item.config_entry_id) if item.platform == "mobile_app" else None
+        for part in found:
+            if hook and item.unique_id == f"{hook}_battery_{part}":
+                found[part] = item.entity_id
+    return found
+
+
+def batteries_of_user(hass: HomeAssistant, user_id: str | None) -> list[dict]:
+    """The battery sensors of every iPad the user registered. The panel cannot say which of several it runs on, so
+    all are named. ``reported_at`` is when the app last sent one of them, also when nothing had changed (the panel
+    itself only sees changes)."""
+    found = []
+    for device in devices_of_user(hass, user_id):
+        if not _is_ipad(device["model"]):
+            continue
+        sensors = _battery_sensors(hass, device["device_id"])
+        states = [hass.states.get(entity_id) for entity_id in sensors.values() if entity_id]
+        times = [
+            state.last_reported
+            for state in states
+            if state is not None and state.state not in ("unavailable", "unknown")
+        ]
+        found.append(
+            {
+                "device_id": device["device_id"],
+                **sensors,
+                "reported_at": max(times).isoformat() if times else None,
+            }
+        )
+    return found
+
+
 def _native_ipad(hass: HomeAssistant, user_id: str) -> dict | None:
     """The user's one device in native kiosk mode. Two of them fail closed."""
     kiosks = [d for d in devices_of_user(hass, user_id) if _kiosk_on(hass, d) and not _is_phone(d)]
@@ -283,15 +338,10 @@ def _native_ipad(hass: HomeAssistant, user_id: str) -> dict | None:
 def _on_battery(hass: HomeAssistant, device: dict) -> bool:
     """Only the bound iPad's Companion battery state can authorize a battery cap."""
     try:
-        entities = er.async_get(hass)
-        entity_id = f"sensor.{device['slug']}_battery_state"
-        entry_id = entities.async_get(device["brightness"]).config_entry_id
-        if not _registered(entities, entity_id, device["device_id"], entry_id):
-            return False
-        state = hass.states.get(entity_id)
+        entity_id = _battery_sensors(hass, device["device_id"])["state"]
+        state = hass.states.get(entity_id) if entity_id else None
         return bool(
-            not entities.async_get(entity_id).disabled_by
-            and state
+            state
             and not state.attributes.get("restored")
             and state.state.lower().replace("_", " ") == "not charging"
             and timedelta(0) <= dt_util.utcnow() - state.last_reported < BATTERY_AGE
@@ -848,7 +898,8 @@ class WallScreen:
 
     def watch(self, device: dict) -> None:
         """Holds the level: the iPad's brightness or battery changing runs the rule."""
-        wanted = {device["brightness"], f"sensor.{device['slug']}_battery_state"}
+        battery = _battery_sensors(self.hass, device["device_id"])["state"]
+        wanted = {device["brightness"], *([battery] if battery else [])}
         if self._closed or wanted <= self._watched:
             return
         self._watched |= wanted
@@ -908,9 +959,15 @@ class WallScreen:
     def answer(self, device: dict | None, user_id: str | None = None) -> dict:
         kiosk = device is not None and _kiosk_on(self.hass, device)
         tablet = self._web_device(user_id) if device and device.get("source") == "user" else None
+        try:
+            batteries = batteries_of_user(self.hass, user_id)
+        except Exception:  # The registries could not be read: the rest of the answer still stands.
+            _LOGGER.debug("PodView battery lookup failed", exc_info=True)
+            batteries = []
         return {
             "ok": True,
             "device": device,
+            "batteries": batteries,
             "web_dim_device_id": tablet["device_id"] if tablet and tablet == device else None,
             "auto_dim": self.auto_dim,
             "day_brightness": None,  # Gone (the iPad's own); kept for panels that still read it.

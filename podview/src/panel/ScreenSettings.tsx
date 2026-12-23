@@ -5,9 +5,9 @@
 // Web kiosk additionally requires opt-in on the registered iPad. Day brightness stays with iPadOS.
 // Fotoalbum is one row: the title, one line under it (the album's name, then the count and the last
 // read, »Henter …«, what »Hent nu« found, or what went wrong) and »Hent nu«; the album's link is never
-// shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it), the
-// Companion device, the link to Home Assistant (»Prøv igen« without it, G3), the room (»Rum«) and »Version«
-// (integration, build and bundle) for diagnostics.
+// shown. »Om skærmen« is a fold, closed when the sheet opens: the Wi-Fi (only when the Companion app reports it),
+// the Companion device, »Batteri« (or why it is not known), the link to Home Assistant (»Prøv igen« without it, G3),
+// the room (»Rum«) and »Version« (integration, build and bundle) for diagnostics.
 import {useQueryClient} from '@tanstack/react-query';
 import {animate, AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
@@ -22,8 +22,10 @@ import {Button, Card, FoldRow, Glyph, ListRow, ListValue, Sheet, Slider, Stepper
   pressable} from '../ui';
 import {BUILD, runningBundleId} from './build';
 import {useRoom} from './room';
+import {openHandTrial, useSecretHold} from './hand-trial';
 import {isIpadCompanion} from './health';
 import {useScreenSettings} from './screen-settings';
+import {batteryText, useBatteryReading} from './wall-battery';
 import {getWebKioskSnapshot, setWebKiosk, subscribeWebKiosk} from './web-kiosk';
 
 export const NO_KIOSK_TEXT = 'Lysstyrken kræver kiosktilstand i Home Assistant-appen.';
@@ -192,7 +194,29 @@ function NightRow({night, onOpen, returned}: {night: Night; onOpen: () => void; 
   );
 }
 
-function Main({night, onNight, returned}: {night: Night; onNight: () => void; returned: boolean}) {
+// »Batteri«: what the topbar goes by, on power too. When it is not known the row says why, so it can be told apart from
+// an iPad on its charger.
+function BatteryRow() {
+  const battery = useBatteryReading();
+  const text = batteryText(battery);
+  return battery.known ? (
+    <ListRow tone="line" className={cx(ROW, 'justify-between')}>
+      <span className="font-semibold">Batteri</span>
+      <ListValue className="text-base">{text}</ListValue>
+    </ListRow>
+  ) : (
+    <ListRow tone="line" className={ROW}>
+      <span className="flex min-w-0 flex-col">
+        <span className="font-semibold">Batteri</span>
+        <span className={DETAIL}>{text}</span>
+      </span>
+    </ListRow>
+  );
+}
+
+function Main({night, onNight, onTryHand, returned}: {night: Night; onNight: () => void; onTryHand: () => void;
+  returned: boolean}) {
+  const hold = useSecretHold(onTryHand);
   const {generation, connected} = useLink();
   // The wall is the device the integration names (this user's own Companion device); the Companion devices are read
   // from HA's registries when the sheet opens (and after a resync).
@@ -252,6 +276,7 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
               <span className="font-semibold">Enhed</span>
               <ListValue className="truncate text-base">{name || 'Ikke oplyst'}</ListValue>
             </ListRow>
+            <BatteryRow />
             <ListRow tone="line" className={cx(ROW, 'justify-between')}>
               {connected ? (
                 <>
@@ -276,8 +301,10 @@ function Main({night, onNight, returned}: {night: Night; onNight: () => void; re
               <span className="font-semibold">Rum</span>
               <ListValue className="text-base">{room?.name ?? 'Ikke oplyst'}</ListValue>
             </ListRow>
-            {/* The build stays for diagnostics, as a labelled row (G7 #23). */}
-            <ListRow tone="line" className={cx(ROW, 'justify-between gap-6')}>
+            {/* The build stays for diagnostics, as a labelled row (G7 #23). Held, it opens the hidden try-out page for
+                hands (hand-trial.tsx); nothing says so here. */}
+            <ListRow tone="line" className={cx(ROW, 'justify-between gap-6 select-none [-webkit-touch-callout:none]')}
+              {...hold}>
               <span className="shrink-0 font-semibold">Version</span>
               <ListValue className="min-w-0 shrink truncate text-[13px] leading-[18px]" data-diag="">
                 {diagnostics}</ListValue>
@@ -457,7 +484,10 @@ export function ScreenSettings({isOpen, onClose}: {isOpen: boolean; onClose: () 
       {...(kiosk || pushed || night.web ? {} : {description: NO_KIOSK_TEXT})}>
       <Pages view={view}>
         {pushed ? <NightView night={night} /> : <Main night={night} returned={returned}
-          onNight={() => { go('night'); }} />}
+          onNight={() => { go('night'); }} onTryHand={() => {
+            onClose();
+            openHandTrial();
+          }} />}
       </Pages>
     </Sheet>
   );

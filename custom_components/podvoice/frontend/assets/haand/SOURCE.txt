@@ -1,0 +1,16 @@
+The hand finder of the hidden try-out page »Håndstyring« (podview/src/panel/hand/). Loaded only when someone turns the
+camera on there; no other page touches these files.
+
+vision.js, vision-wasm.js, vision.wasm.bin
+  @mediapipe/tasks-vision 1.5.0 from https://registry.npmjs.org (vision_bundle.mjs, wasm/vision_wasm_internal.js and
+  .wasm). Apache License 2.0 (LICENSE.txt); third-party notices in NOTICE.txt.gz.
+hand.task.bin
+  Google's hand_landmarker.task (float16, version 1) from https://storage.googleapis.com/mediapipe-models/.
+  Apache License 2.0. sha256 unpacked: fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
+
+The two .bin files are gzip; the page unpacks them itself.
+sha256 of vision_wasm_internal.wasm unpacked: 19a52123f13011bc106556d5c40f5deda922e01220ebb9acca9b2c7292bd0122
+
+Changed in vision.js (Apache-2.0 § 4b): the package posts usage metrics to Google once a minute. The class that sends
+them and the default download address are removed, so the file holds no address outside Home Assistant
+(podview/src/panel/hand/model.test.ts guards it). Do the same to a newer version.

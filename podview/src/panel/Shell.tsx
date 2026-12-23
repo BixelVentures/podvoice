@@ -16,6 +16,7 @@ import {cx, installScrollGuard, Topbar, weatherGlyph} from '../ui';
 import {ScreenBoundary} from './boundary';
 import {commands} from '../lib/ha/commands';
 import {PROFILE_KEY} from '../lib/ha/profile';
+import {HandTrialHost, useHandTrial} from './hand-trial';
 import {installIdleHome, modalOpen} from './health';
 import {CONNECTING_TEXT, useLinkState} from './link';
 import {Evening} from './evening';
@@ -532,6 +533,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
   const background = useRef<HTMLDivElement>(null);
   const resting = useRest(state => state.mounted);
   const covered = useRest(state => state.active);
+  // The hidden try-out page covers it all too, but has its own rules for Chad.
+  const trying = useHandTrial(state => state.open);
+  const under = covered || trying;
   useEffect(() => {
     if (connected && !covered && voice.phase === 'ready' && voice.room) return prepareWallTalk(voice.room);
   }, [connected, generation, covered, voice.phase, voice.room]);
@@ -563,8 +567,9 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       {/* Hjem under Ro: it scales in from .96 as a swipe lifts Ro away (Rest.tsx); itself (no transform) otherwise.
           While Ro covers it, nothing under Ro is shown: every loop there stands still (data-covered pauses the CSS
           ones, styles/app.css; Shown stills the rest), so the wall does no work all day for what nobody sees. */}
-      <Shown value={!covered}>
-      <motion.div ref={background} className="flex min-h-0 flex-1 flex-col" data-covered={covered ? '' : undefined}
+      <Shown value={!under}>
+      <motion.div ref={background} className="flex min-h-0 flex-1 flex-col" inert={trying}
+        data-covered={under ? '' : undefined}
         style={{scale: hjemUnder, willChange: resting ? 'transform' : undefined}}>
         {/* An open picture has Chad in it: the top bar does not show him once more. */}
         <TopBar chad={inAnswer ? {...chad, inPanel: true} : chad} playerVisible={column} />
@@ -612,7 +617,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
           <ScrollHairline />
           <PlayerColumn shown={column} chad={chad} error={voice.error}>
             <ScreenBoundary name="aside" resetKeys={[generation]} {...(onReport ? {onReport} : {})}>
-              <Shown value={!covered && column && !chad.inPanel}>
+              <Shown value={!under && column && !chad.inPanel}>
                 <RoomPlayer onQuiet={setQuiet}
                   {...(manual ? {onCloseIdle: () => { setPlayerFor(null); }} : {})} />
               </Shown>
@@ -625,6 +630,7 @@ export function Shell({onReport}: {onReport?: (report: Report) => void}) {
       {/* The moon key is usable from first paint. Start its single cached album read independently. */}
       {connected ? <PhotosPrefetch /> : null}
       <WarmUp />
+      <HandTrialHost />
       <Evening covered={covered} />
       <Rest background={background} />
       <TimerAlarm />

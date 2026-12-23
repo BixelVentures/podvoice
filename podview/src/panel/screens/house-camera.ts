@@ -2,11 +2,12 @@
 // are pulled apart. No perspective, so the house follows the fingers exactly. Guided, not free: never from below or
 // flat from the side, never so far away that the house is lost; let go, it settles where the walls stand well.
 //
-// Every move of its own is a critically damped spring solved exactly (a slow frame is never a jump). A throw is the same
-// spring towards the place where the throw would come to rest, or the last good place before it, so every end is soft.
+// Every move of its own is a critically damped spring solved exactly (a slow frame is never a jump). A throw is the
+// same spring towards the place where the throw would come to rest, or the last good place before it, so every end is
+// soft.
 import {rubber} from '../../ui/rest-gesture';
 import type {Point} from '../../lib/ha/house';
-import {boxOf, inside, reach, RIM, WALL} from './house-model';
+import {boxOf, inside, pairs, reach, RIM, TALL} from './house-model';
 import type {Box, House} from './house-model';
 
 export interface View {
@@ -46,11 +47,14 @@ const ROOM_CLOSEST = 2.6;
 /** Pulled this much smaller than a storey fits: the whole house is wanted. */
 const LEAVES = 0.85;
 /** The least air between two storeys, and how much further one goes that is lifted out of the way. */
-const AIR = 40;
+const AIR = 26;
 const AWAY = 260;
 
 const WHOLE = {x: 44, top: 20, bottom: 28};
 const ROOM = {x: 96, top: 72, bottom: 84};
+
+/** Where a side is asked whether it is under the keys. */
+const ALONG = [0, 0.25, 0.5, 0.75];
 
 /** Springs, in 1/s: a move of its own, a throw slowing down, and the way back from an edge. */
 const MOVE = 9;
@@ -82,17 +86,18 @@ const planned = (across: number, down: number, yaw: number, pitch: number): Poin
 };
 
 /** How high each storey must be for all of the one below to be seen, from here. */
-export function apart(house: House, yaw: number, pitch: number): number[] {
+export function apart(house: House, yaw: number, pitch: number, car = false): number[] {
   const shapes = house.storeys.map(({outline}) => outline.map(corner => lies(corner, yaw, pitch)));
+  const parked = car ? house.car?.map(corner => lies(corner, yaw, pitch)) : undefined;
   let up = 0;
   return shapes.map((shape, index) => {
     const below = shapes[index - 1];
     if (!below) return 0;
-    const overlaps = [...shape, ...below].map(([x]) => {
-      const upper = reach(shape, x), lower = reach(below, x);
+    const overlap = (under: readonly Point[]) => Math.max(0, ...[...shape, ...under].map(([x]) => {
+      const upper = reach(shape, x), lower = reach(under, x);
       return upper && lower ? upper[1] - lower[0] : 0;
-    });
-    up += Math.max(0, ...overlaps) / Math.cos(pitch) + WALL + AIR;
+    }));
+    up += Math.max(overlap(below), index === 1 && parked ? overlap(parked) : 0) / Math.cos(pitch) + TALL + AIR;
     return up;
   });
 }
@@ -111,13 +116,17 @@ export class Camera {
   middle: Spot = {x: 0, y: 0};
   /** The subject stands in the middle, as large as it fits, however the house is turned. */
   private centred = true;
+  /** The car stands by the house, and is part of what is looked at. */
+  private car = false;
   private flying = false;
   private target: View;
   private speed: number[] = [];
   private rates: number[] = [];
   private thrown = false;
   private size = {w: 1, h: 1};
-  private corners = new Map<string, number>();
+  /** The storeys' keys in the lower right corner. */
+  private keys = {w: 0, h: 0};
+  private largest = new Map<string, number>();
   private readonly house: House;
 
   constructor(house: House) {
@@ -126,16 +135,18 @@ export class Camera {
     this.target = this.view;
   }
 
-  resize(w: number, h: number) {
+  resize(w: number, h: number, keys = {w: 0, h: 0}) {
     this.size = {w, h};
-    this.corners.clear();
+    this.keys = keys;
+    this.largest.clear();
     this.middle = {x: w / 2, y: WHOLE.top + (h - WHOLE.top - WHOLE.bottom) / 2};
     this.jumpTo(this.fitted());
   }
 
   // ---- What there is to see --------------------------------------------------------------------------------------
   private lifts(yaw: number, pitch: number, {storey} = this.subject) {
-    return apart(this.house, yaw, pitch).map((lift, index) => storey !== null && index > storey ? lift + AWAY : lift);
+    return apart(this.house, yaw, pitch, this.car)
+      .map((lift, index) => storey !== null && index > storey ? lift + AWAY : lift);
   }
 
   /** The subject on the sheet, before scale. */
@@ -146,25 +157,36 @@ export class Camera {
       const [x, y] = lies(corner, yaw, pitch);
       return [[x, y - (lift + low) * up], [x, y - (lift + high) * up]] as Point[];
     });
-    if (one) return boxOf(shape(one.outline, lifts[one.storey] ?? 0, 0, WALL * 0.6));
-    return boxOf(this.house.storeys.flatMap(({outline}, index) =>
-      storey === null || storey === index ? shape(outline, lifts[index] ?? 0, -RIM, WALL) : []));
+    if (one) return boxOf(shape(one.outline, lifts[one.storey] ?? 0, 0, TALL));
+    const car = this.car && this.house.car && !storey ? shape(this.house.car, lifts[0] ?? 0, 0, TALL) : [];
+    return boxOf([...car, ...this.house.storeys.flatMap(({outline}, index) =>
+      storey === null || storey === index ? shape(outline, lifts[index] ?? 0, -RIM, TALL) : [])]);
   }
 
-  private fits(box: Box, subject = this.subject) {
+  private fits(yaw: number, pitch: number, subject: Subject) {
+    const lifts = this.lifts(yaw, pitch, subject), box = this.box(yaw, pitch, lifts, subject);
     const pad = subject.room === null ? WHOLE : ROOM;
-    return Math.min(Math.max(1, this.size.w - pad.x * 2) / (box.x1 - box.x0),
+    const all = Math.min(Math.max(1, this.size.w - pad.x * 2) / (box.x1 - box.x0),
       Math.max(1, this.size.h - pad.top - pad.bottom) / (box.y1 - box.y0));
+    // Keys that would take half of a small sheet lie over the house.
+    if (subject.room !== null || !this.keys.w || this.keys.w > this.size.w / 2) return all;
+    // No floor under the keys: every point of its edge is left of them or above them.
+    const right = this.size.w - this.keys.w - this.middle.x, low = this.size.h - this.keys.h - this.middle.y;
+    const midX = (box.x0 + box.x1) / 2, midY = (box.y0 + box.y1) / 2;
+    return Math.min(all, ...this.house.storeys.flatMap(({outline}, index) =>
+      subject.storey !== null && subject.storey !== index ? [] : pairs(outline).flatMap(([a, b]) => ALONG.map(t => {
+        const [x, y] = lies([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], yaw, pitch);
+        const across = x - midX, down = y - (lifts[index] ?? 0) * Math.cos(pitch) - midY;
+        return Math.max(across > 0 ? right / across : Infinity, down > 0 ? low / down : Infinity);
+      }))));
   }
 
-  /** One scale from every corner, smaller only while it would not fit. */
+  /** The scale it opens with, smaller only while it would not fit. */
   private scale(yaw: number, pitch: number, subject = this.subject): number {
-    const at = (round: number, high: number) =>
-      this.fits(this.box(round, high, this.lifts(round, high, subject), subject), subject);
     const key = `${String(subject.storey)}/${String(subject.room)}`;
-    const corners = this.corners.get(key) ?? Math.min(...[1, 3, 5, 7].map(corner => at(corner * CORNER, HOME_PITCH)));
-    this.corners.set(key, corners);
-    const all = Math.min(corners, at(yaw, pitch));
+    const largest = this.largest.get(key) ?? this.fits(CORNER, HOME_PITCH, subject);
+    this.largest.set(key, largest);
+    const all = Math.min(largest, this.fits(yaw, pitch, subject));
     return subject.room === null ? all
       : Math.min(all, this.scale(yaw, pitch, {storey: null, room: null}) * ROOM_CLOSEST);
   }
@@ -308,6 +330,14 @@ export class Camera {
   }
 
   // ---- Moves of its own ------------------------------------------------------------------------------------------
+  /** The car has come or gone: room is made for it, or it is no longer kept. */
+  park(car: boolean, still: boolean) {
+    if (car === this.car) return;
+    this.car = car;
+    this.largest.clear();
+    if (this.centred) this.look(this.subject, still);
+  }
+
   /** Goes to a room, a storey or the whole house, seen from the same side. */
   look(subject: Subject, still: boolean) {
     this.subject = subject;

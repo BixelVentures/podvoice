@@ -15,8 +15,10 @@ import {resetSpeakers, useSpeakers} from '../../lib/ha/podconnect';
 import {transport} from '../../lib/ha/transport';
 import {queryClient} from '../../lib/query/client';
 import {resetNav, useNav} from '../nav';
+import type {Answer} from '../../screens/answers/types';
 import {Shell} from '../Shell';
-import {fit, onPath} from '../../ui/SvarScene';
+import {CHAD, fit, onPath} from '../../ui/SvarScene';
+import {svarDay, svarSubject, svarThreads} from './svar-model';
 import {amountText, barsOf} from './svar-scene';
 import {bestMusic, sameRoom} from './SvarActions';
 import {resetSvarUse, stayUntil, TIMER_STAY_MS, touchAnswer, USE_STAY_MS, toldChad, useSvarUse} from './svar-use';
@@ -83,7 +85,7 @@ describe('the new answers on the wall', () => {
     expect(use?.timers?.map(timer => timer.seconds)).toEqual([360]);
   }, 20_000);
 
-  it('is taken up again as it was left, first on the shelf', async () => {
+  it('is taken up again as it was left, first in the list', async () => {
     addonAnswers.rows = [...row('risengrod'), ...row('maanen')];
     mount();
     act(() => { touchAnswer(row('risengrod')[0]?.receiptId ?? '', {step: 1}); });
@@ -93,10 +95,10 @@ describe('the new answers on the wall', () => {
     expect(await svar().findByRole('button', {name: 'Forrige trin'})).toBeTruthy();
   }, 20_000);
 
-  it('shows what was just used at the top of the shelf, and else the place it was left', async () => {
+  it('shows what was just used at the top of the list, and else the place it was left', async () => {
     addonAnswers.rows = [...row('maanen'), ...row('risengrod')];
     mount();
-    const list = () => svar().findByRole('region', {name: 'Tidligere svar'});
+    const list = () => svar().findByRole('region', {name: 'Samtaler'});
     const back = async () => { await userEvent.click(screen.getByRole('button', {name: 'Tilbage'})); };
     fireEvent.scroll(await list(), {target: {scrollTop: 180}});
     await openFirst();
@@ -120,7 +122,7 @@ describe('the new answers on the wall', () => {
     expect(card.textContent).not.toContain('Kog 3 dl');
   }, 20_000);
 
-  it('keeps the night sky as it is in the evening look, on the answer and on the shelf', async () => {
+  it('keeps the night sky as it is in the evening look, on the answer and in the list', async () => {
     addonAnswers.rows = [...row('maanen'), ...row('risengrod')];
     mount();
     await waitFor(() => { expect(document.querySelectorAll('[data-answer-row]')).toHaveLength(2); });
@@ -138,7 +140,7 @@ describe('the new answers on the wall', () => {
     expect(svar().getByText('48°')).toBeTruthy();
   }, 20_000);
 
-  it('says nothing about news that already stands at the top of the shelf', async () => {
+  it('says nothing about news that already stands at the top of the list', async () => {
     addonAnswers.rows = row('risengrod');
     mount();
     await svar().findByRole('button', {name: /^Risengrød/});
@@ -151,7 +153,7 @@ describe('the new answers on the wall', () => {
     arrives('maanen');
     await svar().findByRole('button', {name: /^Månen/});
     expect(svar().queryByRole('button', {name: /Vis nyeste svar/})).toBeNull();
-    fireEvent.scroll(svar().getByRole('region', {name: 'Tidligere svar'}), {target: {scrollTop: 400}});
+    fireEvent.scroll(svar().getByRole('region', {name: 'Samtaler'}), {target: {scrollTop: 400}});
     arrives('jul');
     expect(await svar().findByRole('button', {name: /Vis nyeste svar · 1 /})).toBeTruthy();
   }, 20_000);
@@ -173,6 +175,35 @@ describe('the new answers on the wall', () => {
     expect(document.querySelector('[data-answer-list] canvas')).toBeTruthy();
   }, 20_000);
 
+  it('is one list of conversations by day: name, conclusion, time, and the answers when there are more', async () => {
+    const day = 24 * 60 * 60;
+    addonAnswers.rows = [...row('maanen').map(item => ({...item, sessionId: 's-rum'})),
+      ...row('vinter').map(item => ({...item, sessionId: 's-rum', ago: 120})),
+      ...row('risengrod').map(item => ({...item, ago: 40 * day}))];
+    mount();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Samtaler'})).toBeTruthy();
+    const list = within(await svar().findByRole('region', {name: 'Samtaler'}));
+    const [first, second, ...more] = [...document.querySelectorAll<HTMLElement>('[data-answer-row]')];
+    expect(more).toHaveLength(0);
+    // The conversation has the name of what it began with, and stands where its newest answer does.
+    expect(first?.textContent).toMatch(/^Hvorfor er der vinter\?Fordi Jorden hælder væk fra Solen\d\d\.\d\d2 svar$/);
+    expect(first?.getAttribute('aria-label')).toMatch(/^Hvorfor er der vinter\?, 2 svar, \d\d\.\d\d$/);
+    expect(second?.textContent).toMatch(/^RisengrødDen passer næsten sig selv under låg\d\d\.\d\d$/);
+    expect(first?.querySelector('[data-clock-time]')).toBeTruthy();
+    expect(list.getAllByRole('heading', {level: 2})).toHaveLength(2);
+    expect(list.getByRole('heading', {name: 'I dag'}).closest('section')?.contains(first ?? null)).toBe(true);
+  }, 20_000);
+
+  it('says a conclusion once, and names an answer that came without a name', async () => {
+    const sources = row('maanen')[0]?.content as {sources: unknown[]};
+    addonAnswers.rows = [{...row('maanen')[0], title: 'Svar fra PodVoice', family: 'concise',
+      content: {summary: 'Et kort svar.', sources: sources.sources}} as SavedRow];
+    mount();
+    await svar().findByRole('button', {name: /^Et kort svar\./});
+    expect(svar().getAllByText('Et kort svar.')).toHaveLength(1);
+    expect(svar().queryByText('Svar fra PodVoice')).toBeNull();
+  }, 20_000);
+
   // The add-on keeps 20 conversations; the 24 pictures are brought in two rounds.
   it.each([[0, 12], [12, 24]])('draws every one of the test answers (%i–%i)', async (from, to) => {
     const part = rows.slice(from, to);
@@ -186,8 +217,24 @@ describe('the new answers on the wall', () => {
         expect(card?.dataset.answerState).toBe('ready');
         expect(card?.textContent).toContain(item.title);
       });
+      // Chad stands in one place on all of them (what lies around him is measured in tests/browser/ha_panel).
+      const {left, top, width, height} = document.getElementById('chad-panel-action')?.style ?? {};
+      expect([left, top, width, height], String(item.title))
+        .toEqual([CHAD.left, CHAD.top, CHAD.width, CHAD.height].map(px => `${String(px)}px`));
     }
   }, 60_000);
+
+  it('keeps both of a guide\'s keys in their places, from the first step to the last', async () => {
+    addonAnswers.rows = row('rodvin');
+    mount();
+    await openFirst();
+    const key = (name: string) => svar().getByRole('button', {name});
+    await svar().findByRole('button', {name: 'Næste trin'});
+    expect(key('Forrige trin')).toHaveProperty('disabled', true);
+    for (let step = 1; step < 4; step++) await userEvent.click(key('Næste trin'));
+    expect(key('Næste trin')).toHaveProperty('disabled', true);
+    expect(key('Forrige trin')).toHaveProperty('disabled', false);
+  }, 20_000);
 });
 
 describe('»Spil …« and whose Spotify it is', () => {
@@ -255,6 +302,43 @@ describe('»Spil …« and whose Spotify it is', () => {
     expect(searches()).toHaveLength(2);
     expect(svar().queryByText(/PodConnect har ikke/)).toBeNull();
   }, 20_000);
+});
+
+describe('the list of conversations', () => {
+  const now = new Date(2026, 11, 23, 0, 20);
+  const day = (...parts: [number, number, number, number, number]) => svarDay(new Date(...parts).getTime() / 1000, now);
+  it('puts them under I dag, I går, the weekday for a week, else the date', () => {
+    expect(day(2026, 11, 23, 0, 5)).toBe('I dag');
+    expect(day(2026, 11, 22, 23, 50)).toBe('I går');
+    expect(day(2026, 11, 21, 9, 0)).toBe('Mandag');
+    expect(day(2026, 11, 17, 9, 0)).toBe('Torsdag');
+    expect(day(2026, 11, 16, 9, 0)).toBe('16. december');
+    expect(day(2025, 11, 24, 9, 0)).toBe('24. december 2025');
+    expect(svarDay(Number.NaN, now)).toBe('Uden dato');
+  });
+
+  const answer = (more: Partial<Record<keyof Answer, unknown>>, observedAt = 10) => ({
+    id: String(observedAt), observedAt, sessionId: 's', kind: 'concise', title: 'Svar fra PodVoice', content: {summary: ''}, ...more}) as unknown as Answer;
+  const name = (...answers: Answer[]) => svarThreads(answers).map(svarSubject)[0]?.name;
+  it('names them by the subject, never by PodVoice or by half a sentence', () => {
+    expect(name(answer({title: ' Pandekager '}), answer({title: 'Boller'}, 20))).toBe('Pandekager');
+    // The first answer has no name of its own: a later one says what it was about.
+    expect(name(answer({}), answer({title: 'Månen'}, 20))).toBe('Månen');
+    expect(name(answer({title: 'Svar', content: {summary: 'Der er 384.400 km til Månen.'}})))
+      .toBe('Der er 384.400 km til Månen.');
+    expect(name(answer({kind: 'sport-result', content: {summary: 'Real Madrid 2–1 Girona',
+      match: {home: 'Real Madrid', away: 'Girona'}}}))).toBe('Real Madrid mod Girona');
+    expect(name(answer({kind: 'fact-card', provenance: {kind: 'ha_weather'}, content: {summary: 'Det er 12 °C'}})))
+      .toBe('Vejr');
+    expect(name(answer({kind: 'fact-card', provenance: {kind: 'home_result'}, content: {summary: 'Lyset er tændt',
+      facts: [{id: 'home:light'}]}}))).toBe('Lys');
+    // What the add-on had to cut (120 signs, or three dots) is not a name; its last whole sentence is.
+    const long = `Hvad skal vi spise? ${'Der er så meget at vælge imellem '.repeat(5)}`.slice(0, 120);
+    expect(name(answer({title: long}))).toBe('Hvad skal vi spise?');
+    expect(name(answer({title: 'Hvordan får jeg pletten af…', content: {summary: 'Dup, og gnid ikke'}})))
+      .toBe('Dup, og gnid ikke');
+    expect(name(answer({}))).toBe('Svar');
+  });
 });
 
 describe('long Danish words', () => {

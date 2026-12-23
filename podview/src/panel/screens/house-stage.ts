@@ -6,15 +6,19 @@ import {TAP_SLOP, touchesHeld} from '../../ui/tap';
 import {onPanelInterrupt} from '../interrupt';
 import {Camera} from './house-camera';
 import type {Spot, Subject, View} from './house-camera';
+import {TALL} from './house-model';
 import type {House} from './house-model';
 import {paintHouse} from './house-paint';
-import type {Inks, Look} from './house-paint';
+import type {Inks, Look, Rgb} from './house-paint';
+import {Walls} from './house-walls';
 import type {Point} from '../../lib/ha/house';
 
 /** What is not looked at steps back: another room, and the storeys below; those above are lifted away. */
 const BESIDE_ROOM = 0.42;
 const STOREY_BELOW = 0.1;
 
+/** Air round the storeys' keys. */
+const KEYS_AIR = 14;
 const DOUBLE_MS = 320;
 const DOUBLE_PX = 40;
 /** Two fingers turn the house only when they mean to (radians). */
@@ -23,16 +27,20 @@ const TWIST = 0.16;
 const BESIDE = 14;
 const APART = 4;
 
+/** The car as Home Assistant has it: told of now, or only known to be there. */
+export type CarSeen = 'known' | 'unknown';
+
 /** The page's own colours (styles/tokens.css), as the chip wants them. */
-function inksOf(node: Element): Inks {
+function inksOf(node: Element): Inks & {seen: Record<CarSeen, Rgb>} {
   const style = getComputedStyle(node);
   const ink = (name: string, fallback: string) => {
     const hex = /^#([0-9a-f]{6})$/i.exec(style.getPropertyValue(name).trim())?.[1] ?? fallback;
     const part = (at: number) => parseInt(hex.slice(at, at + 2), 16) / 255;
     return [part(0), part(2), part(4)] as const;
   };
+  const seen = {known: ink('--color-pv-car-parked', '5E6B63'), unknown: ink('--color-pv-car-unknown', '8C918D')};
   return {quiet: ink('--color-pv-ink-3', '5F5E5A'), dim: ink('--color-pv-light-track', 'E2B04A'),
-    bright: ink('--color-pv-light-dot', 'C08410')};
+    bright: ink('--color-pv-light-dot', 'C08410'), tire: ink('--color-pv-ink', '18181A'), car: seen.unknown, seen};
 }
 
 export interface HouseParts {
@@ -45,6 +53,10 @@ export interface HouseParts {
   still: () => boolean;
   /** Another storey, or all of them (null), is looked at. */
   onStorey: (storey: number | null) => void;
+  /** The storeys' keys over the lower right corner. */
+  keys: HTMLElement | null;
+  /** The car to begin with; null: none, or it is out driving. */
+  car: CarSeen | null;
 }
 
 /** Two fingers' middle, how far apart they are and which way they lie; one finger is its own middle. */
@@ -75,13 +87,17 @@ export function stageHouse(house: House, parts: HouseParts) {
   let subject: Subject = {storey: null, room: null};
   // The looks now and where they are going: every room's, then every storey's own (its stairs and rim).
   const calm = (): Look => ({lit: 0, level: 0, near: 0, there: 1});
-  const looks = [...house.rooms, ...house.storeys].map(calm);
+  const looks = [...[...house.rooms, ...house.storeys].map(calm), {...calm(), there: 0}];
+  const carAt = looks.length - 1;
+  const walls = new Walls(house);
+  const inks = inksOf(area);
+  let car: CarSeen | null = null;
   const wanted = looks.map(calm);
   let levels: readonly (number | null)[] = [];
   let frame: number | null = null;
   let last = 0;
 
-  const painter = paintHouse(canvas, house.dots, inksOf(area), () => { draw(); });
+  const painter = paintHouse(canvas, house, inks, () => { draw(); });
 
   // ---- Names -----------------------------------------------------------------------------------------------------
   // Each name's size on the sheet, whether it is shown, and how far it has stepped aside for another.
@@ -124,13 +140,23 @@ export function stageHouse(house: House, parts: HouseParts) {
         });
       });
     }
+    // The lowest storey's name goes over or under the car, whichever is nearer.
+    const tag = tags[house.rooms.length], spot = at[house.rooms.length];
+    if (!car || !house.car || !tag?.shown || !spot) return;
+    const feet = house.car.map(corner => camera.project(corner, 0));
+    const roof = house.car.map(corner => camera.project(corner, TALL));
+    const all = [...feet, ...roof], over = tag.w / 2 + APART, high = tag.h / 2 + APART;
+    if (Math.max(...feet.map(({x}) => x)) < spot.x - over || Math.min(...feet.map(({x}) => x)) > spot.x + over) return;
+    const above = Math.min(...all.map(({y}) => y)) - high - spot.y;
+    const under = Math.max(...all.map(({y}) => y)) + high - spot.y;
+    if (above < tag.to && under > tag.to) tag.to = -above < under ? above : under;
   };
 
   // ---- Drawing ---------------------------------------------------------------------------------------------------
   /** `ease`: how far the names have come on their way aside, 0-1. True: they are not there yet. */
   const draw = (ease = 1): boolean => {
     if (!size.w) return false;
-    painter?.paint(camera.view, camera.middle, dots, looks);
+    painter?.paint(camera.view, camera.middle, dots, looks, walls.standing);
     const at = spots();
     stepAside(at);
     let more = false;
@@ -152,13 +178,15 @@ export function stageHouse(house: House, parts: HouseParts) {
     wanted.forEach((look, index) => {
       const room = house.rooms[index];
       const level = levels[index] ?? null;
-      const storey = room ? room.storey : index - house.rooms.length;
+      const storey = room ? room.storey : index === carAt ? 0 : index - house.rooms.length;
       look.lit = level === null ? 0 : 1;
       // A room that goes dark keeps its strength while its colour leaves.
       if (level !== null) look.level = level;
       look.near = room && subject.room === index ? 1 : 0;
       look.there = subject.storey === null || subject.room === index ? 1
-        : storey > subject.storey ? 0 : storey < subject.storey ? STOREY_BELOW : subject.room === null ? 1 : BESIDE_ROOM;
+        : storey > subject.storey ? 0 : storey < subject.storey ? STOREY_BELOW
+          : subject.room === null ? 1 : BESIDE_ROOM;
+      if (index === carAt && !car) look.there = 0;
     });
   };
   // Every name of what is looked at; one name in a room.
@@ -167,7 +195,8 @@ export function stageHouse(house: House, parts: HouseParts) {
     subject = next;
     tags.forEach((tag, index) => {
       const room = house.rooms[index];
-      tag.shown = room ? (next.room === null ? next.storey === null || next.storey === room.storey : next.room === index)
+      tag.shown = room
+        ? (next.room === null ? next.storey === null || next.storey === room.storey : next.room === index)
         : next.storey === null;
       tag.node?.toggleAttribute('data-away', !tag.shown);
       if (room) tag.node?.toggleAttribute('data-near', next.room === index);
@@ -198,6 +227,7 @@ export function stageHouse(house: House, parts: HouseParts) {
       }
     });
     camera.step(dt);
+    if (walls.step(camera.view.yaw, subject.room, still ? null : dt)) more = true;
     if (draw(part)) more = true;
     if (more || camera.moving) go();
   };
@@ -225,7 +255,9 @@ export function stageHouse(house: House, parts: HouseParts) {
     dots = Math.min(2, (window.devicePixelRatio || 1) * area.getBoundingClientRect().width / w || 1);
     canvas.width = Math.round(w * dots);
     canvas.height = Math.round(h * dots);
-    camera.resize(w, h);
+    const {keys} = parts;
+    camera.resize(w, h, keys ? {w: w - keys.offsetLeft + KEYS_AIR, h: h - keys.offsetTop + KEYS_AIR} : undefined);
+    walls.step(camera.view.yaw, subject.room, null);
     measureNames();
     draw();
   };
@@ -274,7 +306,8 @@ export function stageHouse(house: House, parts: HouseParts) {
     const now = performance.now();
     const twice = tapped && now - tapped.at < DOUBLE_MS && Math.hypot(at.x - tapped.x, at.y - tapped.y) < DOUBLE_PX;
     tapped = twice ? null : {...at, at: now};
-    showRoom(twice ? null : camera.roomAt(at));
+    showRoom(twice ? null : walls.roomAt(at, subject.storey, (point, storey, up) =>
+      camera.project(point, (camera.view.lifts[storey] ?? 0) + up)) ?? camera.roomAt(at));
   };
   const down = (event: PointerEvent) => {
     if (!size.w || (event.pointerType === 'mouse' && event.button !== 0)) return;
@@ -321,7 +354,8 @@ export function stageHouse(house: House, parts: HouseParts) {
       hand.round += arc(hand.way, now.way);
       hand.way = now.way;
       if (hand.idle === null && Math.abs(hand.round) > TWIST) hand.idle = hand.round;
-      camera.pinch(hand.view, hand.point, now, now.apart / hand.at.apart, hand.idle === null ? 0 : hand.round - hand.idle);
+      camera.pinch(hand.view, hand.point, now, now.apart / hand.at.apart,
+        hand.idle === null ? 0 : hand.round - hand.idle);
     } else camera.turn(hand.view, now.x - hand.at.x, now.y - hand.at.y);
     go();
   };
@@ -357,7 +391,15 @@ export function stageHouse(house: House, parts: HouseParts) {
   watch?.observe(area);
   // The browser may let go of the picture while the page is away.
   const awake = onPanelInterrupt(() => { draw(); });
+  const park = (next: CarSeen | null, still: boolean) => {
+    car = house.car && next;
+    if (car) painter?.tint(inks.seen[car]);
+    camera.park(car !== null, still);
+    aim();
+  };
+  park(parts.car, true);
   turnTo(subject);
+  Object.assign(looks[carAt] ?? {}, wanted[carAt]);
   measure();
 
   return {
@@ -367,6 +409,11 @@ export function stageHouse(house: House, parts: HouseParts) {
     light(next: readonly (number | null)[]) {
       levels = next;
       aim();
+      go();
+    },
+    /** The car as it is known now; null: it is not here. */
+    car(next: CarSeen | null) {
+      park(next, parts.still());
       go();
     },
     room: () => subject.room,

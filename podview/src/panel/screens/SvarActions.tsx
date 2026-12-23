@@ -48,12 +48,12 @@ interface Shared {
 /** Why a press did not land, over its own key. */
 function Noted({note, children}: {note: string; children: ReactNode}) {
   return (
-    <div className="relative min-w-0 flex-none">
+    <div className="relative min-w-0">
       <AnimatePresence initial={false}>
         {note ? (
           <motion.p key={note} role="status" initial={{opacity: 0, y: 6}} animate={{opacity: 1, y: 0}}
             exit={{opacity: 0}} transition={{...TRANSITION.quick, opacity: TRANSITION.fade}}
-            className="absolute right-0 bottom-full mb-2 w-max max-w-[420px] rounded-pv-s bg-pv-danger-tint px-4 py-2
+            className="absolute left-0 bottom-full mb-2 w-max max-w-[420px] rounded-pv-s bg-pv-danger-tint px-4 py-2
               text-[17px] leading-6 font-medium text-pv-notice-error-ink">{note}</motion.p>
         ) : null}
       </AnimatePresence>

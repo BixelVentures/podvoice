@@ -1,6 +1,6 @@
 // The house's camera in numbers: nothing under a finger slips, and nobody can lose the house or get under it.
 import {describe, expect, it} from 'vitest';
-import {BOAT} from '../../test/house';
+import {BOAT, PARKED} from '../../test/house';
 import {apart, Camera, CLOSEST, CORNER_ROOM, goodYaw, HOME_PITCH, PITCHES} from './house-camera';
 import {buildHouse} from './house-model';
 
@@ -52,6 +52,40 @@ describe('the camera', () => {
     }
   });
 
+  it('makes room for the car while it is there, and only then', () => {
+    const boat = buildHouse(PARKED);
+    const made = new Camera(boat);
+    made.resize(1132, 692);
+    const alone = scale(made);
+    made.park(true, true);
+    expect(scale(made)).toBeLessThanOrEqual(alone);
+    for (const corner of boat.car ?? []) {
+      const at = made.project(corner, 0);
+      expect(at.x).toBeGreaterThan(0);
+      expect(at.x).toBeLessThan(1132);
+      expect(at.y).toBeGreaterThan(0);
+      expect(at.y).toBeLessThan(692);
+    }
+    made.park(false, true);
+    expect(scale(made)).toBe(alone);
+  });
+
+  it('keeps every floor clear of the keys in the corner, from every side', () => {
+    const made = new Camera(house);
+    made.resize(1132, 692, {w: 170, h: 230});
+    for (let yaw = -4; yaw < 4; yaw += 0.13) {
+      made.turn(made.view, 0, 0);
+      made.look({storey: null, room: null}, true);
+      made.turn({...made.view, yaw}, 0, 0);
+      house.storeys.forEach(({outline}, index) => {
+        for (const corner of outline) {
+          const at = made.project(corner, made.view.lifts[index] ?? 0);
+          expect(at.x < 1132 - 170 + 0.1 || at.y < 692 - 230 + 0.1).toBe(true);
+        }
+      });
+    }
+  });
+
   it('what two fingers hold stays between them, closer, moved and turned', () => {
     const made = camera();
     pinch(made, {x: 566, y: 300}, {x: 566, y: 300}, 2);
@@ -95,7 +129,8 @@ describe('the camera', () => {
       expect(made.view.pitch).toBeGreaterThanOrEqual(PITCHES[0]);
       expect(made.view.pitch).toBeLessThanOrEqual(PITCHES[1]);
       expect(goodYaw(made.view.yaw)).toBeCloseTo(made.view.yaw, 6);
-      const off = Math.abs(((made.view.yaw - Math.PI / 4) % (Math.PI / 2) + Math.PI / 2 * 1.5) % (Math.PI / 2) - Math.PI / 4);
+      const quarter = Math.PI / 2;
+      const off = Math.abs(((made.view.yaw - quarter / 2) % quarter + quarter * 1.5) % quarter - quarter / 2);
       expect(off).toBeLessThanOrEqual(CORNER_ROOM + 1e-6);
       expect(seen(made)).toBe(4);
     }

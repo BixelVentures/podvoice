@@ -1,0 +1,198 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {HandCamera, NO_HAND_MS, onPanelAway, OTHER_ENGINE_MS, STALLED_MS} from './camera';
+import type {CameraParts, Frame} from './camera';
+import type {SeenHand} from './engine';
+import type {HandModel} from './model';
+
+// A camera track that can be taken, muted and stopped as iPadOS does it.
+class Track extends EventTarget {
+  muted = false;
+  readonly stop = vi.fn();
+}
+const hand: SeenHand = {score: 0.9, points: []};
+
+let track: Track;
+let now: number;
+let hands: SeenHand[];
+let talking: boolean;
+let frames: Frame[];
+let picture: (() => void) | null;
+let getUserMedia: ReturnType<typeof vi.fn<MediaDevices['getUserMedia']>>;
+let load: ReturnType<typeof vi.fn<CameraParts['load']>>;
+let closed: string[];
+
+const model = (engine: HandModel['engine']): HandModel =>
+  ({engine, look: () => hands, close: () => { closed.push(engine); }});
+
+function make(parts: Partial<CameraParts> = {}) {
+  const camera = new HandCamera(frame => { frames.push(frame); },
+    {media: {getUserMedia}, secure: true, load, now: () => now, talking: () => talking, ...parts});
+  const {video} = camera;
+  vi.spyOn(video, 'play').mockResolvedValue();
+  Object.defineProperty(video, 'srcObject', {value: null, writable: true});
+  Object.defineProperty(video, 'videoWidth', {value: 640});
+  Object.defineProperty(video, 'videoHeight', {value: 480});
+  Object.assign(video, {requestVideoFrameCallback: (run: () => void) => { picture = run; return 1; }});
+  return camera;
+}
+/** The camera gives a picture every 33 ms. */
+const pictures = (ms: number) => {
+  for (let t = 0; t < ms; t += 33) {
+    now += 33;
+    vi.advanceTimersByTime(33);
+    const run = picture;
+    picture = null;
+    run?.();
+  }
+};
+const state = (camera: HandCamera) => camera.state.getState();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  track = new Track();
+  now = 1000;
+  hands = [];
+  talking = false;
+  frames = [];
+  picture = null;
+  closed = [];
+  const stream = {getVideoTracks: () => [track], getTracks: () => [track]};
+  getUserMedia = vi.fn<MediaDevices['getUserMedia']>().mockResolvedValue(stream as unknown as MediaStream);
+  load = vi.fn<CameraParts['load']>(engine => Promise.resolve(model(engine)));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('asks for the picture alone, never the microphone', async () => {
+  await make().start();
+  expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({audio: false, video: {facingMode: 'user'}});
+});
+
+describe('why it is off', () => {
+  it.each([
+    ['NotAllowedError', 'denied'], ['NotFoundError', 'missing'], ['NotReadableError', 'busy'], ['AbortError', 'busy'],
+  ])('%s is %s', async (name, why) => {
+    getUserMedia.mockRejectedValue(new DOMException('no', name));
+    const camera = make();
+    await camera.start();
+    expect(state(camera)).toEqual({is: 'off', why});
+  });
+
+  it('no secure address, no camera at all, and Chad talking are each their own', async () => {
+    const insecure = make({media: undefined, secure: false});
+    await insecure.start();
+    expect(state(insecure)).toEqual({is: 'off', why: 'https'});
+    const none = make({media: undefined});
+    await none.start();
+    expect(state(none)).toEqual({is: 'off', why: 'missing'});
+    talking = true;
+    const chad = make();
+    await chad.start();
+    expect(state(chad)).toEqual({is: 'off', why: 'chad'});
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it('a hand finder that does not load gives the camera back', async () => {
+    load.mockRejectedValue(new Error('404'));
+    const camera = make();
+    await camera.start();
+    expect(state(camera)).toEqual({is: 'off', why: 'model'});
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(load.mock.calls.map(([engine]) => engine)).toEqual(['GPU', 'CPU']);
+  });
+});
+
+it('closed while iPadOS still asks, the camera that then comes is let go at once', async () => {
+  const camera = make();
+  const starting = camera.start();
+  camera.close();
+  await starting;
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(state(camera)).toEqual({is: 'off', why: 'new'});
+});
+
+it('looks a few times a second until there is a hand, then at every picture', async () => {
+  const camera = make();
+  await camera.start();
+  pictures(1000);
+  expect(frames.length).toBeGreaterThanOrEqual(6);
+  expect(frames.length).toBeLessThanOrEqual(9);
+  hands = [hand];
+  pictures(200);
+  frames = [];
+  pictures(1000);
+  expect(frames.length).toBeGreaterThanOrEqual(29);
+  expect(camera.pace()).toMatchObject({perSecond: 30, engine: 'GPU'});
+});
+
+it('waits while iPadOS mutes it, and goes on by itself', async () => {
+  const camera = make();
+  await camera.start();
+  hands = [hand];
+  pictures(300);
+  track.dispatchEvent(new Event('mute'));
+  expect(state(camera)).toEqual({is: 'on', paused: true});
+  // The page forgets the hand at once: nothing is held on to.
+  expect(frames.at(-1)?.hands).toEqual([]);
+  now += STALLED_MS * 3;
+  vi.advanceTimersByTime(STALLED_MS * 3);
+  expect(state(camera)).toEqual({is: 'on', paused: true});
+  track.dispatchEvent(new Event('unmute'));
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+});
+
+it('is taken when the track ends, or when no picture comes and nothing says why', async () => {
+  const camera = make();
+  await camera.start();
+  track.dispatchEvent(new Event('ended'));
+  expect(state(camera)).toEqual({is: 'off', why: 'taken'});
+  await camera.start();
+  now += STALLED_MS + 1000;
+  vi.advanceTimersByTime(STALLED_MS + 1000);
+  expect(state(camera)).toEqual({is: 'off', why: 'taken'});
+});
+
+it('goes off after three minutes without a hand, not before', async () => {
+  const camera = make();
+  await camera.start();
+  hands = [hand];
+  pictures(500);
+  hands = [];
+  pictures(NO_HAND_MS - 5000);
+  expect(state(camera).is).toBe('on');
+  pictures(8000);
+  expect(state(camera)).toEqual({is: 'off', why: 'nohand'});
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it('tries the processor once when the graphics chip never finds a hand', async () => {
+  const camera = make();
+  await camera.start();
+  pictures(OTHER_ENGINE_MS + 2000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(load.mock.calls.map(([engine]) => engine)).toEqual(['GPU', 'CPU']);
+  expect(closed).toEqual(['GPU']);
+  pictures(OTHER_ENGINE_MS + 2000);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(state(camera).is).toBe('on');
+});
+
+it('hears that the panel is left, from its own page and from Home Assistant\'s', () => {
+  const page = Object.assign(new EventTarget(), {visibilityState: 'visible'});
+  const host = Object.assign(new EventTarget(), {document: page});
+  const own = Object.assign(new EventTarget(), {visibilityState: 'visible'});
+  const win = Object.assign(new EventTarget(), {document: own, parent: host, frameElement: null});
+  const away = vi.fn();
+  const stop = onPanelAway(away, win as unknown as Window);
+  page.dispatchEvent(new Event('visibilitychange'));
+  expect(away).not.toHaveBeenCalled();
+  page.visibilityState = 'hidden';
+  page.dispatchEvent(new Event('visibilitychange'));
+  win.dispatchEvent(new Event('pagehide'));
+  expect(away).toHaveBeenCalledTimes(2);
+  stop();
+  win.dispatchEvent(new Event('pagehide'));
+  expect(away).toHaveBeenCalledTimes(2);
+});

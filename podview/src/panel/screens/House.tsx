@@ -1,6 +1,8 @@
 // »Huset« (owner, 23 Dec: a teaser): the family's house to look around in. Three fingers to the right on Hjem open it
-// (panel/three-fingers.ts); nothing else on the wall leads here, and nothing here controls a device. A room glows when its
-// lights are on, as Home Assistant says it; every other room is quiet dots.
+// (panel/three-fingers.ts); nothing else on the wall leads here, and nothing here controls a device. A room glows
+// when its lights are on, as Home Assistant says it; every other room is quiet dots. The car stands where the plan
+// has it while Home Assistant has one and it is not driving; nothing tells whether it is at home, so nothing here
+// says so.
 import {useReducedMotion} from 'motion/react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useHouse} from '../../lib/ha/house';
@@ -10,6 +12,8 @@ import {currentScreen, useNav} from '../nav';
 import {useLightRooms} from './Lights';
 import {buildHouse} from './house-model';
 import {stageHouse} from './house-stage';
+import type {CarSeen} from './house-stage';
+import {driving, useVehicle} from './vehicle-tile';
 
 /** A read shorter than this shows nothing of itself. */
 const WAIT_MS = 600;
@@ -74,6 +78,13 @@ function useRoomLight(names: readonly string[]): (number | null)[] {
   });
 }
 
+/** The car for its place by the house. */
+function useParkedCar(): CarSeen | null {
+  const {car, link} = useVehicle();
+  if (!car || driving(car)) return null;
+  return link.connected && car.status === 'observed' && car.data ? 'known' : 'unknown';
+}
+
 function HouseSheet({plan}: {plan: HousePlan}) {
   const house = useMemo(() => buildHouse(plan), [plan]);
   const reduced = useReducedMotion() ?? false;
@@ -83,25 +94,34 @@ function HouseSheet({plan}: {plan: HousePlan}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const names = useRef<(HTMLElement | null)[]>([]);
   const storeys = useRef<(HTMLElement | null)[]>([]);
+  const keys = useRef<HTMLDivElement>(null);
   const stage = useRef<ReturnType<typeof stageHouse> | null>(null);
   const [storey, setStorey] = useState<number | null>(null);
+  const car = useParkedCar();
+  const first = useRef(car);
   useEffect(() => {
     if (!area.current || !canvas.current) return;
     const made = stageHouse(house, {area: area.current, canvas: canvas.current,
       rooms: names.current.slice(0, house.rooms.length), storeys: storeys.current.slice(0, house.storeys.length),
-      still: () => still.current, onStorey: setStorey});
+      still: () => still.current, onStorey: setStorey,
+      keys: keys.current, car: first.current});
     stage.current = made;
     return () => {
       made.destroy();
       stage.current = null;
     };
   }, [house]);
+  useEffect(() => {
+    first.current = car;
+    stage.current?.car(car);
+  }, [car, house]);
   const levels = useRoomLight(house.rooms.map(room => room.name));
   const light = JSON.stringify(levels);
   useEffect(() => { stage.current?.light(JSON.parse(light) as (number | null)[]); }, [light, house]);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={area} id="house" className="relative min-h-0 flex-1 touch-none overflow-hidden select-none">
+      <div ref={area} id="house" data-car={house.car && car ? car : undefined}
+        className="relative min-h-0 flex-1 touch-none overflow-hidden select-none">
         <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 block size-full" />
         {house.storeys.map((storey, index) => (
           <span key={index} ref={node => { storeys.current[index] = node; }} data-storey=""
@@ -126,15 +146,19 @@ function HouseSheet({plan}: {plan: HousePlan}) {
         <i aria-hidden="true" className={cx(FADE, 'inset-y-0 right-0 w-6 bg-linear-to-l')} />
       </div>
       {house.storeys.length > 1 ? (
-        <Choices<string> aria-label="Etage" className="absolute right-6 bottom-6 z-[2] flex flex-col items-stretch gap-2"
-          value={storey === null ? ALL : String(storey)}
-          onChange={next => { stage.current?.showStorey(next === ALL ? null : Number(next)); }}>
-          {/* As they lie: the uppermost first. */}
-          {house.storeys.map((item, index) => (
-            <Chip key={index} id={String(index)} data-storey-key={String(index)} className="bg-pv-surface">{item.name}</Chip>
-          )).reverse()}
-          <Chip id={ALL} data-storey-key={ALL} className="bg-pv-surface">Hele huset</Chip>
-        </Choices>
+        <div ref={keys} className="absolute right-6 bottom-6 z-[2]">
+          <Choices<string> aria-label="Etage" className="flex flex-col items-stretch gap-2"
+            value={storey === null ? ALL : String(storey)}
+            onChange={next => { stage.current?.showStorey(next === ALL ? null : Number(next)); }}>
+            {/* As they lie: the uppermost first. */}
+            {house.storeys.map((item, index) => (
+              <Chip key={index} id={String(index)} data-storey-key={String(index)} className="bg-pv-surface">
+                {item.name}
+              </Chip>
+            )).reverse()}
+            <Chip id={ALL} data-storey-key={ALL} className="bg-pv-surface">Hele huset</Chip>
+          </Choices>
+        </div>
       ) : null}
     </div>
   );

@@ -246,19 +246,25 @@ class Registry:
         self.entries.append(
             SimpleNamespace(
                 entry_id=entry_id,
-                data={"user_id": user, "device_id": f"app-{key}", "device_name": name},
+                data={
+                    "user_id": user,
+                    "device_id": f"app-{key}",
+                    "device_name": name,
+                    "webhook_id": f"hook-{key}",
+                },
             )
         )
-        for entity_id in (
-            f"sensor.{slug}_kiosk_brightness",
-            f"binary_sensor.{slug}_kiosk_mode",
-            f"sensor.{slug}_battery_state",
+        for entity_id, unique_id in (
+            (f"sensor.{slug}_kiosk_brightness", "kioskBrightness"),
+            (f"binary_sensor.{slug}_kiosk_mode", "kioskMode"),
+            (f"sensor.{slug}_battery_state", "battery_state"),
         ):
             self.entities[entity_id] = SimpleNamespace(
                 entity_id=entity_id,
                 device_id=device_id,
                 config_entry_id=entry_id,
                 platform="mobile_app",
+                unique_id=f"hook-{key}_{unique_id}",
                 disabled_by=None,
             )
 

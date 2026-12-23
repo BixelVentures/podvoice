@@ -18,8 +18,13 @@ export const WALL = {
 
 export const wallApp = {answers: true};
 
+/** podvoice.wall's `batteries`: undefined is the wall iPad's own sensors as HA has them, null an older integration. */
+export const wallBatteries: {answer: {device_id: string; state: string | null; level: string | null;
+  reported_at: string | null}[] | null | undefined} = {answer: undefined};
+
 export function installWallFake(fake: FakeHass): void {
   wallApp.answers = true;
+  wallBatteries.answer = undefined;
   const now = Date.now();
   const entry = (entityId: string) => ({entity_id: entityId, device_id: 'device-ipad', platform: 'mobile_app'});
   fake.addEntities([
@@ -55,10 +60,15 @@ export function installWallService(fake: FakeHass): void {
     if (typeof data.day_brightness === 'number') wallSettings.dayBrightness = data.day_brightness;
     if (typeof data.night_brightness === 'number') wallSettings.nightBrightness = data.night_brightness;
     const present = !!fake.hass.states[WALL.brightness];
+    const battery = (id: string) => fake.hass.entities?.[id]?.device_id === 'device-ipad' ? id : null;
+    const batteries = wallBatteries.answer === undefined ? [{device_id: 'device-ipad', reported_at: null,
+      state: battery('sensor.ipad_kokken_battery_state'), level: battery('sensor.ipad_kokken_battery_level')}]
+      : wallBatteries.answer;
     const kiosk = fake.hass.states[WALL.kiosk]?.state === 'on';
     return {response: {ok: true, auto_dim: wallSettings.autoDim, day_brightness: wallSettings.dayBrightness,
       night_brightness: wallSettings.nightBrightness, night_from: wallSettings.nightFrom,
       night_until: wallSettings.nightUntil, kiosk, dims_screen: present && kiosk,
+      ...(batteries ? {batteries} : {}),
       web_dim_device_id: present && fake.hass.states[WALL.kiosk]?.state === 'off' ? 'device-ipad' : null,
       device: present ? {slug: 'ipad_kokken', device_id: 'device-ipad', name: 'Køkken-iPad', model: 'iPad Air',
         notify: WALL.notify, brightness: WALL.brightness, kiosk_mode: WALL.kiosk, source: 'user'} : null}};

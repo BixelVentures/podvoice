@@ -53,7 +53,7 @@ _WALL_VIEWS = {
     "timers": "Timere",
     "robot": "Robot",
     "vehicle": "Bil",
-    "answers": "Tidligere svar",
+    "answers": "Samtaler",
     "tasks": "Pligter",
     "recipes": "Opskrifter",
 }

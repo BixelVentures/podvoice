@@ -1,6 +1,7 @@
-// One open answer: the picture (ui/SvarScene.tsx), Chad in it, and what can be done with it. The table's colour is the
-// topic's, the largest thing on it is the answer, and Chad is the way to go on: he is pressed to talk, and he moves to
-// what is pointed at. Everything the family does here is kept on the answer (svar-use.ts).
+// One open answer: the picture (ui/SvarScene.tsx), what can be done with it, and Chad. The table's colour is the
+// topic's, and the largest thing on it is the answer. Chad is the way to go on: he is pressed to talk, and he stands
+// bottom right on every answer, whatever it holds, with what he says beside him and the keys to the left (owner,
+// 23 Dec). Everything the family does here is kept on the answer (svar-use.ts).
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
 import {useState} from 'react';
 import type {ReactNode} from 'react';
@@ -10,10 +11,8 @@ import type {Answer} from '../../screens/answers/types';
 import {cx, Glyph, Notice, pressable, ScrollArea, TapButton, TapToggle} from '../../ui';
 import {Chad} from '../../ui/Chad';
 import {VOICE_CAPTION} from '../../ui/VoicePanel';
-import {Bars, barSpot, CHAD_SIZE, CheckBoard, ChoiceList, CORNER, Figure, Match, MATCH_SPOT, onPath, Orbit, PictureBoard,
-  PLAN_Y, POT_SPOT, propSpot, Quantity, SCENE, ScenePicture, SKY, STEP_Y, Steps, stoneX, SUN_SPOT, Table, Timeline,
-  TOPIC_TONE, wideTable, Words} from '../../ui/SvarScene';
-import type {Spot} from '../../ui/SvarScene';
+import {Bars, CHAD, CheckBoard, ChoiceList, Figure, Match, Orbit, PictureBoard, Quantity, SCENE, ScenePicture, SKY,
+  Steps, Table, Timeline, TOPIC_TONE, Words} from '../../ui/SvarScene';
 import {useAnswerVoice} from '../answer-voice';
 import type {AnswerVoiceControl} from '../answer-voice';
 import {useWallMicLevel, useWallOutputLevel} from '../wall-talk';
@@ -27,49 +26,19 @@ import type {Use} from './svar-use';
 const BICYCLE = {url: 'assets/bicycle-drivetrain-illustration.webp', kind: 'illustration' as const,
   alt: 'Cyklens baghjul, kæde og pedaler, set fra siden.'};
 
-/** Where Chad sits in this answer, as it stands now. */
-export function spotOf(scene: Scene | null, use: Use | undefined): Spot {
-  if (!scene) return propSpot('viden');
-  const {hero, topic} = scene;
-  switch (hero?.kind) {
-    case 'quantity':
-      return topic === 'mad' ? POT_SPOT : {...propSpot(topic), x: propSpot(topic).x - 704, foot: propSpot(topic).foot - 8};
-    case 'steps': {
-      const at = Math.min(use?.step ?? 0, hero.steps.length - 1);
-      return {x: stoneX(at, hero.steps.length), foot: STEP_Y + 2, size: 168};
-    }
-    case 'timeline':
-      return onPath(hero.events) ? {x: stoneX(Math.min(use?.picked ?? 0, hero.events.length - 1), hero.events.length),
-        foot: PLAN_Y + 2, size: 156} : propSpot(topic);
-    case 'comparison': {
-      const bars = barsOf(hero);
-      return bars ? barSpot(bars.map(item => item.share)) : wideTable(hero.columns.length) ? CORNER : propSpot(topic);
-    }
-    case 'match':
-      return MATCH_SPOT;
-    case 'picture':
-      return hero.picture === 'orbit' ? SUN_SPOT : CORNER;
-    case 'cover':
-      return CORNER;
-    default:
-      return propSpot(topic);
-  }
-}
-
 // ---- Chad ------------------------------------------------------------------------------------------------------------
 
-// Where his body ends inside his own square picture.
-const FOOT = .86;
+// His own square picture is larger than his body: he leans, and his thoughts rise from him.
+const PORTRAIT = {size: 228, left: -24, top: -42} as const;
 
 function voiceStatus({phase, microphone, error}: AnswerVoiceControl) {
   const listening = phase === 'listening' || phase === 'interrupted' || phase === 'followup';
   if (listening && microphone.muted) return 'Mikrofon slukket';
   if (phase === 'error') return error?.trim() || VOICE_CAPTION.error;
-  return phase === 'ready' ? 'Tryk på Chad, og spørg videre' : VOICE_CAPTION[phase];
+  return phase === 'ready' ? 'Spørg videre' : VOICE_CAPTION[phase];
 }
 
-function ChadHere({voice, spot}: {voice: AnswerVoiceControl; spot: Spot}) {
-  const reduced = useReducedMotion() ?? false;
+function ChadHere({voice}: {voice: AnswerVoiceControl}) {
   const mic = useWallMicLevel();
   const output = useWallOutputLevel();
   const {phase, microphone} = voice;
@@ -78,35 +47,29 @@ function ChadHere({voice, spot}: {voice: AnswerVoiceControl; spot: Spot}) {
   const level = phase === 'speaking' ? output : listening && !muted ? mic : null;
   const status = voiceStatus(voice);
   const dismiss = phase === 'error' ? voice.onDismiss : undefined;
-  const scale = spot.size / CHAD_SIZE;
-  const place = {x: spot.x - CHAD_SIZE / 2, y: spot.foot - CHAD_SIZE * FOOT, scale};
   return (
-    <motion.div className="absolute top-0 left-0" initial={false} animate={place}
-      transition={reduced ? {duration: 0} : TRANSITION.snappy}
-      style={{width: CHAD_SIZE, height: CHAD_SIZE, zIndex: spot.behind ? 0 : 2,
-        transformOrigin: `50% ${String(FOOT * 100)}%`}}>
-      <TapButton id="chad-panel-action" data-chad-phase={phase} onPress={dismiss ?? voice.onPress}
-        aria-label={dismiss ? 'Luk beskeden' : phase === 'ready' ? 'Tryk for at tale med Chad'
-          : phase === 'error' ? 'Prøv igen' : 'Stop samtalen med Chad'}
-        {...(phase === 'ready' ? {} : {'aria-description': voice.hint ? `${status}. ${voice.hint}` : status})}
-        className={cx(pressable, 'relative block rounded-full')}>
-        {spot.filled ? <span aria-hidden="true" className="absolute top-[21%] left-[13%] h-[61%] w-[75%]
-          bg-[radial-gradient(closest-side,#ffb583_76%,transparent_99%)]" /> : null}
-        <span className="relative block"><Chad phase={muted ? 'ready' : phase} size={CHAD_SIZE} level={level ?? 0} />
-        </span>
-      </TapButton>
-    </motion.div>
+    <TapButton id="chad-panel-action" data-chad-phase={phase} onPress={dismiss ?? voice.onPress}
+      aria-label={dismiss ? 'Luk beskeden' : phase === 'ready' ? 'Tryk for at tale med Chad'
+        : phase === 'error' ? 'Prøv igen' : 'Stop samtalen med Chad'}
+      {...(phase === 'ready' ? {} : {'aria-description': voice.hint ? `${status}. ${voice.hint}` : status})}
+      className={cx(pressable, 'absolute z-[2] block rounded-[64px]')} style={CHAD}>
+      <span className="pointer-events-none absolute" style={{left: PORTRAIT.left, top: PORTRAIT.top}}>
+        <Chad phase={muted ? 'ready' : phase} size={PORTRAIT.size} level={level ?? 0} /></span>
+    </TapButton>
   );
 }
 
-function VoiceLine({voice, dark, corner}: {voice: AnswerVoiceControl; dark: boolean; corner: boolean}) {
+/** What he says, right beside him, with the microphone's key while they talk. `crowded`: three keys want the room, so
+ *  the words stand over the microphone instead of beside it. */
+function VoiceLine({voice, dark, crowded}: {voice: AnswerVoiceControl; dark: boolean; crowded: boolean}) {
   const {phase, microphone} = voice;
-  const live = phase !== 'ready' && phase !== 'error';
+  const failed = phase === 'error';
+  const live = phase !== 'ready' && !failed;
   const open = !microphone.muted && (phase === 'listening' || phase === 'interrupted' || phase === 'followup');
   const status = voiceStatus(voice);
-  const hint = phase === 'error' ? voice.hint ?? (voice.onDismiss ? null : 'Tryk på Chad for at prøve igen') : null;
+  const hint = failed ? voice.hint ?? (voice.onDismiss ? null : 'Tryk på Chad for at prøve igen') : null;
   return (
-    <div className={cx('flex min-w-0 flex-1 items-center gap-4', corner && 'pl-[132px]')}>
+    <div className="relative ml-auto flex flex-none items-center gap-4">
       {live ? (
         <TapToggle aria-label={microphone.muted ? 'Slå mikrofon til' : 'Slå mikrofon fra'} isSelected={microphone.muted}
           onChange={microphone.toggle} className={cx(pressable, 'grid size-14 flex-none place-items-center rounded-full',
@@ -115,16 +78,18 @@ function VoiceLine({voice, dark, corner}: {voice: AnswerVoiceControl; dark: bool
           <Glyph name={microphone.muted ? 'microphoneOff' : 'microphone'} size={26} stroke={2} />
         </TapToggle>
       ) : null}
-      <div role="status" aria-atomic="true" className="grid min-w-0 flex-1">
+      <div role="status" aria-atomic="true" className={cx('grid justify-items-end text-right',
+        live && crowded && 'absolute right-0 bottom-full mb-1.5')}>
         <AnimatePresence initial={false}>
           <motion.p key={status} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
-            transition={TRANSITION.fade} className={cx('min-w-0 self-center [grid-area:1/1]',
-              live || phase === 'error' ? 'text-[24px] leading-[30px] font-semibold' : 'text-[20px] leading-7 font-medium',
+            transition={TRANSITION.fade} className={cx('self-center text-balance [grid-area:1/1]',
+              failed ? 'max-w-[320px] text-[20px] leading-[25px] font-semibold' : 'whitespace-nowrap',
+              live ? 'text-[24px] leading-[30px] font-semibold' : !failed && 'text-[20px] leading-7 font-medium',
               open && !dark && 'text-pv-voice-ink', open && dark && 'text-pv-voice-open',
-              phase === 'error' && (dark ? 'text-pv-danger-tint' : 'text-pv-danger'),
+              failed && (dark ? 'text-pv-danger-tint' : 'text-pv-danger'),
               phase === 'ready' && (dark ? 'text-pv-on-dark-2' : 'text-pv-ink-2'))}>
             {status}
-            {hint ? <span className={cx('block text-[18px] leading-6 font-medium', dark ? 'text-pv-on-dark-2'
+            {hint ? <span className={cx('block text-[17px] leading-[22px] font-medium', dark ? 'text-pv-on-dark-2'
               : 'text-pv-ink-2')}>{hint}</span> : null}
           </motion.p>
         </AnimatePresence>
@@ -241,10 +206,10 @@ interface AnswerProps {
   answer: Answer;
   scene: Scene | null;
   enter: boolean;
-  children: ReactNode;
+  voice: AnswerVoiceControl | null;
 }
 
-function OneAnswer({answer, scene, enter, children}: AnswerProps) {
+function OneAnswer({answer, scene, enter, voice}: AnswerProps) {
   const present = useIsPresent();
   const reduced = useReducedMotion() ?? false;
   const use = useSvarUse(state => state.uses[answer.receiptId ?? answer.id]);
@@ -255,6 +220,11 @@ function OneAnswer({answer, scene, enter, children}: AnswerProps) {
   const actions = (scene?.actions ?? []).filter(action =>
     !(action.kind === 'timer' && steps.some(step => step.seconds === action.seconds)));
   const at = Math.min(use?.step ?? 0, steps.length - 1);
+  const guide = steps.length > 1;
+  // Three keys and a long word from Chad do not fit in one line: the last keys are their icons, never half a word.
+  const crowded = actions.length + (guide ? 1 : 0) > 2;
+  const failed = voice?.phase === 'error';
+  const words = !crowded || (!failed && !guide) ? actions.length : failed && guide ? 0 : 1;
   return (
     <motion.div {...ownNight(dark)} className={cx('pointer-events-none absolute inset-0 z-[1]',
       '[&_[data-pv-scroll]]:pointer-events-auto [&_a]:pointer-events-auto [&_button]:pointer-events-auto',
@@ -266,33 +236,39 @@ function OneAnswer({answer, scene, enter, children}: AnswerProps) {
             tracking-[-.025em]">Visningen kunne ikke læses.</p>
         )}
       </motion.div>
-      <motion.div variants={rise(.16, reduced)}
-        className="absolute right-8 bottom-6 left-10 flex h-16 items-center justify-between gap-6">
-        {children}
-        <div role="group" aria-label="Det kan du gøre" className="flex flex-none items-center gap-3">
-          {steps.length > 1 ? (
+      <motion.div variants={rise(.16, reduced)} data-answer-strip=""
+        className="absolute bottom-6 left-10 flex h-16 items-end gap-6" style={{width: CHAD.left - 12 - 40}}>
+        <div role="group" aria-label="Det kan du gøre" className="flex min-w-0 items-center gap-3">
+          {guide ? (
             <>
-              {at > 0 ? <StepKey label="Forrige trin" glyph="back" dark={dark} onPress={() => {
+              <StepKey label="Forrige trin" glyph="back" dark={dark} disabled={at === 0} onPress={() => {
                 touchAnswer(id, {step: at - 1});
-              }} /> : null}
-              {at < steps.length - 1 ? <StepKey label="Næste trin" strong dark={dark} onPress={() => {
+              }} />
+              <StepKey label="Næste trin" strong dark={dark} disabled={at === steps.length - 1} onPress={() => {
                 touchAnswer(id, {step: at + 1});
-              }} /> : null}
+              }} />
             </>
           ) : null}
-          {scene ? actions.map((action, index) => <SvarAction key={JSON.stringify(action)} action={action} id={id}
-            title={scene.title || svarKind(answer)} strong={index === 0 && steps.length < 2} dark={dark} />) : null}
+          {scene ? actions.map((action, index) => (
+            <div key={JSON.stringify(action)} className="group/key min-w-0 empty:hidden"
+              {...(index < words ? {} : {'data-brief': ''})}>
+              <SvarAction action={action} id={id} title={scene.title || svarKind(answer)}
+                strong={index === 0 && !guide} dark={dark} />
+            </div>)) : null}
         </div>
+        {voice ? <VoiceLine voice={voice} dark={dark} crowded={crowded} /> : null}
       </motion.div>
     </motion.div>
   );
 }
 
-function StepKey({label, glyph, strong = false, dark, onPress}: {label: string; glyph?: 'back'; strong?: boolean;
-  dark: boolean; onPress: () => void}) {
+/** Both keys always stand in their places: a quick finger on »Næste trin« never meets the other one. */
+function StepKey({label, glyph, strong = false, dark, disabled, onPress}: {label: string; glyph?: 'back';
+  strong?: boolean; dark: boolean; disabled: boolean; onPress: () => void}) {
   return (
-    <TapButton aria-label={label} onPress={onPress} className={cx(pressable, 'flex h-16 flex-none items-center rounded-pv-pill',
-      'text-[21px] font-semibold', glyph ? 'w-16 justify-center' : 'px-8',
+    <TapButton aria-label={label} isDisabled={disabled} onPress={onPress} className={cx(pressable,
+      'flex h-16 flex-none items-center rounded-pv-pill text-[21px] font-semibold',
+      glyph ? 'w-16 justify-center' : 'px-8',
       strong !== dark ? 'bg-pv-ink text-pv-on-dark' : 'bg-pv-surface text-pv-ink', !strong && dark && 'bg-pv-dark-2 text-pv-on-dark')}>
       {glyph ? <Glyph name={glyph} size={28} stroke={2} /> : label}
     </TapButton>
@@ -327,9 +303,7 @@ export function SvarDetail({answer, thread, connected, failed, enter, note, onTu
   const voice = useAnswerVoice();
   const [sourcesOf, setSourcesOf] = useState<string | null>(null);
   const id = answer.receiptId ?? answer.id;
-  const use = useSvarUse(state => state.uses[id]);
   const scene = sceneOf(answer);
-  const spot = spotOf(scene, use);
   const tone = scene ? TOPIC_TONE[scene.topic] : {table: 'bg-pv-surface', ink: 'text-pv-ink', soft: 'text-pv-ink-2',
     dark: false};
   const dark = tone.dark ?? false;
@@ -345,13 +319,14 @@ export function SvarDetail({answer, thread, connected, failed, enter, note, onTu
       className={cx('relative isolate flex-none overflow-hidden rounded-pv-widget font-pv')}
       style={{width: SCENE.w, height: SCENE.h}}>
       <AnimatePresence initial={false}>
-        <motion.div key={tone.table} {...daylight} aria-hidden="true" className={cx('absolute inset-0 -z-[1]', tone.table)}
-          initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
+        <motion.div key={tone.table} {...daylight} data-answer-table="" aria-hidden="true"
+          className={cx('absolute inset-0 -z-[1]', tone.table)} initial={{opacity: 0}} animate={{opacity: 1}}
+          exit={{opacity: 0}}
           transition={reduced ? TRANSITION.reduced : TRANSITION.dissolve}>
           {dark ? <SKY /> : null}
         </motion.div>
       </AnimatePresence>
-      {voice ? <ChadHere voice={voice} spot={spot} /> : null}
+      {voice ? <ChadHere voice={voice} /> : null}
       <header {...daylight} className={cx('pointer-events-none absolute top-6 right-8 left-10 z-[3] flex h-11 items-center gap-4',
         tone.ink)}>
         <p className={cx('min-w-0 flex-1 truncate text-[21px] leading-7 font-semibold', tone.soft)}>
@@ -385,9 +360,7 @@ export function SvarDetail({answer, thread, connected, failed, enter, note, onTu
       </AnimatePresence>
       {told ? <div className="absolute top-[22px] left-1/2 z-[3] w-max max-w-[520px] -translate-x-1/2">{told}</div> : null}
       <AnimatePresence initial={false}>
-        <OneAnswer key={id} answer={answer} scene={scene} enter={enter}>
-          {voice ? <VoiceLine voice={voice} dark={dark} corner={spot === CORNER} /> : <span />}
-        </OneAnswer>
+        <OneAnswer key={id} answer={answer} scene={scene} enter={enter} voice={voice} />
       </AnimatePresence>
     </article>
   );
