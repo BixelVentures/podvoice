@@ -176,18 +176,26 @@ function pose(phase: ChadPhase, t: number, level: number, small: boolean) {
 }
 
 type Pose = ReturnType<typeof pose>;
-const quick = springParams(SPRING.quick).omega;
-const smoothMove = springParams(SPRING.smooth).omega;
+const headMove = springParams(SPRING.page).omega;
+const bodyMove = springParams(SPRING.smooth).omega;
+// The most a drawing moves him on (two frames of the wall): opening the microphone can hold the page for half a second,
+// and the time it did not draw is not a part of the gesture.
+const STEP = 1 / 29;
+// How long a new voice state takes to reach him. Shut eyes open over the shorter one.
+const SETTLE = SPRING.smooth.duration;
+const OPEN = DUR.quick / 1000;
 
-// Carry the current expression and its velocity through a change of voice state, even halfway through a nod.
-function expressions() {
-  let previous: Pose | undefined;
+// Carry the current expression and its velocity through a change of voice state, even halfway through a nod or a blink.
+function expressions(from?: Pose) {
+  let previous = from;
+  let shut = 0;
+  let open = OPEN;
   const velocity: Partial<Pose> = {};
-  return (target: Pose, elapsed: number) => {
-    if (previous && elapsed < .6) {
+  return (target: Pose, elapsed: number, turned: boolean) => {
+    if (previous) {
       for (const key of Object.keys(target) as (keyof Pose)[]) {
         if (key === 'blink') continue;
-        const speed = key === 'x' || key === 'y' || key === 'eye' ? quick : smoothMove;
+        const speed = key === 'x' || key === 'y' || key === 'eye' ? headMove : bodyMove;
         const offset = previous[key] - target[key];
         const v = velocity[key] ?? 0;
         const travel = v + speed * offset;
@@ -195,10 +203,27 @@ function expressions() {
         velocity[key] = (v - travel * speed * elapsed) * damping;
         target[key] += (offset + travel * elapsed) * damping;
       }
+      // A blink is too short for a spring: only the lids a change of state met on their way are led open.
+      if (turned) {
+        shut = previous.blink;
+        open = 0;
+      }
+      open += elapsed;
+      target.blink = max(target.blink, shut * (1 - smooth(open / OPEN)));
     }
     previous = target;
     return target;
   };
+}
+
+interface Doing {
+  phase: ChadPhase;
+  from: ChadPhase;
+  t: number;
+  drawn: number | null;
+  clock: number;
+  express: ReturnType<typeof expressions> | null;
+  turned: boolean;
 }
 
 function face(c: Pen, p: Pose, small: boolean) {
@@ -288,14 +313,15 @@ function draw(c: Pen, t: number, p: Pose, small: boolean) {
 /** The surrounding control owns the accessible name, status and all interaction. */
 export function Chad({phase, size, className, level = 0}: ChadProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const lastPhase = useRef(phase);
   const shown = useShown();
   const idleOnBattery = useIdleHomeOnBattery();
   const reduced = useReducedMotion() === true || MotionGlobalConfig.skipAnimations === true;
   const sample = useEffectEvent(() => Number.isFinite(level) ? clamp(level) : 0);
   const small = size <= 80;
   const pixels = min(644, round(size * 2));
-  const interpolate = useRef<ReturnType<typeof expressions> | null>(null);
+  // What he is in the middle of, through every change of voice state: the state, how long he has been in it, when he was
+  // drawn, and a clock that never starts over (his dots keep their beat).
+  const now = useRef<Doing>({phase, from: phase, t: 0, drawn: null, clock: 0, express: null, turned: false});
   // Ro and the screen stack cover the same canvas. Suspend it like an app switch,
   // so uncovering the panel does not draw the initial pose again during the transition.
   const visible = useRef(false);
@@ -308,26 +334,35 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
   }, [shown, idleOnBattery]);
   useLayoutEffect(() => {
     const c = canvas.current?.getContext('2d');
+    const him = now.current;
+    if (him.phase !== phase) Object.assign(him, {phase, from: him.phase, t: 0, turned: true});
     if (!c) {
-      interpolate.current = null;
+      him.express = null;
       return;
     }
     // A direct hand-off to listening gets a single nod. The normal follow-up stays still.
-    const handoff = phase === 'listening' && lastPhase.current === 'speaking';
-    lastPhase.current = phase;
+    const handoff = phase === 'listening' && him.from === 'speaking';
+    // The face in the bar rests in one pose: it is drawn until it is there, and then stands.
+    const settles = small && phase === 'ready';
     let running = false;
     let quiet = false;
     let delay: number | undefined;
-    let since = 0;
-    let last: number | null = null;
-    const still = reduced || (small && phase === 'ready');
-    const paint = (now: number) => {
-      const t = (now - since) / 1000;
-      const gesture = handoff && !reduced && t < SPRING.smooth.duration ? 'interrupted' : phase;
-      const target = pose(gesture, t, reduced ? 0 : Math.sqrt(sample()), small);
-      const current = interpolate.current?.(target, last === null ? .016 : (now - last) / 1000) ?? target;
-      draw(c, t, current, small);
-      last = now;
+    // This state (or size) has its first drawing, and its first frame.
+    let drawn = false;
+    let framed = false;
+    const paint = (at: number) => {
+      const elapsed = reduced || him.drawn === null ? 0 : clamp((at - him.drawn) / 1000 / STEP) * STEP;
+      him.t += elapsed;
+      him.clock += elapsed;
+      const there = reduced || (settles && (him.from === phase || him.t > 1.5 * SETTLE));
+      const gesture = handoff && !reduced && him.t < SETTLE ? 'interrupted' : phase;
+      const target = pose(gesture, settles || reduced ? 0 : him.t, reduced ? 0 : Math.sqrt(sample()), small);
+      if (there) him.express = expressions(target);
+      draw(c, him.clock, there ? target : him.express?.(target, elapsed, him.turned) ?? target, small);
+      him.turned = false;
+      him.drawn = at;
+      drawn = true;
+      return there;
     };
     // On an unattended battery-powered wall let Motion sleep between drawings. Keep the same dots
     // and expression, advancing one normal idle step per drawing instead of skipping through a blink.
@@ -343,58 +378,63 @@ export function Chad({phase, size, className, level = 0}: ChadProps) {
     };
     const update = ({timestamp}: {timestamp: number}) => {
       // Motion may still finish a callback in the current frame after cancelFrame.
-      if (!running || last === null || delay !== undefined) return;
+      if (!running || him.drawn === null || delay !== undefined) return;
+      const settled = him.from === phase || him.t > SETTLE;
       // While a screen moves, the resting face keeps its pose: the frame is the move's. It goes on from there.
-      if (phase === 'ready' && wall.getState().moves > 0) {
-        since += timestamp - last;
-        last = timestamp;
+      if (phase === 'ready' && settled && wall.getState().moves > 0) {
+        him.drawn = timestamp;
         if (quiet) schedule();
         return;
       }
       if (quiet) {
-        since += max(0, timestamp - last - 32);
         paint(timestamp);
         schedule();
         return;
       }
-      if (phase === 'error' && timestamp - since > 600) {
+      if (phase === 'error' && him.t > .6) {
         cancelFrame(update);
         return;
       }
-      // Settle at full cadence before returning to the quieter idle budget.
-      const settled = phase === 'ready' && timestamp - since > SPRING.smooth.duration * 1000;
-      if (timestamp - last >= (settled ? 32 : 15)) paint(timestamp);
+      // Settle at full cadence before returning to the quieter idle budget. The first frame after a change of state
+      // follows the drawing the change made itself, however close.
+      const rate = phase === 'ready' && him.t > SETTLE ? 32 : 15;
+      if (framed && timestamp - him.drawn < rate) return;
+      framed = true;
+      if (paint(timestamp)) cancelFrame(update);
     };
     const pause = () => {
       window.clearTimeout(delay);
       delay = undefined;
-      if (running && !still) cancelFrame(update);
+      if (running && !reduced) cancelFrame(update);
       running = false;
     };
     const resume = () => {
       if (!visible.current || document.hidden) {
         // A new phase while away starts in its own pose, not the suspended conversation's.
-        if (last === null) interpolate.current = null;
+        if (him.turned) him.drawn = null;
         pause();
         return;
       }
-      const rest = !still && phase === 'ready' && resting.current;
+      const rest = !settles && phase === 'ready' && resting.current;
       if (running && rest === quiet) return;
       if (running) pause();
       quiet = rest;
       running = true;
-      const now = performance.now();
-      if (last === null) {
-        since = now;
-        if (!still) interpolate.current ??= expressions();
-        else interpolate.current = null;
-        paint(now);
+      const at = performance.now();
+      let there = reduced;
+      if (him.drawn === null) {
+        // Whoever is asked for was the resting face in the bar: he arrives with that expression, and goes on from it.
+        const asked = phase === 'starting' || phase === 'error';
+        him.express = expressions(asked ? pose('ready', 0, 0, true) : undefined);
+        if (!asked) him.from = phase;
+        there = paint(at);
+      } else if (!drawn) {
+        there = paint(at);
       } else {
         // Keep the displayed frame and its spring velocity. Time away is not part of this gesture.
-        since += now - last;
-        last = now;
+        him.drawn = at;
       }
-      if (!still) schedule();
+      if (!there) schedule();
     };
     syncShown.current = resume;
     resume();
