@@ -30,6 +30,7 @@ import {
   useWallMicLevel, useWallOutputLevel, useWallTalk,
 } from './wall-talk';
 import {TimerAlarm} from './TimerAlarm';
+import {useWallBattery} from './wall-battery';
 import type {ScreenId} from './nav';
 import {useAnswers} from '../lib/ha/answers';
 import {AnswersScreen, useAnswerRoom, useSvarPill} from './screens/Answers';
@@ -145,6 +146,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
   const push = useNav(state => state.push);
   const {model} = useHaWeather();
   const {time, date} = useClock();
+  const battery = useWallBattery();
   const current = model.current;
   // A running timer is a chip on every page but Timer; a robot fault is a badge on every page but Robot.
   const timer = useTimerWidget();
@@ -183,6 +185,7 @@ function TopBar({chad, playerVisible}: {chad: VoiceControl; playerVisible: boole
         glyph: weatherGlyph(current.icon)} : {temperature: '—', condition: NO_WEATHER_TEXT, glyph: 'cloud'}}
       clock={time}
       date={date}
+      battery={battery}
       timer={screen !== 'timers' && (timer.state === 'koerer' || timer.state === 'pause') ? {count: timer.prim,
         name: timer.name ?? 'Timer', left: timer.ring ?? 1, onPress: () => {
           push('timers');
