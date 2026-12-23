@@ -1,5 +1,6 @@
 """The panel's music bridge: queue, room moves and radio against fake PodConnect services (no HA core)."""
 
+import asyncio
 import importlib.util
 import json
 import sys
@@ -34,6 +35,7 @@ def _load():
             "ServiceCall": object,
             "State": object,
             "SupportsResponse": SimpleNamespace(ONLY="only"),
+            "callback": lambda function: function,
         },
         "homeassistant.exceptions": {
             "HomeAssistantError": HomeAssistantError,
@@ -106,7 +108,8 @@ class Hass:
         answer = self.handlers[service]
         if isinstance(answer, Exception):
             raise answer
-        return answer(data) if callable(answer) else answer
+        reply = answer(data) if callable(answer) else answer
+        return await reply if asyncio.iscoroutine(reply) else reply
 
 
 def state(entity_id, value="playing", **attributes):
@@ -464,7 +467,7 @@ async def test_queue_add_requires_playback_before_read_and_commit(setup, status)
 @pytest.mark.parametrize(
     "failure", ["room", "account", "session", "target", "revision", "prepare", "changed"]
 )
-async def test_queue_add_rejects_mismatched_or_lost_session_before_commit(setup, failure):
+async def test_queue_add_rejects_mismatched_or_lost_session_before_commit(setup, quick, failure):
     handlers = enqueue_handlers()
     value = handlers["get_room_queue_controls"]
     if failure == "room":
@@ -642,6 +645,331 @@ async def test_queue_play_after_the_send_is_unknown_never_resent(setup):
     result = await module.music_queue_play(hass, "media_player.kokken", OPTION, URI)
     assert result == {"ok": False, "outcome": "unknown"}
     assert [service for service, _ in hass.calls].count("control_room_queue") == 1
+
+
+KITCHEN = "media_player.kokken"
+
+
+def offers_only_after(committed, waits):
+    """PodConnect after a jump: its queue is read-only for `waits` reads, then it offers the next jump."""
+    reads = {"left": 0}
+
+    def controls(data):
+        if committed:
+            reads["left"] += 1
+        return queue_value(actions=() if 0 < reads["left"] <= waits else ("play_queue_occurrence",))
+
+    return controls
+
+
+async def test_a_second_choice_right_after_a_jump_is_made_when_podconnect_offers_it(setup, quick):
+    # Owner, 23 Dec: number 8, then at once the new number 2. PodConnect offers no jump right after a jump.
+    committed = []
+
+    def commit(data):
+        committed.append(data["args"]["occurrence_id"])
+        return {"ok": True, "outcome": "accepted"}
+
+    hass = setup(
+        handlers={
+            "control_room_queue": commit,
+            "get_room_queue_controls": offers_only_after(committed, 4),
+        }
+    )
+    assert (await module.music_queue_play(hass, KITCHEN, OPTION, URI))["ok"]
+    assert (await module.music_queue_play(hass, KITCHEN, OTHER_OPTION, OTHER_URI))["ok"]
+    assert committed == [OPTION, OTHER_OPTION]
+
+
+async def test_the_newest_choice_wins_over_one_that_still_waits_for_its_offer(setup, quick):
+    committed, ready = [], []
+
+    def commit(data):
+        committed.append(data["args"]["occurrence_id"])
+        return {"ok": True, "outcome": "accepted"}
+
+    hass = setup(
+        handlers={
+            "control_room_queue": commit,
+            "get_room_queue_controls": lambda data: queue_value(
+                actions=("play_queue_occurrence",) if ready else ()
+            ),
+        }
+    )
+    first = asyncio.create_task(module.music_queue_play(hass, KITCHEN, OPTION, URI))
+    await asyncio.sleep(0.03)
+    second = asyncio.create_task(module.music_queue_play(hass, KITCHEN, OTHER_OPTION, OTHER_URI))
+    await asyncio.sleep(0.03)
+    ready.append(True)
+    assert await first == {"ok": False, "outcome": "rejected", "reason": "superseded"}
+    assert await second == {"ok": True, "outcome": "accepted"}
+    assert committed == [OTHER_OPTION]
+
+
+@pytest.mark.parametrize(
+    "service",
+    ["media_previous_track", "media_next_track", "media_pause", "play_media", "media_stop"],
+)
+@pytest.mark.parametrize("target", [KITCHEN, [KITCHEN]])
+async def test_a_choice_still_waiting_is_dropped_by_a_newer_player_command(
+    setup, quick, service, target
+):
+    ready = []
+    hass = setup(
+        handlers={
+            "get_room_queue_controls": lambda data: queue_value(
+                actions=("play_queue_occurrence",) if ready else ()
+            )
+        }
+    )
+    choice = asyncio.create_task(module.music_queue_play(hass, KITCHEN, OPTION, URI))
+    await asyncio.sleep(0.03)
+    module.follow_commands(
+        hass,
+        {"domain": "media_player", "service": service, "service_data": {"entity_id": target}},
+    )
+    ready.append(True)
+    assert (await choice)["reason"] == "superseded"
+    assert "control_room_queue" not in [name for name, _ in hass.calls]
+
+
+async def test_commands_that_choose_nothing_or_another_room_leave_the_choice_alone(setup, quick):
+    ready = []
+    hass = setup(
+        handlers={
+            "get_room_queue_controls": lambda data: queue_value(
+                actions=("play_queue_occurrence",) if ready else ()
+            )
+        }
+    )
+    choice = asyncio.create_task(module.music_queue_play(hass, KITCHEN, OPTION, URI))
+    await asyncio.sleep(0.03)
+    for domain, service, entity_id in (
+        ("media_player", "volume_set", KITCHEN),
+        ("media_player", "media_next_track", "media_player.stue"),
+        ("light", "turn_off", KITCHEN),
+        ("media_player", "media_pause", None),
+    ):
+        module.follow_commands(
+            hass,
+            {"domain": domain, "service": service, "service_data": {"entity_id": entity_id}},
+        )
+    ready.append(True)
+    assert (await choice)["ok"]
+
+
+async def test_a_screens_queue_read_never_comes_between_a_choice_and_its_commit(setup, quick):
+    # PodConnect keeps one read for the whole house: any other read makes a choice not yet prepared invalid.
+    latest = []
+
+    async def controls(data):
+        await asyncio.sleep(0.005)
+        latest.append(f"{len(latest):032x}")
+        value = queue_value()
+        value["queue"]["observation_id"] = latest[-1]
+        return value
+
+    async def prepare(data):
+        await asyncio.sleep(0.005)
+        if data["args"]["observation_id"] != latest[-1]:
+            return {"ok": False, "error_kind": "room_queue_unavailable"}
+        return {"ok": True, "prepare_id": "d" * 32, "request_id": data["request_id"]}
+
+    hass = setup(handlers={"get_room_queue_controls": controls, "prepare_room_queue": prepare})
+    walls = [asyncio.create_task(module.music_queue(hass, KITCHEN)) for _ in range(6)]
+    choice = await module.music_queue_play(hass, KITCHEN, OPTION, URI)
+    assert choice == {"ok": True, "outcome": "accepted"}
+    assert [name for name, _ in hass.calls].count("prepare_room_queue") == 1
+    assert {(await wall)["status"] for wall in walls} == {"ready"}
+
+
+def twice(*names):
+    """A queue with the same song twice (URI) and other songs between, its occurrences named `names`."""
+    uris = [URI, OTHER_URI, URI, "spotify:track:" + "C" * 22]
+    return queue_value(
+        items=[
+            {"option_id": name * 24, "index": index, "uri": uri, "name": f"Sang {index}"}
+            for index, (name, uri) in enumerate(zip(names, uris, strict=True))
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("following", "chosen"),
+    [("spotify:track:" + "C" * 22, "3"), (OTHER_URI, "1"), (None, "1")],
+)
+async def test_the_same_song_twice_is_told_apart_by_the_song_after_it(setup, following, chosen):
+    # The occurrences were named anew since the wall read them (a jump or a skip does that).
+    hass = setup(handlers={"get_room_queue_controls": twice("1", "2", "3", "4")})
+    result = await module.music_queue_play(hass, KITCHEN, "f" * 24, URI, following)
+    assert result == {"ok": True, "outcome": "accepted"}
+    assert hass.calls[-1][1]["args"]["occurrence_id"] == chosen * 24
+
+
+async def test_a_row_pressed_right_after_pause_starts_the_music_again(setup, quick):
+    # The pause lands after the tap on the row: the row is the newer press.
+    def room(value):
+        return state(KITCHEN, value, podconnect_source="spotify", podconnect_account="own")
+
+    def controls(data):
+        if [name for name, _ in hass.calls].count("get_room_queue_controls") == 1:
+            hass.state_rows[KITCHEN] = room("paused")
+        plays = hass.state_rows[KITCHEN].state == "playing"
+        return queue_value(actions=("play_queue_occurrence",) if plays else ())
+
+    resumed = []
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    podconnect_call = hass.services.async_call
+
+    async def services(domain, service, data, **options):
+        if domain != "media_player":
+            return await podconnect_call(domain, service, data, **options)
+        resumed.append((service, data["entity_id"]))
+        hass.state_rows[KITCHEN] = room("playing")
+        return None
+
+    hass.services.async_call = services
+    module.follow_commands(
+        hass,
+        {
+            "domain": "media_player",
+            "service": "media_pause",
+            "service_data": {"entity_id": [KITCHEN]},
+        },
+    )
+    assert (await module.music_queue_play(hass, KITCHEN, OPTION, URI))["ok"]
+    assert resumed == [("media_play", KITCHEN)]
+
+
+async def test_a_choice_podconnect_never_sent_is_made_again_and_a_superseded_one_is_not(
+    setup, quick
+):
+    receipts = [
+        {"ok": False, "outcome": "rejected", "error_kind": "room_queue_not_sent"},
+        {"ok": True, "outcome": "accepted"},
+        {"ok": False, "outcome": "rejected", "error_kind": "room_queue_superseded"},
+    ]
+    hass = setup(handlers={"control_room_queue": lambda data: receipts.pop(0)})
+    assert await module.music_queue_play(hass, KITCHEN, OPTION, URI) == {
+        "ok": True,
+        "outcome": "accepted",
+    }
+    assert await module.music_queue_play(hass, KITCHEN, OPTION, URI) == {
+        "ok": False,
+        "outcome": "rejected",
+        "reason": "superseded",
+    }
+    assert receipts == []
+
+
+async def test_many_screens_reading_at_once_share_the_read_that_waits(setup):
+    async def controls(data):
+        await asyncio.sleep(0.005)
+        return queue_value()
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    answers = await asyncio.gather(*(module.music_queue(hass, KITCHEN) for _ in range(8)))
+    assert {answer["status"] for answer in answers} == {"ready"}
+    assert [name for name, _ in hass.calls].count("get_room_queue_controls") <= 2
+
+
+async def test_the_occurrence_that_plays_now_needs_nothing_sent(setup):
+    # The same song stands further down too: the tapped occurrence is the one that plays, not that one.
+    plays = {**queue_value(), "playing": "e" * 24}
+    hass = setup(handlers={"get_room_queue_controls": plays})
+    assert await module.music_queue_play(hass, KITCHEN, "e" * 24, URI) == {
+        "ok": True,
+        "outcome": "accepted",
+    }
+    assert "prepare_room_queue" not in [name for name, _ in hass.calls]
+
+
+async def test_a_row_the_last_jump_passed_over_can_be_chosen_while_podconnect_offers_it(setup):
+    passed = {**queue_value(), "passed": ["e" * 24]}
+    hass = setup(handlers={"get_room_queue_controls": passed})
+    gone = "spotify:track:" + "D" * 22
+    assert (await module.music_queue_play(hass, KITCHEN, "e" * 24, gone))["ok"]
+    assert hass.calls[-1][1]["args"]["occurrence_id"] == "e" * 24
+    assert (await module.music_queue_play(hass, KITCHEN, "f" * 24, gone))[
+        "reason"
+    ] == "queue_changed"
+
+
+async def test_a_short_idle_between_two_songs_does_not_end_the_choice(setup, quick):
+    # The song pressed before this one begins: the room is idle for a moment. Nobody paused it.
+    def room(value):
+        return state(KITCHEN, value, podconnect_source="spotify", podconnect_account="own")
+
+    reads = []
+
+    def controls(data):
+        reads.append(1)
+        if len(reads) > 1:
+            return queue_value()
+        rows = hass.state_rows
+        rows[KITCHEN] = room("idle")
+        asyncio.get_running_loop().call_later(0.01, rows.__setitem__, KITCHEN, room("playing"))
+        return queue_value(actions=())
+
+    hass = setup(handlers={"get_room_queue_controls": controls})
+    assert (await module.music_queue_play(hass, KITCHEN, OTHER_OPTION, OTHER_URI))["ok"]
+
+
+@pytest.mark.parametrize("pressed", [True, False])
+async def test_queue_add_waits_for_the_offer_only_right_after_a_press(setup, quick, pressed):
+    handlers, reads = enqueue_handlers(), []
+    value = handlers["get_room_queue_controls"]
+
+    def controls(data):
+        reads.append(1)
+        return value if len(reads) > 2 else {**value, "actions": []}
+
+    hass = setup(handlers={**handlers, "get_room_queue_controls": controls})
+    if pressed:
+        module.follow_commands(
+            hass,
+            {
+                "domain": "media_player",
+                "service": "media_next_track",
+                "service_data": {"entity_id": KITCHEN},
+            },
+        )
+    assert (await module.music_queue_add(hass, KITCHEN, URI))["ok"] is pressed
+    assert len(reads) == (3 if pressed else 1)
+
+
+async def test_queue_add_prepares_again_when_nothing_was_sent_and_commits_once(setup, quick):
+    handlers = enqueue_handlers()
+    prepare, prepares = handlers["prepare_room_queue"], []
+
+    def refused_first(data):
+        prepares.append(data)
+        if len(prepares) == 1:
+            return {"ok": False, "error_kind": "room_queue_unavailable"}
+        return prepare(data)
+
+    hass = setup(handlers={**handlers, "prepare_room_queue": refused_first})
+    assert (await module.music_queue_add(hass, KITCHEN, URI))["ok"]
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
+
+
+async def test_a_double_tap_whose_first_tap_already_plays_is_not_a_refusal(setup):
+    plays = "spotify:track:" + "D" * 22
+    hass = setup(
+        states={
+            KITCHEN: state(
+                KITCHEN,
+                podconnect_source="spotify",
+                podconnect_account="own",
+                media_content_id=plays,
+            )
+        }
+    )
+    assert await module.music_queue_play(hass, KITCHEN, "f" * 24, plays) == {
+        "ok": True,
+        "outcome": "accepted",
+    }
+    assert "prepare_room_queue" not in [name for name, _ in hass.calls]
 
 
 async def test_queue_play_refuses_another_account(setup):

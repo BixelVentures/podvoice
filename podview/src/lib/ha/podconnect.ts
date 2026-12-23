@@ -9,16 +9,17 @@
 // The speaker picker's own lifecycle (2.1.33): the next start's destination, a choice made while the player shows
 // the room's last report (warm-up) and a choice made while a start is on its way are each made once, later.
 import {queryFailure} from '../diagnostics/cause';
-import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
+import type {QueryClient} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {create} from 'zustand';
-import type {CommandStore, Wish} from './commands';
-import {commands as appCommands, inFlight} from './commands';
+import type {CommandStore, Wish, WishPhase} from './commands';
+import {commands as appCommands, inFlight, useWish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {profileReason, reasonText} from './errors';
 import {itemSchema} from './find-music';
-import {enginePlaying, playKey, revisionOf} from './media';
+import {enginePlaying, playKey, queueKeyOf, revisionOf, skipKey, START_KEY} from './media';
 import {chosenAt, gaveWay, profilesOf} from './profile';
 import type {CallOutcome, FailedOutcome, ServiceCall} from './transport';
 import {callService, haKeys, readService, serviceResponse} from './transport';
@@ -130,7 +131,9 @@ export const queueSchema = z.looseObject({
   // Spotify asked PodConnect to wait (rate limit): the queue comes in a moment, it has not failed.
   wait: z.literal('rate_limited').optional().catch(undefined),
 });
-export type QueueRead = z.infer<typeof queueSchema>;
+// `behind`: the read still has the queue of the song before (useQueue). `again`: the song that plays is in its own
+// queue. It may come twice, or the queue was read before it had moved: one more read tells.
+export type QueueRead = z.infer<typeof queueSchema> & {behind?: boolean; again?: boolean};
 
 // The queue belongs to what plays: a new track (or a resync) is a new read. A pause or a resume is not a new track:
 // the room's last queue stays in the cache under the same key (read again in the background, useQueueRead), so the
@@ -141,29 +144,82 @@ export const trackKey = (entity: HassEntityState | null) =>
 export const queueKey = (entityId: string, track: string, generation: number) =>
   [...haKeys.read, 'queue', entityId, track, generation] as const;
 
+// A song that is played again (previous, a song that comes twice) has another queue than the last time: every visit to
+// a song is a read of its own. Per room: the song it plays, its visit, the last list read during it, and the last list
+// of the song before.
+// `mark` is PodConnect's own word for the room's queue (podconnect_queue; null on an older PodConnect): a new text is a
+// changed queue, whoever changed it (a song added from a phone, the same song twice in a row), and so a new read.
+interface Visit {track: string; mark: string | null; visit: number; list: QueueRead | null; before: QueueRead | null}
+const visits = new Map<string, Visit>();
+export const queueMark = (entity: HassEntityState | null) => {
+  const value = entity?.attributes.podconnect_queue;
+  return typeof value === 'string' && value ? value : null;
+};
+function visitOf(entityId: string, track: string, mark: string | null): Visit {
+  const last = visits.get(entityId);
+  if (last && mark && last.mark !== mark) {
+    const next = {track, mark, visit: last.visit + 1, list: last.list, before: null};
+    visits.set(entityId, next);
+    return next;
+  }
+  if (last?.track === track) return last;
+  // The song's title may come a moment after its id: still the same visit.
+  const [id] = JSON.parse(track) as [string | null];
+  if (last && id !== null && id === (JSON.parse(last.track) as [string | null])[0]) {
+    last.track = track;
+    return last;
+  }
+  const next = {track, mark, visit: (last?.visit ?? 0) + 1, list: null, before: last?.list ?? last?.before ?? null};
+  visits.set(entityId, next);
+  return next;
+}
+
+// Whether a read made for a new song still has the list of the song before: the very same songs is the queue that has not
+// moved yet. (The first row alone says nothing: a song the family added stays first when a row below it is chosen.)
+function sameQueue(before: QueueRead | null, now: QueueRead) {
+  const [old, next] = [before?.items ?? [], now.items];
+  return !!next.length && old.length === next.length && old.every((item, index) => item.uri === next[index]?.uri);
+}
+
+// What the wall last knew as this song's queue, from an earlier visit to it.
+const lastVisit = (client: QueryClient, key: readonly unknown[]) => client.getQueryCache().findAll({queryKey: key})
+  .map(query => query.state).filter(state => state.data !== undefined && !(state.data as QueueRead).behind)
+  .sort((a, b) => b.dataUpdatedAt - a.dataUpdatedAt)[0]?.data as QueueRead | undefined;
+
 // One read per key (the speaker and its track). A list once shown for this track stays until a newer list replaces
 // it: an answer without rows for the same track (a read that did not get through, Spotify still picking, or a
 // moment's empty answer) never empties it (owner, 30 Nov 14:26: the list vanished at 39 s and came back at 52 s).
 // `follow`: Afspiller is open (it reads again on opening, and once a minute).
+// Until the song's own list is read, the wall shows what it knows: this song's list from an earlier visit, else the
+// rows of the song before (`before`: the song that plays may still be among them, and the rows above it have left). A
+// read whose song is over is dropped when it arrives (the query's signal), and nothing is read between quick presses on
+// next and previous: that answer would be out of date before it came.
 export function useQueue(entityId: string | null, track: string, generation: number, enabled: boolean,
-  follow = false) {
+  follow = false, mark: string | null = null) {
   const client = useQueryClient();
-  const key = queueKey(entityId ?? '', track, generation);
+  const room = entityId ?? '';
+  const song = queueKey(room, track, generation);
+  const {visit} = visitOf(room, track, mark);
+  const key = [...song, visit] as const;
+  const skipping = inFlight(useWish(skipKey(room)));
   const query = useQuery({
     queryKey: key,
-    enabled: !!entityId && enabled,
+    enabled: !!entityId && enabled && !skipping,
     staleTime: QUEUE_REFRESH_MS,
     gcTime: 10 * 60_000,
-    // The rows of the speaker's previous track stay while its new track's queue is read: no empty in-between.
-    placeholderData: keepPreviousData,
+    // No empty in-between while the new song's queue is read.
+    placeholderData: (previous: QueueRead | undefined, from) =>
+      lastVisit(client, song) ?? (from?.queryKey[3] === room ? previous : undefined),
     refetchOnMount: follow ? 'always' : true,
-    refetchInterval: query => (naming(query.state.data, query.state.dataUpdateCount) ? QUEUE_NAMES_MS
+    refetchInterval: query => (unfinished(query.state.data, query.state.dataUpdateCount) ? QUEUE_NAMES_MS
       : follow ? QUEUE_REFRESH_MS : false),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     retry: (failures: number) => failures < QUEUE_FIRST_RETRY_MS.length,
     retryDelay: (attempt: number) => QUEUE_FIRST_RETRY_MS[Math.min(attempt, QUEUE_FIRST_RETRY_MS.length - 1)] ?? 3000,
-    queryFn: async (): Promise<QueueRead> => {
+    queryFn: async ({signal}): Promise<QueueRead> => {
+      // Reading the signal is what makes a read end with its last reader.
+      signal.throwIfAborted();
       const result = await readService('music_queue', {entity_id: entityId ?? ''}, queueSchema);
       const shown = client.getQueryData<QueueRead>(key);
       if (!result.ok) {
@@ -174,12 +230,29 @@ export function useQueue(entityId: string | null, track: string, generation: num
       // A moment's »not yet« with nothing shown is tried again soon (the retry above), not shown for a minute.
       // Spotify's own »wait« (rate limit) is never hurried: it is read again a minute later, as before.
       if (!shown && TRANSIENT_QUEUE.has(result.value.status) && !result.value.wait) throw new Error(result.value.status);
-      return result.value;
+      const now = visits.get(room);
+      if (now?.visit !== visit || result.value.status !== 'ready') return result.value;
+      now.list = result.value;
+      // A read made under the queue's own mark is that queue: nothing to doubt.
+      if (mark) return result.value;
+      const [playing] = JSON.parse(track) as [string | null];
+      return {...result.value, behind: sameQueue(now.before, result.value),
+        again: result.value.items.some(item => item.uri === playing)};
     },
   });
   // Songs in the list still wait for their names (read again shortly): the card shows skeleton rows for them.
   const state = client.getQueryState<QueueRead>(key);
-  return {...query, naming: naming(state?.data, state?.dataUpdateCount ?? 0)};
+  return {
+    ...query,
+    naming: naming(state?.data, state?.dataUpdateCount ?? 0),
+    before: query.isPlaceholderData ? !lastVisit(client, song) : query.data?.behind === true,
+  };
+}
+
+// A list that is read again within seconds: songs without a name yet, or still the queue of the song before.
+function unfinished(data: QueueRead | undefined, reads: number) {
+  return naming(data, reads) || (data?.behind === true && reads <= QUEUE_NAME_READS) ||
+    (data?.again === true && reads <= 2);
 }
 
 // A ready list with songs the engine has not named yet, while the short name reads last.
@@ -206,10 +279,9 @@ export async function bridgeCall(call: ServiceCall & {returnResponse: true}, sou
 
 // ---- Commands ---------------------------------------------------------------------------------------------------
 
-export const queueKeyOf = (entityId: string) => `${entityId}:queue`;
+export {queueKeyOf, START_KEY};
 // One wish for »where the music goes« and one for »start something«: a new tap replaces the older one.
 export const MOVE_KEY = 'music:move';
-export const START_KEY = 'music:start';
 
 const contentOf = (entity: HassEntityState | null) => entity?.attributes.media_content_id;
 
@@ -247,12 +319,15 @@ function loggedIn(entity: HassEntityState | null, before: HassEntityState | null
 // settles the new selection. An unrelated song, pause, account or source still takes over immediately.
 // `login`: the profile this start may change the speaker's login to, or that may give way to »Huset«. The old song's
 // last row then belongs to a login that has ended, and that is the start's own work, not somebody taking over.
-function trackChange(before: HassEntityState | null, previous: string | null, login: string | null) {
+// `jumps`: queue rows pressed just before this start, which may land first.
+function trackChange(before: HassEntityState | null, previous: string | null, login: string | null,
+  jumps: readonly Pressed[]) {
   const revision = revisionOf(before);
   // Only the pending starts can explain these transitions. A later Control command wins, even a stop.
   const lastStart = revision === null ? null : revision + (previous ? 2 : 1);
   return (entity: HassEntityState | null) => {
     if (!entity) return true;
+    if (playsOne(entity, jumps)) return false;
     if (entity.state === 'idle' || (previous && playsNow(entity, previous))) {
       const current = revisionOf(entity);
       return current !== null && lastStart !== null && current > lastStart;
@@ -264,23 +339,56 @@ function trackChange(before: HassEntityState | null, previous: string | null, lo
   };
 }
 
-// From pause, music_queue_play first resumes the old song so that it can jump on the live session.
-// That single step advances Control's revision. Row 1 reports the resume, but it cannot settle the
-// chosen song. A later pause, new command, source, account or track still ends the wish immediately.
-function queueChange(before: HassEntityState | null, uri: string) {
-  const revision = revisionOf(before);
-  if (before?.state !== 'paused' || sourceOf(before) !== 'spotify' || accountOf(before) !== 'own' ||
-    revision === null || !contentOf(before) || contentOf(before) === uri) return true;
+// The queue rows and starts pressed in a room lately. Each may still land after a newer press: it is no answer to that.
+interface Pressed {uri: string; title: string; at: number}
+const pressed = new Map<string, Pressed[]>();
+const pressedLately = (entityId: string) =>
+  (pressed.get(entityId) ?? []).filter(item => Date.now() - item.at < START_WAIT_MS);
+const press = (entityId: string, uri: string, title = '') => {
+  const earlier = pressedLately(entityId).filter(item => item.uri !== uri);
+  pressed.set(entityId, [...earlier, {uri, title, at: Date.now()}]);
+  return earlier;
+};
+// Spotify may play a copy of the song under another id: the same title and artist is the song.
+const playsSong = (entity: HassEntityState | null, song: {uri: string; title: string; artist?: string}) => {
+  if (!ownMusic(entity) || entity?.state !== 'playing') return false;
+  if (contentOf(entity) === song.uri) return true;
+  const {media_title: title, media_artist: artist} = entity.attributes;
+  return !!song.title && title === song.title && (!song.artist || !artist || artist === song.artist);
+};
+const playsOne = (entity: HassEntityState | null, songs: readonly Pressed[]) =>
+  songs.some(song => playsSong(entity, song));
+
+// What the room may do before a chosen row plays, and what takes its place.
+// - The song that played, an earlier press that lands late, and buffering are on the way.
+// - A pause, another login and the radio are somebody's newer wish: the room's real state shows at once.
+// - Another song while the call is on its way says nothing: only the answer knows whether the row is played. After the
+//   answer it is the truth when it has held (it may be the report of a skip or a song's end just before the jump).
+// From pause, music_queue_play first resumes the old song so that it can jump on the live session. That single step
+// advances Control's revision. Row 1 reports the resume, but it cannot settle the chosen song. A later pause, new
+// command, source, account or track still ends the wish immediately.
+// `pausing`: a pause pressed just before the row is still to land. The row is the newer press.
+function queueChange(before: HassEntityState | null, item: QueueItem, earlier: readonly Pressed[], pausing: boolean) {
+  let revision = revisionOf(before);
+  let paused = before?.state === 'paused';
+  const same = (entity: HassEntityState) => contentOf(entity) || contentOf(before)
+    ? contentOf(entity) === contentOf(before) : entity.attributes.media_title === before?.attributes.media_title;
   let resumed = false;
-  return (entity: HassEntityState | null) => {
-    if (!entity || sourceOf(entity) !== 'spotify' || accountOf(entity) !== 'own' ||
-      contentOf(entity) !== contentOf(before) || entity.attributes.media_title !== before.attributes.media_title)
-      return true;
-    if (entity.state === 'playing' && revisionOf(entity) === revision + 1) {
-      resumed = true;
+  return (entity: HassEntityState | null, phase: WishPhase): boolean | 'hold' => {
+    if (!entity || (isActive(entity) && (accountOf(entity) === 'other' || sourceOf(entity) === 'radio'))) return true;
+    if (playsSong(entity, item)) return !playsSong(before, item);
+    if (!isActive(entity)) return phase === 'sending' ? false : 'hold';
+    if (entity.state === 'paused' && pausing && same(entity)) {
+      [pausing, paused, revision] = [false, true, revisionOf(entity)];
       return false;
     }
-    return resumed || entity.state !== 'paused' || revisionOf(entity) !== revision;
+    if (entity.state === 'paused') return resumed || !paused || revisionOf(entity) !== revision;
+    if (playsOne(entity, earlier)) return false;
+    if (!same(entity)) return phase === 'sending' ? false : paused || 'hold';
+    if (!paused || revision === null) return false;
+    if (revisionOf(entity) !== revision + 1) return true;
+    resumed = true;
+    return false;
   };
 }
 
@@ -291,16 +399,25 @@ export function musicCommands(store: CommandStore = appCommands) {
     source: store.source,
     // Play one queue row: the room's queue jumps to that occurrence (music_queue_play: prepare + commit, never a new
     // start with the queue's songs). The speaker playing that track confirms it, within a start's wait.
-    playQueueItem(entityId: string, item: QueueItem): number {
+    // `following`: the song after it, which tells the same song twice in the queue apart when it is named anew.
+    playQueueItem(entityId: string, item: QueueItem, following?: string): number {
+      const before = store.source.read(entityId);
+      const earlier = press(entityId, item.uri, item.title);
+      const play = store.store.getState().wishes[playKey(entityId)];
+      const pausing = !!play && inFlight(play) && play.value === 'paused';
+      const start = store.store.getState().wishes[START_KEY];
       return store.send({
         key: queueKeyOf(entityId),
         entityId,
         value: item.id,
-        confirm: entity => playsNow(entity, item.uri),
+        replaces: [skipKey(entityId), playKey(entityId), ...(start?.entityId === entityId ? [START_KEY] : [])],
+        confirm: entity => playsSong(entity, item) &&
+          (contentOf(entity) === item.uri || contentOf(entity) !== contentOf(before)),
         call: () => bridgeCall({domain: 'podvoice', service: 'music_queue_play', returnResponse: true,
-          data: {entity_id: entityId, option_id: item.id, uri: item.uri}}, store.source),
+          data: {entity_id: entityId, option_id: item.id, uri: item.uri, ...(following ? {following} : {})}},
+          store.source),
         timeoutMs: START_WAIT_MS,
-        endsOnChange: queueChange(store.source.read(entityId), item.uri),
+        endsOnChange: queueChange(before, item, earlier, pausing),
       });
     },
     // Move the music from one room to another; the destination playing it confirms it.
@@ -309,6 +426,7 @@ export function musicCommands(store: CommandStore = appCommands) {
       following = to;
       store.send({
         key: MOVE_KEY,
+        replaces: [queueKeyOf(from), queueKeyOf(to)],
         entityId: to,
         alsoObserve: from,
         value: to,
@@ -346,8 +464,10 @@ export function musicCommands(store: CommandStore = appCommands) {
         ? whose.chosen.id : null;
       // The very song that plays, chosen on another profile: it has started when it plays there, or on »Huset« instead.
       const same = login && login !== whose?.playing?.id && playsNow(before, uri);
+      const jumps = press(entityId, uri).filter(item => item.uri !== previous);
       return store.send({
         key: START_KEY,
+        replaces: [queueKeyOf(entityId)],
         entityId,
         value: uri,
         confirm: entity => kind !== 'music' ? startedSince(entity, contentOf(before), at)
@@ -356,23 +476,7 @@ export function musicCommands(store: CommandStore = appCommands) {
           data: {media_content_id: content, media_content_type: kind,
             ...(list ? {extra: {context_uri: list}} : {})}}, store.source),
         timeoutMs: START_WAIT_MS,
-        endsOnChange: kind === 'music' || login ? trackChange(before, previous, login) : true,
-      });
-    },
-    // »Pause« while a song is on its way means that song: PodConnect takes the start back, or pauses it once when it
-    // begins (room_player.py). The room may be silent already, so its answer is the proof.
-    pauseStart(entityId: string) {
-      const start = store.store.getState().wishes[START_KEY];
-      return store.send({
-        key: playKey(entityId),
-        entityId,
-        value: 'paused',
-        confirm: entity => !enginePlaying(entity?.state),
-        call: async () => {
-          const answer = await callService({domain: 'media_player', service: 'media_pause', entityId}, store.source);
-          if (answer.ok && start) store.withdraw(START_KEY, start.seq);
-          return answer;
-        },
+        endsOnChange: kind === 'music' || login ? trackChange(before, previous, login, jumps) : true,
       });
     },
   };
@@ -414,6 +518,8 @@ export interface PendingStart extends StartItem {
 // A start without confirmation. Only an explicit refusal marks the speaker as failed. »gave_way« is no failure: the
 // start plays, on »Huset« instead of the profile it was for.
 export interface StartFailure {
+  // The wish that failed (START_KEY, or a queue row's key).
+  key: string;
   to: string;
   name: string;
   source: string;
@@ -547,28 +653,29 @@ function watchStarts(store: CommandStore) {
   store.store.subscribe(state => {
     const {pending, failed: previous} = useSpeakers.getState();
     // A newer report from HA or expiry ends the command owner's uncertainty notice.
-    if (previous?.outcome === 'unknown' && state.wishes[START_KEY]?.seq !== previous.seq) {
+    if (previous?.outcome === 'unknown' && state.wishes[previous.key]?.seq !== previous.seq) {
       useSpeakers.setState({failed: null});
     }
     if (!pending) return;
     const wish = state.wishes[pending.key];
     if (wish?.seq === pending.seq && (wish.phase === 'sending' || wish.phase === 'awaiting')) return;
-    if (wish?.seq === pending.seq && isNotice(wish.phase) && pending.source === 'queue') {
-      // The queue row itself reports an unconfirmed jump (music-queue.tsx). No new start on the speaker.
-      useSpeakers.setState({pending: null});
-      return;
-    }
     if (wish?.seq === pending.seq && isNotice(wish.phase)) {
+      if (pending.source === 'queue' && queueRows.get(pending.to)?.has(pending.uri)) {
+        useSpeakers.setState({pending: null});
+        return;
+      }
       const outcome = wish.phase;
       const entity = store.source.read(pending.to);
       const name = typeof entity?.attributes.friendly_name === 'string' && entity.attributes.friendly_name
         ? entity.attributes.friendly_name : pending.to;
       const reason = outcome === 'rejected' && wish.reason !== 'rejected' ? wish.reason : '';
-      const failed: StartFailure = {to: pending.to, name, source: pending.source, outcome, seq: pending.seq, reason};
+      const failed: StartFailure = {key: pending.key, to: pending.to, name, source: pending.source, outcome,
+        seq: pending.seq, reason};
       useSpeakers.setState(current => ({
         pending: null,
         failed,
-        ...(outcome === 'rejected' ? {
+        // A queue row that was refused says nothing about the speaker: it plays on.
+        ...(outcome === 'rejected' && pending.source !== 'queue' ? {
           failedSpeakers: [...current.failedSpeakers.filter(id => id !== pending.to), pending.to]} : {}),
       }));
       if (outcome !== 'unknown') endNotice(failed, START_FAILED_MS);
@@ -582,8 +689,8 @@ function watchStarts(store: CommandStore) {
       const why = pending.resumeId || entity?.state !== 'playing' ? null : gaveWay(entity, pending.profile);
       if (why) {
         const asked = profilesOf(entity)?.profiles.find(row => row.id === pending.profile)?.name ?? '';
-        const failed: StartFailure = {to: pending.to, name: '', source: pending.source, outcome: 'gave_way',
-          seq: pending.seq, reason: profileReason(why, asked)};
+        const failed: StartFailure = {key: pending.key, to: pending.to, name: '', source: pending.source,
+          outcome: 'gave_way', seq: pending.seq, reason: profileReason(why, asked)};
         useSpeakers.setState({failed});
         endNotice(failed, GAVE_WAY_MS);
       }
@@ -620,8 +727,11 @@ export function startMusic(to: string | null, item: StartItem, source: string, c
 }
 
 // A queue row: the player shows the row at once, as a start does.
-export function playQueueRow(entityId: string, item: QueueItem, commands = music) {
-  const seq = commands.playQueueItem(entityId, item);
+// The songs on the rows shown now, per room (music-queue.tsx). A row that was pressed says itself what became of it;
+// when it is not on the screen any more, the player does.
+export const queueRows = new Map<string, ReadonlySet<string>>();
+export function playQueueRow(entityId: string, item: QueueItem, following?: string, commands = music) {
+  const seq = commands.playQueueItem(entityId, item, following);
   // A row whose song has no name yet is not shown in the player (no placeholder title): the player keeps the song
   // it shows until the speaker plays the chosen one, and the row itself says »Starter…«.
   if (!item.title) return;
@@ -715,6 +825,8 @@ export function handoverCover(handover: Speakers['handover'], entity: HassEntity
 }
 
 export function resetSpeakers() {
+  visits.clear();
+  pressed.clear();
   chooseDestination(null);
   useSpeakers.setState({nextDestination: null, queued: null, pending: null, failed: null, failedSpeakers: [],
     handover: null});

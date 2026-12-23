@@ -21,12 +21,20 @@ import json
 import logging
 import re
 import secrets
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+from weakref import WeakKeyDictionary
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall, State, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    State,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 
@@ -402,10 +410,83 @@ TRANSIENT = frozenset(
 _NAMED_ROWS = 4
 _NAME_READS = 2
 _NAME_WAIT = 0.5
-_CHOICE_BUDGET = 6.0
+# An older PodConnect offers no jump until Spotify's next poll after the jump before this one: up to 15 s when its
+# calls to Spotify are nearly used up. The wall waits 30 s for the song (podconnect.ts START_WAIT_MS).
+_CHOICE_BUDGET = 16.0
+# How long a pause may take to be seen on the room.
+_PAUSE_LANDS = 5.0
 _CHOICE_RETRY = 0.6
 # After a tap on a paused room resumed it: how long the room's queue may take to offer the jump (OwnTone's session).
 _RESUMED_BUDGET = 8.0
+
+
+_T = TypeVar("_T")
+
+
+@dataclass
+class _Desk:
+    """One order for everything this home asks of the queue, whoever presses (two walls, a phone's HA app, the voice).
+
+    PodConnect keeps one queue read for the whole house: another read between a choice's read and its commit makes the
+    choice invalid. So a read and a choice never overlap (`lock`). And the newest press in a room wins (`presses`): an
+    older choice that is still waiting for PodConnect's offer is dropped, never committed after it.
+    """
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    presses: dict[str, int] = field(default_factory=dict)
+    pressed_at: dict[str, float] = field(default_factory=dict)
+    # When a pause was last asked for: it may land after a row that was pressed later.
+    pauses: dict[str, float] = field(default_factory=dict)
+    reads: dict[str, asyncio.Task] = field(default_factory=dict)
+
+    def press(self, entity_id: str) -> int:
+        self.presses[entity_id] = self.presses.get(entity_id, 0) + 1
+        self.pressed_at[entity_id] = asyncio.get_running_loop().time()
+        return self.presses[entity_id]
+
+    async def read(self, entity_id: str, work: Callable[[], Awaitable[_T]]) -> _T:
+        """One read per room waits its turn; whoever asks meanwhile gets its answer. No choice waits for them all."""
+
+        async def turn() -> _T:
+            async with self.lock:
+                del self.reads[entity_id]
+                return await work()
+
+        waiting = self.reads.get(entity_id)
+        if waiting is None:
+            waiting = self.reads[entity_id] = asyncio.ensure_future(turn())
+        return await asyncio.shield(waiting)
+
+
+_DESKS: WeakKeyDictionary[HomeAssistant, _Desk] = WeakKeyDictionary()
+# HA's own commands that say what the room should play now. Play is not one: it asks for the same music.
+_NEWER_COMMANDS = frozenset(
+    {
+        "media_next_track",
+        "media_previous_track",
+        "media_pause",
+        "media_play_pause",
+        "media_stop",
+        "play_media",
+        "turn_off",
+    }
+)
+
+
+def _desk(hass: HomeAssistant) -> _Desk:
+    return _DESKS.setdefault(hass, _Desk())
+
+
+def follow_commands(hass: HomeAssistant, data: dict) -> None:
+    """A player command (from a wall, a phone's HA app or a voice) is a newer press than a waiting queue choice."""
+    if data.get("domain") != "media_player" or data.get("service") not in _NEWER_COMMANDS:
+        return
+    targets = (data.get("service_data") or {}).get("entity_id")
+    for entity_id in [targets] if isinstance(targets, str) else targets or []:
+        if isinstance(entity_id, str):
+            _desk(hass).press(entity_id)
+            if data["service"] in ("media_pause", "media_play_pause"):
+                _desk(hass).pauses[entity_id] = asyncio.get_running_loop().time()
 
 
 async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
@@ -415,11 +496,17 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
         return {"ok": True, "status": "not_podconnect", "items": [], "selectable": False}
     waits: set[str] = set()
 
-    async def attempt() -> tuple[dict, dict] | str:
+    async def work() -> tuple[tuple[dict, dict] | str, set[str]]:
+        limits: set[str] = set()
         try:
-            return await _queue_controls(hass, room, waits)
+            return await _queue_controls(hass, room, limits), limits
         except (LookupError, HomeAssistantError, TimeoutError, vol.Invalid):
-            return "unavailable"
+            return "unavailable", limits
+
+    async def attempt() -> tuple[dict, dict] | str:
+        answer, limits = await _desk(hass).read(entity_id, work)
+        waits.update(limits)
+        return answer
 
     def unfinished(read: tuple[dict, dict] | str) -> bool:
         if isinstance(read, str):
@@ -460,14 +547,26 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
     }
 
 
-def _chosen_row(value: dict, option_id: str, uri: str) -> dict | None:
-    """The tapped occurrence in a fresh read: the same occurrence, else the same song when it is there only once."""
+def _chosen_row(value: dict, option_id: str, uri: str, following: str | None) -> dict | None:
+    """The tapped occurrence in a fresh read.
+
+    PodConnect names the occurrences anew when the queue changes (a jump, next, previous). The song itself is the
+    choice then. When it is there more than once, the one with the same song after it (`following`), else the first.
+    A row the last jump passed over is not in the queue any more, but it may still be on the screen: PodConnect names
+    those that can still be chosen (`passed`).
+    """
     rows = [r for r in value["items"] if isinstance(r, dict)]
     row = next((r for r in rows if r.get("option_id") == option_id), None)
     if row is not None:
         return row if row.get("uri") == uri else None
-    same = [r for r in rows if r.get("uri") == uri]
-    return same[0] if len(same) == 1 else None
+    passed = value.get("passed")
+    if isinstance(passed, list) and option_id in passed:
+        return {"option_id": option_id}
+    same = [index for index, r in enumerate(rows) if r.get("uri") == uri]
+    if not same:
+        return None
+    before = (i for i in same if i + 1 < len(rows) and rows[i + 1].get("uri") == following)
+    return rows[next(before, same[0])]
 
 
 def _queue_request(room: Room, value: dict, binding: dict, action: str, selection: dict) -> dict:
@@ -540,7 +639,29 @@ def _same_command(reply: object, request: dict) -> bool:
 
 
 async def music_queue_add(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
-    """Append one track without playing, resuming or ever repeating a commit."""
+    """Append one track without playing, resuming or ever repeating a commit.
+
+    A refusal before the commit has sent nothing: it is read and prepared again for a few seconds (see TRANSIENT).
+    A room without the offer has none to wait for, except right after a press: PodConnect offers it again shortly.
+    """
+    loop, desk = asyncio.get_running_loop(), _desk(hass)
+    started = loop.time()
+    while True:
+        async with desk.lock:
+            result = await _add_once(hass, entity_id, uri)
+        reason, waited = result.get("reason"), loop.time() - started + _CHOICE_RETRY
+        since = desk.pressed_at.get(entity_id)
+        offered_soon = since is not None and loop.time() - since < _CHOICE_BUDGET
+        if (
+            reason not in TRANSIENT
+            or waited >= _CHOICE_BUDGET
+            or (reason == "read_only" and not offered_soon)
+        ):
+            return result
+        await asyncio.sleep(_CHOICE_RETRY)
+
+
+async def _add_once(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
     rejected = {"ok": False, "outcome": "rejected"}
     unknown = {"ok": False, "outcome": "unknown"}
     if not isinstance(uri, str) or not _TRACK.fullmatch(uri):
@@ -602,21 +723,34 @@ async def music_queue_add(hass: HomeAssistant, entity_id: str, uri: str) -> dict
         and receipt.get("accepted_native") is False
         and receipt.get("outcome") == "rejected"
     ):
+        if receipt.get("error_kind") == "room_queue_not_sent":
+            return {**rejected, "reason": "not_prepared"}
         return rejected
     return unknown
 
 
+def _playing_uri(room: Room) -> str | None:
+    value = room.state.attributes.get("media_content_id") if room.state else None
+    return value if isinstance(value, str) else None
+
+
 async def _choose_once(
-    hass: HomeAssistant, room: Room, option_id: str, uri: str
+    hass: HomeAssistant, room: Room, option_id: str, uri: str, following: str | None
 ) -> tuple[str, dict]:
     """One read, prepare and (when prepared) commit. ("rejected", reason) means nothing was sent."""
     read = await _queue_controls(hass, room)
     if isinstance(read, str):
         return "rejected", {"reason": read}
     value, binding = read
-    row = _chosen_row(value, option_id, uri)
+    if value.get("playing") == option_id:
+        return "rejected", {"reason": "plays"}
+    row = _chosen_row(value, option_id, uri, following)
     if row is None:
-        return "rejected", {"reason": "queue_changed"}
+        # Tapped twice, or by two people: the song they asked for is the one that plays now.
+        plays = (
+            room.state is not None and room.state.state == "playing" and _playing_uri(room) == uri
+        )
+        return "rejected", {"reason": "plays" if plays else "queue_changed"}
     queue = value.get("queue")
     if QUEUE_ACTION not in (value.get("actions") or []) or not isinstance(queue, dict):
         return "rejected", {"reason": "read_only"}
@@ -634,12 +768,15 @@ async def _choose_once(
     return "sent", {**request, "prepare_id": prepared["prepare_id"]}
 
 
-async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, uri: str) -> dict:
+async def music_queue_play(
+    hass: HomeAssistant, entity_id: str, option_id: str, uri: str, following: str | None = None
+) -> dict:
     """Play one queue row: the room's own queue jumps to that occurrence (prepare + commit), exactly once.
 
     There is no other way to play a row: never a new start with the queue's songs (a Web API list start makes a
     queue context Speakers cannot follow). While the room plays, a choice that could not be prepared yet (see
-    TRANSIENT) is read and prepared again for a few seconds; after the commit is sent it is never sent again.
+    TRANSIENT) is read and prepared again for a few seconds; after the commit is sent it is never sent again. A newer
+    press in the room ends a choice that was not committed yet (`superseded`).
     """
     rejected = {"ok": False, "outcome": "rejected"}
     room = room_of(hass, entity_id)
@@ -647,31 +784,52 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
         return {**rejected, "reason": "not_podconnect"}
     if room.account == "other":
         return {**rejected, "reason": "other_account"}
+    desk = _desk(hass)
+    mine = desk.press(entity_id)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _CHOICE_BUDGET
-    reason = "unavailable"
     # A room that played at the tap and stops meanwhile (a pause from the app, the wall or a voice) was given a newer
     # wish: the choice ends there and is never committed after it (Green check 29 Nov: the music started again).
-    playing = room.state is not None and room.state.state == "playing"
+    # A pause asked for just before the tap is the older wish, also when the room has not paused yet.
+    plays = room.state is not None and room.state.state == "playing"
+    playing = plays and loop.time() - desk.pauses.get(entity_id, -_PAUSE_LANDS) >= _PAUSE_LANDS
     resumed = False
     while True:
-        try:
-            kind, detail = await _choose_once(hass, room, option_id, uri)
-        except (
-            LookupError,
-            KeyError,
-            TypeError,
-            HomeAssistantError,
-            TimeoutError,
-            vol.Invalid,
-        ) as err:
-            # Nothing is sent before the commit, so an unknown outcome here is still a choice that was not made.
-            kind, detail = "rejected", {"reason": (_told(err) or {}).get("reason", "unavailable")}
-        if kind == "sent":
-            break
+        # Read, prepared and committed as one: nothing else of this home comes between, and a newer press waits for a
+        # commit already on its way, so the last one sent is the last one pressed.
+        async with desk.lock:
+            if desk.presses[entity_id] != mine:
+                return {**rejected, "reason": "superseded"}
+            room = room_of(hass, entity_id) or room
+            try:
+                kind, detail = await _choose_once(hass, room, option_id, uri, following)
+            except (
+                LookupError,
+                KeyError,
+                TypeError,
+                HomeAssistantError,
+                TimeoutError,
+                vol.Invalid,
+            ) as err:
+                # Nothing is sent before the commit, so an unknown outcome here is still a choice that was not made.
+                told = (_told(err) or {}).get("reason", "unavailable")
+                kind, detail = "rejected", {"reason": told}
+            if desk.presses[entity_id] != mine:
+                return {**rejected, "reason": "superseded"}
+            if kind == "sent":
+                receipt = await _commit(hass, detail)
+                # PodConnect's word for a choice that never reached the engine: it may be made again.
+                if receipt.get("reason") != "not_sent":
+                    return receipt
+                detail = {"reason": "not_prepared"}
         reason = detail["reason"]
+        if reason == "plays":
+            return {"ok": True, "outcome": "accepted"}
         room = room_of(hass, entity_id) or room
-        if playing and (room.state is None or room.state.state not in ("playing", "buffering")):
+        # Between two songs a room may be idle for a moment (the song pressed before this one begins): not a pause.
+        between = plays and room.state is not None and room.state.state == "idle"
+        last = loop.time() + _CHOICE_RETRY >= deadline
+        if playing and not (room.active and room.state.state != "paused") and (last or not between):
             return {**rejected, "reason": "paused"}
         if (
             reason == "read_only"
@@ -692,15 +850,30 @@ async def music_queue_play(hass: HomeAssistant, entity_id: str, option_id: str, 
                 return _told(err) or {**rejected, "reason": "resume_failed"}
             deadline = loop.time() + _RESUMED_BUDGET
             continue
-        passing = reason in TRANSIENT or reason in _CAUSES
-        if not passing or not room.active or loop.time() + _CHOICE_RETRY >= deadline:
+        passing = between or (room.active and (reason in TRANSIENT or reason in _CAUSES))
+        if not passing or last:
             return {**rejected, "reason": reason}
         await asyncio.sleep(_CHOICE_RETRY)
+
+
+# Why PodConnect did not send a committed choice: nothing reached the engine, or a newer wish came.
+_RECEIPTS = {
+    "room_queue_not_sent": "not_sent",
+    "room_queue_expired": "not_sent",
+    "room_queue_superseded": "superseded",
+}
+
+
+async def _commit(hass: HomeAssistant, command: dict) -> dict:
     try:
-        receipt = await podconnect(hass, "control_room_queue", detail)
+        receipt = await podconnect(hass, "control_room_queue", command)
     except (LookupError, KeyError, TypeError, HomeAssistantError, TimeoutError, vol.Invalid) as err:
         return _told(err) or {"ok": False, "outcome": "unknown"}
-    outcome = receipt.get("outcome") if isinstance(receipt, dict) else None
+    if not isinstance(receipt, dict):
+        return {"ok": False, "outcome": "unknown"}
+    outcome = receipt.get("outcome")
+    if outcome == "rejected" and (reason := _RECEIPTS.get(str(receipt.get("error_kind")))):
+        return {"ok": False, "outcome": outcome, "reason": reason}
     if outcome not in ("accepted", "rejected", "unknown"):
         outcome = "unknown"
     return {"ok": outcome == "accepted", "outcome": outcome}
@@ -723,6 +896,8 @@ async def music_move(hass: HomeAssistant, entity_id: str, target_entity_id: str)
         return {**rejected, "reason": "same_room"}
     if not hass.services.has_service(PODCONNECT, "move_playback"):
         return {**rejected, "reason": "unavailable"}
+    for room in (source, target):
+        _desk(hass).press(room.entity_id)
     data = {
         "config_entry_id": source.config_entry_id,
         "kind": "configured_alias",
@@ -984,6 +1159,8 @@ QUEUE_PLAY_SCHEMA = vol.Schema(
         vol.Required("entity_id"): _ENTITY,
         vol.Required("option_id"): vol.All(str, vol.Match(_OPTION.pattern)),
         vol.Required("uri"): vol.All(str, vol.Match(_TRACK.pattern)),
+        # The song after the tapped one: tells two occurrences of the same song apart when they were named anew.
+        vol.Optional("following"): vol.All(str, vol.Match(_TRACK.pattern)),
     }
 )
 MOVE_SCHEMA = vol.Schema(
@@ -1126,7 +1303,11 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     async def queue_play(call: ServiceCall) -> dict:
         await signed_in(call)
         return await music_queue_play(
-            hass, call.data["entity_id"], call.data["option_id"], call.data["uri"]
+            hass,
+            call.data["entity_id"],
+            call.data["option_id"],
+            call.data["uri"],
+            call.data.get("following"),
         )
 
     async def move(call: ServiceCall) -> dict:
@@ -1180,4 +1361,9 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         hass.services.async_register(
             DOMAIN, name, handler, schema=schema, supports_response=SupportsResponse.ONLY
         )
+    entry.async_on_unload(
+        hass.bus.async_listen(
+            "call_service", callback(lambda event: follow_commands(hass, event.data))
+        )
+    )
     return [name for name, _, _ in services]

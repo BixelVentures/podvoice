@@ -2,7 +2,7 @@ import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
-import {commands} from '../../lib/ha/commands';
+import {commands, CONTRADICT_MS} from '../../lib/ha/commands';
 import {FAKE_PLAYLISTS, fakeFindMusic, fakeSpeakerRooms, fakeSpeakers} from '../../lib/ha/fixtures/music';
 import {discoveryPeriodLabel} from '../../lib/format/discovery';
 import {resetFindChoices} from '../../lib/ha/find-music';
@@ -2267,6 +2267,8 @@ describe('the queue follows the room’s engine', () => {
       expect(view.getByRole('button', {name: /På pause: Holocene/})).toBeTruthy();
     });
 
+  // Within CONTRADICT_MS: right after a press, another song or a short silence may be an earlier press that is reported
+  // late (owner, 23 Dec: number 2 gave way when number 8 began), so it is the truth only once it has held.
   it('a pending row never sticks: a new track or a stop ends it too', async () => {
     const user = userEvent.setup();
     mount();
@@ -2280,7 +2282,7 @@ describe('the queue follows the room’s engine', () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
-    });
+    }, {timeout: CONTRADICT_MS + 1000});
     await user.click(await view.findByRole('button', {name: /^Afspil 3 · Skinny Love/}));
     expect(screen.getByRole('article', {name: /Starter afspilning/})).toBeTruthy();
     act(() => {
@@ -2288,8 +2290,8 @@ describe('the queue follows the room’s engine', () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole('article', {name: /Starter afspilning/})).toBeNull();
-    });
-  });
+    }, {timeout: CONTRADICT_MS + 1000});
+  }, 15_000);
 
   it('a jump that fails says so on the row and the music goes on as it was; nothing else is ever started',
     async () => {
