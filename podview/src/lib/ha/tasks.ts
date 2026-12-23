@@ -9,6 +9,7 @@ import {z} from 'zod';
 import {recordFault} from '../diagnostics/faults';
 import {failureCode} from './errors';
 import {useNow, useRefreshAt, touchClock} from '../hooks/clock';
+import {useTogether} from '../query/together';
 import {callWs, haKeys, subscribeHa, transport, useLink} from './transport';
 import type {Link} from './transport';
 
@@ -479,12 +480,13 @@ export function useTasks() {
       }
     };
   }, [client, monday, generation, connected]);
-  const {data} = useQuery<View>({
+  const read = useQuery<View>({
     queryKey: key(monday),
     enabled: false,
     gcTime: 60_000,
     queryFn: () => Promise.reject(new Error('pushed')),
   });
+  const {data} = useTogether(read, !connected || read.data?.loading === false);
   const week = Array.from({length: 7}, () => [] as Job[]);
   for (const job of data?.rows ?? []) {
     const date = dates[job.day];

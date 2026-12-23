@@ -1,3 +1,9 @@
+## 2.1.176
+
+- Kortene på Hjem fyldes på én gang ved start i stedet for ét ad gangen.
+- Find musik åbner med mindre arbejde første gang.
+- Skærmen henter ca. en fjerdedel så meget som før efter en opdatering, når Home Assistant bruges over https.
+
 ## 2.1.175
 
 - PodVoice åbner med det samme efter en genstart, også når Home Assistant svarer langsomt. Trykker I på Chad, før han kender hjemmets funktioner, står der »PodVoice starter. Vent et øjeblik«.

@@ -13,6 +13,7 @@ import {z} from 'zod';
 import {create} from 'zustand';
 import {formatDate} from '../format/date-format';
 import {useNow} from '../hooks/clock';
+import {useTogether} from '../query/together';
 import type {StartItem} from './podconnect';
 import {chosenAccount, useProfileAccount} from './profile';
 import {haKeys, serviceResponse} from './transport';
@@ -325,7 +326,7 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
   const now = useNow();
   const shown = part ?? dayPartOf(now);
   const account = useProfileAccount();
-  return useQuery({
+  const picks = useQuery({
     ...options,
     retry: again(account),
     // Match the planner's ten-minute cool-down. One delayed read, then only upon a later visit.
@@ -352,6 +353,8 @@ export function usePicks(enabled: boolean, weatherEntity: string | null, part?: 
       return {shelves: value.shelves, stale, retryable: !!picksError, ...(picksError ? {picksError} : {})};
     },
   });
+  // Ideas can take many seconds: they come with the others when they are here, and no card waits for them.
+  return useTogether(picks, true);
 }
 
 const recentSchema = z.union([

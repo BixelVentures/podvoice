@@ -7,6 +7,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 import {z} from 'zod';
+import {useTogether} from '../query/together';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
 import {haKeys, readService, serviceResponse, subscribeHa} from './transport';
@@ -86,12 +87,13 @@ export function useForecast(entity: HassEntityState | null, type: ForecastType, 
     if (!enabled) return;
     return subscribeForecast(client, entityId, type, generation);
   }, [client, enabled, entityId, type, generation]);
-  return useQuery({
+  const read = useQuery<ForecastRead>({
     queryKey: forecastKey(entityId, type),
     queryFn: () => Promise.reject(new Error('pushed by weather/subscribe_forecast')),
     enabled: false,
     gcTime: 15 * 60_000,
   });
+  return useTogether(read, !enabled || !read.isPending);
 }
 
 const temperatureUnit = (value: unknown) => (typeof value === 'string' && /^°?[CF]$/.test(value) ? value : '°C');

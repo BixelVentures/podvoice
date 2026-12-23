@@ -9,6 +9,7 @@ import type {QueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
 import type {z} from 'zod';
 import {useLast} from '../query/kept';
+import {useTogether} from '../query/together';
 import {readService, subscribeHa, transport as appTransport} from './transport';
 import type {HaTransport} from './transport';
 
@@ -77,5 +78,5 @@ export function usePushedState<T>(state: PushedState<T>, generation: number) {
     gcTime: 60_000,
     queryFn: () => Promise.reject(new Error('pushed')),
   });
-  return {...read, data: useLast(state.type, read.data)};
+  return useTogether({...read, data: useLast(state.type, read.data)}, !read.isPending);
 }

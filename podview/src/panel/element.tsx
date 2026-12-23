@@ -14,6 +14,7 @@ import {Providers} from '../app/Providers';
 import {installFaults, isTestPanel} from '../lib/diagnostics/faults';
 import {installReadDiagnostics} from '../lib/diagnostics/reads';
 import {queryClient} from '../lib/query/client';
+import {holdFirstAnswers} from '../lib/query/together';
 import {installFrameMeter} from '../lib/diagnostics/frame-meter';
 import {commands} from '../lib/ha/commands';
 import {installLastKnown} from '../lib/ha/media';
@@ -374,6 +375,7 @@ export class PodViewPanel extends HTMLElement {
         },
       }),
     );
+    this.#cleanup.push(holdFirstAnswers(win));
     this.#render();
     this.#watchdog.start();
     try {

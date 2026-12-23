@@ -5,6 +5,7 @@
 import {copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {brotliCompressSync} from 'node:zlib';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, {reactCompilerPreset} from '@vitejs/plugin-react';
@@ -77,6 +78,21 @@ const laterFile: Plugin = {
   },
 };
 
+// Home Assistant sends »<file>.br« by itself when it lies beside the file and the browser takes it (over https): the
+// first load after an update is then 560 KB over the wall's wifi, not 2.1 MB. The bytes are the same on Node 22 and 24.
+const compressed: Plugin = {
+  name: 'podview-compressed',
+  apply: 'build',
+  closeBundle() {
+    for (const name of readdirSync(outDir)) {
+      if (!/\.(js|css)$/.test(name)) continue;
+      const file = path.join(outDir, name);
+      const bytes = readFileSync(file);
+      if (bytes.length > 10_000) writeFileSync(`${file}.br`, brotliCompressSync(bytes));
+    }
+  },
+};
+
 export default defineConfig({
   root,
   base: './',
@@ -103,6 +119,7 @@ export default defineConfig({
     panelAssets,
     laterFile,
     panelLoader({entry: path.join(root, 'src/entries/loader.ts'), outDir}),
+    compressed,
   ],
   build: {
     outDir,

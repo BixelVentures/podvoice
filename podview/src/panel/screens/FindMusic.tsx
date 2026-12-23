@@ -819,6 +819,9 @@ function Listen({destination}: {destination: string | null}) {
   const artist = shelves.find(shelf => shelf.id === 'ai_artist');
   const overview = !page || (page.kind === 'search' && !query);
   const empty = 'Her vises musik, når I har lyttet på Spotify.';
+  // What lies under the screen's bottom edge is built right after its first frame, in small pieces: the press that
+  // opens Find musik waits only for what it shows.
+  const below = useDeferredValue(true, false);
   return (
     <>
       {!queue && page?.kind !== 'mix' && (waiting || limited) ? (
@@ -837,15 +840,17 @@ function Listen({destination}: {destination: string | null}) {
           <Continue contexts={contexts} recent={recent} destination={destination} />
           <MomentShelf shelf={moment} theme={dayTheme} stale={!!moment && stale} title={title}
             waiting={moods.isPending || picks.isFetching} destination={destination} />
-          {moods.isPending ? <MoodsWaiting /> : row.ai.length || row.catalogue.length ? (
-            // The day part decides the order and the default.
-            <Moods key={part} {...row} destination={destination} />
-          ) : null}
-          {/* Its title (»Fordi I hører …«) is its reason: no line that says it again. */}
-          {artist ? <ShelfView id={artist.id} title={stale ? 'Flere forslag' : artist.title} ai
-            items={artist.items} destination={destination} /> : null}
-          <Library destination={destination}
-            reads={{playlists, artists, top}} />
+          {below ? <>
+            {moods.isPending ? <MoodsWaiting /> : row.ai.length || row.catalogue.length ? (
+              // The day part decides the order and the default.
+              <Moods key={part} {...row} destination={destination} />
+            ) : null}
+            {/* Its title (»Fordi I hører …«) is its reason: no line that says it again. */}
+            {artist ? <ShelfView id={artist.id} title={stale ? 'Flere forslag' : artist.title} ai
+              items={artist.items} destination={destination} /> : null}
+            <Library destination={destination}
+              reads={{playlists, artists, top}} />
+          </> : null}
         </div>
       </div>
     </>

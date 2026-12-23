@@ -8,6 +8,7 @@ import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query'
 import type {QueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {useLast} from '../query/kept';
+import {useTogether} from '../query/together';
 import {readTrace, type FaultTrace} from '../diagnostics/cause';
 import {haKeys, READ_RETRY_MS, readService, serviceResponse, transport} from './transport';
 
@@ -99,7 +100,7 @@ export function useRecipes(generation: number) {
     queryFn: () => readRecipeCatalog(),
   });
   const good = useLast('recipes', read.data?.ok ? read.data : undefined);
-  return {...read, data: good ?? read.data};
+  return useTogether({...read, data: good ?? read.data}, !read.isPending);
 }
 
 // »Slet opskrift« (Opskrift, after the kit's confirmation): one delete through our integration
