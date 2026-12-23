@@ -17,6 +17,8 @@ import type {HandAt, Key} from './poses';
 
 // The hand finder is replaced by drawn hands; the camera by a track that only remembers being stopped.
 const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), closed: vi.fn()}));
+const measured = vi.hoisted(() => vi.fn());
+vi.mock('./camera-measure', () => ({measure: measured}));
 vi.mock('./model', () => ({
   loadModel: (engine: string) => {
     finder.load(engine);
@@ -25,7 +27,9 @@ vi.mock('./model', () => ({
   forgetModelFiles: () => undefined,
 }));
 
-const track = Object.assign(new EventTarget(), {muted: false, stop: vi.fn()});
+const track = Object.assign(new EventTarget(), {muted: false, stop: vi.fn(),
+  label: 'Front Ultra Wide Camera', getCapabilities: () => ({}),
+  getSettings: () => ({width: 1920, height: 1440, deviceId: 'wide', facingMode: 'user'})});
 const getUserMedia = vi.fn();
 let picture: (() => void) | null = null;
 let clock = 0;
@@ -252,4 +256,47 @@ it('the test starts with waking, and stops when the camera goes', async () => {
   expect(await within(dialog).findByRole('heading', {name: 'Kameraet blev afbrudt'})).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
   expect(await within(dialog).findByRole('button', {name: 'Start testen'})).toBeTruthy();
+});
+
+describe('»Mål kameraet«', () => {
+  const LINES = [{name: 'Center Stage', value: 'fra (zoom 2 gav 50 %)'}, {name: 'iPad', value: '1180×820'}];
+  const press = async () => {
+    mount();
+    act(openHandTrial);
+    const dialog = await page();
+    fireEvent.click(await within(dialog).findByRole('button', {name: 'Mål kameraet'}));
+    return dialog;
+  };
+
+  it('is one tap: it says what to do, and ends with one list to take a picture of', async () => {
+    let done: (lines: typeof LINES) => void = () => undefined;
+    measured.mockImplementation(({say}: {say: (now: object) => void}) => {
+      say({title: 'Stå stille et øjeblik', text: '', part: 0.1});
+      return new Promise<typeof LINES>(resolve => { done = resolve; });
+    });
+    const dialog = await press();
+    await within(dialog).findByText('Stå stille et øjeblik');
+    await act(async () => { done(LINES); await Promise.resolve(); });
+    await within(dialog).findByText('fra (zoom 2 gav 50 %)');
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Færdig'}));
+    await within(dialog).findByRole('button', {name: 'Tænd kamera'});
+  });
+
+  it('ends at once when the page closes, and says so when the camera is refused', async () => {
+    let signal: AbortSignal | undefined;
+    measured.mockImplementation((parts: {signal: AbortSignal}) => {
+      signal = parts.signal;
+      return new Promise(() => undefined);
+    });
+    await press();
+    await waitFor(() => { expect(signal).toBeDefined(); });
+    act(closeHandTrial);
+    expect(signal?.aborted).toBe(true);
+    await waitFor(() => { expect(screen.queryByRole('dialog', {name: 'Håndstyring'})).toBeNull(); });
+    measured.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+    act(openHandTrial);
+    const dialog = await page();
+    fireEvent.click(await within(dialog).findByRole('button', {name: 'Mål kameraet'}));
+    await within(dialog).findByText('Kameraet er ikke tilladt');
+  });
 });

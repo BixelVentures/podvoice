@@ -17,15 +17,17 @@ import {talking, useWallTalk} from '../wall-talk';
 import {Board, TEST_TILES} from './Boards';
 import {cameraParts, HandCamera, onPanelAway} from './camera';
 import type {Off} from './camera';
+import type {Line, Say} from './camera-measure';
 import {LOOK} from './feel';
 import {GestureDrawing} from './GestureDrawing';
 import type {Rgb} from './hand-dots';
+import {MeasureResult, Measuring} from './Measure';
 import {forgetModelFiles} from './model';
 import {ResultView} from './Result';
 import {GOAL, Session, useLastResult} from './session';
 import type {Mode} from './session';
 import {Trial, WAKES} from './trial';
-import {ANSWER, ASK, coach, DONE, GESTURES, metres, nameOf, OFF, PAUSED, PRIVACY} from './words';
+import {ANSWER, ASK, coach, DONE, GESTURES, MEASURE, metres, nameOf, OFF, PAUSED, PRIVACY} from './words';
 
 const ON_DARK: Rgb = [247, 246, 243];
 /** While a hand is in the picture Ro waits (its three quiet minutes start again). */
@@ -77,6 +79,9 @@ export function HandTrial() {
   const [mode, setMode] = useState<Mode>('practice');
   const [hand, setHand] = useState(true);
   const [reading, setReading] = useState(false);
+  const [say, setSay] = useState<Say | null>(null);
+  const [tone, setTone] = useState<string | null>(null);
+  const [lines, setLines] = useState<Line[] | null>(null);
   const on = state.is === 'on';
   // A test that ended opens its result.
   const [seen, setSeen] = useState(result);
@@ -84,7 +89,13 @@ export function HandTrial() {
     setSeen(result);
     if (result) setReading(true);
   }
-  const view = reading && result ? 'result' : on ? mode : 'off';
+  const view = state.is === 'measuring' ? 'measuring' : lines ? 'measured' : reading && result ? 'result'
+    : on ? mode : 'off';
+  const measure = () => {
+    setLines(null);
+    setSay(null);
+    void camera.measure(setSay, setTone).then(setLines);
+  };
   const go = (next: Mode) => {
     session.stopTest();
     setReading(false);
@@ -114,7 +125,10 @@ export function HandTrial() {
       <AnimatePresence initial={false}>
         <motion.div key={view} className="absolute inset-x-6 top-24 bottom-6 flex" initial={{opacity: 0}}
           animate={{opacity: 1}} exit={{opacity: 0}} transition={TRANSITION.fade}>
-          {view === 'result' && result ? (
+          {view === 'measuring' ? <Measuring say={say} />
+            : view === 'measured' && lines ? (
+            <MeasureResult lines={lines} onAgain={measure} onDone={() => { setLines(null); }} />
+          ) : view === 'result' && result ? (
             <ResultView result={result} onDone={() => { go('practice'); }} onAgain={() => { go('test'); }} />
           ) : view === 'practice' ? (
             <Practice session={session} paused={on && state.paused} />
@@ -124,17 +138,18 @@ export function HandTrial() {
             <Testing session={session} hand={hand} hasResult={!!result} onResult={() => { setReading(true); }} />
           ) : (
             <Start why={state.is === 'off' ? state.why : null} hasResult={!!result}
-              onStart={() => { void camera.start(); }} onResult={() => { setReading(true); }} />
+              onStart={() => { void camera.start(); }} onMeasure={measure} onResult={() => { setReading(true); }} />
           )}
         </motion.div>
       </AnimatePresence>
+      {tone ? <div aria-hidden className="fixed inset-0 z-50" style={{background: tone}} /> : null}
     </>
   );
 }
 
 // Before the camera, and whenever it is off again: what happened, and the one key that goes on.
-function Start({why, hasResult, onStart, onResult}: {why: Off | null; hasResult: boolean; onStart: () => void;
-  onResult: () => void}) {
+function Start({why, hasResult, onStart, onMeasure, onResult}: {why: Off | null; hasResult: boolean;
+  onStart: () => void; onMeasure: () => void; onResult: () => void}) {
   const words = OFF[why ?? 'new'];
   return (
     <section className="flex flex-1 items-center justify-center gap-20 pb-16" aria-label={words.title}>
@@ -148,6 +163,7 @@ function Start({why, hasResult, onStart, onResult}: {why: Off | null; hasResult:
         <div className="mt-9 flex items-center gap-3">
           <Button variant="primaer" onPress={onStart} isDisabled={why === null}>
             {why === null ? <><Spinner /> Starter kameraet</> : words.key}</Button>
+          <Button variant="lys" onPress={onMeasure} isDisabled={why === null}>{MEASURE.key}</Button>
           {hasResult ? <Button variant="lys" onPress={onResult}>Se resultatet</Button> : null}
         </div>
       </div>

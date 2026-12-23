@@ -7,7 +7,10 @@ import type {HandModel} from './model';
 // A camera track that can be taken, muted and stopped as iPadOS does it.
 class Track extends EventTarget {
   muted = false;
+  readonly label = 'Front Ultra Wide Camera';
   readonly stop = vi.fn();
+  readonly getSettings = () => ({width: 1920, height: 1440, deviceId: 'wide', facingMode: 'user'});
+  readonly getCapabilities = () => ({});
 }
 const hand: SeenHand = {score: 0.9, points: []};
 
@@ -26,7 +29,8 @@ const model = (engine: HandModel['engine']): HandModel =>
 
 function make(parts: Partial<CameraParts> = {}) {
   const camera = new HandCamera(frame => { frames.push(frame); },
-    {media: {getUserMedia}, secure: true, load, now: () => now, talking: () => talking, ...parts});
+    {media: {getUserMedia} as unknown as MediaDevices, secure: true, load,
+      now: () => now, talking: () => talking, ...parts});
   const {video} = camera;
   vi.spyOn(video, 'play').mockResolvedValue();
   Object.defineProperty(video, 'srcObject', {value: null, writable: true});

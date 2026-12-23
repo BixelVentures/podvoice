@@ -44,6 +44,8 @@ export const OFF: Record<Off, {title: string; line: string; key: string}> = {
   model: {title: 'Håndstyringen kunne ikke hentes', key: 'Prøv igen', line: 'Tjek forbindelsen til Home Assistant.'},
 };
 export const PRIVACY = 'Billedet forlader aldrig iPad\'en, og intet bliver gemt.';
+export const MEASURE = {key: 'Mål kameraet', again: 'Mål igen', done: 'Færdig',
+  title: 'Det ser kameraet', line: 'Tag et billede af listen, og send det.'} as const;
 export const PAUSED = 'Kameraet holder pause, mens noget andet bruger det.';
 
 const HINT: Record<Exclude<Hint, null>, string> = {
