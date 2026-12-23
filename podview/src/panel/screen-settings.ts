@@ -11,8 +11,8 @@ export const NIGHT_UNTIL = '07:00';
 
 export interface ScreenSettings {
   autoDim: boolean;
+  /** The iPad chosen with »Dæmp iPad i Ro«, a key that is gone (23 Dec 2026): it still saves its battery by day. */
   webDimDeviceId: string | null;
-  setWebDimDeviceId: (id: string | null) => void;
   /** »HH:MM«, Copenhagen. */
   nightFrom: string;
   nightUntil: string;
@@ -28,12 +28,18 @@ const storage = createJSONStorage(() => {
   }
 });
 
+/**
+ * The iPad whose light this page asks Home Assistant to hold: Natskærm is the one key for the night, so at night it is
+ * the user's one iPad, whatever was chosen before (the app may have been installed again since).
+ */
+export const dimDevice = ({chosen, own, night}: {chosen: string | null; own: string | null | undefined;
+  night: boolean}): string | null => night && own ? own : chosen;
+
 export const useScreenSettings = create<ScreenSettings>()(
   persist(
     set => ({
       autoDim: true,
       webDimDeviceId: null,
-      setWebDimDeviceId: webDimDeviceId => { set({webDimDeviceId}); },
       nightFrom: NIGHT_FROM,
       nightUntil: NIGHT_UNTIL,
       setAutoDim: autoDim => {

@@ -101,20 +101,18 @@ describe('Skærm og enhed (A-Skaerm)', () => {
     });
     const sheet = await openSheet(user);
     expect(within(sheet).getByText(sensor ? 'Skærmen holdes tændt' : 'Skærmen kan låse automatisk')).toBeTruthy();
-    await user.click(await within(sheet).findByRole('button', {name: 'Natskærm, 21.00–07.00'}));
+    await user.click(await within(sheet).findByRole('button', {name: sensor
+      ? 'Natskærm, 21.00–07.00 · 10 %' : 'Natskærm, 21.00–07.00 · lyset styres ikke'}));
     const view = within(await screen.findByRole('dialog', {name: 'Natskærm'}));
-    expect(view.queryByRole('slider')).toBeNull();
     if (sensor) {
-      const key = await view.findByRole('switch', {name: 'Dæmp iPad i Ro'});
-      await user.click(key);
-      expect(useScreenSettings.getState().webDimDeviceId).toBe('device-ipad');
+      // Natskærm is the one key (owner, 23 Dec 2026): it sets the night's level, with nothing more to switch on.
       expect(await view.findByRole('slider', {name: 'Lysstyrke om natten'})).toBeTruthy();
-      await user.click(key);
-      expect(useScreenSettings.getState().webDimDeviceId).toBeNull();
+      expect(view.getAllByRole('switch').map(key => key.getAttribute('aria-label'))).toEqual(['Natskærm']);
+      expect(view.getByText(/skærmen dæmpes/)).toBeTruthy();
     } else {
+      expect(view.queryByRole('slider')).toBeNull();
       const help = /Kiosk Brightness og Kiosk Mode under Sensorer.*kiosktilstanden være slået fra/;
       expect(await view.findByText(help)).toBeTruthy();
-      expect(view.queryByRole('switch', {name: 'Dæmp iPad i Ro'})).toBeNull();
     }
     expect(fake.calls.filter(call => call.domain === 'notify')).toHaveLength(0);
   });

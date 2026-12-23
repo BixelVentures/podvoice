@@ -1,4 +1,5 @@
-import {render, screen} from '@testing-library/react';
+import {MotionGlobalConfig} from 'motion/react';
+import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, it, vi} from 'vitest';
 import {Topbar} from './Topbar';
@@ -58,7 +59,8 @@ it('keeps the active topbar to Stop and Svar even when a microphone is available
     chad.microphone.muted = muted;
     rerender(bar());
     const stop = screen.getByRole('button', {name: 'Stop samtalen med Chad'});
-    expect(stop.nextElementSibling).toBe(history());
+    const field = stop.closest<HTMLElement>('[data-topbar="chad"]');
+    expect(field && within(field).getAllByRole('button')).toEqual([stop, history()]);
     expect(screen.queryByRole('button', {name: /mikrofon/i})).toBeNull();
   }
 });
@@ -79,4 +81,32 @@ it('shows only history for the large Chad panel and preserves the HA connection 
   expect(history().textContent).toContain('Lytter…');
   rerender(<Topbar {...props} svarState="offline" />);
   expect(history().textContent).toContain('Forbinder til Home Assistant …');
+});
+
+it('lets the player and the weather trade places in the bar, one fading as the other comes', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  try {
+    const bar = (mini: boolean) => <Topbar {...base}
+      weather={{glyph: 'cloud', temperature: '7°', condition: 'Let skyet'}} onWeather={vi.fn()}
+      svar={{current: false, onPress: vi.fn(), onHold: vi.fn()}}
+      chad={{phase: 'ready', inPanel: !mini, onPress: vi.fn()}} mini={mini ? <button>Musik</button> : null} />;
+    const view = render(bar(true));
+    view.rerender(bar(false));
+    expect(screen.getByRole('button', {name: /^Vejr/})).toBeTruthy();
+    // Still seen, and no longer a key.
+    expect(screen.getByText('Musik').closest('[inert]')).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Musik'})).toBeNull();
+  } finally {
+    MotionGlobalConfig.skipAnimations = true;
+  }
+});
+
+it('keeps the grey field behind Chad: a field over him left the bar empty (23 Dec 2026)', () => {
+  render(<Topbar {...base} svar={{current: false, onPress: vi.fn()}}
+    chad={{phase: 'ready', inPanel: false, onPress: vi.fn()}} />);
+  const bar = screen.getByRole('button', {name: 'Tal med Chad'}).closest('[data-topbar="chad"]');
+  const field = bar?.querySelector(':scope > .bg-pv-line');
+  expect(field?.classList.contains('-z-1')).toBe(true);
+  // … and in front of the bar's own ground.
+  expect(bar?.classList.contains('isolate')).toBe(true);
 });

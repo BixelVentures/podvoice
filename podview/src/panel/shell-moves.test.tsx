@@ -8,6 +8,7 @@ import {transport} from '../lib/ha/transport';
 import {resetNav, useNav} from './nav';
 import {PREFETCH_TIMING} from './prefetch';
 import {CHAD_BUILD_MS, Shell} from './Shell';
+import {resetWallTalk, useWallTalk} from './wall-talk';
 
 beforeEach(() => {
   resetNav();
@@ -90,5 +91,33 @@ it('builds Chad in a quiet moment, out of reach and undrawn, and shows that same
     expect(document.querySelectorAll('#panel-mini-player')).toHaveLength(1);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it('hands Chad over between the bar and his panel: neither is cut off, and only one of them answers', () => {
+  render(<Providers><Shell /></Providers>);
+  MotionGlobalConfig.skipAnimations = false;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+  const bar = () => document.querySelector<HTMLElement>('[data-topbar="chad"]');
+  const panel = () => document.querySelector<HTMLElement>('[data-voice-panel]');
+  const reached = (node: Element | null | undefined) => !!node && !node.closest('[inert], [aria-hidden=true]');
+  try {
+    act(() => { useWallTalk.setState({phase: 'starting', failure: null}); });
+    // He is on his way out of the bar where he stood, and no longer a key there.
+    expect(bar()?.querySelector('canvas')).toBeTruthy();
+    expect(reached(bar()?.querySelector('canvas')?.closest('button'))).toBe(false);
+    expect(document.querySelector('#open-talk')).toBeNull();
+    expect(document.querySelectorAll('#chad-panel-action')).toHaveLength(1);
+    expect(reached(document.querySelector('#chad-panel-action'))).toBe(true);
+    act(() => { useWallTalk.setState({phase: 'idle', failure: null}, true); });
+    // The end of the talk: the player answers at once, and Chad is still seen on his way out over it.
+    expect(reached(column()?.querySelector('[role="article"], article'))).toBe(true);
+    expect(reached(document.querySelector('#open-talk'))).toBe(true);
+    expect(document.querySelector('#chad-panel-action')).toBeNull();
+    const leaving = panel()?.closest<HTMLElement>('[inert]');
+    expect(leaving?.style.visibility).toBe('visible');
+    expect(leaving?.style.pointerEvents).toBe('none');
+  } finally {
+    resetWallTalk();
   }
 });

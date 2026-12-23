@@ -327,6 +327,7 @@ def ws_panel_volume(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         vol.Optional("web_client"): vol.Match(r"^[0-9a-f]{32}$"),
         vol.Optional("web_dim_device_id"): vol.All(str, vol.Length(min=1, max=64)),
         vol.Optional("web_idle_home"): bool,
+        vol.Optional("web_dark"): bool,
         vol.Optional("rest"): bool,
         vol.Optional("visible_s"): vol.All(int, vol.Range(min=0, max=100_000_000)),
     }
@@ -356,6 +357,7 @@ def ws_panel_heartbeat(hass: HomeAssistant, connection: Any, msg: dict) -> None:
                 visible,
                 client_id=client,
                 idle_home=msg.get("web_idle_home", False) and msg.get("screen") == "home",
+                dark=msg.get("web_dark", False),
             )
         else:
             health.report_dim("no_web_client")

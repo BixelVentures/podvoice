@@ -1,15 +1,19 @@
 // The camera of the try-out page: on only after »Tænd kamera«, off at once when anything else needs it or nobody uses
 // it. A picture goes from the camera to the hand finder and is gone; nothing is kept or sent.
 //
-// Two paces: about eight pictures a second until there is a hand, then every picture the camera gives.
+// Every picture while there is a hand or one may be on its way, fewer when nobody has shown one for a while.
 import {create} from 'zustand';
+import {openFront} from './camera-choice';
+import {measure} from './camera-measure';
+import type {Line, Say} from './camera-measure';
 import type {SeenHand} from './engine';
 import {loadModel} from './model';
 import type {Engine, HandModel, LoadModel} from './model';
 
-export const SLOW_MS = 120;
-/** After a hand was there, stay at the full pace this long. */
-const LINGER_MS = 1500;
+export const SLOW_MS = 60;
+/** The full pace, looking for a hand in one part of the picture after another, this long from the start and after a hand. */
+const SEARCH_MS = 20_000;
+const LINGER_MS = 5000;
 export const NO_HAND_MS = 3 * 60_000;
 /** No picture for this long though nothing said why: the camera is gone. */
 export const STALLED_MS = 6000;
@@ -18,12 +22,13 @@ export const OTHER_ENGINE_MS = 15_000;
 
 /** Why the camera is off. */
 export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand' | 'model';
-export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'on'; paused: boolean};
+export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'measuring'}
+  | {is: 'on'; paused: boolean};
 
 export interface Frame {now: number; hands: SeenHand[]; aspect: number}
 
 export interface CameraParts {
-  media: Pick<MediaDevices, 'getUserMedia'> | undefined;
+  media: MediaDevices | undefined;
   secure: boolean;
   load: LoadModel;
   now: () => number;
@@ -42,6 +47,7 @@ export class HandCamera {
   private stream: MediaStream | null = null;
   private model: HandModel | null = null;
   private loading: AbortController | null = null;
+  private measuring: AbortController | null = null;
   private lookedAt = 0;
   private frameAt = 0;
   private handAt = 0;
@@ -72,9 +78,7 @@ export class HandCamera {
     this.state.setState({is: 'starting'}, true);
     let stream: MediaStream;
     try {
-      // The finder looks at 192 points of a hand: a small picture sees as far and keeps the iPad cool.
-      stream = await media.getUserMedia({audio: false,
-        video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 30}}});
+      ({stream} = await openFront(media));
     } catch (error) {
       if (run === this.run) this.stop(REFUSED[error instanceof Error ? error.name : ''] ?? 'busy');
       return;
@@ -109,17 +113,52 @@ export class HandCamera {
     this.next(run);
   }
 
+  /** What this iPad's camera gives the hand finder, in short lines. Null when something else took over meanwhile. */
+  async measure(say: (now: Say) => void, cover: (tone: string | null) => void): Promise<Line[] | null> {
+    this.stop('new');
+    const {media, secure} = this.parts;
+    if (this.parts.talking() || !media) {
+      this.stop(media ? 'chad' : secure ? 'missing' : 'https');
+      return null;
+    }
+    const run = ++this.run;
+    const measuring = new AbortController();
+    this.measuring = measuring;
+    this.state.setState({is: 'measuring'}, true);
+    try {
+      await this.ready(this.engine);
+    } catch {
+      if (run === this.run) this.stop('model');
+      return null;
+    }
+    try {
+      const lines = await measure({media, video: this.video, say, cover, signal: measuring.signal,
+        look: (video, now) => this.model?.look(video, now) ?? [], engine: () => this.engine});
+      if (run !== this.run) return null;
+      this.stop('new');
+      return lines;
+    } catch (error) {
+      if (run === this.run) this.stop(REFUSED[error instanceof Error ? error.name : ''] ?? 'busy');
+      return null;
+    }
+  }
+
   /** Off, at once: the green light goes out. */
   stop(why: Off) {
     this.run += 1;
     clearInterval(this.watch);
     this.loading?.abort();
     this.loading = null;
+    this.measuring?.abort();
+    this.measuring = null;
     if (this.stream) release(this.stream);
     this.stream = null;
     this.video.srcObject = null;
     this.state.setState({is: 'off', why}, true);
   }
+
+  /** The hand it follows is not the one that wants something: look for another. */
+  pass(now: number) { this.model?.pass(now); }
 
   /** The page closes: the camera and the hand finder both go. */
   close() {
@@ -200,9 +239,7 @@ export class HandCamera {
     this.frameAt = now;
     const state = this.state.getState();
     if (!model || !video.videoWidth || state.is !== 'on' || state.paused) return;
-    if (now - this.handAt > LINGER_MS || !this.sawHand) {
-      if (now - this.lookedAt < SLOW_MS) return;
-    }
+    if (now - this.handAt > (this.sawHand ? LINGER_MS : SEARCH_MS) && now - this.lookedAt < SLOW_MS) return;
     this.lookedAt = now;
     let hands: SeenHand[];
     try {

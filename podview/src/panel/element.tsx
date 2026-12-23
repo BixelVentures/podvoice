@@ -29,12 +29,13 @@ import {installFrameReports, installHeartbeat, installUpkeep, reloadForStaleBund
 import type {Upkeep} from './health';
 import {laterMissing, onLaterMissing} from './screen-chunks';
 import {currentScreen, routeArea, useNav} from './nav';
-import {useRest} from './Rest';
+import {darkHours, useRest} from './Rest';
 import {installHostLock} from './host-lock';
 import {installIdleHome} from './idle-home';
 import {wallKey} from '../lib/ha/wall';
 import type {WallScreen} from '../lib/ha/wall';
-import {useScreenSettings} from './screen-settings';
+import {useRoomDark} from './room-dark';
+import {dimDevice, useScreenSettings} from './screen-settings';
 import {getWebKioskSnapshot, installWebKiosk, subscribeWebKiosk} from './web-kiosk';
 import {lastingStore, reloadAllowed, reloadPage} from './reload';
 import type {Reporter} from './report';
@@ -72,6 +73,10 @@ const numberOption = (name: string, fallback: number) => {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 };
 
+/** At night with the room's lamps off, any screen that is not Ro: Hjem lights up faintly (wall_screen.py). */
+const darkHome = (wall: WallScreen | undefined) => wall?.dims_dark_home === true && !useRest.getState().active &&
+  darkHours() && useRoomDark.getState().dark;
+
 function dimming() {
   const {autoDim, webDimDeviceId} = useScreenSettings.getState();
   const web = getWebKioskSnapshot();
@@ -82,9 +87,11 @@ function dimming() {
     wall.web_dim_device_id !== undefined && wall.device?.source === 'user' &&
     webDimDeviceId && webDimDeviceId === wall.device.device_id;
   const webKiosk = web.available && web.enabled;
-  return {webKiosk,
+  const dark = webKiosk && darkHome(wall);
+  return {webKiosk, dark,
     // Asked for in Ro whatever this page last heard about Natskærm: only Green knows whether it is on now.
-    ask: webKiosk ? webDimDeviceId : null,
+    ask: webKiosk ? dimDevice({chosen: webDimDeviceId, own: wall?.web_dim_device_id,
+      night: dark || (useRest.getState().active && darkHours())}) : null,
     device: dim && wall.device ? {id: webDimDeviceId, slug: wall.device.slug} : null};
 }
 
@@ -330,6 +337,7 @@ export class PodViewPanel extends HTMLElement {
           const settings = useScreenSettings.subscribe((state, before) => {
             if (state.autoDim !== before.autoDim || state.webDimDeviceId !== before.webDimDeviceId) changed();
           });
+          const lamps = useRoomDark.subscribe(() => { if (!useRest.getState().active && darkHours()) changed(); });
           let web = getWebKioskSnapshot();
           const kiosk = subscribeWebKiosk(() => {
             const next = getWebKioskSnapshot();
@@ -344,7 +352,7 @@ export class PodViewPanel extends HTMLElement {
             if (query.queryKey === wallKey) idle.sync();
           });
           return () => {
-            rest(); settings(); kiosk(); nav?.(); wall?.();
+            rest(); settings(); lamps(); kiosk(); nav?.(); wall?.();
             idle?.dispose();
             this.#idleHome = null;
           };
@@ -367,8 +375,8 @@ export class PodViewPanel extends HTMLElement {
         },
         info: () => {
           const nav = useNav.getState();
-          const {webKiosk, ask} = dimming();
-          return {webKiosk, bundle: runningBundleId() || 'dev',
+          const {webKiosk, ask, dark} = dimming();
+          return {webKiosk, webDark: dark, bundle: runningBundleId() || 'dev',
             room: nav.room ?? nav.routeRoom, screen: currentScreen(nav),
             webDimDeviceId: ask, rest: useRest.getState().active,
             webIdleHome: this.#idleHome?.active() ?? false};

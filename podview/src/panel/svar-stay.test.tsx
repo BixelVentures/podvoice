@@ -48,7 +48,7 @@ describe('an open answer with »Nye svar« on', () => {
     resetSvarPresent();
     resetSvarUse();
     resetRestRound();
-    useRest.setState({active: false, awake: false});
+    useRest.setState({active: false});
     commands.store.setState({wishes: {}});
     Object.assign(addonAnswers, {newAnswers: true, rows: eggs});
   });

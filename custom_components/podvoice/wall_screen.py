@@ -16,7 +16,8 @@ One rule holds the light, for the native kiosk and the web kiosk alike:
 * At night in Ro (including the photo peek) the iPad is at exactly the night level, up or down. Whenever its
   brightness sensor says something else the level is sent again (``notify.mobile_app_<device>`` /
   ``kiosk_set_brightness``). An unanswered command is repeated with growing pauses, never given up for the night.
-* Leaving that (Hjem, the morning, Natskærm off) gives back the level from before, unless someone chose another.
+* At night outside Ro, while the web kiosk says that the lamps in its room are off: at most ``DARK_HOME``.
+* Leaving that (a lit room, the morning, Natskærm off) gives back the level from before, unless someone chose another.
   The level and what was sent survive a restart of Home Assistant.
 * By day only the web kiosk on battery is touched: idle Hjem at most 50 %, Ro at most 30 %, never raised. A level
   changed meanwhile wins until the next visit; charging or a touch gives the old one back.
@@ -75,6 +76,8 @@ FIGHTS = (
 LIVE = timedelta(seconds=150)
 SETTLED_S = 30
 BATTERY_HOME, BATTERY_REST = 50, 30
+# At night with the room's lamps off PodView outside Ro lights up faintly (owner, 23 Dec 2026), never below Ro.
+DARK_HOME = 20
 # A battery cap is a courtesy: it is not worth more than this many unanswered commands.
 CAP_TRIES = 4
 # Without a brightness reading nothing can be confirmed.
@@ -100,6 +103,7 @@ class _View(NamedTuple):
     device: str | None  # The iPad the panel asks to have dimmed (web kiosk).
     rest: bool
     idle: bool
+    dark: bool  # Outside Ro in a room whose lamps are off (web kiosk).
     ran: int
     at: datetime
     began: datetime  # When it came on screen, as far as Home Assistant heard.
@@ -562,11 +566,18 @@ class WallScreen:
         self._said = state
 
     def _seen(
-        self, user: str, client: str | None, device: str | None, rest: bool, idle: bool, ran: int
+        self,
+        user: str,
+        client: str | None,
+        device: str | None,
+        rest: bool,
+        idle: bool,
+        ran: int,
+        dark: bool = False,
     ) -> bool:
         now, last = dt_util.utcnow(), self._views.get(user)
         began = last.began if last and now - last.at < LIVE else now
-        self._views[user] = _View(user, client, device, rest, idle, ran, now, began)
+        self._views[user] = _View(user, client, device, rest, idle, dark, ran, now, began)
         return True
 
     @callback
@@ -579,11 +590,12 @@ class WallScreen:
         visible_s: int,
         client_id: str | None = None,
         idle_home: bool | None = None,
+        dark: bool = False,
     ) -> bool:
         """A heartbeat from an iPad that is not in native kiosk mode. True asks for a check, never a direct send."""
         ran = min(uptime_s, visible_s)
         idle = bool(idle_home) and not rest
-        return self._seen(user_id, client_id, device_id, rest, idle, ran)
+        return self._seen(user_id, client_id, device_id, rest, idle, ran, bool(dark) and not rest)
 
     @callback
     def panel_activity(self, user_id: str, rest: bool, uptime_s: int, visible_s: int) -> bool:
@@ -601,7 +613,9 @@ class WallScreen:
             del self._views[user_id]
             return False
         ran = view.ran + int((dt_util.utcnow() - view.at).total_seconds())
-        self._views[user_id] = view._replace(rest=False, idle=False, ran=ran, at=dt_util.utcnow())
+        self._views[user_id] = view._replace(
+            rest=False, idle=False, dark=False, ran=ran, at=dt_util.utcnow()
+        )
         return True
 
     def night(self) -> bool:
@@ -673,6 +687,9 @@ class WallScreen:
         light.moved_at = getattr(self.hass.states.get(device["brightness"]), "last_changed", None)
         if asked and view.rest and self.night():
             await self._hold_night(light, device, level, now)
+        elif asked and view.client and not native and view.dark and self.night():
+            cap = max(DARK_HOME, self.night_brightness)
+            await self._hold_cap(light, device, level, now, cap, "dark")
         elif (
             asked
             and view.client
@@ -681,7 +698,8 @@ class WallScreen:
             and (view.rest or view.idle)
             and _on_battery(self.hass, device)
         ):
-            await self._hold_battery(light, device, level, now, view.rest)
+            cap, visit = (BATTERY_REST, "rest") if view.rest else (BATTERY_HOME, "home")
+            await self._hold_cap(light, device, level, now, cap, visit)
         elif light.hold:
             await self._give_back(light, device, level, now)
         else:
@@ -713,7 +731,7 @@ class WallScreen:
         ours = [hold["low"], hold["level"] if hold["level"] != hold["prior"] else None]
         if any(low is not None and abs(level - low) <= DRIFT for low in ours):
             return False  # Auto-brightness nudged it. Nobody asked for a dark wall.
-        if hold["visit"] in ("rest", "home"):
+        if hold["visit"] in ("rest", "home", "dark"):
             return True
         since = _aware(hold["since"])
         if since and light.moved_at is not None and light.moved_at > since:
@@ -740,10 +758,16 @@ class WallScreen:
         there = await self._drive(light, self.night_brightness, device, level, now, light.doubt)
         self._tell(hold, there, "at_target", "dim_requested", "dim_unconfirmed", now)
 
-    async def _hold_battery(
-        self, light: _Light, device: dict, level: int | None, now: datetime, rest: bool
+    async def _hold_cap(
+        self,
+        light: _Light,
+        device: dict,
+        level: int | None,
+        now: datetime,
+        cap: int,
+        visit: str,
     ) -> None:
-        cap, visit = (BATTERY_REST, "rest") if rest else (BATTERY_HOME, "home")
+        """At most ``cap``, never raised, and a level chosen meanwhile wins until the next visit."""
         hold = light.hold
         if level is None:
             self._report_dim("sensor_unavailable")
@@ -764,7 +788,8 @@ class WallScreen:
             self._report_dim("manual_override")
             return
         want = min(hold["prior"] if hold["prior"] is not None else cap, cap)
-        if 0 < want - level <= DRIFT and want == hold["level"] == cap:
+        nudged = 0 < want - level <= DRIFT and want == hold["level"] == cap
+        if nudged and (visit != "dark" or hold["low"] == cap):  # Ro's level can be this near.
             hold["ok"], hold["tries"], hold["low"] = True, 0, want  # Never raised for a nudge.
             self._report_dim("at_target")
             return
@@ -972,6 +997,7 @@ class WallScreen:
             "auto_dim": self.auto_dim,
             "day_brightness": None,  # Gone (the iPad's own); kept for panels that still read it.
             "night_brightness": self.night_brightness,
+            "dims_dark_home": True,
             "night_from": self.night_from,
             "night_until": self.night_until,
             "kiosk": kiosk,

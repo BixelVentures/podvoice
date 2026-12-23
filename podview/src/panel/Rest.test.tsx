@@ -1,4 +1,3 @@
-import * as kioskApi from './web-kiosk';
 import {act, createEvent, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../app/Providers';
@@ -12,7 +11,7 @@ import {resetTapGuard, TAP_SLOP} from '../ui/tap';
 import {currentScreen, resetNav, useNav} from './nav';
 import {SPRING, springParams} from '../lib/motion/tokens';
 import {MotionGlobalConfig} from 'motion/react';
-import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_WAKE_MS,
+import {CALM_IN, CALM_WAIT_MS, decodePhoto, enterRest, HJEM_LANDS, hjemScale, IDLE_MS, NIGHT_IDLE_MS,
   OPEN_WAIT_MS, PHOTO_IN_MS, PREWARM_MS,
   RECIPE_IDLE_MS, resetRestRound, restClock, restLift, restRound,
   useRest} from './Rest';
@@ -116,7 +115,7 @@ describe('Ro on the panel', () => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
     vi.setSystemTime(new Date('2026-11-23T11:04:00Z'));
     resetNav();
-    useRest.setState({active: false, awake: false});
+    useRest.setState({active: false});
     resetRestRound();
     // A swipe's release would read as a drag for the next test's first press.
     resetTapGuard();
@@ -457,8 +456,9 @@ describe('Ro on the panel', () => {
     fireEvent(window, new Event('pageshow'));
     finger('pointerUp', layer, 600, 400, 7);
     expect(restLayer().dataset.rest).toBe('night');
+    expect(useRest.getState().active).toBe(true);
     tap(600, 400);
-    expect(restLayer().dataset.rest).toBe('day');
+    expect(useRest.getState().active).toBe(false);
   });
 
   it.each([[1024, 1.15], [1080, 0.68], [700, 0.8]])(
@@ -742,70 +742,38 @@ describe('Ro on the panel', () => {
     expect(screen.queryByRole('button', {name: /^Åbn Musik/})).toBeNull();
   });
 
-  it('web kiosk softens only the night photo without covering controls', async () => {
-    const mock = vi.spyOn(kioskApi, 'getWebKioskSnapshot').mockReturnValue({
-      available: true, enabled: true, wake: 'unavailable',
-    });
-    try {
-      vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
-      mount();
-      await flush();
-      openRest();
-      expect(document.querySelector('[data-night-photo]')).toBeNull();
-      tap(600, 400);
-      expect(document.querySelector('[data-night-photo]')?.classList.contains('pointer-events-none')).toBe(true);
-      expect(document.querySelector('[data-rest-player]')).not.toBeNull();
-      advance(NIGHT_WAKE_MS);
-      expect(document.querySelector('[data-night-photo]')).toBeNull();
-    } finally {
-      mock.mockRestore();
-    }
-  });
-
-  it('at night (21–07) Ro is the night screen: no photo, no cards; a tap wakes Foto-Ro, not Hjem', async () => {
+  it('at night (21–07) Ro is the night screen: no photo, no cards; one tap opens Hjem', async () => {
     vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
     mount();
     await flush();
     openRest();
-    const night = document.querySelector('[data-rest=night]');
-    expect(night).not.toBeNull();
+    expect(document.querySelector('[data-rest=night]')).not.toBeNull();
     expect(screen.queryByAltText('Bjerglandskab ved en sø')).toBeNull();
     expect(document.getElementById('photo-clock')?.textContent).toBe('22.30');
     expect(document.querySelector('[data-rest-player]')).toBeNull();
-    // A tap on the night face shows Foto-Ro; it never opens Hjem.
-    tap(600, 400);
-    expect(useRest.getState().active).toBe(true);
-    expect(document.querySelector('[data-rest=day]')).not.toBeNull();
-    expect(document.querySelector('[data-rest-player]')).not.toBeNull();
-    // 30 quiet seconds later it is night again (the old wall page's rule); a touch starts the 30 s again.
-    advance(NIGHT_WAKE_MS - 1000);
-    fireEvent.pointerDown(document.body);
-    advance(NIGHT_WAKE_MS - 1000);
-    expect(document.querySelector('[data-rest=day]')).not.toBeNull();
-    advance(1000);
-    expect(document.querySelector('[data-rest=night]')).not.toBeNull();
-    // Its screen-reader key does the same; then a deliberate second tap opens Hjem.
-    fireEvent.click(screen.getByRole('button', {name: 'Vis Foto-Ro'}));
-    expect(document.querySelector('[data-rest=day]')).not.toBeNull();
     tap(600, 400);
     expect(useRest.getState().active).toBe(false);
+    // It leaves as the night screen: no photo on the way to Hjem.
+    const leaving = document.querySelector<HTMLElement>('.group\\/rest[data-place=leaving]');
+    expect(leaving?.dataset.rest).toBe('night');
   });
 
-  it('at night, Foto-Ro leaves as the photo: no night screen while Hjem opens', async () => {
-    vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
-    mount();
-    await flush();
-    openRest();
-    tap(600, 400);
-    expect(restLayer().dataset.rest).toBe('day');
-    tap(600, 400);
-    expect(useRest.getState().active).toBe(false);
-    const leaving = document.querySelector<HTMLElement>('.group\\/rest[data-place=leaving]');
-    expect(leaving?.dataset.rest).toBe('day');
-    // Opened again, it is the night screen.
-    openRest();
-    expect(restLayer().dataset.rest).toBe('night');
-  });
+  it('at night an untouched Hjem gives way to the night screen after half a minute; another page keeps its time',
+    async () => {
+      vi.setSystemTime(new Date('2026-11-23T21:30:00Z'));
+      mount();
+      await flush();
+      act(() => { useNav.getState().push('answers'); });
+      advance(NIGHT_IDLE_MS + 5000);
+      expect(useRest.getState().active).toBe(false);
+      act(() => { useNav.getState().home(); });
+      advance(NIGHT_IDLE_MS - 5000);
+      fireEvent.pointerDown(document.body);
+      advance(NIGHT_IDLE_MS - 1000);
+      expect(useRest.getState().active).toBe(false);
+      advance(1000);
+      expect(document.querySelector('[data-rest=night]')).not.toBeNull();
+    });
 
   it('Foto-Ro: the 168-px clock »12.04«, the date and the weather at the top right', async () => {
     mount();

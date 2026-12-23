@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
+import tarfile
 import tomllib
 from pathlib import Path
 from textwrap import dedent
@@ -176,3 +178,14 @@ def test_a_red_panel_check_hides_none_of_the_others() -> None:
     for step in checks.values():
         assert "if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}" in step
         assert "continue-on-error" not in step
+
+
+def test_a_home_can_fetch_the_repository() -> None:
+    """Home Assistant refuses a repository archive that unpacks to more than 100 MB (23 December 2026)."""
+    archive = subprocess.run(
+        ["git", "archive", "HEAD"], cwd=ROOT, check=True, capture_output=True
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as contents:
+        files = {member.name: member.size for member in contents}
+    assert sum(files.values()) < 50_000_000
+    assert {"hacs.json", "README.md", "custom_components/podvoice/manifest.json"} <= files.keys()
