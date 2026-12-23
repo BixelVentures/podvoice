@@ -2,6 +2,10 @@
 
 - PodView er altid lys. De mørke aftenfarver er lagt væk.
 - Svar har fået et nyt udseende: ét stort billede med Chad i, trin for trin i opskrifter, og tidligere svar som billeder. Slås fra under »Nye svar« på PodVoices egen side. Opdatér integrationen, før du opdaterer tilføjelsen.
+- Ro om natten står på præcis det lys, der er valgt under Skærm og enhed. Flytter noget det, sættes det tilbage, og lyset fra før kommer igen, når Ro slutter. Hver iPad har sin egen hukommelse.
+- Bil og Hjem viser opladningen, når nogen ser på dem, i stedet for op til ti minutter senere. En bil, der sover, vækkes ikke. Er ladestatus gammel, står tidspunktet der.
+- Sange i en playliste, et album, historikken og søgningen står som én samlet liste.
+- De tre prikker ved sangens titel bevæger sig, mens en sang er på vej.
 - En tom kø viser, hvad I kan gøre, i stedet for en tom hvid streg.
 - Pligter siger ikke fejl, når to skærme sætter det samme flueben.
 - Chad siger til, når musikvalget blev ændret undervejs, i stedet for at sige, at sangen startede. Kræver Control 0.10.68. Integration 0.1.151.

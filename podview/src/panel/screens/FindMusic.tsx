@@ -15,7 +15,7 @@ import {useShown} from '../../lib/motion/shown';
 import {useProfile, useProfileAccount} from '../../lib/ha/profile';
 import {playsNow} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
-import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades} from '../../ui';
+import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, SongList, SongRow} from '../../ui';
 import {AiTag} from '../../ui/AiTag';
 import {ViewSelector} from '../../ui/Controls';
 import {directQueue, useNav} from '../nav';
@@ -25,7 +25,7 @@ import {useFavorites} from './find-favorites';
 import {ProfileKey, ProfileNotice} from './Profiles';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
-  CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPick, QuickPickSkeleton, SearchBox, Shelf,
+  CoverPick, MixCoverSkeleton, MixMessage, PlaceMessage, QuickPickSkeleton, SearchBox, Shelf,
   SHELF_SKELETON_TILES, ShelfHeading, ShelfTile, ShelfTileSkeleton,
   ShelfTileSpace, MixCover, MixStrip, ShelfCover, TopResult,
 } from '../../ui/Shelf';
@@ -142,11 +142,11 @@ function ShelfView({id, title, items, destination, why, ai = false, detail, busy
   );
 }
 
-const TrackCard = memo(function TrackCard({item, destination, busy, playing, cover, list}: CardProps & {
-  cover: string | null; list: string | undefined;
+const TrackRow = memo(function TrackRow({item, destination, busy, playing, cover, list, index}: CardProps & {
+  cover: string | null; list: string | undefined; index: number;
 }) {
   return (
-    <QuickPick title={item.name} line={busy ? 'Starter…' : bylineOf(item)} cover={cover} roomy
+    <SongRow title={item.name} line={bylineOf(item)} cover={cover} {...(list ? {index} : {})}
       label={labelOf(item)} busy={busy} playing={playing}
       disabled={!destination && !isCollection(item)} onPress={() => { choose(destination, item, 'quick', list); }}
       action={<QueueAdd item={item} destination={destination} />} />
@@ -160,12 +160,12 @@ function TrackGrid({items, destination, title, cover, list}: {items: readonly Fi
   const starting = useStarting();
   const playing = usePlaying(destination);
   return (
-    <div className="flex flex-col gap-pv-s2" role="group" aria-label={title}>
+    <SongList label={title}>
       {items.map((item, index) => (
-        <TrackCard key={`${item.uri}:${String(index)}`} item={item} destination={destination}
+        <TrackRow key={`${item.uri}:${String(index)}`} item={item} destination={destination} index={index + 1}
           cover={item.artwork ?? cover ?? null} list={list} busy={starting === item.uri} playing={playing(item)} />
       ))}
-    </div>
+    </SongList>
   );
 }
 
@@ -292,14 +292,14 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
           {songs.length ? (
             <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby="find-search-songs">
               <ShelfHeading id="find-search-songs" title="Sange" />
-              <div className="grid grid-cols-2 gap-x-pv-s3 gap-y-pv-s2" role="group" aria-label="Sange">
+              <SongList label="Sange" columns={2}>
                 {songs.map(item => (
-                  <QuickPick key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
+                  <SongRow key={item.uri} title={item.name} line={item.byline ?? ''} cover={item.artwork}
                     action={<QueueAdd item={item} destination={destination} />}
                     label={labelOf(item, item.byline ?? '')} busy={starting === item.uri} playing={playing(item)}
                     disabled={!destination} onPress={() => { startItem(destination, item, 'search'); }} />
                 ))}
-              </div>
+              </SongList>
             </section>
           ) : null}
         </div>
@@ -801,8 +801,8 @@ function Listen({destination}: {destination: string | null}) {
       {page?.kind === 'mix' ? <MixDetail key={page.item.uri} item={page.item} destination={destination} /> : null}
       {page?.kind === 'collection' ? (
         <>
-          <TrackGrid items={history} title={CONTINUE} destination={destination} />
-          {!history.length ? <p className={STATUS}>{empty}</p> : null}
+          {history.length ? <TrackGrid items={history} title={CONTINUE} destination={destination} />
+            : <p className={STATUS}>{empty}</p>}
           <StartFailed source="quick" />
         </>
       ) : null}

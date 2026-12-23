@@ -56,3 +56,14 @@ it('keeps whole-playlist playback available when the provider withholds the song
   await user.click(screen.getByRole('button', {name: 'Afspil alle'}));
   expect(starts().map(c => c.data.media_content_id)).toEqual([FAKE_OWN_PLAYLISTS[0]?.uri]);
 });
+
+it('shows the songs as one numbered list, not as cards of their own', async () => {
+  const {user} = open();
+  const own = await screen.findByRole('group', {name: 'Playlister'});
+  await user.click(await within(own).findByRole('button', {name: /^Åbn Fredagsbar/}));
+  const songs = await screen.findByRole('group', {name: 'Sange'});
+  expect(songs.className).toContain('bg-pv-surface');
+  const rows = within(songs).getAllByRole('button', {name: /^Afspil /});
+  expect(rows.map(row => row.firstElementChild?.textContent)).toEqual(rows.map((_, index) => String(index + 1)));
+  for (const row of rows) expect(row.className).not.toMatch(/(^|\s)bg-pv-surface(\s|$)/);
+});

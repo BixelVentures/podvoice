@@ -177,7 +177,8 @@ export function PhotosPrefetch() {
 // The wall's Natskærm lives in the integration (it dims the screen at night); the panel's own copy
 // (screen-settings.ts, for Ro's night screen and its hours) follows it.
 function useWallSettingsSync() {
-  const {data} = useWallScreen();
+  // Read again every minute: Natskærm is also changed from a phone.
+  const {data} = useWallScreen(false, 60_000);
   const serverDim = data?.auto_dim;
   const from = data?.night_from, until = data?.night_until;
   useEffect(() => {

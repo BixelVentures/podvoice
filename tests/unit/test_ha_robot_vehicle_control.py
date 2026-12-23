@@ -1890,3 +1890,60 @@ def test_a_recorder_that_is_not_ready_is_asked_again_soon(monkeypatch):
     assert run(held.read(hass, found)) == {}
     clock[0] = 300
     assert "locked" in run(held.read(hass, found))
+
+
+def looked_at(car, *, age, state="online", limited=False):
+    """The car someone looks at, its charge last reported `age` s ago; the read brings the cable that was put in."""
+    [found] = vehicle.discover(car.hass)
+    found.entities["charging"] = "sensor.model_y_charging"
+    car.found, coordinator, reads = found, found.vehicle.coordinator, []
+    old = (now().timestamp() - age) * 1000
+    coordinator.data.update(state=state, charge_state_timestamp=old)
+    coordinator._rate_limit_logged = limited
+
+    async def async_refresh():
+        reads.append(1)
+        coordinator.last_update_success = True
+        coordinator.data.update(
+            charge_state_timestamp=now().timestamp() * 1000, charge_state_charging_state="Charging"
+        )
+
+    coordinator.async_refresh = async_refresh
+    car.hass.data = {}
+    return reads
+
+
+def test_a_cable_just_put_in_is_seen_when_someone_looks_at_the_car(car):
+    """The owner, 23 Dec: the wall said »ikke tilsluttet« up to ten minutes into a charge."""
+    reads = looked_at(car, age=480)
+    assert vehicle.read(car.hass, car.found, None)["data"]["charging"]["status"] == "disconnected"
+    assert run(vehicle.refresh(car.hass, car.found)) == "read"
+    assert vehicle.read(car.hass, car.found, None)["data"]["charging"]["status"] == "charging"
+    assert run(vehicle.refresh(car.hass, car.found)) == "current"
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize("state", ["asleep", "offline"])
+def test_looking_at_a_sleeping_car_never_wakes_or_reads_it(car, state):
+    reads = looked_at(car, age=7200, state=state)
+    assert run(vehicle.refresh(car.hass, car.found)) == "asleep"
+    assert (reads, car.hass.services.calls) == ([], [])
+
+
+def test_looking_at_the_car_waits_when_tesla_asks_us_to(car):
+    reads = looked_at(car, age=7200, limited=True)
+    assert run(vehicle.refresh(car.hass, car.found)) == "limited"
+    assert reads == []
+
+
+def test_two_screens_looking_at_a_car_that_does_not_answer_ask_once_a_minute(car):
+    reads = looked_at(car, age=480)
+
+    async def broken():
+        reads.append(1)
+        car.found.vehicle.coordinator.last_update_success = False
+
+    car.found.vehicle.coordinator.async_refresh = broken
+    assert run(vehicle.refresh(car.hass, car.found)) == "failed"
+    assert run(vehicle.refresh(car.hass, car.found)) == "current"
+    assert len(reads) == 1

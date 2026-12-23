@@ -75,7 +75,7 @@ export function QueueBars({still = false}: {still?: boolean}) {
   );
 }
 
-function Spinner() {
+export function QueueSpinner() {
   const reduced = useReducedMotion() ?? false;
   return (
     <span className={cx('block size-5 rounded-full border-[2.5px] border-pv-ink/25 border-t-pv-ink',
@@ -127,7 +127,7 @@ export function QueueRow({index, title, artist, cover, mark = null, note = null,
     >
       <span className="flex h-8 items-center justify-center">
         {mark === 'playing' ? <QueueBars /> : mark === 'paused' ? <Glyph name="pause" size={20} />
-          : starting ? <Spinner /> : (
+          : starting ? <QueueSpinner /> : (
             <span className="text-[15px] font-medium text-pv-ink-3 tabular-nums">{index}</span>
           )}
       </span>

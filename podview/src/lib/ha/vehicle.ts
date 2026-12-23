@@ -10,6 +10,7 @@ import {UNKNOWN_CAR_TEXT} from './outcome';
 import {queryFailure} from '../diagnostics/cause';
 import {keepPreviousData, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
+import {useEffect} from 'react';
 import {z} from 'zod';
 import {useLast} from '../query/kept';
 import {create} from 'zustand';
@@ -114,6 +115,25 @@ export const VEHICLE_STATE: PushedState<VehicleState> = {
   key: vehicleKey,
   schema: vehicleStateSchema,
 };
+
+// Tesla Fleet reads the car every ten minutes, so a cable just put in still said »ikke tilsluttet« (owner, 23 Dec).
+// Someone looks at the car: the integration reads an awake car now (vehicle_control.refresh), and every minute while
+// its own page stays open (`every`). It never wakes one, and what it read is pushed as any other change, so there is
+// nothing to say here, whatever the answer.
+const refreshSchema = z.looseObject({status: z.string()});
+export const CAR_READ_MS = 61_000;
+export function useReadWhileSeen(car: VehicleRow | null, seen: boolean, every = false) {
+  const awake = seen && car?.connection?.state === 'online';
+  const deviceId = car?.deviceId ?? '';
+  useEffect(() => {
+    if (!awake || !deviceId) return;
+    const read = () => void readService('vehicle_refresh', {device_id: deviceId}, refreshSchema);
+    read();
+    if (!every) return;
+    const timer = setInterval(read, CAR_READ_MS);
+    return () => { clearInterval(timer); };
+  }, [awake, deviceId, every]);
+}
 
 // Pushed by the integration when one of the car's entities changes or a command was answered (lib/ha/pushed.ts).
 export function useVehicleState(generation: number) {

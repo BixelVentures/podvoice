@@ -336,6 +336,9 @@ describe('the Tesla widget on Hjem', () => {
       .toBe('Opdateret for 1 time siden');
     expect(vehicleFresh({...stale, observedAt: now / 1000 - 30 * 3600, fieldObservedAt: {}}, true, now))
       .toMatch(/^Opdateret i går \d\d\.\d\d$/);
+    // The charge is as old as the car's own charge report, whatever else it has said since (owner, 23 Dec).
+    expect(vehicleFresh({...base, observedAt: now / 1000 - 60, fieldObservedAt: {'charging.status': now / 1000 - 540,
+      'climate.status': now / 1000 - 60}}, true, now)).toMatch(/^Opdateret \d\d\.\d\d$/);
     // A car reporting now carries no age line (K-Fresh: only after 30 minutes).
     expect(vehicleFresh({...base, observedAt: now / 1000 - 60}, true, now)).toBeNull();
   });

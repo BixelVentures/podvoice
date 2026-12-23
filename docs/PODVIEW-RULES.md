@@ -68,14 +68,20 @@ Den normale automatiske lås bevares. Efter afvist opstart uden brugeraktivering
 ved første rigtige tryk. Et tryk skal samtidig udføre sin normale handling. En afvisning er synlig under uret.
 
 Natskærmen er adskilt fra vågenlåsen. Fysisk dæmpning i webkiosk kræver et aktivt tilvalg på
-den registrerede iPad, en frisk Kiosk Brightness-måling og en Kiosk Mode-sensor, der viser fra.
+den registrerede iPad, sensoren Kiosk Brightness og en Kiosk Mode-sensor, der viser fra.
 Selve appens kiosk forbliver slået fra. Green kontrollerer igen før afsendelse.
+
+Home Assistant har én regel for lyset (`wall_screen.py`), ens for begge slags kiosk. Kun iPad'ens egen måling
+tæller som bevis; en afsendt besked gør ikke. Hele nætter med tabte og forsinkede beskeder, genstarter, automatisk
+lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightness_nights.py`.
 
 | Regel | Gammel UI | PodView nu | Status |
 |---|---|---|---|
 | Lysstyrke-skyder | kun en prøvevisning | Ved natdæmpning med tilgængelig styring af iPad-lysstyrken. | Fysisk kontrol udestår |
-| Automatisk dæmpning | kun en prøvevisning | kl. 21.00 sættes skærmen til 10 %, kl. 07.00 til dagsniveauet; tjek hvert 5. min, sendes aldrig to gange | Som før (2.1.5x) |
-| Dagsniveau | – | det sidst valgte niveau om dagen; et niveau valgt mens skærmen er dæmpet gælder kun natten | Rettet: før blev natteniveauet dagens niveau kl. 07 |
+| Ro i nattens timer | kun en prøvevisning | Skærmen står på præcis indstillingens lys, både op og ned, også mens et billede kigges på. Flytter noget lyset, sættes det tilbage. Svarer iPad'en ikke, prøves igen med voksende pauser hele natten | Ejeren, 22. dec. |
+| Ud af Ro, morgen eller Natskærm fra | – | Lyset fra før kommer tilbage, medmindre nogen har valgt et andet. Overlever genindlæsning og genstart | Ejeren, 22. dec. |
+| Om dagen på batteri (webkiosk) | – | Hjem uden berøring højst 50 %, Ro højst 30 %, aldrig op. Berøring eller strøm giver lyset tilbage; et lys valgt imens gælder til næste besøg | Som før |
+| Hvornår der sendes | – | Kun når PodView er fremme på iPad'en og har været det i 30 s. Siden siger selv farvel, når den lukkes. Hver iPad har sin egen hukommelse, så en andens iPad aldrig rører væggens lys. En lukket app får intet, før den er tilbage | Som før |
 | Skærmen holdes tændt | Screen Wake Lock i siden | Screen Wake Lock kun i synlig webkiosk, også i Ro. Frigives ved appskift og navigation væk. | Separat fra native kiosk |
 | Appens egen pauseskærm | – | skal være slået fra i kiosktilstand; Ro er pauseskærmen | Opsætning |
 | Daglig genindlæsning kl. 04 | ja (kun `?kiosk=1`) | kun når HA serverer en nyere bundle, og kun når skærmen er i ro | Hul: kan sættes i kiosktilstandens planlagte genindlæsning |

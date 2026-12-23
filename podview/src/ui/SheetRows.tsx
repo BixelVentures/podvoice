@@ -4,7 +4,7 @@
 // `SheetRow` is an action row (aria-pressed marks the chosen one).
 import {motion, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
-import {DUR, TRANSITION} from '../lib/motion/tokens';
+import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Chip, Choices} from './Choices';
 import type {ChoicesProps} from './Choices';
@@ -65,16 +65,15 @@ function Answer({pending, done}: {pending: boolean; done: boolean}) {
   return <PendingDots data-row-pending="" />;
 }
 
-/** Three dots that pulse in turn while a choice is on its way (the old wall page's pv-pulse: opacity .4 → 1 and scale
- * .6 → 1 over the 1.4-s ambient period, 150 ms apart). Reduced motion: still dots. */
+/** Three dots that hop in turn while a choice is on its way. CSS keyframes: a motion/react loop never started for dots
+ * that came into a title already standing in an AnimatePresence with initial={false} (owner, 23 Dec: they stood
+ * still), and it froze whenever the page was busy, which is just when they show. Reduced motion: still dots. */
 export function PendingDots({className, ...data}: {className?: string; [data: `data-${string}`]: string | undefined}) {
-  const reduced = useReducedMotion() ?? false;
   return (
     <span {...data} className={cx('flex shrink-0 items-center gap-1', className)} aria-hidden="true">
       {[0, 0.15, 0.3].map(delay => (
-        <motion.i key={delay} className="block size-1.5 rounded-full bg-current" initial={{opacity: 0.4, scale: 0.6}}
-          {...(reduced ? {} : {animate: {opacity: [0.4, 1, 0.4], scale: [0.6, 1, 0.6]},
-            transition: {duration: DUR.ambient / 1000, ease: 'easeInOut', repeat: Infinity, delay}})} />
+        <i key={delay} className="block size-1.5 animate-pv-hop rounded-full bg-current motion-reduce:animate-none"
+          style={{animationDelay: `${String(delay)}s`}} />
       ))}
     </span>
   );

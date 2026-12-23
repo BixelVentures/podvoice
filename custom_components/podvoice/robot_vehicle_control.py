@@ -12,6 +12,7 @@
   (robot_cleaning.py).
 - podvoice.robot_dock / robot_dnd: the dock's actions (HA's Roborock dock switches) and the robot's
   Forstyr ikke, from the state the user saw, sent once (robot_base.py).
+- podvoice.vehicle_refresh: the car's page was opened: read an awake car once, never wake one.
 - podvoice.vehicle_history: the car's recent lock, trunk, climate and charging changes from
   HA's recorder.
 
@@ -178,6 +179,14 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
             return {"status": "unknown", "items": []}
         return await vehicle_control.history(hass, car, call.data["limit"])
 
+    async def vehicle_refresh(call):
+        if await _actor(hass, call) is None:
+            raise Unauthorized()
+        for car in vehicle_control.discover(hass):
+            if car.device_id == call.data["device_id"]:
+                return {"status": await vehicle_control.refresh(hass, car)}
+        return {"status": "unknown"}
+
     async def vehicle_command(call):
         actor = await _actor(hass, call)
         if actor is None:
@@ -325,6 +334,13 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
     )
     hass.services.async_register(
         DOMAIN,
+        "vehicle_refresh",
+        vehicle_refresh,
+        schema=vol.Schema({vol.Required("device_id"): vol.Match(r"^[A-Za-z0-9_-]{1,128}$")}),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
         "vehicle_history",
         vehicle_history,
         schema=vol.Schema(
@@ -348,5 +364,6 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         "robot_start",
         "robot_dock",
         "robot_dnd",
+        "vehicle_refresh",
         "vehicle_history",
     ]

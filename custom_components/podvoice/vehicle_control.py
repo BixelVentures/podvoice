@@ -993,6 +993,38 @@ def reported_at(car: Vehicle) -> dict:
     return {block: at for block, at in stamps.items() if snapshot._number(at, 1, time.time() + 60)}
 
 
+REFRESH_AFTER_S = 60.0
+REFRESH_TIMEOUT_S = 15.0
+
+
+async def refresh(hass, car: Vehicle) -> str:
+    """Someone looks at the car on the wall: read an awake car once, now (owner, 23 Dec 2026).
+
+    Tesla Fleet reads only every ten minutes, so a cable just put in still said »ikke tilsluttet«. Its own refresh
+    asks Tesla whether the car is awake first and reads it only then: an asleep or offline car is never woken, and
+    is not asked for at all here. A report under a minute old, or Tesla asking us to wait, is left alone."""
+    coordinator = getattr(car.vehicle, "coordinator", None)
+    data = getattr(coordinator, "data", None)
+    read = getattr(coordinator, "async_refresh", None)
+    if type(data) is not dict or data.get("state") != "online" or read is None:
+        return "asleep"
+    if time.time() - reported_at(car).get("charge_state", 0) <= REFRESH_AFTER_S:
+        return "current"
+    if getattr(coordinator, "_rate_limit_logged", False):
+        return "limited"
+    pending = hass.data.setdefault(_REFRESH_KEY, {})
+    last = pending.get(car.device_id, 0)
+    if time.monotonic() - last <= REFRESH_AFTER_S and last:
+        return "current"
+    pending[car.device_id] = time.monotonic()
+    try:
+        async with asyncio.timeout(REFRESH_TIMEOUT_S):
+            await read()
+    except TimeoutError:
+        return "failed"
+    return "read" if getattr(coordinator, "last_update_success", True) else "failed"
+
+
 def _resolved(row: dict, reported: dict | None, now: float) -> dict:
     """The row's unresolved effects without those the car has since reported, or whose window has passed.
 
@@ -1368,6 +1400,9 @@ class VehicleCommands:
             # The trunk the fresh read showed as wished already: the panel says so (»… var allerede åbent«).
             **({"alreadyAsWished": True} if outcome == "accepted" and not sent else {}),
         }
+
+
+_REFRESH_KEY = "podvoice_vehicle_refresh"
 
 
 class TrunkUnknownError(Exception):
