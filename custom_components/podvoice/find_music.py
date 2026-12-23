@@ -6,6 +6,7 @@ Everything shown is a real Spotify object found through PodConnect's own search 
 categories and related artists: none of those is used. Search answers are cached per account and query for ten
 minutes and top artists for six hours (the account's quota is shared with PodConnect and the add-on), concurrent
 equal reads share one call, and a rate limit pauses this module's Spotify reads for two minutes instead of retrying.
+PodConnect's own budget is not Spotify's word: a read that came too soon for it waits its few seconds and asks again.
 
 - ``podvoice.music_search``: a free-text search (tracks or playlists) or one Stemning/Humør theme (playlists).
   ``kind: all`` is Find musik's mixed search (a top result, then songs, playlists, albums, artists and podcasts, as
@@ -63,7 +64,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .music_bridge import account_key, says_whose
+from .music_bridge import account_key, own_wait, patient, says_whose
 
 DOMAIN = "podvoice"
 PODCONNECT = "podconnect"
@@ -515,10 +516,12 @@ class FindMusic:
         if not self.hass.services.has_service(PODCONNECT, service):
             raise _Unavailable("podconnect_unavailable")
         try:
-            async with asyncio.timeout(READ_BUDGET_S):
-                return await self.hass.services.async_call(
+            return await patient(
+                lambda: self.hass.services.async_call(
                     PODCONNECT, service, data, blocking=True, return_response=True
-                )
+                ),
+                READ_BUDGET_S,
+            )
         except TimeoutError as error:
             raise _Unavailable("podconnect_unavailable") from error
         except vol.Invalid as error:
@@ -526,11 +529,16 @@ class FindMusic:
         except HomeAssistantError as error:
             # PodConnect says »rate limited« in its own words; the text is never shown or logged.
             if "rate limit" in str(error).lower():
-                self._paused_until = self.monotonic() + RATE_LIMIT_PAUSE_S
+                self._pause(error)
                 raise _RateLimited(service) from error
             # Spotify's own no to this very thing. PodConnect's text is the same for a fault that passes.
             status = getattr(error.__cause__, "status", None)
             raise _Unavailable("podconnect_unavailable", refused=status in (403, 404)) from error
+
+    def _pause(self, error: Exception) -> None:
+        """Spotify itself asks us to wait: that holds for everybody's reads. PodConnect's own budget does not."""
+        if own_wait(error) is None:
+            self._paused_until = self.monotonic() + RATE_LIMIT_PAUSE_S
 
     def _key(self, shelf: str, account: str, *rest: Any) -> tuple:
         """Everything kept belongs to the profile it was read for, not to PodConnect's entry."""
@@ -608,8 +616,8 @@ class FindMusic:
             if self.monotonic() < self._paused_until:
                 raise _RateLimited("search_media")
             try:
-                async with asyncio.timeout(READ_BUDGET_S):
-                    response = await self.hass.services.async_call(
+                response = await patient(
+                    lambda: self.hass.services.async_call(
                         "media_player",
                         "search_media",
                         {
@@ -619,14 +627,16 @@ class FindMusic:
                         },
                         blocking=True,
                         return_response=True,
-                    )
+                    ),
+                    READ_BUDGET_S,
+                )
             except TimeoutError as error:
                 raise _Unavailable("podconnect_unavailable") from error
             except vol.Invalid as error:
                 raise _Unavailable("unreadable") from error
             except HomeAssistantError as error:
                 if "rate limit" in str(error).lower() or "429" in str(error):
-                    self._paused_until = self.monotonic() + RATE_LIMIT_PAUSE_S
+                    self._pause(error)
                     raise _RateLimited("search_media") from error
                 raise _Unavailable("podconnect_unavailable") from error
             try:

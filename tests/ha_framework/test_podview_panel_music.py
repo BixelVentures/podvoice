@@ -248,6 +248,48 @@ class PodViewPanelMusicTests(unittest.IsolatedAsyncioTestCase):
                 await self.call("music_choose_profile", {"profile_id": wrong})
         self.assertEqual(len(self.calls), 1)
 
+    async def test_making_a_profile_the_standard_reaches_podconnect_once(self):
+        self.profiles(ENTRY)
+        lost = {"ok": False, "phase": "failed", "chosen": None, "playing": None}
+        self.assertEqual(  # An older PodConnect.
+            await self.call("music_choose_standard", {"profile_id": "nora"}),
+            {**lost, "reason": "needs_update"},
+        )
+        said = {"ok": False, "phase": "failed", "reason": "needs_phone", "chosen": ENTRY}
+        self.hass.services.async_register(
+            "podconnect",
+            "choose_standard",
+            self.answer("choose_standard", {**said, "playing": ENTRY, "secret": "x"}),
+            supports_response=SupportsResponse.ONLY,
+        )
+        with self.assertRaises(Unauthorized):
+            await self.call("music_choose_standard", {"profile_id": "nora"}, Context())
+        result = await self.call("music_choose_standard", {"profile_id": "nora"})
+        self.assertEqual(result, {**said, "playing": ENTRY})
+        self.assertEqual(
+            self.calls, [("choose_standard", {"config_entry_id": ENTRY, "profile_id": "nora"})]
+        )
+        with self.assertRaises(vol.Invalid):
+            await self.call("music_choose_standard", {"profile_id": "a b"})
+
+    async def test_a_shelf_waits_the_few_seconds_podconnect_asks_for(self):
+        self.profiles(ENTRY)
+        tries = []
+
+        async def shelf(call):
+            tries.append(1)
+            if len(tries) < 3:
+                too_soon = RuntimeError("local budget")
+                too_soon.local_budget, too_soon.retry_after = True, 0.01
+                raise HomeAssistantError("Spotify rate limited top_tracks") from too_soon
+            return {"tracks": [{"name": "Holocene", "artist": "Bon Iver", "uri": URI}]}
+
+        self.hass.services.async_register(
+            "podconnect", "top_tracks", shelf, supports_response=SupportsResponse.ONLY
+        )
+        found = await self.call("music_shelf", {"shelf": "top_tracks"})
+        self.assertEqual((found["ok"], len(found["tracks"]), len(tries)), (True, 1, 3))
+
     async def test_a_lost_answer_is_unknown_and_never_sent_again(self):
         self.profiles(ENTRY)
         lost = {"ok": False, "phase": "failed", "reason": "unknown", "chosen": None}

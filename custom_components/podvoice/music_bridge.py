@@ -139,7 +139,7 @@ def account_key(hass: HomeAssistant, entry_id: str | None = None) -> str | None:
 
 
 def _home(hass: HomeAssistant) -> str | None:
-    """PodConnect's own loaded entry: »Huset«. Added profiles only keep a login."""
+    """PodConnect's own loaded entry: the first account, which has the rooms. Added ones only keep a login."""
     for entry in hass.config_entries.async_entries(PODCONNECT):
         if getattr(getattr(entry, "runtime_data", None), "active", False):
             return entry.entry_id
@@ -147,7 +147,7 @@ def _home(hass: HomeAssistant) -> str | None:
 
 
 def says_whose(hass: HomeAssistant, handler):
-    """A list service whose answer carries the profile it was read for (`account`; absent is »Huset«).
+    """A list service whose answer carries the profile it was read for (`account`; absent is the first account).
 
     An answer that arrives after the profile changed is refused: the panel never keeps it under the new one.
     """
@@ -163,17 +163,22 @@ def says_whose(hass: HomeAssistant, handler):
     return answered
 
 
-async def music_choose_profile(hass: HomeAssistant, profile_id: str) -> dict:
-    """Ask PodConnect once to use a profile's Spotify. Without a readable answer the outcome is unknown."""
+async def music_choose_profile(
+    hass: HomeAssistant, profile_id: str, service: str = "choose_profile"
+) -> dict:
+    """Ask PodConnect once to use a profile's Spotify, or (choose_standard) to make it the one the wall goes back to.
+
+    Without a readable answer the outcome is unknown.
+    """
     lost = {"ok": False, "phase": "failed", "reason": "unknown", "chosen": None, "playing": None}
     home = _home(hass)
-    if home is None or not hass.services.has_service(PODCONNECT, "choose_profile"):
+    if home is None or not hass.services.has_service(PODCONNECT, service):
         return {**lost, "reason": "needs_update"}
     try:
         async with asyncio.timeout(_CHOOSE_BUDGET):
             reply = await hass.services.async_call(
                 PODCONNECT,
-                "choose_profile",
+                service,
                 {"config_entry_id": home, "profile_id": profile_id},
                 blocking=True,
                 return_response=True,
@@ -183,6 +188,41 @@ async def music_choose_profile(hass: HomeAssistant, profile_id: str) -> dict:
     if not isinstance(reply, dict) or type(reply.get("ok")) is not bool:
         return lost
     return {key: reply[key] if type(reply.get(key)) in (str, bool) else None for key in lost}
+
+
+def own_wait(error: BaseException | None) -> float | None:
+    """How long PodConnect's own budget asks a read to wait: a few seconds. None: it is not about that.
+
+    PodConnect spreads its calls so that Spotify never has to say stop. Its »not yet« is worded like Spotify's pause,
+    but the error behind it says whose it is (podconnect/api.py SpotifyBudgetExceeded).
+    """
+    for _ in range(4):
+        if error is None:
+            return None
+        if getattr(error, "local_budget", False) is True:
+            wait = getattr(error, "retry_after", None)
+            return float(wait) if isinstance(wait, int | float) and wait > 0 else 1.0
+        error = error.__cause__
+    return None
+
+
+async def patient(read: Callable[[], Awaitable[Any]], budget: float) -> Any:
+    """A read that waits out PodConnect's own »not yet«, all within `budget` seconds. Then its last answer stands."""
+    not_yet: HomeAssistantError | None = None
+    try:
+        async with asyncio.timeout(budget):
+            while True:
+                try:
+                    return await read()
+                except HomeAssistantError as error:
+                    if (wait := own_wait(error)) is None:
+                        raise
+                    not_yet = error
+                await asyncio.sleep(wait)
+    except TimeoutError:
+        if not_yet is None:
+            raise
+        raise not_yet from not_yet.__cause__
 
 
 async def podconnect(hass: HomeAssistant, service: str, data: dict) -> Any:
@@ -1260,7 +1300,7 @@ async def music_shelf(hass: HomeAssistant, shelf: str) -> dict:
         raise HomeAssistantError("Unknown shelf")
     last, whose = _last_shelves(hass), account_key(hass)
     try:
-        response = await podconnect(hass, shelf, {})
+        response = await patient(lambda: podconnect(hass, shelf, {}), _READ_BUDGET)
     except HomeAssistantError as error:
         # PodConnect says »rate limited« in its own words (the text is never shown): the last rows stay, marked.
         if "rate limit" in str(error).lower():
@@ -1413,6 +1453,10 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         await signed_in(call)
         return await music_choose_profile(hass, call.data["profile_id"])
 
+    async def choose_standard(call: ServiceCall) -> dict:
+        await signed_in(call)
+        return await music_choose_profile(hass, call.data["profile_id"], "choose_standard")
+
     async def rooms(call: ServiceCall) -> dict:
         await signed_in(call)
         return await speaker_rooms(hass)
@@ -1421,6 +1465,7 @@ async def async_setup_services(hass: HomeAssistant, entry: ConfigEntry) -> list[
         ("speaker_rooms", rooms, SPEAKER_ROOMS_SCHEMA),
         ("music_shelf", says_whose(hass, shelf), SHELF_SCHEMA),
         ("music_choose_profile", choose_profile, CHOOSE_PROFILE_SCHEMA),
+        ("music_choose_standard", choose_standard, CHOOSE_PROFILE_SCHEMA),
         ("music_queue", queue, QUEUE_SCHEMA),
         ("music_queue_play", queue_play, QUEUE_PLAY_SCHEMA),
         ("music_queue_add", queue_add, QUEUE_ADD_SCHEMA),
