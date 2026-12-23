@@ -40,7 +40,8 @@ export type ScreenId =
   | 'answers'
   | 'tasks'
   | 'recipes'
-  | 'recipe';
+  | 'recipe'
+  | 'house';
 
 // The player's 'music' shortcut opens Kø in Find musik. It has no screen or stack layer of its own.
 export type Destination = ScreenId | 'music';

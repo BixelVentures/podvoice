@@ -96,6 +96,34 @@ class PanelWebsocketTests(unittest.IsolatedAsyncioTestCase):
         released = await self.call(type="podvoice/panel_leave", web_client="a" * 32)
         self.assertTrue(released["success"])
 
+    async def test_the_house_is_read_by_any_signed_in_user_and_never_by_others(self):
+        self.assertEqual((await self.call(type="podvoice/house_read"))["result"], {"house": None})
+        from custom_components.podvoice import house
+
+        # A made-up house: the family's own plan is never in the repository.
+        plan = {
+            "schema_version": 1,
+            "storeys": [
+                {
+                    "name": "Lastrum",
+                    "outline": [[0, 0], [9, 0], [9, 9]],
+                    "rooms": [{"name": "Kabys", "outline": [[0, 0], [9, 0], [9, 9]]}],
+                    "stairs": [],
+                    "openings": [],
+                }
+            ],
+        }
+        await house.async_save_plan(self.hass, plan)
+        self.assertEqual((await self.call(type="podvoice/house_read"))["result"], {"house": plan})
+        # A stored file that is no plan any more counts as none.
+        await house.async_save_plan(self.hass, {"schema_version": 1})
+        self.assertEqual((await self.call(type="podvoice/house_read"))["result"], {"house": None})
+        ws = await self.client.ws_connect("/api/websocket")
+        self.addAsyncCleanup(ws.close)
+        await ws.receive_json()
+        await ws.send_json({"id": 1, "type": "podvoice/house_read"})
+        self.assertEqual((await ws.receive_json())["type"], "auth_invalid")
+
     async def test_timer_subscribe_pushes_a_full_snapshot_on_every_change(self):
         msg_id = await self.send(type="podvoice/timer_subscribe", endpoint=ROOM)
         result = await self.receive()

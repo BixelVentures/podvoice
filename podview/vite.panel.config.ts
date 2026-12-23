@@ -60,6 +60,8 @@ const panelAssets: Plugin = {
 // The modules only a lazily loaded screen (or the kit gallery) uses; any other module is part of the start chunk.
 const LAZY_ONLY = [
   /[\\/]src[\\/]panel[\\/]screens[\\/](FindMusic|Radio|Robot|robot-cleaning|robot-base|Vehicle)\.tsx$/,
+  /[\\/]src[\\/]panel[\\/]screens[\\/](House|house-model|house-camera|house-paint|house-stage)\.tsx?$/,
+  /[\\/]src[\\/]lib[\\/]ha[\\/]house\.ts$/,
   /[\\/]src[\\/]panel[\\/]screens[\\/](Recipes|RecipeAdd|recipe-add)\.tsx?$/,
   /[\\/]src[\\/]ui[\\/]gallery[\\/]/,
   /[\\/]src[\\/]ui[\\/](Shelf|Radio|QrCode)\.tsx$/,

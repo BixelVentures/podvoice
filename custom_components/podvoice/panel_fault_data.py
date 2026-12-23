@@ -11,7 +11,10 @@ RETENTION = 14 * DAY
 MAX_BUCKETS = 1400
 MAX_RECEIPTS = 2500
 SCREENS = frozenset(
-    "home music find radio lights weather timers robot vehicle answers tasks recipes recipe rest queue other".split()
+    (
+        "home music find radio lights weather timers robot vehicle answers tasks recipes recipe house "
+        "rest queue other"
+    ).split()
 )
 DEVICE_EVENTS = {
     "wake_activation_needed": "blocked",

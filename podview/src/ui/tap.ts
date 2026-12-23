@@ -150,6 +150,25 @@ export function cancelPendingTaps(win: Window): void {
   }
 }
 
+// Three fingers together (panel/three-fingers.ts): what each finger had started is called off, not finished.
+let handed = false;
+
+/** Calls off everything the fingers on the glass have started; nothing new starts until releaseTouches(). */
+export function holdTouches(win: Window): void {
+  handed = true;
+  const pointers = [...installed.get(win)?.keys() ?? []];
+  cancelPendingTaps(win);
+  // React Aria's slider track lets go of a finger that has not moved only when it lifts (never on a cancellation).
+  for (const pointerId of pointers) win.dispatchEvent(new PointerEvent('pointerup', {pointerId}));
+}
+
+export function releaseTouches(): void {
+  handed = false;
+}
+
+/** The fingers on the glass are one hand's gesture: a level they moved goes back to where it was (Slider.tsx). */
+export const touchesHeld = () => handed;
+
 /** Starts following pointers in this window (the kit's pressables call it on mount; it is idempotent). */
 export function installTapGuard(win?: Window): void {
   const target = win ?? (typeof window === 'undefined' ? null : window);

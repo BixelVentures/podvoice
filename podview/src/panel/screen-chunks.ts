@@ -10,9 +10,10 @@ export const RobotChunk = lazyScreen(() => import('./screens/Robot').then(module
 export const VehicleChunk = lazyScreen(() => import('./screens/Vehicle').then(module => module.VehicleScreen));
 export const RecipesChunk = lazyScreen(() => import('./screens/Recipes').then(module => module.RecipesScreen));
 export const RecipeChunk = lazyScreen(() => import('./screens/Recipes').then(module => module.RecipeScreen));
+export const HouseChunk = lazyScreen(() => import('./screens/House').then(module => module.HouseScreen));
 
 /** Fetches every screen chunk (the warm-up's last step; tests load them before they start). */
-const CHUNKS = [FindMusicChunk, RadioChunk, RobotChunk, VehicleChunk, RecipesChunk, RecipeChunk];
+const CHUNKS = [FindMusicChunk, RadioChunk, RobotChunk, VehicleChunk, RecipesChunk, RecipeChunk, HouseChunk];
 export const preloadScreens = () => Promise.all(CHUNKS.map(chunk => chunk.preload()));
 
 /** The warm-up's way: one chunk after the other, never a burst of requests; one that fails does not stop the rest. */

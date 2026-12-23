@@ -46,7 +46,7 @@ function validDeviceCode(action: string, code: string) {
 
 const screens = new Set([
   'home', 'music', 'find', 'radio', 'lights', 'weather', 'timers', 'robot', 'vehicle', 'answers', 'tasks',
-  'recipes', 'recipe', 'rest', 'queue', 'other',
+  'recipes', 'recipe', 'house', 'rest', 'queue', 'other',
 ]);
 const actions = new Set([
   ...Object.keys(deviceEvents),

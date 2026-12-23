@@ -148,12 +148,14 @@ def async_register_panel_websocket(hass: HomeAssistant) -> None:
         return
     hass.data[_REGISTERED_KEY] = True
     panel_health(hass)
+    from .house import register_house
     from .panel_faults import register_panel_faults
     from .panel_stall import register_panel_stall
     from .wall_talk import register_wall_talk
 
     register_panel_faults(hass)
     register_panel_stall(hass)
+    register_house(hass)
     # The wall's long-press conversation on Svar: PodVoice's talk engine, relayed (wall_talk.py).
     register_wall_talk(hass)
     for command in (

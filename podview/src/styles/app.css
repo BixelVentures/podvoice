@@ -91,6 +91,10 @@
   [data-pv-scroll] [data-pressed] {
     transition-delay: 100ms !important;
   }
+  /* Three fingers on the glass (panel/three-fingers.ts): no list scrolls under them. */
+  html[data-pv-hand] [data-pv-scroll] {
+    overflow: hidden !important;
+  }
   [data-pv-moved][data-pressed],
   [data-pv-moved] [data-pressed] {
     scale: none !important;

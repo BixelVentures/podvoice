@@ -24,6 +24,8 @@ export function failureCode(failure: HaFailure) {
 }
 
 export const NO_ANSWER = 'timeout';
+// The integration in Home Assistant is older than this page.
+export const UNKNOWN_COMMAND = 'Home Assistant kender ikke kommandoen';
 // A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
 export const aboutProfile = (reason: string) =>
   / et andet sted$|profilen er ledig$|Spotify-profil$/.test(reason);
@@ -139,7 +141,7 @@ export const RULES: readonly Rule[] = [
   {fault: 'policy', code: 'not_allowed', text: 'Home Assistant tillader ikke handlingen'},
   {code: 'not_found', message: /entity/i, text: 'Enheden findes ikke i Home Assistant'},
   {code: 'not_found', text: 'Funktionen findes ikke i Home Assistant'},
-  {code: 'unknown_command', text: 'Home Assistant kender ikke kommandoen'},
+  {code: 'unknown_command', text: UNKNOWN_COMMAND},
   {code: 'invalid_format', text: 'Home Assistant afviste kommandoens data'},
 ];
 
