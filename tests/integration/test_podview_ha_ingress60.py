@@ -248,6 +248,7 @@ async def test_a_recipe_delete_is_for_the_integration_only_and_names_one_recipe(
 async def test_the_wall_adds_a_link_on_loopback_and_shares_the_phone_journal(ingress, monkeypatch):
     # Opskrifter → + »Tilføj opskrift«: podvoice.recipe_add relays it on loopback, without the upload code.
     from gatekeeper import recipe_import
+    from gatekeeper.recipe_submissions import RECIPE_SHORTCUT_VERSION
 
     page = (
         "<script type='application/ld+json'>"
@@ -279,7 +280,7 @@ async def test_the_wall_adds_a_link_on_loopback_and_shares_the_phone_journal(ing
     # The phone's share of the same page is the same recipe.
     token = "x" * 32
     ingress.bridge.recipe_upload_token = token
-    phone = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "3"}
+    phone = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": str(RECIPE_SHORTCUT_VERSION)}
     shared = await ingress.client.post(
         "/internal/recipes/submissions", headers=phone, json={"url": body["url"] + "?utm_source=x"}
     )

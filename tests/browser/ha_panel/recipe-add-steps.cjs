@@ -8,8 +8,8 @@
 // 4. A 404 page → »Prøv igen« → the page answers now → saved (the retry clears the refusal: retry: true).
 // 5. The add-on down → offline → »Prøv igen« succeeds.
 // 6. An import over 8 s → the slow line → the sheet closed → a notice and »Ny«.
-// 7. »Fra iPhone« → »Brug genvej via iPhone«: the QR opens the setup page (its token), the wall shows neither the address
-//    nor the code → »Tilbage« twice.
+// 7. »Opsæt iPhone«, a sheet of its own: the QR opens the setup page (its token), the wall shows neither the address
+//    nor the code; scanned → ready → a recipe from the iPhone lands with »Ny« and a notice, with no sheet open.
 // 8. The sheet at the top: the form row's bottom is at most 380 px (above the iPad's keyboard).
 
 const adds = page => page.evaluate(() => window.fakeHass.calls.filter(c => c.service === 'recipe_add')
@@ -127,27 +127,29 @@ async function recipeAddSteps(page, base, {sleep, assert}) {
   await recipes.getByText('Gemt: Langsom gryde').waitFor({timeout: 15000});
   await recipes.getByRole('button', {name: /^Langsom gryde, ny,/}).waitFor({timeout: 5000});
 
-  // 7. »Fra iPhone« → »Brug genvej via iPhone« → »Tilbage« twice.
+  // 7. »Opsæt iPhone« is a sheet of its own; each moment of the iPhone; its recipe lands with no sheet open.
   await open();
-  await sheet.getByRole('button', {name: /^Fra iPhone/}).tap();
-  await panel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
-  await sleep(400);
-  await sheet.getByRole('button', {name: /^Brug genvej via iPhone/}).tap();
-  const other = panel.getByRole('dialog', {name: 'Genvej til iPhone'});
-  await other.waitFor();
-  const qr = other.getByRole('img', {name: 'QR-kode til genvejen'});
+  await sheet.getByRole('button', {name: 'Opsæt iPhone'}).tap();
+  const phone = panel.getByRole('dialog', {name: 'Opsæt iPhone'});
+  const qr = phone.getByRole('img', {name: 'QR-kode til genvejen'});
   await qr.waitFor();
-  assert.match(await qr.getAttribute('data-qr'),
-    /^https:\/\/hjem\.example\.org\/api\/podvoice\/recipe_setup\/[\w-]{16,64}$/);
-  const shown = await other.textContent();
+  assert.match(await qr.getAttribute('data-qr'), /^https:\/\/hjem\.example\.org\/api\/podvoice\/g\/[\w-]{16,64}$/);
+  await panel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor({state: 'detached'});
+  const shown = await phone.textContent();
   assert.ok(!shown.includes('hjem.example.org') && !shown.includes('uuuu'), 'the wall shows no address or code');
+  const says = event => page.evaluate(value => window.fakeRecipes.phoneEvent(window.fakeHass, value), event);
+  await says({event: 'scanned'});
+  await phone.getByText('Fortsæt på iPhonen').waitFor();
+  await says({event: 'connected', phones: ['Mors iPhone']});
+  await phone.getByText('Mors iPhone er klar').waitFor();
   await sleep(400);
-  await sheet.getByRole('button', {name: 'Tilbage'}).tap();
-  await panel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
-  await sleep(400);
-  await sheet.getByRole('button', {name: 'Tilbage'}).tap();
-  await panel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
-  await close();
+  await phone.getByRole('button', {name: 'Færdig'}).tap();
+  await sheet.waitFor({state: 'detached'});
+  await page.evaluate(() => {
+    window.fakeRecipes.phoneEvent(window.fakeHass, window.fakeRecipes.phoneSaves('https://mormor.dk/is', 'Mormors is'));
+  });
+  await recipes.getByRole('button', {name: /^Mormors is, ny,/}).waitFor({timeout: 5000});
+  await recipes.getByText('Gemt: Mormors is').waitFor();
 }
 
 module.exports = {recipeAddSteps};

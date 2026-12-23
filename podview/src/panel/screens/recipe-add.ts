@@ -2,8 +2,9 @@
 // Opskrifter loses nothing (a reload does; the add-on's upload journal keeps every outcome). One press sends one link
 // (podvoice.recipe_add); a page still being fetched is followed by its receipt id in the journal (podvoice.recipe_uploads)
 // every 2 s for at most 30 s. A saved recipe carries »Ny« on its card until it is opened or the panel reloads, and so
-// does one an iPhone saved while Opskrifter is shown (the journal's 60-s read sees a saved id it has not seen). No AI is
-// involved: the add-on's import is deterministic.
+// does one an iPhone saved (the journal, read every minute and at once when an iPhone sends, has a saved id not seen
+// before; recipe-phone.ts), which also gives the notice while Opskrifter is shown. No AI is involved: the add-on's
+// import is deterministic.
 import type {QueryClient} from '@tanstack/react-query';
 import {create} from 'zustand';
 import {recordFault} from '../../lib/diagnostics/faults';
@@ -301,20 +302,22 @@ export async function submitAdd(client: QueryClient, {retry = false}: {retry?: b
   }
 }
 
-/** The journal as Opskrifter reads it every minute: a saved id not seen before (an iPhone's share) reads the
- *  catalogue again and badges that card »Ny«. The first read only learns what is there. */
+/** The journal as Opskrifter reads it: a saved id not seen before (an iPhone's share) reads the catalogue again,
+ *  badges that card »Ny« and says so above the grid. The first read learns what is there: only what was saved since
+ *  this panel started is »Ny«, and that is no news to announce. */
 export function noteJournal(client: QueryClient, rows: readonly RecipeUpload[]) {
   const state = useRecipeAdd.getState();
   const saved = rows.filter(row => row.status === 'saved');
-  if (state.seen === null) {
-    useRecipeAdd.setState({seen: saved.map(row => row.id)});
-    return;
-  }
-  const seen = state.seen;
+  const seen = state.seen ?? saved.filter(row => (row.updatedAt ?? 0) < performance.timeOrigin).map(row => row.id);
+  if (!state.seen) useRecipeAdd.setState({seen});
   const arrived = saved.filter(row => !seen.includes(row.id));
   if (!arrived.length) return;
   const keys = arrived.flatMap(row => (row.url ? [row.url] : row.title ? [titleKey(row.title)] : []));
-  useRecipeAdd.setState({seen: [...seen, ...arrived.map(row => row.id)],
+  const latest = arrived.reduce((a, b) => ((b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a));
+  // The wall's own add on its way says its own end.
+  const news = state.seen && !busy(state.phase) && latest.title
+    ? {notice: {id: `phone-${latest.id}`, level: 'ok' as const, title: savedText(latest.title)}} : {};
+  useRecipeAdd.setState({...news, seen: [...seen, ...arrived.map(row => row.id)],
     fresh: [...state.fresh, ...keys.filter(key => !state.fresh.includes(key))]});
   void client.invalidateQueries({queryKey: recipesKeyAll});
 }

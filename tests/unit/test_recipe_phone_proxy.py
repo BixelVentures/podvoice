@@ -1,6 +1,6 @@
 """Inert HA-boundary checks; no HA instance or network socket is used."""
 
-import importlib.util
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -62,10 +62,14 @@ async def test_ha_relay_always_preserves_or_supplies_feedback(monkeypatch, paylo
     sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda _: (
         Session()
     )
-    module_path = Path(__file__).parents[2] / "custom_components/podvoice/recipe_upload.py"
-    spec = importlib.util.spec_from_file_location("isolated_recipe_upload", module_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    package = ModuleType("isolated_podvoice")
+    package.__path__ = [str(Path(__file__).parents[2] / "custom_components/podvoice")]
+    monkeypatch.setitem(sys.modules, "isolated_podvoice", package)
+    phones = ModuleType("isolated_podvoice.recipe_phones")
+    phones.receipt_event = phones.recipe_phones = None
+    monkeypatch.setitem(sys.modules, "isolated_podvoice.recipe_phones", phones)
+    monkeypatch.delitem(sys.modules, "isolated_podvoice.recipe_upload", raising=False)
+    module = importlib.import_module("isolated_podvoice.recipe_upload")
     request = SimpleNamespace(
         headers=CIMultiDict(Authorization="Bearer dedicated-test-token"), method="POST"
     )

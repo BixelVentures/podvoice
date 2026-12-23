@@ -1,10 +1,11 @@
-"""The versioned iPhone shortcut "Opskrifter til PodView" and what the server accepts from it."""
+"""The versioned iPhone shortcut "Gem i PodView" and what the server accepts from it."""
 
 from __future__ import annotations
 
 import json
 import logging
 import plistlib
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -22,8 +23,8 @@ from gatekeeper.recipe_submissions import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "podvoice/shortcuts/opskrifter-til-podview.plist"
-SIGNED = ROOT / "podview/public/assets/opskrifter-til-podview.shortcut"
+TEMPLATE = ROOT / "podvoice/shortcuts/gem-i-podview.plist"
+SHIPPED = ROOT / "podview/public/assets/gem-i-podview.shortcut"
 URL = "https://example.com/opskrift/boller"
 TOKEN = "s3cret-upload-code-" + "x" * 20
 CURRENT = RECIPE_SHORTCUT_VERSION
@@ -35,28 +36,36 @@ def _fields(param: dict) -> dict:
     return {item["WFKey"]["Value"]["string"]: item for item in items}
 
 
-def test_template_is_secret_free_and_matches_server_version():
-    template = plistlib.loads(TEMPLATE.read_bytes())
-    actions = template["WFWorkflowActions"]
-    post = next(
+def _actions(kind: str) -> list[dict]:
+    return [
         a["WFWorkflowActionParameters"]
-        for a in actions
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.downloadurl"
-    )
-    assert post["WFHTTPMethod"] == "POST" and post["WFHTTPBodyType"] == "JSON"
-    headers, body = _fields(post["WFHTTPHeaders"]), _fields(post["WFJSONValues"])
-    assert headers["X-PodView-Shortcut"]["WFValue"]["Value"]["string"] == str(
-        RECIPE_SHORTCUT_VERSION
-    )
-    assert body["shortcut"]["WFValue"]["Value"]["string"] == str(RECIPE_SHORTCUT_VERSION)
-    assert set(body) == {"url", "text", "shortcut"}
-    # The upload code is a variable from the import question, never a literal.
-    authorization = headers["Authorization"]["WFValue"]["Value"]
-    assert authorization["string"] == "Bearer ￼"
-    assert set(authorization["attachmentsByRange"]) == {"{7, 1}"}
-    questions = template["WFWorkflowImportQuestions"]
-    assert [q["Text"].split(":")[0] for q in questions] == ["PodView-adresse", "Uploadkode"]
-    assert all(q["DefaultValue"] == "" for q in questions)
+        for a in plistlib.loads(TEMPLATE.read_bytes())["WFWorkflowActions"]
+        if a["WFWorkflowActionIdentifier"] == f"is.workflow.actions.{kind}"
+    ]
+
+
+def _source(token: dict, position: str = "{0, 1}") -> str:
+    return token["Value"]["attachmentsByRange"][position]["OutputUUID"]
+
+
+def test_a_shipped_shortcut_is_signed():
+    """scripts/build-recipe-shortcut.sh signs it on a Mac; the build and the wall do without it until then."""
+    if SHIPPED.exists():
+        assert SHIPPED.read_bytes()[:4] == b"AEA1"
+    config = (ROOT / "podview/vite.panel.config.ts").read_text()
+    assert "copy('assets/gem-i-podview.shortcut')" in config
+
+
+def test_the_template_holds_no_secret_no_address_and_asks_nothing():
+    """It is signed once and ships with every build, so it must be the same for every home."""
+    assert RECIPE_SHORTCUT_VERSION == 4
+    template = plistlib.loads(TEMPLATE.read_bytes())
+    assert template["WFWorkflowImportQuestions"] == []
+    raw = TEMPLATE.read_text()
+    assert "nabu.casa" not in raw and ".local" not in raw and "example" not in raw
+    assert set(re.findall(r'https?://[^<"\s]+', raw)) == {
+        "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+    }
     assert {
         "WFURLContentItem",
         "WFSafariWebPageContentItem",
@@ -64,97 +73,56 @@ def test_template_is_secret_free_and_matches_server_version():
         "WFRichTextContentItem",
     } <= set(template["WFWorkflowInputContentItemClasses"])
     assert "ActionExtension" in template["WFWorkflowTypes"]
-    # Every variable reference points at an action that exists.
-    uuids = {a["WFWorkflowActionParameters"].get("UUID") for a in actions}
-    raw = TEMPLATE.read_text()
-    assert set(_output_uuids(template)) <= uuids
-    # Changed in version 2: any pasted Home Assistant address is normalised to the recipe
-    # endpoint on that host, so the path is in the template; no host and no code are.
-    assert "Bearer " in raw and "nabu.casa" not in raw
-    replaces = [
-        a["WFWorkflowActionParameters"]
-        for a in actions
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.text.replace"
-    ]
-    assert [r["WFReplaceTextReplace"] for r in replaces] == [
-        "https://",
-        "$1/api/podvoice/recipe-submissions",
-        "",
-    ]
-    assert (
-        post["WFURL"]["Value"]["attachmentsByRange"]["{0, 1}"]["OutputUUID"]
-        == (replaces[1]["UUID"])
-    )
-    code = authorization["attachmentsByRange"]["{7, 1}"]["OutputUUID"]
-    assert code == replaces[2]["UUID"]
-    assert (
-        replaces[2]["WFInput"]["Value"]["attachmentsByRange"]["{0, 1}"]["OutputUUID"]
-        == (actions[questions[1]["ActionIndex"]]["WFWorkflowActionParameters"]["UUID"])
-    )
-    # A reply without a message still tells the user what to do.
-    shown = [
-        a["WFWorkflowActionParameters"]["Text"]["Value"]["string"]
-        for a in actions
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.showresult"
-    ]
-    assert shown[-1].startswith("PodView svarede ikke")
-
-
-def test_version_3_guards_the_address_and_the_code_before_any_request():
-    """v3: a blank or wrong address and an empty code are told in PodView's words before Get Contents of URL runs
-    (no »gyldig URL-adresse« from iOS); the questions and the no-answer text point to Opskrifter → + → Fra iPhone."""
-    assert RECIPE_SHORTCUT_VERSION == 3
-    template = plistlib.loads(TEMPLATE.read_bytes())
     actions = template["WFWorkflowActions"]
-    kinds = [a["WFWorkflowActionIdentifier"] for a in actions]
-    request = kinds.index("is.workflow.actions.downloadurl")
-    match = kinds.index("is.workflow.actions.text.match")
-    assert match < request
-    pattern = actions[match]["WFWorkflowActionParameters"]
-    assert pattern["WFMatchTextPattern"] == r"^https?://[^/\s]+/api/podvoice/recipe-submissions$"
-    # The match reads the normalised address (the second replace), the code guard the stripped code (the third).
-    replaces = [
-        a["WFWorkflowActionParameters"]["UUID"]
-        for a in actions
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.text.replace"
-    ]
-    assert pattern["text"]["Value"]["attachmentsByRange"]["{0, 1}"]["OutputUUID"] == replaces[1]
-    guards = [
-        (index, a["WFWorkflowActionParameters"])
-        for index, a in enumerate(actions)
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.conditional"
-        and a["WFWorkflowActionParameters"].get("WFCondition") == 101
-    ]
-    assert [index < request for index, _ in guards] == [True, True]
-    watched = [g["WFInput"]["Variable"]["Value"]["OutputUUID"] for _, g in guards]
-    assert watched == [pattern["UUID"], replaces[2]]
-    shown = [
-        (index, a["WFWorkflowActionParameters"]["Text"]["Value"]["string"])
-        for index, a in enumerate(actions)
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.showresult"
-    ]
-    assert [text for index, text in shown if index < request] == [
-        "PodView-adressen mangler eller er forkert. Slet genvejen, og sæt den op igen fra PodView.",
-        "Uploadkoden mangler. Slet genvejen, og sæt den op igen fra PodView.",
-    ]
-    # Each guard stops the shortcut after its message.
-    for index, _ in guards:
-        assert kinds[index + 2] == "is.workflow.actions.exit"
-    assert (
-        shown[-1][1]
-        == "PodView svarede ikke. Tjek adressen i PodView: Opskrifter \u2192 + \u2192 Fra iPhone"
-    )
-    assert [q["Text"] for q in template["WFWorkflowImportQuestions"]] == [
-        "PodView-adresse: skriv adressen fra PodView under Opskrifter \u2192 + \u2192 Fra iPhone",
-        "Uploadkode: skriv koden fra samme sted",
-    ]
+    # Every variable reference points at an action that ran before it.
+    seen: set[str] = set()
+    for action in actions:
+        assert set(_output_uuids(action)) <= seen
+        seen.add(action["WFWorkflowActionParameters"].get("UUID"))
     # Every If has its End If.
-    groups = {}
-    for a in actions:
-        if a["WFWorkflowActionIdentifier"] == "is.workflow.actions.conditional":
-            p = a["WFWorkflowActionParameters"]
-            groups.setdefault(p["GroupingIdentifier"], []).append(p["WFControlFlowMode"])
-    assert all(modes[0] == 0 and modes[-1] == 2 for modes in groups.values())
+    groups: dict[str, list[int]] = {}
+    for step in _actions("conditional"):
+        groups.setdefault(step["GroupingIdentifier"], []).append(step["WFControlFlowMode"])
+    assert all(modes in ([0, 2], [0, 1, 2]) for modes in groups.values())
+    # The last action gives nothing on: x-success would otherwise carry the output (the code) in an address.
+    assert actions[-1]["WFWorkflowActionIdentifier"] == "is.workflow.actions.nothing"
+
+
+def test_a_setup_link_connects_and_keeps_the_answer_in_the_shortcuts_file():
+    connect, _ = _actions("downloadurl")
+    first_if = _actions("conditional")[0]
+    # The path is the one the setup page starts the shortcut with (recipe_setup.py).
+    source = (ROOT / "custom_components/podvoice/recipe_setup.py").read_text()
+    path = re.search(r'^PATH = "(.+)"$', source, re.M).group(1)
+    assert first_if["WFConditionalActionString"] == path + "/"
+    assert first_if["WFInput"]["Variable"]["Value"]["OutputUUID"] == _source(connect["WFURL"])
+    assert connect["WFHTTPMethod"] == "POST"
+    assert set(_fields(connect["WFJSONValues"])) == {"phone", "shortcut"}
+    save, read = _actions("documentpicker.save")[0], _actions("documentpicker.open")[0]
+    assert save["WFFileDestinationPath"] == read["WFGetFilePath"]
+    assert save["WFAskWhereToSave"] is False and save["WFSaveFileOverwrite"] is True
+    assert read["WFShowFilePicker"] is False and read["WFFileErrorIfNotFound"] is False
+
+
+def test_a_shared_page_is_sent_with_the_kept_address_and_code():
+    _, send = _actions("downloadurl")
+    values = {step["UUID"]: step["WFDictionaryKey"] for step in _actions("getvalueforkey")}
+    assert values[_source(send["WFURL"])] == "address"
+    headers, body = _fields(send["WFHTTPHeaders"]), _fields(send["WFJSONValues"])
+    authorization = headers["Authorization"]["WFValue"]
+    assert authorization["Value"]["string"] == "Bearer \ufffc"
+    assert values[_source(authorization, "{7, 1}")] == "code"
+    assert set(body) == {"url", "text", "shortcut"}
+    for field in (headers["X-PodView-Shortcut"], body["shortcut"]):
+        assert field["WFValue"]["Value"]["string"] == str(RECIPE_SHORTCUT_VERSION)
+    # Not connected yet: told in plain words, before any request.
+    texts = [step["Text"]["Value"]["string"] for step in _actions("showresult")]
+    assert (
+        "Genvejen er ikke forbundet. Scan koden i PodView: Opskrifter \u2192 + \u2192 Opsæt iPhone."
+        in texts
+    )
+    # A saved recipe is a notification: nothing to dismiss.
+    assert len(_actions("notification")) == 1
 
 
 def _output_uuids(value):
@@ -166,10 +134,6 @@ def _output_uuids(value):
     elif isinstance(value, list):
         for item in value:
             yield from _output_uuids(item)
-
-
-def test_committed_shortcut_is_signed():
-    assert SIGNED.read_bytes()[:4] == b"AEA1"
 
 
 @pytest.mark.parametrize(

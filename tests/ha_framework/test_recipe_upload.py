@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
-from custom_components.podvoice import recipe_upload
+from custom_components.podvoice import recipe_phones, recipe_upload
 
 
 class RecipeUploadTests(unittest.IsolatedAsyncioTestCase):
@@ -36,7 +36,8 @@ class RecipeUploadTests(unittest.IsolatedAsyncioTestCase):
         upstream.router.add_get("/internal/recipes/status", addon)
         async with TestServer(upstream) as backend, ClientSession() as session:
             frontend = web.Application()
-            hass = SimpleNamespace()
+            # The walls that would hear of it: none here (test_podview_recipe_phones.py).
+            hass = SimpleNamespace(data={recipe_phones._KEY: recipe_phones.RecipePhones(None)})
             submissions = recipe_upload.RecipeSubmissionView(hass)
             status = recipe_upload.RecipeStatusView(hass)
             frontend.router.add_post(submissions.url, submissions.post)

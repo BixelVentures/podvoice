@@ -36,7 +36,11 @@ UPLOAD = {
 }
 UPLOADS = {
     "uploads": [{**UPLOAD, "private": "x"}, {"id": "b" * 64, "status": 3, "receivedAt": True}, 7],
-    "shortcut": {"version": 2, "uploadCode": CODE, "outdated": {"seenAt": 1, "version": 1}},
+    "shortcut": {
+        "version": 2,
+        "uploadCode": CODE,
+        "outdated": {"seenAt": 1, "version": 1},
+    },
 }
 
 
@@ -184,6 +188,7 @@ async def rig(monkeypatch):
             auth=SimpleNamespace(async_get_user=get_user),
             url="https://hjem.example.org/",
             external="https://hjem.example.org/",
+            data={bridge.SHORTCUT_KEY: b"AEA1"},
         )
         names = await bridge.async_setup_services(hass, SimpleNamespace())
         yield SimpleNamespace(
@@ -282,6 +287,7 @@ async def test_uploads_the_history_for_a_viewer_and_the_upload_code_for_an_admin
         "shortcut": {
             "version": 2,
             "outdated": True,
+            "ready": True,
             "address": "https://hjem.example.org/api/podvoice/recipe-submissions",
             "external": True,
             "uploadCodeSet": True,
@@ -302,6 +308,8 @@ async def test_only_an_active_signed_in_user_reads_the_uploads(rig, user_id):
 
 
 async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
+    # Nor a signed shortcut in the build.
+    rig.hass.data[rig.bridge.SHORTCUT_KEY] = None
     rig.hass.url = None
     rig.hass.external = None
     rig.uploads["body"] = {
@@ -315,6 +323,7 @@ async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
         "shortcut": {
             "version": 2,
             "outdated": False,
+            "ready": False,
             "address": None,
             "external": False,
             "uploadCodeSet": False,
@@ -399,7 +408,11 @@ async def test_uploads_carry_the_reason_and_the_existing_link_and_say_when_home_
             {**UPLOAD, "id": "d" * 64, "status": "duplicate", "existing": "https://example.org/x"},
             {**UPLOAD, "id": "e" * 64, "reason": 4, "existing": ["x"]},
         ],
-        "shortcut": {"version": 3, "uploadCode": None, "outdated": None},
+        "shortcut": {
+            "version": 3,
+            "uploadCode": None,
+            "outdated": None,
+        },
     }
     result = await rig.bridge.read_uploads(rig.hass, admin=False)
     assert result["uploads"][0]["reason"] == "not_found"

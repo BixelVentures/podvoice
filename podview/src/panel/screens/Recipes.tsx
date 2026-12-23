@@ -43,6 +43,8 @@ import {
 } from '../../ui';
 import type {CoverItem, StepState} from '../../ui';
 import {RecipeAddSheet} from './RecipeAdd';
+import {RecipePhoneSheet} from './RecipePhone';
+import {followPhones} from './recipe-phone';
 import {
   addTiming, clearAddNotice, closeAddSheet, findAdded, isFresh, markOpened, noteJournal, openAddSheet, revealDone,
   useRecipeAdd,
@@ -181,7 +183,7 @@ function ViewLayer({reduced, children}: {reduced: boolean; children: ReactNode})
 // The new view starts this far into the old one's fade (half the fade token).
 const VIEW_OVERLAP_S = 0.08;
 
-// The journal while Opskrifter is shown (every minute): an iPhone's new recipe reads the catalogue and gets »Ny«; and
+// The journal while Opskrifter is shown (every minute, and at once when an iPhone sends): its recipe gets »Ny«; and
 // a confirmed import on this panel brings the card into view however the sheet was dismissed.
 function useAddedRecipes(recipes: Recipe[], shown: string | null) {
   const client = useQueryClient();
@@ -191,6 +193,7 @@ function useAddedRecipes(recipes: Recipe[], shown: string | null) {
   useEffect(() => {
     if (rows) noteJournal(client, rows);
   }, [rows, client]);
+  useEffect(() => followPhones(client), [client]);
   const reveal = useRecipeAdd(state => state.reveal);
   const sheetOpen = useRecipeAdd(state => state.open);
   const visible = useNav(currentScreen) === 'recipes';
@@ -306,6 +309,7 @@ export function RecipesScreen() {
         closeAddSheet();
         open(added);
       } : null} />
+      <RecipePhoneSheet shortcut={uploads.data?.shortcut ?? null} />
     </section>
   );
 }

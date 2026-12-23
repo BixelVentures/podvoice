@@ -35,9 +35,25 @@ export const uploadsState: {
 export const UPLOAD_CODE = 'u'.repeat(40);
 
 // podvoice/recipe_setup_link (recipe_setup.py): a new setup link per call, for an administrator only. `expiresIn` in
-// seconds; `fail` leaves the answer unreadable; `minted` counts the links handed out.
-export const setupState: {expiresIn: number; fail: boolean; minted: number} = {expiresIn: 600, fail: false, minted: 0};
-export const setupToken = (serial: number) => `setup${String(serial).padStart(4, '0')}${'t'.repeat(23)}`;
+// seconds; `fail` leaves the answer unreadable; `ready`: there is a shortcut to give; `minted` counts the links.
+export const setupState: {expiresIn: number; fail: boolean; ready: boolean; minted: number} = {
+  expiresIn: 600, fail: false, ready: true, minted: 0};
+// podvoice/recipe_phones_subscribe: the connected iPhones. A test plays the moments with `phoneEvent`.
+export const phonesState: {phones: string[]} = {phones: []};
+export function phoneEvent(fake: FakeHass, event: Record<string, unknown>) {
+  if (event.event === 'connected') phonesState.phones = event.phones as string[];
+  for (const {message, push} of fake.subscriptions.values()) {
+    if (message.type === 'podvoice/recipe_phones_subscribe') push(event);
+  }
+}
+/** A recipe an iPhone's shortcut has sent: saved in the catalogue and the journal; its receipt. */
+export function phoneSaves(url: string, title: string) {
+  const id = (++addState.serial).toString(16).padStart(64, '0');
+  recipesState.added = [...recipesState.added, addedRecipe(url, title)];
+  journal({id, url, title, status: 'saved', message: 'Gemt'});
+  return {event: 'receipt', id};
+}
+export const setupToken = (serial: number) => `setup${String(serial).padStart(4, '0')}${'t'.repeat(13)}`;
 
 // podvoice.recipe_add, as the add-on's import answers (recipe_submissions.py's receipts): the page a link names decides,
 // by its path, so a test or the journey picks an outcome by the link it pastes. A link to a recipe in the catalogue is
@@ -123,15 +139,17 @@ function addAnswer(data: Record<string, unknown>): {response: unknown} {
   return {response: {ok: true, id, status: 'saved', title}};
 }
 
-export const fakeRecipes = {recipesState, uploadsState, addState, setupState, addedRecipe};
+export const fakeRecipes = {recipesState, uploadsState, addState, setupState, phonesState, addedRecipe, phoneEvent,
+  phoneSaves};
 
 export function installRecipesFake(fake: FakeHass): void {
   fake.commands.set('podvoice/recipe_setup_link', () => {
     if (!uploadsState.admin) throw Object.assign(new Error('Unauthorized'), {code: 'unauthorized'});
     if (setupState.fail) return {nope: true};
     setupState.minted += 1;
-    return {path: `/api/podvoice/recipe_setup/${setupToken(setupState.minted)}`, expires_in: setupState.expiresIn};
+    return {path: `/api/podvoice/g/${setupToken(setupState.minted)}`, expires_in: setupState.expiresIn};
   });
+  fake.subscribers.set('podvoice/recipe_phones_subscribe', () => ({event: 'phones', phones: phonesState.phones}));
   fake.handle('podvoice.recipe_add', data => addAnswer(data));
   fake.handle('podvoice.recipes_snapshot', () => {
     if (recipesState.mode === 'unavailable') return {response: {ok: false, error: 'addon_unavailable'}};
@@ -152,9 +170,10 @@ export function installRecipesFake(fake: FakeHass): void {
     const state = uploadsState;
     if (state.mode === 'unavailable') return {response: {ok: false, error: 'addon_unavailable'}};
     return {response: {ok: true, uploads: state.mode === 'no_journal' ? null : state.uploads, shortcut: {
-      version: 3, outdated: state.outdated, address: 'https://hjem.example.org/api/podvoice/recipe-submissions',
+      version: 4, outdated: state.outdated, address: 'https://hjem.example.org/api/podvoice/recipe-submissions',
       uploadCodeSet: state.codeSet, uploadCode: state.admin && state.codeSet ? UPLOAD_CODE : null,
       external: addState.external,
+      ready: setupState.ready,
     }}};
   });
 }

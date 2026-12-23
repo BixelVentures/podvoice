@@ -10,7 +10,7 @@ import {z} from 'zod';
 import {useLast} from '../query/kept';
 import {useTogether} from '../query/together';
 import {readTrace, type FaultTrace} from '../diagnostics/cause';
-import {haKeys, READ_RETRY_MS, readService, serviceResponse, transport} from './transport';
+import {haKeys, READ_RETRY_MS, readService, serviceResponse, subscribeHa, transport} from './transport';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
@@ -153,6 +153,8 @@ const shortcutSchema = z.looseObject({
   uploadCode: z.string().max(512).nullable(),
   // Whether this Home Assistant has an address away from home (an older integration does not say).
   external: z.boolean().optional(),
+  // Whether this build carries the signed shortcut (an older integration does not say): else nothing to set up.
+  ready: z.boolean().optional(),
 });
 export type RecipeShortcut = z.infer<typeof shortcutSchema>;
 
@@ -204,16 +206,18 @@ export function useRecipeUploads(generation: number) {
   });
 }
 
-// The iPhone shortcut's setup link (podvoice/recipe_setup_link, custom_components/podvoice/recipe_setup.py): a page on
-// this Home Assistant that the wall's QR code opens on the iPhone, with »Tilføj genvej«, »Kopiér adresse« and »Kopiér
-// kode«, so the wall never shows the address or the code. Only a Home Assistant administrator gets one (denied: HA said
-// so); it lives `expiresIn` seconds, and the wall asks for a new one before then.
+// The iPhone shortcut's setup link (podvoice/recipe_setup_link, custom_components/podvoice/recipe_setup.py): the page
+// the wall's QR code opens on the iPhone. It gets the shortcut and connects it there, so nobody copies an address or
+// a code and the wall shows neither. Only a Home Assistant administrator gets a link (denied: HA said so); it lives
+// `expiresIn` seconds, and the wall asks for a new one before then. The path is short: fewer modules, read from
+// farther away.
 const setupLinkSchema = z.looseObject({
-  path: z.string().regex(/^\/api\/podvoice\/recipe_setup\/[A-Za-z0-9_-]{16,64}$/),
+  path: z.string().regex(/^\/api\/podvoice\/g\/[A-Za-z0-9_-]{16,64}$/),
   expires_in: z.number().positive().max(86_400),
 });
 
-export type SetupLink = {ok: true; path: string; expiresIn: number} | {ok: false; denied: boolean};
+export type SetupLink = {ok: true; path: string; expiresIn: number}
+  | {ok: false; denied: boolean};
 
 export async function mintSetupLink(source = transport): Promise<SetupLink> {
   const hass = source.current();
@@ -226,6 +230,25 @@ export async function mintSetupLink(source = transport): Promise<SetupLink> {
     const code = typeof error === 'object' && error !== null ? (error as {code?: unknown}).code : undefined;
     return {ok: false, denied: code === 'unauthorized'};
   }
+}
+
+// The iPhones that send recipes (podvoice/recipe_phones_subscribe): first the connected ones, then each moment as it
+// happens: a phone has opened the setup page, one is connected, a recipe has come (its id in the journal).
+const phoneNames = z.array(z.string().max(80)).max(20);
+const phoneEventSchema = z.discriminatedUnion('event', [
+  z.looseObject({event: z.literal('phones'), phones: phoneNames}),
+  z.looseObject({event: z.literal('scanned')}),
+  z.looseObject({event: z.literal('connected'), phones: phoneNames}),
+  z.looseObject({event: z.literal('receipt'), id: z.string().max(128)}),
+]);
+export type PhoneEvent = z.infer<typeof phoneEventSchema>;
+
+/** Follows the iPhones until the returned stop is called (an older integration says nothing). */
+export function watchPhones(onEvent: (event: PhoneEvent) => void): () => void {
+  return subscribeHa({type: 'podvoice/recipe_phones_subscribe'}, message => {
+    const parsed = phoneEventSchema.safeParse(message);
+    if (parsed.success) onEvent(parsed.data);
+  });
 }
 
 // »Tilføj opskrift« (Opskrifter → +): one link through our integration (podvoice.recipe_add) to the add-on's import,

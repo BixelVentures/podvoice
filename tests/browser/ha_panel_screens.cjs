@@ -706,11 +706,11 @@ async function compare(page, actual, expected) {
     await shoot('find-musik-soeg');
 
     // Opskrifter's »Tilføj opskrift« (RECIPES-12E): the catalogue's foot, the sheet at the top in each state, its
-    // »Fra iPhone«, »Genvej til iPhone« and »Uploadhistorik« views, a new card marked »Ny«, the empty catalogue and the
+    // »Uploadhistorik«, »Opsæt iPhone« with the code and ready, a new card marked »Ny«, the empty catalogue and the
     // toolbar with five categories, on their own loads, so nothing above sees the added recipes.
     const addShots = ['opskrifter-bund', 'opskrift-tilfoej', 'opskrift-fejl', 'opskrift-fejl-proev-igen',
-      'opskrift-gemt', 'opskrifter-ny', 'opskrift-henter', 'opskrift-fra-iphone', 'opskrift-genvej',
-      'opskrift-historik'];
+      'opskrift-gemt', 'opskrifter-ny', 'opskrift-henter', 'opskrift-historik', 'opskrift-fra-iphone',
+      'opskrift-iphone-klar'];
     // Their own browser context: a page loaded again under the fixed clock starts motion's animations in the future
     // (the clock counts from the context's first page), so a sheet could never close; a new context starts at zero.
     const addContext = await browser.newContext({hasTouch: true, viewport: {width: 1180, height: 820},
@@ -782,19 +782,21 @@ async function compare(page, actual, expected) {
       });
       await send('https://www.valdemarsro.dk/langsom', 'Henter opskriften fra siden …');
       await addShoot('opskrift-henter');
-      await addSheet.getByRole('button', {name: /^Fra iPhone/}).tap();
-      await addPanel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
-      await addShoot('opskrift-fra-iphone');
-      await addSheet.getByRole('button', {name: /^Brug genvej via iPhone/}).tap();
-      await addPanel.getByRole('dialog', {name: 'Genvej til iPhone'}).getByRole('img').waitFor();
-      await addShoot('opskrift-genvej');
-      await addSheet.getByRole('button', {name: 'Tilbage'}).tap();
-      await addPanel.getByRole('dialog', {name: 'Fra iPhone'}).waitFor();
-      await addSheet.getByRole('button', {name: 'Tilbage'}).tap();
-      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
       await addSheet.getByRole('button', {name: /^Uploadhistorik/}).tap();
       await addPanel.getByRole('dialog', {name: 'Uploadhistorik'}).getByRole('list', {name: 'Seneste uploads'}).waitFor();
       await addShoot('opskrift-historik');
+      await addSheet.getByRole('button', {name: 'Tilbage'}).tap();
+      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor();
+      await addSheet.getByRole('button', {name: 'Opsæt iPhone'}).tap();
+      const phone = addPanel.getByRole('dialog', {name: 'Opsæt iPhone'});
+      await phone.getByRole('img').waitFor();
+      await addPanel.getByRole('dialog', {name: 'Tilføj opskrift'}).waitFor({state: 'detached'});
+      await addShoot('opskrift-fra-iphone');
+      await addPage.evaluate(() => {
+        window.fakeRecipes.phoneEvent(window.fakeHass, {event: 'connected', phones: ['Mors iPhone']});
+      });
+      await phone.getByText('Mors iPhone er klar').waitFor();
+      await addShoot('opskrift-iphone-klar');
     }
     if (!ONLY || ONLY.has('opskrifter-tom')) {
       await recipesPage('?recipes=empty');

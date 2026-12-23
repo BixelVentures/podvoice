@@ -90,6 +90,10 @@ ADD_ERRORS = {
 RECEIPT_STATUSES = {"received", "importing", "saved", "duplicate", "rejected", "failed"}
 
 
+# The signed shortcut this build carries (recipe_setup.py reads it once); None: the build has none.
+SHORTCUT_KEY = "podvoice_recipe_shortcut"
+
+
 def _failure(error: str) -> dict[str, Any]:
     return {"ok": False, "error": error}
 
@@ -267,6 +271,8 @@ async def read_uploads(hass: HomeAssistant, *, admin: bool) -> dict[str, Any]:
         "shortcut": {
             "version": shortcut.get("version") if type(shortcut.get("version")) is int else None,
             "outdated": isinstance(outdated, dict),
+            # Without the signed file there is nothing to set up, and the wall does not offer it.
+            "ready": hass.data.get(SHORTCUT_KEY) is not None,
             "address": _address(hass),
             "external": _external(hass),
             "uploadCodeSet": isinstance(code, str) and len(code) >= 32,

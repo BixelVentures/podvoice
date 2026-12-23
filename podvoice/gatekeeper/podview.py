@@ -1020,7 +1020,7 @@ async def _phone_recipes(request: web.Request) -> web.Response:
         return web.json_response(
             {
                 "error": "recipes_denied",
-                "message": _WRONG_UPLOAD_CODE
+                "message": "Forkert uploadkode. Sæt genvejen op igen fra PodView: Opskrifter \u2192 +"
                 if len(token) >= 32
                 else "Upload-koden er ikke sat i PodVoice. Åbn PodView \u2192 Opskrifter",
             },
@@ -1062,10 +1062,6 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     return web.json_response(payload, status=response.status, headers={"Cache-Control": "no-store"})
 
 
-# The add-on's own refusal: a code was sent, and it is not this PodVoice's (HA's 401 is a missing or malformed one).
-_WRONG_UPLOAD_CODE = (
-    "Forkert uploadkode. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
-)
 _SHORTCUT_UPDATE_NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
