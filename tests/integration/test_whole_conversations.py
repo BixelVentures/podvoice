@@ -28,7 +28,7 @@ from gatekeeper.reply import ReplyBus
 from gatekeeper.talk import run_talk
 
 pytestmark = pytest.mark.virtual_time
-QUIET, SPEECH = 1e-8, 1e-2  # Mean power at the wall's microphone, or of his voice.
+QUIET, SPEECH, SONG = 1e-8, 1e-2, 5e-5  # Mean power at the wall's microphone, or of his voice.
 CONFIG = SimpleNamespace(
     openai_api_key="sk-test",
     heartbeat_ms=500,
@@ -262,3 +262,15 @@ async def test_a_question_the_provider_never_takes_up_ends_honestly_and_the_next
         assert len(errors(chad.wire)) == 1 and not room.ducked
     async with room.press() as chad:
         await light_and_weather(room, home, chad)
+
+
+async def test_a_song_behind_a_whole_talk_does_not_hold_it_open(room):
+    """Words from a song in the room arrive as the provider sends them (owner, 22 Dec 2026)."""
+    async with room.press() as chad:
+        await until(lambda: room.ducked)
+        await chad.ask("Hvordan bliver vejret i morgen")
+        await chad.answers("Det bliver solskin")
+        song = asyncio.create_task(chad.words("input", "la " * 400, SONG))
+        assert await chad.ended() <= 30 + WINDOW + 1.5
+        assert not room.ducked
+        song.cancel()

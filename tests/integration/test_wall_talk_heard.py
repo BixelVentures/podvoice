@@ -61,7 +61,7 @@ class Wall:
                 return
             generation = self.session.brain._connection_generation
             await self.session._on_live_event(
-                LiveTranscript("input", "la", self.seq * 250, self.seq * 250 + 200, generation)
+                LiveTranscript("in", "la", self.seq * 250, self.seq * 250 + 200, generation)
             )
             await self.hear(1, power)
 

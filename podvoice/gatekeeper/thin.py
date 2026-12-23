@@ -3631,7 +3631,7 @@ class ThinSession:
             now = time.monotonic()
             if not (
                 isinstance(ev, LiveTranscript)
-                and ev.direction == "input"
+                and ev.direction == "in"
                 and self._wall_words_faint(now)
             ):
                 self._live_last_turn_at = self._wall_present_at = now
