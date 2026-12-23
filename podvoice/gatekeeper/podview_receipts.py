@@ -695,6 +695,24 @@ class VisualReceiptOwner:
                 return False
         return True
 
+    async def replace_saved_display(self, room: str, before: dict, after: dict) -> bool:
+        """The same saved answer in another shape (podview_remake.py): nothing is new, moved or opened."""
+        storage = self._durable_history
+        async with self._write_lock:
+            if self._closed or storage is None or self._durable_failed:
+                return False
+            if not await asyncio.to_thread(storage.replace_visual_display, room, before, after):
+                return False
+            state = self._history.get(room)
+            if state is not None:
+                for row in state["items"]:
+                    if row["display"] == before:
+                        row["display"] = copy.deepcopy(after)
+                        state["revision"] += 1
+                        self._notify(room)
+        self._sync_history()
+        return True
+
     def _remove_history_display(self, room: str, **binding) -> None:
         storage = self._durable_history
         if storage is None:
