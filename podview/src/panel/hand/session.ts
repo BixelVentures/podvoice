@@ -15,6 +15,8 @@ import type {GestureId} from './words';
 export type Mode = 'practice' | 'home' | 'test';
 /** How often each is made before it counts as learned. */
 export const GOAL = 5;
+/** A hand that never opens for this long hangs down or holds something: the camera looks for another one. */
+const REST_MS = 2000;
 
 export interface Finished extends Result {
   perSecond: number | null;
@@ -57,6 +59,7 @@ export class Session {
   private readonly pace: () => ReturnType<HandCamera['pace']>;
   private readonly now: () => number;
   private trial: Trial | null = null;
+  private restFrom: number | null = null;
   private counts = COUNTS;
   private did: Snapshot['did'] = null;
   private tiles: readonly string[] = [];
@@ -85,6 +88,16 @@ export class Session {
     this.tick(now);
   }
 
+  /** True once each time a hand has been there for a while without opening. */
+  resting(now: number) {
+    const {view} = this.live;
+    if (view?.phase !== 'seen' || view.hint !== 'open') this.restFrom = null;
+    else this.restFrom ??= now;
+    if (this.restFrom === null || now - this.restFrom < REST_MS) return false;
+    this.restFrom = now;
+    return true;
+  }
+
   private count(what: Did | 'wake', gesture: GestureId) {
     this.did = {what, id: (this.did?.id ?? 0) + 1};
     if (!this.trial) this.counts = {...this.counts, [gesture]: this.counts[gesture] + 1};
@@ -94,6 +107,7 @@ export class Session {
   dark() {
     this.engine.reset();
     this.live.view = null;
+    this.restFrom = null;
     this.stopTest();
   }
 

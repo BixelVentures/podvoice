@@ -51,7 +51,7 @@ it('takes the whole lens when iPadOS gives the crop first, one camera at a time,
   const pick = await openFront(media);
   expect([pick.wide, pick.label, running]).toEqual([true, NAMES.wide, 1]);
   expect(asked).toEqual(['user', 'wide']);
-  expect(pick.track.getSettings()).toMatchObject({width: 1280, height: 960});
+  expect(pick.track.getSettings()).toMatchObject({width: 1920, height: 1440});
   asked = [];
   await openFront(media);
   expect(asked).toEqual(['wide']);
@@ -71,8 +71,8 @@ it('a remembered camera that is gone is asked for anew', async () => {
 
 it('keeps the whole height of the picture when the largest size is not there, and takes a zoom off', async () => {
   first = 'wide';
-  largest = 480;
+  largest = 960;
   zoom = 2;
   const {track} = await openFront(media);
-  expect(track.getSettings()).toMatchObject({width: 640, height: 480, zoom: 1});
+  expect(track.getSettings()).toMatchObject({width: 1280, height: 960, zoom: 1});
 });

@@ -1,7 +1,7 @@
 // The camera of the try-out page: on only after »Tænd kamera«, off at once when anything else needs it or nobody uses
 // it. A picture goes from the camera to the hand finder and is gone; nothing is kept or sent.
 //
-// Two paces: about eight pictures a second until there is a hand, then every picture the camera gives.
+// Every picture while there is a hand or one may be on its way, fewer when nobody has shown one for a while.
 import {create} from 'zustand';
 import {openFront} from './camera-choice';
 import {measure} from './camera-measure';
@@ -10,9 +10,10 @@ import type {SeenHand} from './engine';
 import {loadModel} from './model';
 import type {Engine, HandModel, LoadModel} from './model';
 
-export const SLOW_MS = 120;
-/** After a hand was there, stay at the full pace this long. */
-const LINGER_MS = 1500;
+export const SLOW_MS = 60;
+/** The full pace, looking for a hand in one part of the picture after another, this long from the start and after a hand. */
+const SEARCH_MS = 20_000;
+const LINGER_MS = 5000;
 export const NO_HAND_MS = 3 * 60_000;
 /** No picture for this long though nothing said why: the camera is gone. */
 export const STALLED_MS = 6000;
@@ -156,6 +157,9 @@ export class HandCamera {
     this.state.setState({is: 'off', why}, true);
   }
 
+  /** The hand it follows is not the one that wants something: look for another. */
+  pass(now: number) { this.model?.pass(now); }
+
   /** The page closes: the camera and the hand finder both go. */
   close() {
     this.stop('new');
@@ -235,9 +239,7 @@ export class HandCamera {
     this.frameAt = now;
     const state = this.state.getState();
     if (!model || !video.videoWidth || state.is !== 'on' || state.paused) return;
-    if (now - this.handAt > LINGER_MS || !this.sawHand) {
-      if (now - this.lookedAt < SLOW_MS) return;
-    }
+    if (now - this.handAt > (this.sawHand ? LINGER_MS : SEARCH_MS) && now - this.lookedAt < SLOW_MS) return;
     this.lookedAt = now;
     let hands: SeenHand[];
     try {

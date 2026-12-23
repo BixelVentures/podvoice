@@ -39,7 +39,10 @@ const MODES = [{id: 'practice', label: 'Øv dig'}, {id: 'home', label: 'Prøv p�
 function build() {
   let camera: HandCamera | null = null;
   const session = new Session(() => camera?.pace() ?? {perSecond: null, ms: 0, engine: 'GPU'});
-  camera = new HandCamera(frame => { session.frame(frame); }, cameraParts(() => talking(useWallTalk.getState())));
+  camera = new HandCamera(frame => {
+    session.frame(frame);
+    if (session.resting(frame.now)) camera?.pass(frame.now);
+  }, cameraParts(() => talking(useWallTalk.getState())));
   return {camera, session};
 }
 

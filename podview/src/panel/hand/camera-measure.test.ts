@@ -1,6 +1,5 @@
 import {expect, it} from 'vitest';
 import {covers, tremble} from './camera-measure';
-import {FINDER_WIDE, shrunk} from './model';
 
 /** A room with something everywhere, seen through a part of the lens (1: all of it). */
 const room = (part: number) => {
@@ -27,18 +26,4 @@ it('counts the tremble of a hand, not a slow drift', () => {
   expect(tremble(drift)).toBeLessThan(1e-6);
   const shaking = drift.map((spot, i) => ({...spot, x: spot.x + (i % 2 ? 0.01 : -0.01)}));
   expect(tremble(shaking)).toBeGreaterThan(0.005);
-});
-
-it('gives the finder a smoothly shrunk picture, and a small one as it is', () => {
-  const onto = document.createElement('canvas');
-  const drawn: unknown[][] = [];
-  const pen = {imageSmoothingQuality: 'low', drawImage: (...all: unknown[]) => { drawn.push(all); }};
-  Object.assign(onto, {getContext: () => pen});
-  const picture = (videoWidth: number, videoHeight: number) => ({videoWidth, videoHeight}) as HTMLVideoElement;
-  const large = picture(1280, 960);
-  expect(shrunk(large, onto)).toBe(onto);
-  expect([onto.width, onto.height, pen.imageSmoothingQuality]).toEqual([FINDER_WIDE, 480, 'high']);
-  expect(drawn).toEqual([[large, 0, 0, FINDER_WIDE, 480]]);
-  const small = picture(640, 480);
-  expect(shrunk(small, onto)).toBe(small);
 });

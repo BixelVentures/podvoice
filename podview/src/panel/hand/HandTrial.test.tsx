@@ -16,13 +16,13 @@ import {drawnHand, movement} from './poses';
 import type {HandAt, Key} from './poses';
 
 // The hand finder is replaced by drawn hands; the camera by a track that only remembers being stopped.
-const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), closed: vi.fn()}));
+const finder = vi.hoisted(() => ({hands: [] as unknown[], load: vi.fn(), pass: vi.fn(), closed: vi.fn()}));
 const measured = vi.hoisted(() => vi.fn());
 vi.mock('./camera-measure', () => ({measure: measured}));
 vi.mock('./model', () => ({
   loadModel: (engine: string) => {
     finder.load(engine);
-    return Promise.resolve({engine, look: () => finder.hands, close: finder.closed});
+    return Promise.resolve({engine, look: () => finder.hands, pass: finder.pass, close: finder.closed});
   },
   forgetModelFiles: () => undefined,
 }));
@@ -86,6 +86,7 @@ beforeEach(() => {
   track.stop.mockClear();
   getUserMedia.mockReset().mockResolvedValue({getVideoTracks: () => [track], getTracks: () => [track]});
   finder.load.mockClear();
+  finder.pass.mockClear();
   vi.stubGlobal('isSecureContext', true);
   Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia}, configurable: true});
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
@@ -256,6 +257,14 @@ it('the test starts with waking, and stops when the camera goes', async () => {
   expect(await within(dialog).findByRole('heading', {name: 'Kameraet blev afbrudt'})).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
   expect(await within(dialog).findByRole('button', {name: 'Start testen'})).toBeTruthy();
+});
+
+it('a hand that only hangs there is left alone, so the raised one can be found', async () => {
+  await start();
+  play([{t: 0, ...AT, pose: 'fist'}, {t: 1500, ...AT, pose: 'fist'}]);
+  expect(finder.pass).not.toHaveBeenCalled();
+  play([{t: 0, ...AT, pose: 'fist'}, {t: 1000, ...AT, pose: 'fist'}]);
+  expect(finder.pass).toHaveBeenCalledOnce();
 });
 
 describe('»Mål kameraet«', () => {

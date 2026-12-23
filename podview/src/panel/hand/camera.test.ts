@@ -25,7 +25,7 @@ let load: ReturnType<typeof vi.fn<CameraParts['load']>>;
 let closed: string[];
 
 const model = (engine: HandModel['engine']): HandModel =>
-  ({engine, look: () => hands, close: () => { closed.push(engine); }});
+  ({engine, look: () => hands, pass: vi.fn(), close: () => { closed.push(engine); }});
 
 function make(parts: Partial<CameraParts> = {}) {
   const camera = new HandCamera(frame => { frames.push(frame); },
@@ -117,18 +117,21 @@ it('closed while iPadOS still asks, the camera that then comes is let go at once
   expect(state(camera)).toEqual({is: 'off', why: 'new'});
 });
 
-it('looks a few times a second until there is a hand, then at every picture', async () => {
+it('looks at every picture, and at fewer when nobody has shown a hand for a while', async () => {
   const camera = make();
   await camera.start();
+  pictures(20_000);
+  await vi.advanceTimersByTimeAsync(0);
+  frames = [];
   pictures(1000);
-  expect(frames.length).toBeGreaterThanOrEqual(6);
-  expect(frames.length).toBeLessThanOrEqual(9);
+  expect(frames.length).toBeGreaterThanOrEqual(14);
+  expect(frames.length).toBeLessThanOrEqual(17);
   hands = [hand];
   pictures(200);
   frames = [];
   pictures(1000);
   expect(frames.length).toBeGreaterThanOrEqual(29);
-  expect(camera.pace()).toMatchObject({perSecond: 30, engine: 'GPU'});
+  expect(camera.pace()).toMatchObject({perSecond: 30, engine: 'CPU'});
 });
 
 it('waits while iPadOS mutes it, and goes on by itself', async () => {

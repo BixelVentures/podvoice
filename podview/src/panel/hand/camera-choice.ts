@@ -7,7 +7,7 @@
 export interface Pick {stream: MediaStream; track: MediaStreamTrack; label: string; wide: boolean; tried: string[]}
 
 /** 4:3 keeps the sensor's whole height; 16:9 gives a quarter of it away. */
-export const SIZES = [{width: 1280, height: 960}, {width: 640, height: 480}] as const;
+export const SIZES = [{width: 1920, height: 1440}, {width: 1280, height: 960}, {width: 640, height: 480}] as const;
 export const FAST = 60;
 
 const KEY = 'podview-hand-camera';
