@@ -44,7 +44,8 @@ export function useGlide(part: RefObject<HTMLElement | null>, by: RefObject<HTML
 
 interface Stood {left: number; top: number; width: number; height: number}
 
-/** A part on its way out steps out of the layout and stays exactly where it stood, in its own size, while it fades.
+/** A part on its way out is `absolute` (its class, so that all that leave together have left the layout before any of
+ *  them is placed) and stays exactly where it stood, in its own size, while it fades.
  *  Read just before the page changes (the one place React lets it be read); a page at rest costs nothing. It is
  *  motion's popLayout without the stylesheet that one injects. */
 export class Stays extends Component<{part: RefObject<HTMLElement | null>; present: boolean}> {
@@ -58,7 +59,6 @@ export class Stays extends Component<{part: RefObject<HTMLElement | null>; prese
     const node = this.props.part.current;
     if (!node) return;
     if (stood) {
-      node.style.position = 'absolute';
       const within = node.offsetParent instanceof HTMLElement ? node.offsetParent : null;
       Object.assign(node.style, {
         left: `${String(stood.left - (within ? place(within) : 0))}px`,
@@ -67,7 +67,7 @@ export class Stays extends Component<{part: RefObject<HTMLElement | null>; prese
         height: `${String(stood.height)}px`,
       });
     } else if (this.props.present && !before.present) {
-      Object.assign(node.style, {position: '', left: '', top: '', width: '', height: ''});
+      Object.assign(node.style, {left: '', top: '', width: '', height: ''});
     }
   }
 

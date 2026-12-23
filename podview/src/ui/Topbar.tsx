@@ -296,7 +296,7 @@ function ChadKey({chad}: {chad: NonNullable<TopbarProps['chad']>}) {
   const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
   const away = {opacity: 0, scale: reduced ? 1 : .86};
   return (
-    <motion.div ref={key} aria-hidden={present ? undefined : true} className={cx('flex', !present && 'pointer-events-none')}
+    <motion.div ref={key} aria-hidden={present ? undefined : true} className={cx('flex', !present && 'pointer-events-none absolute')}
       initial={away} animate={{opacity: 1, scale: 1}} exit={away}
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
       <Stays part={key} present={present} />
@@ -318,7 +318,7 @@ function Pocket({children, className}: {children: ReactNode; className: string})
   const present = useIsPresent();
   const pocket = useRef<HTMLDivElement>(null);
   return <motion.div ref={pocket} inert={!present} aria-hidden={present ? undefined : true}
-    className={cx('flex min-w-0 justify-center', className)} initial={{opacity: 0}} animate={{opacity: 1}}
+    className={cx('flex min-w-0 justify-center', className, !present && 'absolute')} initial={{opacity: 0}} animate={{opacity: 1}}
     exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
     <Stays part={pocket} present={present} />
     {children}

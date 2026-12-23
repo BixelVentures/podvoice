@@ -67,7 +67,8 @@ function LineMic({microphone, dark}: {microphone: AnswerVoiceControl['microphone
   const key = useRef<HTMLDivElement>(null);
   useGlide(key);
   return (
-    <motion.div ref={key} inert={!present} aria-hidden={present ? undefined : true} className="flex-none"
+    <motion.div ref={key} inert={!present} aria-hidden={present ? undefined : true}
+      className={cx('flex-none', !present && 'absolute')}
       initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
       transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
       <Stays part={key} present={present} />
