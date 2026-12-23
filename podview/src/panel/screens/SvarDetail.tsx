@@ -3,10 +3,10 @@
 // bottom right on every answer, whatever it holds, with what he says beside him and the keys to the left (owner,
 // 23 Dec). Everything the family does here is kept on the answer (svar-use.ts).
 import {AnimatePresence, motion, useIsPresent, useReducedMotion} from 'motion/react';
-import {useLayoutEffect, useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import type {Source} from '../../lib/answers/content';
-import {useGlide} from '../../lib/motion/glide';
+import {Stays, useGlide} from '../../lib/motion/glide';
 import {TRANSITION} from '../../lib/motion/tokens';
 import type {Answer} from '../../screens/answers/types';
 import {cx, Glyph, Notice, pressable, ScrollArea, TapButton, TapToggle} from '../../ui';
@@ -65,23 +65,12 @@ function LineMic({microphone, dark}: {microphone: AnswerVoiceControl['microphone
   const present = useIsPresent();
   const reduced = useReducedMotion() ?? false;
   const key = useRef<HTMLDivElement>(null);
-  const stood = useRef({left: 0, top: 0});
   useGlide(key);
-  useLayoutEffect(() => {
-    const node = key.current;
-    if (!node) return;
-    if (present) {
-      Object.assign(node.style, {position: '', left: '', top: ''});
-      stood.current = {left: node.offsetLeft, top: node.offsetTop};
-    } else {
-      Object.assign(node.style, {position: 'absolute', left: `${String(stood.current.left)}px`,
-        top: `${String(stood.current.top)}px`});
-    }
-  });
   return (
     <motion.div ref={key} inert={!present} aria-hidden={present ? undefined : true} className="flex-none"
       initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}
       transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+      <Stays part={key} present={present} />
       <TapToggle aria-label={microphone.muted ? 'Slå mikrofon til' : 'Slå mikrofon fra'} isSelected={microphone.muted}
         onChange={microphone.toggle} className={cx(pressable, 'grid size-14 place-items-center rounded-full',
           microphone.muted ? 'bg-pv-ink text-pv-on-dark' : dark ? 'bg-pv-dark-2' : 'bg-pv-surface',

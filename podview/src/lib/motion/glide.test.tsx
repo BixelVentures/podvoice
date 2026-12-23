@@ -2,7 +2,7 @@ import {render} from '@testing-library/react';
 import {MotionGlobalConfig, prefersReducedMotion} from 'motion/react';
 import {useRef} from 'react';
 import {afterEach, expect, it, vi} from 'vitest';
-import {useGlide} from './glide';
+import {Stays, useGlide} from './glide';
 
 const initialMotion = prefersReducedMotion.current;
 afterEach(() => {
@@ -61,4 +61,21 @@ it('is simply in its new place with reduced motion', () => {
   page.at(540);
   view.rerender(<Part />);
   expect(page.glides()).toEqual([]);
+});
+
+it('keeps a part on its way out where it stood just before the page changed, and lets go when it comes back', () => {
+  const page = laidOut();
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+  function Key({present}: {present: boolean}) {
+    const part = useRef<HTMLDivElement>(null);
+    return <div ref={part} data-testid="key"><Stays part={part} present={present} /></div>;
+  }
+  const view = render(<Key present />);
+  // The page moved it without drawing it again (a font came).
+  page.at(604);
+  view.rerender(<Key present={false} />);
+  const {style} = view.getByTestId('key');
+  expect([style.position, style.left, style.width]).toEqual(['absolute', '604px', '120px']);
+  view.rerender(<Key present />);
+  expect([style.position, style.left, style.width]).toEqual(['', '', '']);
 });

@@ -1,3 +1,4 @@
+import {MotionGlobalConfig} from 'motion/react';
 import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, it, vi} from 'vitest';
@@ -80,4 +81,22 @@ it('shows only history for the large Chad panel and preserves the HA connection 
   expect(history().textContent).toContain('Lytter…');
   rerender(<Topbar {...props} svarState="offline" />);
   expect(history().textContent).toContain('Forbinder til Home Assistant …');
+});
+
+it('lets the player and the weather trade places in the bar, one fading as the other comes', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  try {
+    const bar = (mini: boolean) => <Topbar {...base}
+      weather={{glyph: 'cloud', temperature: '7°', condition: 'Let skyet'}} onWeather={vi.fn()}
+      svar={{current: false, onPress: vi.fn(), onHold: vi.fn()}}
+      chad={{phase: 'ready', inPanel: !mini, onPress: vi.fn()}} mini={mini ? <button>Musik</button> : null} />;
+    const view = render(bar(true));
+    view.rerender(bar(false));
+    expect(screen.getByRole('button', {name: /^Vejr/})).toBeTruthy();
+    // Still seen, and no longer a key.
+    expect(screen.getByText('Musik').closest('[inert]')).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Musik'})).toBeNull();
+  } finally {
+    MotionGlobalConfig.skipAnimations = true;
+  }
 });

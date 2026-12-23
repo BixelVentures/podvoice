@@ -1,6 +1,6 @@
 // The top bar and Chad panel read the same speaker, start, radio and command wishes as Musik. Only the transport key
 // acts on a speaker. The title stays navigable even if the state is stale or belongs to someone else.
-import {motion, useReducedMotion} from 'motion/react';
+import {motion, useIsPresent, useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {useStore} from 'zustand';
 import {OUTCOME} from '../../lib/ha/outcome';
@@ -27,6 +27,8 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
 }) {
   const home = useNav(state => currentScreen(state) === 'home');
   const reduced = useReducedMotion();
+  // The one on its way out of the bar is no longer the page's mini player.
+  const present = useIsPresent();
   const {speaker} = useRoomPlayer();
   const {connected} = useLink();
   const pending = useSpeakers(state => state.pending);
@@ -103,7 +105,7 @@ export function MiniPlayer({inPanel = false, activeOnly = false, openPlayer, chi
   const label = title ? 'Åbn afspiller · ' + title : emptyLabel;
   const route = radioHere ? 'radio' : title ? 'music' : 'find';
   return (
-    <div id={inPanel ? 'panel-mini-player' : 'mini-player'} className={cx('flex w-full items-center',
+    <div id={inPanel ? 'panel-mini-player' : present ? 'mini-player' : undefined} className={cx('flex w-full items-center',
       inPanel ? 'h-[72px] gap-3 rounded-[20px] bg-pv-surface-2 px-3'
         : 'h-12 gap-1 rounded-pv-pill bg-pv-surface pr-0.5 pl-1.5 shadow-pv-key')}>
       <TapButton aria-label={status ? label + ' · ' + line : label} data-opens={showPlayer ? 'player' : route}

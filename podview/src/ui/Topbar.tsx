@@ -5,7 +5,7 @@ import {animate, AnimatePresence, motion, useIsPresent, useMotionValue, useReduc
 import type {HTMLMotionProps} from 'motion/react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
-import {place, useGlide} from '../lib/motion/glide';
+import {Stays, useGlide} from '../lib/motion/glide';
 import {TRANSITION} from '../lib/motion/tokens';
 import {pressable, TapButton} from './Button';
 import {Chad} from './Chad';
@@ -282,33 +282,24 @@ export interface TopbarProps {
 /** How long a press on the back key (or on Svar, when it holds) is a hold (iOS's long-press). */
 export const HOLD_MS = 500;
 
-const gone = 'pointer-events-none absolute';
-
 /** Chad's own key in the bar. When he is asked for he is already somewhere else (panel/Shell.tsx): here he fades where
  *  he stood, no longer a key, while he arrives in his panel. */
 function ChadKey({chad}: {chad: NonNullable<TopbarProps['chad']>}) {
   const reduced = useReducedMotion() ?? false;
   const present = useIsPresent();
   const key = useRef<HTMLDivElement>(null);
-  const stood = useRef(0);
   useLayoutEffect(() => {
-    const node = key.current;
-    if (!node) return;
     // The page's own key for him is gone at once. (React Aria keeps the id a button was born with.)
-    const button = node.querySelector('button');
+    const button = key.current?.querySelector('button');
     if (button) button.id = present ? 'open-talk' : '';
-    node.style.left = '';
-    if (present) stood.current = place(node);
-    else if (node.offsetParent instanceof HTMLElement) {
-      node.style.left = `${String(stood.current - place(node.offsetParent))}px`;
-    }
-  });
+  }, [present]);
   const live = ['starting', 'listening', 'followup', 'thinking', 'speaking', 'interrupted'].includes(chad.phase);
   const away = {opacity: 0, scale: reduced ? 1 : .86};
   return (
-    <motion.div ref={key} aria-hidden={present ? undefined : true} className={cx('flex', !present && gone)}
+    <motion.div ref={key} aria-hidden={present ? undefined : true} className={cx('flex', !present && 'pointer-events-none')}
       initial={away} animate={{opacity: 1, scale: 1}} exit={away}
       transition={reduced ? TRANSITION.reduced : {...TRANSITION.nav, opacity: TRANSITION.fade}}>
+      <Stays part={key} present={present} />
       <TapButton id="open-talk" data-chad-phase={chad.phase}
         aria-label={live ? 'Stop samtalen med Chad' : 'Tal med Chad'} onPress={chad.onPress}
         className={cx(KEY, 'h-12 w-[120px] justify-center gap-1 rounded-pv-pill pr-2 text-lg font-bold shadow-pv-key',
@@ -321,25 +312,29 @@ function ChadKey({chad}: {chad: NonNullable<TopbarProps['chad']>}) {
   );
 }
 
+/** The player or the weather beside the clock: they trade places when the player's own column comes or goes. */
+function Pocket({children, className}: {children: ReactNode; className: string}) {
+  const reduced = useReducedMotion() ?? false;
+  const present = useIsPresent();
+  const pocket = useRef<HTMLDivElement>(null);
+  return <motion.div ref={pocket} inert={!present} aria-hidden={present ? undefined : true}
+    className={cx('flex min-w-0 justify-center', className)} initial={{opacity: 0}} animate={{opacity: 1}}
+    exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+    <Stays part={pocket} present={present} />
+    {children}
+  </motion.div>;
+}
+
 /** The field the two keys share. It fades at the size it had, under the one key that stays. */
 function ChadField() {
   const reduced = useReducedMotion() ?? false;
   const present = useIsPresent();
   const field = useRef<HTMLSpanElement>(null);
-  const size = useRef({width: 0, height: 0});
-  useLayoutEffect(() => {
-    const node = field.current;
-    if (!node) return;
-    if (present) {
-      Object.assign(node.style, {width: '', height: ''});
-      size.current = {width: node.offsetWidth, height: node.offsetHeight};
-    } else {
-      Object.assign(node.style, {width: `${String(size.current.width)}px`, height: `${String(size.current.height)}px`});
-    }
-  });
-  return <motion.span ref={field} aria-hidden="true" className={cx(gone, 'rounded-pv-pill bg-pv-line',
-    present ? 'inset-0' : 'top-1/2 left-1/2 -translate-1/2')} initial={{opacity: 0}} animate={{opacity: 1}}
-    exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade} />;
+  return <motion.span ref={field} aria-hidden="true"
+    className="pointer-events-none absolute inset-0 rounded-pv-pill bg-pv-line" initial={{opacity: 0}}
+    animate={{opacity: 1}} exit={{opacity: 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+    <Stays part={field} present={present} />
+  </motion.span>;
 }
 
 // Two independent actions, not a radio group. Svar always opens history, even on a long press.
@@ -530,7 +525,11 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
             : onBattery ? 'grid-cols-[124px_124px_131px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
         {chad ? null : statusChip}
         <div className="flex min-w-0 justify-center">
-          {typeof mini === 'function' ? mini(weatherKey) : mini ?? weatherKey}
+          <AnimatePresence initial={false}>
+            {typeof mini === 'function' ? <Pocket key="weather" className="w-full">{mini(weatherKey)}</Pocket>
+              : mini ? <Pocket key="player" className="w-full">{mini}</Pocket>
+                : <Pocket key="weather" className="">{weatherKey}</Pocket>}
+          </AnimatePresence>
         </div>
         <div className="flex min-w-0 justify-end">
           {onClock ? (
