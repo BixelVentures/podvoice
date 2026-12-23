@@ -355,7 +355,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
     void dispatched.then(result => {
       if (!current(key, id)) {
         if (!result.ok && replacedSkips.delete(sending)) {
-          recordFault(action(sending), failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result));
+          recordFault(
+            action(sending), failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result),
+          );
         }
         return;
       }
