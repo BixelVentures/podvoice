@@ -36,6 +36,22 @@ export function QueueAddNotice({destination}: {destination: string | null}) {
   return <NoticeSlot compact notice={shown} />;
 }
 
+/** Which queue a tap was made for: the room, the link and the song that played. */
+interface QueueSpot {room: string; generation: number; track: string}
+
+/** One song into the queue, once per call. Only PodConnect's yes counts; anything else is said in the notice. */
+export function useQueueAdd({room, generation, track}: QueueSpot) {
+  const client = useQueryClient();
+  return async ({uri, name}: {uri: string; name: string}): Promise<boolean> => {
+    useFeedback.setState({notice: null});
+    const result = await addToQueue({client, source: transport, room, uri, generation, track});
+    if (result === 'confirmed') return true;
+    useFeedback.setState({notice: {room, generation, id: uri + String(Date.now()), level: 'handling',
+      title: feedback[result], text: name, expires: Date.now() + 6500}});
+    return false;
+  };
+}
+
 export function QueueAdd({item, destination}: {item: FindItem; destination: string | null}) {
   const {connected, generation} = useLink();
   const entity = useEntity(destination);
@@ -45,10 +61,8 @@ export function QueueAdd({item, destination}: {item: FindItem; destination: stri
     room={destination} generation={generation} track={track} item={item} />;
 }
 
-function QueueButton({room, generation, track, item}: {
-  room: string; generation: number; track: string; item: FindItem;
-}) {
-  const client = useQueryClient();
+function QueueButton({item, ...spot}: QueueSpot & {item: FindItem}) {
+  const add = useQueueAdd(spot);
   const seq = useRef(0);
   const [state, setState] = useState<'idle' | 'busy' | 'confirmed'>('idle');
   useEffect(() => {
@@ -60,13 +74,8 @@ function QueueButton({room, generation, track, item}: {
   function press() {
     const tap = ++seq.current;
     setState('busy');
-    useFeedback.setState({notice: null});
-    void addToQueue({client, source: transport, room, uri: item.uri, generation, track}).then(result => {
-      if (result !== 'confirmed') {
-        useFeedback.setState({notice: {room, generation, id: item.uri + String(tap),
-          level: 'handling', title: feedback[result], text: item.name, expires: Date.now() + 6500}});
-      }
-      if (seq.current === tap) setState(result === 'confirmed' ? 'confirmed' : 'idle');
+    void add(item).then(added => {
+      if (seq.current === tap) setState(added ? 'confirmed' : 'idle');
     });
   }
 

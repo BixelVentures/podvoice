@@ -45,6 +45,12 @@ export const FAKE_PROFILES: FakeProfile[] = [
   {id: 'p-nora', home: false, name: 'Nora', picture: null, state: 'ready'},
   {id: 'p-emil', home: false, name: 'Emil', picture: null, state: 'ready'},
 ];
+// Nora's profile is the one the family has chosen as »Huset«; the first account belongs to a person.
+export const NORA_IS_HUSET: FakeProfile[] = [
+  {id: 'p-nora', home: true, name: 'Nora', picture: null, state: 'ready'},
+  {id: 'p-home', home: false, name: 'Viggo', picture: null, state: 'ready'},
+  {id: 'p-emil', home: false, name: 'Emil', picture: null, state: 'ready'},
+];
 export const fakeProfiles = {
   chosen: 'p-home', refuse: null as string | null, delayMs: 60, profiles: FAKE_PROFILES,
   /** Gives every room the attribute (`more`: any part of it). */
@@ -68,7 +74,7 @@ export const fakeProfiles = {
         const account = this.chosen;
         const {response} = await own?.(...args) as {response: Record<string, unknown>};
         const who = this.profiles.find(row => row.id === account);
-        if (!who || who.home) return {response};
+        if (!who || who.id === 'p-home') return {response};
         return {response: {...response, account, ...(name === 'playlists' ? {items: FAKE_OWN_PLAYLISTS.map(
           (row, index) => ({...row, uri: row.uri.replace(/.$/, who.name[0] ?? ''),
             name: `${who.name} liste ${String(index + 1)}`}))} : {})}};

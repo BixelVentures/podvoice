@@ -2,7 +2,7 @@
 # Production behavior follows docs/INVARIANTER.md; tunable defaults live in
 # gatekeeper/settings.py and operational constants in gatekeeper/constants.py.
 name: PodVoice
-version: "2.1.167"
+version: "2.1.168"
 slug: podvoice
 description: GPT-Live full-duplex voice assistant for custom-firmware Voice PE
 arch:
@@ -13,6 +13,11 @@ init: false
 host_network: true
 homeassistant_api: true   # SUPERVISOR_TOKEN for the HA tool bridge
 hassio_api: true          # lets the panel "Save & restart" the add-on itself
+# Home Assistant's config folder: at start the add-on puts its own matching integration into
+# custom_components/podvoice (gatekeeper/integration_install.py) and touches nothing else.
+map:
+  - type: homeassistant_config
+    read_only: false
 # Sidebar panel served on :8098 (PodConnect owns :8099) behind HA Ingress.
 ingress: true
 panel_admin: true  # Normal PodView reuses Supervisor authenticated administrator ingress.

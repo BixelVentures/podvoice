@@ -5,4 +5,6 @@
 # call sends an empty "Bearer " header. Options are read in Python from
 # /data/options.json (see gatekeeper/config.py).
 set -e
+# The integration in this image goes to Home Assistant beside the add-on: it can neither delay nor stop it.
+(python -m gatekeeper.integration_install &)
 exec python -m gatekeeper

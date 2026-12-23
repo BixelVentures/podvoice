@@ -48,6 +48,11 @@ interface Rule {
   text: string | null | ((error: HaError) => string);
 }
 
+/** Why a start plays on »Huset« and not on the profile it was for (gaveWay, profile.ts), as a refusal says it. */
+export const profileReason = (key: string, name: string) => key === 'profile_plays_elsewhere'
+  ? name === 'Huset' ? 'Husets Spotify spiller et andet sted' : `${name || 'Profilen'} hører musik et andet sted`
+  : 'Kan ikke se, om profilen er ledig';
+
 const place = (error: HaError, name: string) => error.placeholders[name] ?? '';
 // » i <rum>« when HA named the room.
 const inRoom = (error: HaError) => (place(error, 'room') ? ` i ${place(error, 'room')}` : '');
@@ -81,12 +86,9 @@ export const RULES: readonly Rule[] = [
   // ---- PodConnect: the Spotify profiles --------------------------------------------------------------------------
   // A start on a profile that hears music elsewhere is refused, so nobody's music is taken. The household's own
   // profile is named »Huset«.
-  {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere', text: error => {
-    const name = place(error, 'name');
-    return name === 'Huset' ? 'Husets Spotify spiller et andet sted'
-      : `${name || 'Profilen'} hører musik et andet sted`;
-  }},
-  {domain: 'podconnect', key: 'profile_unconfirmed', text: 'Kan ikke se, om profilen er ledig'},
+  {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere',
+    text: error => profileReason(error.key, place(error, 'name'))},
+  {domain: 'podconnect', key: 'profile_unconfirmed', text: error => profileReason(error.key, '')},
   {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
 
   // ---- PodConnect: why nothing happened -------------------------------------------------------------------------

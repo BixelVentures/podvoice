@@ -204,23 +204,17 @@ describe('Find musik on the HA panel', () => {
       expect(called('play_media')).toHaveLength(0);
     });
 
-  it('keeps saved mixes playable without offering heart controls in mix details or collections', async () => {
+  it('has no favourites (owner, 23 Dec), and leaves what a wall once saved alone', async () => {
     const key = 'podview.find-favorites.v1';
     const saved = JSON.stringify([{...FAKE_PLAYLISTS[0], kind: 'playlist', byline: null}]);
     localStorage.setItem(key, saved);
     try {
-      const user = userEvent.setup();
       const find = mount();
-      const heart = () => find.queryByRole('button', {name: /Gem som favorit|Fjern fra favoritter/});
-      await user.click(await find.findByRole('button', {name: 'Åbn Rainy Jazz'}));
-      expect(heart()).toBeNull();
-      await user.click(screen.getByRole('button', {name: 'Tilbage'}));
-      await library(find, 'Favoritter');
-      const savedMix = within(await find.findByRole('group', {name: 'Favoritter'}));
-      expect(savedMix.getByRole('button', {name: 'Åbn Rainy Jazz · Playliste'})).toBeTruthy();
-      expect(heart()).toBeNull();
+      await find.findByRole('button', {name: 'Åbn Rainy Jazz'});
+      const tabs = within(find.getByRole('radiogroup', {name: 'Jeres musik'})).getAllByRole('radio');
+      expect(tabs.map(tab => tab.textContent)).toEqual(['Playlister', 'Kunstnere', 'Topsange']);
+      expect(find.queryByRole('button', {name: /favorit/i})).toBeNull();
       expect(localStorage.getItem(key)).toBe(saved);
-      expect(called('play_media')).toHaveLength(0);
     } finally {
       localStorage.removeItem(key);
     }
@@ -994,7 +988,7 @@ describe('Find musik on the HA panel', () => {
     ]);
   });
 
-  it('»Jeres musik« switches one row between four sources, remembers it, and reads nothing for a switch', async () => {
+  it('»Jeres musik« switches one row between three sources, remembers it, and reads nothing for a switch', async () => {
     const find = mount();
     await waitFor(() => {
       expect(tileLabels(find.getByRole('group', {name: 'Playlister'}))).toHaveLength(FAKE_OWN_PLAYLISTS.length);
@@ -1009,14 +1003,9 @@ describe('Find musik on the HA panel', () => {
     await library(find, 'Topsange');
     expect(within(await find.findByRole('group', {name: 'Topsange'})).getAllByRole('button', {name: /^Afspil /}).length)
       .toBeGreaterThan(0);
-    // Nothing there: a sentence in the row's own height.
-    await library(find, 'Favoritter');
-    const empty = await find.findByRole('group', {name: 'Favoritter'});
-    expect(find.getByText('Ingen favoritter på denne skærm.')).toBeTruthy();
-    expect(empty.querySelectorAll('.invisible')).toHaveLength(1);
     act(() => { useNav.getState().back(); });
     const again = openFind();
-    expect(again.getByRole('radio', {name: 'Favoritter', checked: true})).toBeTruthy();
+    expect(again.getByRole('radio', {name: 'Topsange', checked: true})).toBeTruthy();
     expect(reads()).toBe(before);
     expect(called('play_media')).toHaveLength(0);
   });
@@ -1027,6 +1016,8 @@ describe('Find musik on the HA panel', () => {
     expect(await find.findByRole('radio', {name: 'Kunstnere', checked: true})).toBeTruthy();
     await library(find, 'Playlister');
     expect(await find.findByText('Ingen playlister på kontoen endnu.')).toBeTruthy();
+    // Nothing there: a sentence in the row's own height.
+    expect(find.getByRole('group', {name: 'Playlister'}).querySelectorAll('.invisible')).toHaveLength(1);
   });
 
   it('failed playlists keep the row and are read again only on a tap; the other sources still work', async () => {

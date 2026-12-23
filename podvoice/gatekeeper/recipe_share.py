@@ -27,7 +27,7 @@ _SPECIAL = str.maketrans({"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "å": "a
 
 
 def slugify(value: object) -> str:
-    """Home Assistant's slug of a device name ("Mads' iPhone" → "mads_iphone")."""
+    """Home Assistant's slug of a device name ("Jens' iPhone" → "jens_iphone")."""
     if not isinstance(value, str):
         return ""
     text = unicodedata.normalize("NFKD", value.translate(_SPECIAL))

@@ -255,6 +255,8 @@ export interface TopbarProps {
   weather?: {temperature: string; condition: string; glyph: GlyphName} | null;
   clock: string;
   date: string;
+  /** How much is left (0–100) while the iPad runs on its battery; null on power, or when nobody knows. */
+  battery?: number | null;
   /** The weather is the way to Vejr (left out on Vejr itself). */
   onWeather?: (() => void) | undefined;
   /** The voice's phase in the Svar key's grille. */
@@ -320,8 +322,9 @@ function ChadControls({chad, svar, state, label, ariaLabel}: {
 }
 
 export function Topbar({back, heading, onRest, svar, weather, clock, date, onWeather, voice, svarState, timer, alert,
-  onClock, page, direction = 1, className, svarLabel, mini, chad}: TopbarProps) {
+  onClock, page, direction = 1, className, svarLabel, mini, chad, battery}: TopbarProps) {
   const weatherKey = weather ? <TopbarWeather weather={weather} onPress={onWeather} /> : null;
+  const onBattery = battery != null;
   const pill = svarState ? SVAR_PILL[svarState] : null;
   const phase = voice ?? pill?.phase ?? 'rest';
   const label = svarLabel ?? (pill ? pill.label : VOICE_LABEL[phase]);
@@ -440,29 +443,32 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
           small={svarState === 'offline'} onPress={svar.onPress} onHold={svar.onHold}
           charged={svar.charged ?? false} />
       )}
-      <div className={cx('grid items-center justify-self-end',
-        chad && typeof mini === 'function' && [
-          'has-[[data-topbar=weather]]:w-[248px] has-[[data-topbar=weather]]:grid-cols-2',
-          'has-[[data-topbar=weather]]:gap-0',
-        ],
-        chad ? (mini ? 'w-[372px] grid-cols-[250px_106px] justify-end gap-3' : 'w-[248px] grid-cols-2')
-          : mini ? 'w-[472px] grid-cols-[116px_250px_106px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
+      <div className={cx('grid items-center justify-self-end', (!!chad || !!mini || onBattery) && 'w-max',
+        // On battery the date stands 17 px further left, so its pocket is that much wider and pushes its neighbour
+        // along in its own size: always 20 px or more between them.
+        'transition-[grid-template-columns] duration-300 ease-pv-out motion-reduce:transition-none',
+        chad && typeof mini === 'function' && ['has-[[data-topbar=weather]]:gap-0', onBattery
+          ? 'has-[[data-topbar=weather]]:grid-cols-[124px_131px]'
+          : 'has-[[data-topbar=weather]]:grid-cols-[124px_124px]'],
+        chad ? (mini ? cx('gap-3', onBattery ? 'grid-cols-[250px_120px]' : 'grid-cols-[250px_106px]')
+          : onBattery ? 'grid-cols-[124px_131px]' : 'grid-cols-[124px_124px]')
+          : mini ? onBattery ? 'grid-cols-[116px_250px_131px]' : 'grid-cols-[116px_250px_106px]'
+            : onBattery ? 'grid-cols-[124px_124px_131px]' : 'w-[372px] grid-cols-3')} data-topbar="right">
         {chad ? null : statusChip}
         <div className="flex min-w-0 justify-center">
           {typeof mini === 'function' ? mini(weatherKey) : mini ?? weatherKey}
         </div>
         <div className="flex min-w-0 justify-end">
           {onClock ? (
-            <TapButton id="header-clock" className={cx(pressable, '-m-2 flex flex-col items-end rounded-pv-s p-2',
-              'leading-[1.1] whitespace-nowrap')}
-              aria-label={`${clock}, ${date}. Skærm og enhed`} aria-haspopup="dialog" onPress={onClock}>
-              <ClockTime time={clock} className={BAR_VALUE} />
-              <span className="text-[15px] text-pv-ink-3">{date}</span>
+            <TapButton id="header-clock" className={cx(pressable, 'relative -m-2 flex flex-col items-end rounded-pv-s',
+              'p-2 leading-[1.1] whitespace-nowrap')}
+              aria-label={`${clock}, ${date}${battery == null ? '' : `, batteri ${String(battery)} %`}. ` +
+                'Skærm og enhed'} aria-haspopup="dialog" onPress={onClock}>
+              <ClockPocket clock={clock} date={date} battery={battery} />
             </TapButton>
           ) : (
-            <div className="flex flex-col items-end leading-[1.1] whitespace-nowrap">
-              <ClockTime time={clock} className={BAR_VALUE} />
-              <span className="text-[15px] text-pv-ink-3">{date}</span>
+            <div className="relative flex flex-col items-end leading-[1.1] whitespace-nowrap">
+              <ClockPocket clock={clock} date={date} battery={battery} inset={0} />
             </div>
           )}
         </div>
@@ -474,6 +480,41 @@ export function Topbar({back, heading, onRest, svar, weather, clock, date, onWea
 // The bar's weather and clock are twins: the same value line over the same 15-px line, so the date and the condition
 // stand on one baseline.
 const BAR_VALUE = 'text-[21px] font-semibold tracking-[-0.01em]';
+
+// The clock's pocket (the owner, 23 Dec). On power it is the clock over the date. On battery they glide a little to the
+// left and a small quiet battery fades in at the player's edge. The pocket pushes the weather or the mini player along,
+// which keep their size; a timer stays. From 10 % it is orange with the number in the date's place, from 5 % red.
+const BATTERY_ROOM = 17;
+function ClockPocket({clock, date, battery, inset = 8}: {
+  clock: string; date: string; battery?: number | null | undefined; inset?: number;
+}) {
+  const reduced = useReducedMotion() ?? false;
+  const on = battery != null;
+  // What was last read fades out as it was, not as an empty battery.
+  const [last, setLast] = useState(battery ?? 100);
+  if (on && battery !== last) setLast(battery);
+  const low = on && battery <= 10;
+  const ink = last <= 5 ? 'text-pv-danger' : last <= 10 ? 'text-pv-battery-low' : 'text-pv-notice-info-icon';
+  const fill = Math.max(2, 23 * last / 100);
+  return (
+    <>
+      <motion.span className="flex flex-col items-end" initial={false} animate={{x: on ? -BATTERY_ROOM : 0}}
+        transition={reduced ? {duration: 0} : TRANSITION.smooth} data-clock-pocket={on ? 'battery' : 'power'}>
+        <ClockTime time={clock} className={BAR_VALUE} />
+        {low ? <span className={cx('text-[15px] font-semibold tabular-nums', ink)}>{battery} % strøm</span>
+          : <span className="text-[15px] text-pv-ink-3">{date}</span>}
+      </motion.span>
+      <motion.svg width={12} height={32} viewBox="0 0 12 32" fill="currentColor" aria-hidden="true"
+        className={cx('pointer-events-none absolute transition-colors duration-300', ink)}
+        style={{right: inset - 1, top: inset + 4}} data-battery={on ? battery : undefined}
+        initial={false} animate={{opacity: on ? 1 : 0}} transition={reduced ? TRANSITION.reduced : TRANSITION.fade}>
+        <rect x={4} width={4} height={2.4} rx={1} />
+        <rect x={1} y={3.2} width={10} height={27.8} rx={3.2} fill="none" stroke="currentColor" strokeWidth={1.5} />
+        <rect x={3.5} y={28.6 - fill} width={5} height={fill} rx={1.3} />
+      </motion.svg>
+    </>
+  );
+}
 
 // The bar's weather: its mark, the temperature and the condition; a key to Vejr when `onPress` is given (the old
 // wall page's shortcut), plain on Vejr itself.

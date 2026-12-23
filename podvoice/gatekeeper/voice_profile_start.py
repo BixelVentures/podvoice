@@ -3,14 +3,15 @@
 PodConnect refuses the prepared room start then (``profile_changed``): only the room player's own
 ``media_player.play_media``, the start a tap on the wall uses, changes login first. PodConnect says whose
 login the speaker has in ``podconnect_profiles`` on every room player; a home with one account has no such
-attribute. The start is sent once and never again, whatever the answer is.
+attribute. The room player's start is also the one that plays on »Huset« when the chosen person hears music
+elsewhere (``gives_way``). The start is sent once and never again, whatever the answer is.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import podview_room_player
 
@@ -36,24 +37,34 @@ _TEXTS = {
 }
 
 
+class Player(NamedTuple):
+    """The room player the start goes through, and the chosen profile it is for."""
+
+    entity: str
+    profile: str
+    name: str
+
+
 def refusal(code: object, where: str, name: str = "") -> str:
     """Why nothing was started, in words for the person who asked."""
+    return f"{_why(code, where, name)} Intet blev startet."
+
+
+def _why(code: object, where: str, name: str) -> str:
     if code == "profile_plays_elsewhere":
         whose = f"{name or 'Den valgte profil'} hører musik et andet sted."
-        text = "Husets Spotify spiller et andet sted." if name == "Huset" else whose
-    else:
-        text = _TEXTS.get(str(code), f"Musikken kunne ikke startes i {where}.")
-    return f"{text} Intet blev startet."
+        return "Husets Spotify spiller et andet sted." if name == "Huset" else whose
+    return _TEXTS.get(str(code), f"Musikken kunne ikke startes i {where}.")
 
 
 def _other_login(value: Any) -> bool:
-    """The chosen profile is not the speaker's, on a speaker that can change login."""
+    """The chosen profile is not the speaker's, or may have to give way, on a speaker that can change login."""
     if not isinstance(value, dict) or not isinstance(value.get("chosen"), str):
         return False
     rows = value.get("profiles")
     return (
         "playing" in value
-        and value["playing"] != value["chosen"]
+        and (value["playing"] != value["chosen"] or value.get("gives_way") is True)
         and isinstance(rows, list)
         and not any(
             isinstance(row, dict)
@@ -64,7 +75,13 @@ def _other_login(value: Any) -> bool:
     )
 
 
-async def player(bridge: Any, account: str, native_room: str) -> str | None:
+async def _profiles(tools: Any, entity: str) -> Any:
+    row = await podview_room_player._state(tools, entity)
+    attributes = row.get("attributes") if row else None
+    return attributes.get("podconnect_profiles") if isinstance(attributes, dict) else None
+
+
+async def player(bridge: Any, account: str, native_room: str) -> Player | None:
     """The room's player when its start needs another login first; None is the ordinary start."""
     tools = bridge.tools
     if tools.home_event_connect is None or not podview_room_player.available(tools):
@@ -72,12 +89,35 @@ async def player(bridge: Any, account: str, native_room: str) -> str | None:
     try:
         async with asyncio.timeout(_READ_S):
             entity = await podview_room_player.entity_id(bridge, account, native_room)
-            row = await podview_room_player._state(tools, entity) if entity else None
+            value: Any = await _profiles(tools, entity) if entity else None
     except Exception:
         return None
-    attributes = row.get("attributes") if row else None
-    value = attributes.get("podconnect_profiles") if isinstance(attributes, dict) else None
-    return entity if _other_login(value) else None
+    if not entity or not _other_login(value):
+        return None
+    chosen = value["chosen"]
+    row = next((r for r in value["profiles"] if isinstance(r, dict) and r.get("id") == chosen), {})
+    return Player(entity, chosen, str(row.get("name") or "")[:64])
+
+
+async def gave_way(tools: Any, asked: Player, where: str) -> str | None:
+    """Why the music that just started plays on another profile (»Huset«) than the one it was for, in words;
+    None: it does not, or that is not known."""
+    try:
+        async with asyncio.timeout(_READ_S):
+            value = await _profiles(tools, asked.entity)
+    except Exception:
+        return None
+    if not isinstance(value, dict) or value.get("playing") in (None, asked.profile):
+        return None
+    if value.get("reason") not in ("profile_plays_elsewhere", "profile_unconfirmed"):
+        return None
+    rows = value.get("profiles")
+    huset = isinstance(rows, list) and any(
+        isinstance(r, dict) and r.get("id") == value["playing"] and r.get("home") is True
+        for r in rows
+    )
+    plays = "Husets Spotify" if huset else "en anden Spotify-profil"
+    return f"{_why(value['reason'], where, asked.name)} Musikken spiller på {plays} i stedet."
 
 
 async def play(

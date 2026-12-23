@@ -52,8 +52,8 @@ export type {ProfileMarkProps} from './ProfileMark';
 export {QueueBars, QueueCard, QueueEmpty, QueueNote, QueuePlaceholder, QueueRow} from './Queue';
 export {SongList, SongRow} from './SongList';
 export type {QueueMark, QueueRowProps} from './Queue';
-export {SheetBody, SheetChoice, SheetRow, SheetSection} from './SheetRows';
-export type {SheetItem, SheetRowProps} from './SheetRows';
+export {SheetBody, SheetChoice, SheetMenu, SheetMenuRow, SheetRow, SheetSection} from './SheetRows';
+export type {SheetItem, SheetMenuRowProps, SheetRowProps} from './SheetRows';
 export {RecentTimers, TimerDraft, TimerFace} from './Timer';
 export type {TimerFaceProps, TimerStepperProps, TimerTone} from './Timer';
 export {COVER_DOTS, COVER_PITCH, CheckRow, CoverFlow, PortionStepper, RecipeCard, RecipeHero, RecipePhoto,

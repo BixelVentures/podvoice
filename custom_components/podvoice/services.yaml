@@ -451,6 +451,15 @@ music_collection:
           max: 9999
           step: 1
           mode: box
+music_context:
+  name: Køens playliste eller album
+  description: Navn og cover på den playliste eller det album, køen kommer fra, og om det kan åbnes. Gemt i 15 min.
+  fields:
+    uri:
+      name: Spotify-URI for playliste eller album
+      required: true
+      selector:
+        text:
 music_top_artists:
   name: Find musik »Mest spillet«
   description: Kontoens topkunstnere de sidste cirka fire uger fra PodConnect, gemt i seks timer.

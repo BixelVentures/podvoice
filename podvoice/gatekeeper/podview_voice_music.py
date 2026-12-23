@@ -2,7 +2,7 @@
 
 Voice reaches it through PodView's own ``podview_play_music`` tool (and HA's
 ``HassMediaSearchAndPlay`` where HA still offers it). HA's generic tool only knows HA media_player names; the
-PodView rooms ("Køkkenalrum", "Svend", "Frida") are PodConnect configured
+PodView rooms ("Køkkenalrum", "Viggo", "Karla") are PodConnect configured
 aliases. This owner resolves the spoken room against that catalogue, picks the
 exact administrator policy row for it, and starts content through the same
 ``setup_track``/``execute_track`` (or ``*_context``) and destination proof that a
@@ -291,7 +291,7 @@ async def _start_after_login(
     plan: dict,
     action: str,
     choice: dict,
-    player: str,
+    player: voice_profile_start.Player,
     where: str,
     current: Callable[[], bool],
 ) -> dict:
@@ -301,13 +301,16 @@ async def _start_after_login(
     bridge.controls.busy.add(("music",))
     try:
         outcome, text = await voice_profile_start.play(
-            bridge.tools, player, choice["uri"], where, current
+            bridge.tools, player.entity, choice["uri"], where, current
         )
     finally:
         bridge.controls.busy.discard(("music",))
     _LOGGER.info("voice_music_start action=%s outcome=%s path=profile", action, outcome)
     if outcome == "accepted":
-        return _started(bridge, plan, action, choice, "podview_profile_start")
+        started = _started(bridge, plan, action, choice, "podview_profile_start")
+        if (note := await voice_profile_start.gave_way(bridge.tools, player, where)) is not None:
+            started["data"]["note"] = note
+        return started
     if outcome == "stale":
         return _failure("stale", "Musikvalget blev ændret undervejs; intet blev startet.")
     if outcome == "withdrawn":

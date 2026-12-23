@@ -711,7 +711,7 @@ def podconnect_radio_state(case):
                 "selectable": enabled,
                 "default": room == "r0",
             }
-            for room, name in (("r0", "Køkkenalrum"), ("r1", "Fridas værelse"))
+            for room, name in (("r0", "Køkkenalrum"), ("r1", "Karlas værelse"))
         ],
         "capabilities": ["start", "stop", "move", "volume"],
         "state": "idle",

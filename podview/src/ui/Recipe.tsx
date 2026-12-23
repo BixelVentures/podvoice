@@ -403,7 +403,7 @@ export function CoverFlow({items, index, onIndexChange, onOpen, 'aria-label': la
       {/* Down to the words (476): the covers' shadows end inside it, so its edge mask never cuts one. */}
       <motion.div className={cx('absolute inset-x-0 top-0 z-0 h-[476px] touch-pan-y [perspective:1600px]',
         '[mask-image:linear-gradient(90deg,#0000,#000_48px,#000_calc(100%-48px),#0000)]')}
-        onPointerDownCapture={onPointerDown} onPointerUp={onPointerUp}
+        data-pv-drag="" onPointerDownCapture={onPointerDown} onPointerUp={onPointerUp}
         onPanStart={onPanStart} onPan={onPan} onPanEnd={onPanEnd}>
         <CoverShadows at={at} count={count} fade={shadows} />
         {items.map((item, k) => (

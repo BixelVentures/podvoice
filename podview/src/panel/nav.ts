@@ -19,10 +19,12 @@ export type FindPage =
   | {kind: 'queue'; title: 'Kø'; direct?: true};
 
 // A cover tap inside Find musik is the same destination as the queue tab. Revisiting the same
-// page unwinds to it, so alternating search and queue cannot grow the stack indefinitely.
+// page unwinds to it, so there is never more than one page of each kind and the stack cannot grow indefinitely.
+// What is opened from Kø lies on top of it, also when a page of its kind lies under Kø: Tilbage always leads to Kø.
 function openPage(pages: FindPage[], page: FindPage) {
   const at = pages.findIndex(entry => entry.kind === page.kind);
   if (page.kind === 'queue' && at >= 0) return pages.slice(0, at + 1);
+  if (at >= 0 && at < queueAt(pages)) return [...pages.filter((_, index) => index !== at), page];
   return at < 0 ? [...pages, page] : [...pages.slice(0, at), page];
 }
 
@@ -43,6 +45,7 @@ export type ScreenId =
 // The player's 'music' shortcut opens Kø in Find musik. It has no screen or stack layer of its own.
 export type Destination = ScreenId | 'music';
 export const directQueue = (page?: FindPage) => page?.kind === 'queue' && page.direct === true;
+export const queueAt = (pages: readonly FindPage[]) => pages.findIndex(page => page.kind === 'queue');
 
 export interface Route {
   screen: ScreenId;
@@ -129,10 +132,9 @@ export const useNav = create<NavState>(set => ({
       const screen = queue ? 'find' : destination;
       if (previous === screen) {
         if (queue) return {findPages: openPage(state.findPages, {kind: 'queue', title: 'Kø'})};
-        if (screen === 'find' && state.findPages.at(-1)?.kind === 'queue') {
-          return {findPages: state.findPages.slice(0, -1)};
-        }
-        return state;
+        // »Lyt nu«: away from Kø and from what was opened there.
+        const at = queueAt(state.findPages);
+        return screen === 'find' && at >= 0 ? {findPages: state.findPages.slice(0, at)} : state;
       }
       const route: Route = previous === 'find' ? {screen, resumeFind: state.findPages} : {screen};
       let findPages = state.findPages;

@@ -31,6 +31,8 @@ interface SegmentBase<K extends Key> {
   /** The chosen option, or null for none yet. */
   value: K | null;
   onChange: (value: K) => void;
+  /** A press on the option that is chosen already. */
+  onAgain?: ((value: K) => void) | undefined;
   /** 44 (Kit-Kontroller) or 56 (a main choice, A-Robot »Type«). */
   size?: 44 | 56;
   /** The width rule: the most options any segmented row on this card or screen has (segmentSlots). This row takes
@@ -69,7 +71,8 @@ const segmentItem = tv({
 
 /** One choice among a few, as a radiogroup: arrow keys move, the dark pill glides to the new choice (quick spring).
  *  Every Segment follows the one width rule (`slots`): equal segments, options/slots of the width, left-aligned. */
-export function Segment<K extends Key>({options, value, onChange, size = 44, slots, isDisabled, isPending = false,
+export function Segment<K extends Key>({options, value, onChange, onAgain, size = 44, slots, isDisabled,
+  isPending = false,
   className, ...rest}: SegmentProps<K>) {
   const reduced = useReducedMotion() ?? false;
   const of = Math.max(options.length, slots ?? 0);
@@ -83,7 +86,9 @@ export function Segment<K extends Key>({options, value, onChange, size = 44, slo
         selectedKeys={value === null ? [] : [value]}
         onSelectionChange={tapOnly((keys: Set<Key>) => {
           const [next] = keys;
-          if (next !== undefined && next !== value) onChange(next as K);
+          if (next === undefined) return;
+          if (next !== value) onChange(next as K);
+          else onAgain?.(next as K);
         })}
         data-slots={`${String(options.length)}/${String(of)}`}
         data-pending={isPending ? 'true' : undefined}
@@ -238,15 +243,17 @@ export function LinkField({label, value, onChange, placeholder, isReadOnly = fal
 }
 
 /** The same two-way Segment on the 52 px header rail. Creation and search stay outside it. */
-export function ViewSelector<K extends Key>({screen, options, value, onChange}: {
+export function ViewSelector<K extends Key>({screen, options, value, onChange, onAgain}: {
   screen: 'recipes' | 'tasks' | 'music';
   options: readonly [SegmentOption<K>, SegmentOption<K>];
   value: K | null;
   onChange: (next: K) => void;
+  /** A press on the view that is chosen already: back to it from a page that was opened in it. */
+  onAgain?: ((value: K) => void) | undefined;
 }) {
   return (
     <div className="w-[208px] shrink-0" data-view-selector={screen}>
-      <Segment aria-label="Visning" options={options} value={value} onChange={onChange} />
+      <Segment aria-label="Visning" options={options} value={value} onChange={onChange} onAgain={onAgain} />
     </div>
   );
 }

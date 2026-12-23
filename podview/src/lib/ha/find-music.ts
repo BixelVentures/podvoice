@@ -472,6 +472,41 @@ export function useCollectionTracks(uri: string) {
   });
 }
 
+// What the list a queue comes from is called, and whether its page has songs to show (podvoice.music_context). The
+// integration asks PodConnect at most once per list and profile in 15 minutes, and its answer about the songs is the
+// very page this panel opens. can_open is null while nobody knows. What did not come is asked for again when Kø is
+// opened again, never by itself.
+export const LIST_STALE_MS = 15 * 60_000;
+const listSchema = z.union([
+  z.looseObject({ok: z.literal(true), uri: z.string(), kind: z.enum(['playlist', 'album']),
+    name: z.string().min(1).max(256).nullable(), byline: z.string().max(512).nullable().catch(null),
+    artwork: z.string().regex(IMAGE).nullable().catch(null), can_open: z.boolean().nullable()}),
+  z.looseObject({ok: z.literal(false), error: errorSchema}),
+]);
+export interface QueueList {
+  item: FindItem;
+  canOpen: boolean | null;
+}
+
+export function useList(uri: string | null, enabled: boolean): QueueList | null {
+  const account = useProfileAccount();
+  const {data} = useQuery({
+    ...options,
+    retry: again(account),
+    staleTime: ({state}) => typeof state.data?.canOpen === 'boolean' ? LIST_STALE_MS : 0,
+    queryKey: ownKey(account, 'list', uri ?? ''),
+    enabled: enabled && !!uri,
+    queryFn: async (): Promise<QueueList | null> => {
+      const value = await withReadDeadline(read('music_context', {uri}, listSchema, account));
+      if (!value.ok) throw new FindFailure(value.error);
+      if (value.uri !== uri || value.name === null) return null;
+      const {kind, name, byline, artwork} = value;
+      return {item: {kind, uri, name, byline, artwork}, canOpen: value.can_open};
+    },
+  });
+  return data ?? null;
+}
+
 // ---- The time of day without AI (the old Find musik's rule) -----------------------------------------------------
 // The add-on's own day parts (podview_mood.day_part, in Copenhagen): 5–12 morning, 12–18 afternoon, 18–24 evening,
 // else night. The old wall's Stemning without AI: »Musik til madlavningen«, »En italiensk aften« and »En rolig stund«,
@@ -666,8 +701,8 @@ export const failureText = (error: unknown) =>
 
 // ---- The page's own choices ------------------------------------------------------------------------------------
 
-// »Jeres musik«: one row that switches between what the account and this wall have.
-export type LibraryTab = 'playlists' | 'artists' | 'top' | 'favorites';
+// »Jeres musik«: one row that switches between what the account has.
+export type LibraryTab = 'playlists' | 'artists' | 'top';
 
 interface FindChoices {
   // The last submitted search (trimmed), or none.

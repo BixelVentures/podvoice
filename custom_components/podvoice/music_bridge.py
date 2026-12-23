@@ -345,6 +345,22 @@ def _named(row: dict) -> dict:
     return {**row, **known} if known else row
 
 
+_LIST = re.compile(r"spotify:(playlist|album):[A-Za-z0-9]{22}")
+# Where a queued song comes from, in PodConnect's words: somebody queued it, it belongs to the list that plays, or
+# Spotify chose it. An older PodConnect says nothing.
+_ORIGINS = ("queued", "context", "autoplay")
+
+
+def _list_of(value: dict) -> dict | None:
+    """The playlist or album the queue plays, as PodConnect names it; its title is a read of its own."""
+    context = value.get("context")
+    uri = context.get("uri") if isinstance(context, dict) else None
+    known = _LIST.fullmatch(uri) if isinstance(uri, str) else None
+    if known is None or context.get("type") != known[1]:
+        return None
+    return {"uri": uri, "kind": known[1]}
+
+
 def _rows(value: dict) -> list[dict]:
     rows = []
     for index, row in enumerate(value["items"][:20]):
@@ -368,6 +384,7 @@ def _rows(value: dict) -> list[dict]:
                     "artwork": _artwork(row.get("artwork")),
                     "uri": row["uri"],
                     "order": index + 1,
+                    **({"origin": row["origin"]} if row.get("origin") in _ORIGINS else {}),
                 }
             )
         )
@@ -432,12 +449,14 @@ async def music_queue(hass: HomeAssistant, entity_id: str) -> dict:
         return answer
     value, _ = read
     items = _rows(value)
+    plays = _list_of(value)
     return {
         "ok": True,
         "status": "ready" if items else "empty",
         "items": items,
         "selectable": QUEUE_ACTION in (value.get("actions") or []),
         "truncated": value.get("truncated") is True,
+        **({"context": plays} if plays else {}),
     }
 
 

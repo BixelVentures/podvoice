@@ -429,7 +429,7 @@ export function DotChip({label, isSelected, onPress, isDisabled = false, isStati
         {isSelected ? <Glyph name="check" size={20} stroke={2.4} />
           : <i className="block size-2.5 rounded-full bg-pv-ink/20" />}
       </span>
-      {/* A long name (»Svend's Værelse«) wraps to two lines in the 64 chip, never cut. */}
+      {/* A long name (»Viggo's Værelse«) wraps to two lines in the 64 chip, never cut. */}
       <span className="line-clamp-2 min-w-0 leading-5 break-words">{label}</span>
     </>
   );

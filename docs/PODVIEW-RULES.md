@@ -81,10 +81,25 @@ lysstyrke og skift fra telefonen spilles igennem i `tests/unit/test_wall_brightn
 | Ro i nattens timer | kun en prøvevisning | Skærmen står på præcis indstillingens lys, både op og ned, også mens et billede kigges på. Flytter noget lyset, sættes det tilbage. Svarer iPad'en ikke, prøves igen med voksende pauser hele natten | Ejeren, 22. dec. |
 | Ud af Ro, morgen eller Natskærm fra | – | Lyset fra før kommer tilbage, medmindre nogen har valgt et andet. Overlever genindlæsning og genstart | Ejeren, 22. dec. |
 | Om dagen på batteri (webkiosk) | – | Hjem uden berøring højst 50 %, Ro højst 30 %, aldrig op. Berøring eller strøm giver lyset tilbage; et lys valgt imens gælder til næste besøg | Som før |
+| iPad'ens batteri i topbaren | – | Kun på iPad'en selv, og kun mens dens HA-app melder »Not Charging«: ur og dato glider 17 px til venstre i deres egen lomme, og et lille gråt batteri toner ind. Vejret eller den lille afspiller skubbes med i egen størrelse, så der altid er mindst 20 px til datoen; timeren rører sig ikke. Fra 10 % orange med tallet på datoens plads, fra 5 % rød. Uden et sikkert tal fra det seneste døgn vises det ikke. | Ny (23. dec.) wall-battery.ts |
+| Vejrets sætning, mens en ny hentes | – | Den gamle bliver stående, men toner ned til 38 %, og »AI« bliver til »Opdaterer« med tre prikker. Kommer den nye, toner den ind med »AI«; kommer den ikke, står den gamle igen i fuld styrke. |
 | Hvornår der sendes | – | Kun når PodView er fremme på iPad'en og har været det i 30 s. Siden siger selv farvel, når den lukkes. Hver iPad har sin egen hukommelse, så en andens iPad aldrig rører væggens lys. En lukket app får intet, før den er tilbage | Som før |
 | Skærmen holdes tændt | Screen Wake Lock i siden | Screen Wake Lock kun i synlig webkiosk, også i Ro. Frigives ved appskift og navigation væk. | Separat fra native kiosk |
 | Appens egen pauseskærm | – | skal være slået fra i kiosktilstand; Ro er pauseskærmen | Opsætning |
 | Daglig genindlæsning kl. 04 | ja (kun `?kiosk=1`) | kun når HA serverer en nyere bundle, og kun når skærmen er i ro | Hul: kan sættes i kiosktilstandens planlagte genindlæsning |
+
+## Kø i Find musik
+
+| Regel | PodView nu |
+|---|---|
+| Hvor en sang kommer fra | en stille tekst på de kommende rækker: »Sat i kø« eller listens navn; intet på dem, Spotify selv valgte. Kun til oplysning. Titlen får pladsen først, og er noget ikke kendt, står der intet |
+| Listens navn | læses for sig, kun mens Kø er fremme, og højst én gang pr. liste og profil på 15 min (kom der intet svar, tidligst igen efter 2 min); rækkerne venter aldrig på det |
+| »…« på en række | »Afspil nu«, »Afspil som næste«, »Gå til playlisten/albummet« og »Gå til kunstneren« (en søgning, aldrig et afspil). Kun det, der kan lade sig gøre, vises, og valgene flytter sig ikke, mens menuen er åben. Sangen, der spiller, har kun de to »Gå til« |
+| »Afspil som næste« | ét tryk giver højst én tilføjelse; et svar, der ikke kom, siges og sendes aldrig igen af sig selv. Findes ikke på den næste sang eller på en sang, nogen har sat i kø |
+| Dobbelttryk | på »…« eller et valg tæller som ét tryk (350 ms), så det aldrig rammer en sang nedenunder |
+| Tilbage | en side åbnet fra Kø fører tilbage til Kø; højst én side af hver slags i vejen tilbage |
+| Listen, der spiller | dens side siger »Start forfra« i stedet for »Afspil alle« |
+| Favoritter | findes ikke (ejeren, 23. dec.) |
 
 ## Fotoalbum
 

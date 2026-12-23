@@ -13,15 +13,14 @@ import {
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
 import {useProfile, useProfileAccount} from '../../lib/ha/profile';
-import {playsNow} from '../../lib/ha/podconnect';
+import {playsFrom, playsNow} from '../../lib/ha/podconnect';
 import {useCatalog, useEntity} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, SongList, SongRow} from '../../ui';
 import {AiTag} from '../../ui/AiTag';
 import {ViewSelector} from '../../ui/Controls';
-import {directQueue, useNav} from '../nav';
+import {directQueue, queueAt, useNav} from '../nav';
 import type {FindPage} from '../nav';
 import {Queue} from './music-queue';
-import {useFavorites} from './find-favorites';
 import {ProfileKey, ProfileNotice} from './Profiles';
 import {QueueAdd, QueueAddNotice} from './QueueAdd';
 import {
@@ -328,12 +327,21 @@ function SearchResults({results, destination, busy, status}: {results: MixedResu
 const AUTO_SEARCH_LETTERS = 2;
 export const AUTO_SEARCH_PAUSE_MS = 400;
 
+const asSearched = (text: string) => text.split(/\s+/).filter(Boolean).join(' ').slice(0, 160);
+
 function SearchField() {
   const input = useRef<HTMLInputElement>(null);
   const pages = useFindPages();
   const active = pages.at(-1)?.kind === 'search';
   const searching = pages.some(page => page.kind === 'search');
-  const [text, setText] = useState(() => useFindChoices.getState().query ?? '');
+  const query = useFindChoices(state => state.query);
+  const [text, setText] = useState(query ?? '');
+  // A search that began elsewhere (»Gå til kunstneren« in Kø) stands in the field as if it was typed.
+  const [known, setKnown] = useState(query);
+  if (known !== query) {
+    setKnown(query);
+    if (query && query !== asSearched(text)) setText(query);
+  }
   const submit = useFindChoices(state => state.submit);
   const clear = useFindChoices(state => state.clear);
   const client = useQueryClient();
@@ -582,7 +590,6 @@ const LIBRARY: readonly (ChipOption<LibraryTab> & {none: string})[] = [
   {id: 'playlists', title: 'Playlister', none: 'Ingen playlister på kontoen endnu.'},
   {id: 'artists', title: 'Kunstnere', none: 'Jeres kunstnere vises, når I har lyttet på Spotify.'},
   {id: 'top', title: SHELVES[0].label, none: 'Jeres topsange vises, når I har lyttet på Spotify.'},
-  {id: 'favorites', title: 'Favoritter', none: 'Ingen favoritter på denne skærm.'},
 ];
 
 interface LibraryRead {
@@ -594,7 +601,7 @@ interface LibraryRead {
   refetch?: () => unknown;
 }
 
-// One row of one height that switches between the account's lists, artists and songs, and this wall's favourites.
+// One row of one height that switches between the account's lists, artists and songs.
 function Library({reads, destination}: {reads: Record<LibraryTab, LibraryRead>; destination: string | null}) {
   const chosen = useFindChoices(state => state.library);
   const choose = useFindChoices(state => state.chooseLibrary);
@@ -615,7 +622,7 @@ function Library({reads, destination}: {reads: Record<LibraryTab, LibraryRead>; 
         const busy = !items.length && [isPending, isFetching].includes(true);
         return (
           <ShelfView key={shown} id={`library-${shown}`} title={tab?.title ?? ''} items={items} bare settled
-            limit={shown === 'favorites' ? items.length : SHELF_ITEMS} destination={destination} busy={busy}
+            destination={destination} busy={busy}
             detail={shown === 'top' ? SHELVES[0].detail : undefined}
             status={busy || items.length ? '' : !failed ? tab?.none ?? ''
               : limited ? 'Kan ikke hentes lige nu.' : failureText(error)}
@@ -628,6 +635,8 @@ function Library({reads, destination}: {reads: Record<LibraryTab, LibraryRead>; 
 
 function MixDetail({item, destination}: {item: FindItem; destination: string | null}) {
   const starting = useStarting();
+  // The list that plays now starts over: said so, and quietly, so nobody restarts the party by accident.
+  const again = playsFrom(useEntity(destination), item.uri);
   const read = useCollectionTracks(item.uri);
   const pages = read.data?.pages;
   const tracks = pages?.flatMap(page => page.items) ?? [];
@@ -646,9 +655,9 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
         <div className="flex min-w-0 flex-col items-start gap-pv-s2">
           <ShelfHeading id="find-release" title={item.name}
             why={[kindOf(item), item.byline].filter(Boolean).join(' · ')} className="max-w-full break-words" />
-          <Button variant="primaer" size={44} icon="play" isDisabled={!destination || empty}
-            onPress={() => { startItem(destination, item, 'mix'); }}>
-            {starting === item.uri ? 'Starter…' : 'Afspil alle'}
+          <Button variant={again ? 'lys' : 'primaer'} size={44} icon={again ? 'restart' : 'play'}
+            isDisabled={!destination || empty} onPress={() => { startItem(destination, item, 'mix'); }}>
+            {starting === item.uri ? 'Starter…' : again ? 'Start forfra' : 'Afspil alle'}
           </Button>
         </div>
       </div>
@@ -679,7 +688,7 @@ function MixDetail({item, destination}: {item: FindItem; destination: string | n
 // A cancelled touch never mutates navigation or replaces an interrupted search.
 const overviewPages: FindPage[] = [];
 function useFindPages() {
-  return useNav(state => state.warm === 'find' && directQueue(state.findPages.at(-1))
+  return useNav(state => state.warm === 'find' && state.findPages.some(directQueue)
     ? overviewPages : state.findPages);
 }
 
@@ -693,6 +702,9 @@ export function FindMusicScreen() {
   const push = useNav(state => state.push);
   const page = pages.at(-1);
   const queue = page?.kind === 'queue';
+  // A visit that began in Kø needs no discovery calls, AI requests or hidden album art, neither for Kø itself nor for
+  // the one page that was opened from it.
+  const direct = pages.some(directQueue) && (queue || page?.kind === 'mix' || (page?.kind === 'search' && !!query));
   useSpeakerFault(!!destination, roomsKnown);
   const overview = !page || (page.kind === 'search' && !query);
   const root = useRef<HTMLElement>(null);
@@ -741,7 +753,9 @@ export function FindMusicScreen() {
             onChange={value => {
               if (value === 'Kø') open({kind: 'queue', title: 'Kø'});
               else if (queue) push('find');
-            }} />
+            }}
+            // Kø lies under this page: the shelves are one tap away here too, not only past Kø.
+            onAgain={!queue && queueAt(pages) >= 0 ? () => { push('find'); } : undefined} />
         </div>
         <QueueAddNotice destination={destination} />
         <ProfileNotice />
@@ -749,9 +763,22 @@ export function FindMusicScreen() {
       </div>
       {!destination ? <p className={STATUS} role="status">{speakerStatus(roomsKnown)}</p> : null}
       {queue && destination ? <Queue key={destination} entityId={destination} /> : null}
-      {/* A direct visit to Kø needs no discovery calls, AI requests or hidden album art. */}
-      {!directQueue(page) ? <Listen destination={destination} /> : null}
+      {!direct ? <Listen destination={destination} /> : queue ? null : <Opened destination={destination} />}
     </section>
+  );
+}
+
+// The search and the playlist or album that lie on the page now.
+function Opened({destination}: {destination: string | null}) {
+  const query = useFindChoices(state => state.query);
+  const pages = useFindPages();
+  const page = pages.at(-1);
+  return (
+    <>
+      {pages.some(entry => entry.kind === 'search') && query
+        ? <Search query={query} destination={destination} /> : null}
+      {page?.kind === 'mix' ? <MixDetail key={page.item.uri} item={page.item} destination={destination} /> : null}
+    </>
   );
 }
 
@@ -784,7 +811,6 @@ function Listen({destination}: {destination: string | null}) {
   const pages = useFindPages();
   const page = pages.at(-1);
   const queue = page?.kind === 'queue';
-  const favorites = useFavorites();
   const songs = recent.data?.items ?? [];
   // Each context, then every song heard, so nothing of the history is only on the six cards.
   const history = [...contexts.data?.items ?? [], ...songs];
@@ -797,8 +823,7 @@ function Listen({destination}: {destination: string | null}) {
       {!queue && page?.kind !== 'mix' && (waiting || limited) ? (
         <p className={STATUS} role="status">{waiting ? FIND_WAITING_TEXT : ERROR_TEXT.rate_limited}</p>
       ) : null}
-      {pages.some(entry => entry.kind === 'search') && query ? <Search query={query} destination={destination} /> : null}
-      {page?.kind === 'mix' ? <MixDetail key={page.item.uri} item={page.item} destination={destination} /> : null}
+      <Opened destination={destination} />
       {page?.kind === 'collection' ? (
         <>
           {history.length ? <TrackGrid items={history} title={CONTINUE} destination={destination} />
@@ -819,7 +844,7 @@ function Listen({destination}: {destination: string | null}) {
           {artist ? <ShelfView id={artist.id} title={stale ? 'Flere forslag' : artist.title} ai
             items={artist.items} destination={destination} /> : null}
           <Library destination={destination}
-            reads={{playlists, artists, top, favorites: {data: {items: favorites}}}} />
+            reads={{playlists, artists, top}} />
         </div>
       </div>
     </>

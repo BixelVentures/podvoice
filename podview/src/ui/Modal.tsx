@@ -135,6 +135,7 @@ function Overlay({onClose, title, role = 'dialog', isDismissable = true, action,
           'shadow-pv-overlay', SURFACE[variant],
           pullable && !overflows && 'touch-none', className)}
         data-pv-sheet=""
+        data-pv-overflows={overflows ? '' : undefined}
         initial={reduced ? {opacity: 0} : {opacity: 0, scale: 0.96}}
         animate={!entered ? false : reduced ? {opacity: 1} : {opacity: 1, scale: 1, y: 0}}
         exit={reduced ? {opacity: 0} : thrown ? {opacity: 0, y: 480} : {opacity: 0, scale: 0.98}}

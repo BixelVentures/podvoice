@@ -3,7 +3,7 @@
 import {useStore} from 'zustand';
 import {commands} from '../../lib/ha/commands';
 import type {FindItem} from '../../lib/ha/find-music';
-import {startItemOf} from '../../lib/ha/find-music';
+import {startItemOf, useFindChoices} from '../../lib/ha/find-music';
 import {START_KEY, startMusic} from '../../lib/ha/podconnect';
 import {useNav} from '../nav';
 
@@ -26,4 +26,10 @@ export const startItem = (destination: string | null, item: FindItem, source: st
 /** Opens a playlist's or an album's page in Find musik. */
 export const openMix = (item: FindItem) => {
   useNav.getState().openFind({kind: 'mix', title: item.name, item});
+};
+
+/** Opens Find musik's search with this text already searched for. */
+export const openSearch = (query: string) => {
+  useFindChoices.getState().submit(query);
+  useNav.getState().openFind({kind: 'search', title: 'Søg'});
 };

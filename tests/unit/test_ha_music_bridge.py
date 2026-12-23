@@ -229,6 +229,34 @@ async def test_queue_reads_the_rooms_native_queue(setup):
     }
 
 
+LIST = "spotify:playlist:" + "F" * 22
+
+
+async def test_the_queue_says_where_its_songs_come_from_without_asking_for_a_name(setup):
+    items = [
+        {**row, "origin": origin}
+        for row, origin in zip(queue_value()["items"], ("queued", "context"), strict=True)
+    ]
+    value = {**queue_value(items), "context": {"uri": LIST, "type": "playlist"}}
+    hass = setup({"get_room_queue_controls": value})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert [row["origin"] for row in result["items"]] == ["queued", "context"]
+    assert result["context"] == {"uri": LIST, "kind": "playlist"}
+    assert "get_context" not in [name for name, _ in hass.calls]
+
+
+@pytest.mark.parametrize(
+    "context", [None, "x", {}, {"uri": LIST, "type": "album"}, {"uri": URI, "type": "track"}]
+)
+async def test_an_origin_or_a_list_that_is_not_known_is_left_out(setup, context):
+    items = [{**row, "origin": "smart"} for row in queue_value()["items"]]
+    hass = setup({"get_room_queue_controls": {**queue_value(items), "context": context}})
+    result = await module.music_queue(hass, "media_player.kokken")
+    assert result["status"] == "ready"
+    assert "context" not in result
+    assert all("origin" not in row for row in result["items"])
+
+
 async def test_queue_while_spotify_picks_the_autoplay_songs_is_pending(setup):
     pending = {**queue_value(items=[], actions=()), "autoplay": {"kind": "pending"}}
     hass = setup(handlers={"get_room_queue_controls": pending})
@@ -889,12 +917,12 @@ async def test_speaker_rooms_come_from_podconnect_room_rules(monkeypatch):
             "target_id": "kokken",
             "ha_area": {"id": "kokken", "name": "Køkkenalrum"},
         },
-        {"kind": "configured_alias", "target_id": "svend"},
+        {"kind": "configured_alias", "target_id": "viggo"},
         {"kind": "observed_output", "target_id": "123", "ha_area": {"id": "x", "name": "X"}},
     ]
     entries = [
         registry_entry("media_player.kokkenalrum_homepod", "kokken"),
-        registry_entry("media_player.svends_homepod_2", "svend"),
+        registry_entry("media_player.viggos_homepod_2", "viggo"),
     ]
     hass = rooms_hass(monkeypatch, targets, entries)
     result = await module.speaker_rooms(hass)

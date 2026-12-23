@@ -16,7 +16,7 @@ import type {GlyphName} from '../glyphs';
 import {WIDGET_KINDS, WIDGET_STATES, Widget} from '../Widget';
 import type {WidgetKind, WidgetState} from '../Widget';
 import {QueueCard, QueuePlaceholder, QueueRow} from '../Queue';
-import {SheetChoice, SheetRow, SheetSection} from '../SheetRows';
+import {SheetChoice, SheetMenu, SheetMenuRow, SheetRow, SheetSection} from '../SheetRows';
 import {RecentTimers, TimerDraft, TimerFace} from '../Timer';
 import {WIDGET_SAMPLES} from './samples';
 import {RecipeGallery} from './RecipeGallery';
@@ -333,7 +333,8 @@ export function KitGallery() {
               {state === 'loading' ? [2, 3, 4].map(index => <QueuePlaceholder key={index} index={index} />)
                 : QUEUE.map(([title, artist], index) => (
                   <div key={title} className="flex items-center gap-4">
-                    <QueueRow index={index + 2} title={title} artist={artist} options={{label: 'Flere valg', onPress: noop}}
+                    <QueueRow index={index + 2} title={title} artist={artist} from={index ? 'Fredagsbar' : 'Sat i kø'}
+                      options={{label: 'Flere valg', onPress: noop}}
                       mark={state === 'starting' && index === 1 ? 'starting' : null} label={title} onPress={noop} />
                   </div>
                 ))}
@@ -354,6 +355,12 @@ export function KitGallery() {
           <SheetRow name="Stue" detail="Klar" status="Flytter…" pending chosen onPress={noop} />
           <SheetRow name="Kontoret" detail="Spiller · Fast Car" status="Flyttet" done chosen onPress={noop} />
         </SheetSection>
+        <SheetMenu>
+          <SheetMenuRow icon="play" name="Afspil nu" onPress={noop} />
+          <SheetMenuRow icon="queue" name="Afspil som næste" pending onPress={noop} />
+          <SheetMenuRow icon="list" name="Gå til playlisten" detail="Fredagsbar" onPress={noop} />
+          <SheetMenuRow icon="person" name="Gå til kunstneren" detail="Y.V.E. 48" onPress={noop} />
+        </SheetMenu>
       </section>
       <section aria-label="Timer" className="flex w-[736px] flex-col gap-4">
         {([['koerer', '8:42', 87, 'Timer · 10 min', 'Tæller ned', 'Færdig kl. 14.39'],

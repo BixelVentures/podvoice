@@ -77,6 +77,7 @@ describe('Vejr’s place', () => {
 
 // A-Vejr's AI advice (DECISIONS §9): podvoice.weather_advice, lazy, started once per visit, faded in; honest without.
 describe('Vejr’s AI advice', () => {
+  const tag = () => document.querySelector('[data-weather=ai]')?.textContent;
   const advice = (fake: ReturnType<typeof createFakeHass>) =>
     fake.calls.filter(call => call.service === 'weather_advice');
   beforeEach(() => {
@@ -133,9 +134,12 @@ describe('Vejr’s AI advice', () => {
       expect(screen.getByText('Paraplyen kan blive hjemme i dag.')).toBeTruthy();
     });
     expect(screen.queryByRole('status', {name: 'Et vejrråd er på vej'})).toBeNull();
+    // Owner, 23 Dec: nobody should read the old sentence as the new one.
+    expect(tag()).toBe('Opdaterer');
     await waitFor(() => {
       expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
     }, {timeout: 4000});
+    expect(tag()).toBe('AI');
   });
 
   it('the next visit shows the last text at once, also while its own answer is still on its way', async () => {
@@ -151,6 +155,8 @@ describe('Vejr’s AI advice', () => {
       useNav.getState().push('weather');
     });
     expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
+    // From the very first frame, before anyone has answered.
+    expect(tag()).toBe('Opdaterer');
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(screen.getByText(fakeWeatherAdvice.summary)).toBeTruthy();
     expect(screen.queryByRole('status', {name: 'Et vejrråd er på vej'})).toBeNull();

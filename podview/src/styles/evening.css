@@ -20,6 +20,7 @@
   --color-pv-danger: #E8928A;
   --color-pv-danger-tint: #46241F;
   --color-pv-warning-tint: #3B301A;
+  --color-pv-battery-low: #E0A83A;
   --color-pv-ok: #67B08D;
   --color-pv-on-danger: #2A1210;
   --color-pv-music: #3A2A20;
@@ -112,6 +113,7 @@
   --color-pv-danger: #B0262A;
   --color-pv-danger-tint: #F8DCDC;
   --color-pv-warning-tint: #FFF6E2;
+  --color-pv-battery-low: #A35100;
   --color-pv-ok: #2F7A55;
   --color-pv-on-danger: #FFFFFF;
   --color-pv-music: #F6DCCB;

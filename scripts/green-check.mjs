@@ -74,7 +74,7 @@ Tjek (lydløst, i panelet /podview):
   til sidst, også ved fejl.
 --scenarios (sammen med --sound; lyd-arkitekturens regressionssuite G1–G16, ca. 15 min + G12's vindue):
   play, pause, kort resume, volumen (seneste ønske vinder), hurtige tryk, kø-tryk, radio ↔ Spotify, kvote
-  (læser budgettet, bruger det ikke), flyt den pausede/spillende session til Frida's/Svend's uden lyd (bevist via
+  (læser budgettet, bruger det ikke), flyt den pausede/spillende session til Karla's/Viggo's uden lyd (bevist via
   Speakers' tilstand) og tilbage, genstart af PodConnect-add-on'et midt i afspilning, rum efter genstart.
   Evidens pr. scenarie: HA-tilstand, PodConnects /api/rooms (position stiger), Speakers-loggen (ingen 409-storm,
   ingen »sufficient data«-sult) og tid til lyd. Kun kl. 08–18, kun Køkkenalrum, ≤ 10 % (vagt pauser straks), og

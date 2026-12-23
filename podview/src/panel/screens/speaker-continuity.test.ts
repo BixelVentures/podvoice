@@ -2,7 +2,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {chooseDestination, resetSpeakers, SELECTED_IDLE_MS, storedSelection, useSpeakers,
   watchSpeakerSelection} from '../../lib/ha/podconnect';
 
-const selected = 'media_player.frida';
+const selected = 'media_player.karla';
 
 beforeEach(() => {
   vi.useFakeTimers();

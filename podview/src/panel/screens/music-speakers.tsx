@@ -81,6 +81,7 @@ export function useStartFailure(source?: string) {
   const failed = useSpeakers(state => state.failed);
   if (!failed || (source !== undefined && failed.source !== source)) return null;
   if (failed.outcome === 'unknown') return {level: 'handling' as const, title: UNKNOWN_TEXT};
+  if (failed.outcome === 'gave_way') return {level: 'info' as const, title: failed.reason};
   const title = failed.outcome === 'not_sent' ? NOT_SENT_TEXT
     : aboutProfile(failed.reason) ? failed.reason : rejectedText(failed.reason, failed.name);
   return {level: 'fejl' as const, title};

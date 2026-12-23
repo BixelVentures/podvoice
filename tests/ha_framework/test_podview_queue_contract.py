@@ -106,8 +106,9 @@ class PodViewQueueContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(result), {"ok", "status", "items", "selectable", "truncated"})
         self.assertEqual(
             {key for row in result["items"] for key in row},
-            {"id", "title", "artist", "artwork", "uri", "order"},
+            {"id", "title", "artist", "artwork", "uri", "order", "origin"},
         )
+        self.assertEqual([row["origin"] for row in result["items"]], ["autoplay", "autoplay"])
 
     async def test_autoplay_pending_is_a_read_that_passes(self):
         self.answers["get_room_queue_controls"] = real(CONTRACT["get_room_queue_controls_pending"])

@@ -45,7 +45,7 @@ export const HUE_ROOMS: HueRoom[] = [
     members: ['light.stue_lampe', HUE.mushroom, HUE.panton],
     scenes: [
       {id: 'scene.stue_stue_alt_lys', name: 'Alt lys', brightness: 255},
-      {id: 'scene.stue_stue_nat_for_frida', name: 'Nat for Frida', brightness: 31},
+      {id: 'scene.stue_stue_nat_for_karla', name: 'Nat for Karla', brightness: 31},
       {id: 'scene.stue_stue_stue', name: 'Stue'},
     ]},
 ];

@@ -24,8 +24,9 @@ jobs:
   validate:
     # PR/push runs are inert. Only trusted successful main CI may supply checkout code
     # to the workflow_run path; the publisher independently verifies API provenance.
+    # HACS cannot read a private repository, so there is nothing to publish to there.
     if: >-
-      github.event_name != 'workflow_run' ||
+      !github.event.repository.private && (github.event_name != 'workflow_run' ||
       (github.event.action == 'completed' &&
        github.event.workflow_run.status == 'completed' &&
        github.event.workflow_run.conclusion == 'success' &&
@@ -35,7 +36,7 @@ jobs:
        github.event.workflow_run.path == '.github/workflows/ci.yml' &&
        github.event.workflow_run.repository.full_name == github.repository &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.event.workflow_run.head_repository.fork == false)
+       github.event.workflow_run.head_repository.fork == false))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -53,6 +54,7 @@ jobs:
   publish:
     needs: [validate]
     if: >-
+      !github.event.repository.private &&
       github.event_name == 'workflow_run' &&
       github.event.action == 'completed' &&
       github.event.workflow_run.status == 'completed' &&
