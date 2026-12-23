@@ -193,36 +193,30 @@ describe('the camera', () => {
 });
 
 describe('practising', () => {
-  const row = (dialog: HTMLElement, name: string) => {
-    const item = within(dialog).getByText(name, {selector: 'b'}).closest('li');
-    if (!item) throw Error(name);
-    return item;
-  };
+  const player = (dialog: HTMLElement, name: string) =>
+    within(dialog).findByRole('button', {name, hidden: true});
 
-  it('begins with waking the screen: said, lit and counted as a gesture of its own', async () => {
+  it('says what to do, in one short line', async () => {
     const dialog = await start();
-    expect(within(dialog).getByText('Hold en åben hånd op')).toBeTruthy();
-    play([{t: 0, ...AT}, {t: 300, ...AT}]);
-    expect(row(dialog, 'Væk skærmen').getAttribute('aria-current')).toBe('true');
-    play([{t: 0, ...AT}, {t: 500, ...AT}]);
-    expect(within(dialog).getByText('Skærmen er vågen')).toBeTruthy();
-    expect(within(row(dialog, 'Væk skærmen')).getByRole('img', {name: '1 af 5'})).toBeTruthy();
-    expect(row(dialog, 'Væk skærmen').getAttribute('aria-current')).toBeNull();
+    expect(within(dialog).getByRole('status').textContent).toBe('Hold en åben hånd op');
+    wake();
+    expect(await within(dialog).findByText('Knib for pause, løft for lyd')).toBeTruthy();
   });
 
-  it('lights the gesture up while it is made, counts it, and touches nothing real', async () => {
+  it('a pinch stops the music there and nothing in the house', async () => {
     const dialog = await start();
     const calls = fake.calls.length;
     wake();
-    const left = {...AT, x: AT.x - 0.2};
-    play([{t: 0, ...AT}, {t: 150, ...AT, pose: 'pinch'}, {t: 350, ...AT, pose: 'pinch'},
-      {t: 800, ...left, pose: 'pinch'}, {t: 1000, ...left, pose: 'pinch'}]);
-    expect(row(dialog, 'Næste sang').getAttribute('aria-current')).toBe('true');
-    play([{t: 0, ...left, pose: 'pinch'}, {t: 150, ...left}, {t: 500, ...left}]);
-    expect(within(row(dialog, 'Næste sang')).getByRole('img', {name: '1 af 5'})).toBeTruthy();
-    expect(row(dialog, 'Næste sang').getAttribute('aria-current')).toBeNull();
-    expect(within(dialog).getByText('Grønne bakker')).toBeTruthy();
+    await player(dialog, 'Pause');
+    play([{t: 0, ...AT}, {t: 110, ...AT, pose: 'pinch'}, {t: 400, ...AT, pose: 'pinch'}, {t: 510, ...AT},
+      {t: 1500, ...AT}]);
+    expect(await player(dialog, 'Afspil')).toBeTruthy();
     expect(fake.calls).toHaveLength(calls);
+  });
+
+  it('is only for hands: a finger or the keyboard reaches none of it', async () => {
+    const dialog = await start();
+    expect((await player(dialog, 'Pause')).closest('[inert]')).toBeTruthy();
   });
 
   it('asks a hand that was lost far away to come closer', async () => {
@@ -233,30 +227,14 @@ describe('practising', () => {
     expect(await within(dialog).findByText('Kom lidt tættere på')).toBeTruthy();
   });
 
-  it('the hand is always there in practice, and a switch on Hjem', async () => {
+  it('lets one choose how far a nudge must go, and remembers it while the page is open', async () => {
     const dialog = await start();
-    expect(within(dialog).queryByRole('switch')).toBeNull();
-    fireEvent.click(within(dialog).getByRole('radio', {name: 'Prøv på Hjem'}));
-    const hand = await within(dialog).findByRole<HTMLInputElement>('switch', {name: 'Hånd på skærmen'});
-    expect(hand.checked).toBe(true);
-    fireEvent.click(hand);
-    expect(hand.checked).toBe(false);
+    const large = () => within(dialog).findByRole('radio', {name: 'Store'});
+    fireEvent.click(await large());
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    fireEvent.click(await within(dialog).findByRole('button', {name: 'Tænd kamera'}));
+    expect((await large()).getAttribute('aria-checked')).toBe('true');
   });
-});
-
-it('the test starts with waking, and stops when the camera goes', async () => {
-  const dialog = await start();
-  fireEvent.click(within(dialog).getByRole('radio', {name: 'Testen'}));
-  fireEvent.click(await within(dialog).findByRole('button', {name: 'Start testen'}));
-  expect(await within(dialog).findByRole('heading', {name: '1 meter'})).toBeTruthy();
-  frames(9500);
-  expect(within(dialog).getByRole('heading', {name: 'Væk skærmen'})).toBeTruthy();
-  wake();
-  expect(within(dialog).getByRole('heading', {name: 'Ramt'})).toBeTruthy();
-  act(() => { track.dispatchEvent(new Event('ended')); });
-  expect(await within(dialog).findByRole('heading', {name: 'Kameraet blev afbrudt'})).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole('button', {name: 'Tænd kamera'}));
-  expect(await within(dialog).findByRole('button', {name: 'Start testen'})).toBeTruthy();
 });
 
 it('a hand that only hangs there is left alone, so the raised one can be found', async () => {

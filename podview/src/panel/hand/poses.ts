@@ -1,6 +1,7 @@
-// A drawn hand: the 21 points the hand finder gives, built from a palm and four fingers that bend. The try-out page
-// draws its small examples with it, and the tests play whole movements with it. The user's right hand as in a mirror.
-export interface Point {x: number; y: number}
+// A drawn hand: the 21 points the hand finder gives, built from a palm and four fingers that bend. The tests play whole
+// movements with it. The user's right hand as in a mirror.
+/** z, where the finder tells it: away from the camera, in the same unit. */
+export interface Point {x: number; y: number; z?: number}
 
 export interface Pose {
   /** How far each finger is bent (0 straight, 1 in the fist), index finger first. */

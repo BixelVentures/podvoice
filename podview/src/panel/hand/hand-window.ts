@@ -96,7 +96,7 @@ export class HandWindow {
     this.last = place;
     this.missed = 0;
     if (searching) this.box = box;       // it stays put for now: moving it costs a second look
-    return {...found, points: found.points.map(point => ({x: this.aspect - point.x, y: point.y}))};
+    return {...found, points: found.points.map(point => ({...point, x: this.aspect - point.x}))};
   }
 
   private follow(now: number) {
@@ -185,6 +185,6 @@ export class HandWindow {
     if (!points) return null;
     const side = got.handedness[0]?.[0];
     return {score: side?.score ?? 0, side: side?.categoryName === 'Right' ? 'right' : 'left',
-      points: points.map(point => ({x: box.x + point.x * box.w, y: box.y + point.y * box.h}))};
+      points: points.map(({x, y, z = 0}) => ({x: box.x + x * box.w, y: box.y + y * box.h, z: z * box.w}))};
   }
 }

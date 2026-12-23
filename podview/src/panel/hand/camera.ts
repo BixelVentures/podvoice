@@ -25,7 +25,8 @@ export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'a
 export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'measuring'}
   | {is: 'on'; paused: boolean};
 
-export interface Frame {now: number; hands: SeenHand[]; aspect: number}
+/** `taken`: when the camera took the picture, where the browser says. */
+export interface Frame {now: number; hands: SeenHand[]; aspect: number; taken?: number}
 
 export interface CameraParts {
   media: MediaDevices | undefined;
@@ -224,16 +225,16 @@ export class HandCamera {
 
   private next(run: number) {
     const {video} = this;
-    const step = () => {
+    const step = (_now: number, picture?: VideoFrameCallbackMetadata) => {
       if (run !== this.run) return;
-      this.look();
+      this.look(picture?.captureTime);
       this.next(run);
     };
     if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(step);
     else requestAnimationFrame(step);
   }
 
-  private look() {
+  private look(taken?: number) {
     const {model, video} = this;
     const now = this.parts.now();
     this.frameAt = now;
@@ -254,7 +255,8 @@ export class HandCamera {
       this.handAt = now;
       this.sawHand = true;
     }
-    this.onFrame({now, hands, aspect: video.videoWidth / video.videoHeight});
+    this.onFrame({now, hands, aspect: video.videoWidth / video.videoHeight,
+      ...(taken === undefined ? {} : {taken})});
   }
 }
 
