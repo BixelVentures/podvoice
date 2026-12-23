@@ -420,7 +420,7 @@ export function RoomPlayer({onQuiet, onCloseIdle}: {
   const whose = spotifyOf(useSoundProfile(here.entity));
   const startsOn = spotifyOf(useStartProfile(pendingStart));
   const failure = useStartFailure();
-  const failed = failure ? {notice: <StartFailed />} : {};
+  const failed = failure ? {notice: <StartFailed wrap />} : {};
   // A speaker choice queued during a warm-up or a start is made here: the player column is always mounted.
   useQueuedChoice(usePickerContext(current));
   const {entity, model, lastKnown} = here;

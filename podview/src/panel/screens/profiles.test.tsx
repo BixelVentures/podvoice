@@ -510,6 +510,9 @@ describe('a guest who must log in to Spotify again', () => {
     await waitFor(() => { expect(player()).toContain(text); });
     expect(screen.getAllByText(text).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain('Blev afvist');
+    // A full name is longer than the player is wide: the sentence takes a second line there and is never cut.
+    const notices = screen.getAllByRole('article').flatMap(card => within(card).queryAllByText(text));
+    expect(notices.map(row => row.closest('.truncate'))).toEqual([null]);
   });
 
   it.each(TEXTS)('is what every list in Find musik says, never that PodConnect is silent (%s)', async (login, text) => {
