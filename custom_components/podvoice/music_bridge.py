@@ -413,6 +413,9 @@ _NAME_WAIT = 0.5
 # An older PodConnect offers no jump until Spotify's next poll after the jump before this one: up to 15 s when its
 # calls to Spotify are nearly used up. The wall waits 30 s for the song (podconnect.ts START_WAIT_MS).
 _CHOICE_BUDGET = 16.0
+# No song is sent to the queue later than this after the tap: the wall stops waiting after 15 s (queue-add.ts), and a
+# song added after that could be added again by a new tap.
+_ADD_BUDGET = 10.0
 # How long a pause may take to be seen on the room.
 _PAUSE_LANDS = 5.0
 _CHOICE_RETRY = 0.6
@@ -438,6 +441,7 @@ class _Desk:
     # When a pause was last asked for: it may land after a row that was pressed later.
     pauses: dict[str, float] = field(default_factory=dict)
     reads: dict[str, asyncio.Task] = field(default_factory=dict)
+    adding: dict[tuple[str, str], asyncio.Task] = field(default_factory=dict)
 
     def press(self, entity_id: str) -> int:
         self.presses[entity_id] = self.presses.get(entity_id, 0) + 1
@@ -643,25 +647,35 @@ async def music_queue_add(hass: HomeAssistant, entity_id: str, uri: str) -> dict
 
     A refusal before the commit has sent nothing: it is read and prepared again for a few seconds (see TRANSIENT).
     A room without the offer has none to wait for, except right after a press: PodConnect offers it again shortly.
+    The same song again while it is being added is the same wish, and gets its answer.
     """
+    adding, wish = _desk(hass).adding, (entity_id, uri)
+    under_way = adding.get(wish)
+    if under_way is None:
+        under_way = adding[wish] = asyncio.ensure_future(_add(hass, entity_id, uri))
+        under_way.add_done_callback(lambda _: adding.pop(wish))
+    return await asyncio.shield(under_way)
+
+
+async def _add(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
     loop, desk = asyncio.get_running_loop(), _desk(hass)
-    started = loop.time()
+    deadline = loop.time() + _ADD_BUDGET
     while True:
         async with desk.lock:
-            result = await _add_once(hass, entity_id, uri)
-        reason, waited = result.get("reason"), loop.time() - started + _CHOICE_RETRY
+            result = await _add_once(hass, entity_id, uri, deadline)
+        reason = result.get("reason")
         since = desk.pressed_at.get(entity_id)
         offered_soon = since is not None and loop.time() - since < _CHOICE_BUDGET
         if (
             reason not in TRANSIENT
-            or waited >= _CHOICE_BUDGET
+            or loop.time() + _CHOICE_RETRY >= deadline
             or (reason == "read_only" and not offered_soon)
         ):
             return result
         await asyncio.sleep(_CHOICE_RETRY)
 
 
-async def _add_once(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
+async def _add_once(hass: HomeAssistant, entity_id: str, uri: str, deadline: float) -> dict:
     rejected = {"ok": False, "outcome": "rejected"}
     unknown = {"ok": False, "outcome": "unknown"}
     if not isinstance(uri, str) or not _TRACK.fullmatch(uri):
@@ -700,6 +714,8 @@ async def _add_once(hass: HomeAssistant, entity_id: str, uri: str) -> dict:
         or not _can_add(current)
     ):
         return {**rejected, "reason": "session_changed"}
+    if asyncio.get_running_loop().time() >= deadline:
+        return {**rejected, "reason": "not_prepared"}
     try:
         receipt = await podconnect(
             hass, "control_room_queue", {**request, "prepare_id": prepared["prepare_id"]}

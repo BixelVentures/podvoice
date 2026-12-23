@@ -549,6 +549,7 @@ async def test_queue_play_reads_again_then_prepares_and_commits_once(setup):
 def quick(monkeypatch):
     monkeypatch.setattr(module, "_CHOICE_RETRY", 0.01)
     monkeypatch.setattr(module, "_CHOICE_BUDGET", 0.2)
+    monkeypatch.setattr(module, "_ADD_BUDGET", 0.2, raising=False)
 
 
 QUEUE_SERVICES = {
@@ -906,6 +907,33 @@ async def test_the_occurrence_that_is_paused_now_is_resumed_and_nothing_is_jumpe
     assert (await module.music_queue_play(hass, KITCHEN, "e" * 24, URI))["ok"]
     assert resumed == [("media_play", KITCHEN)]
     assert "control_room_queue" not in [name for name, _ in hass.calls]
+
+
+async def test_a_song_is_never_added_after_the_wall_has_stopped_waiting(setup, quick):
+    handlers = enqueue_handlers()
+    prepare = handlers["prepare_room_queue"]
+
+    async def slow(data):
+        await asyncio.sleep(0.25)
+        return prepare(data)
+
+    hass = setup(handlers={**handlers, "prepare_room_queue": slow})
+    assert (await module.music_queue_add(hass, KITCHEN, URI))["outcome"] == "rejected"
+    assert "control_room_queue" not in [name for name, _ in hass.calls]
+
+
+async def test_a_second_tap_while_a_song_is_being_added_is_the_same_wish(setup):
+    handlers = enqueue_handlers()
+    receipt = handlers["control_room_queue"]
+
+    async def slow(data):
+        await asyncio.sleep(0.02)
+        return receipt
+
+    hass = setup(handlers={**handlers, "control_room_queue": slow})
+    taps = [asyncio.create_task(module.music_queue_add(hass, KITCHEN, URI)) for _ in range(2)]
+    assert [(await tap)["ok"] for tap in taps] == [True, True]
+    assert [name for name, _ in hass.calls].count("control_room_queue") == 1
 
 
 async def test_a_row_the_last_jump_passed_over_can_be_chosen_while_podconnect_offers_it(setup):
