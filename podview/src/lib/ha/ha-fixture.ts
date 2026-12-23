@@ -127,6 +127,9 @@ export function createFakeHass({
     // Subscriptions pushed again after every change of HA's state and every PodVoice service answer, as the
     // integration's panel_live.py does (podvoice/robot_subscribe, podvoice/vehicle_subscribe).
     pushOnChange: new Set<string>(),
+    // The services HA offers. The wall's Companion app (fixtures/wall.ts) has its own notify service.
+    services: {notify: {mobile_app_ipad_kokken: {}}, podconnect: {choose_standard: {}}} as
+      Record<string, Record<string, unknown> | undefined>,
     // The bundle HA expects (panel_ws.py's heartbeat answer): set, the wall runs an old bundle (an update installed).
     expectedBundle: null as string | null,
     // Push again to every open subscription of one type (a test changing what HA would send).
@@ -407,8 +410,7 @@ export function createFakeHass({
       areas: registries.areas,
       devices: registries.devices,
       entities: registries.entities,
-      // The wall's Companion app (fixtures/wall.ts) has its own notify service.
-      services: {notify: {mobile_app_ipad_kokken: {}}},
+      services: fake.services,
       callService,
       callWS,
       connection: {subscribeMessage},

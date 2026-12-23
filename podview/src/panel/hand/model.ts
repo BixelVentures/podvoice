@@ -57,16 +57,24 @@ export const loadModel: LoadModel = async (engine, signal) => {
     import(/* @vite-ignore */ url('vision.js')) as Promise<Vision>, files(signal)]);
   signal.throwIfAborted();
   const wasmUrl = URL.createObjectURL(wasm);
+  const canvas = document.createElement('canvas');
+  // iPadOS may take the graphics chip from a page. The finder does not notice: it answers »no hand« from then on.
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', () => { lost = true; });
   try {
     const finder = await HandLandmarker.createFromOptions(
       {wasmLoaderPath: url('vision-wasm.js'), wasmBinaryPath: wasmUrl},
-      {baseOptions: {modelAssetBuffer: model.slice(), delegate: engine}, canvas: document.createElement('canvas'),
+      {baseOptions: {modelAssetBuffer: model.slice(), delegate: engine}, canvas,
         runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5});
+    // The first look builds the finder's programs, which takes seconds on a cold chip and holds the page still. It is
+    // spent here, on an empty picture, while the page still says that it starts.
+    finder.detectForVideo(document.createElement('canvas'), 1);
     const eye = new HandWindow(finder);
     return {
       engine,
       look: (video, now) => {
+        if (lost) throw Error('The graphics chip was taken');
         const hand = eye.look(video, now);
         return hand ? [hand] : [];
       },

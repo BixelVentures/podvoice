@@ -199,6 +199,125 @@ class FindMusicFrameworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("music_search", {"query": "b"}))["error"], "rate_limited")
         self.assertEqual(len(self.calls), 1)
 
+    def too_soon(self, times, answer):
+        """PodConnect's own budget: the first calls are never sent, and it says how long they must wait."""
+        left = [times]
+
+        async def handler(call):
+            if left[0]:
+                left[0] -= 1
+                too_soon = RuntimeError("rate limited (retry-after=1s, local budget)")
+                too_soon.status, too_soon.retry_after, too_soon.local_budget = 429, 0.01, True
+                raise HomeAssistantError("Spotify rate limited it; try again later") from too_soon
+            return await answer(call)
+
+        return handler
+
+    async def test_podconnects_own_wait_is_not_spotifys(self):
+        service = self.hass.services.async_services_internal()["podconnect"]["search_tracks"]
+        self.hass.services.async_register(
+            "podconnect",
+            "search_tracks",
+            self.too_soon(2, service.job.target),
+            supports_response=SupportsResponse.ONLY,
+        )
+        found = await self.call("music_search", {"query": "a"})
+        self.assertEqual(
+            (found["ok"], len(found["items"])), (True, 1)
+        )  # A moment later, by itself.
+        self.assertNotIn("stale", found)
+
+    async def test_podconnects_own_wait_never_pauses_find_musik(self):
+        real = self.hass.services.async_services_internal()["podconnect"][
+            "search_tracks"
+        ].job.target
+        self.hass.services.async_register(
+            "podconnect",
+            "search_tracks",
+            self.too_soon(10_000, real),
+            supports_response=SupportsResponse.ONLY,
+        )
+        with patch.object(find_music, "READ_BUDGET_S", 0.1):
+            found = await self.call("music_search", {"query": "a"})
+        self.assertEqual(found["error"], "rate_limited")
+        self.hass.services.async_register(
+            "podconnect", "search_tracks", real, supports_response=SupportsResponse.ONLY
+        )
+        self.assertTrue((await self.call("music_search", {"query": "b"}))["ok"])
+
+    async def test_a_lost_login_is_what_every_list_says_and_whose_it_is(self):
+        """An older PodConnect does not name the account (`account`), and may not say why at all."""
+        reads = (
+            ("music_search", {"query": "a"}),
+            ("music_search", {"query": "a", "kind": "all"}),
+            ("music_search", {"theme": "evening_jazz"}),
+            ("music_recent", {}),
+            ("music_playlists", {}),
+            ("music_collection", {"uri": "spotify:playlist:" + "B" * 22, "offset": 0}),
+            ("music_top_artists", {}),
+            ("music_picks", {}),
+            ("music_shelf", {"shelf": "top_tracks"}),
+            ("music_shelf", {"shelf": "recently_played"}),
+        )
+        services = "search_tracks search_playlists recent_contexts get_user_playlists "
+        services += "get_collection_tracks top_artists top_tracks recently_played"
+        for account, told in (("Nora", {"login": "Nora"}), (None, {}), ("  ", {}), (7, {})):
+
+            async def refuse(call, account=account):
+                error = HomeAssistantError("Spotify login ended")
+                error.translation_domain = "podconnect"
+                error.translation_key = "spotify_login_needed"
+                named = {} if account is None else {"account": account}
+                error.translation_placeholders = {"outcome": "nothing_happened", **named}
+                raise error
+
+            for name in services.split():
+                self.hass.services.async_register(
+                    "podconnect", name, refuse, supports_response=SupportsResponse.ONLY
+                )
+            self.hass.services.async_register(
+                "media_player", "search_media", refuse, supports_response=SupportsResponse.ONLY
+            )
+            speaker = patch.object(
+                find_music.FindMusic, "_search_speaker", lambda *_: "media_player.x"
+            )
+            with speaker, patch.object(find_music, "PICKS_FAILED_TTL_S", -1.0):
+                for service, data in reads:
+                    with self.subTest(service=service, data=data, account=account):
+                        answer = await self.call(service, data)
+                        said = {k: v for k, v in answer.items() if k in ("ok", "error", "login")}
+                        self.assertEqual(
+                            said, {"ok": False, "error": "spotify_login_needed", **told}
+                        )
+
+    async def test_a_search_says_why_while_the_speaker_that_searches_is_away(self):
+        """The chosen account's own speaker is unavailable once its login has ended: PodConnect is never reached."""
+
+        async def refuse(call):
+            error = HomeAssistantError("Spotify login ended")
+            error.translation_domain = "podconnect"
+            error.translation_key = "spotify_login_needed"
+            error.translation_placeholders = {"outcome": "nothing_happened", "account": "Nora"}
+            raise error
+
+        async def silent(call):
+            raise HomeAssistantError("did not match any entities")
+
+        self.hass.services.async_register(
+            "media_player", "search_media", silent, supports_response=SupportsResponse.ONLY
+        )
+        self.hass.states.async_set("media_player.x", "unavailable")
+        speaker = patch.object(find_music.FindMusic, "_search_speaker", lambda *_: "media_player.x")
+        speaker.start()
+        self.addCleanup(speaker.stop)
+        away = await self.call("music_search", {"query": "a", "kind": "all"})
+        self.assertEqual(away["error"], "podconnect_unavailable")  # Nobody knows more.
+        self.hass.services.async_register(
+            "podconnect", "search_tracks", refuse, supports_response=SupportsResponse.ONLY
+        )
+        told = await self.call("music_search", {"query": "b", "kind": "all"})
+        self.assertEqual((told["error"], told["login"]), ("spotify_login_needed", "Nora"))
+
     async def test_while_spotify_asks_us_to_wait_the_last_answers_stay_marked(self):
         # Every answer is already past its cache time when it is read again.
         for name in ("SEARCH_TTL_S", "PICKS_TTL_S"):

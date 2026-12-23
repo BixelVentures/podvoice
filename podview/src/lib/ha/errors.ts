@@ -8,7 +8,7 @@
 //      (an integration's translation key, a known message, HA's own error code), else HA's own message, trimmed:
 //      »Blev afvist · <kort besked>«. Never a stack or an id, never a reason HA did not give.
 // A call the websocket library never sent (it throws a bare number) is »not sent«, not a failure of HA.
-import {rejectedText} from './outcome';
+import {genitive, rejectedText} from './outcome';
 
 export interface HaFailure {
   outcome: 'rejected' | 'unknown' | 'not_sent';
@@ -28,7 +28,7 @@ export const NO_ANSWER = 'timeout';
 export const UNKNOWN_COMMAND = 'Home Assistant kender ikke kommandoen';
 // A refusal that is about whose Spotify it is, not about the speaker: said alone, so the player's line has room for it.
 export const aboutProfile = (reason: string) =>
-  / et andet sted$|profilen er ledig$|Spotify-profil$|^Husets Spotify /.test(reason);
+  / et andet sted$|profilen er ledig$|Spotify-profil$|^Standardkontoen |Spotify skal logges ind igen$/.test(reason);
 
 interface HaError {
   code: string;
@@ -50,10 +50,14 @@ interface Rule {
   text: string | null | ((error: HaError) => string);
 }
 
-/** Why a start plays on »Huset« and not on the profile it was for (gaveWay, profile.ts), as a refusal says it. */
+/** Why a start plays on Standard and not on the profile it was for (gaveWay, profile.ts), as a refusal says it. */
 export const profileReason = (key: string, name: string) => key === 'profile_plays_elsewhere'
-  ? name === 'Huset' ? 'Husets Spotify spiller et andet sted' : `${name || 'Profilen'} hører musik et andet sted`
+  // An older PodConnect calls the Standard account »Huset« whatever its name is.
+  ? `${name === 'Huset' ? 'Standardkontoen' : name || 'Profilen'} hører musik et andet sted`
   : 'Kan ikke se, om profilen er ledig';
+
+/** Somebody's login at Spotify has ended. An older PodConnect does not say whose. */
+export const loginText = (name = '') => `${name ? `${genitive(name)} ` : ''}Spotify skal logges ind igen`;
 
 const place = (error: HaError, name: string) => error.placeholders[name] ?? '';
 // » i <rum>« when HA named the room.
@@ -63,7 +67,7 @@ const inRoom = (error: HaError) => (place(error, 'room') ? ` i ${place(error, 'r
 const PODCONNECT = {
   spotify_paused: 'Spotify holder en pause · prøv igen om lidt',
   spotify_unreachable: 'Spotify svarer ikke lige nu',
-  spotify_login_needed: 'Spotify skal logges ind igen i Home Assistant',
+  spotify_login_needed: loginText(),
   spotify_refused: 'Spotify sagde nej',
   speaker_not_on_spotify: 'Spotify kan ikke se højttaleren lige nu',
   speaker_unreachable: 'Højttaleren svarer ikke',
@@ -72,7 +76,7 @@ const PODCONNECT = {
   room_not_playing: 'Der spilles ikke noget i rummet',
   not_for_radio: 'Det kan radioen ikke',
   superseded: 'Et nyere tryk tog over',
-  home_cannot_play: 'Husets Spotify kan ikke spille den musik',
+  home_cannot_play: 'Standardkontoen kan ikke spille den musik',
   offer_gone: 'Musikken venter ikke her længere',
 };
 
@@ -88,12 +92,14 @@ export const RULES: readonly Rule[] = [
   {domain: 'podconnect', key: 'room_unknown', text: 'PodConnect kan ikke se, hvilket rum højttaleren spiller i'},
 
   // ---- PodConnect: the Spotify profiles --------------------------------------------------------------------------
-  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken. The household's own
-  // profile is named »Huset«.
+  // A start on a profile that hears music elsewhere is refused, so nobody's music is taken.
   {fault: 'conflict', domain: 'podconnect', key: 'profile_plays_elsewhere',
     text: error => profileReason(error.key, place(error, 'name'))},
   {domain: 'podconnect', key: 'profile_unconfirmed', text: error => profileReason(error.key, '')},
   {fault: 'login', domain: 'podconnect', key: 'profile_login_failed', text: 'Kunne ikke skifte Spotify-profil'},
+
+  {fault: 'login', domain: 'podconnect', key: 'spotify_login_needed',
+    text: error => loginText(place(error, 'account').trim())},
 
   // ---- PodConnect: why nothing happened -------------------------------------------------------------------------
   {fault: 'rate_limited', domain: 'podconnect', key: 'spotify_paused', text: error => {
@@ -102,7 +108,7 @@ export const RULES: readonly Rule[] = [
       : `Spotify holder pause til kl. ${until.toLocaleTimeString('da-DK', {hour: '2-digit', minute: '2-digit'})}`;
   }},
   ...Object.entries(PODCONNECT).map(([key, text]): Rule => ({domain: 'podconnect', key, text,
-    ...(key === 'superseded' ? {fault: 'conflict'} : key === 'spotify_login_needed' ? {fault: 'login'}
+    ...(key === 'superseded' ? {fault: 'conflict'}
       : /_unreachable$|^speaker_not/.test(key) ? {fault: 'unavailable'} : {})})),
 
   // ---- No answer: the outcome is not known --------------------------------------------------------------------

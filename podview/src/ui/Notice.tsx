@@ -33,11 +33,13 @@ const notice = tv({
   },
 });
 
-export function Notice({level, title, text = '', compact = false, onClose, className}: {
+export function Notice({level, title, text = '', compact = false, wrap = false, onClose, className}: {
   level: NoticeLevel;
   title: string;
   text?: string;
   compact?: boolean;
+  /** Compact only: a narrow place, where a long sentence takes a second line (42 px) instead of being cut. */
+  wrap?: boolean;
   /** Info only: the × that closes it. */
   onClose?: () => void;
   className?: string;
@@ -46,9 +48,10 @@ export function Notice({level, title, text = '', compact = false, onClose, class
   const glyph = level === 'info' ? 'i' : level === 'ok' ? '✓' : '!';
   if (compact) {
     return (
-      <div role="status" className={box({className})}>
+      <div role="status" className={box({className: cx(wrap && 'h-auto min-h-10 py-px text-left', className)})}>
         <span className={mark()} aria-hidden="true">{glyph}</span>
-        <span className="truncate text-[15px] leading-5"><b className="font-extrabold">{title}</b>
+        <span className={cx('text-[15px] leading-5', wrap ? 'line-clamp-2 min-w-0 text-balance break-words'
+          : 'truncate')}><b className="font-extrabold">{title}</b>
           {text ? ` · ${text}` : ''}</span>
       </div>
     );

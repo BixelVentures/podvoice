@@ -541,6 +541,16 @@ music_choose_profile:
       required: true
       selector:
         text:
+music_choose_standard:
+  name: Vælg standard-Spotify
+  description: >-
+    Vælger den Spotify-konto, væggen selv går tilbage til (PodConnect choose_standard). De andre konti er gæster.
+    Stopper eller starter aldrig musik.
+  fields:
+    profile_id:
+      required: true
+      selector:
+        text:
 radio_state:
   name: Radioens tilstand
   description: PodConnect Speakers' radio (stationer, rum, hvad der spiller), eller hvorfor den ikke kan nås.

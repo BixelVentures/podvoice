@@ -142,7 +142,7 @@ describe('one tap', () => {
   };
 
   it('is one start of that offer, however fast it is tapped, on the household\'s Spotify', async () => {
-    // The speaker is not back on »Huset« yet: the song is still never shown as somebody else's.
+    // The speaker is not back on Standard yet: the song is still never shown as somebody else's.
     await show(followed(), {chosen: 'p-nora', playing: 'p-nora'});
     fake.handle('media_player.play_media', () => new Promise(() => undefined));
     await tap(2);
@@ -155,7 +155,7 @@ describe('one tap', () => {
     expect(player.textContent).toContain('Midnight City');
     expect(player.textContent).not.toContain('Spotify');
     act(() => { fakeProfiles.put(fake, {chosen: 'p-home', playing: 'p-home', profiles: FAKE_PROFILES}); });
-    expect(useSpeakers.getState().pending).not.toBeNull(); // Back on »Huset« is part of the start.
+    expect(useSpeakers.getState().pending).not.toBeNull(); // Back on Standard is part of the start.
     patch('playing', {media_title: 'Midnight City', media_artist: 'M83', media_content_id: SONG,
       podconnect_source: 'spotify', podconnect_account: 'own', podconnect_followed: undefined});
     await waitFor(() => { expect(useSpeakers.getState().pending).toBeNull(); });
@@ -183,8 +183,10 @@ describe('one tap', () => {
   });
 
   it.each([
-    ['home_cannot_play', {}, 'Husets Spotify kan ikke spille den musik'],
-    ['profile_plays_elsewhere', {name: 'Huset'}, 'Husets Spotify spiller et andet sted'],
+    ['home_cannot_play', {}, 'Standardkontoen kan ikke spille den musik'],
+    ['profile_plays_elsewhere', {name: 'Viggo'}, 'Viggo hører musik et andet sted'],
+    // An older PodConnect calls it »Huset«.
+    ['profile_plays_elsewhere', {name: 'Huset'}, 'Standardkontoen hører musik et andet sted'],
     ['spotify_unreachable', {}, 'Spotify svarer ikke lige nu'],
     ['spotify_paused', {}, 'Spotify holder en pause'],
   ])('that is refused says why: %s', async (key, more, text) => {

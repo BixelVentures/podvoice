@@ -2,7 +2,8 @@ import {EMPTY_CATALOG} from '../../lib/ha/catalog';
 import {
   dayPartOf, dayPartTitle, homeShortcuts, usePicks, usePlaylists, useRecentContexts, useWaitingReads,
 } from '../../lib/ha/find-music';
-import {genitive, useStartProfile} from '../../lib/ha/profile';
+import {genitive} from '../../lib/ha/outcome';
+import {useStartProfile} from '../../lib/ha/profile';
 import {useCatalog, useLink} from '../../lib/ha/transport';
 import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';

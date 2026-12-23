@@ -15,17 +15,22 @@ export const SLOW_MS = 60;
 const SEARCH_MS = 20_000;
 const LINGER_MS = 5000;
 export const NO_HAND_MS = 3 * 60_000;
-/** No picture for this long though nothing said why: the camera is gone. */
+/** No picture for this long though nothing said why: the camera is gone. Counted in checks, not by the clock: while a
+ *  look holds the whole page up no picture can come, and that is not the camera's doing. */
 export const STALLED_MS = 6000;
+const CHECK_MS = 1000;
 /** The graphics chip never found a hand in this time: try the processor once. */
 export const OTHER_ENGINE_MS = 15_000;
 
 /** Why the camera is off. */
-export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand' | 'model';
+export type Off = 'new' | 'https' | 'missing' | 'denied' | 'busy' | 'taken' | 'away' | 'chad' | 'nohand'
+  | 'model' | 'broke';
+/** `unseen`: both ways of running the finder have looked for a while, and there has been no hand yet. */
 export type CameraState = {is: 'off'; why: Off} | {is: 'starting'} | {is: 'measuring'}
-  | {is: 'on'; paused: boolean};
+  | {is: 'on'; paused: boolean; unseen?: true};
 
-export interface Frame {now: number; hands: SeenHand[]; aspect: number}
+/** `taken`: when the camera took the picture, where the browser says. */
+export interface Frame {now: number; hands: SeenHand[]; aspect: number; taken?: number}
 
 export interface CameraParts {
   media: MediaDevices | undefined;
@@ -49,10 +54,12 @@ export class HandCamera {
   private loading: AbortController | null = null;
   private measuring: AbortController | null = null;
   private lookedAt = 0;
-  private frameAt = 0;
+  /** How long the checks have gone on: without a picture between them, and with this finder. */
+  private stillMs = 0;
+  private onMs = 0;
   private handAt = 0;
-  private startedAt = 0;
   private sawHand = false;
+  private renewed = false;
   private engine: Engine = 'GPU';
   private watch: ReturnType<typeof setInterval> | undefined;
   private looks: {at: number; ms: number}[] = [];
@@ -102,14 +109,15 @@ export class HandCamera {
     }
     if (run !== this.run) return;
     const now = this.parts.now();
-    this.startedAt = now;
     this.handAt = now;
-    this.frameAt = now;
+    this.stillMs = 0;
+    this.onMs = 0;
     this.lookedAt = 0;
     this.sawHand = false;
+    this.renewed = false;
     this.looks = [];
     this.state.setState({is: 'on', paused: stream.getVideoTracks().some(track => track.muted)}, true);
-    this.watch = setInterval(() => { this.check(run); }, 1000);
+    this.watch = setInterval(() => { this.check(run); }, CHECK_MS);
     this.next(run);
   }
 
@@ -163,8 +171,7 @@ export class HandCamera {
   /** The page closes: the camera and the hand finder both go. */
   close() {
     this.stop('new');
-    this.model?.close();
-    this.model = null;
+    this.drop();
   }
 
   /** Pictures a second while there was a hand, the time one takes, and what runs the finder. */
@@ -177,10 +184,19 @@ export class HandCamera {
       ms: Math.round(took[Math.floor(took.length / 2)] ?? 0), engine: this.model?.engine ?? this.engine};
   }
 
+  private drop() {
+    const {model} = this;
+    this.model = null;
+    try {
+      model?.close();
+    } catch {
+      // One that broke may not be able to close either; the next one shares nothing with it.
+    }
+  }
+
   private async ready(engine: Engine) {
     if (this.model?.engine === engine) return;
-    this.model?.close();
-    this.model = null;
+    this.drop();
     const loading = new AbortController();
     this.loading = loading;
     const load = async (which: Engine) => {
@@ -200,52 +216,73 @@ export class HandCamera {
 
   private pause(paused: boolean) {
     if (this.state.getState().is !== 'on') return;
-    this.frameAt = this.parts.now();
-    this.handAt = this.frameAt;
+    const now = this.parts.now();
+    this.stillMs = 0;
+    this.handAt = now;
     this.state.setState({is: 'on', paused}, true);
-    if (paused) this.onFrame({now: this.frameAt, hands: [], aspect: 4 / 3});
+    if (paused) this.onFrame({now, hands: [], aspect: 4 / 3});
   }
 
   private check(run: number) {
     const state = this.state.getState();
     if (run !== this.run || state.is !== 'on' || state.paused) return;
     const now = this.parts.now();
+    this.stillMs += CHECK_MS;
+    this.onMs += CHECK_MS;
     if (now - this.handAt > NO_HAND_MS) this.stop('nohand');
-    else if (now - this.frameAt > STALLED_MS) this.stop('taken');
-    else if (this.engine === 'GPU' && !this.sawHand && now - this.startedAt > OTHER_ENGINE_MS) {
+    else if (this.stillMs > STALLED_MS) this.stop('taken');
+    else if (this.model && !this.sawHand && this.onMs > OTHER_ENGINE_MS) {
       // Some graphics chips run the finder without an error and without ever finding a hand.
-      this.engine = 'CPU';
-      this.startedAt = now;
-      void this.ready('CPU').then(() => { this.frameAt = this.parts.now(); }, () => {
-        if (run === this.run) this.stop('model');
-      });
+      if (this.model.engine === 'GPU') this.swap('CPU');
+      else if (!state.unseen) this.state.setState({is: 'on', paused: false, unseen: true}, true);
     }
+  }
+
+  /** Another finder while the camera stays on. */
+  private swap(engine: Engine) {
+    const {run} = this;
+    this.engine = engine;
+    this.onMs = 0;
+    this.ready(engine).catch(() => { if (run === this.run) this.stop('broke'); });
+  }
+
+  /** The finder broke (iPadOS may take the graphics chip from a page): a new one, once, and then it says so. */
+  private renew(now: number, aspect: number) {
+    this.drop();
+    if (this.renewed) {
+      this.stop('broke');
+      return;
+    }
+    this.renewed = true;
+    this.onFrame({now, hands: [], aspect});
+    this.swap(this.engine);
   }
 
   private next(run: number) {
     const {video} = this;
-    const step = () => {
+    const step = (_now: number, picture?: VideoFrameCallbackMetadata) => {
       if (run !== this.run) return;
-      this.look();
+      this.look(picture?.captureTime);
       this.next(run);
     };
     if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(step);
     else requestAnimationFrame(step);
   }
 
-  private look() {
+  private look(taken?: number) {
     const {model, video} = this;
     const now = this.parts.now();
-    this.frameAt = now;
+    this.stillMs = 0;
     const state = this.state.getState();
     if (!model || !video.videoWidth || state.is !== 'on' || state.paused) return;
     if (now - this.handAt > (this.sawHand ? LINGER_MS : SEARCH_MS) && now - this.lookedAt < SLOW_MS) return;
     this.lookedAt = now;
+    const aspect = video.videoWidth / video.videoHeight;
     let hands: SeenHand[];
     try {
       hands = model.look(video, now);
     } catch {
-      this.stop('model');
+      this.renew(now, aspect);
       return;
     }
     this.looks.push({at: now, ms: this.parts.now() - now});
@@ -253,8 +290,9 @@ export class HandCamera {
     if (hands.length) {
       this.handAt = now;
       this.sawHand = true;
+      if (state.unseen) this.state.setState({is: 'on', paused: false}, true);
     }
-    this.onFrame({now, hands, aspect: video.videoWidth / video.videoHeight});
+    this.onFrame({now, hands, aspect, ...(taken === undefined ? {} : {taken})});
   }
 }
 

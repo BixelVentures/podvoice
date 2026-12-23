@@ -4,12 +4,15 @@
 // only when Find musik opens on an answer older than its staleTime (and the default theme once per
 // session), never by itself; the integration caches them too (Spotify's shared quota). The shell starts the steps
 // once HA and the room catalogue are there. The AI picks are never read here: the visible music widget, idle player
-// and Find musik share their own cached read.
+// and Find musik share their own cached read. Once another account has been chosen nothing is read ahead: only the
+// lists somebody sees, so a change never uses up what PodConnect may ask Spotify for.
 // This module is apart from Find musik's screen, so the screen's code loads only when it opens.
+import {useState} from 'react';
 import {
   dayPartOf, orderByDayPart, SHELVES, useLibraryShelf, useMoods, usePlaylists, useRecentContexts, useTheme,
   useTopArtists,
 } from '../../lib/ha/find-music';
+import {useProfileAccount} from '../../lib/ha/profile';
 import {EMPTY_CATALOG} from '../../lib/ha/catalog';
 import {useNow} from '../../lib/hooks/clock';
 import {useCatalog, useLink} from '../../lib/ha/transport';
@@ -18,7 +21,13 @@ import {useCatalog, useLink} from '../../lib/ha/transport';
 function useReady() {
   const {connected} = useLink();
   const catalog = useCatalog();
-  return connected && catalog !== EMPTY_CATALOG;
+  const linked = connected && catalog !== EMPTY_CATALOG;
+  const account = useProfileAccount();
+  // Whose lists were kept warm from the start; false: the account has changed since.
+  const [warm, setWarm] = useState<string | false | null>(null);
+  if (linked && warm === null) setWarm(account);
+  else if (typeof warm === 'string' && warm !== account) setWarm(false);
+  return linked && warm === account;
 }
 
 function Moods() {

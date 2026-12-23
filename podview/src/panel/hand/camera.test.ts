@@ -23,9 +23,16 @@ let picture: (() => void) | null;
 let getUserMedia: ReturnType<typeof vi.fn<MediaDevices['getUserMedia']>>;
 let load: ReturnType<typeof vi.fn<CameraParts['load']>>;
 let closed: string[];
+let look: HandModel['look'];
+/** How long a look holds the page up. */
+let slow: number;
 
 const model = (engine: HandModel['engine']): HandModel =>
-  ({engine, look: () => hands, pass: vi.fn(), close: () => { closed.push(engine); }});
+  ({engine, pass: vi.fn(), close: () => { closed.push(engine); },
+    look: (video, at) => {
+      now += slow;
+      return look(video, at);
+    }});
 
 function make(parts: Partial<CameraParts> = {}) {
   const camera = new HandCamera(frame => { frames.push(frame); },
@@ -60,6 +67,8 @@ beforeEach(() => {
   frames = [];
   picture = null;
   closed = [];
+  look = () => hands;
+  slow = 0;
   const stream = {getVideoTracks: () => [track], getTracks: () => [track]};
   getUserMedia = vi.fn<MediaDevices['getUserMedia']>().mockResolvedValue(stream as unknown as MediaStream);
   load = vi.fn<CameraParts['load']>(engine => Promise.resolve(model(engine)));
@@ -161,6 +170,69 @@ it('is taken when the track ends, or when no picture comes and nothing says why'
   expect(state(camera)).toEqual({is: 'off', why: 'taken'});
 });
 
+it('stays on when the finder itself holds the page up: that is not a camera without pictures', async () => {
+  const camera = make();
+  await camera.start();
+  // A look on a cold graphics chip: nothing else runs meanwhile, and the check is due right after.
+  slow = STALLED_MS * 3;
+  pictures(33);
+  slow = 0;
+  vi.advanceTimersByTime(1000);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+  hands = [hand];
+  pictures(100);
+  expect(frames.at(-1)?.hands).toEqual([hand]);
+});
+
+describe('a finder that breaks on the way', () => {
+  const broken = () => { throw Error('context lost'); };
+
+  it('is replaced by a new one without a word, and the hand is let go of meanwhile', async () => {
+    const camera = make();
+    await camera.start();
+    hands = [hand];
+    pictures(300);
+    look = broken;
+    pictures(33);
+    look = () => hands;
+    expect(frames.at(-1)?.hands).toEqual([]);
+    expect(closed).toEqual(['GPU']);
+    await vi.advanceTimersByTimeAsync(0);
+    pictures(100);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(state(camera)).toEqual({is: 'on', paused: false});
+    expect(frames.at(-1)?.hands).toEqual([hand]);
+    expect(track.stop).not.toHaveBeenCalled();
+  });
+
+  it('says so when the new one breaks too, and »Prøv igen« begins with another', async () => {
+    const camera = make();
+    await camera.start();
+    look = broken;
+    pictures(33);
+    await vi.advanceTimersByTimeAsync(0);
+    pictures(33);
+    expect(state(camera)).toEqual({is: 'off', why: 'broke'});
+    expect(track.stop).toHaveBeenCalledOnce();
+    look = () => hands;
+    hands = [hand];
+    await camera.start();
+    pictures(100);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(frames.at(-1)?.hands).toEqual([hand]);
+  });
+
+  it('says the same when no new one will start: it was fetched, so the connection is not to blame', async () => {
+    const camera = make();
+    await camera.start();
+    look = broken;
+    load.mockRejectedValue(new Error('no graphics'));
+    pictures(33);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state(camera)).toEqual({is: 'off', why: 'broke'});
+  });
+});
+
 it('goes off after three minutes without a hand, not before', async () => {
   const camera = make();
   await camera.start();
@@ -184,6 +256,23 @@ it('tries the processor once when the graphics chip never finds a hand', async (
   pictures(OTHER_ENGINE_MS + 2000);
   expect(load).toHaveBeenCalledTimes(2);
   expect(state(camera).is).toBe('on');
+});
+
+it('says that no hand was seen once both have looked, and never again after the first hand', async () => {
+  const camera = make();
+  await camera.start();
+  pictures(OTHER_ENGINE_MS + 2000);
+  await vi.advanceTimersByTimeAsync(0);
+  pictures(OTHER_ENGINE_MS - 2000);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+  pictures(4000);
+  expect(state(camera)).toEqual({is: 'on', paused: false, unseen: true});
+  hands = [hand];
+  pictures(100);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
+  hands = [];
+  pictures(OTHER_ENGINE_MS * 2);
+  expect(state(camera)).toEqual({is: 'on', paused: false});
 });
 
 it('hears that the panel is left, from its own page and from Home Assistant\'s', () => {

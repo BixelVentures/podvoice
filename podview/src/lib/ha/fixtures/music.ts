@@ -45,14 +45,18 @@ export const FAKE_PROFILES: FakeProfile[] = [
   {id: 'p-nora', home: false, name: 'Nora', picture: null, state: 'ready'},
   {id: 'p-emil', home: false, name: 'Emil', picture: null, state: 'ready'},
 ];
-// Nora's profile is the one the family has chosen as »Huset«; the first account belongs to a person.
-export const NORA_IS_HUSET: FakeProfile[] = [
+// Nora's account is the one the family has chosen as Standard; the first account belongs to a person.
+export const NORA_IS_STANDARD: FakeProfile[] = [
   {id: 'p-nora', home: true, name: 'Nora', picture: null, state: 'ready'},
   {id: 'p-home', home: false, name: 'Viggo', picture: null, state: 'ready'},
   {id: 'p-emil', home: false, name: 'Emil', picture: null, state: 'ready'},
 ];
 export const fakeProfiles = {
   chosen: 'p-home', refuse: null as string | null, delayMs: 60, profiles: FAKE_PROFILES,
+  /** PodConnect's own rule: the Standard comes first and has the flag. */
+  standard(id: string): FakeProfile[] {
+    return this.profiles.map(row => ({...row, home: row.id === id})).sort((a, b) => Number(b.home) - Number(a.home));
+  },
   /** Gives every room the attribute (`more`: any part of it). */
   put(fake: FakeHass, more: Record<string, unknown> = {}) {
     const value = {home: 'p-home', chosen: this.chosen, playing: null, phase: 'ready', reason: null, loan_until: null,
@@ -92,6 +96,17 @@ export const fakeProfiles = {
           this.put(fake, {...more, chosen: refuse ? before : id, phase: refuse ? 'failed' : 'ready', reason: refuse});
           resolve(answer(!refuse, refuse ? 'failed' : 'ready', refuse));
         }
+      }, this.delayMs);
+    }));
+    // A new Standard takes over from the old one where that was chosen; a guest who is chosen stays.
+    fake.handle('podvoice.music_choose_standard', data => new Promise(resolve => {
+      const id = String(data.profile_id), refuse = this.refuse;
+      this.refuse = null;
+      setTimeout(() => {
+        const old = this.profiles.find(row => row.home)?.id;
+        const chosen = this.chosen === old ? id : this.chosen;
+        if (!refuse) this.put(fake, {...more, profiles: this.standard(id), chosen});
+        resolve(answer(!refuse, 'ready', refuse));
       }, this.delayMs);
     }));
   },

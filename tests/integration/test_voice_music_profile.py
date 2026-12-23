@@ -26,7 +26,7 @@ def profiles(playing, chosen=NORA, **changes):
         "phase": "next_start",
         "reason": None,
         "loan_until": None,
-        "profiles": [{**row, "id": HOME, "home": True, "name": "Huset"}, {**row, **changes}],
+        "profiles": [{**row, "id": HOME, "home": True, "name": "Familien"}, {**row, **changes}],
     }
 
 
@@ -138,7 +138,7 @@ async def test_the_chosen_profiles_music_starts_like_a_tap_on_the_wall(wall, pla
 
 
 def gives_way(chosen, playing, **after):
-    """Nora's profile is »Huset« by the family's choice; the home's first account is a person's."""
+    """Nora's account is Standard by the family's choice; the home's first account is a person's."""
     value = profiles(playing, chosen=chosen) | {"gives_way": True} | after
     first, nora = value["profiles"]
     value["profiles"] = [nora | {"home": True}, first | {"home": False, "name": "Viggo"}]
@@ -153,7 +153,7 @@ def gives_way(chosen, playing, **after):
         (None, None),
     ],
 )
-async def test_whoever_listens_elsewhere_gets_the_music_on_huset_and_is_told(wall, reason, says):
+async def test_whoever_listens_elsewhere_gets_the_music_on_standard_and_is_told(wall, reason, says):
     ask, home, bridge = wall
     home.attribute = gives_way(HOME, HOME)
     over = gives_way(NORA, NORA, gives_way=False, phase="failed", reason=reason)
@@ -166,11 +166,11 @@ async def test_whoever_listens_elsewhere_gets_the_music_on_huset_and_is_told(wal
     if says is None:
         assert note is None
     else:
-        assert says in note and "Husets Spotify" in note
+        assert says in note and "standardkontoen" in note
 
 
-async def test_another_profile_is_never_called_huset(wall):
-    """Huset's own login has ended too: the music plays on the first account, and that is what is said."""
+async def test_another_profile_is_never_called_standard(wall):
+    """Standard's own login has ended too: the music plays on the first account, and that is what is said."""
     ask, home, _bridge = wall
     home.attribute = gives_way(NORA, NORA)
     home.attribute["chosen"] = "emil"
@@ -179,10 +179,10 @@ async def test_another_profile_is_never_called_huset(wall):
     result = await ask()
     assert result["ok"] is True, result
     assert "en anden Spotify-profil" in result["data"]["note"]
-    assert "Husets" not in result["data"]["note"]
+    assert "standardkontoen" not in result["data"]["note"]
 
 
-async def test_huset_itself_starts_as_every_other_home(wall):
+async def test_standard_itself_starts_as_every_other_home(wall):
     ask, home, bridge = wall
     home.attribute = gives_way(NORA, NORA, gives_way=False)
     assert (await ask())["data"]["path"] == "podview_room_start"
@@ -241,8 +241,9 @@ NOTHING = {"outcome": "nothing_happened"}
             "Nora hører musik et andet sted",
         ),
         (
+            # An older PodConnect's name for it.
             failed("profile_plays_elsewhere", name="Huset", **NOTHING),
-            "Husets Spotify spiller et andet",
+            "Standardkontoen hører musik et andet sted",
         ),
         (failed("profile_unconfirmed", name="Nora", **NOTHING), "Spotify svarede ikke på"),
         (failed("profile_login_failed", **NOTHING), "kunne ikke skifte til den valgte"),

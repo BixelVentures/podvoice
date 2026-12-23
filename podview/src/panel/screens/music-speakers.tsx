@@ -86,10 +86,10 @@ export function useStartFailure(source?: string) {
   return {level: 'fejl' as const, title};
 }
 
-export function StartFailed({source, className}: {source?: string; className?: string}) {
+export function StartFailed({source, wrap = false, className}: {source?: string; wrap?: boolean; className?: string}) {
   const notice = useStartFailure(source);
   if (!notice) return null;
-  return <KitNotice compact {...notice} className={cx('self-start', className)} />;
+  return <KitNotice compact wrap={wrap} {...notice} className={cx('self-start', className)} />;
 }
 
 // What a choice needs to know about the full player's speaker right now.

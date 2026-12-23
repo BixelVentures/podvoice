@@ -1,9 +1,11 @@
 // Whose Spotify the wall uses. PodConnect owns it and says so on every room player, in one attribute
-// (podconnect_profiles): the household's profiles, the chosen one (whose lists, search and next start) and the one the
-// speaker is logged in as (whose music sounds). This hook is the one reader; no screen works anything out by itself.
-// Without the attribute (one account, or an older PodConnect) nothing of this exists on the wall and nothing is asked.
-// A choice is one wish in the command store: shown at once, sent once, confirmed by the attribute; the newest tap wins.
-// It never starts or stops music: what plays goes on, and the choice counts from the next music that is chosen.
+// (podconnect_profiles): the Spotify accounts, one of them Standard (`home`) and the others guests, the chosen one
+// (whose lists, search and next start) and the one the speaker is logged in as (whose music sounds). PodConnect goes
+// back to Standard by itself. This hook is the one reader; no screen works anything out, and nothing is kept in the
+// browser. Without the attribute (one account, or an older PodConnect) nothing of this exists on the wall and nothing
+// is asked. A choice is one wish in the command store: shown at once, sent once, confirmed by the attribute; the newest
+// tap wins. It never starts or stops music: what plays goes on, and the choice counts from the next music that is
+// chosen.
 import {useQueries} from '@tanstack/react-query';
 import {useStore} from 'zustand';
 import {z} from 'zod';
@@ -13,10 +15,9 @@ import {commands as appCommands, inFlight} from './commands';
 import type {CommandStore, Wish} from './commands';
 import type {HassEntityState} from './hass';
 import {UNAVAILABLE} from './hass';
+import {genitive} from './outcome';
 import type {CallOutcome} from './transport';
 import {haKeys, serviceResponse, useCatalog, useEntity} from './transport';
-
-export const HOUSE = 'Huset';
 
 const ID = z.string().regex(/^[\w-]{1,64}$/);
 const profileSchema = z.object({
@@ -39,15 +40,17 @@ const profilesSchema = z.object({
 });
 
 export interface Profile extends z.infer<typeof profileSchema> {
-  /** Its place among the family's own profiles (its colour). */
+  /** Its place among the accounts (its colour), the same whoever is Standard. */
   order: number;
 }
 
 export interface Profiles {
   profiles: Profile[];
-  /** The profile that owns the speakers: lists and searches without a name on them are its account's. Often »Huset«,
-   * but the family can choose another profile as the home's own (`home` on a profile). */
+  /** The first account, which has the speakers: lists and searches without a name on them are its. Often Standard,
+   * but the family can choose another. */
   owner: string;
+  /** The one the wall goes back to by itself (`home` on a profile). */
+  standard: Profile;
   chosen: Profile;
   /** Whose login the speaker has; null: a guest's, or not known. Never guessed. */
   playing: Profile | null;
@@ -58,12 +61,12 @@ export interface Profiles {
 function parse(raw: unknown): Profiles | null {
   const {data} = profilesSchema.safeParse(raw);
   if (!data) return null;
-  let order = 0;
-  const profiles = data.profiles.map((row): Profile =>
-    ({...row, name: row.home ? HOUSE : row.name, order: row.home ? 0 : order++}));
+  const ids = data.profiles.map(row => row.id).sort();
+  const profiles = data.profiles.map((row): Profile => ({...row, order: ids.indexOf(row.id)}));
   const chosen = profiles.find(row => row.id === data.chosen);
-  if (!chosen || profiles.filter(row => row.home).length !== 1) return null;
-  return {profiles, owner: data.home, chosen, playing: profiles.find(row => row.id === data.playing) ?? null,
+  const [standard, another] = profiles.filter(row => row.home);
+  if (!chosen || !standard || another) return null;
+  return {profiles, owner: data.home, standard, chosen, playing: profiles.find(row => row.id === data.playing) ?? null,
     phase: data.phase, reason: data.phase === 'failed' ? data.reason : null};
 }
 
@@ -124,6 +127,7 @@ export function chosenAccount(): string | null {
 // ---- The choice --------------------------------------------------------------------------------------------------
 
 export const PROFILE_KEY = 'music:profile';
+export const STANDARD_KEY = 'music:standard';
 // PodConnect answers when the outcome is known: at most 30 s.
 export const PROFILE_WAIT_MS = 35_000;
 
@@ -134,9 +138,10 @@ const answerSchema = z.looseObject({
   reason: z.enum(PROFILE_REASONS).nullable().catch('failed'),
 });
 
-export function chooseProfile(id: string, entityId: string, store: CommandStore = appCommands): number {
+function choose(key: string, service: string, id: string, entityId: string, store: CommandStore,
+  happened: (now: Profiles) => boolean): number {
   const call = async (): Promise<CallOutcome> => {
-    const result = await serviceResponse({domain: 'podvoice', service: 'music_choose_profile',
+    const result = await serviceResponse({domain: 'podvoice', service,
       data: {profile_id: id}, returnResponse: true}, answerSchema, store.source);
     if (!result.ok) return result;
     if (result.value.ok) return {ok: true, response: result.value};
@@ -144,12 +149,12 @@ export function chooseProfile(id: string, entityId: string, store: CommandStore 
     return {ok: false, outcome: reason === 'unknown' ? 'unknown' : 'rejected', reason};
   };
   return store.send({
-    key: PROFILE_KEY,
+    key,
     entityId,
     value: id,
     confirm: entity => {
       const now = profilesOf(entity);
-      return now?.chosen.id === id && (now.phase === 'ready' || now.phase === 'next_start');
+      return !!now && happened(now);
     },
     call,
     timeoutMs: PROFILE_WAIT_MS,
@@ -158,31 +163,41 @@ export function chooseProfile(id: string, entityId: string, store: CommandStore 
   });
 }
 
+/** Whose Spotify the next music comes from. */
+export const chooseProfile = (id: string, entityId: string, store: CommandStore = appCommands) =>
+  choose(PROFILE_KEY, 'music_choose_profile', id, entityId, store,
+    now => now.chosen.id === id && (now.phase === 'ready' || now.phase === 'next_start'));
+
+/** The account the wall goes back to by itself. A guest who is chosen stays; the music that plays is never touched. */
+export const chooseStandard = (id: string, entityId: string, store: CommandStore = appCommands) =>
+  choose(STANDARD_KEY, 'music_choose_standard', id, entityId, store, now => now.standard.id === id);
+
 export interface ProfileView extends Profiles {
   entityId: string;
   /** The choice on its way, or the one that failed (until its notice ends). */
   wish: Wish | undefined;
   /** The choice on its way: whom it is for. */
   switching: Profile | null;
+  /** The same for a new Standard. */
+  standardWish: Wish | undefined;
 }
 
 /** Everything the wall shows about profiles; null: there is nothing to choose between, and nothing is shown. */
 export function useProfile(): ProfileView | null {
   const seen = useSeen();
   const wish = useStore(appCommands.store, state => state.wishes[PROFILE_KEY]);
+  const standardWish = useStore(appCommands.store, state => state.wishes[STANDARD_KEY]);
   const now = seen?.profiles;
   // A speaker that cannot change login yet: the wall is as it was before profiles.
   if (!now?.profiles.some(row => !row.home && row.state !== 'needs_update')) return null;
   const switching = inFlight(wish) ? now.profiles.find(row => row.id === wish.value) ?? null : null;
-  return {...now, entityId: seen?.entityId ?? '', wish, switching, chosen: switching ?? now.chosen};
+  return {...now, entityId: seen?.entityId ?? '', wish, switching, standardWish,
+    chosen: switching ?? now.chosen};
 }
 
 // ---- In words ----------------------------------------------------------------------------------------------------
 
-/** »Noras«, »Jens'«. */
-export const genitive = (name: string) => /[sxz]$/i.test(name) ? `${name}'` : `${name}s`;
-
-/** The borrowed profile this room's music plays on, or null: the household's own, radio, a guest, or not known. */
+/** The guest account this room's music plays on, or null: Standard, radio, a stranger's, or not known. */
 export function useSoundProfile(entity: HassEntityState | null): Profile | null {
   const now = useProfile();
   if (entity?.attributes.podconnect_source !== 'spotify' || !now?.playing || now.playing.home) return null;
@@ -198,7 +213,7 @@ export function chosenAt(entity: HassEntityState | null, store: CommandStore = a
 
 const GAVE_WAY = new Set(['profile_plays_elsewhere', 'profile_unconfirmed']);
 
-/** PodConnect plays a start on »Huset« when the one it was for hears music elsewhere, or that could not be seen.
+/** PodConnect plays a start on Standard when the one it was for hears music elsewhere, or that could not be seen.
  * Why, as PodConnect names it, or null: it plays on the profile it was for. */
 export function gaveWay(entity: HassEntityState | null, asked: string | null | undefined): string | null {
   const now = profilesOf(entity);
@@ -206,7 +221,7 @@ export function gaveWay(entity: HassEntityState | null, asked: string | null | u
     ? now.reason : null;
 }
 
-/** The chosen profile when it is borrowed: whose lists they are. For a start on its way: the one it was tapped for,
+/** The chosen account when it is a guest: whose lists they are. For a start on its way: the one it was tapped for,
  * whoever is chosen since. What goes on with the music that is there (a queue row, an interrupted song) stays with
  * the one who plays it. */
 export function useStartProfile(
