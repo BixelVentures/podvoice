@@ -8,12 +8,16 @@ YAML file with the same keys can be loaded instead (see config.example.yaml).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
+import re
 from dataclasses import dataclass
 
 from . import constants as C
 from .wake_words import load_wake_word
+
+_LOG = logging.getLogger(__name__)
 
 OPTIONS_PATH = pathlib.Path("/data/options.json")
 
@@ -64,6 +68,8 @@ class Config:
     ha_mcp_token: str = ""
     system_prompt: str = ""  # who the assistant is + capabilities (empty -> built-in default)
     recipe_upload_token: str = ""
+    # Apple's page for the shared shortcut "Gem i PodView" (public, no secret); empty until it is shared.
+    recipe_shortcut_link: str = ""
     openai_api_key: str = ""
     openai_model: str = "gpt-realtime-2.1"
     openai_voice: str = "marin"
@@ -123,6 +129,17 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "ha_mcp_token",
     }
 )
+
+
+def shortcut_link(value: object) -> str:
+    """The link from Genveje's »Kopiér iCloud-link«, or "" for anything else (iPhones are sent there)."""
+    text = value.strip() if isinstance(value, str) else ""
+    match = re.fullmatch(
+        r"(https://www\.icloud\.com/shortcuts/[0-9A-Za-z-]{8,64})/?(?:[?#]\S*)?", text
+    )
+    if text and not match:
+        _LOG.warning("recipe_shortcut_link is not an iCloud shortcut link; ignored")
+    return match.group(1) if match else ""
 
 
 def _int(opts: dict, key: str, default: int) -> int:
@@ -203,6 +220,7 @@ def from_options(opts: dict, *, settings_path: pathlib.Path | None = None) -> Co
         ha_mcp_token=str(opts.get("ha_mcp_token", "") or ""),
         system_prompt=opts.get("system_prompt", ""),
         recipe_upload_token=opts.get("recipe_upload_token", "") or "",
+        recipe_shortcut_link=shortcut_link(opts.get("recipe_shortcut_link")),
         openai_api_key=opts.get("openai_api_key", ""),
         openai_model=opts.get("openai_model", "gpt-realtime-2.1"),
         openai_voice=opts.get("openai_voice", "") or "marin",
@@ -300,6 +318,7 @@ def load_config(path: pathlib.Path = OPTIONS_PATH) -> Config:
     merged = dict(load_settings(settings_path))
     # The add-on options provide only the secrets that stay in HA Configuration.
     merged["recipe_upload_token"] = opts.get("recipe_upload_token", "")
+    merged["recipe_shortcut_link"] = opts.get("recipe_shortcut_link", "")
     merged["openai_api_key"] = opts.get("openai_api_key", "")
     merged["supervisor_token"] = opts.get("supervisor_token", "")
     # These owner-authority fields come ONLY from Supervisor options, never panel settings.

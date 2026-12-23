@@ -11,13 +11,15 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .recipe_phones import receipt_event, recipe_phones
+
 _ADDON = "http://127.0.0.1:8098/internal/recipes"
 _MAX_BODY = 65536
 _MAX_RECEIPT = 4096
 _NO_STORE = {"Cache-Control": "no-store"}
 # HA's own refusal before the add-on is asked: no code, or one with characters a code never has (the add-on's 403
 # says »Forkert uploadkode« for a code that is not this PodVoice's).
-_WRONG_CODE = "Uploadkoden mangler eller har forkerte tegn. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
+_WRONG_CODE = "Uploadkoden mangler eller har forkerte tegn. Sæt genvejen op igen fra PodView: Opskrifter \u2192 +"
 _UNAVAILABLE = "PodVoice svarer ikke lige nu \u2013 prøv igen om et minut"
 
 
@@ -115,7 +117,12 @@ class RecipeSubmissionView(HomeAssistantView):
             return web.json_response(
                 {"message": "Indsendelsen tog for lang tid"}, status=408, headers=_NO_STORE
             )
-        return await _relay(self.hass, request, "submissions", body=bytes(body))
+        response = await _relay(self.hass, request, "submissions", body=bytes(body))
+        # A wall with Opskrifter open reads the new recipe at once.
+        event = receipt_event(response.status, json.loads(response.text or "{}"))
+        if event is not None:
+            recipe_phones(self.hass).push(event)
+        return response
 
 
 class RecipeStatusView(HomeAssistantView):

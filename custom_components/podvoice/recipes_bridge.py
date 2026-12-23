@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -88,6 +89,9 @@ ADD_ERRORS = {
     "recipe_request_timeout",
 }
 RECEIPT_STATUSES = {"received", "importing", "saved", "duplicate", "rejected", "failed"}
+
+
+_SHORTCUT_LINK = re.compile(r"https://www\.icloud\.com/shortcuts/[0-9A-Za-z-]{8,64}")
 
 
 def _failure(error: str) -> dict[str, Any]:
@@ -260,6 +264,7 @@ async def read_uploads(hass: HomeAssistant, *, admin: bool) -> dict[str, Any]:
     )
     code = shortcut.get("uploadCode")
     outdated = shortcut.get("outdated")
+    link = shortcut.get("link")
     return {
         "ok": True,
         # None: the journal could not be read (the panel says so); [] is no uploads yet.
@@ -267,6 +272,8 @@ async def read_uploads(hass: HomeAssistant, *, admin: bool) -> dict[str, Any]:
         "shortcut": {
             "version": shortcut.get("version") if type(shortcut.get("version")) is int else None,
             "outdated": isinstance(outdated, dict),
+            # Apple's page for the shared shortcut (no secret); None: not shared yet, so nothing to set up.
+            "link": link if isinstance(link, str) and _SHORTCUT_LINK.fullmatch(link) else None,
             "address": _address(hass),
             "external": _external(hass),
             "uploadCodeSet": isinstance(code, str) and len(code) >= 32,

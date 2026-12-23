@@ -40,9 +40,7 @@ const panelAssets: Plugin = {
     copy('ambient.webp');
     // The pinned illustration an answer can carry (podvoice/gatekeeper/podview_presentation.py).
     copy('assets/bicycle-drivetrain-illustration.webp');
-    // The iPhone shortcut Opskrifter offers (the setup page the wall's QR opens links it: custom_components/podvoice/
-    // recipe_setup.py) and the timer bell (TimerAlarm.tsx).
-    copy('assets/opskrifter-til-podview.shortcut');
+    // The timer bell (TimerAlarm.tsx).
     copy('assets/audio/timer-bell.wav');
     // The hand finder of the hidden try-out page (src/panel/hand/model.ts), fetched only when its camera is turned on.
     for (const name of readdirSync(path.join(publicDir, 'assets/haand'))) copy(`assets/haand/${name}`);

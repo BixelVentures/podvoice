@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import importlib.util
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -34,8 +34,8 @@ from gatekeeper.recipe_submissions import (
 
 CODE = "u" * 40
 # The add-on's 403 (a code that is not this PodVoice's); HA's own 401 says the code is missing or malformed.
-WRONG_CODE = "Forkert uploadkode. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
-MISSING_CODE = "Uploadkoden mangler eller har forkerte tegn. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
+WRONG_CODE = "Forkert uploadkode. Sæt genvejen op igen fra PodView: Opskrifter \u2192 +"
+MISSING_CODE = "Uploadkoden mangler eller har forkerte tegn. Sæt genvejen op igen fra PodView: Opskrifter \u2192 +"
 RECEIVED = "Modtaget \u2013 vises i PodView om lidt"
 
 
@@ -114,7 +114,11 @@ def phone(store, body, code=CODE, *, raw=None):
     if code is not None:
         headers["Authorization"] = f"Bearer {code}"
     return SimpleNamespace(
-        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token=CODE)},
+        app={
+            BRIDGE: SimpleNamespace(
+                recipe_submissions=store, recipe_upload_token=CODE, recipe_shortcut_link=""
+            )
+        },
         remote="127.0.0.1",
         headers=headers,
         method="POST",
@@ -548,11 +552,15 @@ def _ha_relay(monkeypatch, session):
     sys.modules["homeassistant.components.http"].HomeAssistantView = object
     sys.modules["homeassistant.core"].HomeAssistant = object
     sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda _: session
-    path = Path(__file__).parents[2] / "custom_components/podvoice/recipe_upload.py"
-    spec = importlib.util.spec_from_file_location("journey_recipe_upload", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # The wall's side of an upload has its own test (test_ha_recipe_setup.py).
+    package = ModuleType("journey_podvoice")
+    package.__path__ = [str(Path(__file__).parents[2] / "custom_components/podvoice")]
+    monkeypatch.setitem(sys.modules, "journey_podvoice", package)
+    phones = ModuleType("journey_podvoice.recipe_phones")
+    phones.receipt_event = phones.recipe_phones = None
+    monkeypatch.setitem(sys.modules, "journey_podvoice.recipe_phones", phones)
+    monkeypatch.delitem(sys.modules, "journey_podvoice.recipe_upload", raising=False)
+    return importlib.import_module("journey_podvoice.recipe_upload")
 
 
 async def test_ha_without_code_and_while_podvoice_restarts(monkeypatch):
@@ -589,7 +597,11 @@ def wall(store, body, *, remote="127.0.0.1", header="1", identity=None):
     if identity is not None:
         headers["X-Remote-User-Id"] = identity
     request = SimpleNamespace(
-        app={BRIDGE: SimpleNamespace(recipe_submissions=store, recipe_upload_token=CODE)},
+        app={
+            BRIDGE: SimpleNamespace(
+                recipe_submissions=store, recipe_upload_token=CODE, recipe_shortcut_link=""
+            )
+        },
         remote=remote,
         headers=headers,
         method="POST",

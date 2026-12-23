@@ -51,7 +51,7 @@ export function AddGallery() {
     <section aria-label="Tilføj opskrift" className="flex flex-col gap-7">
       <LinkFields />
       <div className="flex gap-4" data-gallery="qr">
-        <QrCode value="https://hjem.example.org/podvoice_static/frontend/assets/opskrifter-til-podview.shortcut"
+        <QrCode value="https://hjem.example.org/api/podvoice/g/setup0001ttttttttttttt"
           aria-label="QR-kode til genvejen" />
         <QrCode value="https://hjem.example.org/a.shortcut" size={120} aria-label="Lille QR-kode" />
       </div>

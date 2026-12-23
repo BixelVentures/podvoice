@@ -1099,7 +1099,7 @@ const collect=async frame=>{await frame.waitForFunction(()=>window.frameRun.done
  await cold.getByRole('dialog',{name:'Skærm og enhed'}).waitFor({state:'detached'});
 
  // Opskrifter's »Tilføj opskrift« sheet on a fresh load (tests/browser/ha_panel/recipe-add-steps.cjs): saved, a
- // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Fra iPhone«, the geometry.
+ // duplicate, refusals and their retries, the add-on down, a slow import closed mid-way, »Opsæt iPhone«, the geometry.
  await recipeAddSteps(page,base,{sleep,assert});
 
  // »Nye svar« on a fresh load (tests/browser/ha_panel/answer-steps.cjs): Chad stands in one place on every form of

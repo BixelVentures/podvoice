@@ -124,6 +124,7 @@ class PodViewBridge:
         control_policy: str = "",
         room_player_store: Path | None = None,
         recipe_upload_token: str = "",
+        recipe_shortcut_link: str = "",
         recipe_catalog_path: Path | None = None,
     ) -> None:
         self.sessions, self.tools = sessions, tools
@@ -132,6 +133,8 @@ class PodViewBridge:
         self.history = history
         self.boot_id = secrets.token_hex(16)
         self.recipe_upload_token = recipe_upload_token
+        # Empty until the shortcut is shared: no iPhone is then told to fetch a new one.
+        self.recipe_shortcut_link = recipe_shortcut_link
         # Last time an iPhone shortcut older than RECIPE_SHORTCUT_VERSION posted (memory only).
         self.recipe_shortcut_outdated: dict | None = None
         self.recipe_catalog_path = recipe_catalog_path
@@ -1020,7 +1023,7 @@ async def _phone_recipes(request: web.Request) -> web.Response:
         return web.json_response(
             {
                 "error": "recipes_denied",
-                "message": _WRONG_UPLOAD_CODE
+                "message": "Forkert uploadkode. Sæt genvejen op igen fra PodView: Opskrifter \u2192 +"
                 if len(token) >= 32
                 else "Upload-koden er ikke sat i PodVoice. Åbn PodView \u2192 Opskrifter",
             },
@@ -1062,10 +1065,6 @@ async def _phone_recipes(request: web.Request) -> web.Response:
     return web.json_response(payload, status=response.status, headers={"Cache-Control": "no-store"})
 
 
-# The add-on's own refusal: a code was sent, and it is not this PodVoice's (HA's 401 is a missing or malformed one).
-_WRONG_UPLOAD_CODE = (
-    "Forkert uploadkode. Se koden i PodView: Opskrifter \u2192 + \u2192 Fra iPhone."
-)
 _SHORTCUT_UPDATE_NOTICE = " · Ny version af genvejen \u2013 hent den i PodView"
 
 
@@ -1133,7 +1132,7 @@ async def _recipe_operation(
                 )
             if phone is not None:
                 phone["version"] = shortcut_version(phone["header"], body)
-                phone["outdated"] = (
+                phone["outdated"] = bool(request.app[BRIDGE].recipe_shortcut_link) and (
                     phone["version"] is None or phone["version"] < RECIPE_SHORTCUT_VERSION
                 )
             if panel and (
@@ -1268,6 +1267,7 @@ async def _recipe_uploads(request: web.Request) -> web.Response:
                 "version": RECIPE_SHORTCUT_VERSION,
                 "uploadCode": token if len(token) >= 32 else None,
                 "outdated": bridge.recipe_shortcut_outdated,
+                "link": bridge.recipe_shortcut_link or None,
             },
         },
         headers={"Cache-Control": "no-store"},
@@ -1673,6 +1673,7 @@ def mount(
     control_policy: str = "",
     room_player_store: Path | None = None,
     recipe_upload_token: str = "",
+    recipe_shortcut_link: str = "",
     recipe_catalog_path: Path | None = None,
 ) -> PodViewBridge:
     bridge = PodViewBridge(
@@ -1682,6 +1683,7 @@ def mount(
         control_policy=control_policy,
         room_player_store=room_player_store,
         recipe_upload_token=recipe_upload_token,
+        recipe_shortcut_link=recipe_shortcut_link,
         recipe_catalog_path=recipe_catalog_path,
     )
     app[BRIDGE] = bridge

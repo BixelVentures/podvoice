@@ -36,7 +36,12 @@ UPLOAD = {
 }
 UPLOADS = {
     "uploads": [{**UPLOAD, "private": "x"}, {"id": "b" * 64, "status": 3, "receivedAt": True}, 7],
-    "shortcut": {"version": 2, "uploadCode": CODE, "outdated": {"seenAt": 1, "version": 1}},
+    "shortcut": {
+        "version": 2,
+        "uploadCode": CODE,
+        "outdated": {"seenAt": 1, "version": 1},
+        "link": "https://www.icloud.com/shortcuts/0a0a0a0a",
+    },
 }
 
 
@@ -282,6 +287,7 @@ async def test_uploads_the_history_for_a_viewer_and_the_upload_code_for_an_admin
         "shortcut": {
             "version": 2,
             "outdated": True,
+            "link": "https://www.icloud.com/shortcuts/0a0a0a0a",
             "address": "https://hjem.example.org/api/podvoice/recipe-submissions",
             "external": True,
             "uploadCodeSet": True,
@@ -315,6 +321,7 @@ async def test_uploads_without_a_url_or_journal_or_code_say_so(rig):
         "shortcut": {
             "version": 2,
             "outdated": False,
+            "link": None,
             "address": None,
             "external": False,
             "uploadCodeSet": False,
@@ -399,7 +406,12 @@ async def test_uploads_carry_the_reason_and_the_existing_link_and_say_when_home_
             {**UPLOAD, "id": "d" * 64, "status": "duplicate", "existing": "https://example.org/x"},
             {**UPLOAD, "id": "e" * 64, "reason": 4, "existing": ["x"]},
         ],
-        "shortcut": {"version": 3, "uploadCode": None, "outdated": None},
+        "shortcut": {
+            "version": 3,
+            "uploadCode": None,
+            "outdated": None,
+            "link": "https://example.org/shortcuts/0a0a0a0a",
+        },
     }
     result = await rig.bridge.read_uploads(rig.hass, admin=False)
     assert result["uploads"][0]["reason"] == "not_found"
@@ -407,6 +419,8 @@ async def test_uploads_carry_the_reason_and_the_existing_link_and_say_when_home_
     assert "reason" not in result["uploads"][2] and "existing" not in result["uploads"][2]
     # The address is the internal one only: the shortcut works on the home Wi-Fi alone.
     assert result["shortcut"]["external"] is False
+    # Only Apple's own page is a place to send an iPhone.
+    assert result["shortcut"]["link"] is None
 
 
 # ---- podvoice.recipe_add -------------------------------------------------------------------------------------------

@@ -155,17 +155,24 @@ async def test_recipe_uploads_are_for_the_integration_on_loopback_only(ingress, 
     empty = await (await ingress.client.get(url)).json()
     assert empty == {
         "uploads": [],
-        "shortcut": {"version": RECIPE_SHORTCUT_VERSION, "uploadCode": None, "outdated": None},
+        "shortcut": {
+            "version": RECIPE_SHORTCUT_VERSION,
+            "uploadCode": None,
+            "outdated": None,
+            "link": None,
+        },
     }
     token = "x" * 32
     ingress.bridge.recipe_upload_token = token
+    link = "https://www.icloud.com/shortcuts/0a0a0a0a"
+    ingress.bridge.recipe_shortcut_link = link
     old = {"Authorization": f"Bearer {token}", "X-PodView-Shortcut": "1"}
     body = {"url": "https://example.org/shared"}
     assert (
         await ingress.client.post("/internal/recipes/submissions", headers=old, json=body)
     ).status == 200
     read = await (await ingress.client.get(url)).json()
-    assert read["shortcut"]["uploadCode"] == token
+    assert read["shortcut"]["uploadCode"] == token and read["shortcut"]["link"] == link
     assert read["shortcut"]["outdated"]["version"] == 1
     [row] = read["uploads"]
     assert row["url"] == "https://example.org/shared" and row["status"] == "failed"

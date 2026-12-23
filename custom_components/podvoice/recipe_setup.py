@@ -1,27 +1,28 @@
-"""The iPhone shortcut's setup page: one scan on the wall, then copy buttons on the iPhone.
+"""The iPhone's way into Opskrifter: one scan on the wall, then two buttons on the iPhone.
 
-Opskrifter → + → Fra iPhone → »Brug genvej i stedet« shows a QR code. It opens this page on the iPhone
-(``/api/podvoice/recipe_setup/<token>``): »Tilføj genvej« (the panel's own copy of the signed shortcut file),
-»Kopiér adresse« and »Kopiér kode«, so nobody types the address or the 32-character upload code when the shortcut's
-import questions come up. The wall itself never shows the address or the code.
+Opskrifter → + → »Opsæt iPhone« shows a QR code. It opens this page on the iPhone
+(``/api/podvoice/g/<token>``), which shows one button at a time: »Hent genvejen« (Apple's own page for the shared
+shortcut »Gem i PodView«, which holds no address and no code) and »Forbind«
+(``shortcuts://x-callback-url/run-shortcut``): the shortcut then asks this Home Assistant for the address and the
+upload code itself and keeps them on the iPhone. Nobody copies or types anything, and neither the page nor the wall
+ever shows the address or the code.
 
 The token is minted only by ``podvoice/recipe_setup_link``, a websocket command for a Home Assistant administrator
-(the upload code is for administrators only, as podvoice.recipe_uploads gives it). It is random
-(``secrets.token_urlsafe(24)``), lives in memory for ten minutes, and at most ``MAX_TOKENS`` are kept (an expired one
-a little longer, so the page can say it expired). The page needs no Home Assistant login: it answers only a live
-token, with the same address and upload code podvoice.recipe_uploads reads (recipes_bridge.read_uploads) at the
-moment the page is opened. Neither a token, the address nor the code is ever logged.
+(the upload code is for administrators only, as podvoice.recipe_uploads gives it). It is random, lives in memory for
+ten minutes, and at most ``MAX_TOKENS`` are kept (an expired one a little longer, so the page can say it expired).
+Each iPhone that opens it gets a visit of its own; the first one that connects closes the token to new iPhones, while
+those already on the page can still finish. The pages need no Home Assistant login: they answer only a live token and
+its visits. Neither a token, a visit, a phone's name, the address nor the code is ever logged.
 """
 
 from __future__ import annotations
 
-import hmac
 import html
+import json
 import re
 import secrets
 import time
 from typing import Any
-from urllib.parse import urlsplit
 
 import voluptuous as vol
 from aiohttp import web
@@ -30,21 +31,29 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 
 from .panel_ws import panel_health
-from .recipes_bridge import read_uploads
+from .recipe_phones import phone_name, recipe_phones
+from .recipes_bridge import SUBMISSIONS_PATH, read_uploads
 
 DOMAIN = "podvoice"
-PATH = "/api/podvoice/recipe_setup"
+# Short on purpose: fewer characters make a QR code with larger modules, read from farther away.
+PATH = "/api/podvoice/g"
 TTL_S = 600
 MAX_TOKENS = 5
+MAX_VISITS = 10
+# A phone may ask again when iOS stopped the shortcut half-way (a »Tillad ikke« by mistake).
+MAX_CONNECTS = 3
 # How long an expired token is still known (the page says »udløbet« rather than nothing).
 REMEMBER_S = 6 * 3600
-# The panel's static files (panel.URL_BASE) under its bundle digest, and the shortcut file it serves
-# (podview/vite.panel.config.ts copies it; RecipeAdd.tsx's SHORTCUT_ASSET).
+# The shortcut's name on the iPhone (podvoice/shortcuts/gem-i-podview.plist). Apple's page for it is the add-on's
+# option recipe_shortcut_link: the same for every home, and no secret.
+SHORTCUT_NAME = "Gem i PodView"
+# The panel's static files (panel.URL_BASE) under its bundle digest: only PodView's own typeface.
 STATIC_BASE = "/podvoice_static/frontend"
-SHORTCUT_ASSET = "assets/opskrifter-til-podview.shortcut"
+FONT_ASSET = "assets/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}")
 _KEY = "podvoice_recipe_setup"
 _REGISTERED_KEY = "podvoice_recipe_setup_registered"
+_MAX_BODY = 2048
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -54,17 +63,11 @@ HEADERS = {
     "X-Frame-Options": "DENY",
 }
 
-TITLE = "Genvej til Opskrifter"
-EXPIRED = "Linket er udløbet. Scan koden på væggen igen."
+EXPIRED = "Koden er udløbet. Scan den på væggen igen."
 UNAVAILABLE = "PodVoice svarer ikke lige nu. Prøv igen om et øjeblik."
 CODE_NOT_SET = "Uploadkoden er ikke sat i PodVoice."
-LEAD = (
-    "Så kan I sende opskrifter fra iPhonen til PodView. Det skal kun gøres én gang på hver iPhone."
-)
-STEP_ADD = "Tryk her, og tilføj genvejen."
-STEP_ADDRESS = "Når iPhonen spørger om adressen: Kopiér den her, og sæt den ind."
-STEP_CODE = "Når iPhonen spørger om koden: Kopiér den her, og sæt den ind."
-FOOTER = "Siden virker i 10 minutter."
+NOT_SHARED = "Genvejen er ikke klar endnu."
+CONNECTED = "Klar"
 
 
 def monotonic() -> float:
@@ -73,40 +76,70 @@ def monotonic() -> float:
 
 
 class SetupTokens:
-    """The few live setup links, in memory only (a Home Assistant restart forgets them)."""
+    """The few live setup links and the iPhones on them, in memory only (a restart forgets them)."""
 
     def __init__(self) -> None:
-        self._tokens: dict[str, float] = {}
+        self._tokens: dict[str, dict[str, Any]] = {}
 
     def mint(self) -> str:
         now = monotonic()
-        tokens = {token: at for token, at in self._tokens.items() if at + REMEMBER_S > now}
+        tokens = {
+            token: link for token, link in self._tokens.items() if link["at"] + REMEMBER_S > now
+        }
         # The oldest live links give way first (the dict keeps minting order), then the oldest expired ones.
-        live = [token for token, at in tokens.items() if at > now]
+        live = [token for token, link in tokens.items() if link["at"] > now]
         for token in live[: max(0, len(live) - MAX_TOKENS + 1)]:
             tokens.pop(token)
         for token in list(tokens)[: max(0, len(tokens) - 2 * MAX_TOKENS + 1)]:
             tokens.pop(token)
-        token = secrets.token_urlsafe(24)
-        tokens[token] = now + TTL_S
+        token = secrets.token_urlsafe(16)
+        # `visits`: how often each iPhone on this link has asked for the code.
+        tokens[token] = {"at": now + TTL_S, "closed": False, "visits": {}}
         self._tokens = tokens
         return token
 
+    def _link(self, token: str) -> dict[str, Any] | None:
+        # 128 random bits looked up in a dict: nothing to learn from its timing.
+        return self._tokens.get(token) if _TOKEN.fullmatch(token) else None
+
     def state(self, token: str) -> str:
-        """``live``, ``expired`` or ``unknown``; compared in constant time."""
-        if not _TOKEN.fullmatch(token):
+        """``live``, ``expired`` (or used) or ``unknown``."""
+        link = self._link(token)
+        if link is None:
             return "unknown"
-        found = None
-        for known, expires in list(self._tokens.items()):
-            if hmac.compare_digest(known.encode(), token.encode()):
-                found = expires
-        if found is None:
-            return "unknown"
-        return "live" if found > monotonic() else "expired"
+        return "live" if link["at"] > monotonic() and not link["closed"] else "expired"
+
+    def visit(self, token: str) -> str | None:
+        """A visit for an iPhone that has just scanned the code, or None."""
+        link = self._link(token)
+        if link is None or self.state(token) != "live" or len(link["visits"]) >= MAX_VISITS:
+            return None
+        visit = secrets.token_urlsafe(16)
+        link["visits"][visit] = 0
+        return visit
+
+    def visit_state(self, token: str, visit: str) -> str:
+        """``open``, ``connected`` or ``expired``."""
+        link = self._link(token)
+        if link is None or visit not in link["visits"]:
+            return "expired"
+        if link["visits"][visit]:
+            return "connected"
+        return "open" if link["at"] > monotonic() else "expired"
+
+    def may_connect(self, token: str, visit: str) -> bool:
+        link = self._link(token)
+        if link is None or link["at"] <= monotonic():
+            return False
+        return link["visits"].get(visit, MAX_CONNECTS) < MAX_CONNECTS
+
+    def connected(self, token: str, visit: str) -> None:
+        link = self._tokens[token]
+        link["visits"][visit] += 1
+        link["closed"] = True
 
     def live_count(self) -> int:
-        now = monotonic()
-        return sum(1 for expires in self._tokens.values() if expires > now)
+        return sum(1 for token in self._tokens if self.state(token) == "live")
 
 
 def setup_tokens(hass: HomeAssistant) -> SetupTokens:
@@ -125,133 +158,137 @@ def ws_recipe_setup_link(hass: HomeAssistant, connection: Any, msg: dict) -> Non
     connection.send_result(msg["id"], {"path": f"{PATH}/{token}", "expires_in": TTL_S})
 
 
-def _host(address: str | None, request: web.Request) -> str:
-    """The address as the wall showed it: the shortcut's host, else the host the iPhone reached this page on."""
-    if address:
-        host = urlsplit(address).netloc
-        if host:
-            return host
-    return request.host
-
-
 _STYLE = """
-:root{color-scheme:light;--ink:#1c1b19;--ink2:#55524c;--ink3:#86827a;--line:rgba(28,27,25,.1);
---bg:#f6f4f0;--card:#fff;--accent:#1c1b19;--ok:#1f7a3f}
+:root{color-scheme:light;--ink:#17171a;--ink2:#3f3e3b;--ink3:#5f5e5a;--bg:#e9e7e2;--card:#f7f6f3}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",
-system-ui,sans-serif;-webkit-text-size-adjust:100%}
-main{max-width:480px;margin:0 auto;padding:32px 16px 48px}
-h1{font-size:28px;line-height:1.2;margin:0 0 8px;font-weight:700;letter-spacing:-.01em}
-p{margin:0}
-.lead{color:var(--ink2);margin-bottom:24px}
-ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
-li{background:var(--card);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:12px;
-box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.n{font-weight:600;color:var(--ink3)}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;height:56px;border-radius:16px;border:0;
-font:inherit;font-weight:600;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.primary{background:var(--accent);color:#fff}
-.secondary{background:rgba(28,27,25,.07);color:var(--ink)}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 19px/1.4 PodView,-apple-system,system-ui,sans-serif;
+-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+main{min-height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;
+padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 20px)}
+section{flex:1;display:none;flex-direction:column}
+main[data-step=get] .get,main[data-step=connect] .connect,main[data-step=done] .done,.say{display:flex}
+.top{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;
+padding:24px 12px}
+.mark{width:112px;height:112px;border-radius:30px;background:var(--ink);color:var(--card);display:grid;
+place-items:center;margin-bottom:20px}
+.done .mark{border-radius:50%}
+.mark svg{width:56px;height:56px}
+h1{font-size:36px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em}
+p{margin:0;color:var(--ink2);max-width:17em;text-wrap:balance}
+p svg{width:24px;height:24px;vertical-align:-4px}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.foot{display:flex;flex-direction:column;gap:8px}
+.btn{display:flex;align-items:center;justify-content:center;height:60px;border-radius:30px;border:0;width:100%;
+font:inherit;font-weight:700;text-decoration:none;color:var(--card);background:var(--ink);
+-webkit-tap-highlight-color:transparent}
+.quiet{background:none;color:var(--ink3);font-weight:600;font-size:17px;height:48px}
 .btn:active{opacity:.7}
-.done{color:var(--ok);font-size:15px;font-weight:600;min-height:22px}
-.fallback{display:none;flex-direction:column;gap:6px}
-.fallback.on{display:flex}
-.fallback span{font-size:15px;color:var(--ink2)}
-.fallback input{width:100%;font:16px/1.4 ui-monospace,"SF Mono",Menlo,monospace;padding:12px;border-radius:12px;
-border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.foot{margin-top:24px;color:var(--ink3);font-size:15px;text-align:center}
+.problem{display:none;margin:0 auto 12px;text-align:center;color:#8e2b22;font-weight:600;font-size:17px}
+main[data-problem] .problem{display:block}
 """
 
+# One button at a time: »Hent genvejen« leads to Apple's page and leaves »Forbind« waiting here; the page sees by
+# itself when the shortcut has connected (or is opened again by x-success). The step survives a reload of the tab.
 _SCRIPT = """
-document.querySelectorAll('[data-copy]').forEach(function (button) {
-  var row = button.closest('li');
-  var done = row.querySelector('.done');
-  var fallback = row.querySelector('.fallback');
-  var value = button.getAttribute('data-copy');
-  function copied() {
-    done.textContent = 'Kopieret';
-    fallback.classList.remove('on');
+(function () {
+  var main = document.querySelector('main');
+  var here = location.origin + location.pathname;
+  function step(name) { main.setAttribute('data-step', name); }
+  function remember(name) { try { sessionStorage.setItem(here, name); } catch (error) { return; } }
+  function recall() { try { return sessionStorage.getItem(here); } catch (error) { return null; } }
+  var failed = location.search.indexOf('fejl') > -1;
+  if (location.search) history.replaceState(null, '', location.pathname);
+  if (main.getAttribute('data-step') === 'done') return;
+  if (recall() === 'connect' && !failed) step('connect');
+  if (failed) main.setAttribute('data-problem', '');
+  var run = 'shortcuts://x-callback-url/run-shortcut?name=' + encodeURIComponent(main.getAttribute('data-name')) +
+    '&input=text&text=' + encodeURIComponent(here) + '&x-success=' + encodeURIComponent(here) +
+    '&x-error=' + encodeURIComponent(here + '?fejl');
+  document.querySelector('[data-run]').setAttribute('href', run);
+  function next(name) {
+    return function () { main.removeAttribute('data-problem'); remember(name); step(name); };
   }
-  function failed() {
-    done.textContent = '';
-    fallback.classList.add('on');
-    var field = fallback.querySelector('input');
-    field.focus();
-    field.setSelectionRange(0, field.value.length);
-  }
-  function legacy() {
-    var field = document.createElement('textarea');
-    field.value = value;
-    field.setAttribute('readonly', '');
-    field.style.position = 'fixed';
-    field.style.opacity = '0';
-    document.body.appendChild(field);
-    field.select();
-    field.setSelectionRange(0, value.length);
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
-    document.body.removeChild(field);
-    return ok;
-  }
-  button.addEventListener('click', function () {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(value).then(copied, function () { legacy() ? copied() : failed(); });
-    } else if (legacy()) {
-      copied();
-    } else {
-      failed();
-    }
+  // Apple's page opens first; »Forbind« stands here when the iPhone comes back, also if this page was put away.
+  document.querySelector('[data-get]').addEventListener('click', function () {
+    remember('connect');
+    setTimeout(next('connect'), 400);
   });
-});
+  window.addEventListener('pageshow', function (event) { if (event.persisted) next('connect')(); });
+  document.querySelector('[data-have]').addEventListener('click', next('connect'));
+  document.querySelector('[data-again]').addEventListener('click', next('get'));
+  function look() {
+    if (main.getAttribute('data-step') === 'done' || document.hidden) return;
+    fetch(here + '/state', {cache: 'no-store'}).then(function (answer) { return answer.json(); })
+      .then(function (answer) { if (answer.connected) step('done'); }, function () { return; });
+  }
+  document.addEventListener('visibilitychange', look);
+  setInterval(look, 2000);
+})();
 """
 
+_BOX = '<path d="M12 3v12M8.5 11.5L12 15l3.5-3.5M8.5 9H6v12h12V9h-2.5"/>'
+_LINK = '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+_CHECK = '<path d="M5 12.5l4.5 4.5L19 7.5"/>'
+_SHARE = '<path d="M12 15V3M8.5 6.5L12 3l3.5 3.5M8.5 10H6v11h12V10h-2.5"/>'
 
-def _page(nonce: str, body: str) -> str:
+
+def _svg(path: str, label: str = "") -> str:
+    name = f'role="img" aria-label="{label}"' if label else 'aria-hidden="true"'
+    return f'<svg viewBox="0 0 24 24" {name}>{path}</svg>'
+
+
+def _page(nonce: str, body: str, font: str | None, attributes: str = "") -> str:
+    face = f'@font-face{{font-family:PodView;src:url({font}) format("woff2");font-weight:400 900}}'
     return (
         '<!doctype html><html lang="da"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-        '<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">'
-        f'<title>{TITLE}</title><style nonce="{nonce}">{_STYLE}</style></head>'
-        f"<body><main>{body}</main></body></html>"
+        '<meta name="theme-color" content="#e9e7e2"><meta name="robots" content="noindex,nofollow">'
+        f'<title>PodView</title><style nonce="{nonce}">{face if font else ""}{_STYLE}</style></head>'
+        f"<body><main{attributes}>{body}</main></body></html>"
     )
 
 
-def _copy_row(number: int, text: str, label: str, value: str, name: str) -> str:
-    safe = html.escape(value, quote=True)
-    return (
-        f'<li><p><span class="n">{number}.</span> {html.escape(text)}</p>'
-        f'<button type="button" class="btn secondary" data-copy="{safe}" data-copies="{name}">'
-        f"{html.escape(label)}</button>"
-        '<p class="done" role="status" aria-live="polite"></p>'
-        '<label class="fallback"><span>Tryk og hold på teksten, og vælg Kopiér.</span>'
-        f'<input type="text" readonly value="{safe}"></label></li>'
-    )
+def _top(mark: str, title: str, text: str) -> str:
+    return f'<div class="top"><span class="mark">{_svg(mark)}</span><h1>{title}</h1><p>{text}</p></div>'
 
 
-def setup_page(nonce: str, *, shortcut_url: str, address: str, code: str) -> str:
-    steps = (
-        f'<li><p><span class="n">1.</span> {html.escape(STEP_ADD)}</p>'
-        f'<a class="btn primary" href="{html.escape(shortcut_url, quote=True)}" data-shortcut="">'
-        "Tilføj genvej</a></li>"
-        + _copy_row(2, STEP_ADDRESS, "Kopiér adresse", address, "address")
-        + _copy_row(3, STEP_CODE, "Kopiér kode", code, "code")
-    )
+def setup_page(nonce: str, *, link: str, connected: bool, font: str | None) -> str:
+    name = html.escape(SHORTCUT_NAME, quote=True)
+    href = html.escape(link, quote=True)
     body = (
-        f'<h1>{TITLE}</h1><p class="lead">{html.escape(LEAD)}</p><ol>{steps}</ol>'
-        f'<p class="foot">{html.escape(FOOTER)}</p>'
+        '<section class="get">'
+        + _top(_BOX, name, "Send opskrifter til væggen med to tryk.")
+        + '<p class="problem" role="alert">Det lykkedes ikke. Hent genvejen, og prøv igen.</p>'
+        f'<div class="foot"><a class="btn" data-get="" href="{href}">Hent genvejen</a>'
+        '<button type="button" class="btn quiet" data-have="">Den er hentet</button></div></section>'
+        '<section class="connect">'
+        + _top(_LINK, "Forbind", "Vælg Åbn og Tillad, når iPhonen spørger.")
+        + '<div class="foot"><a class="btn" data-run="" href="#">Forbind</a>'
+        '<button type="button" class="btn quiet" data-again="">Hent genvejen</button></div></section>'
+        '<section class="done" role="status">'
+        + _top(
+            _CHECK,
+            CONNECTED,
+            f"Åbn en opskrift. Tryk {_svg(_SHARE, 'Del')} og vælg {name}.",
+        )
+        + "</section>"
         f'<script nonce="{nonce}">{_SCRIPT}</script>'
     )
-    return _page(nonce, body)
+    step = "done" if connected else "get"
+    return _page(nonce, body, font, f' data-step="{step}" data-name="{name}"')
 
 
-def message_page(nonce: str, text: str) -> str:
-    return _page(nonce, f'<h1>{TITLE}</h1><p class="lead" data-message="">{html.escape(text)}</p>')
+def message_page(nonce: str, text: str, font: str | None) -> str:
+    title = html.escape(SHORTCUT_NAME)
+    top = f'<div class="top"><h1>{title}</h1><p data-message="">{html.escape(text)}</p></div>'
+    return _page(nonce, f'<section class="say">{top}</section>', font)
 
 
 def _respond(nonce: str, text: str, status: int) -> web.Response:
     csp = (
         f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
-        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
     return web.Response(
         text=text,
@@ -262,43 +299,111 @@ def _respond(nonce: str, text: str, status: int) -> web.Response:
     )
 
 
-class RecipeSetupView(HomeAssistantView):
-    """The setup page; no login, a live token only."""
+def _answer(payload: dict, status: int = 200) -> web.Response:
+    return web.json_response(payload, status=status, headers=HEADERS)
 
-    url = PATH + "/{token}"
-    name = "api:podvoice:recipe_setup"
+
+class _View(HomeAssistantView):
+    """No Home Assistant login: a live token or one of its visits only."""
+
     requires_auth = False
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
 
-    async def get(self, request: web.Request, token: str) -> web.Response:
-        nonce = secrets.token_urlsafe(16)
-        state = setup_tokens(self.hass).state(token)
-        if state != "live":
-            return _respond(nonce, message_page(nonce, EXPIRED), 410 if state == "expired" else 404)
+    def _font(self) -> str | None:
         digest = panel_health(self.hass).expected_bundle
+        return f"{STATIC_BASE}/{digest}/{FONT_ASSET}" if digest else None
+
+    def _say(self, text: str, status: int) -> web.Response:
+        nonce = secrets.token_urlsafe(16)
+        return _respond(nonce, message_page(nonce, text, self._font()), status)
+
+
+class RecipeScanView(_View):
+    """The QR code's own address: each iPhone goes on to a visit of its own, and the wall sees it at once."""
+
+    url = PATH + "/{token}"
+    name = "api:podvoice:recipe_setup"
+
+    async def get(self, request: web.Request, token: str) -> web.Response:
+        tokens = setup_tokens(self.hass)
+        visit = tokens.visit(token)
+        if visit is None:
+            return self._say(EXPIRED, 404 if tokens.state(token) == "unknown" else 410)
+        recipe_phones(self.hass).push({"event": "scanned"})
+        return web.Response(status=303, headers={**HEADERS, "Location": f"{PATH}/{token}/{visit}"})
+
+
+class RecipeSetupView(_View):
+    """The iPhone's page (GET), and the shortcut asking for the address and the code (POST)."""
+
+    url = PATH + "/{token}/{visit}"
+    name = "api:podvoice:recipe_setup_visit"
+
+    async def get(self, request: web.Request, token: str, visit: str) -> web.Response:
+        state = setup_tokens(self.hass).visit_state(token, visit)
+        if state == "expired":
+            return self._say(EXPIRED, 410)
+        link = ""
+        if state == "open":
+            result = await read_uploads(self.hass, admin=False)
+            if not result.get("ok"):
+                return self._say(UNAVAILABLE, 503)
+            link = result["shortcut"]["link"]
+            if not link:
+                return self._say(NOT_SHARED, 503)
+        nonce = secrets.token_urlsafe(16)
+        page = setup_page(nonce, link=link, connected=state == "connected", font=self._font())
+        return _respond(nonce, page, 200)
+
+    async def post(self, request: web.Request, token: str, visit: str) -> web.Response:
+        tokens = setup_tokens(self.hass)
+        if not tokens.may_connect(token, visit):
+            return _answer({"message": EXPIRED}, 410)
+        try:
+            body = json.loads(
+                await request.read() if (request.content_length or 0) <= _MAX_BODY else b""
+            )
+        except ValueError:
+            body = None
         result = await read_uploads(self.hass, admin=True)
         shortcut = result.get("shortcut") if result.get("ok") else None
-        if not digest or not isinstance(shortcut, dict):
-            return _respond(nonce, message_page(nonce, UNAVAILABLE), 503)
+        if not isinstance(shortcut, dict):
+            return _answer({"message": UNAVAILABLE}, 503)
         code = shortcut.get("uploadCode")
         if not isinstance(code, str) or not code:
-            return _respond(nonce, message_page(nonce, CODE_NOT_SET), 503)
-        page = setup_page(
-            nonce,
-            shortcut_url=f"{STATIC_BASE}/{digest}/{SHORTCUT_ASSET}",
-            address=_host(shortcut.get("address"), request),
-            code=code,
+            return _answer({"message": CODE_NOT_SET}, 503)
+        # Asked again after the read: two requests at once are still counted one by one.
+        if not tokens.may_connect(token, visit):
+            return _answer({"message": EXPIRED}, 410)
+        tokens.connected(token, visit)
+        name = phone_name(body.get("phone") if isinstance(body, dict) else None)
+        await recipe_phones(self.hass).connect(name, code)
+        address = shortcut.get("address") or f"{request.scheme}://{request.host}{SUBMISSIONS_PATH}"
+        # `keep` is what the shortcut writes to its file, as text it reads back as a dictionary.
+        return _answer(
+            {"message": CONNECTED, "keep": json.dumps({"address": address, "code": code})}
         )
-        return _respond(nonce, page, 200)
+
+
+class RecipeSetupStateView(_View):
+    """Whether this iPhone's shortcut has connected (the page asks while it is shown)."""
+
+    url = PATH + "/{token}/{visit}/state"
+    name = "api:podvoice:recipe_setup_state"
+
+    async def get(self, request: web.Request, token: str, visit: str) -> web.Response:
+        state = setup_tokens(self.hass).visit_state(token, visit)
+        return _answer({"connected": state == "connected"})
 
 
 async def async_setup_services(hass: HomeAssistant, entry: Any) -> list[str]:
-    """Register the websocket command and the page once per HA run (both outlive an entry reload)."""
+    """Register the websocket command and the pages once per HA run (they outlive an entry reload)."""
     if not hass.data.get(_REGISTERED_KEY):
         hass.data[_REGISTERED_KEY] = True
         websocket_api.async_register_command(hass, ws_recipe_setup_link)
         if hass.http is not None:
-            hass.http.register_view(RecipeSetupView(hass))
+            for view in (RecipeScanView, RecipeSetupView, RecipeSetupStateView):
+                hass.http.register_view(view(hass))
     return []

@@ -138,9 +138,9 @@ class RecipeRejectedError(ValueError):
 
 _SHARED_URL = re.compile(r"https?://[^\s<>\"'`«»“”]+", re.IGNORECASE)
 
-# The version of podvoice/shortcuts/opskrifter-til-podview.plist. Raise both together
+# The version of podvoice/shortcuts/gem-i-podview.plist. Raise both together
 # when the shortcut changes; older shortcuts are told to fetch the new one in PodView.
-RECIPE_SHORTCUT_VERSION = 3
+RECIPE_SHORTCUT_VERSION = 4
 
 # A rejection the page's own answer caused (it refused, was gone, or wanted a login): the panel's
 # »Prøv igen« may clear it once (clear_rejection). A page that is no recipe stays rejected.
