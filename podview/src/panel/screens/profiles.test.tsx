@@ -210,52 +210,60 @@ function onIpad() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Home Assistant/1');
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('iPad');
 }
-const keys = (sheet: Sheet) => sheet.queryAllByRole('button', {name: /^Gør til standard/})
-  .map(key => key.getAttribute('aria-label'));
-const promote = (sheet: Sheet, name: string) =>
-  userEvent.click(sheet.getByRole('button', {name: `Gør til standard · ${name}`}));
+const turn = (sheet: Sheet) => sheet.queryByRole('button', {name: 'Skift Standard'});
+// The sheet turned: the same sheet asks who the Standard is.
+const openStandard = async (find: ReturnType<typeof openFind>) => {
+  const key = turn(await openSheet(find));
+  if (!key) throw new Error('no »Skift Standard«');
+  await userEvent.click(key);
+  return within(await screen.findByRole('dialog', {name: 'Hvem er Standard?'}));
+};
+const row = (sheet: Sheet, name: string) => sheet.getByRole('button', {name: new RegExp(`^${name}`)});
+const back = () => screen.findByRole('dialog', {name: 'Hvis Spotify?'}, {timeout: 3000});
 
 describe('choosing the Standard', () => {
   beforeEach(onIpad);
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('is one press on a guest: sent once, shown when PodConnect says so, and no row moves', async () => {
+  it('is one line, then one press: sent once, then back, and the guest who plays stays', async () => {
     mount(own => {
       own.patch(KITCHEN, 'playing', PLAYING);
       fakeProfiles.install(own, {chosen: 'p-emil', playing: 'p-emil'});
     });
-    const sheet = await openSheet(openFind());
-    expect(rows(sheet)).toEqual(['Familien Standard', 'Nora Gæst', 'Emil Gæst · Spiller nu Valgt']);
-    expect(keys(sheet)).toEqual(['Gør til standard · Nora', 'Gør til standard · Emil']);
-    await promote(sheet, 'Nora');
-    // The guest who plays is left alone, and no row jumps away from under a finger.
-    await waitFor(() => {
-      expect(rows(sheet)).toEqual(['Familien Gæst', 'Nora Standard', 'Emil Gæst · Spiller nu Valgt']);
-    });
-    expect(keys(sheet)).toEqual(['Gør til standard · Familien', 'Gør til standard · Emil']);
+    const sheet = await openStandard(openFind());
+    expect(rows(sheet)).toEqual(['Familien Standard Valgt', 'Nora Gæst', 'Emil Gæst · Spiller i Køkkenalrum']);
+    expect(turn(sheet)).toBeNull();
+    fakeProfiles.delayMs = 400;
+    await userEvent.click(row(sheet, 'Nora'));
+    await userEvent.click(row(sheet, 'Nora'));
+    expect(rows(sheet)).toEqual(['Familien Standard', 'Nora Gæst Gemmer…', 'Emil Gæst · Spiller i Køkkenalrum']);
+    const list = within(await back());
+    expect(rows(list)).toEqual(['Familien Gæst', 'Nora Standard', 'Emil Gæst · Spiller i Køkkenalrum Valgt']);
     expect(called('music_choose_standard').map(call => call.data)).toEqual([{profile_id: 'p-nora'}]);
     expect(called('music_choose_profile')).toEqual([]);
     expect(called('play_media')).toEqual([]);
+    // It stays open the next time it is turned.
+    await userEvent.click(list.getByRole('button', {name: 'Skift Standard'}));
+    await act(() => new Promise(resolve => setTimeout(resolve, 1000)));
+    expect(screen.getByRole('dialog', {name: 'Hvem er Standard?'})).toBeTruthy();
   });
 
-  it('answers the press at once and sends it once, however often it is pressed', async () => {
+  it('goes back with »Tilbage« or a press on the Standard there is, and sends nothing', async () => {
     mount(with_());
-    const sheet = await openSheet(openFind());
-    fakeProfiles.delayMs = 400;
-    await promote(sheet, 'Nora');
-    const key = sheet.getByRole('button', {name: 'Gør til standard · Nora'});
-    expect(key.dataset.busy).toBe('true');
-    await userEvent.click(key);
-    await waitFor(() => { expect(rows(sheet)).toEqual(['Familien Gæst', 'Nora Standard Valgt', 'Emil Gæst']); });
-    expect(called('music_choose_standard')).toHaveLength(1);
+    const sheet = await openStandard(openFind());
+    await userEvent.click(sheet.getByRole('button', {name: 'Tilbage'}));
+    await userEvent.click(within(await back()).getByRole('button', {name: 'Skift Standard'}));
+    await userEvent.click(row(within(await screen.findByRole('dialog', {name: 'Hvem er Standard?'})), 'Familien'));
+    await back();
+    expect(called('music_choose_standard')).toEqual([]);
   });
 
   it('says what is missing for an account that is not connected, and sends nothing', async () => {
     mount(with_({profiles: people('ready', 'needs_login', 'needs_phone')}));
-    const sheet = await openSheet(openFind());
-    expect(rows(sheet)).toEqual(['Familien Standard Valgt', 'Nora Skal logges ind igen',
-      'Emil Mangler at blive forbundet']);
-    await promote(sheet, 'Nora');
+    const sheet = await openStandard(openFind());
+    expect(rows(sheet)).toEqual(['Familien Standard Valgt', 'Nora Gæst · Skal logges ind igen',
+      'Emil Gæst · Mangler at blive forbundet']);
+    await userEvent.click(row(sheet, 'Nora'));
     expect(await sheet.findByText('Noras Spotify skal logges ind igen')).toBeTruthy();
     expect(called('music_choose_standard')).toEqual([]);
   });
@@ -263,13 +271,13 @@ describe('choosing the Standard', () => {
   it('says so when it could not be done, also after the sheet was closed', async () => {
     mount(with_());
     const find = openFind();
-    const sheet = await openSheet(find);
+    const sheet = await openStandard(find);
     fakeProfiles.refuse = 'timeout';
-    await promote(sheet, 'Nora');
+    await userEvent.click(row(sheet, 'Nora'));
     expect(await sheet.findByText('Kunne ikke gøre Nora til standard')).toBeTruthy();
     expect(sheet.getByText('Familien er stadig standard. Prøv igen om lidt.')).toBeTruthy();
     Object.assign(fakeProfiles, {refuse: 'timeout', delayMs: 300});
-    await promote(sheet, 'Emil');
+    await userEvent.click(row(sheet, 'Emil'));
     await userEvent.click(sheet.getByRole('button', {name: 'Luk'}));
     expect(await find.findByText('Kunne ikke gøre Emil til standard')).toBeTruthy();
   });
@@ -281,7 +289,7 @@ describe('choosing the Standard', () => {
     });
     const sheet = await openSheet(openFind());
     expect(rows(sheet)).toHaveLength(3);
-    expect(keys(sheet)).toEqual([]);
+    expect(turn(sheet)).toBeNull();
   });
 
   it('is not there on a computer, where opening and closing the page asks for nothing either', async () => {
@@ -289,7 +297,7 @@ describe('choosing the Standard', () => {
     mount(with_({chosen: 'p-nora'}));
     const sheet = await openSheet(openFind());
     expect(rows(sheet)).toEqual(['Familien Standard', 'Nora Gæst Valgt', 'Emil Gæst']);
-    expect(keys(sheet)).toEqual([]);
+    expect(turn(sheet)).toBeNull();
     cleanup();
     render(<Providers><Shell /></Providers>);
     openFind();

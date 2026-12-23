@@ -19,18 +19,22 @@ import type {ShownNotice} from '../../ui';
 import {isIpadCompanion} from '../health';
 
 // `told`: the failed press the sheet has already told, so Find musik does not say it again.
-const useSheet = create<{open: boolean; told: number}>(() => ({open: false, told: 0}));
+// `standard`: the sheet asks who the Standard is, not whose Spotify comes next.
+const useSheet = create<{open: boolean; standard: boolean; told: number}>(
+  () => ({open: false, standard: false, told: 0}));
 const close = () => { useSheet.setState({open: false}); };
+const show = (standard: boolean) => { useSheet.setState({open: true, standard}); };
 // The chosen row says »Valgt« this long before the sheet goes by itself.
 const DONE_MS = 700;
 
 const NEXT = 'Gælder, næste gang I vælger musik.';
 // PodConnect's own rule (profiles.py): a guest is a guest until the music has been still for this long.
 const BACK = 'Efter 30 min uden musik er det skærmens Standard igen.';
+const STANDARD = 'Den Spotify, skærmen selv går tilbage til.';
 
 /** The mark in the search field: whose lists, search and next start it is. */
 export function ProfileKey({now}: {now: ProfileView}) {
-  const open = useSheet(state => state.open);
+  const {open, standard} = useSheet();
   useEffect(() => close, []);
   const {name, picture, order} = now.chosen;
   return (
@@ -38,12 +42,15 @@ export function ProfileKey({now}: {now: ProfileView}) {
       <TapButton className="-mr-1 grid size-11 shrink-0 place-items-center rounded-full
         data-[pressed]:scale-[.95] data-[pressed]:brightness-[.92]"
         aria-label={`${spotifyOf(now.chosen)} · Skift profil`} aria-haspopup="dialog"
-        data-profile={now.chosen.id} onPress={() => { useSheet.setState({open: true}); }}>
+        data-profile={now.chosen.id} onPress={() => { show(false); }}>
         <ProfileMark name={name} picture={picture} order={order} size={36} />
       </TapButton>
-      <Sheet id="profile-picker" isOpen={open} onClose={close} title="Hvis Spotify?"
-        description={now.chosen.home || MISSING[now.standard.state] ? NEXT : `${NEXT} ${BACK}`}>
-        <ProfileRows now={now} />
+      <Sheet id="profile-picker" isOpen={open} onClose={close}
+        title={standard ? 'Hvem er Standard?' : 'Hvis Spotify?'}
+        {...(standard ? {back: <Button variant="sekundaer" size={44} icon="back" autoFocus
+          onPress={() => { show(false); }}>Tilbage</Button>} : {})}
+        description={standard ? STANDARD : now.chosen.home || MISSING[now.standard.state] ? NEXT : `${NEXT} ${BACK}`}>
+        <ProfileRows now={now} standard={standard} />
       </Sheet>
     </>
   );
@@ -107,12 +114,17 @@ function standardAway({standard, chosen}: ProfileView): ShownNotice | null {
 const canChooseStandard = () =>
   isIpadCompanion(navigator) && !!transport.current()?.services?.podconnect?.choose_standard;
 
-function ProfileRows({now}: {now: ProfileView}) {
+function ProfileRows({now, standard}: {now: ProfileView; standard: boolean}) {
   const place = usePlace();
-  const outcome = useStore(commands.store, state => state.outcomes[PROFILE_KEY]);
+  const outcome = useStore(commands.store, state => state.outcomes[standard ? STANDARD_KEY : PROFILE_KEY]);
   // The press made in this sheet, and what it came to say. It stands until the next press, or the sheet is closed.
   const [pressed, setPressed] = useState(0);
   const [told, setTold] = useState<{wish: Wish} | {missing: Profile} | null>(null);
+  const [view, setView] = useState(standard);
+  if (view !== standard) {
+    setView(standard);
+    setTold(null);
+  }
   const {connected} = useLink();
   const {wish, standardWish, switching, chosen, playing} = now;
   const lost = [wish, standardWish].find(row => failed(row) && row.seq === pressed);
@@ -128,47 +140,48 @@ function ProfileRows({now}: {now: ProfileView}) {
   const done = pressed > 0 && outcome?.seq === pressed && outcome.as === 'confirmed';
   useEffect(() => {
     if (!done) return;
-    const timer = setTimeout(close, DONE_MS);
+    // A new Standard: back to whose Spotify it is, where it stands.
+    const timer = setTimeout(standard ? () => { show(false); } : close, DONE_MS);
     return () => { clearTimeout(timer); };
-  }, [done]);
+  }, [done, standard]);
+  const promoting = inFlight(standardWish) ? standardWish.value : null;
+  // The row that is filled: the next music's account, or the Standard (the one on its way there).
+  const mine = (row: Profile) => standard ? row.id === (promoting ?? now.standard.id) : row.id === chosen.id;
   const press = (row: Profile) => {
     setTold(null);
-    if (MISSING[row.state]) setTold({missing: row});
-    else if (row.id === chosen.id) {
-      if (!switching) close();
-    } else setPressed(chooseProfile(row.id, now.entityId));
+    if (MISSING[row.state] && !(standard && row.home)) setTold({missing: row});
+    else if (!mine(row)) setPressed((standard ? chooseStandard : chooseProfile)(row.id, now.entityId));
+    else if (standard ? !promoting : !switching) {
+      if (standard) show(false);
+      else close();
+    }
   };
-  const promoting = inFlight(standardWish) ? standardWish.value : null;
-  const promote = (row: Profile) => {
-    if (promoting === row.id) return;
-    setTold(null);
-    if (MISSING[row.state]) setTold({missing: row});
-    else setPressed(chooseStandard(row.id, now.entityId));
-  };
-  const keys = canChooseStandard();
+  const turn = !standard && canChooseStandard();
   return (
-    <SheetBody foot={<NoticeSlot notice={notice} className="mt-pv-s2" />}>
+    <SheetBody foot={(
+      <>
+        <NoticeSlot notice={notice} className="mt-pv-s2" />
+        {turn ? (
+          <div className="mt-pv-s2 -mb-pv-s2 flex justify-center">
+            <Button variant="quiet" size={44} onPress={() => {
+              setPressed(0);
+              show(true);
+            }}>Skift Standard</Button>
+          </div>
+        ) : null}
+      </>
+    )}>
       <div className="grid gap-pv-s2" role="group" aria-label="Spotify-profiler">
         {rows.map(row => {
-          const mine = row.id === chosen.id;
-          const busy = mine && (!!switching || now.phase === 'switching');
-          const promotes = keys && !row.home;
-          // Beside its key a row has no room for the room's name, nor for more than what is missing.
-          const plays = playing?.id !== row.id || !place ? '' : promotes ? 'Spiller nu' : place;
-          const lacks = MISSING[row.state]?.detail;
-          const detail = lacks && promotes ? lacks
-            : [row.home ? 'Standard' : 'Gæst', lacks ?? plays].filter(Boolean).join(' · ');
+          const busy = mine(row) && (standard ? !!promoting : !!switching || now.phase === 'switching');
+          const detail = [row.home ? 'Standard' : 'Gæst',
+            MISSING[row.state]?.detail ?? (playing?.id === row.id ? place : '')].filter(Boolean).join(' · ');
           return (
-            <div key={row.id} className="flex items-center gap-pv-s2 *:first:min-w-0 *:first:flex-1">
-              <SheetRow data-profile-row={row.id} name={row.name} detail={detail} chosen={mine} pending={busy}
-                mark={<ProfileMark name={row.name} picture={row.picture} order={row.order} size={48} />}
-                {...(busy ? {status: 'Skifter…'} : mine ? {status: 'Valgt'} : {})}
-                onPress={() => { press(row); }} />
-              {promotes ? (
-                <Button variant="kant" size={44} aria-label={`Gør til standard · ${row.name}`}
-                  busy={promoting === row.id} onPress={() => { promote(row); }}>Gør til standard</Button>
-              ) : null}
-            </div>
+            <SheetRow key={row.id} data-profile-row={row.id} name={row.name} detail={detail} chosen={mine(row)}
+              pending={busy}
+              mark={<ProfileMark name={row.name} picture={row.picture} order={row.order} size={48} />}
+              {...(busy ? {status: standard ? 'Gemmer…' : 'Skifter…'} : mine(row) ? {status: 'Valgt'} : {})}
+              onPress={() => { press(row); }} />
           );
         })}
       </div>
