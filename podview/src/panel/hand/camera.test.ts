@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {HandCamera, NO_HAND_MS, onPanelAway, OTHER_ENGINE_MS, STALLED_MS} from './camera';
+import type {MockInstance} from 'vitest';
+import {FIRST_MS, HandCamera, NO_HAND_MS, onPanelAway, OTHER_ENGINE_MS, STALLED_MS} from './camera';
 import type {CameraParts, Frame} from './camera';
 import type {SeenHand} from './engine';
 import type {HandModel} from './model';
@@ -19,7 +20,10 @@ let now: number;
 let hands: SeenHand[];
 let talking: boolean;
 let frames: Frame[];
-let picture: (() => void) | null;
+let picture: ((now: number, about: {captureTime?: number}) => void) | null;
+/** How long after the camera took it a picture comes, by the browser's word; null: it says nothing. */
+let late: number | null;
+let play: MockInstance<HTMLMediaElement['play']>;
 let getUserMedia: ReturnType<typeof vi.fn<MediaDevices['getUserMedia']>>;
 let load: ReturnType<typeof vi.fn<CameraParts['load']>>;
 let closed: string[];
@@ -39,11 +43,11 @@ function make(parts: Partial<CameraParts> = {}) {
     {media: {getUserMedia} as unknown as MediaDevices, secure: true, load,
       now: () => now, talking: () => talking, ...parts});
   const {video} = camera;
-  vi.spyOn(video, 'play').mockResolvedValue();
+  play = vi.spyOn(video, 'play').mockResolvedValue();
   Object.defineProperty(video, 'srcObject', {value: null, writable: true});
-  Object.defineProperty(video, 'videoWidth', {value: 640});
+  Object.defineProperty(video, 'videoWidth', {value: 640, configurable: true});
   Object.defineProperty(video, 'videoHeight', {value: 480});
-  Object.assign(video, {requestVideoFrameCallback: (run: () => void) => { picture = run; return 1; }});
+  Object.assign(video, {requestVideoFrameCallback: (run: NonNullable<typeof picture>) => { picture = run; return 1; }});
   return camera;
 }
 /** The camera gives a picture every 33 ms. */
@@ -53,7 +57,7 @@ const pictures = (ms: number) => {
     vi.advanceTimersByTime(33);
     const run = picture;
     picture = null;
-    run?.();
+    run?.(now, late === null ? {} : {captureTime: now - late});
   }
 };
 const state = (camera: HandCamera) => camera.state.getState();
@@ -66,6 +70,7 @@ beforeEach(() => {
   talking = false;
   frames = [];
   picture = null;
+  late = null;
   closed = [];
   look = () => hands;
   slow = 0;
@@ -157,6 +162,79 @@ it('waits while iPadOS mutes it, and goes on by itself', async () => {
   expect(state(camera)).toEqual({is: 'on', paused: true});
   track.dispatchEvent(new Event('unmute'));
   expect(state(camera)).toEqual({is: 'on', paused: false});
+});
+
+it('says when a picture was taken only while the browser\'s word for it can be true', async () => {
+  await make().start();
+  late = 60;
+  pictures(100);
+  expect(frames.at(-1)).toMatchObject({now, taken: now - 60});
+  // Another clock: minutes behind, or ahead.
+  for (late of [900_000, -900_000]) {
+    pictures(100);
+    expect(frames.at(-1)).not.toHaveProperty('taken');
+  }
+  // One picture that waited behind a slow look does not spoil the next.
+  late = 60;
+  pictures(100);
+  expect(frames.at(-1)).toMatchObject({taken: now - 60});
+});
+
+describe('a camera that says yes and then gives no picture', () => {
+  const blind = (camera: HandCamera) => {
+    Object.defineProperty(camera.video, 'videoWidth', {value: 0, configurable: true});
+    // WebKit: play() never answers.
+    play.mockReturnValue(new Promise(() => { /* never */ }));
+  };
+
+  it('stands in the page, where WebKit plays it, and says what it waits for', async () => {
+    const camera = make();
+    blind(camera);
+    void camera.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camera.video.isConnected).toBe(true);
+    expect(state(camera)).toEqual({is: 'starting', step: 'picture'});
+    camera.close();
+    expect(camera.video.isConnected).toBe(false);
+  });
+
+  it('is asked for the small picture of the first version, and goes on with that', async () => {
+    const camera = make();
+    blind(camera);
+    void camera.start();
+    await vi.advanceTimersByTimeAsync(FIRST_MS - 100);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    play.mockResolvedValue();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getUserMedia.mock.calls.at(-1)?.[0]).toMatchObject({video: {width: {ideal: 640}}});
+    expect(state(camera)).toEqual({is: 'on', paused: false});
+  });
+
+  it('says so when the small one stays dark too, and the green light goes out', async () => {
+    const camera = make();
+    blind(camera);
+    void camera.start();
+    await vi.advanceTimersByTimeAsync(2 * FIRST_MS + 100);
+    expect(state(camera)).toEqual({is: 'off', why: 'blank'});
+    expect(track.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it('looks on every screen picture when the browser never says that a new one came', async () => {
+    const screen: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => screen.push(run));
+    const camera = make();
+    let played = 0;
+    Object.defineProperty(camera.video, 'currentTime', {get: () => played});
+    await camera.start();
+    hands = [hand];
+    for (let i = 0; i < 4; i++) {
+      played += 1;
+      vi.advanceTimersByTime(1000);
+    }
+    screen.at(-1)?.(now);
+    expect(frames.at(-1)?.hands).toEqual([hand]);
+    vi.unstubAllGlobals();
+  });
 });
 
 it('is taken when the track ends, or when no picture comes and nothing says why', async () => {

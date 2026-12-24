@@ -10,6 +10,13 @@ export interface Pick {stream: MediaStream; track: MediaStreamTrack; label: stri
 export const SIZES = [{width: 1920, height: 1440}, {width: 1280, height: 960}, {width: 640, height: 480}] as const;
 export const FAST = 60;
 
+/** The small picture of the first version: what is left when the large one never comes. */
+export const PLAIN: MediaStreamConstraints = {audio: false,
+  video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 30}}};
+/** The iPad may leave a question without an answer. Only the first one waits for the user, who may be asked then. */
+const ANSWER_MS = 5000;
+const SET_MS = 2000;
+
 const KEY = 'podview-hand-camera';
 const ULTRA = /ultra/i;                                  // the English name; »ultra« is expected in the Danish one too
 // Only for a browser that cannot say which way a camera faces (WebKit can, since Safari 17).
@@ -18,6 +25,24 @@ const NOT_FRONT = /\b(back|rear|bag\S*)\b|desk ?view|skrivebord/i;
 const wanted = (size: {width: number; height: number}, rate: number): MediaTrackConstraints =>
   ({width: {ideal: size.width}, height: {ideal: size.height}, frameRate: {ideal: rate}});
 const release = (stream: MediaStream) => { for (const track of stream.getTracks()) track.stop(); };
+/** The answer, or an error after `ms`. A camera that comes too late is given back. */
+export function within<T>(answer: Promise<T>, ms = ANSWER_MS): Promise<T> {
+  return new Promise((ok, no) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      no(new DOMException('no answer', 'TimeoutError'));
+    }, ms);
+    answer.then(value => {
+      clearTimeout(timer);
+      if (late && value && typeof value === 'object' && 'getTracks' in value) release(value as unknown as MediaStream);
+      ok(value);
+    }, (error: unknown) => {
+      clearTimeout(timer);
+      no(error instanceof Error ? error : Error(String(error)));
+    });
+  });
+}
 const first = (stream: MediaStream) => {
   const track = stream.getVideoTracks()[0];
   if (!track) throw new DOMException('no picture', 'NotFoundError');
@@ -67,19 +92,19 @@ export async function openFront(media: MediaDevices, rate = FAST): Promise<Pick>
   }
   let pick = done(await ask({facingMode: 'user'}));
   tried.push(`user: ${pick.label}`);
-  const wide = pick.wide ? undefined : (await fronts(media)).find(device => ULTRA.test(device.label));
+  const wide = pick.wide ? undefined : (await within(fronts(media)).catch(() => [])).find(device => ULTRA.test(device.label));
   if (wide) {
     // One at a time: the iPad gives a page one front camera.
     release(pick.stream);
     try {
-      pick = done(await ask({deviceId: {exact: wide.deviceId}}));
+      pick = done(await within(ask({deviceId: {exact: wide.deviceId}})));
       tried.push(`id: ${pick.label}`);
       if (pick.track.getSettings().facingMode === 'environment') {
         release(pick.stream);
         throw new DOMException('the lens at the back', 'NotFoundError');
       }
     } catch {
-      pick = done(await ask({facingMode: 'user'}));
+      pick = done(await within(ask({facingMode: 'user'})));
       tried.push('wide refused');
     }
   }
@@ -99,12 +124,12 @@ export async function settle(track: MediaStreamTrack, rate = FAST) {
   };
   for (const size of SIZES) {
     if (good()) break;
-    try { await track.applyConstraints(wanted(size, rate)); } catch { /* the next size */ }
+    try { await within(track.applyConstraints(wanted(size, rate)), SET_MS); } catch { /* the next size */ }
   }
   // Any zoom left from another page or a moment ago is taken off: 1 is the widest.
   const zoom = (track.getCapabilities() as {zoom?: {min: number}}).zoom;
   if (zoom && ((track.getSettings() as {zoom?: number}).zoom ?? 1) > zoom.min) {
     const advanced = [{zoom: zoom.min} as MediaTrackConstraintSet];
-    try { await track.applyConstraints({...wanted(SIZES[0], rate), advanced}); } catch { /* as it is */ }
+    try { await within(track.applyConstraints({...wanted(SIZES[0], rate), advanced}), SET_MS); } catch { /* as it is */ }
   }
 }

@@ -13,8 +13,9 @@ export interface Found {points: readonly Point[]; side: Side}
 export interface Stand {x: number; y: number; palm: number}
 
 export const LIVE = {
-  /** ms without the hand before it begins to sink into the wall; then how long it takes, and how long to come. */
-  patience: 160, going: 420, coming: 240,
+  /** ms without the hand before it begins to sink into the wall (longer where the finder is slow: so many of its own
+   *  steps); then how long it takes, and how long to come. */
+  patience: 160, steps: 2.5, going: 420, coming: 240,
   /** A hand that another has taken over from (lost here, found there) goes at once, and this quickly. */
   passed: 150,
   /** Picture heights from the camera's edge: here the hand is already on its way out. */
@@ -53,6 +54,8 @@ class LiveHand {
   /** What a palm measured when the hand came: the calm works in palms, and a flickering measure would shake it. */
   private unit = 0.1;
   private shown = 0;
+  /** ms from one answer to the next, lately. */
+  private pace = 33;
   private readonly now: Point[] = Array.from({length: 21}, () => ({x: 0, y: 0, z: 0}));
 
   constructor(side: Side) { this.side = side; }
@@ -65,7 +68,7 @@ class LiveHand {
     return far < LIVE.reach + LIVE.stride * Math.min(500, t - this.seen) ? far : Infinity;
   }
 
-  add({points, side}: Found, t: number, aspect: number) {
+  add({points, side}: Found, t: number, aspect: number, taken: number) {
     const at = (i: number) => points[i] ?? {x: 0, y: 0};
     const {x, y} = middle(points);
     const far = (a: number, b: number) => Math.hypot(at(a).x - at(b).x, at(a).y - at(b).y);
@@ -81,11 +84,12 @@ class LiveHand {
     const gone = this.awake < 0.02 && t - this.seen > 600;
     this.vote += (word - this.vote) * (gone || !this.center ? 1 : 1 - 2 ** (-(t - this.seen) / LIVE.sure));
     if (Math.abs(this.vote) > LIVE.turn) this.side = this.vote > 0 ? 'right' : 'left';
+    if (this.center) this.pace += (Math.min(500, t - this.seen) - this.pace) * 0.3;
     this.seen = t;
     this.over = false;
     this.last = {x, y};
     this.center ??= {x, y};
-    const s = t / 1000;
+    const s = taken / 1000;
     this.place[0].add(x / this.unit, s);
     this.place[1].add(y / this.unit, s);
     points.forEach((point, i) => {
@@ -110,7 +114,7 @@ class LiveHand {
     });
     const ms = clamp(t - this.shown, 0, 60);
     this.shown = t;
-    const want = this.over || t - this.seen > LIVE.patience ? 0 : this.fade;
+    const want = this.over || t - this.seen > Math.max(LIVE.patience, LIVE.steps * this.pace) ? 0 : this.fade;
     this.awake += clamp(want - this.awake, -ms / (this.over ? LIVE.passed : LIVE.going), ms / LIVE.coming);
     return this.now;
   }
@@ -147,17 +151,19 @@ export function words(places: readonly {x: number; y: number; w: number; h: numb
 export class Hands {
   readonly hands: LiveHand[] = [];
 
-  /** `t`, ms: when the picture was taken (metadata.captureTime), or now where the browser does not say. */
-  add(found: readonly Found[], t: number, aspect: number) {
+  /** `t`, ms: now, performance.now(). `taken`: when the camera took the picture, where the browser says; it is only
+   *  for how the hand moves. Whether the hand is there goes by the answers: a camera is late, and not always on our
+   *  clock. */
+  add(found: readonly Found[], t: number, aspect: number, taken = t) {
     const free = new Set(this.hands);
-    const taken: Point[] = [];
+    const places: Point[] = [];
     // The hands we know first; and one hand found twice is one hand.
     const near = (hand: Found) => Math.min(...this.hands.map(known => known.from(hand.points, t)), 99);
     for (const hand of [...found].sort((a, b) => near(a) - near(b))) {
       const place = middle(hand.points);
       const palm = Math.hypot((hand.points[0]?.x ?? 0) - place.x, (hand.points[0]?.y ?? 0) - place.y) * 1.3;
-      if (taken.some(other => Math.hypot(other.x - place.x, other.y - place.y) < palm)) continue;
-      taken.push(place);
+      if (places.some(other => Math.hypot(other.x - place.x, other.y - place.y) < palm)) continue;
+      places.push(place);
       let live: LiveHand | null = null;
       let least = Infinity;
       for (const known of free) {
@@ -169,7 +175,7 @@ export class Hands {
         for (const known of free) known.over = !found.some(other => known.from(other.points, t) < Infinity);
         this.hands.push(live = new LiveHand(hand.side));
       }
-      live.add(hand, t, aspect);
+      live.add(hand, t, aspect, taken);
     }
   }
 

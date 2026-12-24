@@ -69,7 +69,13 @@ export const loadModel: LoadModel = async (engine, signal) => {
         minTrackingConfidence: 0.5});
     // The first look builds the finder's programs, which takes seconds on a cold chip and holds the page still. It is
     // spent here, on an empty picture, while the page still says that it starts.
-    finder.detectForVideo(document.createElement('canvas'), 1);
+    const empty = document.createElement('canvas');
+    empty.getContext('2d')?.fillRect(0, 0, empty.width, empty.height);
+    try {
+      finder.detectForVideo(empty, 1);
+    } catch {
+      // Only a warm-up: the camera's own pictures say whether the finder works.
+    }
     const eye = new HandWindow(finder);
     return {
       engine,

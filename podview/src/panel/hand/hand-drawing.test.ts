@@ -121,6 +121,25 @@ describe('the live hands', () => {
     expect(goneAt - 1200).toBeLessThan(700);
   });
 
+  // A camera is late, a browser may time it on another clock, and a finder may be slow: the hand is there all the same.
+  it.each([
+    ['the camera is 120 ms late', 33, 120], ['the camera runs on another clock', 33, 900_000],
+    ['the finder takes 200 ms', 200, 60],
+  ])('stands clear when %s', (_name, every, late) => {
+    const hands = new Hands();
+    let least = 1;
+    let next = 0;
+    for (let ms = 0; ms < 3000; ms += 1000 / 60) {
+      if (ms >= next) {
+        hands.add([{points: at(0.6), side: 'right'}], ms, 4 / 3, ms - late);
+        next += every;
+      }
+      hands.draw(counter().pen, ms, stand, look);
+      if (ms > 1500) least = Math.min(least, hands.hands[0]?.awake ?? 0);
+    }
+    expect(least).toBe(1);
+  });
+
   it('is on its way out at the edge of the picture', () => {
     const hands = new Hands();
     for (let ms = 0; ms < 800; ms += 1000 / 60) {

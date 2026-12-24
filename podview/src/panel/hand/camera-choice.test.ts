@@ -1,4 +1,4 @@
-import {beforeEach, expect, it} from 'vitest';
+import {beforeEach, expect, it, vi} from 'vitest';
 import {openFront} from './camera-choice';
 
 // An iPad with one lens in front, which iPadOS offers as two cameras: the whole picture and a crop of it.
@@ -61,6 +61,21 @@ it('is never without a picture because of the wide one', async () => {
   refused = ['wide'];
   const pick = await openFront(media);
   expect([pick.wide, pick.label, running]).toEqual([false, NAMES.crop, 1]);
+});
+
+it('does not wait for ever for the wide one, and gives it back when it comes too late', async () => {
+  vi.useFakeTimers();
+  let give: (stream: MediaStream) => void = () => { /* below */ };
+  const slow = {enumerateDevices: () => media.enumerateDevices(),
+    getUserMedia: (wish: {video: Asked}) => wish.video.deviceId
+      ? new Promise<MediaStream>(ok => { give = ok; }) : media.getUserMedia(wish)} as unknown as MediaDevices;
+  const picked = openFront(slow);
+  await vi.advanceTimersByTimeAsync(5100);
+  expect((await picked).label).toBe(NAMES.crop);
+  give(open('wide', {height: {ideal: 1440}}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(running).toBe(1);
+  vi.useRealTimers();
 });
 
 it('a remembered camera that is gone is asked for anew', async () => {

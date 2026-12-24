@@ -1,6 +1,6 @@
 // One tap, about 40 seconds: what this iPad's camera really gives the hand finder, as a dozen short lines that fit in
 // one picture. No picture is kept, shown or sent: frames are read as a 96 x 72 grey patch and dropped.
-import {fronts, openFront, SIZES} from './camera-choice';
+import {fronts, openFront, SIZES, within} from './camera-choice';
 import type {Point} from './poses';
 
 export interface Say {title: string; text: string; part: number}
@@ -149,7 +149,7 @@ export async function measure(parts: MeasureParts): Promise<Line[]> {
     if (stream !== next) close();
     stream = next;
     video.srcObject = next;
-    await video.play();
+    await within(video.play());
     await wait(700);          // the light settles
   };
   const shape = (track: MediaStreamTrack) => {
