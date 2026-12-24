@@ -13,13 +13,13 @@ import {closeHandTrial, useHandTrial} from '../hand-trial';
 import {useRest} from '../Rest';
 import {talking, useWallTalk} from '../wall-talk';
 import {cameraParts, HandCamera, onPanelAway} from './camera';
-import type {Off} from './camera';
+import type {Off, Starting} from './camera';
 import type {Line, Say} from './camera-measure';
 import {MeasureResult, Measuring} from './Measure';
 import {forgetModelFiles} from './model';
 import {Practice} from './practice';
 import {PracticeWall} from './PracticeWall';
-import {coach, LEARN, MEASURE, OFF, PAUSED, PRIVACY, STEPS, UNSEEN} from './words';
+import {coach, LEARN, MEASURE, OFF, PAUSED, PRIVACY, STARTING, STEPS, UNSEEN} from './words';
 import type {StepId} from './words';
 
 /** While a hand is in the picture Ro waits (its three quiet minutes start again). */
@@ -96,7 +96,8 @@ export function HandTrial() {
                   step={step} onStep={choose} />
               </>
             ) : (
-              <Start why={state.is === 'off' ? state.why : null} onStart={() => { void camera.start(); }}
+              <Start why={state.is === 'off' ? state.why : null}
+                step={state.is === 'starting' ? state.step : 'camera'} onStart={() => { void camera.start(); }}
                 onMeasure={measure} />
             )}
         </motion.div>
@@ -135,14 +136,15 @@ function Bar({practice, paused, unseen, step, onStep}: {practice: Practice; paus
 }
 
 // Before the camera, and whenever it is off again: what happened, the one key that goes on, and the whole language.
-function Start({why, onStart, onMeasure}: {why: Off | null; onStart: () => void; onMeasure: () => void}) {
+function Start({why, step, onStart, onMeasure}: {why: Off | null; step: Starting; onStart: () => void;
+  onMeasure: () => void}) {
   const words = OFF[why ?? 'new'];
   return (
     <section className="flex flex-1 items-center justify-center gap-20 pb-16" aria-label={words.title}>
       <div className="w-[520px]">
         <h1 className="m-0 text-[52px] leading-[1.05] font-extrabold tracking-[-0.03em] text-balance">{words.title}</h1>
-        <p className="m-0 mt-5 text-[22px] leading-8 text-pv-ink-2" role={why && why !== 'new' ? 'alert' : undefined}>
-          {words.line}</p>
+        <p className="m-0 mt-5 text-[22px] leading-8 text-pv-ink-2" role={why === null ? 'status' : why !== 'new' ? 'alert' : undefined}>
+          {why === null ? STARTING[step] : words.line}</p>
         <p className="m-0 mt-3 text-[22px] leading-8 text-pv-ink-2">{PRIVACY}</p>
         <div className="mt-9 flex items-center gap-3">
           <Button variant="primaer" onPress={onStart} isDisabled={why === null}>
