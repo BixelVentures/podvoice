@@ -1,6 +1,6 @@
 import {act, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Providers} from '../../app/Providers';
 import {commands} from '../../lib/ha/commands';
 import {createFakeHass, FAKE_PANEL} from '../../lib/ha/ha-fixture';
@@ -66,5 +66,29 @@ describe('Kø in Find musik', () => {
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(fake.calls.some(call => call.service === 'music_queue_play')).toBe(false);
+  });
+
+  it('never says there are no more songs while Spotify still picks what follows a single song', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const fake = createFakeHass();
+      let picked = false;
+      fake.handle('podvoice.music_queue', () => ({response: picked
+        ? {ok: true, status: 'ready', items: [first], selectable: true}
+        : {ok: true, status: 'pending', items: [], selectable: false}}));
+      transport.setPanel(FAKE_PANEL);
+      transport.setHass(fake.hass);
+      transport.resync();
+      render(<Providers><Queue entityId={room} /></Providers>);
+      for (let second = 0; second < 8; second++) {
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(screen.queryByText('Ingen flere sange i køen.')).toBeNull();
+      }
+      picked = true;
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      expect(screen.getByRole('button', {name: /^Afspil 2 · Samme sang/})).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
