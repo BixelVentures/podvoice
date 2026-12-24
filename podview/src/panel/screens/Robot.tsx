@@ -238,6 +238,14 @@ function RobotView({row, vacuum, robots, link}: {
     </Button>
   ) : null;
   const ask = asking ? CONFIRM[asking] : null;
+  const progress = model.progress !== null ? (
+    <ProgressCells percent={model.progress}
+      label={`${model.progress.toLocaleString('da-DK', {maximumFractionDigits: 1})} %`} />
+  ) : null;
+  const more = groups.length ? <MoreKey isExpanded={moreOpen} controls="robot-more" onPress={() => {
+    setMoreOpen(open => !open);
+  }} /> : null;
+  // Without a progress or a key (a fault, no answer) the hero has no foot, so it is no taller for an empty one.
   return (
     <>
       <RobotChoice robots={robots} shown={row.entityId} slots={cleaning ? choiceSlots(cleaning) : robots.length} />
@@ -248,21 +256,8 @@ function RobotView({row, vacuum, robots, link}: {
           clearFoot className={HERO_ART[model.look]} />}
         eyebrow={model.eyebrow} corner={model.fresh ? <Fresh text={model.fresh} /> : null}
         title={model.title} titleTone={model.titleTone} sub={model.sub} notice={notice}
-        footer={(
-          <HeroFooter
-            lead={model.progress !== null ? (
-              <ProgressCells percent={model.progress}
-                label={`${model.progress.toLocaleString('da-DK', {maximumFractionDigits: 1})} %`} />
-            ) : null}
-            actions={(
-              <>
-                {groups.length ? <MoreKey isExpanded={moreOpen} controls="robot-more" onPress={() => {
-                  setMoreOpen(open => !open);
-                }} /> : null}
-                {primaryKey(56)}
-              </>
-            )} />
-        )} />
+        footer={progress || more || primary ? <HeroFooter lead={progress} actions={<>{more}{primaryKey(56)}</>} />
+          : null} />
       <ActionDrawer id="robot-more" groups={groups} isOpen={moreOpen && groups.length > 0} />
       {cleaning ? (
         <>

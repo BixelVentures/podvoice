@@ -216,12 +216,17 @@ describe('Robot on HA', () => {
     const title = await within(view()).findByRole('heading', {name: 'Robotten melder en fejl'});
     expect(title.className).toContain('text-pv-danger');
     expect(within(view()).queryByRole('button', {name: 'Mere'})).toBeNull();
+    // No key and no progress: the hero has no foot and keeps its ordinary height.
+    const hero = document.getElementById('robot-hero');
+    const plain = () => [hero?.style.height, hero?.querySelector('[data-hero-footer]')];
+    expect(plain()).toEqual(['221px', null]);
     act(() => {
       fake.patch('vacuum.qrevo', 'unavailable');
     });
     expect(await within(view()).findByRole('heading', {name: 'Status ukendt'})).toBeTruthy();
     expect(await within(view()).findByText('Effekten af en kommando kan ikke bekræftes, før robotten svarer'))
       .toBeTruthy();
+    expect(plain()).toEqual(['221px', null]);
   });
 
   it('Vedligehold shows the robot’s own counters; as tasks', async () => {
