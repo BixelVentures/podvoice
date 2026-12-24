@@ -601,6 +601,52 @@ describe('HA command lifecycle', () => {
     store.dispose();
   });
 
+  it.each([true, false])('keeps an early track change visible and counts its delayed reply once (ok=%s)', async ok => {
+    const {fake, store} = setup();
+    const id = 'media_player.kokkenalrum';
+    let finish!: () => void;
+    fake.handle('media_player.media_previous_track', () => new Promise((resolve, reject) => {
+      finish = () => {
+        if (ok) resolve({});
+        else reject(Object.assign(new Error('private'), {code: 'home_assistant_error'}));
+      };
+    }));
+    mediaCommands(store).skip(id, 'previous');
+    await vi.advanceTimersByTimeAsync(80);
+    fake.patch(id, 'playing', {media_content_id: 'spotify:track:changed'});
+    expect(store.store.getState().wishes[skipKey(id)]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(920);
+    finish();
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    expect(fake.calls).toHaveLength(1);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual(ok
+      ? [['skip_previous', 'ok', 80]]
+      : [['skip_previous', 'rejected', 1000, undefined, {stage: 'command_send', cause: 'ha_service'}]]);
+    expect(store.store.getState().wishes[skipKey(id)]).toBeUndefined();
+    store.dispose();
+  });
+
+  it('keeps the first skip deadline separate from the next tap and ignores a late duplicate reply', async () => {
+    const {fake, store} = setup();
+    const id = 'media_player.kokkenalrum';
+    let refuse!: (reason: unknown) => void;
+    fake.handle('media_player.media_previous_track', () => new Promise((_, reject) => { refuse = reject; }));
+    const media = mediaCommands(store);
+    media.skip(id, 'previous');
+    fake.patch(id, 'playing', {media_content_id: 'spotify:track:changed'});
+    await vi.advanceTimersByTimeAsync(500);
+    media.skip(id, 'next');
+    await vi.advanceTimersByTimeAsync(WISH_TIMEOUT_MS);
+    refuse({code: 'home_assistant_error', message: 'private'});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.calls).toHaveLength(2);
+    expect(vi.mocked(diagnostics.recordFault).mock.calls).toEqual([
+      ['skip_next', 'ok', 100],
+      ['skip_previous', 'timeout', WISH_TIMEOUT_MS, undefined, {stage: 'command_send', cause: 'timeout'}],
+    ]);
+    store.dispose();
+  });
+
   it('skip: accepts a new title on a player without track ids', () => {
     const {fake, store} = setup();
     const id = 'media_player.kokkenalrum';

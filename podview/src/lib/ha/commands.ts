@@ -163,6 +163,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
   // Two skips are separate calls. A newer tap owns the UI, but a late failure of an
   // unanswered skip still belongs in diagnostics. Settled calls never enter this set.
   const replacedSkips = new WeakSet<Wish>();
+  // Another device or a prior tap can change the track before HA refuses this skip.
+  // Free the UI at once, but keep the original deadline and time to the visible change.
+  const earlySkips = new Map<Wish, {timer: ReturnType<typeof setTimeout>; elapsed: number}>();
   let seq = 0;
 
   const put = (wish: Wish | null, key: string) => {
@@ -192,7 +195,9 @@ export function createCommandStore(source: HaTransport = appTransport) {
     const wish = store.getState().wishes[key];
     // A failure said its outcome when it failed; only the effect shown after all changes it.
     if (wish && (confirmed || !failed(wish))) conclude(wish, as);
-    if (confirmed && wish && confirms.has(key)) recordFault(action(wish), 'ok', Date.now() - wish.sentAt);
+    if (confirmed && wish && confirms.has(key) && !earlySkips.has(wish)) {
+      recordFault(action(wish), 'ok', Date.now() - wish.sentAt);
+    }
     clearTimer(key);
     standing.delete(key);
     confirms.delete(key);
@@ -298,6 +303,11 @@ export function createCommandStore(source: HaTransport = appTransport) {
       }
       // A visible control: its effect, produced after the tap, is the answer, sent or answered.
       if (visible.has(wish.key) && (observers.get(wish.key)?.(entity) ?? true) && confirms.get(wish.key)?.(entity)) {
+        const timer = timers.get(wish.key);
+        if (timer !== undefined && wish.phase === 'sending' && wish.key.endsWith(':skip')) {
+          earlySkips.set(wish, {timer, elapsed: Date.now() - wish.sentAt});
+          timers.delete(wish.key);
+        }
         end(wish.key, true);
         continue;
       }
@@ -356,6 +366,11 @@ export function createCommandStore(source: HaTransport = appTransport) {
       ...(request.alsoObserve ? {alsoObserve: request.alsoObserve} : {}), reason: '', answeredAt: 0, sentAt: tap.at};
     put(sending, key);
     const expire = () => {
+      if (earlySkips.delete(sending)) {
+        recordFault(action(sending), 'timeout', Date.now() - tap.at, undefined,
+          {stage: 'command_send', cause: 'timeout'});
+        return;
+      }
       // HA never showed the step between two quick taps, and stands where the last one asked: done.
       if (unchanged && current(key, id) && request.observed && request.confirm(request.observed())) end(key, true);
       else notice(key, id, {outcome: 'unknown', reason: 'timeout'}, true);
@@ -374,7 +389,13 @@ export function createCommandStore(source: HaTransport = appTransport) {
     }
     void dispatched.then(result => {
       if (!current(key, id)) {
-        if (!result.ok && replacedSkips.delete(sending)) {
+        const early = earlySkips.get(sending);
+        if (early) {
+          clearTimeout(early.timer);
+          earlySkips.delete(sending);
+          if (result.ok) recordFault(action(sending), 'ok', early.elapsed);
+        }
+        if (!result.ok && (early || replacedSkips.delete(sending))) {
           recordFault(
             action(sending), failureCode(result), Date.now() - sending.sentAt, undefined, commandTrace(result),
           );
@@ -432,6 +453,8 @@ export function createCommandStore(source: HaTransport = appTransport) {
     touched,
     dispose: () => {
       unsubscribe();
+      for (const {timer} of earlySkips.values()) clearTimeout(timer);
+      earlySkips.clear();
       for (const key of [...timers.keys()]) clearTimer(key);
       for (const key of [...contradictions.keys()]) clearContradiction(key);
     },

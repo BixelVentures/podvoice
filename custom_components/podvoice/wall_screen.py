@@ -829,16 +829,23 @@ class WallScreen:
                 light.hold = None
 
     def _tell(
-        self, hold: dict, there: bool, good: str, sent: str, fault: str, now: datetime
+        self, hold: dict, there: bool | None, good: str, sent: str, fault: str, now: datetime
     ) -> None:
         if there:
             self._report_dim(good)
             record_device_fault(self.hass, fault, active=False)
-        elif hold["tries"] > 2 and not hold["ok"]:
-            self._report_dim(fault)
+            return
+        # The third attempt starts the confirmation window. Check again at its end without
+        # changing the command backoff, even if another heartbeat arrives in the meantime.
+        overdue = hold["tries"] > 2 and not hold["ok"]
+        if hold["tries"] == 3 and hold["at"]:
+            remaining = ANSWER - (now - datetime.fromisoformat(hold["at"]))
+            if timedelta(0) < remaining <= ANSWER:
+                self._wake(remaining.total_seconds())
+                overdue = False
+        if overdue:
             record_device_fault(self.hass, fault)
-        else:
-            self._report_dim(sent)
+        self._report_dim("send_failed" if there is None else fault if overdue else sent)
 
     async def _drive(
         self,
@@ -848,9 +855,8 @@ class WallScreen:
         level: int | None,
         now: datetime,
         doubt: bool = False,
-    ) -> bool:
-        """Get the iPad to ``want``: True when it is there. A notify call that returns proves nothing; only the
-        brightness sensor does."""
+    ) -> bool | None:
+        """True when the sensor confirms the level, False while pending, None on notify failure."""
         hold = light.hold
         same = hold["level"] == want
         near = level is not None and (level == want or (same and level == hold["rounded"]))
@@ -886,10 +892,9 @@ class WallScreen:
         light.doubt = False
         # What was sent must be known after a restart in the middle of it.
         await self._async_save()
-        if not await self._send(want, device):
-            self._report_dim("send_failed")
+        sent = await self._send(want, device)
         self._wake(GAPS[min(hold["tries"], len(GAPS) - 1)])
-        return False
+        return False if sent else None
 
     def _pause(self, light: _Light, want: int, now: datetime) -> float:
         """Seconds until the next command may go out."""
