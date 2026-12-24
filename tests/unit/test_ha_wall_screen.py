@@ -717,10 +717,72 @@ async def test_web_one_percent_diagnostics_follow_the_sensor(monkeypatch):
     assert _levels(hass) == [0.01]
     for _ in range(2):
         now += timedelta(seconds=60)
-        await said()
-    assert health.dim == "dim_unconfirmed"
+        assert await said() == "dim_requested"
+    now += timedelta(seconds=5)
+    assert await said() == "dim_unconfirmed"
     hass.states.values[IPAD_LEVEL] = "1"
     assert await said() == "at_target"
     now += timedelta(seconds=60)
     assert await said(device=None, rest=False) == "restore_requested"
     assert _levels(hass) == [0.01, 0.01, 0.01, 60]
+
+
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_third_brightness_command_gets_five_seconds_to_land(monkeypatch, restore, confirmed):
+    hass, _, _, screen = await _web_screen()
+    health = hass.data["podvoice_panel_health"]
+    now = datetime.now(UTC)
+    monkeypatch.setattr(wall_screen.dt_util, "utcnow", lambda: now)
+    faults = []
+
+    def record(_hass, event, *, active=True):
+        if active:
+            faults.append(event)
+
+    monkeypatch.setattr(wall_screen, "record_device_fault", record)
+    if restore:
+        _client(screen)
+        await screen.async_reconcile()
+        await screen.async_reconcile()
+        assert health.dim == "at_target"
+        now += timedelta(seconds=10)
+
+    expected = "restore_requested" if restore else "dim_requested"
+    hass.services.follows = False
+    for attempt in range(3):
+        if attempt:
+            now += timedelta(seconds=50)
+        _client(screen, device=None if restore else "dev-ipad", rest=not restore)
+        await screen.async_reconcile()
+        assert health.dim == expected
+    assert _levels(hass) == ([10, 70, 70, 70] if restore else [10, 10, 10])
+    assert screen._soon == 5
+    assert not faults
+    if confirmed:
+        now += timedelta(seconds=1)
+        hass.states.values[IPAD_LEVEL] = "70" if restore else "10"
+        await screen.async_reconcile()
+        assert health.dim == ("restored" if restore else "at_target")
+        assert not faults
+    else:
+        now += timedelta(seconds=4)
+        await screen.async_reconcile()
+        assert health.dim == expected
+        assert screen._soon == 1
+        assert not faults
+        now += timedelta(seconds=1)
+        await screen.async_reconcile()
+        assert health.dim == ("dim_restore_failed" if restore else "dim_unconfirmed")
+        assert faults == [health.dim]
+        assert screen._soon == 105  # The diagnostic did not bring the fourth attempt forward.
+    assert _levels(hass) == ([10, 70, 70, 70] if restore else [10, 10, 10])
+
+
+async def test_notify_failure_is_not_reported_as_a_sent_request():
+    hass, _, _, screen = await _web_screen()
+    hass.services.fail = True
+    _client(screen)
+    await screen.async_reconcile()
+    assert hass.data["podvoice_panel_health"].dim == "send_failed"
+    assert _levels(hass) == []

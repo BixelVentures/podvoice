@@ -1,3 +1,8 @@
+## 2.1.181
+
+- Fejloversigten venter på svaret fra Næste og Forrige, selv når sangen på skærmen skifter med det samme.
+- Ved dæmpning og gendannelse får skærmen fem sekunder til at bekræfte tredje forsøg. En sendefejl vises særskilt.
+
 ## 2.1.180
 
 - Hvis Spotify? viser alle konti ved navn. Én er skærmens Standard, de andre er gæster. Et tryk vælger, hvis Spotify den næste musik kommer fra, og efter 30 minutter uden musik er det Standard igen. På iPad'en skifter I Standard nederst på siden. Kræver PodConnect Speakers 0.26.149.
