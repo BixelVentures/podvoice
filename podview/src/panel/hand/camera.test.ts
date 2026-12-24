@@ -19,7 +19,9 @@ let now: number;
 let hands: SeenHand[];
 let talking: boolean;
 let frames: Frame[];
-let picture: (() => void) | null;
+let picture: ((now: number, about: {captureTime?: number}) => void) | null;
+/** How long after the camera took it a picture comes, by the browser's word; null: it says nothing. */
+let late: number | null;
 let getUserMedia: ReturnType<typeof vi.fn<MediaDevices['getUserMedia']>>;
 let load: ReturnType<typeof vi.fn<CameraParts['load']>>;
 let closed: string[];
@@ -43,7 +45,7 @@ function make(parts: Partial<CameraParts> = {}) {
   Object.defineProperty(video, 'srcObject', {value: null, writable: true});
   Object.defineProperty(video, 'videoWidth', {value: 640});
   Object.defineProperty(video, 'videoHeight', {value: 480});
-  Object.assign(video, {requestVideoFrameCallback: (run: () => void) => { picture = run; return 1; }});
+  Object.assign(video, {requestVideoFrameCallback: (run: NonNullable<typeof picture>) => { picture = run; return 1; }});
   return camera;
 }
 /** The camera gives a picture every 33 ms. */
@@ -53,7 +55,7 @@ const pictures = (ms: number) => {
     vi.advanceTimersByTime(33);
     const run = picture;
     picture = null;
-    run?.();
+    run?.(now, late === null ? {} : {captureTime: now - late});
   }
 };
 const state = (camera: HandCamera) => camera.state.getState();
@@ -66,6 +68,7 @@ beforeEach(() => {
   talking = false;
   frames = [];
   picture = null;
+  late = null;
   closed = [];
   look = () => hands;
   slow = 0;
@@ -157,6 +160,20 @@ it('waits while iPadOS mutes it, and goes on by itself', async () => {
   expect(state(camera)).toEqual({is: 'on', paused: true});
   track.dispatchEvent(new Event('unmute'));
   expect(state(camera)).toEqual({is: 'on', paused: false});
+});
+
+it('says when a picture was taken only while the browser\'s word for it can be true', async () => {
+  await make().start();
+  late = 60;
+  pictures(100);
+  expect(frames.at(-1)).toMatchObject({now, taken: now - 60});
+  // Another clock: minutes behind, or ahead. After that it is not asked again.
+  late = 900_000;
+  pictures(100);
+  expect(frames.at(-1)).not.toHaveProperty('taken');
+  late = 60;
+  pictures(100);
+  expect(frames.at(-1)).not.toHaveProperty('taken');
 });
 
 it('is taken when the track ends, or when no picture comes and nothing says why', async () => {

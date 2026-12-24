@@ -464,7 +464,7 @@ export class Feel implements Surface {
     const {now, seconds, held} = moment;
     const {phase} = practice.store.getState();
     const awake = phase === 'awake' || phase === 'holding';
-    const fresh = this.look();
+    const fresh = this.look(now);
     // A hand that is lost goes back into the wall by itself (hand-live.ts).
     if (view?.points || !practice.picture) {
       const goal = awake ? 1 : Math.min(1, (view?.waking ?? 0) * 1.5);
@@ -492,14 +492,14 @@ export class Feel implements Surface {
   }
 
   /** A new camera picture goes to the drawing at once. True when this hand has just come. */
-  private look() {
+  private look(now: number) {
     const {hand, practice: {picture}} = this;
     if (picture === hand.picture) return false;
     const fresh = !picture || !hand.picture || picture.now - hand.picture.now > 400;
     hand.picture = picture;
     if (picture) {
       const seen = picture.hands.slice(0, 1).map(({points, side = 'right'}) => ({points, side}));
-      this.hands.add(seen, picture.taken ?? picture.now, picture.aspect);
+      this.hands.add(seen, now, picture.aspect, picture.taken);
     }
     return fresh;
   }

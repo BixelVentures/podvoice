@@ -14,6 +14,8 @@ export const SLOW_MS = 60;
 /** The full pace, looking for a hand in one part of the picture after another, this long from the start and after a hand. */
 const SEARCH_MS = 20_000;
 const LINGER_MS = 5000;
+/** A picture older than this when it comes was not timed on the page's clock. */
+const LATEST_MS = 250;
 export const NO_HAND_MS = 3 * 60_000;
 /** No picture for this long though nothing said why: the camera is gone. Counted in checks, not by the clock: while a
  *  look holds the whole page up no picture can come, and that is not the camera's doing. */
@@ -63,6 +65,8 @@ export class HandCamera {
   private engine: Engine = 'GPU';
   private watch: ReturnType<typeof setInterval> | undefined;
   private looks: {at: number; ms: number}[] = [];
+  /** When the last picture was taken; null: this browser's word for it is not to be trusted. */
+  private takenAt: number | null = 0;
 
   private readonly onFrame: (frame: Frame) => void;
   private readonly parts: CameraParts;
@@ -116,6 +120,7 @@ export class HandCamera {
     this.sawHand = false;
     this.renewed = false;
     this.looks = [];
+    this.takenAt = 0;
     this.state.setState({is: 'on', paused: stream.getVideoTracks().some(track => track.muted)}, true);
     this.watch = setInterval(() => { this.check(run); }, CHECK_MS);
     this.next(run);
@@ -269,6 +274,15 @@ export class HandCamera {
     else requestAnimationFrame(step);
   }
 
+  /** When the picture was taken, on the page's own clock. Browsers do not agree on which clock it is: one word that
+   *  cannot be true, and it is not asked again. */
+  private when(now: number, taken?: number) {
+    if (this.takenAt === null || taken === undefined) return {};
+    const fits = taken > this.takenAt && taken <= now && now - taken < LATEST_MS;
+    this.takenAt = fits ? taken : null;
+    return fits ? {taken} : {};
+  }
+
   private look(taken?: number) {
     const {model, video} = this;
     const now = this.parts.now();
@@ -278,6 +292,7 @@ export class HandCamera {
     if (now - this.handAt > (this.sawHand ? LINGER_MS : SEARCH_MS) && now - this.lookedAt < SLOW_MS) return;
     this.lookedAt = now;
     const aspect = video.videoWidth / video.videoHeight;
+    const when = this.when(now, taken);
     let hands: SeenHand[];
     try {
       hands = model.look(video, now);
@@ -292,7 +307,7 @@ export class HandCamera {
       this.sawHand = true;
       if (state.unseen) this.state.setState({is: 'on', paused: false}, true);
     }
-    this.onFrame({now, hands, aspect, ...(taken === undefined ? {} : {taken})});
+    this.onFrame({now, hands, aspect, ...when});
   }
 }
 
