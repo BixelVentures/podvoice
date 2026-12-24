@@ -130,8 +130,12 @@ export function TimerFace({tone, time, total = '', progress, kicker, title, sub 
       </div>
       <div className="relative z-[1] flex min-w-0 flex-col gap-3">
         <span className="text-[17px] font-semibold wrap-anywhere text-pv-on-dark-3">{kicker}</span>
-        <span className="text-[48px] leading-[1.02] font-extrabold tracking-[-0.03em] [word-spacing:.1em]
-          whitespace-nowrap text-pv-on-dark">{title}</span>
+        {/* »Tiden er gået« is the widest title: a hair smaller, it ends inside the card's padding. The card's own
+            colour lies behind the title, so no cell stands behind its words however far it reaches. */}
+        <span className={cx(done ? 'text-[46px]' : 'text-[48px]', 'relative self-start leading-[48.96px] font-extrabold',
+          'tracking-[-0.03em] whitespace-nowrap text-pv-on-dark [word-spacing:.1em]',
+          'before:absolute before:inset-0 before:-z-1 before:bg-pv-dark',
+          'before:shadow-[0_0_10px_10px_var(--color-pv-dark)]')} data-timer-title="">{title}</span>
         {sub ? <span className={cx('text-[18px] text-pv-on-dark-2', sub === title && 'invisible')}>{sub}</span>
           : null}
         {actions ? <div className="mt-5 flex flex-wrap gap-2.5" role="group" aria-label="Betjen timer">{actions}</div>

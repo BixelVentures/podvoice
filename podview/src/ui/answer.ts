@@ -6,7 +6,8 @@
 const widths = (table: Record<string, string>) => new Map(Object.entries(table)
   .flatMap(([width, letters]) => Array.from(letters, letter => [letter, Number(width) / 100] as const)));
 const HEAVY = widths({19: ' ', 31: 'ijl.:,·', 38: 'f', 40: 't', 43: '1', 46: 'I-', 47: '°', 48: 'r', 58: 'sz7gFL', 62:
-  'caeåE23hovø6', 64: 'knuxy5890bdpq4', 67: 'S', 71: 'BPRTC', 75: 'VGUADKÅ', 78: 'HOØN', 94: 'wmæ%M', 99: 'Æ…'});
+  'caeåE23hovø6', 64: 'knuxy5890bdpq4', 67: 'S', 71: 'BPRTC', 75: 'VGUADKÅ', 78: 'HOØN', 94: 'wmæ%M', 99: 'Æ…',
+  100: '—'});
 const PLAIN = widths({19: ' ', 28: 'ijl.:,·', 34: 'ft1', 36: 'I', 40: 'r', 43: '°', 49: '-', 53: 'zs7', 57:
   'ackvyåLgxFeh2', 60: 'nu34589bdpqE60oø', 64: 'PSRBT', 68: 'KUV', 73: 'ACDÅGHN…', 77: 'OØ', 88: 'w%mMæ', 93: 'Æ'});
 const TRACKING = -0.015;

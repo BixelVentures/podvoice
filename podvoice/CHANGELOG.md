@@ -1,3 +1,9 @@
+## 2.1.183
+
+- Robot: intet tomt felt nederst i toppen, når robotten melder fejl eller ikke har forbindelse.
+- Timer: »Tiden er gået« holder sig inden for kortet, og der er ingen prikker bag ordene.
+- Vejr: skyen bliver stående, når vejret ikke kan hentes, og når vejrets navn er langt.
+
 ## 2.1.182
 
 - Øvesiden til håndstyring starter igen. Den kunne vente for evigt på kameraets første billede. Nu siger den, hvad den venter på, og kommer der intet billede, prøver den selv en mindre indstilling.
