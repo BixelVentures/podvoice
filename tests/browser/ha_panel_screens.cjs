@@ -831,6 +831,16 @@ async function compare(page, actual, expected) {
       // The large Musik card's words are never clipped: »Find musik« may reach 1 px past its own column.
       .filter(node => node.scrollWidth > node.clientWidth + (getComputedStyle(node).overflowX === 'visible' ? 2 : 0.5)).map(node => node.textContent));
     assert.deepEqual(cutLines, [], 'Musik and Tesla widget lines are not ellipsised');
+    // »Tiden er gået« is the timer card's widest title: it ends inside the card's own padding, as every other.
+    const past = await kitFrame.evaluate(() => [...document.querySelectorAll('[data-timer-title]')]
+      .filter(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const card = node.closest('article');
+        return range.getBoundingClientRect().right > card.getBoundingClientRect().right
+          - parseFloat(getComputedStyle(card).paddingRight) + 0.5;
+      }).map(node => node.textContent));
+    assert.deepEqual(past, [], 'a timer\'s title ends inside its card\'s padding');
     const teslaStates = await kitFrame.evaluate(() => [...document.querySelectorAll('[data-gallery-kind=tesla] [data-kind=tesla]')]
       .map(node => node.getAttribute('data-state')));
     assert.deepEqual(teslaStates, ['sidstkendt', 'lader', 'klima', 'laast', 'ikkeforbundet'], 'every Tesla state is in the gallery');
