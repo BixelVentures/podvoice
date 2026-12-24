@@ -1,3 +1,8 @@
+## 2.1.182
+
+- Øvesiden til håndstyring starter igen. Den kunne vente for evigt på kameraets første billede. Nu siger den, hvad den venter på, og kommer der intet billede, prøver den selv en mindre indstilling.
+- Hånden bliver stående på skærmen. Den kunne være næsten eller helt usynlig, når kameraets billeder kom lidt sent.
+
 ## 2.1.181
 
 - Fejloversigten venter på svaret fra Næste og Forrige, selv når sangen på skærmen skifter med det samme.
