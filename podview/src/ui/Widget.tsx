@@ -314,8 +314,9 @@ export function Widget<K extends WidgetKind>(props: WidgetProps<K>) {
   const near = under <= room;
   // Where the words end (from the card's left edge): the material's dots start fading in there.
   const titleEnd = 50 + headWidth(label, small ? 16 : 17);
-  const clear = Math.max(titleEnd, 20 + Math.max(said?.width ?? 0, Math.min(under, room), big ? headWidth(big, 114)
-    : 0));
+  // The cloud ends above the answer and its context line, so only the big number stands beside it.
+  const foot = look.material === 'cloud' ? 0 : Math.max(said?.width ?? 0, Math.min(under, room));
+  const clear = Math.max(titleEnd, 20 + Math.max(foot, big ? headWidth(big, 114) : 0));
   const widget = (
     <TapButton
       {...(id ? {id} : {})}

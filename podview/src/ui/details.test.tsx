@@ -8,6 +8,7 @@ import {RecipeHero} from './Recipe';
 import {TimerFace} from './Timer';
 import {WeatherDays} from './Weather';
 import type {WeatherDayRow} from './Weather';
+import {Widget} from './Widget';
 
 const day = (id: string): WeatherDayRow => ({id, day: id, icon: weatherGlyph('cloud-rain'), condition: 'Regn',
   low: '4°', high: '9°', start: 0, length: 50, label: id});
@@ -42,6 +43,14 @@ describe('the small things a trained eye sees (owner, 22 Dec)', () => {
   it('the timer\'s dots start where its words end', () => {
     const {container} = render(<TimerFace tone="koerer" time="9:58" progress={90} kicker="Timer" title="Tæller ned" />);
     expect(container.querySelector('span[aria-hidden]')?.className).toContain('transparent_400px');
+  });
+
+  it('the clouds are kept clear by the words beside them, never by the words below them', () => {
+    const cloud = (prim: string, big: string) => render(<Widget kind="vejr" state="frisk" prim={prim} big={big} />)
+      .container.querySelector<HTMLElement>('div[aria-hidden]')?.style.maskImage;
+    expect(cloud('Vejret kunne ikke hentes', '—')).toBe(cloud('Tåge', '—'));
+    expect(cloud('Kraftig regn og torden', '7°')).toBe(cloud('Tåge', '7°'));
+    expect(cloud('Tåge', '-12°')).not.toBe(cloud('Tåge', '7°'));
   });
 
   it('a notice over the robot\'s keys gets its own room, and the facts of a recipe under way stand at the edge', () => {
