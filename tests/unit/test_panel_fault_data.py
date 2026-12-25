@@ -35,6 +35,15 @@ def test_private_closed_shape():
     assert pool.clean_batch(event(action="library", stage="read_page", cause="range_error"), NOW)
 
 
+def test_card_display_accepts_only_closed_obstacle_names():
+    for cause in ("card_absent", "page_hidden", "dialog_open", "pointer_down", "recent_input"):
+        assert pool.clean_batch(event(action="card_display", stage="render", cause=cause), NOW)
+    assert (
+        pool.clean_batch(event(action="card_display", stage="render", cause="private text"), NOW)
+        is None
+    )
+
+
 def test_skip_direction_keeps_separate_attempts_and_legacy_counts():
     end = NOW // pool.INTERVAL * pool.INTERVAL
     data = {}

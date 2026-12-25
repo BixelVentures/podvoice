@@ -2503,7 +2503,10 @@ class ThinSession:
 
     def _request_close(self, reason: str, *, error_kind: str | None = None) -> asyncio.Task | None:
         """Compare-and-set the sole close transaction for this conversation epoch."""
+        # WebRTC reaches this close after the provider finished normally. The browser
+        # cannot confirm physical playout, but that does not withdraw the visual answer.
         normal_read_close = error_kind is None and reason in {
+            "live-browser-drain-unconfirmed",
             "model-close",
             "model-close-silent",
             "app-idle-timeout",

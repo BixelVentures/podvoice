@@ -167,7 +167,7 @@ function useDisplayReceipt(answer: string | null) {
         if (card.dataset.answerState === 'unreadable') recordFault('card_display', 'unreadable', elapsed, 'answers');
         else recordFault('card_rendered', 'ok', elapsed, 'answers');
       } else if (elapsed < 3000) handle = window.setTimeout(check, 120);
-      else recordFault('card_display', 'blocked', elapsed, 'answers');
+      else recordFault('card_display', 'blocked', elapsed, 'answers', {stage: 'render', cause: 'unobserved'});
     };
     handle = window.setTimeout(check, 120);
     return () => { window.clearTimeout(handle); };
@@ -191,14 +191,21 @@ export function SvarPresenter() {
     let handle = 0;
     const attempt = () => {
       const now = Date.now();
+      const quiet = now - touch.at;
+      // Record only the obstacle visible at the final check. No extra event for each retry.
+      const obstacle = !offered ? 'card_absent' : document.visibilityState === 'hidden' ? 'page_hidden' :
+        modalOpen() ? 'dialog_open' : touch.down.size > 0 ? 'pointer_down' :
+          quiet < PRESENT_QUIET_MS ? 'recent_input' : null;
       // Too old to open now (the wall was busy the whole time): it waits in »Tidligere svar«, no unread dot.
       if (fresh.local && (binding?.room !== room || binding.sessionId !== fresh.local || binding.until < now)) {
-        recordFault('card_display', 'blocked', now - fresh.since, 'answers');
+        recordFault('card_display', 'blocked', now - fresh.since, 'answers',
+          {stage: 'render', cause: obstacle ?? 'interrupted'});
         setFresh(null);
         return;
       }
       if (now - fresh.since > PRESENT_FRESH_MS) {
-        recordFault('card_display', 'timeout', now - fresh.since, 'answers');
+        recordFault('card_display', 'timeout', now - fresh.since, 'answers',
+          {stage: 'render', cause: obstacle ?? 'timeout'});
         setFresh(null);
         return;
       }
@@ -206,9 +213,7 @@ export function SvarPresenter() {
         handle = window.setTimeout(attempt, PRESENT_FRESH_MS - (now - fresh.since) + 1);
         return;
       }
-      const quiet = now - touch.at;
-      // Busy (a dialog, a hidden page or a finger on the wall): it opens as soon as the wall is free.
-      if (document.visibilityState === 'hidden' || modalOpen() || touch.down.size > 0 || quiet < PRESENT_QUIET_MS) {
+      if (obstacle) {
         handle = window.setTimeout(attempt, Math.max(250, PRESENT_QUIET_MS - quiet));
         return;
       }
