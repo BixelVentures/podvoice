@@ -257,3 +257,56 @@ async def test_absent_disabled_or_stale_route_cannot_trigger_volume(rig):
     state.last_reported -= timedelta(days=2)
     assert not await rig.act("start")
     assert not rig.sends and not rig.listeners
+
+
+async def _timeout_restore(rig):
+    assert await rig.act("start")
+    rig.change(90)
+    assert await rig.act("stop")
+    rig.hass.data[rig.mod._LEASE].expire()
+    await asyncio.sleep(0)
+    assert rig.mod._LEASE not in rig.hass.data
+    assert not rig.connection.subscriptions
+    assert rig.faults[-1] == ("volume_restore_failed", True)
+
+
+async def test_late_restore_confirms_each_incident_without_any_new_command(rig):
+    for _ in range(2):
+        await _timeout_restore(rig)
+        rig.change(90)
+        rig.change(37.5)
+        assert rig.faults[-1] == ("volume_restore_failed", False)
+        assert not rig.listeners
+    assert [row[2]["data"]["volume"] for row in rig.sends] == [0.9, 0.375] * 2
+
+
+@pytest.mark.parametrize("reason", ["manual", "route", "time"])
+async def test_late_volume_observation_ends_without_false_recovery(rig, reason, monkeypatch):
+    if reason == "time":
+        monkeypatch.setattr(rig.mod, "_LATE_RESTORE", 0.01)
+    await _timeout_restore(rig)
+    if reason == "manual":
+        rig.change(50)
+    elif reason == "route":
+        rig.states[rig.route].state = "Headphones"
+        rig.change(37.5)
+    else:
+        await asyncio.sleep(0.03)
+    assert not rig.listeners
+    rig.change(37.5)
+    assert rig.faults[-1] == ("volume_restore_failed", True)
+    assert len(rig.sends) == 2
+
+
+async def test_new_request_retires_late_observer_even_if_the_previous_event_is_queued(rig):
+    await _timeout_restore(rig)
+    old_event = rig.listeners[rig.sensor]
+    rig.states[rig.sensor].state = "37.5"
+    assert await rig.act("start")
+    old_event(None)
+    assert ("volume_restore_failed", False) not in rig.faults
+    rig.change(90)
+    await rig.act("stop")
+    rig.change(37.5)
+    assert rig.faults[-1] == ("volume_restore_failed", False)
+    assert len(rig.sends) == 4 and not rig.listeners

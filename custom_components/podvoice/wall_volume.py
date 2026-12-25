@@ -13,6 +13,8 @@ from .panel_faults import record_device_fault
 from .wall_screen import DATA_KEY, _web_ipad_identity
 
 _LEASE = "podvoice.wall_volume"
+_PENDING = "podvoice.wall_volume_observer"
+_LATE_RESTORE = 2 * 60 * 60  # A sleeping iPad may only report the restored level on its next visit.
 _TARGET = 90
 _EXPIRY = 15  # Three missed five-second heartbeats.
 _ACK = 12  # Allow a late iOS report even after leaving the conversation.
@@ -61,6 +63,33 @@ def _reading(hass, user_id, device_id):
     except Exception:
         # A missing registry, stale state or malformed sensor cannot authorize a volume change.
         return None
+
+
+def _observe_return(hass, user_id, device_id, expected):
+    """Observe the original level after a timeout, without keeping the socket or issuing another command."""
+    notify, sensor, route, before = expected
+
+    def stop():
+        if hass.data.get(_PENDING) is stop:
+            del hass.data[_PENDING]
+            timeout.cancel()
+            unsubscribe()
+
+    @callback
+    def changed(_event):
+        if hass.data.get(_PENDING) is not stop:
+            return
+        reading = _reading(hass, user_id, device_id)
+        if reading and reading[:3] == (notify, sensor, route):
+            if reading[-1] == _TARGET:
+                return
+            if reading[-1] == before:
+                record_device_fault(hass, "volume_restore_failed", active=False)
+        stop()  # A different level, output or device ends observation too.
+
+    hass.data[_PENDING] = stop
+    timeout = asyncio.get_running_loop().call_later(_LATE_RESTORE, stop)
+    unsubscribe = async_track_state_change_event(hass, [sensor, route], changed)
 
 
 class _Lease:
@@ -142,7 +171,16 @@ class _Lease:
         self.changed()
 
     def expire(self):
+        if self.hass.data.get(_LEASE) is not self:
+            return
         self.finish("volume_restore_failed" if self.restoring else "volume_unconfirmed")
+        if self.restoring:
+            _observe_return(
+                self.hass,
+                self.user_id,
+                self.device_id,
+                (self.notify, self.sensor, self.route, self.before),
+            )
 
     async def send(self, *, restore=False):
         if self.hass.data.get(_LEASE) is not self:
@@ -194,6 +232,8 @@ def update_volume(hass, connection, msg_id: int, action: str, device_id: str) ->
     record_device_fault(hass, "volume_unavailable", active=False)
     if reading[-1] == _TARGET:
         return True
+    if stop := hass.data.get(_PENDING):
+        stop()  # A new command supersedes any previous observation.
     lease = hass.data[_LEASE] = _Lease(hass, connection, msg_id, device_id, reading)
     lease.arm(_EXPIRY, lease.release)
     hass.async_create_task(lease.send())

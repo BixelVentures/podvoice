@@ -1,3 +1,7 @@
+## 2.1.184
+
+- Svar bliver i historikken, når Chad afslutter samtalen automatisk. Fejloversigten registrerer sene målinger af gendannet lydstyrke og årsagen, når et svar holdes tilbage.
+
 ## 2.1.183
 
 - Robot: intet tomt felt nederst i toppen, når robotten melder fejl eller ikke har forbindelse.

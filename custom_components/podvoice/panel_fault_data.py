@@ -50,7 +50,8 @@ CAUSES = frozenset(
     (
         "type_error syntax_error range_error reference_error network abort timeout validation "
         "permission ha_service ha_other exception object text number empty other unobserved offline service "
-        "not_recipe incomplete ambiguous unreadable unsafe_url blocked not_found paywall unavailable interrupted"
+        "not_recipe incomplete ambiguous unreadable unsafe_url blocked not_found paywall unavailable interrupted "
+        "card_absent page_hidden dialog_open pointer_down recent_input"
     ).split()
 )
 UNKNOWN_EFFECTS = frozenset(

@@ -251,3 +251,33 @@ async def test_final_answer_illustration_can_finish_after_idle_only_while_read_a
     if after == "idle":
         assert store.snapshot("kitchen", owner)["readOnlyCompleted"]
     await store.aclose()
+
+
+async def test_wall_automatic_webrtc_close_keeps_an_archived_answer_without_playback_ack(tmp_path):
+    from integration.test_thin import ROOM, LiveFake, _build
+
+    owner, store = object(), VisualReceiptOwner()
+    path = tmp_path / "history.jsonl"
+    store.bind_history(History(path))
+    store.configure_card_summarizer(FakeSummarizer(SPORT))
+    session = _build(LiveFake())[0]
+    session._presentation_owner = owner
+    session.tools.podview_receipts = store
+    await session.start()
+    try:
+        await session.wake()
+        binding = dict(session_id=session._history_session, session_epoch=session._epoch)
+        search(owner, store, **binding)
+        assert answer(owner, store, **binding)
+        await settle(store)
+        previous = store.history(ROOM, owner)
+        assert len(previous["items"]) == 1
+        await session.stop("live-browser-drain-unconfirmed")
+        await settle(store)
+        assert store.history(ROOM, owner) == previous
+    finally:
+        await session.aclose()
+        await store.aclose()
+    restarted = VisualReceiptOwner()
+    restarted.bind_history(History(path))
+    assert restarted.history(ROOM, object())["items"] == previous["items"]

@@ -9,7 +9,7 @@ export const traceSchema = z.strictObject({
     'validation', 'permission', 'ha_service', 'ha_other', 'exception', 'object', 'text', 'number',
     'empty', 'other', 'unobserved', 'offline', 'service',
     'not_recipe', 'incomplete', 'ambiguous', 'unreadable', 'unsafe_url', 'blocked', 'not_found', 'paywall',
-    'unavailable', 'interrupted',
+    'unavailable', 'interrupted', 'card_absent', 'page_hidden', 'dialog_open', 'pointer_down', 'recent_input',
   ]),
 });
 export type FaultTrace = z.infer<typeof traceSchema>;

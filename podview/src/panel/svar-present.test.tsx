@@ -128,6 +128,21 @@ describe('a voice answer on the wall', () => {
       },
     );
 
+    it('distinguishes a dialog holding a local answer back from a failed render', async () => {
+      await start();
+      const report = vi.spyOn(diagnostics, 'recordFault');
+      act(() => { useAnswerSession.setState(own); });
+      const dialog = opened();
+      await pushWallAnswer(false, true);
+      advance(27_000);
+      act(() => { useAnswerSession.setState(null); });
+      dialog.remove();
+      expect(shown()).toBe('home');
+      expect(report).toHaveBeenCalledWith('card_display', 'blocked', expect.any(Number), 'answers',
+        {stage: 'render', cause: 'dialog_open'});
+      expect(report.mock.calls.filter(([action]) => action === 'card_display')).toHaveLength(1);
+    });
+
     it('shows a local follow-up that arrives after speech while reading a previous answer', async () => {
       await start();
       act(() => {
