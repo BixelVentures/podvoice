@@ -1203,7 +1203,17 @@ async def _prepare_wall(request: web.Request) -> web.Response:
     try:
         result = await prepare(**body)
     except Exception as exc:
-        _LOG.info("wall instant prepare unavailable (%s)", type(exc).__name__)
+        # Only known local labels. Provider errors can contain private session data.
+        cause = "other"
+        if type(exc) is ValueError and len(exc.args) == 1 and isinstance(exc.args[0], str):
+            cause = {
+                "busy": "busy",
+                "invalid preparation": "invalid_preparation",
+                "invalid connection": "invalid_answer",
+                "expired or busy": "expiry_or_capacity",
+                "unavailable": "unavailable",
+            }.get(exc.args[0], "other")
+        _LOG.info("wall instant prepare unavailable (%s) cause=%s", type(exc).__name__, cause)
         raise web.HTTPServiceUnavailable() from None
     return web.json_response(result, headers={"Cache-Control": "private, no-store"})
 

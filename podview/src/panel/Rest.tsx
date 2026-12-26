@@ -71,10 +71,10 @@ export const OWN_PHOTO: RestPhoto[] = [{src: 'ambient.webp', alt: 'Bjerglandskab
 // stock photo never shows before the album. Ro never waits for a read: the album is read when the panel starts
 // (PhotosPrefetch) and kept in the query cache, so Ro opens on it.
 function useRestPhotos(readOnMount = true): readonly RestPhoto[] {
-  const {data, status} = usePhotoAlbum(true, readOnMount);
+  const {data, status, isEnabled} = usePhotoAlbum(true, readOnMount);
   const album = useAlbumPhotos(data);
   if (album) return album;
-  return data || status === 'error' ? OWN_PHOTO : NO_PHOTOS;
+  return data || !isEnabled || status === 'error' ? OWN_PHOTO : NO_PHOTOS;
 }
 const NO_PHOTOS: readonly RestPhoto[] = [];
 

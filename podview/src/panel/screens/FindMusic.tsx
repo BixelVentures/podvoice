@@ -14,7 +14,7 @@ import {useDocumentVisible, useNow, useRefreshAt} from '../../lib/hooks/clock';
 import {useShown} from '../../lib/motion/shown';
 import {useProfile, useProfileAccount} from '../../lib/ha/profile';
 import {playsFrom, playsNow} from '../../lib/ha/podconnect';
-import {useCatalog, useEntity} from '../../lib/ha/transport';
+import {useCatalog, useEntity, useLink} from '../../lib/ha/transport';
 import {Button, Chip, Choices, Glyph, ScrollArea, ScrollFades, SongList, SongRow} from '../../ui';
 import {AiTag} from '../../ui/AiTag';
 import {ViewSelector} from '../../ui/Controls';
@@ -44,7 +44,8 @@ export const SEARCH_EMPTY = 'Ingen resultater. Prøv et andet søgeord.';
 // that waits out of sight behind another reads nothing until it is shown.
 function useReads(): boolean {
   const shown = useShown();
-  return useProfile() === null || shown;
+  const {connected} = useLink();
+  return (useProfile() === null || shown) && connected;
 }
 
 // ---- Cards and shelves ------------------------------------------------------------------------------------------
@@ -793,8 +794,8 @@ function Opened({destination}: {destination: string | null}) {
 function Listen({destination}: {destination: string | null}) {
   const {weather} = useCatalog();
   const query = useFindChoices(state => state.query);
-  const moods = useMoods(true);
   const reads = useReads();
+  const moods = useMoods(reads);
   const recent = useLibraryShelf(SHELVES[1], reads);
   const contexts = useRecentContexts(reads);
   const playlists = usePlaylists(reads);
@@ -802,7 +803,7 @@ function Listen({destination}: {destination: string | null}) {
   // the first has nothing to show; with one account they are there from the start.
   const oneAccount = useProfile() === null;
   const library = useFindChoices(state => state.library);
-  const spare = oneAccount || (reads && !library && playlists.data?.items.length === 0);
+  const spare = reads && (oneAccount || (!library && playlists.data?.items.length === 0));
   const top = useLibraryShelf(SHELVES[0], spare || (reads && library === 'top'));
   const artists = useTopArtists(spare || (reads && library === 'artists'));
   const now = useNow();
@@ -811,7 +812,7 @@ function Listen({destination}: {destination: string | null}) {
   const part = dayPartOf(now);
   const visible = useDocumentVisible();
   const shown = useShown();
-  const picks = usePicks(visible && shown, weather[0] ?? null, part);
+  const picks = usePicks(visible && shown && reads, weather[0] ?? null, part);
   const shelves = picks.data?.shelves ?? [];
   const moment = shelves.find(shelf => shelf.id === 'ai_moment');
   const dayTheme = moods.data?.find(group => group.id === 'mood')?.themes.find(row => row.id === DAY_PART_THEME[part]);

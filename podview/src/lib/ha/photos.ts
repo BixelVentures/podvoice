@@ -13,7 +13,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import type {QueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useRef} from 'react';
 import {z} from 'zod';
-import {haKeys, readService, serviceResponse, useEntity} from './transport';
+import {haKeys, readService, serviceResponse, useEntity, useLink} from './transport';
 import type {HaTransport} from './transport';
 import {transport as appTransport} from './transport';
 
@@ -79,9 +79,10 @@ async function read(service: 'photos' | 'photos_refresh', source: HaTransport,
 
 /** The album: read on mount (`readOnMount`: the panel starts, the sheet opens) and every 15 min while `enabled`. */
 export function usePhotoAlbum(enabled: boolean, readOnMount = true) {
+  const {connected} = useLink();
   return useQuery({
     queryKey: photosKey,
-    enabled,
+    enabled: enabled && connected,
     staleTime: 0,
     gcTime: Infinity,
     retry: false,
@@ -111,6 +112,7 @@ export async function refreshPhotos(client: QueryClient, source: HaTransport = a
 
 /** Ro opened: the list, and a poll of iCloud by day when the integration's last poll is 5 minutes old. */
 export async function photosOpened(client: QueryClient, source: HaTransport = appTransport): Promise<void> {
+  if (!source.connected()) return;
   try {
     client.setQueryData(photosKey, await read('photos', source, {opened: true}));
   } catch {

@@ -775,6 +775,33 @@ async def test_wall_preparation_only_accepts_local_ha_and_never_opens_talk():
         talk.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("busy", "busy"),
+        ("invalid preparation", "invalid_preparation"),
+        ("invalid connection", "invalid_answer"),
+        ("expired or busy", "expiry_or_capacity"),
+        ("unavailable", "unavailable"),
+        ("private-offer-example", "other"),
+    ],
+)
+async def test_wall_preparation_records_only_fixed_reasons(message, reason, caplog):
+    prepare = AsyncMock(side_effect=ValueError(message))
+    app = create_app(StatusHub(), dict(ROOMS), prepare_talk=prepare)
+    body = {"room": "kokken", "owner": "a" * 64, "sdp": "v=0 private-offer-example"}
+    caplog.set_level(logging.INFO)
+    async with TestClient(TestServer(app)) as client:
+        result = await client.post(
+            "/api/talk/prepare", json=body, headers={"X-PodVoice-Reader": "live-prepare"}
+        )
+        assert result.status == 503
+        prepare.assert_awaited_once()
+        assert f"wall instant prepare unavailable (ValueError) cause={reason}" in caplog.text
+        assert "private-offer-example" not in caplog.text
+        assert body["owner"] not in caplog.text
+
+
 @pytest.mark.virtual_time
 @pytest.mark.parametrize("scenario", ["hit", "wrong-owner", "bad-replay"])
 async def test_wall_instant_connect_uses_one_real_engine_and_verified_start(

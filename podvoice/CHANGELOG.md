@@ -1,3 +1,7 @@
+## 2.1.185
+
+- Efter et hurtigt appskift kan første tryk igen holde skærmen vågen. Find musik, Ro og Opskrifter venter på HA ved afbrudt forbindelse. Mere præcis fejlregistrering ved tryk og forberedelse af tale.
+
 ## 2.1.184
 
 - Svar bliver i historikken, når Chad afslutter samtalen automatisk. Fejloversigten registrerer sene målinger af gendannet lydstyrke og årsagen, når et svar holdes tilbage.
