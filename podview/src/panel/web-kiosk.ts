@@ -204,13 +204,17 @@ export function installWebKiosk(win: Window = window): () => void {
   let away = false;
   const wake = screenWake(host, () => !stopped && enabled && !away && !host.document.hidden &&
     !win.document.hidden && here(), update);
+  let lastGesture = -Infinity;
   function update(resume = false) {
-    if (!stopped) publish(here(), enabled, wake(resume));
+    if (stopped) return;
+    const state = wake(resume);
+    // Only throttle within one visible visit. A quick app switch can fit inside the 3 s cooldown.
+    if (state === 'off') lastGesture = -Infinity;
+    publish(here(), enabled, state);
   }
   // Touch activation is available at pointerup/touchend. Listen inside PodView in capture
   // so even a control that stops propagation keeps its own action. No gesture is consumed.
   const inputs = ['pointerup', 'touchend', 'click', 'keydown'];
-  let lastGesture = -Infinity;
   const activate = (event: Event) => {
     if (stopped || !enabled || !event.isTrusted || !here()) return;
     if (snapshot.wake !== 'activation' && snapshot.wake !== 'unavailable' && snapshot.wake !== 'pending') return;

@@ -97,12 +97,22 @@ interface Options {
 }
 
 type Collector = (action: string, code: string, elapsedMs: number, screen?: string, trace?: FaultTrace) => void;
-let collect: Collector | undefined;
+let collector: {record: Collector; context: Options['context']} | undefined;
+
+// A delayed check belongs to the screen that received the touch, even if navigation has finished by then.
+export function faultScreen(): string {
+  try {
+    return collector?.context().screen ?? 'other';
+  } catch {
+    return 'other';
+  }
+}
 
 export function recordFault(
   action: string, code: string, elapsedMs = 0, screen?: string, trace?: FaultTrace,
 ): void {
   try {
+    const collect = collector?.record;
     if (!collect || !actions.has(action) || !codes.has(code) || !validDeviceCode(action, code)) return;
     if (trace === undefined) {
       collect(action, code, elapsedMs, screen);
@@ -250,7 +260,7 @@ export function installFaults({source, win, context}: Options) {
       openDeviceFaults.delete(event);
     }
   };
-  collect = record;
+  collector = {record, context};
   const visibility = () => {
     if (win.document.hidden) seal();
     else flush();
@@ -262,8 +272,8 @@ export function installFaults({source, win, context}: Options) {
     flush,
     dispose() {
       disposed = true;
-      if (collect === record) {
-        collect = undefined;
+      if (collector?.record === record) {
+        collector = undefined;
         deviceEdge = undefined;
       }
       clearTimeout(timer);

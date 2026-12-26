@@ -3,7 +3,7 @@
 // that swallows taps: the panel is locked. It is reported as a console error (the journeys fail on console errors)
 // and counted on window.__podviewLocks; it never changes what the tap does. A layer arriving (Ro or a dialog fading
 // in) is visible by then and is no lock.
-import {recordFault} from './faults';
+import {faultScreen, recordFault} from './faults';
 
 export const INVISIBLE = 0.05;
 export const LOCK_CHECK_MS = 700;
@@ -40,9 +40,10 @@ export function installHitGuard(win: Window = window): () => void {
   const down = (event: Event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || drawnOpacity(target) >= INVISIBLE) return;
+    const screen = faultScreen();
     win.setTimeout(() => {
       if (!targetable(target) || drawnOpacity(target) >= INVISIBLE) return;
-      if (event.type === 'pointerdown' || !('PointerEvent' in win)) recordFault('tap', 'blocked', LOCK_CHECK_MS);
+      if (event.type === 'pointerdown' || !('PointerEvent' in win)) recordFault('tap', 'blocked', LOCK_CHECK_MS, screen);
       const what = describe(target);
       (win.__podviewLocks ??= []).push(what);
       console.error(`[podview] lock: an invisible layer took a tap (${what})`);

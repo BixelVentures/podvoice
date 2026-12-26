@@ -7,10 +7,13 @@ import {commands} from '../lib/ha/commands';
 import {robotVehicleFake} from '../lib/ha/fixtures/robot-vehicle';
 import {createFakeHass, FAKE_PANEL} from '../lib/ha/ha-fixture';
 import type {FakeHass} from '../lib/ha/ha-fixture';
+import {findKey} from '../lib/ha/find-music';
+import {photosKey} from '../lib/ha/photos';
+import {recipesKeyAll} from '../lib/ha/recipes';
 import {READ_RETRY_MS, READ_TIMEOUT_MS, transport} from '../lib/ha/transport';
 import {queryClient} from '../lib/query/client';
 import {resetNav, useNav} from './nav';
-import {useRest} from './Rest';
+import {enterRest, useRest} from './Rest';
 import {Shell} from './Shell';
 import {UNKNOWN_TEXT} from '../lib/ha/outcome';
 
@@ -52,6 +55,66 @@ describe('reads that fail', () => {
     commands.store.setState({wishes: {}});
   });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('keeps the photo album while offline and refreshes it when HA returns', async () => {
+    await mount();
+    const reads = () => fake.calls.filter(call => call.service === 'photos').length;
+    act(() => { enterRest(); });
+    await advance(1000);
+    const before = reads();
+    expect(before).toBeGreaterThan(0);
+    act(() => { fake.setConnected(false); });
+    await advance(1000);
+    await act(async () => { await queryClient.invalidateQueries({queryKey: photosKey}); });
+    expect(queryClient.getQueryState(photosKey)?.status).toBe('success');
+    act(() => { fake.setConnected(true); });
+    await advance(1000);
+    expect(reads()).toBe(before + 1);
+    act(() => { useRest.getState().wake(); });
+    await advance(1000);
+  });
+
+  it('opening Find musik offline waits for HA before reading picks or shelves', async () => {
+    await mount(own => { own.setConnected(false); });
+    act(() => { useNav.getState().push('find'); });
+    await advance(1000);
+    const failed = () => queryClient.getQueryCache().findAll({queryKey: findKey()})
+      .filter(query => query.state.status === 'error').map(query => query.queryKey[3]);
+    expect(failed()).toEqual([]);
+    act(() => { fake.setConnected(true); });
+    await advance(1500);
+    expect(fake.calls.filter(call => call.service === 'music_picks')).toHaveLength(1);
+    expect(failed()).toEqual([]);
+  });
+
+  it('pauses offline catalogue refreshes, keeps the Home tile and fetches once on reconnect', async () => {
+    await mount();
+    const reads = () => fake.calls.filter(call => call.service === 'recipes_snapshot').length;
+    const cached = () => queryClient.getQueriesData({queryKey: recipesKeyAll}).map(([, data]) => data);
+    expect(reads()).toBe(1);
+    expect(cached()).toMatchObject([{ok: true}]);
+    act(() => { fake.setConnected(false); });
+    await advance(10 * 60_000);
+    expect(cached()).toMatchObject([{ok: true}]);
+    // Force the same refresh a catalogue change requests. Unsent reads never reach fake.calls.
+    await act(async () => { await queryClient.invalidateQueries({queryKey: recipesKeyAll}); });
+    expect(cached()).toMatchObject([{ok: true}]);
+    expect(recipes()).toBeTruthy();
+    act(() => { fake.setConnected(true); });
+    await advance(1000);
+    expect(reads()).toBe(2);
+    expect(recipes()).toBeTruthy();
+  });
+
+  it('a cold offline Home does not attempt a catalogue read or show an empty tile, then loads on reconnect', async () => {
+    await mount(own => { own.setConnected(false); });
+    expect(queryClient.getQueriesData({queryKey: recipesKeyAll}).map(([, data]) => data)).toEqual([undefined]);
+    expect(recipes()).toBeNull();
+    act(() => { fake.setConnected(true); });
+    await advance(1000);
+    expect(fake.calls.filter(call => call.service === 'recipes_snapshot')).toHaveLength(1);
+    expect(recipes()).toBeTruthy();
+  });
 
   it('Opskrifter stays on Hjem after one failed read, which is tried again within half a minute', async () => {
     await mount();

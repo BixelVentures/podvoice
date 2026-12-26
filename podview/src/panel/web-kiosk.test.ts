@@ -509,3 +509,42 @@ it('accepts a new touch after app switching and releases the previous visit’s 
   stop();
   expect(current.released).toBe(true);
 });
+
+it.each(['pagehide', 'visibilitychange'])('allows the first touch after %s despite a recent denial', async event => {
+  const prior = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.useFakeTimers();
+  try {
+    const denied = new DOMException('Denied', 'NotAllowedError');
+    const request = mockWakeLock().mockRejectedValueOnce(denied).mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(denied).mockResolvedValueOnce(screenLock());
+    const {win} = panel().attach();
+    setWebKiosk(true);
+    await vi.advanceTimersByTimeAsync(1);
+    interact(win);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wake()).toBe('unavailable');
+    if (event === 'pagehide') win.dispatchEvent(new Event(event));
+    else {
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event(event));
+    }
+    await vi.advanceTimersByTimeAsync(900);
+    Object.defineProperty(navigator, 'userActivation', {configurable: true, value: {isActive: true}});
+    if (event === 'pagehide') win.dispatchEvent(new Event('pageshow'));
+    else {
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event(event));
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wake()).toBe('unavailable');
+    interact(win);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wake()).toBe('held');
+    expect(request).toHaveBeenCalledTimes(4);
+  } finally {
+    if (prior) Object.defineProperty(navigator, 'userActivation', prior);
+    else Reflect.deleteProperty(navigator, 'userActivation');
+    vi.useRealTimers();
+  }
+});

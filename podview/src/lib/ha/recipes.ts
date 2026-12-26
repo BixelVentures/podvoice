@@ -10,7 +10,7 @@ import {z} from 'zod';
 import {useLast} from '../query/kept';
 import {useTogether} from '../query/together';
 import {readTrace, type FaultTrace} from '../diagnostics/cause';
-import {haKeys, READ_RETRY_MS, readService, serviceResponse, subscribeHa, transport} from './transport';
+import {haKeys, READ_RETRY_MS, readService, serviceResponse, subscribeHa, transport, useLink} from './transport';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const url = z.string().max(2048).regex(/^https?:\/\//);
@@ -88,8 +88,11 @@ export async function readRecipeCatalog(source = transport): Promise<RecipesRead
   return {ok: true, recipes: readRecipes(result.value.recipes)};
 }
 
-export function useRecipes(generation: number) {
+export function useRecipes() {
+  const {connected, generation} = useLink();
   const read = useQuery({
+    // Pause automatic refreshes for every catalogue observer. Reconnect starts a fresh generation.
+    enabled: connected,
     queryKey: recipesKey(generation),
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
@@ -100,7 +103,10 @@ export function useRecipes(generation: number) {
     queryFn: () => readRecipeCatalog(),
   });
   const good = useLast('recipes', read.data?.ok ? read.data : undefined);
-  return useTogether({...read, data: good ?? read.data}, !read.isPending);
+  // A disabled query without a catalogue is pending in the cache, but nothing is loading on screen.
+  const data: RecipesRead | undefined = good ?? read.data ?? (connected ? undefined : {ok: false, error: 'not_connected'});
+  const isPending = connected && read.isPending;
+  return useTogether({...read, data, isPending}, !isPending);
 }
 
 // »Slet opskrift« (Opskrift, after the kit's confirmation): one delete through our integration

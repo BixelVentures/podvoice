@@ -4,7 +4,6 @@
 import {useEffect, useMemo} from 'react';
 import {useRecipes} from '../../lib/ha/recipes';
 import type {Recipe} from '../../lib/ha/recipes';
-import {useLink} from '../../lib/ha/transport';
 import {phaseAt, progressOf, rankCategories, recipeCount, recipeId} from '../../screens/recipe/model';
 import {useRecipeSession} from '../../screens/recipe/session';
 import {currentScreen, useNav} from '../nav';
@@ -21,8 +20,7 @@ export const SEGMENT_CATEGORIES = 5;
 // The catalogue as the screens need it: the recipes, the one in progress and its progress. The session of a recipe
 // the catalogue no longer has ends once the catalogue is read.
 export function useRecipeCatalog() {
-  const {generation} = useLink();
-  const read = useRecipes(generation);
+  const read = useRecipes();
   const data = read.data;
   const recipes = useMemo(() => (data?.ok ? data.recipes : []), [data]);
   const session = useRecipeSession(state => state.session);
